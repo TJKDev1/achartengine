@@ -7,7 +7,7 @@ use achart_draw::theme::{ColorToken, Theme};
 use achart_draw::{Color, Command, Length, Paint, Point, Rect, Stroke, shadow};
 
 use crate::dash::{Bounds, Dashes, Run, visible, wrap};
-use crate::font::{CanvasFont, push_hex};
+use crate::font::{CanvasFont, FontKey, push_hex};
 use crate::grid::{Grid, Span};
 use crate::{Canvas2d, LineCap, Surface};
 
@@ -41,7 +41,7 @@ struct Styles {
     line_cap: Option<LineCap>,
     line_dash: Option<Vec<f64>>,
     line_dash_offset: Option<f64>,
-    font: Option<String>,
+    font: Option<FontKey>,
 }
 
 /// A stroke's width and dashes once its tokens are resolved.
@@ -472,10 +472,10 @@ impl<'a, C: Canvas2d> Painter<'a, C> {
             return;
         }
         self.fill_style(color);
-        let css = font.css();
-        if self.styles.font.as_ref() != Some(&css) {
-            self.canvas.set_resolved_font(&css, font);
-            self.styles.font = Some(css);
+        let key = font.key();
+        if self.styles.font.as_ref() != Some(&key) {
+            self.canvas.set_resolved_font(&key.css, font);
+            self.styles.font = Some(key);
         }
         self.canvas
             .fill_text(content, f64::from(origin.x), f64::from(origin.y));

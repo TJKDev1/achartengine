@@ -32,9 +32,19 @@ impl CanvasFont<'_> {
         }
     }
 
-    pub(crate) fn css(&self) -> String {
-        css_font(self.weight, self.size, self.families())
+    pub(crate) fn key(&self) -> FontKey {
+        FontKey {
+            size_bits: self.size.to_bits(),
+            css: css_font(self.weight, self.size, self.families()),
+        }
     }
+}
+
+/// CSS rounds sizes to four decimal places. Native canvases use the exact size for hinting.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct FontKey {
+    size_bits: u32,
+    pub(crate) css: String,
 }
 
 /// The CSS font for text of `weight` and `size` pixels in `families`, such as
