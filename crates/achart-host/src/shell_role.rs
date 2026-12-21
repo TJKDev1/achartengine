@@ -34,7 +34,9 @@ use crate::{InvokedBy, NodeLink, Plugin, PluginError};
 /// The host passes on [`ShellCall::OpenPanel`] only for a plugin the app's last
 /// [`Installed`] lists as a panel, and [`ShellCall::RunCommand`] only for a command it lists,
 /// with a node only if that command is in [`MenuContext::Node`]'s menu. Before the first
-/// Installed it refuses both. Leave every action of a chord the host reserves, such as save,
+/// Installed it refuses both. [`ShellCall::SetActiveTool`] may select only a tool in the
+/// last Installed whose [availability](Installed::tool_availability) permits it, or clear the
+/// selection. Leave every action of a chord the host reserves, such as save,
 /// the settings screen and the panic key, out of Installed, so the shell can't run it.
 ///
 /// The rest only the app knows, so `act` refuses, with Denied or Malformed:
@@ -106,7 +108,7 @@ pub(crate) fn answer_shell_call(
     )
 }
 
-/// Why the shell may not make `call`, if it names a panel plugin or a command `installed`
+/// Why the shell may not make `call`, if it names a panel, tool or command `installed`
 /// doesn't offer it.
 fn refuse_unoffered(installed: Option<&Installed>, call: ShellCall<'_>) -> Option<String> {
     let offered = |plugin: &str| {
@@ -117,6 +119,10 @@ fn refuse_unoffered(installed: Option<&Installed>, call: ShellCall<'_>) -> Optio
         ShellCall::OpenPanel { plugin, .. } if !offered(plugin) => Some(format!(
             "the app didn't offer the shell {plugin} as a panel"
         )),
+        ShellCall::SetActiveTool(Some(plugin)) => {
+            let enabled = installed.is_some_and(|list| list.tool_availability(plugin).can_run());
+            (!enabled).then(|| format!("the shell can't select tool {plugin}"))
+        }
         ShellCall::RunCommand { command, node, .. } => {
             let listed = installed.and_then(|installed| {
                 installed.commands.iter().find(|listed| {
@@ -156,6 +162,7 @@ fn refuse_unoffered(installed: Option<&Installed>, call: ShellCall<'_>) -> Optio
         | ShellCall::PluginManager
         | ShellCall::Install
         | ShellCall::OpenPalette { .. }
+        | ShellCall::SetActiveTool(None)
         | ShellCall::SetChartType { .. } => None,
     }
 }

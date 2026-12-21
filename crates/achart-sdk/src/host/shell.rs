@@ -36,7 +36,7 @@ use super::ErrorKind;
 /// # Errors
 ///
 /// The host's refusal: [`ErrorKind::Denied`] outside a press, a key, typed text or a command, or
-/// for a panel plugin or command the last Installed didn't offer, and what the app refuses,
+/// for a panel, tool or command the last Installed didn't offer, and what the app refuses,
 /// such as a window that doesn't exist. [`ErrorKind::Malformed`] for an answer that doesn't
 /// decode, and [`ErrorKind::Failed`] natively, where there's no host.
 pub fn call(call: ShellCall<'_>) -> Result<ShellCallAnswer, HostError> {
@@ -51,6 +51,15 @@ pub fn call(call: ShellCall<'_>) -> Result<ShellCallAnswer, HostError> {
             value::<u64>(&request).map(|id| ShellCallAnswer::Chart(ChartId(id)))
         }
     }
+}
+
+/// Selects a drawing tool from the last Installed, or clears the active tool with None.
+///
+/// # Errors
+///
+/// The errors of [`call`], including [`ErrorKind::Denied`] for an unlisted tool.
+pub fn set_active_tool(plugin: Option<&str>) -> Result<(), HostError> {
+    call(ShellCall::SetActiveTool(plugin)).map(|_| ())
 }
 
 /// Opens the host's command palette in `window`, optionally on `scope` and anchored below

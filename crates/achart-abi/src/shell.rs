@@ -347,7 +347,26 @@ pub struct Installed {
     pub active_tool: Option<String>,
 }
 
+/// Prefix of the app command that selects a drawing tool by plugin id (ADR 0064).
+pub const TOOL_USE_COMMAND: &str = "tool.use.";
+
 impl Installed {
+    /// Whether the shell may select `plugin`. Unlisted tools are hidden. A listed tool
+    /// follows its app command's availability, or is enabled when the app offers no command.
+    #[must_use]
+    pub fn tool_availability(&self, plugin: &str) -> Availability {
+        if !self.tools.iter().any(|tool| tool.plugin == plugin) {
+            return Availability::Hidden;
+        }
+        self.commands
+            .iter()
+            .find(|command| {
+                command.plugin.is_none()
+                    && command.id.strip_prefix(TOOL_USE_COMMAND) == Some(plugin)
+            })
+            .map_or(Availability::Enabled, |command| command.availability)
+    }
+
     /// Whether `plugin` is the active tool, so a rail marks its button.
     #[must_use]
     pub fn is_active_tool(&self, plugin: &str) -> bool {

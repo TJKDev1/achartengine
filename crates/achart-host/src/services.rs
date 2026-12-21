@@ -209,7 +209,7 @@ pub const MAX_LOG_BYTES: usize = 1024 * 1024;
 /// # The shell
 ///
 /// While the shell answers one of its messages, the services answer a log and a measure, and
-/// refuse every other call as Denied but the shell's own, 17 to 33 and 36 (ADR 0064, ADR 0075).
+/// refuse every other call as Denied but the shell's own, 17 to 33, 36 and 39 (ADR 0064, ADR 0075).
 /// Those go to the [`ShellActions`] [`with_shell`](Self::with_shell) gives, during an Input that
 /// [`acts`](achart_abi::shell::ShellInput::acts) or a Command, except a Command a developer
 /// tool started ([`InvokedBy::DeveloperTool`], ADR 0074). They are refused as Denied then, during
@@ -453,7 +453,7 @@ impl HostServices {
         self
     }
 
-    /// The same services, for the shell: its calls that change the app, 17 to 33 and 36, go to
+    /// The same services, for the shell: its calls that change the app, 17 to 33, 36 and 39, go to
     /// `actions` while it handles a button press or release, a key press, typed text or one of
     /// its commands (ADR 0064). Give the shell no grants: it may ask for no permissions.
     #[must_use]
