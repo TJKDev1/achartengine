@@ -155,9 +155,11 @@ fn recent_counts_timeframes_and_commands_as_picks_of_the_catalog_entry() {
     };
     let (rows, _) = symbol_level_rows(&entry, &sources);
     let id = RowId::catalog_entry("ex.bin", "spot:BTC:USDT");
+    assert_eq!(id.catalog_key(), Some(("ex.bin", "spot:BTC:USDT")));
     let mut history = History::new();
     assert!(history.record(&id, Sensitivity::Normal, Timestamp(1)));
     for row in &rows {
+        assert_eq!(row.id.catalog_key(), id.catalog_key());
         assert!(history.record(&row.id, Sensitivity::Normal, Timestamp(2)));
     }
     // Three timeframes and two commands, including Add alert which takes no source.

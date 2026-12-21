@@ -366,3 +366,14 @@ bad\t500\tcmd:app:bad_count
         "line-0 display format"
     );
 }
+
+#[test]
+fn non_catalog_rows_have_no_catalog_key() {
+    for id in [
+        RowId::app_command("view.reset"),
+        RowId::app_setting("crosshair"),
+        RowId::symbol_level("tf:1h"),
+    ] {
+        assert_eq!(id.catalog_key(), None);
+    }
+}

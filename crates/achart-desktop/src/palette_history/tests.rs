@@ -1555,3 +1555,76 @@ fn removing_a_plugin_invalidates_pending_pages_even_without_a_cache_file() {
     assert_eq!(writer.symbol_index().unwrap().unwrap().entries().len(), 1);
     fs::remove_dir_all(folder).unwrap();
 }
+
+#[test]
+fn recent_symbol_use_is_staged_only_after_an_eligible_pick() {
+    let folder = empty_folder("recent-symbol-use");
+    let path = folder.join(PALETTE_HISTORY_FILE);
+    let id = RowId::catalog_entry("a", "pair");
+    let mut writer = PaletteHistoryFile::open(&path).unwrap();
+    stage(&mut writer, "a").unwrap();
+    stage(&mut writer, "b").unwrap();
+    assert!(writer.flush_symbols().unwrap());
+    let mut file = PaletteHistoryFile::open(&path).unwrap();
+    assert!(
+        !file
+            .record(&id, Sensitivity::Sensitive, Timestamp(2))
+            .unwrap()
+    );
+    file.set_enabled(false);
+    assert!(!file.record(&id, Sensitivity::Normal, Timestamp(3)).unwrap());
+    file.set_enabled(true);
+    assert!(file.symbols.is_none());
+    let mut safe = PaletteHistoryFile::safe_mode(&path);
+    assert!(!safe.record(&id, Sensitivity::Normal, Timestamp(4)).unwrap());
+    assert!(safe.symbols.is_none());
+
+    assert!(file.record(&id, Sensitivity::Normal, Timestamp(5)).unwrap());
+    let mut disk = PaletteHistoryFile::open(&path).unwrap();
+    assert_eq!(disk.history().get(&id).unwrap().count, 1);
+    let index = disk.symbol_index().unwrap().unwrap();
+    assert_eq!(index.get("a", "pair").unwrap().1, Timestamp(1));
+    assert!(file.flush_symbols().unwrap());
+    let mut disk = PaletteHistoryFile::open(&path).unwrap();
+    let index = disk.symbol_index().unwrap().unwrap();
+    assert_eq!(index.get("a", "pair").unwrap().1, Timestamp(5));
+    assert_eq!(index.get("b", "pair").unwrap().1, Timestamp(1));
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn recent_picks_survive_missing_and_damaged_symbol_files() {
+    let folder = empty_folder("recent-symbol-unavailable");
+    let path = folder.join(PALETTE_HISTORY_FILE);
+    let id = RowId::catalog_entry("a", "pair");
+    let mut file = PaletteHistoryFile::open(&path).unwrap();
+    let cache = file.symbol_index_path();
+    assert!(file.record(&id, Sensitivity::Normal, Timestamp(2)).unwrap());
+    assert!(file.symbols.is_none());
+    assert!(!file.flush_symbols().unwrap());
+    assert!(!cache.exists());
+
+    fs::write(&cache, b"broken").unwrap();
+    assert!(file.record(&id, Sensitivity::Normal, Timestamp(3)).unwrap());
+    assert!(!file.flush_symbols().unwrap());
+    assert_eq!(fs::read(&cache).unwrap(), b"broken");
+    let disk = PaletteHistoryFile::open(&path).unwrap();
+    assert_eq!(disk.history().get(&id).unwrap().count, 2);
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn failed_recent_save_leaves_symbol_activity_unchanged() {
+    let folder = empty_folder("recent-symbol-failed-save");
+    let path = folder.join(PALETTE_HISTORY_FILE);
+    let mut file = PaletteHistoryFile::open(&path).unwrap();
+    stage(&mut file, "a").unwrap();
+    assert!(file.flush_symbols().unwrap());
+    fs::create_dir(&path).unwrap();
+    let id = RowId::catalog_entry("a", "pair");
+    assert!(file.record(&id, Sensitivity::Normal, Timestamp(6)).is_err());
+    assert!(!file.flush_symbols().unwrap());
+    let index = file.symbol_index().unwrap().unwrap();
+    assert_eq!(index.get("a", "pair").unwrap().1, Timestamp(1));
+    fs::remove_dir_all(folder).unwrap();
+}
