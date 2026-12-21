@@ -14,7 +14,7 @@ use crate::journal::JournalStep;
 
 /// What a node has queued for the next step: changes over feedback edges (ADR 0042) and
 /// whether the node asked to update again ([`Context::update_again`](super::Context::update_again)).
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct NextStep {
     /// One list per input port: the changes a feedback edge brought in this step, which
     /// [`Inbox::deliver_next_step`] moves to [`Inbox::changes`] at the start of the next. Empty
@@ -49,7 +49,7 @@ impl NextStep {
 }
 
 /// What a node has waiting for its next update.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct Inbox {
     /// One list per input port: the changes since the node last updated, oldest first.
     ///

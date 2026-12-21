@@ -141,7 +141,7 @@ pub(super) struct Built {
     pub(super) node: Box<dyn Node>,
     pub(super) description: NodeDescription,
     /// The node's ports, unconnected. Their description is `None` until it goes in a slot.
-    ports: Ports,
+    pub(super) ports: Ports,
 }
 
 impl Built {

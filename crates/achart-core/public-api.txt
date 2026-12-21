@@ -1171,6 +1171,33 @@ impl core::marker::Unpin for achart_core::LoadError
 impl core::marker::UnsafeUnpin for achart_core::LoadError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::LoadError
 impl core::panic::unwind_safe::UnwindSafe for achart_core::LoadError
+pub enum achart_core::MigrationError
+pub achart_core::MigrationError::Build(achart_core::NodeId, achart_core::NodeError)
+pub achart_core::MigrationError::Busy
+pub achart_core::MigrationError::Connect(achart_core::Connection, achart_core::ConnectError)
+pub achart_core::MigrationError::Layer(alloc::vec::Vec<u8>)
+pub achart_core::MigrationError::Target(achart_core::NodeId)
+pub achart_core::MigrationError::Wire(achart_core::Connection)
+impl core::clone::Clone for achart_core::MigrationError
+pub fn achart_core::MigrationError::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::MigrationError
+impl core::cmp::PartialEq for achart_core::MigrationError
+pub fn achart_core::MigrationError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_core::MigrationError
+impl core::fmt::Debug for achart_core::MigrationError
+pub fn achart_core::MigrationError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_core::MigrationError
+pub fn achart_core::MigrationError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_core::MigrationError
+impl core::marker::Forget for achart_core::MigrationError
+impl core::marker::Freeze for achart_core::MigrationError
+impl core::marker::Move for achart_core::MigrationError
+impl core::marker::Send for achart_core::MigrationError
+impl core::marker::Sync for achart_core::MigrationError
+impl core::marker::Unpin for achart_core::MigrationError
+impl core::marker::UnsafeUnpin for achart_core::MigrationError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::MigrationError
+impl core::panic::unwind_safe::UnwindSafe for achart_core::MigrationError
 pub enum achart_core::Missing
 pub achart_core::Missing::Chart
 pub achart_core::Missing::Pane
@@ -2146,6 +2173,8 @@ pub fn achart_core::Graph::layers_scoped(&self, achart_core::LayerScope) -> allo
 pub fn achart_core::Graph::remove_layer(&mut self, &[u8]) -> core::option::Option<achart_core::SettingsLayer>
 pub fn achart_core::Graph::set_layer(&mut self, alloc::vec::Vec<u8>, achart_core::SettingsLayer) -> core::result::Result<(), achart_core::LayerError>
 impl achart_core::Graph
+pub fn achart_core::Graph::migrate_nodes(&mut self, &achart_core::NodeMigration, &mut dyn achart_core::NodeFactory, impl core::ops::function::FnOnce(&Self, &achart_core::SavedHistory) -> core::option::Option<achart_core::HistoryDropped>) -> core::result::Result<core::option::Option<achart_core::HistoryDropped>, achart_core::MigrationError>
+impl achart_core::Graph
 pub fn achart_core::Graph::output_schema(&self, achart_core::OutputPort) -> core::option::Option<&achart_core::Schema>
 pub fn achart_core::Graph::take_dropped(&mut self) -> alloc::vec::Vec<achart_core::Connection>
 impl achart_core::Graph
@@ -2393,6 +2422,31 @@ impl core::marker::Unpin for achart_core::NodeId
 impl core::marker::UnsafeUnpin for achart_core::NodeId
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::NodeId
 impl core::panic::unwind_safe::UnwindSafe for achart_core::NodeId
+pub struct achart_core::NodeMigration
+pub achart_core::NodeMigration::activate: alloc::vec::Vec<(achart_core::SavedNode, core::option::Option<achart_core::Owner>)>
+pub achart_core::NodeMigration::connect: alloc::vec::Vec<achart_core::Connection>
+pub achart_core::NodeMigration::disconnect: alloc::vec::Vec<achart_core::Connection>
+pub achart_core::NodeMigration::layers: alloc::collections::btree::map::BTreeMap<alloc::vec::Vec<u8>, core::option::Option<achart_core::SettingsLayer>>
+pub achart_core::NodeMigration::replace: alloc::vec::Vec<achart_core::SavedNode>
+impl core::clone::Clone for achart_core::NodeMigration
+pub fn achart_core::NodeMigration::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::NodeMigration
+impl core::cmp::PartialEq for achart_core::NodeMigration
+pub fn achart_core::NodeMigration::eq(&self, &Self) -> bool
+impl core::default::Default for achart_core::NodeMigration
+pub fn achart_core::NodeMigration::default() -> Self
+impl core::fmt::Debug for achart_core::NodeMigration
+pub fn achart_core::NodeMigration::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_core::NodeMigration
+impl core::marker::Forget for achart_core::NodeMigration
+impl core::marker::Freeze for achart_core::NodeMigration
+impl core::marker::Move for achart_core::NodeMigration
+impl core::marker::Send for achart_core::NodeMigration
+impl core::marker::Sync for achart_core::NodeMigration
+impl core::marker::Unpin for achart_core::NodeMigration
+impl core::marker::UnsafeUnpin for achart_core::NodeMigration
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::NodeMigration
+impl core::panic::unwind_safe::UnwindSafe for achart_core::NodeMigration
 pub struct achart_core::OutputPort
 pub achart_core::OutputPort::node: achart_core::NodeId
 pub achart_core::OutputPort::port: usize

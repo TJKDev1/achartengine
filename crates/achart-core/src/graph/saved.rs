@@ -575,16 +575,7 @@ impl Graph {
                 })
             })
             .collect();
-        let connections = self
-            .ports
-            .iter()
-            .enumerate()
-            .flat_map(|(id, ports)| {
-                (0..ports.sources.len()).filter_map(move |port| {
-                    wiring::connection_into(&self.ports, NodeId(id).input(port))
-                })
-            })
-            .collect();
+        let connections = self.live_connections();
         let history = self.saved_history();
         let numbers = self.saved_drawing_ids(&history);
         SavedGraph {
@@ -617,6 +608,18 @@ impl Graph {
                 .collect(),
             history: history.with_drawings_numbered(&numbers),
         }
+    }
+
+    pub(super) fn live_connections(&self) -> Vec<Connection> {
+        self.ports
+            .iter()
+            .enumerate()
+            .flat_map(|(id, ports)| {
+                (0..ports.sources.len()).filter_map(move |port| {
+                    wiring::connection_into(&self.ports, NodeId(id).input(port))
+                })
+            })
+            .collect()
     }
 
     /// The id each drawing the graph has or `history` names gets in a saved graph: the
@@ -1302,7 +1305,7 @@ fn without_chartless_drawings(saved: &SavedGraph) -> (Option<SavedGraph>, Vec<Dr
 
 /// Why `history` doesn't fit the settings versions `factory` builds at, if it doesn't: the
 /// first description whose kind the factory builds at another settings version.
-fn other_settings_version(
+pub(super) fn other_settings_version(
     history: &SavedHistory,
     factory: &dyn NodeFactory,
 ) -> Option<HistoryDropped> {
@@ -1677,7 +1680,7 @@ impl NodeId {
 /// A feedback edge hands on its source's declared schema, which needs nothing connected first
 /// (`wiring::fed_schema`), so a feedback connection is ready from the start. Its target still
 /// waits for it, as for any input.
-fn in_wiring_order(connections: &[Connection]) -> Vec<usize> {
+pub(super) fn in_wiring_order(connections: &[Connection]) -> Vec<usize> {
     let mut waiting_inputs: BTreeMap<NodeId, usize> = BTreeMap::new();
     let mut out_of: BTreeMap<NodeId, Vec<usize>> = BTreeMap::new();
     for (at, connection) in connections.iter().enumerate() {
