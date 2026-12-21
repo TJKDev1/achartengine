@@ -224,10 +224,10 @@ impl PaletteHistoryFile {
     }
 
     /// Records a pick of `id` at `now` and saves the history atomically, returning whether the
-    /// history changed.
+    /// history changed. A pick on a symbol's level records the catalog entry.
     ///
     /// Returns `Ok(false)` without touching disk when recording is off (including safe mode), when
-    /// `sensitivity` is [`Sensitivity::Sensitive`], or when [`RowId::is_storable`] is `false`
+    /// `sensitivity` is [`Sensitivity::Sensitive`], or when the resulting id is not storable
     /// (such as provider, trust, Ask, intent or plan rows).
     ///
     /// # Errors

@@ -78,7 +78,7 @@ fn a_symbols_level_lists_its_timeframes_and_starts_on_the_charts() {
     assert_eq!(
         rows.get(2).map(|row| (&row.id, &row.action)),
         Some((
-            &RowId::symbol_level("tf:1w"),
+            &RowId::for_symbol("ex.bin", "BTCUSDT", "tf:1w"),
             &PaletteAction::OpenCatalogEntry {
                 plugin: String::from("ex.bin"),
                 entry_id: String::from("BTCUSDT"),

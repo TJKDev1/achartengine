@@ -760,4 +760,5 @@ one with no parameters, or one whose parameters refuse the symbol, gets no row. 
 metric has no symbol, so its level has its timeframes alone, and an entry with neither opens
 no level: → opens the entry itself. Esc, ← and Back go up to the query, whose rows and
 selection wait underneath, with the caret back at the query's end; rows from a catalog that
-answers later don't replace the level's rows. The level's rows never go into Recent.
+answers later don't replace the level's rows. Picking a timeframe or command counts as a
+pick of the catalog entry in Recent and for ranking. Recent keeps no separate timeframe or command.
