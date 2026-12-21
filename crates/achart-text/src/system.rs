@@ -1,12 +1,12 @@
 //! Installed fonts on native hosts (feature `system-fonts`, ADR 0061).
 //!
-//! Call [`Catalog::discover`] at setup and [`Face::load`] when choosing fonts for a theme.
+//! Call [`Catalog::discover`] at setup and [`crate::FontRegistry::select_with_system`] when choosing fonts for a theme.
 //! Both read files. Keep the loaded fonts for measurement and drawing.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::PreparedFont;
 use crate::registry::weight_rank;
@@ -95,13 +95,13 @@ impl Catalog {
         let face = self.find(family, weight)?;
         // Aliases and nearby requested weights can select the same collection face.
         let key = (face.path.clone(), face.index);
-        let mut cached = self.prepared.lock().ok()?;
-        if let Some(font) = cached.get(&key) {
+        let cache = || self.prepared.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(font) = cache().get(&key) {
             return Some(font.clone());
         }
         let font = PreparedFont::new(face.load()?);
-        cached.insert(key, font.clone());
-        Some(font)
+        // Another thread may have loaded the same face while we read the file.
+        Some(cache().entry(key).or_insert(font).clone())
     }
 
     fn from_database(db: &Database) -> Self {

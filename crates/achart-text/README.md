@@ -15,13 +15,15 @@ a `FontId`. Cache masks by `(font.id(), glyph.key)` across fonts. `Inter::prepar
 the bundled instance, the only one hinted at 10, 11 and 12 device pixels per em.
 
 `FontRegistry::new()` starts with Inter Regular as `ui`. Register each prepared font with
-its family name, weight and `achart_draw::theme::GenericFamily`. At theme setup, call
+its family name, weight and `achart_draw::theme::GenericFamily`. For the font and weight on
+`Command::Text`, call
 `registry.select(theme.families(&font), theme.weight(weight))`. The selection lists
 unavailable names in `missing_families()` and keeps the selected instances in `fonts()`,
 followed by remaining registrations in order. Both native renderers still use Inter.
 
 For installed fonts, pass a discovered catalog to `select_with_system` at setup.
-The catalog caches each selected face across requests. Registered families take precedence
-even when an installed weight is closer. Enabling the feature alone reads no files.
+Generic names match registered fonts only. The catalog caches each selected face across
+requests. Registered families take precedence even when an installed weight is closer.
+Enabling the feature alone reads no files.
 
 Inter is under the SIL Open Font License 1.1; its license is in `fonts/`.

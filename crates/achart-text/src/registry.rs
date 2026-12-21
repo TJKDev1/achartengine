@@ -1,3 +1,5 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use achart_draw::theme::GenericFamily;
 
 use crate::{Inter, PreparedFont};
@@ -46,6 +48,7 @@ impl FontRegistry {
 
     /// Adds one prepared instance. Family names compare in Unicode lowercase.
     ///
+    /// Use the face’s numeric weight (400 for regular). Weights are not rounded or clamped.
     /// Earlier registrations win ties, including the built-in Inter at weight 400.
     pub fn register(
         &mut self,
@@ -74,6 +77,7 @@ impl FontRegistry {
 
     /// Like [`Self::select`], consulting installed fonts only for unregistered names.
     ///
+    /// Generic families use only explicit registrations, including bundled Inter.
     /// Call at setup: the first match for each installed face reads its file.
     /// The catalog reuses successful loads until the next discovery.
     #[cfg(all(feature = "system-fonts", not(target_family = "wasm")))]
@@ -99,38 +103,53 @@ impl FontRegistry {
         };
         for name in families {
             if let Some(generic) = GenericFamily::from_name(name) {
-                let matches = self
-                    .entries
-                    .iter()
-                    .filter(|entry| entry.generic == generic)
-                    .filter_map(|entry| self.closest(&entry.family, weight, Some(generic)));
-                for font in matches {
-                    selection.push(font);
+                let matches = self.generic_matches(generic, weight);
+                if matches.is_empty() {
+                    selection.missing.push(name.clone());
                 }
+                selection
+                    .fonts
+                    .extend(matches.into_iter().map(|entry| entry.font.clone()));
             } else if let Some(font) = self
-                .closest(&name.to_lowercase(), weight, None)
+                .closest(&name.to_lowercase(), weight)
                 .or_else(|| installed(name))
             {
-                selection.push(font);
+                selection.fonts.push(font);
             } else {
                 selection.missing.push(name.clone());
             }
         }
-        for entry in &self.entries {
-            selection.push(entry.font.clone());
-        }
+        selection
+            .fonts
+            .extend(self.entries.iter().map(|entry| entry.font.clone()));
+        let mut seen = BTreeSet::new();
+        selection.fonts.retain(|font| seen.insert(font.id()));
         selection
     }
 
-    fn closest(
-        &self,
-        family: &str,
-        weight: u16,
-        generic: Option<GenericFamily>,
-    ) -> Option<PreparedFont> {
+    fn generic_matches(&self, generic: GenericFamily, weight: u16) -> Vec<&Entry> {
+        let mut best = BTreeMap::<&str, &Entry>::new();
+        let mut order = Vec::new();
+        for entry in self.entries.iter().filter(|entry| entry.generic == generic) {
+            let family = entry.family.as_str();
+            let current = best.entry(family).or_insert_with(|| {
+                order.push(family);
+                entry
+            });
+            if weight_rank(weight, entry.weight) < weight_rank(weight, current.weight) {
+                *current = entry;
+            }
+        }
+        order
+            .into_iter()
+            .filter_map(|family| best.remove(family))
+            .collect()
+    }
+
+    fn closest(&self, family: &str, weight: u16) -> Option<PreparedFont> {
         self.entries
             .iter()
-            .filter(|entry| entry.family == family && generic.is_none_or(|g| entry.generic == g))
+            .filter(|entry| entry.family == family)
             .min_by_key(|entry| weight_rank(weight, entry.weight))
             .map(|entry| entry.font.clone())
     }
@@ -144,16 +163,10 @@ impl FontSelection {
         &self.fonts
     }
 
-    /// Warnings for named families that could not be found or loaded, in request order.
+    /// Warnings for named or generic families that could not be found or loaded, in request order.
     #[must_use]
     pub fn missing_families(&self) -> &[String] {
         &self.missing
-    }
-
-    fn push(&mut self, font: PreparedFont) {
-        if !self.fonts.iter().any(|existing| existing.id() == font.id()) {
-            self.fonts.push(font);
-        }
     }
 }
 
