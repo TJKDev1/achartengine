@@ -569,8 +569,8 @@ more when `Approval::newly_asked` isn't empty. The app then shows the permission
 begins the reload again with the approval the user gives, so a reload never widens grants
 without the user, and a permission they declined doesn't make them answer again. A higher settings
 version can migrate live for a node plugin (compute, sink or panel) with no open catalog
-or palette instance. Downgrades and plugins that also
-run as a series, shell or tool still need a restart.
+or palette instance, or for a standalone series plugin. Downgrades, shells, tools and
+plugins combining series with another role still need a restart.
 
 **On a settings upgrade (#331).** The host resolves the plugin's layers when compilation
 finishes, including inactive rules and nodes that failed to build on open. It starts each
@@ -622,14 +622,23 @@ the watch. A file past `MAX_PLUGIN_BYTES` isn't read.
 
 **Series plugins (#644).** A series plugin is loaded apart from these, into the host's series
 kinds (ADR 0065), and `begin_reload` and `watch_plugin_file` reach it too: a plugin that is only a
-series, or one with node and series roles. Before the compile, the module must keep the series
-role and the series kind's settings version, or the reload is refused as `OtherRole` (with
-`loaded` the series role) or `SettingsVersion`; a series runs with no permissions, so the approval
-is checked only for a plugin that is also a node plugin.
+series, or one with node and series roles. The module must keep the series role. A series
+runs with no permissions, so the approval is checked only for a plugin that is also a node plugin.
+
+For a higher settings version, both manifests must list only the series role. The host checks
+again when compilation finishes, including for nodes of that kind added or left unbuilt in
+the meantime. It resolves the layers and known series settings as on open (ADR 0062), keeping
+unknown versions untouched. `Graph::migrate_series` journals the new settings and layers outside
+undo history, preserving ids, order, bound outputs, owners and placements. The host checks
+both history stacks against the original layers and series versions, even for a kind with no
+live series. Loss reports and backups follow the node upgrade rules above. A compilation,
+resolution or graph error leaves the graph, module and running series in place.
 
 When the module arrives, the series kind takes it and its settings schema, which the settings
 stack and `settings_schemas` read from then on. The host drops the running series of the kind,
 so at the next frame each starts on the new module with the settings the graph holds.
+The chart type probe binds defaults only. Errors starting, binding, feeding or drawing a
+series after publication are reported as usual (ADR 0065) and do not undo the upgrade.
 
 Starting the series again changes nothing in the graph and adds no undo step: the `Reload` step
 holds the restarted nodes only, and undoing it, or any step before it, leaves the series on the

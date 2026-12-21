@@ -156,9 +156,12 @@ const COMPUTE: StaticManifest = StaticManifest {
     name: None,
 };
 
-/// A settings schema at settings version 2 with no fields, as MessagePack: `[2, [], [], []]`.
-/// The histogram's is version 1.
-const SCHEMA_VERSION_2: &[u8] = &[0x94, 2, 0x90, 0x90, 0x90];
+const MIXED: StaticManifest = StaticManifest {
+    roles: &[Role::Series, Role::Compute],
+    ..COMPUTE
+};
+
+mod upgrade;
 
 #[test]
 fn a_module_that_cannot_replace_the_series_kinds_is_refused() {
@@ -181,8 +184,8 @@ fn a_module_that_cannot_replace_the_series_kinds_is_refused() {
             },
         ),
         (
-            "another settings version",
-            with_section(&next_build(), settings_schema::SECTION, SCHEMA_VERSION_2).unwrap(),
+            "an upgrade that adds another role",
+            with_section(&upgrade::build(), manifest::SECTION, &encoded!(MIXED)).unwrap(),
             ReloadRefused::SettingsVersion { loaded: 1, new: 2 },
         ),
     ];

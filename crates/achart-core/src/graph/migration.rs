@@ -12,7 +12,7 @@ use super::{
     ConnectError, Connection, Graph, HistoryDropped, Node, NodeError, NodeFactory, NodeId,
     OutputSlot, Owner, SavedHistory, SavedNode,
 };
-use crate::{LayerScope, SettingsLayer};
+use crate::{LayerScope, SeriesId, SettingsLayer};
 
 /// The edits for one [migration](Graph::migrate_nodes), in the graph's existing slots.
 ///
@@ -85,9 +85,7 @@ impl Graph {
         factory: &mut dyn NodeFactory,
         check_history: impl FnOnce(&Self, &SavedHistory) -> Option<HistoryDropped>,
     ) -> Result<Option<HistoryDropped>, MigrationError> {
-        if self.in_repair() || self.history.group_depth() != 0 || self.history.applying.is_some() {
-            return Err(MigrationError::Busy);
-        }
+        self.check_migration_idle()?;
         let required = self.migration_wires(plan)?;
         let saved = self.history.save();
         let mismatch =
@@ -106,12 +104,57 @@ impl Graph {
 
         self.check_migration_ports(&built, &required)?;
 
+        self.with_migration_history(saved, mismatch, |graph| {
+            graph.try_migration(plan, built, &required)
+        })
+    }
+
+    /// Updates series settings and layers outside undo history (ADR 0062).
+    ///
+    /// For each live series in order, `settings` returns the bytes at `version` or
+    /// `None` to leave it untouched. Bindings, queued changes, placements and owners stay
+    /// with their series. History checks and journaling work as in [`Self::migrate_nodes`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MigrationError::Busy`] or [`MigrationError::Layer`] before making any edit.
+    pub fn migrate_series(
+        &mut self,
+        version: u32,
+        settings: impl FnMut(SeriesId) -> Option<Vec<u8>>,
+        layers: &BTreeMap<Vec<u8>, Option<SettingsLayer>>,
+        check_history: impl FnOnce(&Self, &SavedHistory) -> Option<HistoryDropped>,
+    ) -> Result<Option<HistoryDropped>, MigrationError> {
+        self.check_migration_idle()?;
+        self.check_migration_layers(layers, |id| self.exists(id))?;
+        let saved = self.history.save();
+        let mismatch = check_history(self, &saved);
+        self.with_migration_history(saved, mismatch, |graph| {
+            graph.update_series_settings(version, settings);
+            graph.apply_migration_layers(layers);
+            Ok(())
+        })
+    }
+
+    fn check_migration_idle(&self) -> Result<(), MigrationError> {
+        if self.in_repair() || self.history.group_depth() != 0 || self.history.applying.is_some() {
+            return Err(MigrationError::Busy);
+        }
+        Ok(())
+    }
+
+    fn with_migration_history(
+        &mut self,
+        saved: SavedHistory,
+        mismatch: Option<HistoryDropped>,
+        apply: impl FnOnce(&mut Self) -> Result<(), MigrationError>,
+    ) -> Result<Option<HistoryDropped>, MigrationError> {
         // A temporary history collects clashes without clearing redo or folding edits into
         // the live history. The original keeps its port signatures until commit.
         let history = mem::take(&mut self.history);
         self.set_undo_limit(0);
         self.history.repair = Some(Box::new(Repair::new(saved)));
-        let result = self.try_migration(plan, built, &required);
+        let result = apply(self);
         let repair = self.history.repair.take();
         let edits = mem::replace(&mut self.history, history);
         result?;
@@ -145,21 +188,7 @@ impl Graph {
             }
         }
         let present = |id| self.exists(id) || targets.contains(&id);
-        for (key, layer) in &plan.layers {
-            let valid = match layer {
-                Some(layer) => match layer.scope {
-                    LayerScope::Node(id) => present(id),
-                    LayerScope::Workspace
-                    | LayerScope::Chart(_)
-                    | LayerScope::Window(_)
-                    | LayerScope::Series(_) => self.has_scope(layer.scope),
-                },
-                None => self.layer(key).is_some(),
-            };
-            if key.is_empty() || !valid {
-                return Err(MigrationError::Layer(key.clone()));
-            }
-        }
+        self.check_migration_layers(&plan.layers, present)?;
         let mut required: BTreeMap<_, _> = self
             .live_connections()
             .into_iter()
@@ -240,7 +269,35 @@ impl Graph {
         for (node, owner) in &plan.activate {
             self.put_owner(node.id, *owner);
         }
-        for (key, layer) in &plan.layers {
+        self.apply_migration_layers(&plan.layers);
+        Ok(())
+    }
+
+    fn check_migration_layers(
+        &self,
+        layers: &BTreeMap<Vec<u8>, Option<SettingsLayer>>,
+        present: impl Fn(NodeId) -> bool,
+    ) -> Result<(), MigrationError> {
+        for (key, layer) in layers {
+            let valid = match layer {
+                Some(layer) => match layer.scope {
+                    LayerScope::Node(id) => present(id),
+                    LayerScope::Workspace
+                    | LayerScope::Chart(_)
+                    | LayerScope::Window(_)
+                    | LayerScope::Series(_) => self.has_scope(layer.scope),
+                },
+                None => self.layer(key).is_some(),
+            };
+            if key.is_empty() || !valid {
+                return Err(MigrationError::Layer(key.clone()));
+            }
+        }
+        Ok(())
+    }
+
+    fn apply_migration_layers(&mut self, layers: &BTreeMap<Vec<u8>, Option<SettingsLayer>>) {
+        for (key, layer) in layers {
             match layer {
                 Some(layer) => {
                     self.put_layer(key.clone(), layer.clone());
@@ -250,7 +307,6 @@ impl Graph {
                 }
             }
         }
-        Ok(())
     }
 
     fn require_wires(&mut self, required: &[Connection]) -> Result<(), MigrationError> {
