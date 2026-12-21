@@ -68,7 +68,7 @@ impl Graph {
     /// Migrates nodes, layers and wiring together, outside undo history (ADR 0062).
     ///
     /// The factory builds each candidate once. Its settings versions check descriptions on
-    /// both history stacks. `check_history` checks the original graph and both stacks for
+    /// both history stacks. If they match, `check_history` checks the original graph for
     /// host settings, including the layer behind each [remove](super::SavedEdit::RemoveLayer).
     /// Either mismatch drops the whole history. Otherwise the history stops at steps that
     /// clash with these edits, as for [repairs](Self::end_repair). Returns the reason for
@@ -113,7 +113,7 @@ impl Graph {
         self.history.repair = Some(Box::new(Repair::new(saved)));
         let result = self.try_migration(plan, built, &required);
         let repair = self.history.repair.take();
-        self.history = history;
+        let edits = mem::replace(&mut self.history, history);
         result?;
         let Some(repair) = repair else {
             return Ok(None);
@@ -123,8 +123,7 @@ impl Graph {
         };
         let undo = original.undo.len().saturating_sub(kept.undo.len());
         let redo = original.redo.len().saturating_sub(kept.redo.len());
-        self.history.repairable = false;
-        self.set_history(kept);
+        self.commit_migration_history(kept, &edits);
         Ok(mismatch.or_else(|| {
             (undo != 0 || redo != 0).then_some(HistoryDropped::Mismatched { undo, redo })
         }))

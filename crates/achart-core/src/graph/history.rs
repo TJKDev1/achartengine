@@ -551,6 +551,20 @@ impl Graph {
         self.edits.push(HostEdit::SetHistory { history });
     }
 
+    /// A migration keeps suffixes of the two live stacks. Rebuilding them from the journal
+    /// would lose the port signatures that guard a later undo or redo.
+    pub(super) fn commit_migration_history(&mut self, history: SavedHistory, edits: &History) {
+        let live = &mut self.history;
+        live.undo
+            .drain(..live.undo.len().saturating_sub(history.undo.len()));
+        live.redo
+            .drain(..live.redo.len().saturating_sub(history.redo.len()));
+        live.recorded = live.recorded.wrapping_add(edits.recorded);
+        live.repairable = false;
+        self.revised();
+        self.edits.push(HostEdit::SetHistory { history });
+    }
+
     /// The history as a workspace stores it. An open group's edits so far are the latest step
     /// to undo. In a repair, it is the history [`end_repair`](Graph::end_repair) would leave.
     pub(super) fn saved_history(&self) -> SavedHistory {
