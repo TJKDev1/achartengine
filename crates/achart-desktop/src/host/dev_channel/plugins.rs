@@ -471,6 +471,18 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn an_invalid_install_path_is_not_a_missing_folder() {
+        let folder = crate::tests::empty_folder("dev-install-metadata");
+        let linked = Linked::new(&folder);
+        linked.check_folders("dev.plugin").unwrap();
+
+        // An embedded NUL makes the metadata lookup fail even for a privileged user.
+        let invalid = Linked::new(&folder.join("bad\0path"));
+        let error = invalid.check_folders("dev.plugin").unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Failed);
+    }
+
     fn manifest(permissions: Vec<Permission>) -> Manifest {
         Manifest {
             id: "dev.plugin".to_owned(),
