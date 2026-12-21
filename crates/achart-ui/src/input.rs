@@ -30,9 +30,7 @@ use crate::ui::{
     Cursor, Hover, MenuAnchor, Open, PendingTouch, Resize, Response, Spot, Touch, TouchMode, Ui,
     field_box,
 };
-use crate::widget::{
-    Button, Choices, Menu, MenuAction, MenuItem, MenuTrigger, NumberField, Swatch, Table, Widget,
-};
+use crate::widget::{Choices, Menu, MenuAction, MenuItem, MenuTrigger, NumberField, Table, Widget};
 
 /// Pixels a finger must travel before a touch inside an overflowing list, table or scroll area
 /// switches from a pending press to drag-scrolling (or horizontal text selection on a field).
@@ -754,15 +752,7 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
 
     /// A click or Space on a button, a checkbox or a swatch.
     fn click(&mut self, widget: &Widget<'_, M>) {
-        if let Widget::Button(Button {
-            on_press: Some(message),
-            ..
-        })
-        | Widget::Swatch(Swatch {
-            on_press: Some(message),
-            ..
-        }) = widget
-        {
+        if let Some(message) = press_message(widget) {
             self.send(message.clone());
         } else if let Widget::Checkbox(checkbox) = widget
             && let Some(on_toggle) = &checkbox.on_toggle
@@ -886,8 +876,11 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
             Focused::Widget(laid) => laid,
         };
         match (laid.widget, named) {
-            (Widget::Button(_) | Widget::Swatch(_), Some(NamedKey::Enter | NamedKey::Space))
-            | (Widget::Checkbox(_), Some(NamedKey::Space)) => {
+            (widget, Some(NamedKey::Enter | NamedKey::Space))
+                if press_message(widget).is_some()
+                    || (matches!(widget, Widget::Checkbox(_))
+                        && named == Some(NamedKey::Space)) =>
+            {
                 self.out.used = true;
                 if !repeat {
                     self.click(laid.widget);
@@ -959,6 +952,8 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
                     self.show_table_row(laid, row);
                 }
             }
+            #[cfg(feature = "button-shortcuts")]
+            Widget::ButtonWithShortcut(..) => {}
             Widget::Text(_)
             | Widget::Icon(_)
             | Widget::Button(_)
@@ -2216,4 +2211,19 @@ fn contains(rect: Rect, point: Point) -> bool {
         && point.x < rect.x + rect.width
         && point.y >= rect.y
         && point.y < rect.y + rect.height
+}
+
+/// Buttons and swatches send the same message on click, Enter or Space.
+fn press_message<'a, M>(widget: &'a Widget<'_, M>) -> Option<&'a M> {
+    if let Widget::Button(button) = widget {
+        return button.on_press.as_ref();
+    }
+    #[cfg(feature = "button-shortcuts")]
+    if let Widget::ButtonWithShortcut(button, _) = widget {
+        return button.on_press.as_ref();
+    }
+    if let Widget::Swatch(swatch) = widget {
+        return swatch.on_press.as_ref();
+    }
+    None
 }
