@@ -1,7 +1,7 @@
 //! Installed fonts on native hosts (feature `system-fonts`, ADR 0061).
 //!
-//! Call [`Catalog::discover`] at setup and [`crate::FontRegistry::select_with_system`] for a theme.
-//! Both read files. Keep the loaded fonts for measurement and drawing.
+//! Call [`Catalog::discover`] and [`crate::FontRegistry::with_system_fonts`] at setup.
+//! Both read files. Share the resulting registry between measurement and drawing.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -365,6 +365,106 @@ mod tests {
         let overridden = registry.select_with_system(&names, 400, &catalog);
         assert_eq!(overridden.fonts().first().unwrap().id(), installed.id());
         assert_eq!(selected.fonts().first().unwrap().id(), first);
+    }
+
+    #[test]
+    fn snapshot_keeps_only_requested_names_and_weights() {
+        use crate::{FontId, FontRegistry};
+        use achart_draw::theme::GenericFamily;
+
+        let mut catalog = Catalog {
+            faces: Vec::new(),
+            prepared: Box::default(),
+        };
+        // Give the two weights distinct cached instances without relying on installed fonts.
+        for weight in [400, 700] {
+            let mut face = face(weight);
+            face.metadata.families.push("Mono".into());
+            face.path = format!("{weight}.ttf").into();
+            let font = PreparedFont::new(Font::new(INTER, 0).unwrap());
+            catalog
+                .prepared
+                .lock()
+                .unwrap()
+                .insert((face.path.clone(), 0), font);
+            catalog.faces.push(face);
+        }
+        let base = FontRegistry::new().unwrap();
+        let mut snapshot = base.with_system_fonts(
+            &catalog,
+            [
+                ("Échantillon", 450),
+                ("éCHANTILLON", 600),
+                ("Unknown", 450),
+                ("mono", 450),
+            ],
+        );
+        let names = ["échantillon".into()];
+        for (request, matched) in [(450, 400), (600, 700)] {
+            let selected = snapshot.select(&names, request);
+            assert!(selected.missing_families().is_empty());
+            let expected = catalog.prepared("Example", matched).unwrap();
+            let ids: Vec<_> = selected.fonts().iter().map(PreparedFont::id).collect();
+            assert_eq!(ids, [expected.id(), FontId::INTER]);
+        }
+        for (name, weight) in [
+            ("échantillon", 400),
+            ("Example", 450),
+            ("Unknown", 450),
+            ("mono", 450),
+            ("Mono", 450),
+        ] {
+            let selected = snapshot.select(&[name.into()], weight);
+            assert_eq!(selected.missing_families(), [name]);
+            assert_eq!(selected.fonts().len(), 1);
+            assert_eq!(selected.fonts().first().unwrap().id(), FontId::INTER);
+        }
+        let app = PreparedFont::new(Font::new(INTER, 0).unwrap());
+        snapshot.register("Échantillon", 900, GenericFamily::Mono, app.clone());
+        assert_eq!(
+            snapshot.select(&names, 450).fonts().first().unwrap().id(),
+            app.id()
+        );
+    }
+
+    #[test]
+    fn rebuilding_replaces_installed_matches_and_preserves_registrations() {
+        use crate::{FontId, FontRegistry};
+        use achart_draw::theme::GenericFamily;
+
+        let mut bytes = INTER.to_vec();
+        rename_inter(&mut bytes);
+        let path = std::env::temp_dir().join(format!("achart-snapshot-{}.ttf", std::process::id()));
+        fs::write(&path, bytes).unwrap();
+        let mut db = Database::new();
+        db.load_font_file(&path).unwrap();
+        db.load_font_file("fonts/Inter-Regular.ttf").unwrap();
+        let catalog = Catalog::from_database(&db);
+        let mut base = FontRegistry::new().unwrap();
+        let app = PreparedFont::new(Font::new(INTER, 0).unwrap());
+        base.register("App", 400, GenericFamily::Mono, app.clone());
+        let snapshot = base.with_system_fonts(&catalog, [("Inter", 600), ("Xnter", 600)]);
+        fs::remove_file(path).unwrap();
+        assert_eq!(catalog.prepared.lock().unwrap().len(), 1);
+        let names = ["Xnter".into(), "App".into(), "Inter".into()];
+        let empty = Catalog::from_database(&Database::new());
+        let rebuilt = snapshot.with_system_fonts(&catalog, []);
+        let refreshed = snapshot.with_system_fonts(&empty, [("Xnter", 600)]);
+        for selected in [
+            base.select(&names, 600),
+            rebuilt.select(&names, 600),
+            refreshed.select(&names, 600),
+            snapshot.select_with_system(&names, 600, &empty),
+        ] {
+            assert_eq!(selected.missing_families(), ["Xnter"]);
+            let ids: Vec<_> = selected.fonts().iter().map(PreparedFont::id).collect();
+            assert_eq!(ids, [app.id(), FontId::INTER]);
+        }
+        let installed = catalog.prepared("Xnter", 600).unwrap().id();
+        drop(catalog);
+        let selected = snapshot.select(&names, 600);
+        assert!(selected.missing_families().is_empty());
+        assert_eq!(selected.fonts().first().unwrap().id(), installed);
     }
 
     #[test]
