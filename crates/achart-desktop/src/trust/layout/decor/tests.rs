@@ -1,9 +1,8 @@
-//! Tests of what the panel draws over its rows: tags, bold words, ink, filled buttons, dots,
-//! links, bands, and a label lined up with the column.
+//! How styled widgets, bands, toasts and footer labels fit the panel.
 
 use achart_draw::theme::{ColorToken, LengthToken, Theme, WeightToken};
 use achart_draw::{Command, Length, Paint, Point, Rect, Weight};
-use achart_ui::{Gap, Widget};
+use achart_ui::{Gap, TextStyle, Widget};
 use achart_view::ControlId;
 
 use super::super::tests::Halves;
@@ -59,8 +58,16 @@ fn words(words: &[&str]) -> Tree {
 fn a_tag_is_outlined_around_its_word() {
     let theme = Theme::default();
     let mut panel = panel(&theme);
-    panel.custom_row(&words(&["Name", "Required"]), &[]);
-    panel.tag_texts(&["Required"]);
+    panel.custom_row(
+        &row(
+            Gap::Medium,
+            vec![
+                Widget::text("Name"),
+                Widget::styled("Required", TextStyle::Tag),
+            ],
+        ),
+        &[],
+    );
     let commands = last(&panel);
     let (origin, size, ..) = text_of(&commands, "Required").unwrap();
     let pad = theme.length(LengthToken::SmallSpace);
@@ -95,8 +102,16 @@ fn a_tag_is_outlined_around_its_word() {
 fn a_word_turns_bold() {
     let theme = Theme::default();
     let mut panel = panel(&theme);
-    panel.custom_row(&words(&["Plain", "Bold"]), &[]);
-    panel.strong_text("Bold");
+    panel.custom_row(
+        &row(
+            Gap::Medium,
+            vec![
+                Widget::text("Plain"),
+                Widget::styled("Bold", TextStyle::Strong),
+            ],
+        ),
+        &[],
+    );
     let commands = last(&panel);
     let strong = Weight::Token(WeightToken::Strong);
     assert_eq!(text_of(&commands, "Bold").unwrap().2, strong, "Bold");
@@ -111,13 +126,19 @@ fn a_word_turns_bold() {
 fn a_button_is_filled_and_its_label_drawn_over_the_fill() {
     let theme = Theme::default();
     let mut panel = panel(&theme);
-    let (tree, ids) = button_row(&[(ID, "Remove", ButtonKind::Secondary)], true);
-    panel.custom_row(&tree, &ids);
+    let button = |on_press| {
+        Widget::Button(achart_ui::Button {
+            key: super::super::key_of(1),
+            label: "Remove".into(),
+            icon: achart_ui::ButtonIcon::None,
+            kind: achart_ui::ButtonKind::Danger,
+            on_press,
+        })
+    };
+    panel.custom_row(&button(Some(ID)), &[ID]);
     let rect = panel.rows.last().unwrap().laid.controls[0].1;
-    let before = last(&panel).len();
-    panel.fill_button(ID, ColorToken::Danger, ColorToken::OnAccent);
     let commands = last(&panel);
-    let added = commands.get(before..).unwrap();
+    let added = commands.as_slice();
     let [
         Command::FillRects { color, rects },
         Command::Text {
@@ -135,18 +156,25 @@ fn a_button_is_filled_and_its_label_drawn_over_the_fill() {
     assert_eq!(*ink, Paint::Token(ColorToken::OnAccent), "in the ink");
 
     let mut disabled = self::panel(&theme);
-    let (tree, ids) = button_row(&[(ID, "Remove", ButtonKind::Secondary)], false);
-    disabled.custom_row(&tree, &ids);
-    let before = last(&disabled);
-    disabled.fill_button(ID, ColorToken::Danger, ColorToken::OnAccent);
-    assert_eq!(last(&disabled), before, "a disabled button keeps its look");
+    disabled.custom_row(&button(None), &[ID]);
+    assert_eq!(
+        text_of(&last(&disabled), "Remove").unwrap().3,
+        Paint::Token(ColorToken::TextFaint)
+    );
+    assert!(matches!(
+        last(&disabled).as_slice(),
+        [Command::StrokeRects { .. }, Command::Text { .. }]
+    ));
 }
 
 #[test]
 fn a_bullet_has_a_dot_beside_its_text() {
     let theme = Theme::default();
     let mut panel = panel(&theme);
-    panel.bullet("Bars go", ColorToken::Danger);
+    panel.custom_row(
+        &Widget::styled("Bars go", TextStyle::Bullet(ColorToken::Danger)),
+        &[],
+    );
     let commands = last(&panel);
     let font = theme.length(LengthToken::TextMd);
     let size = (font * 0.4).round();
@@ -229,69 +257,6 @@ fn a_quiet_buttons_label_lines_up_with_the_column() {
     );
 }
 
-#[test]
-fn only_the_words_ending_the_row_are_tags() {
-    let theme = Theme::default();
-    let mut panel = panel(&theme);
-    panel.custom_row(&words(&["Required", "Series", "Required"]), &[]);
-    panel.tag_texts(&["Required"]);
-    let outlines: Vec<Rect> = last(&panel)
-        .iter()
-        .filter_map(|command| match command {
-            Command::StrokeRects { rects, .. } => Some(rects.clone()),
-            Command::FillRects { .. }
-            | Command::FillTriangles { .. }
-            | Command::Segments { .. }
-            | Command::Polyline { .. }
-            | Command::Text { .. }
-            | Command::Shadow { .. }
-            | Command::Clip { .. } => None,
-        })
-        .flatten()
-        .collect();
-    assert_eq!(
-        outlines.len(),
-        1,
-        "the name that reads Required isn't a tag"
-    );
-    let mut untagged = self::panel(&theme);
-    untagged.custom_row(&words(&["Required", "Series"]), &[]);
-    let before = last(&untagged);
-    untagged.tag_texts(&["Required"]);
-    assert_eq!(
-        last(&untagged),
-        before,
-        "a row not ending in its tag draws none"
-    );
-}
-
-#[test]
-fn only_the_first_matching_word_turns_bold() {
-    let theme = Theme::default();
-    let mut panel = panel(&theme);
-    panel.custom_row(&words(&["Candles", "Candles"]), &[]);
-    panel.strong_text("Candles");
-    let strong = Weight::Token(WeightToken::Strong);
-    let weights: Vec<bool> = last(&panel)
-        .iter()
-        .filter_map(|command| match command {
-            Command::Text { weight, .. } => Some(*weight == strong),
-            Command::FillRects { .. }
-            | Command::FillTriangles { .. }
-            | Command::Segments { .. }
-            | Command::Polyline { .. }
-            | Command::StrokeRects { .. }
-            | Command::Shadow { .. }
-            | Command::Clip { .. } => None,
-        })
-        .collect();
-    assert_eq!(
-        weights,
-        [true, false],
-        "a field reading the name keeps its weight"
-    );
-}
-
 /// A screen of `rows` rows of one word each, scrolled `scroll` pixels, with a toast reading
 /// "Removed" and a button in the footer.
 fn toasted(theme: &Theme, rows: usize, scroll: f32) -> super::super::Screen {
@@ -299,14 +264,15 @@ fn toasted(theme: &Theme, rows: usize, scroll: f32) -> super::super::Screen {
     for _ in 0..rows {
         panel.custom_row(&words(&["Row"]), &[]);
     }
-    let (undo, ids) = button_row(&[(ID, "Undo", ButtonKind::Quiet)], true);
+    let undo = Widget::Button(achart_ui::Button {
+        key: super::super::key_of(1),
+        label: "Undo".into(),
+        icon: achart_ui::ButtonIcon::None,
+        kind: achart_ui::ButtonKind::StrongQuiet,
+        on_press: Some(ID),
+    });
     let tree = row(Gap::Medium, vec![Widget::text("Removed".to_owned()), undo]);
-    panel.toast(
-        &tree,
-        &ids,
-        (ColorToken::Text, ColorToken::Background),
-        "Undo",
-    );
+    panel.toast(&tree, &[ID], (ColorToken::Text, ColorToken::Background));
     panel.finish(&[(ControlId(10), "Close", ButtonKind::Secondary)])
 }
 
@@ -378,12 +344,7 @@ fn a_toasts_fill_hugs_its_words() {
     let theme = Theme::default();
     let mut panel = panel(&theme);
     let tree = words(&["Removed"]);
-    panel.toast(
-        &tree,
-        &[],
-        (ColorToken::Text, ColorToken::Background),
-        "Removed",
-    );
+    panel.toast(&tree, &[], (ColorToken::Text, ColorToken::Background));
     let at = Point::new(30.0, 200.0);
     let toast = panel.toast.as_ref().unwrap();
     let Command::FillRects { color, rects } = panel.toast_fill(toast, at) else {
@@ -443,45 +404,16 @@ fn the_footer_label_sits_on_the_buttons_line() {
 }
 
 #[test]
-fn a_filled_buttons_label_is_only_the_text_inside_it() {
-    let theme = Theme::default();
-    let mut panel = panel(&theme);
-    let (buttons, ids) = button_row(&[(ID, "Remove", ButtonKind::Secondary)], true);
-    let tree = row(Gap::Medium, vec![Widget::text("Name".to_owned()), buttons]);
-    panel.custom_row(&tree, &ids);
-    let before = last(&panel).len();
-    panel.fill_button(ID, ColorToken::Danger, ColorToken::OnAccent);
-    let commands = last(&panel);
-    let added: Vec<&str> = commands
-        .get(before..)
-        .unwrap()
-        .iter()
-        .filter_map(|command| match command {
-            Command::Text { content, .. } => Some(content.as_str()),
-            Command::FillRects { .. }
-            | Command::FillTriangles { .. }
-            | Command::Segments { .. }
-            | Command::Polyline { .. }
-            | Command::StrokeRects { .. }
-            | Command::Shadow { .. }
-            | Command::Clip { .. } => None,
-        })
-        .collect();
-    assert_eq!(
-        added,
-        ["Remove"],
-        "Name, beside the button on its line, isn't drawn again"
-    );
-}
-
-#[test]
 fn a_wrapped_bullet_stays_inside_the_column() {
     let theme = Theme::default();
     let mut panel = panel(&theme);
     // One-letter words wrap within a letter of the width they get, so a line that took the dot
     // and its gap as room would reach past the column.
     let text = vec!["a"; 400].join(" ");
-    panel.bullet(&text, ColorToken::Danger);
+    panel.custom_row(
+        &Widget::styled(text, TextStyle::Bullet(ColorToken::Danger)),
+        &[],
+    );
     let lines: Vec<(Point, f32, String)> = last(&panel)
         .iter()
         .filter_map(|command| match command {
@@ -562,7 +494,13 @@ fn a_bullets_text_wraps_in_the_width_left_after_the_dot() {
         width_of(letters + 2, half) <= room + 2.0 * size,
         "the words fit only in the wrong width"
     );
-    panel.bullet(&format!("a {}", "b".repeat(letters)), ColorToken::Danger);
+    panel.custom_row(
+        &Widget::styled(
+            format!("a {}", "b".repeat(letters)),
+            TextStyle::Bullet(ColorToken::Danger),
+        ),
+        &[],
+    );
     let lines = last(&panel)
         .iter()
         .filter(|command| matches!(command, Command::Text { .. }))

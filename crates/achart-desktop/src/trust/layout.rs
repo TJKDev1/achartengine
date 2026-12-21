@@ -646,20 +646,14 @@ impl<'t> Panel<'t> {
     /// column's bottom.
     fn footer(&mut self, buttons: &[ButtonSpec<'_>]) -> Footer {
         let (tree, ids) = button_row(buttons, self.enabled);
-        let mut laid = self.lay(&tree, self.width, &ids);
-        let links: Vec<ControlId> = buttons
-            .iter()
-            .filter(|(_, _, kind)| *kind == ButtonKind::Link)
-            .map(|(id, _, _)| *id)
-            .collect();
-        self.underline(&mut laid, &links);
+        let laid = self.lay(&tree, self.width, &ids);
         let width = laid
             .controls
             .iter()
             .map(|(_, rect)| rect.x + rect.width)
             .fold(0.0, f32::max);
         let left = (self.width - width).max(0.0);
-        laid = shifted(laid, left);
+        let laid = shifted(laid, left);
         let beside = (left - self.theme.length(LengthToken::MediumSpace)).max(0.0);
         let note = self.lay(&note_tree(), beside, &[]);
         let mut height = if note.height <= laid.height {
@@ -849,9 +843,8 @@ fn button_row(buttons: &[ButtonSpec<'_>], enabled: bool) -> (Tree, Vec<ControlId
             kind: match kind {
                 ButtonKind::Primary => achart_ui::ButtonKind::Primary,
                 ButtonKind::Secondary => achart_ui::ButtonKind::Secondary,
-                ButtonKind::Quiet | ButtonKind::Link | ButtonKind::Close => {
-                    achart_ui::ButtonKind::Quiet
-                }
+                ButtonKind::Link => achart_ui::ButtonKind::Link,
+                ButtonKind::Quiet | ButtonKind::Close => achart_ui::ButtonKind::Quiet,
             },
             on_press: enabled.then_some(id),
         }));

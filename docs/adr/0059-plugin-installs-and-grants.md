@@ -204,5 +204,5 @@ A bundled row tags a plugin that may reach the network "Network", and a click on
 every grant in words under it, so the user can see what a bundled plugin may do. The heading
 carries Install… and Close, drawn as ×, and the footer the count of bundled plugins and a Restore
 defaults link; the toast sits above the footer, so it stays in view however far the list
-scrolls. Escape on the list closes it as Close does. Pieces `achart-ui` lacks, such as tags and
-a filled danger button, are drawn over the rows by the panel until #724 adds them.
+scrolls. Escape on the list closes it as Close does. The manager uses `achart-ui`'s `decorations` feature for the tags,
+bold text, list dots, Restore defaults link and filled Remove button (#724).

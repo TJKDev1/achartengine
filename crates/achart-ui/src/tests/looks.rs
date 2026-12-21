@@ -233,6 +233,89 @@ fn button(key: u64, kind: ButtonKind, enabled: bool) -> Widget<'static, Message>
     })
 }
 
+#[cfg(feature = "decorations")]
+#[test]
+fn narrow_rows_and_grids_keep_tags_clear_of_buttons() {
+    let children = || {
+        vec![
+            Widget::styled("AB", TextStyle::Tag),
+            Widget::styled("C", TextStyle::Tag),
+            button(1, ButtonKind::Secondary, true),
+        ]
+    };
+    let expected = lines(
+        r#"
+        |text "AB" 4,13 12px TextMuted/Text
+        |outline Border/ThinLineWidth 0,2 20x16
+        |text "C" 32,13 12px TextMuted/Text
+        |outline Border/ThinLineWidth 28,2 14x16
+        |outline Border/ThinLineWidth 50,0 28x20
+        |text "Go" 58,13 12px Text/Text
+        "#,
+    );
+    for mut panel in [
+        crate::testing::Panel::new((), move |()| Widget::row(children()), |(), _| {}),
+        crate::testing::Panel::new((), move |()| Widget::grid(3, children()), |(), _| {}),
+    ] {
+        panel.area.width = 52.0;
+        assert_eq!(render(&panel.view().commands), expected);
+    }
+}
+
+#[cfg(feature = "decorations")]
+#[test]
+fn a_tag_in_a_column_wraps_inside_its_border() {
+    let mut panel = fixed(|| Widget::column(vec![Widget::styled("AB", TextStyle::Tag)]));
+    let wrapped = lines(
+        r#"
+        |text "A" 4,11 12px TextMuted/Text
+        |text "B" 4,23 12px TextMuted/Text
+        |outline Border/ThinLineWidth 0,0 14x28
+        "#,
+    );
+    // Both widths fit one glyph per line. The border hugs the text, even with room left over.
+    for width in [14.0, 18.0] {
+        panel.area.width = width;
+        assert_eq!(render(&panel.view().commands), wrapped);
+    }
+    panel.area.width = 13.0;
+    assert!(render(&panel.view().commands).starts_with("clip 0,0 13x28 by 0,0\n"));
+}
+
+#[cfg(feature = "decorations")]
+#[test]
+fn a_bullet_wraps_after_the_dot_and_clips_only_if_a_glyph_cannot_fit() {
+    let mut panel = fixed(|| {
+        Widget::row(vec![
+            Widget::styled("AB", TextStyle::Bullet(ColorToken::Danger)),
+            button(1, ButtonKind::Secondary, true),
+        ])
+    });
+    panel.area.width = 55.0;
+    let expected = lines(
+        r#"
+        |fill Danger 0,2.9 5x5
+        |text "A" 13,9 12px Text/Text
+        |text "B" 13,21 12px Text/Text
+        |outline Border/ThinLineWidth 27,2 28x20
+        |text "Go" 35,15 12px Text/Text
+        "#,
+    );
+    assert_eq!(render(&panel.view().commands), expected);
+    panel.area.width = 38.0;
+    let clipped = lines(
+        r#"
+        |clip 0,0 2x24 by 0,0
+        |  fill Danger 0,2.9 5x5
+        |  text "A" 13,9 12px Text/Text
+        |  text "B" 13,21 12px Text/Text
+        |outline Border/ThinLineWidth 10,2 28x20
+        |text "Go" 18,15 12px Text/Text
+        "#,
+    );
+    assert_eq!(render(&panel.view().commands), clipped);
+}
+
 #[test]
 fn buttons_stand_out_by_their_kind_and_go_faint_when_disabled() {
     let buttons = || {
@@ -363,6 +446,12 @@ fn a_screen_reader_hears_a_toggle_on_or_off_and_a_plain_button_as_neither() {
                 button(2, ButtonKind::Quiet, true),
                 button(3, ButtonKind::Secondary, true),
                 button(4, ButtonKind::Off, true),
+                #[cfg(feature = "decorations")]
+                button(5, ButtonKind::Danger, true),
+                #[cfg(feature = "decorations")]
+                button(6, ButtonKind::Link, true),
+                #[cfg(feature = "decorations")]
+                button(7, ButtonKind::StrongQuiet, true),
             ])
         },
         |(), _| {},
@@ -379,7 +468,18 @@ fn a_screen_reader_hears_a_toggle_on_or_off_and_a_plain_button_as_neither() {
     checked.sort_unstable();
     assert_eq!(
         checked,
-        [(1, Some(true)), (2, None), (3, None), (4, Some(false))]
+        [
+            (1, Some(true)),
+            (2, None),
+            (3, None),
+            (4, Some(false)),
+            #[cfg(feature = "decorations")]
+            (5, None),
+            #[cfg(feature = "decorations")]
+            (6, None),
+            #[cfg(feature = "decorations")]
+            (7, None)
+        ]
     );
 }
 
@@ -871,23 +971,23 @@ mod shortcuts {
         );
     }
 
+    fn hint(id: u32, kind: ButtonKind) -> Widget<'static, Message> {
+        Widget::ButtonWithShortcut(
+            Button {
+                key: Key(u64::from(id)),
+                label: "Go".into(),
+                icon: ButtonIcon::None,
+                kind,
+                on_press: Some(Message::Pressed(id)),
+            },
+            "G".into(),
+        )
+    }
+
     #[test]
     fn shortcuts_on_filled_buttons_use_the_labels_contrast_colour() {
-        let mut panel = fixed(|| {
-            let hint = |id, kind| {
-                Widget::ButtonWithShortcut(
-                    Button {
-                        key: Key(u64::from(id)),
-                        label: "Go".into(),
-                        icon: ButtonIcon::None,
-                        kind,
-                        on_press: Some(Message::Pressed(id)),
-                    },
-                    "G".into(),
-                )
-            };
-            Widget::column(vec![hint(1, ButtonKind::Primary), hint(2, ButtonKind::On)])
-        });
+        let mut panel =
+            fixed(|| Widget::column(vec![hint(1, ButtonKind::Primary), hint(2, ButtonKind::On)]));
         let expected = lines(
             r#"
             |fill Accent 0,0 38x20
@@ -915,6 +1015,33 @@ mod shortcuts {
             drawn.contains(r#"text "G" 24,41 12px TextMuted/Text"#),
             "{drawn}"
         );
+    }
+
+    #[cfg(feature = "decorations")]
+    #[test]
+    fn only_the_label_is_underlined_or_bold_and_danger_keeps_its_contrast() {
+        let mut panel = fixed(|| {
+            Widget::column(vec![
+                hint(1, ButtonKind::Danger),
+                hint(2, ButtonKind::Link),
+                hint(3, ButtonKind::StrongQuiet),
+            ])
+        });
+        panel.input(&key(NamedKey::Tab));
+        let expected = lines(
+            r#"
+            |fill Danger 0,0 38x20
+            |text "Go" 8,13 12px OnAccent/Text
+            |outline Focus/FocusWidth 0,0 38x20
+            |text "G" 24,13 12px OnAccent/Text
+            |text "Go" 8,41 12px Text/Text
+            |lines Text/ThinLineWidth 8,42.8-20,42.8
+            |text "G" 24,41 12px TextMuted/Text
+            |text "Go" 8,69 12px Text/Strong
+            |text "G" 24,69 12px TextMuted/Text
+            "#,
+        );
+        assert_eq!(render(&panel.view().commands), expected);
     }
 
     #[test]
