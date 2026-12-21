@@ -226,6 +226,7 @@ pub fn achart_palette::history::RowId::app_setting(&str) -> Self
 pub fn achart_palette::history::RowId::as_str(&self) -> &str
 pub fn achart_palette::history::RowId::ask(&str) -> Self
 pub fn achart_palette::history::RowId::catalog_entry(&str, &str) -> Self
+pub fn achart_palette::history::RowId::catalog_key(&self) -> core::option::Option<(&str, &str)>
 pub fn achart_palette::history::RowId::default_setting(&str, &str) -> Self
 pub fn achart_palette::history::RowId::intent(&str) -> Self
 pub fn achart_palette::history::RowId::is_storable(&self) -> bool
@@ -4255,6 +4256,7 @@ pub fn achart_palette::history::RowId::app_setting(&str) -> Self
 pub fn achart_palette::history::RowId::as_str(&self) -> &str
 pub fn achart_palette::history::RowId::ask(&str) -> Self
 pub fn achart_palette::history::RowId::catalog_entry(&str, &str) -> Self
+pub fn achart_palette::history::RowId::catalog_key(&self) -> core::option::Option<(&str, &str)>
 pub fn achart_palette::history::RowId::default_setting(&str, &str) -> Self
 pub fn achart_palette::history::RowId::intent(&str) -> Self
 pub fn achart_palette::history::RowId::is_storable(&self) -> bool

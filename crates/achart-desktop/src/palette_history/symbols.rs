@@ -110,9 +110,15 @@ impl PaletteHistoryFile {
         if !self.is_enabled() {
             return Ok(false);
         }
+        let was_unloaded = self.symbols.is_none();
         let symbols = self.load_symbols()?;
         let known = symbols.index.touch(plugin, id, used);
         symbols.dirty |= known;
+        // A Recent pick can precede the first catalog page. Don't retain a snapshot
+        // of a missing file that another handle may create before we see a page.
+        if was_unloaded && symbols.saved.is_none() && !known {
+            self.symbols = None;
+        }
         Ok(known)
     }
 

@@ -248,6 +248,10 @@ impl PaletteHistoryFile {
     /// Records a pick of `id` at `now` and saves the history atomically, returning whether the
     /// history changed. A pick on a symbol's level records the catalog entry.
     ///
+    /// After saving a symbol pick, stages its use for the next [flush](Self::flush_symbols)
+    /// if the local index contains it. An unreadable index skips that update. The pick
+    /// still counts in Recent.
+    ///
     /// Returns `Ok(false)` without touching disk when recording is off (including safe mode), when
     /// `sensitivity` is [`Sensitivity::Sensitive`], or when the resulting id is not storable
     /// (such as provider, trust, Ask, intent or plan rows).
@@ -272,7 +276,12 @@ impl PaletteHistoryFile {
         if !self.is_enabled() || !History::new().record(id, sensitivity, now) {
             return Ok(false);
         }
-        self.update_history(|history| history.record(id, sensitivity, now))
+        let recorded = self.update_history(|history| history.record(id, sensitivity, now))?;
+        if recorded && let Some((plugin, entry)) = id.catalog_key() {
+            // Retrying a saved pick after a cache error would count it twice in Recent.
+            let _ignored = self.touch_symbol(plugin, entry, now);
+        }
+        Ok(recorded)
     }
 
     /// Records a pick of `row` at `now` and saves atomically, returning whether the history

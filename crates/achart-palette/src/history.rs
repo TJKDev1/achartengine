@@ -156,10 +156,17 @@ impl RowId {
         Self(format!("symbol-pick:{}:{part}{catalog}", part.len()))
     }
 
-    fn picked_catalog_entry(&self) -> Option<Self> {
+    /// The plugin and entry ids for a catalog row or a pick on its symbol level.
+    #[must_use]
+    pub fn catalog_key(&self) -> Option<(&str, &str)> {
+        let id = self.picked_catalog_entry().unwrap_or(self.as_str());
+        // Plugin ids cannot contain colons, but entry ids can.
+        id.strip_prefix("sym:")?.split_once(':')
+    }
+
+    fn picked_catalog_entry(&self) -> Option<&str> {
         let (len, rest) = self.0.strip_prefix("symbol-pick:")?.split_once(':')?;
-        let catalog = rest.get(len.parse::<usize>().ok()?..)?;
-        Some(Self(String::from(catalog)))
+        rest.get(len.parse::<usize>().ok()?..)
     }
 
     /// Whether this is one of a symbol's level's rows, which open no level of their own.
@@ -399,7 +406,9 @@ impl History {
     /// the pick (see [`RowId::is_storable`]). Evicts the oldest entry when exceeding
     /// [`MAX_HISTORY_ENTRIES`].
     pub fn record(&mut self, id: &RowId, sensitivity: Sensitivity, now: Timestamp) -> bool {
-        let catalog = id.picked_catalog_entry();
+        let catalog = id
+            .picked_catalog_entry()
+            .map(|key| RowId(String::from(key)));
         let id = catalog.as_ref().unwrap_or(id);
         if !self.enabled || sensitivity == Sensitivity::Sensitive || !id.is_storable() {
             return false;
