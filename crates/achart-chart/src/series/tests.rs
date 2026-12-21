@@ -681,6 +681,35 @@ fn separate_instances_never_share_versions_and_bound_with_version_requires_fit()
 }
 
 #[test]
+fn installing_a_prepared_series_feeds_the_replacement_all_rows_without_rebinding() {
+    let (mut graph, chart, id) = one_line();
+    let mut instances = SeriesInstances::new();
+    let mut old = CountingKinds::keeping_rows();
+    instances.before_frame(&mut graph, &mut old, &[chart]);
+    let mut next = CountingKinds::keeping_rows();
+    let replacement = next.start("line").unwrap().unwrap();
+    let prepared = super::PreparedSeries::bind(&graph, id, b"close", replacement).unwrap();
+    prepared.install(&mut graph, &mut instances);
+    instances.before_frame(&mut graph, &mut old, &[chart]);
+    let log = next.log.borrow();
+    assert_eq!(log.binds, ["close"]);
+    assert_eq!(log.feeds.len(), 1);
+    assert!(resets(&log.feeds[0]));
+    assert_eq!(old.log.borrow().feeds.len(), 1);
+}
+
+#[test]
+fn prepared_series_debug_shows_only_the_series_id() {
+    let (graph, _, id) = one_line();
+    let line = Box::new(NativeSeries::new(Box::new(Line), decode));
+    let prepared = super::PreparedSeries::bind(&graph, id, b"close", line).unwrap();
+    assert_eq!(
+        alloc::format!("{prepared:?}"),
+        alloc::format!("PreparedSeries {{ id: {id:?}, .. }}")
+    );
+}
+
+#[test]
 fn series_version_debug_is_opaque_and_chart_view_debug_is_deterministic() {
     let (mut first_graph, first_chart, first_id) = one_line();
     let (mut second_graph, second_chart, second_id) = one_line();

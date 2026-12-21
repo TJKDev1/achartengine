@@ -7,14 +7,16 @@
 
 use std::{error, fmt};
 
-use achart_core::{HistoryDropped, NodeId, SeriesId};
+use achart_abi::SettingsCodec as _;
+use achart_core::{HistoryDropped, NodeError, NodeId, SeriesId};
 use achart_host::manifest::{Manifest, Permission, Role};
 use achart_host::settings_schema::SettingsSchema;
 use achart_host::{Runtime, read_manifest, read_settings_schema};
 use achart_host_wasmtime::WasmtimeRuntime;
 
+use super::chart_type::reads_prices;
 use super::loading::Load;
-use super::series::SeriesKind;
+use super::series::{SeriesKind, start_plugin};
 use super::{Host, Loaded, ReadPlugin, Regranted, settings_version};
 use crate::{Approval, DesktopError, LayerMigration};
 
@@ -34,8 +36,9 @@ pub struct Reloaded {
     /// start and the old one runs on.
     pub shell: bool,
     /// The graph's series of the plugin's series kind, in the graph's order, if the plugin is a
-    /// loaded series plugin. Each starts again on the new module at the next
-    /// [`before_frame`](Host::before_frame), with the settings the graph holds for it.
+    /// loaded series plugin. A settings upgrade binds replacements before publication,
+    /// except for newer saved settings, which the next frame tries as saved.
+    /// A reload at the same version starts them at the next [`before_frame`](Host::before_frame).
     pub series: Vec<SeriesId>,
     /// Nodes left unbuilt on open or unload that the upgrade started.
     pub activated: Vec<NodeId>,
@@ -63,7 +66,7 @@ pub enum ReloadRefused {
         /// The new module's role.
         new: Role,
     },
-    /// The version change needs a restart, for example to upgrade a series or shell.
+    /// The version change needs a restart, for example to upgrade a shell or a plugin with mixed roles.
     SettingsVersion {
         /// The loaded plugin's settings version.
         loaded: u32,
@@ -110,7 +113,10 @@ impl Host {
     /// The module compiles on a worker thread, and the plugin keeps running its old module
     /// meanwhile ([`is_compiling`](Self::is_compiling)). A higher settings version for a
     /// node plugin migrates its layers and rebuilds its live and unbuilt nodes outside undo
-    /// history. A failed migration keeps the running graph and plugin. Files and external
+    /// history. A standalone series upgrade migrates layers and known settings versions
+    /// outside undo history. It starts and binds replacements against current inputs before
+    /// committing the settings or switching modules.
+    /// A failed migration keeps the running graph and plugin. Files and external
     /// calls made during Init cannot be rolled back. Close catalogs and palettes first.
     ///
     /// For the same settings version, when the module is ready,
@@ -178,11 +184,13 @@ impl Host {
             None => None,
         };
         let series = match series {
-            Some(kind) => {
-                let schema = read_settings_schema(&wasm)?;
-                refuse_replacing_series(kind, &manifest, schema.as_ref())
-                    .map_err(DesktopError::Reload)?;
-                Some(ReadSeries { manifest, schema })
+            Some(_) => {
+                let read = ReadSeries {
+                    manifest,
+                    schema: read_settings_schema(&wasm)?,
+                };
+                self.check_series_upgrade(&read)?;
+                Some(read)
             }
             None => None,
         };
@@ -227,10 +235,11 @@ impl Host {
                 return self.upgrade_nodes(read.compiled(module, approved));
             }
         }
-        self.remember_workspace_losses(plugin);
         let mut reloaded = Reloaded::default();
         if let Some(series) = reload.series {
-            reloaded.series = self.swap_series_module(plugin, series, module.clone());
+            reloaded = self.reload_series(plugin, series, module.clone())?;
+        } else {
+            self.remember_workspace_losses(plugin);
         }
         if let Some((read, approved)) = reload.node {
             let label = format!("Reload {}", read.manifest.display_name());
@@ -242,15 +251,47 @@ impl Host {
         Ok(reloaded)
     }
 
-    /// Puts `module` in place of the series kind `plugin`'s module, with the manifest and
-    /// settings schema in `read`, and drops the running series of the kind, so each starts again
-    /// on it at the next frame. Returns the graph's series of the kind.
-    fn swap_series_module(
+    /// Starts the candidate even without live series. As in `note_chart_type`, refusing
+    /// defaults without inputs rules out a chart type, but says nothing about a live Bind.
+    fn probe_series_defaults(
+        &self,
+        plugin: &str,
+        schema: &SettingsSchema,
+        module: &<WasmtimeRuntime as Runtime>::Module,
+    ) -> Result<bool, NodeError> {
+        let mut instance =
+            start_plugin(&self.runtime, module, plugin).map_err(|message| NodeError { message })?;
+        let defaults = schema.defaults().encode().map_err(|error| NodeError {
+            message: error.to_string(),
+        })?;
+        Ok(instance
+            .bind(&defaults, &[])
+            .is_ok_and(|bound| reads_prices(&bound)))
+    }
+
+    /// Replaces the series module, manifest and schema and reports its series in graph order.
+    /// An upgrade prepares replacements before committing. At the same settings version,
+    /// the next frame starts the series again with their current settings.
+    fn reload_series(
         &mut self,
         plugin: &str,
         read: ReadSeries,
         module: <WasmtimeRuntime as Runtime>::Module,
-    ) -> Vec<SeriesId> {
+    ) -> Result<Reloaded, DesktopError> {
+        let mut report = Reloaded::default();
+        // Some(false) is an upgrade to a non-chart type. Only a same-version reload
+        // needs to discover the chart type after installing the module.
+        let upgraded_draws_prices = if let Some(schema) = self.check_series_upgrade(&read)? {
+            let draws_prices = self.probe_series_defaults(plugin, schema, &module)?;
+            report = self.series_upgrade(plugin, schema, &module)?;
+            self.workspace_file.record_upgrade(&report.migrated_layers);
+            Some(draws_prices)
+        } else {
+            self.series.drop_kind(plugin);
+            None
+        };
+        // The old schema may be the last one that can report losses from earlier edits.
+        self.remember_workspace_losses(plugin);
         let ReadSeries { manifest, schema } = read;
         self.series_kinds.insert(
             plugin.to_owned(),
@@ -260,13 +301,21 @@ impl Host {
                 schema,
             },
         );
-        self.series.drop_kind(plugin);
-        self.note_chart_type(plugin);
-        self.graph
+        if let Some(draws_prices) = upgraded_draws_prices {
+            // Check the original file against the new schema too: a layer edited
+            // since open may no longer contain the values the file would lose.
+            self.remember_workspace_losses(plugin);
+            self.set_chart_type_flag(plugin, draws_prices);
+        } else {
+            self.note_chart_type(plugin);
+        }
+        report.series = self
+            .graph
             .series_in_order()
             .filter(|(_, series)| series.kind == plugin)
             .map(|(id, _)| id)
-            .collect()
+            .collect();
+        Ok(report)
     }
 }
 
@@ -304,26 +353,48 @@ fn refuse_replacing(
     Ok(())
 }
 
-/// Why the module with `manifest` and settings schema `schema` can't replace the series kind
-/// `loaded`'s module.
-fn refuse_replacing_series(
-    loaded: &SeriesKind,
-    manifest: &Manifest,
-    schema: Option<&SettingsSchema>,
-) -> Result<(), ReloadRefused> {
-    if !manifest.roles.contains(&Role::Series) {
-        // A manifest that reads lists at least one role.
-        let new = manifest.roles.first().copied().unwrap_or(Role::Series);
-        return Err(ReloadRefused::OtherRole {
-            loaded: Role::Series,
-            new,
-        });
+impl Host {
+    // Check again when compilation finishes: a node of this kind may have appeared.
+    fn check_series_upgrade<'a>(
+        &self,
+        read: &'a ReadSeries,
+    ) -> Result<Option<&'a SettingsSchema>, DesktopError> {
+        let manifest = &read.manifest;
+        let id = &manifest.id;
+        let loaded = self
+            .series_kinds
+            .get(id)
+            .filter(|kind| kind.is_plugin())
+            .ok_or_else(|| DesktopError::UnknownPlugin(id.clone()))?;
+        if !manifest.roles.contains(&Role::Series) {
+            let new = manifest.roles.first().copied().unwrap_or(Role::Series);
+            return Err(DesktopError::Reload(ReloadRefused::OtherRole {
+                loaded: Role::Series,
+                new,
+            }));
+        }
+        let old = settings_version(loaded.schema());
+        let new = settings_version(read.schema.as_ref());
+        let refused = || DesktopError::Reload(ReloadRefused::SettingsVersion { loaded: old, new });
+        match new.cmp(&old) {
+            std::cmp::Ordering::Equal => return Ok(None),
+            std::cmp::Ordering::Less => return Err(refused()),
+            std::cmp::Ordering::Greater => {}
+        }
+        if !loaded.manifest().is_some_and(|m| m.roles == [Role::Series])
+            || manifest.roles != [Role::Series]
+            || self.plugins.contains_key(id)
+            || self.drawings.plugins.contains_key(id)
+            || self.graph.descriptions().any(|(_, d)| d.kind == *id)
+            || self
+                .unbuilt_nodes()
+                .iter()
+                .any(|entry| entry.node.description.kind == *id)
+        {
+            return Err(refused());
+        }
+        Ok(read.schema.as_ref())
     }
-    let (old, new) = (settings_version(loaded.schema()), settings_version(schema));
-    if old != new {
-        return Err(ReloadRefused::SettingsVersion { loaded: old, new });
-    }
-    Ok(())
 }
 
 #[cfg(test)]

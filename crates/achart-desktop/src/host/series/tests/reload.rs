@@ -81,6 +81,7 @@ fn a_reload_draws_the_series_on_the_new_module_with_their_settings() {
     };
     assert_eq!(loaded.plugin, PLUGIN);
     assert_eq!(loaded.result.unwrap(), Some(reloaded));
+    assert!(host.series().bound(plugin).is_none());
     assert!(
         draws_as(&mut host, &mut view, chart),
         "the new module draws the bars half as wide"
@@ -156,9 +157,40 @@ const COMPUTE: StaticManifest = StaticManifest {
     name: None,
 };
 
-/// A settings schema at settings version 2 with no fields, as MessagePack: `[2, [], [], []]`.
-/// The histogram's is version 1.
-const SCHEMA_VERSION_2: &[u8] = &[0x94, 2, 0x90, 0x90, 0x90];
+const MIXED: StaticManifest = StaticManifest {
+    roles: &[Role::Series, Role::Compute],
+    ..COMPUTE
+};
+
+mod upgrade;
+
+#[test]
+fn a_loaded_tool_with_the_same_id_blocks_a_series_only_upgrade() {
+    const TOOL: StaticManifest = StaticManifest {
+        roles: &[Role::Tool],
+        ..COMPUTE
+    };
+    let (mut host, _, _) = histograms("series-upgrade-tool");
+    let tool = with_section(
+        &wasm("achart-plugin-trendline"),
+        manifest::SECTION,
+        &encoded!(TOOL),
+    )
+    .unwrap();
+    assert_eq!(host.load_tool_plugin(&tool).unwrap(), PLUGIN);
+    host.set_active_tool(Some(PLUGIN)).unwrap();
+
+    let result = host.begin_reload(PLUGIN, upgrade::build(), &Approval::default());
+    assert!(matches!(
+        result,
+        Err(DesktopError::Reload(ReloadRefused::SettingsVersion {
+            loaded: 1,
+            new: 2
+        }))
+    ));
+    assert!(!host.is_compiling(PLUGIN));
+    assert_eq!(host.active_tool(), Some(PLUGIN));
+}
 
 #[test]
 fn a_module_that_cannot_replace_the_series_kinds_is_refused() {
@@ -181,8 +213,8 @@ fn a_module_that_cannot_replace_the_series_kinds_is_refused() {
             },
         ),
         (
-            "another settings version",
-            with_section(&next_build(), settings_schema::SECTION, SCHEMA_VERSION_2).unwrap(),
+            "an upgrade that adds another role",
+            with_section(&upgrade::build(), manifest::SECTION, &encoded!(MIXED)).unwrap(),
             ReloadRefused::SettingsVersion { loaded: 1, new: 2 },
         ),
     ];

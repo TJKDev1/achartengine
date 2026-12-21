@@ -231,26 +231,25 @@ impl SeriesKinds for HostKinds<'_> {
             SeriesKind::Native { start, .. } => {
                 Ok(Box::new(NativeSeries::new(start(), decode_settings)))
             }
-            SeriesKind::Plugin { module, .. } => {
-                let limits = Limits {
-                    fuel: FUEL_PER_REQUEST,
-                    memory_bytes: MEMORY_BYTES,
-                    deadline_ticks: None,
-                };
-                match PluginSeries::start_with_limits(
-                    self.runtime,
-                    module,
-                    limits,
-                    kind,
-                    FUEL_PER_REQUEST,
-                ) {
-                    Ok(series) => Ok(Box::new(PluginInstance(series))),
-                    Err(error) => Err(error.to_string()),
-                }
-            }
+            SeriesKind::Plugin { module, .. } => start_plugin(self.runtime, module, kind),
         };
         Some(started)
     }
+}
+
+pub(super) fn start_plugin(
+    runtime: &WasmtimeRuntime,
+    module: &<WasmtimeRuntime as Runtime>::Module,
+    kind: &str,
+) -> Result<Box<dyn SeriesInstance>, String> {
+    let limits = Limits {
+        fuel: FUEL_PER_REQUEST,
+        memory_bytes: MEMORY_BYTES,
+        deadline_ticks: None,
+    };
+    let series = PluginSeries::start_with_limits(runtime, module, limits, kind, FUEL_PER_REQUEST)
+        .map_err(|error| error.to_string())?;
+    Ok(Box::new(PluginInstance(series)))
 }
 
 /// Decodes a series' settings as the graph holds them, a MessagePack map.

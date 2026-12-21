@@ -571,8 +571,8 @@ more when `Approval::newly_asked` isn't empty. The app then shows the permission
 begins the reload again with the approval the user gives, so a reload never widens grants
 without the user, and a permission they declined doesn't make them answer again. A higher settings
 version can migrate live for a node plugin (compute, sink or panel) with no open catalog
-or palette instance. Downgrades and plugins that also
-run as a series, shell or tool still need a restart.
+or palette instance, or for a standalone series plugin. Downgrades, shells, tools and
+plugins combining series with another role still need a restart.
 
 **On a settings upgrade (#331).** The host resolves the plugin's layers when compilation
 finishes, including inactive rules and nodes that failed to build on open. It starts each
@@ -624,15 +624,37 @@ the watch. A file past `MAX_PLUGIN_BYTES` isn't read.
 
 **Series plugins (#644).** A series plugin is loaded apart from these, into the host's series
 kinds (ADR 0065), and `begin_reload` and `watch_plugin_file` reach it too: a plugin that is only a
-series, or one with node and series roles. Before the compile, the module must keep the series
-role and the series kind's settings version, or the reload is refused as `OtherRole` (with
-`loaded` the series role) or `SettingsVersion`; a series runs with no permissions, so the approval
-is checked only for a plugin that is also a node plugin.
+series, or one with node and series roles. The module must keep the series role. A series
+runs with no permissions, so the approval is checked only for a plugin that is also a node plugin.
 
-When the module arrives, the series kind takes it and its settings schema, which the settings
-stack and `settings_schemas` read from then on. The host drops the running series of the kind,
-so at the next frame each starts on the new module with the settings the graph holds.
+For a higher settings version, both manifests must list only the series role. The host checks
+again when compilation finishes, including for nodes of that kind added or left unbuilt in
+the meantime. It resolves layers and series settings as on open (ADR 0062). A cache from
+a newer version stays untouched and takes no part in the upgrade. A cache without a version
+binds as saved. A malformed cache at a supported version stops the upgrade.
 
+The host starts the new module even if no series is live. A startup trap stops the upgrade.
+As on load, refusing Bind with defaults and no inputs only excludes the kind from the chart
+types. A live series may supply settings and inputs that the probe lacks.
+
+Before committing, the host starts each replacement and calls `PreparedSeries::bind` with
+the proposed settings and current outputs. Outputs without a schema wait for one as at a
+frame (ADR 0065). A failure to compile, resolve, start, bind a replacement, fit available
+outputs or commit leaves the graph, history, module and running instances in place.
+File writes and external service calls cannot be undone.
+
+`Graph::migrate_series` journals the new settings and layers outside undo history, preserving
+ids, order, bound outputs, owners and placements. The host checks both history stacks against
+the original layers and series versions, even for a kind with no live series. Loss reports
+and backups follow the node upgrade rules above. After commit the host drops all old instances
+of the kind. `PreparedSeries::install` installs the bound replacements and requests all rows
+for their first Feed. A newer cache has no prepared replacement. At the next frame the new
+module tries its unchanged bytes normally. If Bind fails, the host reports a series problem
+and keeps the saved bytes and version. As with Feed and Draw failures, this does not undo
+the upgrade (ADR 0065).
+
+At the same settings version the host drops the running series of the kind when the module
+arrives. Each starts on the new module at the next frame with the settings the graph holds.
 Starting the series again changes nothing in the graph and adds no undo step: the `Reload` step
 holds the restarted nodes only, and undoing it, or any step before it, leaves the series on the
 new module. `Reloaded::series` lists the series that start again.

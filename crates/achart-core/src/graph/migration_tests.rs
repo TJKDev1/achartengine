@@ -1,4 +1,4 @@
-//! Live node migrations and their journal (ADR 0062).
+//! Live settings migrations and their journal (ADR 0062).
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -445,4 +445,66 @@ fn migration_returns_a_failed_activation_to_its_empty_slot() {
     assert_eq!(graph.edits, pending);
     assert!(graph.take_dropped().is_empty());
     assert!(graph.redo(&mut build).unwrap().is_step());
+}
+
+#[test]
+fn a_series_migration_can_change_just_the_version_or_just_the_bytes() {
+    use alloc::collections::BTreeMap;
+
+    use super::series_tests::line;
+    let mut graph = Graph::new();
+    let id = graph.add_series(line(1, None, &[])).unwrap();
+    for byte in [1, 2] {
+        graph
+            .migrate_series(2, |_| Some(vec![byte]), &BTreeMap::new(), |_, _| None)
+            .unwrap();
+        let saved = graph.series(id).unwrap();
+        assert_eq!(saved.settings_version, Some(2));
+        assert_eq!(saved.settings, [byte]);
+    }
+}
+
+#[test]
+fn series_migration_journals_settings_and_keeps_unrelated_steps() {
+    use super::series_tests::line;
+    let mut graph = Graph::new();
+    let id = graph.add_series(line(1, None, &[])).unwrap();
+    let other = graph.add_series(line(3, None, &[])).unwrap();
+    graph.set_layer(vec![1], layer(1)).unwrap();
+    assert!(graph.undo(&mut build).unwrap().is_step());
+    let before = graph.save();
+    let invalid = [(vec![], Some(layer(2)))].into();
+    assert_eq!(
+        graph.migrate_series(2, |_| Some(vec![2]), &invalid, |_, _| None),
+        Err(MigrationError::Layer(vec![]))
+    );
+    assert_eq!(graph.save(), before);
+    let edits = [(vec![2], Some(layer(2)))].into();
+    let dropped = graph
+        .migrate_series(
+            2,
+            |series| (series == id).then(|| vec![2]),
+            &edits,
+            |_, _| None,
+        )
+        .unwrap();
+    assert_eq!(
+        dropped,
+        Some(HistoryDropped::Mismatched { undo: 1, redo: 0 })
+    );
+    let mut expected = line(2, None, &[]);
+    expected.settings_version = Some(2);
+    assert_eq!(graph.series(id), Some(&expected));
+    assert_eq!(graph.series(other), Some(&line(3, None, &[])));
+    assert_eq!(graph.layer(&[2]), Some(&layer(2)));
+    assert!(graph.can_redo());
+    assert!(graph.undo(&mut build).unwrap().is_step());
+    assert!(graph.series(other).is_none());
+    assert!(!graph.can_undo());
+    graph.step(Timestamp(1)).unwrap();
+    let mut replayed = Graph::new();
+    for step in &graph.journal().steps {
+        replayed.replay(step, &mut build).unwrap();
+    }
+    assert_eq!(replayed.save(), graph.save());
 }

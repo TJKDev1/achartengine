@@ -68,6 +68,33 @@ impl Graph {
             current.queue = SeriesQueue::new(series.inputs.len());
         }
         let old = mem::replace(&mut current.series, series.clone());
+        self.record_series_change(id, series, old);
+        Ok(())
+    }
+
+    pub(super) fn update_series_settings(
+        &mut self,
+        version: u32,
+        mut settings: impl FnMut(SeriesId) -> Option<Vec<u8>>,
+    ) {
+        let mut changes = Vec::new();
+        for entry in &mut self.series {
+            if let Some(bytes) = settings(entry.id) {
+                let series = &mut entry.series;
+                if series.settings_version != Some(version) || series.settings != bytes {
+                    let old = series.clone();
+                    series.settings = bytes;
+                    series.settings_version = Some(version);
+                    changes.push((entry.id, series.clone(), old));
+                }
+            }
+        }
+        for (id, series, old) in changes {
+            self.record_series_change(id, series, old);
+        }
+    }
+
+    fn record_series_change(&mut self, id: SeriesId, series: Series, old: Series) {
         self.record(
             HostEdit::SetSeries {
                 id,
@@ -75,7 +102,6 @@ impl Graph {
             },
             vec![InverseEdit::SetSeries { id, series: old }],
         );
-        Ok(())
     }
 
     /// Takes series `id` out of the graph and returns it, or `None` if there is no such series.

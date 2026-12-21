@@ -22,8 +22,8 @@ pub mod testing;
 
 pub use chart::{ChartView, DrawingPane, Inspected, Part, PlotPoint, naming_settings};
 pub use series::{
-    Clock, DRAW_BUDGET_NANOS, DecodeSettings, FRAMES_OVER_BUDGET, NativeSeries, Problem,
-    SeriesInstance, SeriesInstances, SeriesKinds, SeriesProblem,
+    Clock, DRAW_BUDGET_NANOS, DecodeSettings, FRAMES_OVER_BUDGET, NativeSeries, PreparedSeries,
+    Problem, SeriesInstance, SeriesInstances, SeriesKinds, SeriesProblem,
 };
 
 use achart_view::{Area, ScaleError, Span};

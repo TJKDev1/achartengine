@@ -2,13 +2,25 @@
 
 use std::collections::BTreeMap;
 
+use achart_chart::{PreparedSeries, Problem};
 use achart_core::{
-    Graph, HistoryDropped, NodeError, NodeMigration, SavedHistory, SavedNode, SettingsLayer,
-    Unbuilt,
+    Graph, HistoryDropped, NodeError, NodeMigration, SavedHistory, SavedNode, SeriesId,
+    SettingsLayer, Unbuilt,
 };
+use achart_host::Runtime;
 use achart_host::settings_schema::SettingsSchema;
+use achart_host_wasmtime::WasmtimeRuntime;
 
-use super::{Host, LayerMigration, LayerTarget, SavedLayers, history_mismatch, upgrade_layer};
+use crate::host::series::start_plugin;
+
+use super::{
+    Host, LayerMigration, LayerTarget, Refresh, SavedLayers, history_mismatch, upgrade_layer,
+};
+
+struct UpgradedLayers {
+    edits: BTreeMap<Vec<u8>, Option<SettingsLayer>>,
+    changes: Vec<LayerMigration>,
+}
 
 impl Host {
     pub(in crate::host) fn node_upgrade(
@@ -17,7 +29,111 @@ impl Host {
         schema: &SettingsSchema,
     ) -> Result<(NodeMigration, Vec<LayerMigration>), NodeError> {
         let mut plan = NodeMigration::default();
-        let mut layers = self.upgrade_layers(plugin, schema.version, &mut plan);
+        let layers = self.upgrade_layers(plugin, schema.version, &mut plan);
+        for (id, description) in self.graph.descriptions().filter(|(_, d)| d.kind == plugin) {
+            plan.replace.push(SavedNode {
+                id,
+                description: description.clone(),
+            });
+        }
+        let upgraded = self.resolve_upgrade(plugin, schema, layers, |saved| {
+            let live = plan.replace.iter_mut().map(|node| {
+                let owner = self.graph.owner(node.id);
+                (node, owner)
+            });
+            for (node, owner) in
+                live.chain(plan.activate.iter_mut().map(|(node, owner)| (node, *owner)))
+            {
+                saved
+                    .refresh_node(schema, node.id, owner, &mut node.description)
+                    .ok_or_else(|| NodeError {
+                        message: format!("cannot resolve settings for {} of {plugin}", node.id),
+                    })?;
+            }
+            Ok(())
+        })?;
+        plan.layers = upgraded.edits;
+        Ok((plan, upgraded.changes))
+    }
+
+    pub(in crate::host) fn series_upgrade(
+        &mut self,
+        plugin: &str,
+        schema: &SettingsSchema,
+        module: &<WasmtimeRuntime as Runtime>::Module,
+    ) -> Result<crate::Reloaded, crate::DesktopError> {
+        let layers = self.plugin_layers(plugin);
+        let mut prepared = Vec::new();
+        let mut updates = BTreeMap::<SeriesId, _>::new();
+        let upgraded = self.resolve_upgrade(plugin, schema, layers, |saved| {
+            for (id, current) in self
+                .graph
+                .series_in_order()
+                .filter(|(_, s)| s.kind == plugin)
+            {
+                // An older module cannot interpret a future cache, even to bind it.
+                if current.settings_version.is_some_and(|v| v > schema.version) {
+                    continue;
+                }
+                let refresh =
+                    saved
+                        .refresh_series(schema, id, current)
+                        .ok_or_else(|| NodeError {
+                            message: format!(
+                                "cannot resolve settings for series {id:?} of {plugin}"
+                            ),
+                        })?;
+                let settings = match refresh {
+                    Refresh::Rewritten(bytes) => updates.entry(id).or_insert(bytes),
+                    Refresh::Unchanged => &current.settings,
+                };
+                let replacement = start_plugin(&self.runtime, module, plugin)
+                    .map_err(Problem::Start)
+                    .and_then(|instance| PreparedSeries::bind(&self.graph, id, settings, instance))
+                    .map_err(|problem| NodeError {
+                        message: format!("series {id:?} of {plugin}: {problem}"),
+                    })?;
+                prepared.push(replacement);
+            }
+            Ok(())
+        })?;
+        let history_dropped = self
+            .graph
+            .migrate_series(
+                schema.version,
+                |id| updates.remove(&id),
+                &upgraded.edits,
+                |graph, history| {
+                    history_mismatch(
+                        |key| graph.layer(key),
+                        history,
+                        |kind| (kind == plugin).then_some(schema.version),
+                        |kind| (kind == plugin).then_some(schema),
+                    )
+                },
+            )
+            .map_err(crate::DesktopError::Migration)?;
+        // Drop even instances with newer saved settings. They have no prepared
+        // replacement, so the next frame tries their untouched bytes on the new module.
+        self.series.drop_kind(plugin);
+        for replacement in prepared {
+            replacement.install(&mut self.graph, &mut self.series);
+        }
+        Ok(crate::Reloaded {
+            migrated_layers: upgraded.changes,
+            history_dropped,
+            ..crate::Reloaded::default()
+        })
+    }
+
+    fn resolve_upgrade(
+        &self,
+        plugin: &str,
+        schema: &SettingsSchema,
+        mut layers: BTreeMap<Vec<u8>, SettingsLayer>,
+        refresh: impl FnOnce(&mut SavedLayers<'_>) -> Result<(), NodeError>,
+    ) -> Result<UpgradedLayers, NodeError> {
+        let mut edits = BTreeMap::new();
         let mut changes = Vec::new();
         for (key, layer) in &mut layers {
             if layer.version < schema.version
@@ -31,7 +147,7 @@ impl Host {
                 );
             }
             if self.graph.layer(key) != Some(layer) {
-                plan.layers.insert(key.clone(), Some(layer.clone()));
+                edits.insert(key.clone(), Some(layer.clone()));
             }
         }
         let charts = self
@@ -46,29 +162,25 @@ impl Host {
             layers: &layers,
             shadowed: BTreeMap::new(),
         };
-        for (id, description) in self.graph.descriptions().filter(|(_, d)| d.kind == plugin) {
-            plan.replace.push(SavedNode {
-                id,
-                description: description.clone(),
-            });
-        }
-        let live = plan.replace.iter_mut().map(|node| {
-            let owner = self.graph.owner(node.id);
-            (node, owner)
-        });
-        for (node, owner) in
-            live.chain(plan.activate.iter_mut().map(|(node, owner)| (node, *owner)))
-        {
-            saved
-                .refresh_node(schema, node.id, owner, &mut node.description)
-                .ok_or_else(|| NodeError {
-                    message: format!("cannot resolve settings for {} of {plugin}", node.id),
-                })?;
-        }
+        refresh(&mut saved)?;
         for (key, layer) in saved.shadowed.into_values() {
-            plan.layers.insert(key, Some(layer));
+            edits.insert(key, Some(layer));
         }
-        Ok((plan, saved.changes))
+        Ok(UpgradedLayers {
+            edits,
+            changes: saved.changes,
+        })
+    }
+
+    fn plugin_layers(&self, plugin: &str) -> BTreeMap<Vec<u8>, SettingsLayer> {
+        let mut layers = BTreeMap::new();
+        for (key, layer) in self.graph.layers() {
+            if LayerTarget::from_key(key, layer.scope).is_some_and(|target| target.plugin == plugin)
+            {
+                layers.insert(key.to_vec(), layer.clone());
+            }
+        }
+        layers
     }
 
     fn upgrade_layers(
@@ -77,13 +189,7 @@ impl Host {
         version: u32,
         plan: &mut NodeMigration,
     ) -> BTreeMap<Vec<u8>, SettingsLayer> {
-        let mut layers = BTreeMap::new();
-        for (key, layer) in self.graph.layers() {
-            if LayerTarget::from_key(key, layer.scope).is_some_and(|target| target.plugin == plugin)
-            {
-                layers.insert(key.to_vec(), layer.clone());
-            }
-        }
+        let mut layers = self.plugin_layers(plugin);
         for entry in self
             .unbuilt_nodes()
             .iter()

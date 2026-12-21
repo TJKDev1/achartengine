@@ -113,8 +113,11 @@ impl Host {
         let mut rewritten_series = Vec::new();
         for entry in &mut graph.series {
             if let Some(schema) = self.series_schema(&entry.series.kind)
-                && saved.refresh_series(schema, entry.id, &mut entry.series)
+                && let Some(Refresh::Rewritten(bytes)) =
+                    saved.refresh_series(schema, entry.id, &entry.series)
             {
+                entry.series.settings = bytes;
+                entry.series.settings_version = Some(schema.version);
                 rewritten_series.push(entry.id);
             }
         }
@@ -244,10 +247,10 @@ impl SavedLayers<'_> {
         &mut self,
         schema: &SettingsSchema,
         id: SeriesId,
-        series: &mut Series,
-    ) -> bool {
+        series: &Series,
+    ) -> Option<Refresh<Vec<u8>>> {
         let Some(version) = series.settings_version else {
-            return false;
+            return Some(Refresh::Unchanged);
         };
         let cache = Cache {
             subject: Subject::Series(id),
@@ -255,15 +258,7 @@ impl SavedLayers<'_> {
             version,
             settings: &series.settings,
         };
-        // Opening keeps the saved series on failure as well as when nothing changed.
-        let Some(Refresh::Rewritten(bytes)) =
-            refresh_cache(schema, &cache, series.owner, None, self)
-        else {
-            return false;
-        };
-        series.settings = bytes;
-        series.settings_version = Some(schema.version);
-        true
+        refresh_cache(schema, &cache, series.owner, None, self)
     }
 }
 

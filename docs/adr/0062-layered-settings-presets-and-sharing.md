@@ -480,9 +480,16 @@ node whose description doesn't match, such as one edited by hand.
 An upgrade of a plugin while the app runs, by an install or a hot reload
 ([ADR 0034](0034-node-usage-and-hot-reload.md)), that changes the settings version migrates the
 open workspace's layers the same way, and rebuilds the plugin's nodes from the new resolution
-outside the undo history. The host then sets the history again as a load does, so a history that
-names the plugin's old settings version is dropped, with the report. A reload that keeps the
-settings version stays one undo step, as 0034 has it.
+outside the undo history. For a standalone series plugin, `PreparedSeries::bind` checks each
+replacement against the proposed settings and current outputs before the graph commits.
+Only then does `PreparedSeries::install` put the bound instances into service. A cache newer
+than the incoming schema keeps its bytes and version. The host drops its old instance on
+success and tries the saved settings at the next frame ([ADR 0074](0074-developer-control-channel.md)).
+
+A failed upgrade keeps the running graph, history, module and instances. On success the host
+sets the history as a load does, so a history that names the plugin's old settings version is
+dropped, with the report. At the same settings version, restarting nodes stays one undo step
+as 0034 has it, and restarting series adds none.
 
 ### What the schema tells a form
 
