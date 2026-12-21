@@ -79,6 +79,9 @@ pub struct achart_text::FontSelection
 impl achart_text::FontSelection
 pub fn achart_text::FontSelection::fonts(&self) -> &[achart_text::PreparedFont]
 pub fn achart_text::FontSelection::missing_families(&self) -> &[alloc::string::String]
+impl achart_text::FontSelection
+pub fn achart_text::FontSelection::measure(&self, &achart_draw::text::Run<'_>, f64) -> achart_draw::text::Metrics
+pub fn achart_text::FontSelection::place(&self, achart_draw::Point, &str, f32) -> alloc::vec::Vec<(&achart_text::PreparedFont, achart_text::PlacedGlyph)>
 impl core::clone::Clone for achart_text::FontSelection
 pub fn achart_text::FontSelection::clone(&self) -> Self
 impl core::fmt::Debug for achart_text::FontSelection

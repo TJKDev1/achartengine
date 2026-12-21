@@ -5,6 +5,8 @@
 //! masks into its glyph atlas and `achart-render-cpu` blends them into its pixmap.
 //! Plugins never ship fonts (DESIGN §4.2).
 
+#[cfg(test)]
+mod fallback_tests;
 mod glyph;
 mod measure;
 mod registry;
@@ -167,31 +169,13 @@ impl PreparedFont {
     /// digits, runs left to right.
     #[must_use]
     pub fn place(&self, origin: Point, content: &str, size: f32) -> Vec<PlacedGlyph> {
-        // From the smallest normal `f32` up, which also rules out zero, negatives and NaN.
-        let drawable = (f32::MIN_POSITIVE..=MAX_SIZE).contains(&size)
-            && origin.x.is_finite()
-            && origin.y.is_finite();
-        if !drawable {
-            return Vec::new();
-        }
-        let shaped = shape::shape_run(&self.face, content, size);
-        shaped
-            .glyphs
-            .into_iter()
-            .map(|glyph| {
-                let x = origin.x + glyph.x;
-                let whole_x = x.floor();
-                PlacedGlyph {
-                    key: GlyphKey {
-                        glyph: glyph.id,
-                        size: size.to_bits(),
-                        step: subpixel_step(x - whole_x),
-                    },
-                    x: whole_x,
-                    y: (origin.y + glyph.y).round(),
-                }
-            })
-            .collect()
+        place(
+            std::slice::from_ref(self),
+            origin,
+            content,
+            size,
+            |_, glyph| glyph,
+        )
     }
 
     /// The coverage mask of the glyph `key` names. `None` for a glyph with no ink, such as a
@@ -219,8 +203,69 @@ impl PreparedFont {
     /// start and end.
     #[must_use]
     pub fn measure(&self, run: &Run<'_>, scale: f64) -> Metrics {
-        measure::measure(&self.face, run, scale)
+        measure::measure(std::slice::from_ref(self), run, scale)
     }
+}
+
+impl FontSelection {
+    /// Places text in visual order with the font that draws each glyph.
+    ///
+    /// Call `font.draw(glyph.key)` and cache by `(font.id(), glyph.key)`.
+    /// Units and limits match [`PreparedFont::place`].
+    #[must_use]
+    pub fn place(
+        &self,
+        origin: Point,
+        content: &str,
+        size: f32,
+    ) -> Vec<(&PreparedFont, PlacedGlyph)> {
+        place(self.fonts(), origin, content, size, |font, glyph| {
+            (font, glyph)
+        })
+    }
+
+    /// Measures with the same cluster fallback as [`Self::place`]. The selection supplies
+    /// the families and weight. Ascent and descent span the fonts used, or the first font
+    /// for empty text. Units and limits match [`PreparedFont::measure`].
+    #[must_use]
+    pub fn measure(&self, run: &Run<'_>, scale: f64) -> Metrics {
+        measure::measure(self.fonts(), run, scale)
+    }
+}
+
+fn place<'a, T>(
+    fonts: &'a [PreparedFont],
+    origin: Point,
+    content: &str,
+    size: f32,
+    emit: impl Fn(&'a PreparedFont, PlacedGlyph) -> T,
+) -> Vec<T> {
+    // From the smallest normal `f32` up, which also rules out zero, negatives and NaN.
+    let drawable = (f32::MIN_POSITIVE..=MAX_SIZE).contains(&size)
+        && origin.x.is_finite()
+        && origin.y.is_finite();
+    if !drawable {
+        return Vec::new();
+    }
+    let shaped = shape::shape_run(fonts, content, size);
+    shaped
+        .glyphs
+        .into_iter()
+        .map(|glyph| {
+            let x = origin.x + glyph.x;
+            let whole_x = x.floor();
+            let placed = PlacedGlyph {
+                key: GlyphKey {
+                    glyph: glyph.id,
+                    size: size.to_bits(),
+                    step: subpixel_step(x - whole_x),
+                },
+                x: whole_x,
+                y: (origin.y + glyph.y).round(),
+            };
+            emit(glyph.font, placed)
+        })
+        .collect()
 }
 
 /// The subpixel step nearest below `fraction`, a part of a pixel from 0 up to 1.

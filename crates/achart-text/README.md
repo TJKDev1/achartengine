@@ -22,6 +22,13 @@ unavailable names in `missing_families()` and keeps the selected instances in `f
 followed by the closest weight of each registered family in first registration order.
 Remaining faces come last in registration order. Both native renderers still use Inter.
 
+Use the same selection for `selection.measure(&run, scale)` and
+`selection.place(origin, run.content, device_size)`. Placement returns pairs of
+`(&PreparedFont, PlacedGlyph)` in drawing order. Draw each mask with
+`font.draw(glyph.key)`. A missing glyph sends its whole cluster to the next font,
+so a combining mark stays with its base. When no font covers the cluster, the first
+font draws it. The shaper takes one direction for the run.
+
 For installed fonts, pass a discovered catalog to `select_with_system` at setup.
 Generic names match registered fonts only. The catalog caches each selected face across
 requests. Registered families take precedence even when an installed weight is closer.
