@@ -1426,7 +1426,7 @@ pub achart_draw::theme::Layer::bad_values: alloc::vec::Vec<(achart_draw::theme::
 pub achart_draw::theme::Layer::dark: alloc::collections::btree::map::BTreeMap<achart_draw::theme::Token, achart_draw::theme::Value>
 pub achart_draw::theme::Layer::light: alloc::collections::btree::map::BTreeMap<achart_draw::theme::Token, achart_draw::theme::Value>
 pub achart_draw::theme::Layer::name: alloc::string::String
-pub achart_draw::theme::Layer::plugin_values: alloc::collections::btree::map::BTreeMap<(alloc::string::String, core::option::Option<achart_draw::theme::Mode>), achart_draw::theme::Value>
+pub achart_draw::theme::Layer::plugin_values: achart_draw::theme::PluginValues
 pub achart_draw::theme::Layer::renamed: alloc::vec::Vec<alloc::string::String>
 pub achart_draw::theme::Layer::skipped: alloc::vec::Vec<alloc::string::String>
 pub achart_draw::theme::Layer::trusted: bool
@@ -1490,6 +1490,31 @@ impl core::marker::Unpin for achart_draw::theme::Lengths
 impl core::marker::UnsafeUnpin for achart_draw::theme::Lengths
 impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::theme::Lengths
 impl core::panic::unwind_safe::UnwindSafe for achart_draw::theme::Lengths
+pub struct achart_draw::theme::PluginValues(_)
+impl achart_draw::theme::PluginValues
+pub fn achart_draw::theme::PluginValues::insert(&mut self, (alloc::string::String, core::option::Option<achart_draw::theme::Mode>), achart_draw::theme::Value) -> core::option::Option<achart_draw::theme::Value>
+pub fn achart_draw::theme::PluginValues::iter(&self) -> impl core::iter::traits::iterator::Iterator<Item = &((alloc::string::String, core::option::Option<achart_draw::theme::Mode>), achart_draw::theme::Value)>
+pub fn achart_draw::theme::PluginValues::retain(&mut self, impl core::ops::function::FnMut(&str, core::option::Option<achart_draw::theme::Mode>) -> bool)
+impl core::clone::Clone for achart_draw::theme::PluginValues
+pub fn achart_draw::theme::PluginValues::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_draw::theme::PluginValues
+pub fn achart_draw::theme::PluginValues::eq(&self, &Self) -> bool
+impl core::convert::From<alloc::collections::btree::map::BTreeMap<(alloc::string::String, core::option::Option<achart_draw::theme::Mode>), achart_draw::theme::Value>> for achart_draw::theme::PluginValues
+pub fn achart_draw::theme::PluginValues::from(alloc::collections::btree::map::BTreeMap<(alloc::string::String, core::option::Option<achart_draw::theme::Mode>), achart_draw::theme::Value>) -> Self
+impl core::default::Default for achart_draw::theme::PluginValues
+pub fn achart_draw::theme::PluginValues::default() -> Self
+impl core::fmt::Debug for achart_draw::theme::PluginValues
+pub fn achart_draw::theme::PluginValues::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_draw::theme::PluginValues
+impl core::marker::Forget for achart_draw::theme::PluginValues
+impl core::marker::Freeze for achart_draw::theme::PluginValues
+impl core::marker::Move for achart_draw::theme::PluginValues
+impl core::marker::Send for achart_draw::theme::PluginValues
+impl core::marker::Sync for achart_draw::theme::PluginValues
+impl core::marker::Unpin for achart_draw::theme::PluginValues
+impl core::marker::UnsafeUnpin for achart_draw::theme::PluginValues
+impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::theme::PluginValues
+impl core::panic::unwind_safe::UnwindSafe for achart_draw::theme::PluginValues
 pub struct achart_draw::theme::Source
 pub achart_draw::theme::Source::origin: achart_draw::theme::Origin
 pub achart_draw::theme::Source::value: achart_draw::theme::Value

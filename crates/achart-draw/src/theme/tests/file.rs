@@ -179,7 +179,12 @@ fn unused_plugin_overrides_survive_edits_without_resolving() {
         (Some(Mode::Dark), "alpha({color.down}, 0.5)"),
     ] {
         assert_eq!(
-            file.layer.plugin_values.get(&(name.into(), mode)),
+            file.layer
+                .plugin_values
+                .iter()
+                .find_map(|((key, section), value)| {
+                    (key == name && *section == mode).then_some(value)
+                }),
             Some(&value(text))
         );
     }
@@ -207,6 +212,41 @@ fn unused_plugin_overrides_survive_edits_without_resolving() {
         token: ColorToken::Up.into(),
         reason: super::super::Reason::UnknownToken(name.into()),
     }));
+}
+
+#[test]
+fn plugin_values_replace_one_section_and_keep_name_order() {
+    let mut layer = layer("test", &[]);
+    let key = ("plugin/b/x".into(), None);
+    let other = ("plugin/a/x".into(), Some(Mode::Dark));
+    let both = ("plugin/a/x".into(), None);
+    let values = &mut layer.plugin_values;
+    assert_eq!(values.insert(key.clone(), value("1")), None);
+    assert_eq!(values.insert(other.clone(), value("2")), None);
+    assert_eq!(values.insert(both.clone(), value("3")), None);
+    assert_eq!(values.insert(other.clone(), value("4")), Some(value("2")));
+    let map = values
+        .iter()
+        .cloned()
+        .collect::<alloc::collections::BTreeMap<_, _>>();
+    assert_eq!(*values, super::super::PluginValues::from(map));
+    assert_eq!(
+        values.iter().cloned().collect::<alloc::vec::Vec<_>>(),
+        [
+            (both.clone(), value("3")),
+            (other, value("4")),
+            (key, value("1"))
+        ]
+    );
+    values.retain(|name, mode| name == "plugin/a/x" && mode.is_none());
+    assert_eq!(values.iter().count(), 1);
+    assert_eq!(values.iter().next(), Some(&(both, value("3"))));
+}
+
+#[test]
+fn plugin_overrides_note_old_engine_names_in_references() {
+    let file = parse("\"plugin/a/x\" = \"{color.surface}\"").unwrap();
+    assert_eq!(file.layer.renamed, ["color.surface"]);
 }
 
 #[test]
@@ -262,7 +302,10 @@ fn the_warning_limit_does_not_truncate_plugin_overrides() {
         writeln!(text, "\"plugin/a/t{n}\" = 1").unwrap();
     }
     let file = parse(&text).unwrap();
-    assert_eq!(file.layer.plugin_values.len(), ThemeFile::MAX_NOTED + 1);
+    assert_eq!(
+        file.layer.plugin_values.iter().count(),
+        ThemeFile::MAX_NOTED + 1
+    );
     assert_eq!(parse(&file.to_string()).unwrap(), file);
     let theme = file.theme(Mode::Light).unwrap().with(file.layer);
     assert_eq!(

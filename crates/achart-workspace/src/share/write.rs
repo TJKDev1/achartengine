@@ -96,8 +96,8 @@ fn write_theme_modes(out: &mut String, theme: &ThemeFile) {
             || theme
                 .layer
                 .plugin_values
-                .keys()
-                .any(|(_, section)| *section == Some(mode))
+                .iter()
+                .any(|((_, section), _)| *section == Some(mode))
         {
             let _infallible = writeln!(out, "\n[{mode}]");
             write_theme_tokens(out, values);
@@ -107,7 +107,7 @@ fn write_theme_modes(out: &mut String, theme: &ThemeFile) {
 }
 
 fn write_plugin_tokens(out: &mut String, theme: &ThemeFile, section: Option<Mode>) {
-    for ((name, mode), value) in &theme.layer.plugin_values {
+    for ((name, mode), value) in theme.layer.plugin_values.iter() {
         if *mode == section {
             let _infallible = writeln!(
                 out,

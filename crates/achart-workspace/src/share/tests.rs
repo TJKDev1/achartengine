@@ -13,6 +13,15 @@ use super::{
 };
 
 #[test]
+fn shared_plugin_overrides_note_old_engine_names() {
+    let read = ShareFile::parse("A", "\"plugin/a/x\" = \"{color.surface}\"").unwrap();
+    let ShareBody::Theme(theme) = read.file.body else {
+        panic!("expected a theme");
+    };
+    assert_eq!(theme.layer.renamed, ["color.surface"]);
+}
+
+#[test]
 fn shared_plugin_overrides_keep_their_sections() {
     let text = "\"plugin/a/x\" = 1\n[dark]\n\"plugin/a/x\" = \"{color.down}\"\n";
     let read = ShareFile::parse("A", text).unwrap();

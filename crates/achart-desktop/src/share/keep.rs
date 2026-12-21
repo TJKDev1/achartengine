@@ -323,7 +323,7 @@ fn retain_tokens(theme: &mut ThemeFile, keep: &Keep) {
     }
     layer
         .plugin_values
-        .retain(|(name, mode), _| keep.keeps(&token_line(*mode, name)));
+        .retain(|name, mode| keep.keeps(&token_line(mode, name)));
 }
 
 fn retain_preset(preset: &mut PresetShare, keep: &Keep) {

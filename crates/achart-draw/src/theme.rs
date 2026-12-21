@@ -299,7 +299,11 @@ impl Theme {
         for (layer, entry) in self.layers.iter().enumerate() {
             let start = warnings.len();
             // Keys sort by name first, so a token set in several sections warns once.
-            let mut names = entry.plugin_values.keys().map(|(name, _)| name).peekable();
+            let mut names = entry
+                .plugin_values
+                .iter()
+                .map(|((name, _), _)| name)
+                .peekable();
             while let Some(name) = names.next() {
                 if names.peek() == Some(&name) {
                     continue;
@@ -454,7 +458,7 @@ pub struct Layer {
     pub dark: BTreeMap<Token, Value>,
     /// Overrides by full plugin token name and section (`None` for both modes).
     /// Kept for saving, outside the engine token tables used by the resolver.
-    pub plugin_values: BTreeMap<(String, Option<Mode>), Value>,
+    pub plugin_values: PluginValues,
     /// The names the layer's file set that aren't tokens, such as a typo or a token from a newer
     /// engine. [`Theme::warnings`] lists them.
     pub skipped: Vec<String>,
@@ -546,7 +550,7 @@ impl Layer {
         self.values.is_empty()
             && self.light.is_empty()
             && self.dark.is_empty()
-            && self.plugin_values.is_empty()
+            && self.plugin_values.0.is_empty()
     }
 
     /// The values for `mode` alone.
@@ -556,6 +560,43 @@ impl Layer {
             Mode::Light => &self.light,
             Mode::Dark => &self.dark,
         }
+    }
+}
+
+/// A layer's plugin overrides, sorted by full name and then by section.
+/// A sorted list avoids a second copy of the B-tree code in the lite web build (#527).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PluginValues(Vec<((String, Option<Mode>), Value)>);
+
+impl PluginValues {
+    /// The overrides in name order. A section of `None` sets both modes.
+    pub fn iter(&self) -> impl Iterator<Item = &((String, Option<Mode>), Value)> {
+        self.0.iter()
+    }
+
+    /// Sets an override and returns the previous value for that name and section.
+    pub fn insert(&mut self, key: (String, Option<Mode>), value: Value) -> Option<Value> {
+        match self.0.binary_search_by(|(entry, _)| entry.cmp(&key)) {
+            Ok(index) => self
+                .0
+                .get_mut(index)
+                .map(|(_, old)| core::mem::replace(old, value)),
+            Err(index) => {
+                self.0.insert(index, (key, value));
+                None
+            }
+        }
+    }
+
+    /// Keeps the overrides for which `keep` returns true.
+    pub fn retain(&mut self, mut keep: impl FnMut(&str, Option<Mode>) -> bool) {
+        self.0.retain(|((name, mode), _)| keep(name, *mode));
+    }
+}
+
+impl From<BTreeMap<(String, Option<Mode>), Value>> for PluginValues {
+    fn from(values: BTreeMap<(String, Option<Mode>), Value>) -> Self {
+        Self(values.into_iter().collect())
     }
 }
 

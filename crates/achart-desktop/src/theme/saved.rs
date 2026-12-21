@@ -44,6 +44,7 @@ impl ThemeLayer {
                 if achart_draw::theme::is_plugin_token(name)
                     && let Ok(value) = Value::parse(text)
                 {
+                    read.layer.note_old_references(&value);
                     read.layer.plugin_values.insert((name.clone(), mode), value);
                     continue;
                 }
@@ -78,7 +79,7 @@ impl ThemeLayer {
             light: with_unread(&self.layer.light, &self.unread.light),
             dark: with_unread(&self.layer.dark, &self.unread.dark),
         };
-        for ((name, mode), value) in &self.layer.plugin_values {
+        for ((name, mode), value) in self.layer.plugin_values.iter() {
             let part = match mode {
                 None => &mut saved.values,
                 Some(Mode::Light) => &mut saved.light,
@@ -140,11 +141,23 @@ impl ThemeLayer {
             trusted: old.trusted,
             about: old.about,
         };
-        new.plugin_values.extend(plugin_values);
-        new.bad_values.retain(|(token, _)| !sets.contains(token));
         for name in &skipped {
             new.skip(name);
         }
+        for ((name, mode), value) in plugin_values.iter() {
+            // A bad override may still need a warning in another section.
+            if self.unread_part(*mode).remove(name).is_some()
+                && [&self.unread.values, &self.unread.light, &self.unread.dark]
+                    .iter()
+                    .all(|part| !part.contains_key(name))
+            {
+                new.skipped.retain(|skipped| skipped != name);
+            }
+            new.note_old_references(value);
+            new.plugin_values
+                .insert((name.clone(), *mode), value.clone());
+        }
+        new.bad_values.retain(|(token, _)| !sets.contains(token));
         for (token, text) in &bad_values {
             bad_value(&mut new, *token, text);
         }
@@ -153,12 +166,16 @@ impl ThemeLayer {
 
     /// Keeps `name`'s `text` for `mode`, or for both modes, to write back.
     fn keep(&mut self, mode: Option<Mode>, name: &str, text: &str) {
-        let part = match mode {
+        self.unread_part(mode)
+            .insert(name.to_owned(), text.to_owned());
+    }
+
+    fn unread_part(&mut self, mode: Option<Mode>) -> &mut BTreeMap<String, String> {
+        match mode {
             None => &mut self.unread.values,
             Some(Mode::Light) => &mut self.unread.light,
             Some(Mode::Dark) => &mut self.unread.dark,
-        };
-        part.insert(name.to_owned(), text.to_owned());
+        }
     }
 }
 

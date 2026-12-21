@@ -130,12 +130,16 @@ impl ThemeFile {
             .ok_or(Problem::NotAssignment)?;
         if let Some(name) = unquote(name).filter(|name| super::is_plugin_token(name)) {
             let value = read_value(None, value)?;
-            return insert_new(
-                &mut self.layer.plugin_values,
-                (name.to_owned(), section),
-                value,
-                name,
-            );
+            self.layer.note_old_references(&value);
+            if self
+                .layer
+                .plugin_values
+                .insert((name.to_owned(), section), value)
+                .is_some()
+            {
+                return Err(Problem::Repeated(name.to_owned()));
+            }
+            return Ok(());
         }
         let name = unquote(name).unwrap_or(name);
         if let Some(field) = name.strip_prefix("about.") {
@@ -211,8 +215,8 @@ impl fmt::Display for ThemeFile {
                 || self
                     .layer
                     .plugin_values
-                    .keys()
-                    .any(|(_, section)| *section == Some(mode))
+                    .iter()
+                    .any(|((_, section), _)| *section == Some(mode))
             {
                 writeln!(f, "\n[{mode}]")?;
                 write_values(f, values)?;
@@ -438,9 +442,9 @@ fn set_once<T>(slot: &mut Option<T>, value: T, name: &str) -> Result<(), Problem
 
 /// Inserts `value` under `token`, unless `values` already has it, which the file set earlier in
 /// the section as `name`.
-fn insert_new<K: Ord>(
-    values: &mut BTreeMap<K, Value>,
-    token: K,
+fn insert_new(
+    values: &mut BTreeMap<Token, Value>,
+    token: Token,
     value: Value,
     name: &str,
 ) -> Result<(), Problem> {
@@ -454,7 +458,7 @@ fn insert_new<K: Ord>(
 }
 
 fn write_plugins(f: &mut fmt::Formatter<'_>, layer: &Layer, section: Option<Mode>) -> fmt::Result {
-    for ((name, mode), value) in &layer.plugin_values {
+    for ((name, mode), value) in layer.plugin_values.iter() {
         if *mode == section {
             writeln!(f, "\"{name}\" = \"{value}\"")?;
         }

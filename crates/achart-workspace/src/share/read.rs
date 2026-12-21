@@ -212,6 +212,8 @@ struct ParseState {
     seen_need_fields: BTreeMap<String, BTreeSet<String>>,
     warnings: Vec<ShareWarning>,
     theme: ThemeFile,
+    // A share can be 1 MiB. Accumulate in a tree so reverse name order stays cheap.
+    plugin_values: BTreeMap<(String, Option<Mode>), Value>,
     preset: Option<PresetShare>,
     defaults: DefaultsShare,
     study_set: StudySetShare,
@@ -239,6 +241,7 @@ impl ParseState {
                 layer,
                 ..ThemeFile::default()
             },
+            plugin_values: BTreeMap::new(),
             preset: None,
             defaults: DefaultsShare::default(),
             study_set: StudySetShare::default(),
@@ -754,9 +757,8 @@ impl ParseState {
             value: raw,
             error,
         })?;
+        self.theme.layer.note_old_references(&value);
         if self
-            .theme
-            .layer
             .plugin_values
             .insert((name.clone(), mode), value)
             .is_some()
@@ -1073,6 +1075,7 @@ impl ParseState {
     }
 
     fn finish(mut self) -> Result<ReadShare, ShareError> {
+        self.theme.layer.plugin_values = self.plugin_values.into();
         let body = match self.kind {
             ShareKind::Theme => {
                 self.theme.layer.about = self.header.about.clone();
