@@ -89,10 +89,14 @@ impl Host {
             .iter()
             .filter(|e| e.node.description.kind == plugin)
         {
-            // The owner may return on undo. Leave its slot and layers pending until then.
-            // A newer description must also wait for a plugin that can read it.
+            // Without the owner we cannot resolve inherited settings. Keep the saved
+            // description and layers together for a later upgrade or workspace open.
             if entry.owner.is_some_and(|owner| !self.has_owner(owner))
                 || entry.node.description.settings_version > version
+                || entry
+                    .layers
+                    .iter()
+                    .any(|(key, layer)| self.graph.layer(key).unwrap_or(layer).version > version)
             {
                 continue;
             }
