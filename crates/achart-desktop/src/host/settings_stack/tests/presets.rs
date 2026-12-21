@@ -184,6 +184,32 @@ fn preset_errors_name_the_choice_and_explain_read_only_copies() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn listing_and_saving_presets_refuse_links_at_either_folder() {
+    let (mut host, _) = charted("preset-folder-links");
+    let node = host.add_resolved(SMA, None, YourDefaults::none()).unwrap();
+    let root = empty_folder("preset-folder-links-files");
+    let folders = UserShareFolders::beside(&root.join("preferences.toml"));
+    let outside = root.join("elsewhere");
+    fs::create_dir_all(&outside).unwrap();
+    for link in [folders.presets.clone(), folders.presets.join(SMA)] {
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        assert!(matches!(
+            host.presets(SMA, &folders),
+            Err(PresetError::File(crate::ShareFileError::Symlink(path))) if path == link
+        ));
+        assert!(matches!(
+            host.save_preset(node, "fast", &folders, |_| true),
+            Err(PresetError::File(crate::ShareFileError::Symlink(path))) if path == link
+        ));
+        assert!(fs::read_dir(&outside).unwrap().next().is_none());
+        fs::remove_file(link).unwrap();
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn listing_presets_reports_a_file_in_place_of_the_plugin_folder() {
     let (host, _) = charted("preset-directory");
