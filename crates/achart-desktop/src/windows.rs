@@ -2061,6 +2061,9 @@ fn drawing_input(
             if let Some((id, _)) = window.chart_at(event.point, size)
                 && host.drawing_input(id, input)
             {
+                // The editor routes the gesture itself, including its release. Don't leave
+                // the panel router waiting for a release it will never see.
+                window.panel_state.captured = None;
                 window.focus = Some(id);
                 return true;
             }

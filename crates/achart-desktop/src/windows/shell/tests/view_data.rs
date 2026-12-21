@@ -628,6 +628,25 @@ fn drawing_tool_keeps_the_starting_chart_across_a_divider() {
     assert_eq!(app.focus(key), Some(right));
     assert!(!app.host.drawing_captured(right));
     assert_eq!(app.host.active_tool(), None);
+    app.input(key, &press(400.0, 200.0));
+    assert!(app.windows.window(key).unwrap().divider_drag.is_some());
+}
+
+#[test]
+fn drawing_tool_losing_focus_discards_the_unfinished_drag() {
+    let mut app = app_with_trendline("shell-drawing-focus");
+    let (key, chart) = app.chart_window();
+    attach_price_series(&mut app, chart);
+    app.draw(key);
+    app.host.set_active_tool(Some(TRENDLINE)).unwrap();
+    assert!(app.input(key, &press(100.0, 130.0)).used);
+    assert!(app.host.drawing_captured(chart));
+    assert!(app.windows.set_focused(&mut app.host, key, false));
+    assert!(!app.host.drawing_captured(chart));
+    app.windows.set_focused(&mut app.host, key, true);
+    app.input(key, &release(220.0, 210.0));
+    assert_eq!(app.host.graph().drawings().count(), 0);
+    assert_eq!(app.host.active_tool(), Some(TRENDLINE));
 }
 
 #[test]

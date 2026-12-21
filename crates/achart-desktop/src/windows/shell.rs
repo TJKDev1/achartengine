@@ -697,8 +697,10 @@ impl Windows {
     /// panel the items leave out is hidden and keeps running. When shells are enabled and the
     /// shell failed, was set to `"None"`, or the escape hatch is open, the window draws as the
     /// plain window with its host bar above the charts or active panel tab. Apps that never
-    /// enable shells draw as [`Placement`](super::Placement) says, as
-    /// [`draw_measured`](Self::draw_measured) and then [`draw_panels`](Self::draw_panels) do.
+    /// enable shells draw as [`Placement`](super::Placement) says.
+    ///
+    /// Use this call for drawing tools. It draws their overlays and keeps the pane frames
+    /// for input. [`draw`](Self::draw) and [`draw_measured`](Self::draw_measured) skip both.
     ///
     /// # Errors
     ///

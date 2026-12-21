@@ -53,7 +53,8 @@ impl Host {
 
     /// Makes the loaded tool plugin `tool` the one the next press on a chart draws with, or
     /// makes none active with `None`. Changing tools cancels a gesture in progress.
-    /// [`Windows::input`](crate::Windows::input) clears the tool on completion or Escape.
+    /// [`Windows::draw_window`](crate::Windows::draw_window) supplies the plot frames for
+    /// drawing. [`Windows::input`](crate::Windows::input) clears the tool on completion or Escape.
     ///
     /// The shell gets Installed again if that changed what it has, so its rail marks the tool
     /// on the next View. A tool loaded since the shell's last Installed stays unmarked, since
@@ -170,6 +171,18 @@ impl Host {
                 chart.editor = Editor::new(TOLERANCE);
             }
         }
+    }
+
+    /// A window that lost focus may never receive the release. Drop its draft but leave
+    /// the tool available for a fresh press.
+    pub(crate) fn cancel_drawing_drag(&mut self, id: ChartId) -> bool {
+        if let Some(chart) = self.drawings.charts.get_mut(&id)
+            && chart.editor.captured().is_some()
+        {
+            chart.editor = Editor::new(TOLERANCE);
+            return true;
+        }
+        false
     }
 
     pub(crate) fn drawing_captured(&self, id: ChartId) -> bool {
