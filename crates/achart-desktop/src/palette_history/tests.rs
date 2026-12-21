@@ -1288,9 +1288,14 @@ fn symbol_batches_survive_restart_and_obey_preferences() {
     assert!(!file.touch_symbol("a", "pair", Timestamp(3)).unwrap());
     assert!(!file.flush_symbols().unwrap());
     assert!(stage(&mut file, "a").unwrap());
+    let staged = file.clone();
+    assert_eq!(file, staged);
     assert!(file.touch_symbol("a", "pair", Timestamp(5)).unwrap());
+    assert_ne!(file, staged, "only the symbol's last use changed");
     assert!(!cache.exists());
+    let pending = file.clone();
     assert!(file.flush_symbols().unwrap());
+    assert_ne!(file, pending, "only one handle saved the batch");
     assert!(!file.flush_symbols().unwrap());
     assert_eq!(file_names(&folder), ["custom.history.symbols"]);
     let mut file = PaletteHistoryFile::open(&path).unwrap();
