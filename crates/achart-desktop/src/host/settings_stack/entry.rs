@@ -19,6 +19,7 @@ use super::{
 };
 use crate::host::Host;
 use crate::host::factory::{keep_links, node_error};
+use crate::host::wires::{candidates, same_kind};
 
 /// An entry of a source's catalog to open on a chart, and what goes with it (ADR 0067).
 #[derive(Clone, Debug)]
@@ -503,11 +504,13 @@ impl Host {
     /// Where the wires and series bindings of `old` go when `new` takes its place.
     fn moves(&self, old: NodeId, new: &dyn Node) -> Moves {
         let schemas = new.outputs();
-        let ports = (0..)
-            .map_while(|port| {
-                let schema = self.graph.output_schema(old.output(port))?;
-                Some(same_kind(port, schema, &schemas))
-            })
+        let ports = self
+            .graph
+            .outputs(old)
+            .unwrap_or_default()
+            .iter()
+            .enumerate()
+            .map(|(port, schema)| same_kind(port, schema, &schemas))
             .collect();
         let wires = self
             .graph
@@ -523,6 +526,7 @@ impl Host {
             .collect();
         Moves {
             old,
+            declared: schemas,
             ports,
             wires,
             series,
@@ -645,6 +649,8 @@ impl Added {
 /// and what moves.
 struct Moves {
     old: NodeId,
+    /// Feedback reads these even when the new source derives extra columns.
+    declared: Vec<Schema>,
     /// For each output port of the old node, the new node's ports of the same kind, the one of
     /// the same number first.
     ports: Vec<Vec<usize>>,
@@ -659,20 +665,23 @@ impl Moves {
     /// input, and returns those that none could.
     fn rewire(&self, graph: &mut Graph, node: NodeId) -> Vec<Connection> {
         let mut dropped = Vec::new();
-        for wire in &self.wires {
-            let candidates = self
+        for &wire in &self.wires {
+            let ports = self
                 .ports
                 .get(wire.from.port)
                 .map_or(&[][..], Vec::as_slice);
-            let moved = candidates.iter().any(|&port| {
-                let from = node.output(port);
-                match wire.edge {
-                    Edge::Forward => graph.connect(from, wire.to).is_ok(),
-                    Edge::Feedback => graph.connect_feedback(from, wire.to).is_ok(),
-                }
+            let outputs = match wire.edge {
+                Edge::Forward => graph.outputs(node).unwrap_or_default(),
+                Edge::Feedback => &self.declared,
+            };
+            let inputs = graph.inputs(wire.to.node).unwrap_or_default();
+            let choices = candidates(wire.edge, (node, outputs), ports, (wire.to, inputs));
+            let moved = choices.into_iter().any(|choice| match choice.edge {
+                Edge::Forward => graph.connect(choice.from, choice.to).is_ok(),
+                Edge::Feedback => graph.connect_feedback(choice.from, choice.to).is_ok(),
             });
             if !moved {
-                dropped.push(*wire);
+                dropped.push(wire);
             }
         }
         dropped
@@ -706,23 +715,6 @@ impl Moves {
             .and_then(|ports| ports.first())
             .map_or(input, |&port| node.output(port))
     }
-}
-
-/// The ports in `schemas` of the same kind as `old`, an output at `port`: the same key and
-/// tags, which say what the port carries, whatever its columns. The port of the same number
-/// comes first.
-fn same_kind(port: usize, old: &Schema, schemas: &[Schema]) -> Vec<usize> {
-    let kind = |schema: &Schema| schema.key == old.key && schema.tags == old.tags;
-    let same_number = schemas
-        .get(port)
-        .filter(|schema| kind(schema))
-        .map(|_| port);
-    let others = schemas
-        .iter()
-        .enumerate()
-        .filter(|&(other, schema)| other != port && kind(schema))
-        .map(|(other, _)| other);
-    same_number.into_iter().chain(others).collect()
 }
 
 /// Checks that each of `values` holds in `resolved`, from `stack`: none of the layers above the

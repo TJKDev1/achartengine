@@ -795,6 +795,7 @@ mod toggle;
 pub(crate) mod tools;
 mod unload;
 mod watch;
+mod wires;
 
 #[cfg(test)]
 pub(crate) mod tests;
