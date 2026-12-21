@@ -7,10 +7,10 @@
 use std::collections::BTreeMap;
 
 use achart_draw::text::Run;
-use achart_draw::theme::{FontToken, WeightToken};
+use achart_draw::theme::{FontToken, Theme, WeightToken};
 use achart_draw::{Color, Font, Weight};
 use achart_frontend_canvas::{Canvas2d, CanvasFont, LineCap, TextSize};
-use achart_text::{FontId, GlyphKey, GlyphMask, Inter, PreparedFont};
+use achart_text::{FontId, FontRegistry, GlyphKey, GlyphMask, PreparedFont};
 use tiny_skia::{
     ColorU8, FillRule, Mask, Paint, PathBuilder, Pixmap, PixmapPaint, Point, Stroke, StrokeDash,
     Transform,
@@ -19,7 +19,8 @@ use tiny_skia::{
 /// A canvas that draws into a pixmap.
 pub(crate) struct SkiaCanvas<'a> {
     pixmap: Pixmap,
-    font: &'a Inter,
+    theme: &'a Theme,
+    fonts: &'a FontRegistry,
     /// Every glyph drawn so far, `None` for one with no ink.
     masks: BTreeMap<(FontId, GlyphKey), Option<GlyphMask>>,
     path: PathBuilder,
@@ -78,11 +79,12 @@ impl Default for State {
 }
 
 impl<'a> SkiaCanvas<'a> {
-    /// A canvas that draws on `pixmap` and draws text in `font`.
-    pub(crate) fn new(pixmap: Pixmap, font: &'a Inter) -> Self {
+    /// A canvas that draws on `pixmap` and selects text faces from `fonts`.
+    pub(crate) fn new(pixmap: Pixmap, theme: &'a Theme, fonts: &'a FontRegistry) -> Self {
         Self {
             pixmap,
-            font,
+            theme,
+            fonts,
             masks: BTreeMap::new(),
             path: PathBuilder::new(),
             state: State::default(),
@@ -273,8 +275,8 @@ impl Canvas2d for SkiaCanvas<'_> {
         let origin = achart_draw::Point::new(origin.x, origin.y);
         let size = self.state.font_size * self.scale();
         let color = self.state.fill;
-        let font = self.font.prepared();
-        for glyph in font.place(origin, text, size) {
+        let fonts = crate::selection(self.theme, self.fonts, &self.state.run(text));
+        for (font, glyph) in fonts.place(origin, text, size) {
             let Some(mask) = self.mask(font, glyph.key) else {
                 continue;
             };
@@ -286,7 +288,8 @@ impl Canvas2d for SkiaCanvas<'_> {
     /// Measures `text` in the font as it is drawn at the transform's scale.
     fn measure_text(&mut self, text: &str) -> TextSize {
         let run = self.state.run(text);
-        let metrics = self.font.measure(&run, f64::from(self.scale()));
+        let metrics =
+            crate::selection(self.theme, self.fonts, &run).measure(&run, f64::from(self.scale()));
         TextSize {
             width: f64::from(metrics.advance),
             ascent: f64::from(metrics.ascent),
