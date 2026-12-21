@@ -94,31 +94,24 @@ fn push_px(out: &mut String, size: f32) {
     push_u64(out, whole);
     if frac != 0 {
         out.push('.');
-        for scale in [1_000, 100, 10, 1] {
-            if frac == 0 {
-                break;
-            }
-            let digit = u8::try_from(frac / scale).unwrap_or(0);
-            out.push(char::from(b'0' + digit));
-            frac %= scale;
+        while frac != 0 {
+            frac *= 10;
+            push_digit(out, frac / 10_000);
+            frac %= 10_000;
         }
     }
 }
 
-fn push_u64(out: &mut String, mut value: u64) {
-    let mut buf = [b'0'; 20];
-    let mut len = 0;
-    for slot in &mut buf {
-        *slot = b'0' + u8::try_from(value % 10).unwrap_or(0);
-        len += 1;
-        value /= 10;
-        if value == 0 {
-            break;
-        }
+// Emit the leading digits first, at most 20 calls for a u64.
+fn push_u64(out: &mut String, value: u64) {
+    if value >= 10 {
+        push_u64(out, value / 10);
     }
-    for &byte in buf.get(..len).unwrap_or_default().iter().rev() {
-        out.push(char::from(byte));
-    }
+    push_digit(out, value % 10);
+}
+
+fn push_digit(out: &mut String, digit: u64) {
+    out.push(char::from(b'0' + u8::try_from(digit).unwrap_or(0)));
 }
 
 /// CSS colours use two hex digits per byte. Escaped control characters
