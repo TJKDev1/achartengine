@@ -20,7 +20,7 @@ use achart_workspace::{
 use crate::host::factory::LoadReport;
 use crate::settings::{backup_path, keep_original};
 use crate::storage::{STORE_FILE, names_a_plugin, write_synced};
-use crate::{Host, LayerTarget};
+use crate::{Host, LayerTarget, TargetScope, Variant};
 
 /// The file in a workspace's folder that holds the graph and the windows.
 pub const WORKSPACE_FILE: &str = "workspace.json";
@@ -32,7 +32,7 @@ pub const PLUGINS_FOLDER: &str = "plugins";
 pub struct LayerMigration {
     /// Which plugin and rule changed.
     pub target: LayerTarget,
-    /// The settings version in the file.
+    /// The settings version before this migration.
     pub from: u32,
     /// The installed settings version.
     pub to: u32,
@@ -204,6 +204,8 @@ pub(crate) struct WorkspaceFile {
     folder: PathBuf,
     bytes: Vec<u8>,
     layers: BTreeMap<Vec<u8>, SettingsLayer>,
+    // A saved node can carry its settings directly, without a separate layer.
+    node_versions: BTreeMap<Vec<u8>, u32>,
     // Losses on open still need a backup if the user later removes the layer or plugin.
     lost: BTreeMap<Vec<u8>, (String, u32)>,
     // Schema versions that would drop values from the saved layer at each key.
@@ -213,14 +215,41 @@ pub(crate) struct WorkspaceFile {
 
 impl WorkspaceFile {
     pub(crate) fn record_upgrade(&mut self, changes: &[LayerMigration]) {
-        for (key, loss) in losses_on_open(changes) {
-            self.lost.entry(key).or_insert(loss);
+        // The live version can be ahead of the file. A rule created since the last
+        // save has nothing to back up, even if the upgrade dropped some of its values.
+        for change in changes.iter().filter(|change| !change.dropped.is_empty()) {
+            let key = change.target.key();
+            let saved = self
+                .layers
+                .get(&key)
+                .map(|layer| layer.version)
+                .or_else(|| self.node_versions.get(&key).copied());
+            if let Some(version) = saved {
+                self.lost
+                    .entry(key)
+                    .or_insert_with(|| (change.target.plugin.clone(), version));
+            }
         }
     }
 
     pub(crate) fn saved_layer(&self, key: &[u8]) -> Option<&SettingsLayer> {
         self.layers.get(key)
     }
+}
+
+fn saved_node_versions(graph: &SavedGraph) -> BTreeMap<Vec<u8>, u32> {
+    graph
+        .nodes
+        .iter()
+        .map(|node| {
+            let target = LayerTarget {
+                plugin: node.description.kind.clone(),
+                scope: TargetScope::Node(node.id),
+                variant: Variant::All,
+            };
+            (target.key(), node.description.settings_version)
+        })
+        .collect()
 }
 
 fn losses_on_open(changes: &[LayerMigration]) -> BTreeMap<Vec<u8>, (String, u32)> {
@@ -399,6 +428,7 @@ impl Host {
             warnings,
         } = read;
         let source_layers = workspace.graph.layers.clone();
+        let node_versions = saved_node_versions(&workspace.graph);
         let legacy = version < 6;
         let seeded_layers = if legacy {
             self.seed_node_layers(&mut workspace.graph)
@@ -431,6 +461,7 @@ impl Host {
             folder: source,
             bytes: text.into_bytes(),
             layers: source_layers,
+            node_versions,
             lost: losses_on_open(&migrated_layers),
             ..WorkspaceFile::default()
         };
@@ -594,6 +625,7 @@ impl Host {
             folder: destination,
             lossy_upgrades,
             bytes: files.pop().map_or_else(Vec::new, |(_, bytes)| bytes),
+            node_versions: saved_node_versions(&workspace.graph),
             layers: workspace.graph.layers,
             lost: BTreeMap::new(),
             backups,

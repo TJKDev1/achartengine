@@ -576,8 +576,9 @@ run as a series, shell or tool still need a restart.
 finishes, including inactive rules and nodes that failed to build on open. It starts each
 candidate once and chooses replacement outputs by key and tags, preferring the old port.
 A node left unbuilt on open keeps its saved output port because it has no old schema to match.
-Pending wires wait if an endpoint is
-still absent or the user has since connected the input. The graph checks the required
+Inputs keep their port numbers. A node whose owner is gone or whose saved settings are
+newer than the replacement stays unbuilt. Pending wires wait if an endpoint is still absent
+or the user has since connected the input. The graph checks the required
 wires after deriving schemas, restores the reserved slots with their owners and checks
 both history stacks against the original layers (ADR 0062). The host publishes the links,
 module, commands and services only on success. A failure keeps the running graph; files

@@ -73,7 +73,8 @@ impl Host {
                         Self::upgrade_history(original, history, pending.unbuilt(), id, version)
                     })?;
                 let (nodes, wires) = pending.parts_mut();
-                nodes.retain(|entry| entry.node.description.kind != id);
+                let activated: BTreeSet<_> = report.activated.iter().copied().collect();
+                nodes.retain(|entry| !activated.contains(&entry.node.id));
                 wires.retain(|entry| !restored.contains(&entry.connection));
                 Ok::<_, MigrationError>(())
             })

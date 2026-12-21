@@ -17,7 +17,7 @@ impl Host {
         schema: &SettingsSchema,
     ) -> Result<(NodeMigration, Vec<LayerMigration>), NodeError> {
         let mut plan = NodeMigration::default();
-        let mut layers = self.upgrade_layers(plugin, &mut plan);
+        let mut layers = self.upgrade_layers(plugin, schema.version, &mut plan);
         let mut changes = Vec::new();
         for (key, layer) in &mut layers {
             if layer.version < schema.version
@@ -74,6 +74,7 @@ impl Host {
     fn upgrade_layers(
         &self,
         plugin: &str,
+        version: u32,
         plan: &mut NodeMigration,
     ) -> BTreeMap<Vec<u8>, SettingsLayer> {
         let mut layers = BTreeMap::new();
@@ -88,6 +89,13 @@ impl Host {
             .iter()
             .filter(|e| e.node.description.kind == plugin)
         {
+            // The owner may return on undo. Leave its slot and layers pending until then.
+            // A newer description must also wait for a plugin that can read it.
+            if entry.owner.is_some_and(|owner| !self.has_owner(owner))
+                || entry.node.description.settings_version > version
+            {
+                continue;
+            }
             plan.activate.push((entry.node.clone(), entry.owner));
             for (key, layer) in &entry.layers {
                 // A rule set since open takes precedence over the reserved slot's copy.
