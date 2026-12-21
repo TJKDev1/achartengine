@@ -1,7 +1,10 @@
 //! Drawing into a texture of the renderer's own, without a window.
 
+use std::sync::Arc;
+
 use achart_draw::Command;
 use achart_draw::theme::Theme;
+use achart_text::FontRegistry;
 
 use super::{Gpu, Painter};
 use crate::RendererError;
@@ -66,6 +69,18 @@ impl TextureRenderer {
             width,
             height,
         })
+    }
+
+    /// Replaces the fonts for subsequent frames and clears cached glyphs when the registry
+    /// changes. Pass the same registry to [`crate::TextMeasurer::set_fonts`].
+    pub fn set_fonts(&mut self, fonts: Arc<FontRegistry>) {
+        self.painter.tessellator.set_fonts(fonts);
+    }
+
+    /// Families the last tessellated frame requested but the registry lacked, once each.
+    #[must_use]
+    pub fn missing_families(&self) -> &[String] {
+        self.painter.tessellator.missing_families()
     }
 
     /// Sets the scale factor from logical pixels to the texture's physical pixels.

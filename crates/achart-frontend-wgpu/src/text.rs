@@ -14,9 +14,13 @@ use atlas::MAX_GROWTHS;
 
 use core::fmt;
 use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use achart_draw::text::Run;
+use achart_draw::theme::Theme;
 
 use achart_draw::{Point, Rect};
-use achart_text::{FontId, GlyphKey, Inter, PreparedFont};
+use achart_text::{FontId, FontRegistry, FontSelection, GlyphKey, PreparedFont};
 
 /// One glyph of laid-out text: where it goes on the surface and where its mask is in the atlas.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -27,9 +31,14 @@ pub(crate) struct GlyphQuad {
     pub(crate) mask: AtlasRect,
 }
 
-/// The font, the atlas and the glyphs drawn into it so far.
+pub(crate) fn select(fonts: &FontRegistry, theme: &Theme, run: &Run<'_>) -> FontSelection {
+    fonts.select(theme.families(&run.font), theme.weight(run.weight))
+}
+
+/// The fonts, the atlas and the glyphs drawn into it so far.
 pub(crate) struct Text {
-    font: Inter,
+    fonts: Arc<FontRegistry>,
+    missing: Vec<String>,
     atlas: Atlas,
     /// Every glyph drawn so far, with its place in the atlas. `None` for a glyph that has no
     /// ink, or is too large for the atlas at its largest, so it isn't drawn again.
@@ -61,23 +70,58 @@ impl Text {
     /// `None` if the font doesn't load.
     pub(crate) fn new(max_atlas_size: u32) -> Option<Self> {
         Some(Self {
-            font: Inter::new()?,
+            fonts: Arc::new(FontRegistry::new()?),
+            missing: Vec::new(),
             atlas: Atlas::new(max_atlas_size),
             glyphs: BTreeMap::new(),
             overflowed: false,
         })
     }
 
-    /// The glyphs of `content` at `size` pixels per em, the first starting at `origin` on the
-    /// baseline, in drawing order, placed as [`Inter::place`] places them.
-    ///
-    /// Glyphs with no ink get no quad. A glyph that doesn't fit in the atlas is left out, and
-    /// [`Self::take_overflowed`] says so.
+    pub(crate) fn set_fonts(&mut self, fonts: Arc<FontRegistry>) {
+        if !Arc::ptr_eq(&self.fonts, &fonts) {
+            self.fonts = fonts;
+            self.missing.clear();
+            self.clear();
+        }
+    }
+
+    pub(crate) fn missing_families(&self) -> &[String] {
+        &self.missing
+    }
+
+    #[cfg(test)]
     pub(crate) fn layout(&mut self, origin: Point, content: &str, size: f32) -> Vec<GlyphQuad> {
-        let font = self.font.prepared();
-        let glyphs = font.place(origin, content, size);
+        let selection = self.fonts.select(&[], 400);
+        self.layout_selected(origin, content, size, &selection)
+    }
+
+    /// Places a run in device pixels. Each glyph uses the face that supplied its outline.
+    pub(crate) fn layout_run(
+        &mut self,
+        origin: Point,
+        run: &Run<'_>,
+        theme: &Theme,
+    ) -> Vec<GlyphQuad> {
+        let selection = select(&self.fonts, theme, run);
+        for name in selection.missing_families() {
+            if !self.missing.contains(name) {
+                self.missing.push(name.clone());
+            }
+        }
+        self.layout_selected(origin, run.content, run.size, &selection)
+    }
+
+    fn layout_selected(
+        &mut self,
+        origin: Point,
+        content: &str,
+        size: f32,
+        selection: &FontSelection,
+    ) -> Vec<GlyphQuad> {
+        let glyphs = selection.place(origin, content, size);
         let mut quads = Vec::with_capacity(glyphs.len());
-        for glyph in glyphs {
+        for (font, glyph) in glyphs {
             if let Some(in_atlas) = self.atlas_glyph(font, glyph.key) {
                 quads.push(GlyphQuad {
                     rect: Rect {
@@ -105,6 +149,7 @@ impl Text {
     /// so a broken `grow` can't make a frame lay out forever. A frame is laid out at most
     /// `MAX_GROWTHS + 2` times.
     pub(crate) fn lay_out_frame<T>(&mut self, mut lay_out: impl FnMut(&mut Self) -> T) -> T {
+        self.missing.clear();
         let mut frame = lay_out(self);
         for _ in 0..MAX_GROWTHS {
             if !self.overflowed || !self.atlas.grow() {

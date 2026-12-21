@@ -1,9 +1,11 @@
 //! Measuring text with the shaper the renderer draws it with (ADR 0063).
 
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use achart_draw::text::{Measure, Metrics, Run};
-use achart_text::Inter;
+use achart_draw::theme::Theme;
+use achart_text::FontRegistry;
 
 use crate::RendererError;
 use crate::sanitize_scale;
@@ -11,16 +13,17 @@ use crate::sanitize_scale;
 /// Measures text with the shaper and font a [`WindowRenderer`](crate::WindowRenderer) draws
 /// it with.
 ///
-/// Every run is measured in Inter Regular, the one font the renderer has, whatever its font and
-/// weight say, until the renderer takes fonts from the app (#87). Each run is shaped at its
+/// The default registry contains bundled Inter Regular. Pass the renderer's registry to
+/// [`Self::set_fonts`] and its theme to [`Self::set_theme`]. Each run is shaped at its
 /// logical size multiplied by the measurer's scale factor, matching the renderer, and metrics are
 /// returned in logical pixels.
 ///
-/// Its [`generation`](Measure::generation) moves on with each
-/// [`next_generation`](Self::next_generation) and whenever [`set_scale_factor`](Self::set_scale_factor)
-/// changes the scale factor, so a screen built with `achart-ui` measures its text again (ADR 0063).
+/// Its [`generation`](Measure::generation) advances when the registry, theme or scale factor
+/// changes, or on [`Self::next_generation`], so `achart-ui` measures its text again (ADR 0063).
 pub struct TextMeasurer {
-    font: Inter,
+    fonts: Arc<FontRegistry>,
+    theme: Theme,
+    missing: Mutex<Vec<String>>,
     /// Device pixels per logical pixel, stored as `f64::to_bits` so the measurer stays `Sync`.
     scale_factor: AtomicU64,
     /// An atomic rather than a `Cell`, so the measurer stays `Sync`.
@@ -51,12 +54,46 @@ impl TextMeasurer {
     ///
     /// [`RendererError::FontUnreadable`] if the built-in font doesn't load.
     pub fn with_scale_factor(scale_factor: f64) -> Result<Self, RendererError> {
-        let font = Inter::new().ok_or(RendererError::FontUnreadable)?;
+        let fonts = FontRegistry::new().ok_or(RendererError::FontUnreadable)?;
         Ok(Self {
-            font,
+            fonts: Arc::new(fonts),
+            theme: Theme::default(),
+            missing: Mutex::default(),
             scale_factor: AtomicU64::new(sanitize_scale(scale_factor).to_bits()),
             generation: AtomicU64::new(0),
         })
+    }
+
+    /// Replaces the registry and advances the generation if the registry changed.
+    pub fn set_fonts(&mut self, fonts: Arc<FontRegistry>) {
+        if !Arc::ptr_eq(&self.fonts, &fonts) {
+            self.fonts = fonts;
+            self.invalidate_fonts();
+        }
+    }
+
+    /// Resolves font and weight tokens against this theme instead of the base theme.
+    /// Resolved families and numeric weights keep their values. Changing the theme
+    /// advances the generation.
+    pub fn set_theme(&mut self, theme: Theme) {
+        if self.theme != theme {
+            self.theme = theme;
+            self.invalidate_fonts();
+        }
+    }
+
+    /// Returns each missing family once since the previous call or change of fonts or theme.
+    #[must_use]
+    pub fn take_missing_families(&self) -> Vec<String> {
+        core::mem::take(&mut *self.missing.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    fn invalidate_fonts(&mut self) {
+        self.missing
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+        self.next_generation();
     }
 
     /// The scale factor this measurer shapes text at.
@@ -100,9 +137,18 @@ impl TextMeasurer {
 
 impl Measure for TextMeasurer {
     /// Measures `run` as the renderer would draw it at the measurer's scale factor, returning
-    /// metrics in logical pixels, as [`Inter::measure`] describes.
+    /// metrics in logical pixels, as [`achart_text::FontSelection::measure`] describes.
     fn measure(&self, run: &Run<'_>) -> Metrics {
-        self.font.measure(run, self.scale_factor())
+        let selection = crate::text::select(&self.fonts, &self.theme, run);
+        if !selection.missing_families().is_empty() {
+            let mut missing = self.missing.lock().unwrap_or_else(PoisonError::into_inner);
+            for name in selection.missing_families() {
+                if !missing.contains(name) {
+                    missing.push(name.clone());
+                }
+            }
+        }
+        selection.measure(run, self.scale_factor())
     }
 
     fn generation(&self) -> u64 {

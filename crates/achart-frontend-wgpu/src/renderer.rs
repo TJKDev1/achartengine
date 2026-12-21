@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use achart_draw::theme::{ColorToken, Theme};
 use achart_draw::{Color, Command};
+use achart_text::FontRegistry;
 use wgpu::rwh::{HasDisplayHandle, HasWindowHandle};
 use wgpu::util::DeviceExt as _;
 
@@ -213,6 +214,18 @@ impl WindowRenderer {
         self.config.width = width;
         self.config.height = height;
         self.configure();
+    }
+
+    /// Replaces the fonts for subsequent frames and clears cached glyphs when the registry
+    /// changes. Pass the same registry to [`crate::TextMeasurer::set_fonts`].
+    pub fn set_fonts(&mut self, fonts: Arc<FontRegistry>) {
+        self.painter.tessellator.set_fonts(fonts);
+    }
+
+    /// Families the last tessellated frame requested but the registry lacked, once each.
+    #[must_use]
+    pub fn missing_families(&self) -> &[String] {
+        self.painter.tessellator.missing_families()
     }
 
     /// Sets the scale factor from logical pixels to the surface's physical pixels.
