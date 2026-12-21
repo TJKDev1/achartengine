@@ -4851,3 +4851,34 @@ fn the_crosshairs_row_measures_from_its_own_session() {
         "6 at 1,010 against 4"
     );
 }
+
+#[test]
+fn snapshot_moves_the_pointer_to_the_last_nonempty_areas_origin() {
+    let (mut graph, source) = graph(10, true).unwrap();
+    let (id, _) = chart(&mut graph, source, &["close"]).unwrap();
+    let mut shown = ShownChart::new(id);
+    assert_eq!(shown.view.snapshot().1, None);
+    let area = Area {
+        x: Span::new(280.0, 560.0),
+        y: Span::new(32.0, 180.0),
+    };
+    shown.draw_in(&mut graph, area).unwrap();
+    shown
+        .view
+        .input_in(
+            &graph,
+            (id, &mut shown.chart),
+            &pointer(PointerAction::Moved, 350.0, 83.0),
+            area,
+        )
+        .unwrap();
+    for size in [Size::new(0, 100), Size::new(100, 0), Size::new(0, 0)] {
+        shown.draw(&mut graph, size).unwrap();
+        assert_eq!(shown.view.snapshot().1, Some(area));
+    }
+    let (mut copy, last) = shown.view.snapshot();
+    assert_eq!(last, Some(area));
+    assert_eq!(copy.pointer, Some(Point::new(70.0, 51.0)));
+    copy.forget_pointer();
+    assert_eq!(shown.view.pointer, Some(Point::new(350.0, 83.0)));
+}

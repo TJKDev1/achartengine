@@ -35,6 +35,7 @@ impl Inbox {
     /// Hands `request`, from the client that said hello as `client`, to the event loop and waits
     /// for its answer. `None` if the channel closed before the loop answered.
     pub(crate) fn ask(&self, request: Request, client: &str) -> Option<Answer> {
+        let id = request.id;
         let (reply, answer) = mpsc::channel();
         {
             let mut queue = self.lock();
@@ -48,7 +49,11 @@ impl Inbox {
             });
         }
         self.wake.ring();
-        answer.recv().ok()
+        let finish = answer.recv().ok()?;
+        Some(Answer {
+            id,
+            result: finish(),
+        })
     }
 
     /// The requests that arrived since the last take, in order, or `None` once the channel has
@@ -87,16 +92,17 @@ pub(crate) struct Pending {
     pub(crate) request: Request,
     /// The name the client said hello with, which a permission prompt it opens shows.
     pub(crate) client: String,
-    reply: Sender<Answer>,
+    reply: Sender<Finish>,
 }
+
+/// The blocking part of an answer. The connection thread runs it before taking
+/// another request and joins before the channel releases its lock.
+pub(crate) type Finish = Box<dyn FnOnce() -> Result<Json, ErrorAnswer> + Send>;
 
 impl Pending {
     /// Sends the answer back to the request's connection, which writes it.
-    pub(crate) fn answer(self, result: Result<Json, ErrorAnswer>) {
+    pub(crate) fn answer(self, finish: Finish) {
         // The connection may have closed meanwhile, and then no one waits for the answer.
-        drop(self.reply.send(Answer {
-            id: self.request.id,
-            result,
-        }));
+        drop(self.reply.send(finish));
     }
 }

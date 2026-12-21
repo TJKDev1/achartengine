@@ -239,8 +239,9 @@ pub trait MultiWindowApp {
     }
 
     /// Return the app's [`Windows`](crate::Windows) to preload installed fonts for chart
-    /// overrides before layout. The developer channel's `app.info` also lists each window's
-    /// charts and panels (ADR 0074). With the default `None` it lists only keys and titles.
+    /// overrides before layout. The developer channel uses them to list charts and panels in
+    /// `app.info` and export a chart with `render.chart` (ADR 0074). With the default `None`,
+    /// only window keys and titles are available.
     fn chart_windows(&self) -> Option<&crate::Windows> {
         None
     }
@@ -1296,9 +1297,21 @@ impl<A: MultiWindowApp> Runner<A> {
     /// Answers the developer channel's requests, with the app's windows for `app.info`,
     /// and hands the app the permission prompt a request opened, if one did.
     fn serve_dev_channel(&mut self) -> Result<(), DesktopError> {
+        // An export can arrive after a theme edit but before the next redraw.
+        self.follow_fonts();
         let view = AppView {
             windows: self.app.windows(),
             layout: self.app.chart_windows(),
+            gpu: self.gpu.as_ref(),
+            display: Some(&|key| {
+                let shown = self.shown.get(&key)?;
+                let theme = self
+                    .app
+                    .window_theme(key)
+                    .or_else(|| self.app.theme())
+                    .unwrap_or(&self.options.theme);
+                Some((shown.scale_factor, theme))
+            }),
         };
         self.host.serve_dev_channel(&view);
         if let Some(prompt) = self.host.take_dev_prompt()

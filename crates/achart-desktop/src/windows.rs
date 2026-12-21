@@ -418,6 +418,14 @@ impl ChartWindow {
         self.layout.as_ref()?.chart(chart)
     }
 
+    pub(crate) fn export_theme<'a>(&'a self, id: ChartId, fallback: &'a Theme) -> &'a Theme {
+        self.themed
+            .charts
+            .get(&id)
+            .or(self.themed.window.as_ref())
+            .unwrap_or(fallback)
+    }
+
     /// The area of each chart shown in a window of `size`: those of the layout, or the one
     /// chart shown alone. Empty if the shell's items hide the charts.
     fn chart_areas(&self, size: LogicalSize<u32>) -> Vec<(ChartId, Area)> {
@@ -662,6 +670,19 @@ impl Windows {
             escape_generation: None,
             zone: TimeZone::utc(),
         }
+    }
+
+    /// An independent view for an export, including charts hidden by the shell.
+    pub(crate) fn export_view(
+        &self,
+        key: WindowKey,
+        id: ChartId,
+    ) -> Option<(ChartView, &Chart, Option<Area>)> {
+        let window = self.window(key)?;
+        let (mut view, area) = window.view(id)?.snapshot();
+        view.set_legend_origin(window.legend_origin());
+        let _changed = view.set_zone(self.zone.offsets.clone());
+        Some((view, window.chart(id)?, area))
     }
 
     /// The open window holding `chart`, if any.

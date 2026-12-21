@@ -130,6 +130,26 @@ fn plot(chart: ChartId, pane: &DrawingPane) -> Option<Plot<'_>> {
 }
 
 impl Drawings {
+    /// Export uses the active editor but leaves its on-screen hit frames intact.
+    pub(crate) fn export_overlay(
+        &self,
+        graph: &Graph,
+        id: ChartId,
+    ) -> impl FnMut(DrawingPane) -> Vec<Command> {
+        let idle = Editor::new(TOLERANCE);
+        let editor = self.charts.get(&id).map(|chart| &chart.editor);
+        let tools: Vec<_> = self
+            .plugins
+            .values()
+            .map(|(_, tool)| -> &dyn Tool { tool })
+            .collect();
+        move |pane| {
+            plot(id, &pane)
+                .and_then(|plot| editor.unwrap_or(&idle).draw(graph, &tools, &plot).ok())
+                .map_or_else(Vec::new, |layer| layer.commands)
+        }
+    }
+
     pub(crate) fn overlay(
         &mut self,
         graph: &Graph,
@@ -246,5 +266,30 @@ impl Host {
             return self.set_active_tool(None).is_ok();
         }
         response == Ok(Response::Used)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ChartId, DrawingPane, Drawings, Graph};
+    use achart_chart::Size;
+    use achart_core::PaneId;
+
+    #[test]
+    fn export_does_not_replace_the_editors_hit_frames() {
+        let graph = Graph::new();
+        let mut drawings = Drawings::default();
+        let id = ChartId(3);
+        let pane = |size: Size| DrawingPane {
+            pane: PaneId(1),
+            area: size.area(),
+            axes: Vec::new(),
+        };
+        let live = Size::new(300, 180);
+        drawings.overlay(&graph, id)(pane(live));
+        drawings.export_overlay(&graph, id)(pane(Size::new(900, 600)));
+        let kept = &drawings.charts[&id].panes;
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].area, live.area());
     }
 }
