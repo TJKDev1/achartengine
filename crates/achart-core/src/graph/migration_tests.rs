@@ -7,10 +7,11 @@ use core::ptr;
 use super::derive_tests::build;
 use super::replay_tests::describe;
 use super::settings_version_tests::upgraded;
-use super::undo_tests::chain;
+use super::undo_tests::{as_orders, chain};
 use crate::{
     ConnectError, Connection, Graph, HistoryDropped, HostEdit, LayerScope, MigrationError,
-    NodeDescription, NodeId, NodeMigration, SavedEdit, SavedNode, SettingsLayer, Timestamp,
+    NodeDescription, NodeId, NodeMigration, Owner, SavedEdit, SavedNode, SettingsLayer, Timestamp,
+    UndoError, WindowId,
 };
 
 fn add(graph: &mut Graph, kind: &str) -> NodeId {
@@ -260,6 +261,10 @@ fn migration_checks_old_descriptions_even_in_redo() {
 
 #[test]
 fn migration_rejects_busy_and_repeated_targets_before_building() {
+    assert_eq!(
+        alloc::format!("{}", MigrationError::Busy),
+        "a group, repair or history walk is open"
+    );
     let mut graph = Graph::new();
     let mut plan = NodeMigration::default();
     graph.begin_repair().unwrap();
@@ -285,6 +290,143 @@ fn migration_rejects_busy_and_repeated_targets_before_building() {
     assert!(
         matches!(graph.migrate_nodes(&plan, &mut build, |_, _| None), Err(MigrationError::Build(node, _)) if node == id)
     );
+    assert_eq!(graph.save(), before);
+}
+
+#[test]
+fn activation_requires_an_empty_slot_and_a_live_owner() {
+    let (mut graph, plan, slot) = feedback_plan();
+    let live = plan.replace.first().unwrap().id;
+    let before = graph.save();
+    for (id, owner) in [(live, None), (slot, Some(Owner::Window(WindowId(99))))] {
+        let invalid = NodeMigration {
+            activate: vec![(candidate(id, "bad"), owner)],
+            ..NodeMigration::default()
+        };
+        assert_eq!(
+            graph.migrate_nodes(&invalid, &mut build, |_, _| None),
+            Err(MigrationError::Target(id))
+        );
+        assert_eq!(graph.save(), before);
+    }
+}
+
+#[test]
+fn invalid_endpoints_and_occupied_inputs_are_rejected_before_building() {
+    let mut graph = Graph::new();
+    let source = add(&mut graph, "volume");
+    let reader = add(&mut graph, "reader");
+    let missing = NodeId::from_index(99);
+    graph.connect(source.output(0), reader.input(0)).unwrap();
+    let before = graph.save();
+    for wire in [
+        Connection::forward(source.output(0), missing.input(0)),
+        Connection::forward(missing.output(0), reader.input(1)),
+        Connection::forward(source.output(0), reader.input(0)),
+    ] {
+        let plan = NodeMigration {
+            replace: vec![candidate(source, "bad")],
+            connect: vec![wire],
+            ..NodeMigration::default()
+        };
+        assert_eq!(
+            graph.migrate_nodes(&plan, &mut build, |_, _| None),
+            Err(MigrationError::Wire(wire))
+        );
+        assert_eq!(graph.save(), before);
+    }
+}
+
+#[test]
+fn migration_checks_both_ports_against_the_candidate() {
+    let mut graph = Graph::new();
+    let source = add(&mut graph, "volume");
+    let reader = add(&mut graph, "reader");
+    let wire = Connection::forward(source.output(0), reader.input(0));
+    graph.connect(wire.from, wire.to).unwrap();
+    let before = graph.save();
+    for replacement in [candidate(source, "reader"), candidate(reader, "volume")] {
+        let plan = NodeMigration {
+            replace: vec![replacement],
+            ..NodeMigration::default()
+        };
+        assert_eq!(
+            graph.migrate_nodes(&plan, &mut build, |_, _| None),
+            Err(MigrationError::Wire(wire))
+        );
+        assert_eq!(graph.save(), before);
+    }
+}
+
+#[test]
+fn migration_requires_valid_layers_and_counts_redo_only_clashes() {
+    let mut graph = Graph::new();
+    graph.set_layer(vec![1], layer(1)).unwrap();
+    graph.remove_layer(&[1]);
+    assert!(graph.undo(&mut build).unwrap().is_step());
+    let missing = SettingsLayer {
+        scope: LayerScope::Node(NodeId::from_index(99)),
+        ..layer(1)
+    };
+    for (key, value) in [
+        (vec![], Some(layer(1))),
+        (vec![2], None),
+        (vec![2], Some(missing)),
+    ] {
+        let plan = NodeMigration {
+            layers: [(key.clone(), value)].into(),
+            ..NodeMigration::default()
+        };
+        assert_eq!(
+            graph.migrate_nodes(&plan, &mut build, |_, _| None),
+            Err(MigrationError::Layer(key))
+        );
+    }
+    let remove = NodeMigration {
+        layers: [(vec![1], None)].into(),
+        ..NodeMigration::default()
+    };
+    assert_eq!(
+        graph.migrate_nodes(&remove, &mut build, |_, _| None),
+        Ok(Some(HistoryDropped::Mismatched { undo: 1, redo: 1 }))
+    );
+    assert!(graph.layer(&[1]).is_none());
+    graph.set_layer(vec![1], layer(1)).unwrap();
+    assert!(graph.undo(&mut build).unwrap().is_step());
+    let restore = NodeMigration {
+        layers: [(vec![1], Some(layer(2)))].into(),
+        ..NodeMigration::default()
+    };
+    assert_eq!(
+        graph.migrate_nodes(&restore, &mut build, |_, _| None),
+        Ok(Some(HistoryDropped::Mismatched { undo: 0, redo: 1 }))
+    );
+}
+
+#[test]
+fn unrelated_migration_keeps_live_port_signatures_on_both_history_stacks() {
+    let mut graph = Graph::new();
+    let first = add(&mut graph, "volume");
+    graph.remove(first);
+    let second = add(&mut graph, "volume");
+    assert!(graph.undo(&mut build).unwrap().is_step());
+    let plan = NodeMigration {
+        layers: [(vec![1], Some(layer(2)))].into(),
+        ..NodeMigration::default()
+    };
+    assert_eq!(
+        graph.migrate_nodes(&plan, &mut build, |_, _| None),
+        Ok(None)
+    );
+    let before = graph.save();
+    let other_ports = |node| UndoError::OtherPorts {
+        edit: HostEdit::Restore {
+            node,
+            description: describe("volume"),
+        },
+    };
+    assert_eq!(graph.undo(&mut as_orders), Err(other_ports(first)));
+    assert_eq!(graph.redo(&mut as_orders), Err(other_ports(second)));
     assert_eq!(graph.save(), before);
 }
 
