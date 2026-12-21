@@ -56,7 +56,8 @@ pub enum Widget<'a, M> {
     KeyHint(KeyHint<'a>),
     /// A button.
     Button(Button<'a, M>),
-    /// A button with a muted shortcut after its label, such as `Remove ⌘⌫`.
+    /// A button with a shortcut after its label, such as `Remove ⌘⌫`. The shortcut is muted
+    /// on the usual surface and uses the label's colour on a primary or filled toggle button.
     /// The panel handles the shortcut. Screen readers get it as the button's value
     /// even when the button is too narrow or shows only an icon. An empty hint adds no gap.
     #[cfg(feature = "button-shortcuts")]

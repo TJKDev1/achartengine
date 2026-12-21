@@ -872,6 +872,52 @@ mod shortcuts {
     }
 
     #[test]
+    fn shortcuts_on_filled_buttons_use_the_labels_contrast_colour() {
+        let mut panel = fixed(|| {
+            let hint = |id, kind| {
+                Widget::ButtonWithShortcut(
+                    Button {
+                        key: Key(u64::from(id)),
+                        label: "Go".into(),
+                        icon: ButtonIcon::None,
+                        kind,
+                        on_press: Some(Message::Pressed(id)),
+                    },
+                    "G".into(),
+                )
+            };
+            Widget::column(vec![hint(1, ButtonKind::Primary), hint(2, ButtonKind::On)])
+        });
+        let expected = lines(
+            r#"
+            |fill Accent 0,0 38x20
+            |text "Go" 8,13 12px OnAccent/Text
+            |text "G" 24,13 12px OnAccent/Text
+            |fill SelectedOption 0,28 38x20
+            |outline SelectedOptionEdge/ThinLineWidth 0,28 38x20
+            |text "Go" 8,41 12px SelectedOptionText/Text
+            |text "G" 24,41 12px SelectedOptionText/Text
+            "#,
+        );
+        assert_eq!(render(&panel.view().commands), expected);
+
+        panel.input(&moved(5.0, 5.0));
+        panel
+            .lengths
+            .set_length(LengthToken::SelectedOptionUnderlineWidth, 2.0);
+        let drawn = render(&panel.view().commands);
+        assert!(drawn.contains("fill AccentHover"), "{drawn}");
+        assert!(
+            drawn.contains(r#"text "G" 24,13 12px OnAccent/Text"#),
+            "{drawn}"
+        );
+        assert!(
+            drawn.contains(r#"text "G" 24,41 12px TextMuted/Text"#),
+            "{drawn}"
+        );
+    }
+
+    #[test]
     fn shortcut_keeps_the_toggle_state() {
         let mut panel = fixed(|| {
             Widget::ButtonWithShortcut(
