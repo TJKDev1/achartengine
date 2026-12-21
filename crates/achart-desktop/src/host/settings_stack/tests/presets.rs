@@ -41,7 +41,9 @@ fn two_fast_presets() -> (
         .save_preset(node, "fast", &folders, |field| field == "period")
         .unwrap();
     assert_eq!(path, folders.presets.join(SMA).join("fast.toml"));
-    assert!(matches!(read_share_file(&path).unwrap().file.body,
+    let saved = read_share_file(&path).unwrap().file;
+    assert_eq!(saved.header.about.name.as_deref(), Some("fast"));
+    assert!(matches!(saved.body,
         achart_workspace::share::ShareBody::Preset(p) if p.values == period(9) && p.plugin == SMA));
     let builtin = PresetId::BuiltIn("fast".into());
     let user = PresetId::User("fast".into());
@@ -161,6 +163,19 @@ fn picking_a_preset_keeps_a_copy_the_installed_plugin_cannot_read() {
     assert_eq!(host.graph().layer(&old.key(SMA, node)), Some(&copy));
     assert_eq!(host.followed_preset(node), Some(old));
     assert_eq!(host.graph().description(node), Some(&before));
+}
+
+#[test]
+fn listing_presets_reports_a_file_in_place_of_the_plugin_folder() {
+    let (host, _) = charted("preset-directory");
+    let folders = folders("preset-directory-files");
+    fs::create_dir_all(&folders.presets).unwrap();
+    let dir = folders.presets.join(SMA);
+    fs::write(&dir, "not a folder").unwrap();
+    assert!(matches!(
+        host.presets(SMA, &folders),
+        Err(PresetError::File(crate::ShareFileError::Io { path, .. })) if path == dir
+    ));
 }
 
 #[test]
