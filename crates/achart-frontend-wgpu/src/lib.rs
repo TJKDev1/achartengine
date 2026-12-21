@@ -22,8 +22,8 @@
 //!
 //! A [`Tessellator`] builds the triangles and vertex bytes the renderer uploads, without a GPU.
 //! The renderer uses one itself, so counting it counts the renderer's CPU work. A
-//! [`TextureRenderer`] draws into a texture instead of a window, for benchmarks now and for
-//! rendering a chart to an image later (ADR 0070).
+//! [`TextureRenderer`] draws into a texture instead of a window, for benchmarks (ADR 0070)
+//! or to read the frame back as RGBA bytes with [`TextureReadback`].
 //!
 //! The crate depends on `achart-draw` alone, so a frontend can't reach into the engine.
 
@@ -40,7 +40,7 @@ pub(crate) use grid::sanitize_scale;
 
 pub use input::InputTranslator;
 pub use measure::TextMeasurer;
-pub use renderer::{Gpu, TextureRenderer, WindowRenderer};
+pub use renderer::{Gpu, ReadbackError, TextureReadback, TextureRenderer, WindowRenderer};
 pub use tessellator::Tessellator;
 
 use core::fmt;

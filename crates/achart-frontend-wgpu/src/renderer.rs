@@ -16,7 +16,7 @@ use crate::mesh;
 
 mod texture;
 
-pub use texture::TextureRenderer;
+pub use texture::{ReadbackError, TextureReadback, TextureRenderer};
 
 /// The name the renderer's GPU objects carry in debuggers and in wgpu's errors.
 const LABEL: &str = "achart-frontend-wgpu";
