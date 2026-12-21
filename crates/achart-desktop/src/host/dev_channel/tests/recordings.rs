@@ -5,10 +5,41 @@ use achart_core::{
     NodeError, Schema, Timestamp,
 };
 use achart_dev_channel::ErrorKind;
-use achart_host::Recording;
+use achart_host::{MAX_RECORDING_BYTES, Recording};
 
 use super::super::super::tests::add;
 use super::{args, ask, get, index, items, logger, number, opened, reopen, text, wake_and_step};
+
+#[test]
+fn a_recording_can_use_the_last_byte_of_the_channel_budget() {
+    let (mut host, channel) = opened("dev-last");
+    let id = add(&mut host, "achart-test-plugin-random-walk");
+    let query = args(&format!(r#"{{"node":{}}}"#, id.index()));
+    // Without a graph step, the next recording has the same encoded size.
+    ask(&mut host, "record.start", Some(query.clone())).unwrap();
+    let first = ask(&mut host, "record.stop", Some(query.clone())).unwrap();
+    let size = std::fs::read(text(get(&first, "path"))).unwrap().len();
+    host.dev
+        .as_mut()
+        .unwrap()
+        .recordings
+        .set_usage(1, MAX_RECORDING_BYTES - size);
+
+    ask(&mut host, "record.start", Some(query.clone())).unwrap();
+    let last = ask(&mut host, "record.stop", Some(query.clone())).unwrap();
+    assert_eq!(std::fs::read(text(get(&last, "path"))).unwrap().len(), size);
+    assert_eq!(
+        host.dev.as_ref().unwrap().recordings.usage(),
+        (2, MAX_RECORDING_BYTES)
+    );
+    assert_eq!(
+        ask(&mut host, "record.start", Some(query))
+            .unwrap_err()
+            .kind,
+        ErrorKind::Failed
+    );
+    assert_eq!(channel.folder().join("out").read_dir().unwrap().count(), 2);
+}
 
 #[test]
 fn recording_usage_counts_each_file_and_resets_on_reopen() {

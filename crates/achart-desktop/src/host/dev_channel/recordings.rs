@@ -27,6 +27,12 @@ impl Recordings {
         (self.files, self.bytes)
     }
 
+    #[cfg(test)]
+    pub(super) fn set_usage(&mut self, files: usize, bytes: usize) {
+        self.files = files;
+        self.bytes = bytes;
+    }
+
     fn current(&self) -> Option<NodeId> {
         let (id, alive) = self.current.as_ref()?;
         alive.upgrade().map(|_| *id)
