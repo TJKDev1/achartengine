@@ -22,6 +22,18 @@ fn shared_plugin_overrides_note_old_engine_names() {
 }
 
 #[test]
+fn a_shared_plugin_override_alone_writes_only_its_mode() {
+    for (mode, other) in [("light", "dark"), ("dark", "light")] {
+        let text = alloc::format!("[{mode}]\n\"plugin/a/x\" = \"{{color.down}}\"");
+        let file = ShareFile::parse("A", &text).unwrap().file;
+        let written = file.to_toml();
+        assert!(written.contains(&text));
+        assert!(!written.contains(&alloc::format!("[{other}]")));
+        assert_eq!(ShareFile::parse("A", &written).unwrap().file, file);
+    }
+}
+
+#[test]
 fn shared_plugin_overrides_keep_their_sections() {
     let text = "\"plugin/a/x\" = 1\n[dark]\n\"plugin/a/x\" = \"{color.down}\"\n";
     let read = ShareFile::parse("A", text).unwrap();

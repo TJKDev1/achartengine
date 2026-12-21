@@ -163,6 +163,17 @@ fn unknown_names_are_skipped_and_listed() {
 }
 
 #[test]
+fn a_plugin_override_alone_writes_only_its_mode() {
+    for mode in Mode::ALL {
+        let text = alloc::format!("[{mode}]\n\"plugin/a/x\" = \"#e8805c\"\n");
+        let file = parse(&text).unwrap();
+        let written = file.to_string();
+        assert_eq!(written.trim_start(), text);
+        assert_eq!(parse(&written).unwrap(), file);
+    }
+}
+
+#[test]
 fn unused_plugin_overrides_survive_edits_without_resolving() {
     let name = "plugin/achart.rsi/overbought";
     let mut file = parse(concat!(
