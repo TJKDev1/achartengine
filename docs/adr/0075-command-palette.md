@@ -787,3 +787,32 @@ with `Preferences::set_keys`, and returns the new keymap for dispatch and rebuil
 Undo on this level restores the previous overrides in one write if the key changes still match
 the edit. Key preferences belong to the user across workspaces, so this undo stays out of
 chart history.
+
+## Amendment: defer a plugin symbol until its sources are known (#809)
+
+An app that looks up linked sources in catalogs needs the symbol and group before it can
+decide whether to edit. Holding a graph group open during lookup would put unrelated edits
+in the same undo step. Cancelling a preview at delivery would also lose it on a failed lookup.
+
+The app can call `Windows::receive_deferred` in place of `receive`. It keeps applying
+crosshairs and returns a `SymbolRequest` for each plugin symbol addressed to a nonempty
+group, in bus order. If a group shows X and a plugin requests Y then X, the second request
+cancels the first even if the lookup for Y is still running.
+
+The app keeps the newest request per group across deliveries and drops older responses.
+It also discards pending requests for a group when the user chooses a symbol there, and
+all requests when replacing the workspace. Before accepting a result, the app checks that
+the source mapping still fits. `Windows::accept_symbol` checks the window and chart list
+before and after the hook. It cannot tell which lookup or user choice came last.
+
+In the hook, call `PaletteLayer::before_outside_edit` to cancel the preview, then start an
+outer graph group. The labels' nested group joins that step (ADR 0065).
+
+- `Ok(None)`: membership changed or the charts already show the symbol. The hook did not
+  run, so there is no group to close.
+- `Ok(Some(changes))`: the hook ran. Apply source edits for the changed labels and end the
+  group, even if the list is empty because the hook changed membership or labels.
+- `Err`: the hook ran and the host refused a label. Abandon the outer group, just as on a
+  source edit failure.
+
+Apps that can apply plugin symbols at once keep using `receive`.
