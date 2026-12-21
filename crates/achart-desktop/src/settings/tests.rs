@@ -1403,6 +1403,18 @@ fn losing_a_variant_keeps_the_file_as_reread_only_on_the_first_save() {
 }
 
 #[test]
+fn a_matching_backup_cannot_hide_a_create_error_other_than_a_collision() {
+    let folder = empty_folder("prefs-backup-create-error");
+    fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("prefs.achart.sma-v1");
+    fs::write(&path, VARIANTS).unwrap();
+    let denied = io::ErrorKind::PermissionDenied;
+    let error = reuse_backup(&path, VARIANTS.as_bytes(), denied.into()).unwrap_err();
+    assert_eq!(error.kind(), denied);
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
 fn a_different_backup_blocks_the_save_but_an_identical_copy_allows_a_retry() {
     let folder = empty_folder("prefs-backup-conflict");
     let path = folder.join("prefs");

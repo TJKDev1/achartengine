@@ -210,6 +210,7 @@ impl Preferences {
 
     /// Copies of the original file kept by the last successful save, one per plugin whose
     /// migration dropped values, in plugin id order. Empty on open and after a lossless save.
+    /// Failed saves and edits that write nothing leave this list unchanged.
     /// For example, migrating from settings version 2 of `achart.rsi` keeps
     /// `preferences.achart.rsi-v2.toml` beside `preferences.toml`. A different file at that
     /// path blocks the save with [`PreferencesError::Io`].
@@ -375,6 +376,7 @@ impl Preferences {
     /// so a settings screen that saves each change on its own edits your defaults through the
     /// host instead ([`Host::set_your_defaults`](crate::Host::set_your_defaults)). The values
     /// for some symbols or timeframes stay, migrated to that version.
+    /// If migration drops values, [`Self::migration_backups`] lists the original file's copy.
     ///
     /// # Errors
     ///
@@ -935,16 +937,20 @@ fn keep_original(path: &Path, bytes: &[u8]) -> io::Result<()> {
         Ok(file) => write_and_sync(file, bytes).inspect_err(|_| {
             let _ignored = fs::remove_file(path);
         }),
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-            if path.symlink_metadata()?.is_file()
-                && read_at_most(path, Preferences::MAX_BYTES)?.as_deref() == Some(bytes)
-            {
-                Ok(())
-            } else {
-                Err(error)
-            }
-        }
-        Err(error) => Err(error),
+        Err(error) => reuse_backup(path, bytes, error),
+    }
+}
+
+/// Only a name collision permits a retry. Propagate other creation errors without
+/// reading the path, even if a matching file has appeared there since the failure.
+fn reuse_backup(path: &Path, bytes: &[u8], error: io::Error) -> io::Result<()> {
+    if error.kind() == io::ErrorKind::AlreadyExists
+        && path.symlink_metadata()?.is_file()
+        && read_at_most(path, Preferences::MAX_BYTES)?.as_deref() == Some(bytes)
+    {
+        Ok(())
+    } else {
+        Err(error)
     }
 }
 
