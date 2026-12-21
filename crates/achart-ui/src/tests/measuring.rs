@@ -6,9 +6,9 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use achart_draw::theme::LengthToken;
+use achart_draw::theme::{LengthToken, MotionToken};
 
-use crate::testing::{Message, Panel, moved, press};
+use crate::testing::{Message, Panel, lengths, moved, press};
 use crate::{Key, Widget};
 
 /// 100 widgets: 50 rows of a label and a button, each with its own text.
@@ -91,6 +91,24 @@ fn new_lengths_or_fonts_measure_everything_again() {
         101,
         "any length can change a size, so any change measures again"
     );
+}
+
+#[test]
+fn independently_built_tables_invalidate_by_value() {
+    let mut panel = panel();
+    for (size, duration, expected) in [
+        (13.0, 100, 101),
+        (13.0, 100, 0),
+        (14.0, 100, 101),
+        (14.0, 200, 101),
+    ] {
+        let mut theme = lengths();
+        theme.set_length(LengthToken::TextMd, size);
+        theme.set_duration(MotionToken::Fast, duration);
+        panel.lengths = theme;
+        panel.view();
+        assert_eq!(calls(&panel), expected, "{size}px, {duration}ms");
+    }
 }
 
 #[test]

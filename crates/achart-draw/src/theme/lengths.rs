@@ -18,10 +18,10 @@ use super::{LengthToken, MotionToken, Theme};
 /// Values aren't checked, as with [`Length::Pixels`](crate::Length::Pixels).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Lengths {
-    /// Engine lengths that differ from the base. A token missing here has its base value.
-    pixels: BTreeMap<LengthToken, f32>,
-    /// Engine durations that differ from the base, the same way.
-    millis: BTreeMap<MotionToken, u32>,
+    // Ui compares this table on every event and copies it when measurements expire.
+    // Engine tokens have consecutive discriminants, so their overrides fit inline.
+    pixels: [Option<f32>; LengthToken::ALL.len()],
+    millis: [Option<u32>; MotionToken::ALL.len()],
     /// The plugin's lengths, by short name.
     plugin_pixels: BTreeMap<String, f32>,
     /// The plugin's durations, by short name.
@@ -29,13 +29,12 @@ pub struct Lengths {
 }
 
 impl Lengths {
-    /// The table of the engine's base values, with no plugin tokens. It resolves nothing, so it
-    /// costs four empty maps.
+    /// The table of the engine's base values, with no plugin tokens.
     #[must_use]
     pub const fn base() -> Self {
         Self {
-            pixels: BTreeMap::new(),
-            millis: BTreeMap::new(),
+            pixels: [None; LengthToken::ALL.len()],
+            millis: [None; MotionToken::ALL.len()],
             plugin_pixels: BTreeMap::new(),
             plugin_millis: BTreeMap::new(),
         }
@@ -58,8 +57,9 @@ impl Lengths {
     #[must_use]
     pub fn length(&self, token: LengthToken) -> f32 {
         self.pixels
-            .get(&token)
+            .get(token as usize)
             .copied()
+            .flatten()
             .unwrap_or_else(|| base_pixels(token))
     }
 
@@ -67,19 +67,24 @@ impl Lengths {
     #[must_use]
     pub fn duration(&self, token: MotionToken) -> u32 {
         self.millis
-            .get(&token)
+            .get(token as usize)
             .copied()
+            .flatten()
             .unwrap_or_else(|| base_millis(token))
     }
 
     /// Sets the length of an engine token, in pixels.
     pub fn set_length(&mut self, token: LengthToken, pixels: f32) {
-        self.pixels.insert(token, pixels);
+        if let Some(value) = self.pixels.get_mut(token as usize) {
+            *value = Some(pixels);
+        }
     }
 
     /// Sets the duration of an engine token, in milliseconds.
     pub fn set_duration(&mut self, token: MotionToken, millis: u32) {
-        self.millis.insert(token, millis);
+        if let Some(value) = self.millis.get_mut(token as usize) {
+            *value = Some(millis);
+        }
     }
 
     /// The plugin's length called `name`, in pixels, if the host sent it.
@@ -197,6 +202,25 @@ mod tests {
             assert_eq!(base.duration(token), base_millis(token), "{token:?}");
         }
         assert_eq!(Lengths::default(), base, "the default");
+    }
+
+    #[test]
+    fn every_engine_token_has_its_own_override() {
+        let mut lengths = Lengths::base();
+        let pixels = LengthToken::ALL.into_iter().zip(1000_u16..);
+        let millis = MotionToken::ALL.into_iter().zip(1000..);
+        for (token, value) in pixels.clone() {
+            lengths.set_length(token, f32::from(value));
+        }
+        for (token, value) in millis.clone() {
+            lengths.set_duration(token, value);
+        }
+        for (token, value) in pixels {
+            assert_eq!(lengths.length(token), f32::from(value), "{token:?}");
+        }
+        for (token, value) in millis {
+            assert_eq!(lengths.duration(token), value, "{token:?}");
+        }
     }
 
     #[test]
