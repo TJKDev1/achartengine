@@ -128,6 +128,7 @@ impl PaletteLayer {
             | PaletteEffect::RunPlan { .. }
             | PaletteEffect::SubmitAsk { .. }
             | PaletteEffect::SymbolSearchChanged(_)
+            | PaletteEffect::Rebind(_)
             | PaletteEffect::TogglePin { .. } => return None,
         };
         Some(applied)

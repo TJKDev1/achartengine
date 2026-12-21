@@ -1,10 +1,12 @@
 //! Interactive palette model, `achart-ui` rendering, and keyboard/pointer routing (ADR 0075).
 //!
-//! [`Palette`] owns the search field, active scope, drill-in levels (Search, Form, Ask), selection
+//! [`Palette`] owns the search field, active scope, drill-in levels, selection
 //! state, catalog wait and `achart-ui` widget state. Hosts (`achart-desktop`, `achart-web`) draw
 //! it on their layer above the shell and panels and act on the [`PaletteEffect`]s it returns.
 
 mod input;
+mod keys;
+pub use keys::{CommandLevel, KeyEdit, KeyFeedback};
 #[cfg(test)]
 mod tests;
 mod tree;
@@ -179,6 +181,8 @@ pub struct PaletteFrame {
 /// One side effect the host executes in response to user interaction with [`Palette`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum PaletteEffect {
+    /// Apply a shortcut edit to the current command and report the result with [`Palette::key_feedback`].
+    Rebind(KeyEdit),
     /// Close the palette overlay and return focus to the underlying window.
     Close,
     /// Execute a picked row's action (and record it in [`History`](crate::History) if eligible).
@@ -277,6 +281,8 @@ pub struct AskSession {
 /// Current navigation level inside the palette.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PaletteLevel {
+    /// A command's keys and Run action.
+    Command(Box<CommandLevel>),
     /// Main search input and grouped results.
     Search,
     /// Parameter / input form level (for Add, commands with parameters, or editing a plan Add step).
@@ -388,6 +394,7 @@ impl PaletteState {
 /// Complete host-side command palette model and `achart-ui` view (ADR 0075).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Palette {
+    locked_commands: Vec<String>,
     pub(crate) state: PaletteState,
     pub(crate) ui: Ui,
 }
@@ -410,6 +417,7 @@ impl Palette {
     pub fn with_style(style: PaletteStyle) -> Self {
         let ui = make_ui(style);
         Self {
+            locked_commands: Vec::new(),
             state: PaletteState {
                 open: false,
                 style,
@@ -509,19 +517,19 @@ impl Palette {
         &self.state.query
     }
 
-    /// Active navigation level (`Search`, `Form` or `Ask`).
+    /// Active navigation level.
     #[must_use]
     pub const fn level(&self) -> &PaletteLevel {
         &self.state.level
     }
 
-    /// Built rows currently displayed in `Search` level.
+    /// Rows of the current list, including a symbol or command's level.
     #[must_use]
     pub fn rows(&self) -> &[PaletteRow] {
         &self.state.rows.rows
     }
 
-    /// Currently selected row in `Search` level, if any.
+    /// Currently selected row, if any.
     #[must_use]
     pub fn selected_row(&self) -> Option<&PaletteRow> {
         self.state.selected_row()
@@ -576,7 +584,10 @@ impl Palette {
     /// Rebuilds the result rows from `ctx`, preserving any user-moved selection by [`RowId`].
     pub fn refresh(&mut self, ctx: &QueryContext<'_>) {
         // A symbol's level holds the rows it opened with; the query's rows come back on leaving.
-        if matches!(self.state.level, PaletteLevel::Symbol { .. }) {
+        if matches!(
+            self.state.level,
+            PaletteLevel::Symbol { .. } | PaletteLevel::Command(_)
+        ) {
             return;
         }
         self.state.tabs = if self.state.scope == Some(Scope::Symbols) {
@@ -676,8 +687,17 @@ impl Palette {
     /// Handles the host's undo chord while the palette is open (ADR 0075).
     ///
     /// If a form preview is active, abandons the preview and returns `[AbandonPreview]` so the
-    /// undo chord does nothing else. Otherwise returns an empty list.
+    /// undo chord does nothing else. On a command level it requests undo of the last key edit.
     pub fn undo_pressed(&mut self) -> Vec<PaletteEffect> {
+        if let PaletteLevel::Command(level) = &self.state.level
+            && level.undo
+        {
+            return vec![PaletteEffect::Rebind(KeyEdit::Undo)];
+        }
+        self.abandon_preview()
+    }
+
+    fn abandon_preview(&mut self) -> Vec<PaletteEffect> {
         if let PaletteLevel::Form { state, .. } = &mut self.state.level
             && state.preview_active
         {
@@ -705,7 +725,7 @@ impl Palette {
     /// Called by the host before applying an edit from outside the palette (e.g. a linked symbol
     /// arriving over `symbol.1`), abandoning any active preview (ADR 0075).
     pub fn before_external_edit(&mut self) -> Vec<PaletteEffect> {
-        self.undo_pressed()
+        self.abandon_preview()
     }
 
     /// Lays out and draws the palette box inside `placement` using `achart-ui`.

@@ -263,7 +263,7 @@ fn right_arrow_at_the_end_of_the_query_opens_an_adds_inputs() {
 }
 
 #[test]
-fn right_arrow_on_a_row_with_no_level_moves_the_caret_only() {
+fn right_arrow_opens_keys_and_run_preserves_the_command() {
     let commands = vec![app_cmd("grid", "Grid")];
     let sources = Sources {
         app_commands: &commands,
@@ -276,13 +276,26 @@ fn right_arrow_on_a_row_with_no_level_moves_the_caret_only() {
     let mut palette = Palette::new();
     palette.open(None, &ctx);
     drop(commit(&mut palette, "grid", &ctx, &draw));
-    assert!(
-        !footer(&mut palette)
-            .iter()
-            .any(|word| word.starts_with('→'))
-    );
+    assert!(footer(&mut palette).contains(&String::from("→ Keys")));
     let pressed = palette.input(&named_key(NamedKey::ArrowRight), &ctx, &draw);
-    assert!(pressed.effects.is_empty() && matches!(palette.level(), PaletteLevel::Search));
+    assert!(pressed.effects.is_empty() && matches!(palette.level(), PaletteLevel::Command(_)));
+    assert_eq!(palette.selected_row().unwrap().title, "Keys");
+    drop(palette.input(&named_key(NamedKey::Enter), &ctx, &draw));
+    assert!(footer(&mut palette).contains(&String::from("⌫ Remove")));
+    drop(palette.input(&named_key(NamedKey::Escape), &ctx, &draw));
+    assert!(!palette.capturing_keys());
+    drop(palette.input(&named_key(NamedKey::ArrowDown), &ctx, &draw));
+    let run = palette.input(&named_key(NamedKey::Enter), &ctx, &draw);
+    assert_eq!(
+        run.effects,
+        [
+            PaletteEffect::Activate(PaletteAction::RunAppCommand {
+                command: "grid".into(),
+                arguments: None
+            }),
+            PaletteEffect::Close
+        ]
+    );
 }
 
 #[test]

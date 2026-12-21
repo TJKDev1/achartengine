@@ -239,7 +239,20 @@ impl Palette {
             && rect_contains(rect, point)
             && let Some(index) = self.state.rows.index_of(&id)
         {
-            out.effects.extend(self.activate_row_index(index, ctx));
+            // The trailing square covers the chevron and its padding. The rest of the
+            // command row still runs it, including on touch.
+            let on_keys = matches!(self.state.level, PaletteLevel::Search)
+                && point.x >= rect.x + rect.width - rect.height
+                && self
+                    .state
+                    .rows
+                    .get(index)
+                    .is_some_and(|row| row.kind == crate::RowKind::Command);
+            out.effects.extend(if on_keys {
+                self.drill(index, ctx)
+            } else {
+                self.activate_row_index(index, ctx)
+            });
             out.redraw = true;
         }
         out.used = true;
@@ -252,6 +265,9 @@ impl Palette {
         ctx: &QueryContext<'_>,
         draw: &DrawContext<'_>,
     ) -> PaletteResponse {
+        if self.capturing_keys() {
+            return redrawn(self.capture_key(event));
+        }
         if event.state == KeyState::Released {
             let mut out =
                 self.dispatch_ui(&Input::Key(event.clone()), ctx, draw, DispatchKind::Normal);
@@ -263,7 +279,9 @@ impl Palette {
             PaletteLevel::Form { .. } | PaletteLevel::Ask(_) => {
                 self.handle_sublevel_key(event, ctx, draw)
             }
-            PaletteLevel::Symbol { .. } => self.handle_symbol_key(event, ctx, draw),
+            PaletteLevel::Command(_) | PaletteLevel::Symbol { .. } => {
+                self.handle_list_key(event, ctx, draw)
+            }
         }
     }
 
@@ -379,25 +397,36 @@ impl Palette {
         }
         let index = self.enter_target()?;
         let row = self.state.rows.get(index)?;
-        super::tree::drill_label(&row.action).map(|_| index)
+        super::tree::drill_label(row).map(|_| index)
     }
 
-    /// Opens the level of the row at `index`: its form, with the inputs or arguments the row
-    /// would run with. An Add row that Enter adds at once opens its form too.
+    /// Opens a command's Keys, an Add's form or a symbol's timeframes.
     fn drill(&mut self, index: usize, ctx: &QueryContext<'_>) -> Vec<PaletteEffect> {
         let _cancelled = self.state.wait.cancel();
-        let Some(action) = self.state.rows.get(index).map(|row| row.action.clone()) else {
+        let Some(row) = self.state.rows.get(index).cloned() else {
             return Vec::new();
         };
-        match action {
+        match row.action.clone() {
+            PaletteAction::RunAppCommand { command, .. } => {
+                self.enter_keys(row, CommandOwner::App, command);
+                Vec::new()
+            }
+            PaletteAction::RunPluginCommand {
+                plugin, command, ..
+            } => {
+                self.enter_keys(row, CommandOwner::Plugin(plugin), command);
+                Vec::new()
+            }
+            PaletteAction::OpenCommandForm { owner, command, .. } => {
+                self.enter_keys(row, owner, command);
+                Vec::new()
+            }
             PaletteAction::AddPlugin {
                 plugin,
                 inputs,
                 place,
             } => self.enter_add_form(&plugin, inputs, place, ctx),
-            PaletteAction::OpenAddForm { .. } | PaletteAction::OpenCommandForm { .. } => {
-                self.activate_row_index(index, ctx)
-            }
+            PaletteAction::OpenAddForm { .. } => self.activate_row_index(index, ctx),
             PaletteAction::OpenCatalogEntry {
                 plugin,
                 entry_id,
@@ -405,9 +434,7 @@ impl Palette {
             } => self
                 .enter_symbol_level((&plugin, &entry_id), timeframe, ctx)
                 .unwrap_or_else(|| self.activate_row_index(index, ctx)),
-            PaletteAction::RunAppCommand { .. }
-            | PaletteAction::RunPluginCommand { .. }
-            | PaletteAction::OpenSymbol { .. }
+            PaletteAction::OpenSymbol { .. }
             | PaletteAction::SetAppSetting { .. }
             | PaletteAction::SetNodeSetting { .. }
             | PaletteAction::OpenSettingInForm { .. }
@@ -467,9 +494,12 @@ impl Palette {
         Some(Vec::new())
     }
 
-    /// Goes back from a symbol's level to the query it was opened from: its rows, the row that
+    /// Goes back from a list level to the query it was opened from: its rows, the row that
     /// was selected if it is still there, and the caret at the query's end, where → found it.
-    fn leave_symbol_level(&mut self, ctx: &QueryContext<'_>) {
+    fn leave_list_level(&mut self, ctx: &QueryContext<'_>) {
+        if self.cancel_keys() {
+            return;
+        }
         self.state.level = PaletteLevel::Search;
         let (selected, moved) = self.state.level_return.take().unwrap_or((None, false));
         self.state.user_moved_selection = moved;
@@ -480,11 +510,11 @@ impl Palette {
         self.ui.set_caret(QUERY_FIELD, self.state.query.len());
     }
 
-    /// A key on a symbol's level: ↑ and ↓ move, Enter runs the row, Esc and ← go back up, and
+    /// A key on a list level: ↑ and ↓ move, Enter runs the row, Esc and ← go back up, and
     /// the rest reach the controls (the palette mock's SPEC §6). ← always goes up, since the
     /// level has no text field whose caret it could move. Keys held with Ctrl, Alt or the
     /// platform key, and Enter on the focused Back button, reach the controls too.
-    fn handle_symbol_key(
+    fn handle_list_key(
         &mut self,
         event: &KeyEvent,
         ctx: &QueryContext<'_>,
@@ -506,7 +536,7 @@ impl Palette {
         };
         match named {
             Some(NamedKey::Escape | NamedKey::ArrowLeft) if pressed => {
-                self.leave_symbol_level(ctx);
+                self.leave_list_level(ctx);
                 handled(Vec::new())
             }
             Some(
@@ -752,7 +782,7 @@ impl Palette {
             }
             UiMessage::SymbolTab(index) => effects.extend(self.select_tab(index, ctx)),
             UiMessage::TogglePin => effects.extend(self.pin_pressed()),
-            UiMessage::SymbolBack => self.leave_symbol_level(ctx),
+            UiMessage::SymbolBack => self.leave_list_level(ctx),
             UiMessage::ListRowSelected(index) => self.on_list_row_selected(index, kind),
             UiMessage::DisableSearchAsYouType(plugin) => {
                 self.ui.set_focus(Some(QUERY_FIELD));
@@ -981,7 +1011,7 @@ impl Palette {
                     self.ui.set_caret(QUERY_FIELD, self.state.query.len());
                 }
             }
-            PaletteLevel::Ask(_) | PaletteLevel::Symbol { .. } => {
+            PaletteLevel::Ask(_) | PaletteLevel::Command(_) | PaletteLevel::Symbol { .. } => {
                 self.ui.set_focus(Some(QUERY_FIELD));
             }
             PaletteLevel::Search => {}
@@ -1133,6 +1163,12 @@ impl Palette {
         let Some(action) = self.state.rows.get(index).map(|row| row.action.clone()) else {
             return Vec::new();
         };
+        if let Some(effects) = self.choose_key_row(index) {
+            return effects;
+        }
+        if matches!(self.state.level, PaletteLevel::Command(_)) {
+            self.leave_list_level(ctx);
+        }
         match action {
             PaletteAction::NoOp => Vec::new(),
             PaletteAction::UseScope { scope } => self.use_scope(scope, ctx),

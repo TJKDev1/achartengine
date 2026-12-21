@@ -299,6 +299,7 @@ fn ran(effects: &[PaletteEffect]) -> Vec<&PaletteAction> {
             | PaletteEffect::RunPlan { .. }
             | PaletteEffect::SubmitAsk { .. }
             | PaletteEffect::SymbolSearchChanged(_)
+            | PaletteEffect::Rebind(_)
             | PaletteEffect::TogglePin { .. } => None,
         })
         .collect()
@@ -908,3 +909,5 @@ fn mod_enter_is_the_platforms_primary_modifier() {
     };
     assert_eq!(layer.palette().primary_key(), expected);
 }
+
+mod keys;
