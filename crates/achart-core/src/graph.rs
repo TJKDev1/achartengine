@@ -44,6 +44,7 @@ mod drawings;
 mod error;
 mod history;
 mod layers;
+mod migration;
 mod repair;
 mod run;
 mod saved;
@@ -55,6 +56,7 @@ mod wiring;
 pub use error::{ConnectError, ReplaceError, ReplayError, RestartError, RunError, UndoError};
 pub use history::{AbandonError, AppEdit, Walked};
 use history::{Direction, History, InverseEdit};
+pub use migration::{MigrationError, NodeMigration};
 pub use repair::{RepairError, Repaired};
 use run::{
     Failure, Inbox, Key, Plan, Ran, Update, appends_history, brings_stale_rows,
@@ -2114,6 +2116,9 @@ mod saved_tests;
 
 #[cfg(test)]
 mod derive_tests;
+
+#[cfg(test)]
+mod migration_tests;
 
 #[cfg(test)]
 mod live_tests;

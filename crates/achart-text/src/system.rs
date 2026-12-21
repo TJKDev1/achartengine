@@ -7,7 +7,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use fontdb::{Database, FaceInfo, Source};
+use fontdb::{Database, FaceInfo, Source, Stretch, Style};
 use skrifa::Font;
 
 /// A snapshot of installed faces. Only names, attributes and file locations stay in memory.
@@ -24,11 +24,13 @@ pub struct Face {
     metadata: FaceMetadata,
 }
 
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, PartialEq, Eq)]
 struct FaceMetadata {
     families: Vec<String>,
     weight: u16,
     post_script: String,
+    stretch: Stretch,
+    style: Style,
 }
 
 impl Catalog {
@@ -58,6 +60,29 @@ impl Catalog {
         &self.faces
     }
 
+    /// Finds a face by any family name, comparing names in Unicode lowercase.
+    ///
+    /// Prefers normal width, then upright style, then the CSS weight match.
+    /// Ties go to the first face in [`Self::faces`]. Returns `None` for an unknown family.
+    #[must_use]
+    pub fn find(&self, family: &str, weight: u16) -> Option<&Face> {
+        let family = family.to_lowercase();
+        self.faces
+            .iter()
+            .filter(|face| {
+                face.families()
+                    .iter()
+                    .any(|name| name.to_lowercase() == family)
+            })
+            .min_by_key(|face| {
+                (
+                    face.metadata.stretch != Stretch::Normal,
+                    face.metadata.style != Style::Normal,
+                    weight_rank(weight, face.weight()),
+                )
+            })
+    }
+
     fn from_database(db: &Database) -> Self {
         let mut faces: Vec<_> = db
             .faces()
@@ -73,9 +98,7 @@ impl Catalog {
             })
             .collect();
         // Directory iteration order varies even between scans of the same files.
-        faces.sort_unstable_by(|a, b| {
-            (&a.metadata, &a.path, a.index).cmp(&(&b.metadata, &b.path, b.index))
-        });
+        faces.sort_unstable_by(|a, b| a.sort_key().cmp(&b.sort_key()));
         Self { faces }
     }
 }
@@ -101,8 +124,8 @@ impl Face {
 
     /// Reads this face into an owned skrifa font.
     ///
-    /// Returns `None` if the file is unreadable, the face at this index has different names
-    /// or weight, or skrifa can't open it. An update with matching metadata loads the new bytes.
+    /// Returns `None` if the file is unreadable, skrifa can't open it, or the names, weight,
+    /// width or style at this index changed. Matching metadata lets you load updated bytes.
     #[must_use]
     pub fn load(&self) -> Option<Font> {
         let bytes: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(fs::read(&self.path).ok()?);
@@ -116,6 +139,27 @@ impl Face {
         }
         Font::new(bytes, self.index)
     }
+
+    fn sort_key(&self) -> (&[String], u16, &str, &std::path::Path, u32) {
+        (
+            self.families(),
+            self.weight(),
+            &self.metadata.post_script,
+            &self.path,
+            self.index,
+        )
+    }
+}
+
+// CSS Fonts searches toward lighter weights below 400 and heavier weights above 500.
+// Between 400 and 500 it tries heavier weights through 500 before looking below the request.
+fn weight_rank(requested: u16, available: u16) -> (u8, u16) {
+    let group = match requested {
+        0..400 => u8::from(available > requested),
+        400..=500 if available > 500 => 2,
+        _ => u8::from(available < requested),
+    };
+    (group, requested.abs_diff(available))
 }
 
 impl From<&FaceInfo> for FaceMetadata {
@@ -123,6 +167,8 @@ impl From<&FaceInfo> for FaceMetadata {
         Self {
             families: face.families.iter().map(|(name, _)| name.clone()).collect(),
             weight: face.weight.0,
+            stretch: face.stretch,
+            style: face.style,
             post_script: face.post_script_name.clone(),
         }
     }
@@ -199,6 +245,70 @@ mod tests {
         };
         assert_eq!(first.path, scanned);
         assert_eq!(second.path, registered);
+    }
+
+    fn face(weight: u16) -> Face {
+        Face {
+            path: PathBuf::new(),
+            index: 0,
+            metadata: FaceMetadata {
+                families: vec!["Example".into(), "Échantillon".into()],
+                weight,
+                post_script: String::new(),
+                stretch: Stretch::Normal,
+                style: Style::Normal,
+            },
+        }
+    }
+
+    #[test]
+    fn lookup_matches_any_family_name_in_unicode_lowercase() {
+        let catalog = Catalog {
+            faces: vec![face(400)],
+        };
+        assert_eq!(
+            catalog.find("éCHANTILLON", 400).map(Face::weight),
+            Some(400)
+        );
+        assert!(catalog.find("Other", 400).is_none());
+    }
+
+    #[test]
+    fn lookup_prefers_normal_width_then_upright_style_then_weight() {
+        let mut narrow = face(400);
+        narrow.metadata.stretch = Stretch::Condensed;
+        let mut italic = face(500);
+        italic.metadata.style = Style::Italic;
+        let mut catalog = Catalog {
+            faces: vec![narrow, italic],
+        };
+        assert_eq!(catalog.find("Example", 400).map(Face::weight), Some(500));
+        catalog.faces.push(face(600));
+        assert_eq!(catalog.find("Example", 400).map(Face::weight), Some(600));
+    }
+
+    #[test]
+    fn lookup_prefers_exact_weights_and_follows_css_for_missing_weights() {
+        for (requested, available, expected) in [
+            (300, [299, 300, 301], 300),
+            (400, [399, 400, 401], 400),
+            (500, [499, 500, 501], 500),
+            (700, [699, 700, 701], 700),
+            (300, [100, 200, 301], 200),
+            (400, [399, 500, 501], 500),
+            (450, [400, 501, 600], 400),
+            (500, [300, 400, 501], 400),
+            (700, [699, 800, 900], 800),
+        ] {
+            let catalog = Catalog {
+                faces: available.into_iter().map(face).collect(),
+            };
+            assert_eq!(
+                catalog.find("Example", requested).map(Face::weight),
+                Some(expected),
+                "requested {requested} from {available:?}",
+            );
+        }
     }
 
     #[test]

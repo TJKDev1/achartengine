@@ -1,0 +1,1 @@
+- **text:** `system::Catalog::find` selects an installed face by family name and weight (#87).
