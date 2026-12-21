@@ -19,6 +19,37 @@ struct SavedLayers<'a> {
     shadowed: BTreeMap<NodeId, (Vec<u8>, SettingsLayer)>,
 }
 
+impl SavedLayers<'_> {
+    fn stack<'a>(
+        &'a self,
+        node: &'a SavedNode,
+        stack: &[LayerTarget],
+        implicit: Option<&LayerTarget>,
+    ) -> (Vec<Layer<'a>>, Option<usize>) {
+        let mut saved = Vec::new();
+        let mut own_index = None;
+        for target in stack {
+            if implicit == Some(target) {
+                // In a modern file without an own layer, the description supplies its
+                // values above inherited settings but below the node's variants.
+                own_index = Some(saved.len());
+                saved.push(Layer {
+                    name: "",
+                    version: node.description.settings_version,
+                    values: &node.description.settings,
+                });
+            } else if let Some(layer) = self.layers.get(&target.key()) {
+                saved.push(Layer {
+                    name: "",
+                    version: layer.version,
+                    values: &layer.values,
+                });
+            }
+        }
+        (saved, own_index)
+    }
+}
+
 impl Host {
     /// Core checks the versions in saved descriptions. Only the host knows which plugin
     /// a layer key names, including a rule no live node uses.
@@ -132,7 +163,7 @@ impl Host {
         source: &mut SavedLayers<'_>,
         changes: &mut Vec<LayerMigration>,
     ) -> Option<()> {
-        let description = &mut node.description;
+        let description = &node.description;
         let plugin = &description.kind;
         let schema = self.plugins.get(plugin)?.schema.as_ref()?;
         let from = description.settings_version;
@@ -147,26 +178,7 @@ impl Host {
             layer_bytes(&differences(&original, &schema.defaults())).ok()?;
         }
         let implicit = source.format >= 6 && missing;
-        let mut saved = Vec::new();
-        let mut own_index = None;
-        for target in stack {
-            if implicit && target == &own {
-                // In a modern file without an own layer, the description supplies its
-                // values above inherited settings but below the node's variants.
-                own_index = Some(saved.len());
-                saved.push(Layer {
-                    name: "",
-                    version: from,
-                    values: &description.settings,
-                });
-            } else if let Some(layer) = source.layers.get(&target.key()) {
-                saved.push(Layer {
-                    name: "",
-                    version: layer.version,
-                    values: &layer.values,
-                });
-            }
-        }
+        let (saved, own_index) = source.stack(node, stack, implicit.then_some(&own));
         let mut resolved = resolve_for(schema, &saved, Some(plugin));
         let mut hidden = None;
         if let Some(index) = own_index {
@@ -204,8 +216,8 @@ impl Host {
         if implicit && from < schema.version {
             changes.push(change(own, from, schema.version, resolved));
         }
-        description.settings = bytes;
-        description.settings_version = schema.version;
+        node.description.settings = bytes;
+        node.description.settings_version = schema.version;
         Some(())
     }
 }
