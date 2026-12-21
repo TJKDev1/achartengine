@@ -9,8 +9,8 @@ use std::time::SystemTime;
 use std::{error, fmt};
 
 use achart_core::{
-    ChartId, DroppedDrawing, HistoryDropped, LoadError, NodeId, SavedGraph, SettingsLayer, Unbuilt,
-    Unconnected, Unplaced,
+    ChartId, DroppedDrawing, HistoryDropped, LoadError, NodeId, SavedGraph, SeriesId,
+    SettingsLayer, Unbuilt, Unconnected, Unplaced,
 };
 use achart_workspace::{
     FORMAT_VERSION, MissingPanes, ReadError, ReadWarning, ReadWorkspace, SavedWindow, WindowsError,
@@ -27,7 +27,7 @@ pub const WORKSPACE_FILE: &str = "workspace.json";
 /// The folder in a workspace's folder that holds each plugin's store.
 pub const PLUGINS_FOLDER: &str = "plugins";
 
-/// One layer upgraded on open, including an implicit node layer read from its description.
+/// One layer upgraded on open, including implicit layers read from nodes and series.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LayerMigration {
     /// Which plugin and rule changed.
@@ -55,6 +55,8 @@ pub struct Opened {
     pub migrated_layers: Vec<LayerMigration>,
     /// Nodes whose cached settings or settings version changed, in node order.
     pub rewritten_nodes: Vec<NodeId>,
+    /// Series whose cached settings or settings version changed, in series order.
+    pub rewritten_series: Vec<SeriesId>,
     /// The nodes the host couldn't build, such as those of a plugin that isn't loaded. Their
     /// ids stay empty, and each save keeps them.
     pub unbuilt: Vec<Unbuilt>,
@@ -90,6 +92,7 @@ impl Opened {
         !self.seeded_layers.is_empty()
             || !self.migrated_layers.is_empty()
             || !self.rewritten_nodes.is_empty()
+            || !self.rewritten_series.is_empty()
             || matches!(
                 self.history_dropped,
                 Some(HistoryDropped::SettingsVersion { .. })
@@ -289,7 +292,7 @@ impl Host {
         let mut losses = BTreeMap::<_, Vec<_>>::new();
         for (key, group) in &source.lost {
             let layers = losses.entry(group.clone()).or_default();
-            // An implicit or legacy layer exists only in the description. In that case
+            // An implicit or legacy layer exists only in the saved cache. In that case
             // keep_original must find an exact copy of the source to reuse a backup.
             layers.push((key.as_slice(), source.layers.get(key)));
         }
@@ -351,7 +354,8 @@ impl Host {
     /// again with its state from the workspace, or `None` if the workspace has none for it, so
     /// the next save doesn't write the previous workspace's state over it (#309).
     ///
-    /// Before loading, the host upgrades settings layers and resolves node descriptions.
+    /// Before loading, the host upgrades settings layers and resolves node descriptions
+    /// and series with a known settings version.
     /// Use [`Opened::settings_changed`] to mark the workspace unsaved and
     /// [`Opened::migrated_layers`] to report dropped values. Opening writes nothing.
     ///
@@ -383,13 +387,11 @@ impl Host {
     pub fn open_workspace(&mut self, folder: &Path) -> Result<Opened, WorkspaceError> {
         let path = folder.join(WORKSPACE_FILE);
         let text = fs::read_to_string(&path).map_err(|error| WorkspaceError::Io { path, error })?;
-        let (
-            version,
-            ReadWorkspace {
-                mut workspace,
-                warnings,
-            },
-        ) = Workspace::from_json_with_version(&text).map_err(read_error)?;
+        let (version, read) = Workspace::from_json_with_version(&text).map_err(read_error)?;
+        let ReadWorkspace {
+            mut workspace,
+            warnings,
+        } = read;
         let source_layers = workspace.graph.layers.clone();
         let legacy = version < 6;
         let seeded_layers = if legacy {
@@ -398,7 +400,7 @@ impl Host {
             Vec::new()
         };
         let layer_history = self.check_layer_history(&mut workspace.graph);
-        let (migrated_layers, rewritten_nodes) =
+        let (migrated_layers, rewritten_nodes, rewritten_series) =
             self.migrate_workspace(&mut workspace.graph, legacy);
         let MissingPanes {
             placements: mut unplaced,
@@ -433,6 +435,7 @@ impl Host {
             seeded_layers,
             migrated_layers,
             rewritten_nodes,
+            rewritten_series,
             unbuilt,
             unconnected,
             history_dropped: history_dropped.or(layer_history),

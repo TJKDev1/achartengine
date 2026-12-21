@@ -1343,4 +1343,5 @@ fn a_replace_keeps_an_own_layer_the_host_cant_read() {
     assert_eq!(host.graph().description(node), Some(&before));
 }
 
+mod opening;
 mod presets;
