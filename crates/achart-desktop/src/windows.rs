@@ -18,7 +18,7 @@ pub(crate) use shell::act_shell_call;
 pub use shell::{ContextPress, HiddenPanel, ShellEffect, place_palette};
 pub use zone::TimeZone;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use achart_abi::bus::{Crosshair, CrosshairAt, SymbolChange, TopicMessage};
@@ -1378,6 +1378,8 @@ impl Windows {
     /// lands on, which closes a popover elsewhere. A press on a failed panel's notice restarts
     /// or closes the panel. With the keyboard on that notice, Tab and Shift+Tab move between
     /// Restart and Close, and Enter or Space presses the focused button.
+    /// F6 visits shown panels in placement order, then returns to the focused chart.
+    /// Shift+F6 reverses the order. The app can remap both with [`ReservedChords`].
     /// A key goes to the shell or panel with the keyboard, if one has it,
     /// and to the focused chart otherwise; the app runs the [`Keymap`](crate::Keymap) for a key
     /// nothing used, so a text field gets the letters a command is bound to.
@@ -1464,8 +1466,7 @@ impl Windows {
         false
     }
 
-    /// Intercepts host-reserved chords (save, settings, panic, shell escape hatch) before any
-    /// shell, panel or chart receives key input (ADR 0064).
+    /// Intercepts reserved chords before the shell, panels and charts (ADR 0064).
     fn intercept_reserved_chord(
         &mut self,
         host: &mut Host,
@@ -1477,6 +1478,11 @@ impl Windows {
         };
         let action = self.reserved_chords.matches(event, self.primary)?;
         match action {
+            ReservedAction::FocusNext | ReservedAction::FocusPrevious => {
+                let redraw =
+                    event.state == KeyState::Pressed && self.cycle_focus(host, key, action);
+                Some(Routed { redraw, used: true })
+            }
             ReservedAction::Shells => {
                 if !host.uses_shells() {
                     return None;
@@ -1500,6 +1506,34 @@ impl Windows {
                 })
             }
         }
+    }
+
+    fn cycle_focus(&mut self, host: &mut Host, key: WindowKey, action: ReservedAction) -> bool {
+        let Some(window) = self.open.get_mut(&key) else {
+            return false;
+        };
+        let mut shown = window.shown_panels();
+        if shown.is_empty() {
+            return false;
+        }
+        // Keep the first placement even when walking backward.
+        let mut seen = BTreeSet::new();
+        shown.retain(|panel| seen.insert(panel.node));
+        if action == ReservedAction::FocusPrevious {
+            shown.reverse();
+        }
+        let state = &mut window.panel_state;
+        let next = shown
+            .iter()
+            .position(|panel| Some(panel.node) == state.focus)
+            .map_or(0, |index| index + 1);
+        let target = shown.get(next).map(|panel| panel.node);
+        if state.plain.blocks_panel_text() {
+            state.plain.close_dropdown();
+        }
+        let moved = panels::move_focus(host, WindowId(key.0), state, target);
+        self.sync_shell_state(host, None);
+        moved
     }
 
     /// Continues or finishes an active divider drag before panel/shell routing so moving over or

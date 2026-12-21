@@ -393,6 +393,10 @@ pub enum ReservedAction {
     Shells,
     /// Inspect what has the window's keyboard (ADR 0093), as a right-click inspects a point.
     Inspect,
+    /// Move the keyboard forward through the shown panels and charts.
+    FocusNext,
+    /// Move the keyboard backward through the shown panels and charts.
+    FocusPrevious,
 }
 
 /// The default host-reserved chord that opens the plain window with its Shells menu open:
@@ -444,6 +448,10 @@ pub struct ReservedChords {
     pub shells: Chord,
     /// The chord that inspects what has the keyboard, if reserved here.
     pub inspect: Option<Chord>,
+    /// Move focus forward (F6). Save, settings, panic, Shells and Inspect take precedence.
+    pub focus_next: Chord,
+    /// Move focus backward (Shift+F6). All the other reserved chords take precedence.
+    pub focus_previous: Chord,
 }
 
 impl Default for ReservedChords {
@@ -454,6 +462,16 @@ impl Default for ReservedChords {
             panic: None,
             shells: default_shell_chord(),
             inspect: Some(default_inspect_chord()),
+            focus_next: Chord {
+                modifiers: Modifiers::NONE,
+                primary: false,
+                key: ChordKey::Named(NamedKey::F6),
+            },
+            focus_previous: Chord {
+                modifiers: Modifiers::SHIFT,
+                primary: false,
+                key: ChordKey::Named(NamedKey::F6),
+            },
         }
     }
 }
@@ -470,6 +488,8 @@ impl ReservedChords {
             (self.panic.as_ref(), ReservedAction::Panic),
             (Some(&self.shells), ReservedAction::Shells),
             (self.inspect.as_ref(), ReservedAction::Inspect),
+            (Some(&self.focus_next), ReservedAction::FocusNext),
+            (Some(&self.focus_previous), ReservedAction::FocusPrevious),
         ];
         pairs.into_iter().find_map(|(chord, action)| {
             let chord = chord?;

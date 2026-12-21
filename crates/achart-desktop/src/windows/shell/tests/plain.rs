@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use achart_abi::commands::{Command as AppCommand, MenuContext};
 use achart_abi::manifest::{Role, StaticManifest};
-use achart_abi::panel::Cursor;
+use achart_abi::panel::{Cursor, Event};
 use achart_abi::shell::{KeyboardTarget, ShellResponse, ShellViewed};
 use achart_core::WindowId;
 use achart_draw::input::{
@@ -724,6 +724,110 @@ fn custom_shell_chord_keyboard_recovery_and_title_bar_fallback_placement() {
     assert!(full_btn.width > 0.0 && full_btn.height > 0.0);
 }
 
+#[test]
+fn cycle_focus_leaves_the_plain_menu_and_visits_only_the_active_tab() {
+    let mut app = App::new("cycle-focus-plain", true);
+    let (key, _) = app.chart_window();
+    let panel1 = app.panel(key);
+    let hidden = app.panel(key);
+    app.host.stop_shell();
+    app.draw(key);
+    app.click(key, "test.panel");
+    app.draw(key);
+    assert_eq!(app.windows.window(key).unwrap().panel_focus(), Some(panel1));
+    assert!(app.windows.open_shells_menu(&mut app.host, key));
+    for target in [None, Some(panel1)] {
+        assert!(app.input(key, &key_press(Key::Named(NamedKey::F6))).redraw);
+        assert_eq!(app.windows.window(key).unwrap().panel_focus(), target);
+    }
+    assert!(!app.windows.shells_menu_open(key));
+    assert_eq!(app.inputs(hidden), 0);
+}
+
+#[test]
+fn cycle_focus_takes_the_keyboard_from_the_shell_and_preserves_the_chart() {
+    let mut app = App::new("cycle-focus-shell", true);
+    let (key, _, right) = app.two_charts();
+    let panel = app.panel(key);
+    app.draw(key);
+    for target in [KeyboardTarget::Chart(right), KeyboardTarget::Shell] {
+        app.windows
+            .set_keyboard_target(&mut app.host, key, target)
+            .unwrap();
+    }
+    drop(app.host.take_shell_inputs());
+    app.inputs(panel);
+    for state in [KeyState::Pressed, KeyState::Repeated, KeyState::Released] {
+        let routed = app.input(key, &key_with(NamedKey::F6, Modifiers::SHIFT, state));
+        assert!(routed.used);
+        assert_eq!(routed.redraw, state == KeyState::Pressed);
+        assert_eq!(app.windows.window(key).unwrap().panel_focus(), Some(panel));
+    }
+    assert_eq!(
+        app.host.take_shell_inputs(),
+        [Event::Text(TextEvent::FocusLost)]
+    );
+    assert_eq!(app.inputs(panel), 1);
+    assert!(app.input(key, &key_press(Key::Named(NamedKey::F6))).redraw);
+    assert_eq!(
+        app.windows.window(key).unwrap().keyboard_target(),
+        Some(KeyboardTarget::Chart(right))
+    );
+    assert_eq!(app.inputs(panel), 1);
+    assert!(app.windows.take_shell_effects().is_empty());
+}
+
+#[test]
+fn cycle_focus_without_panels_keeps_the_shell_target_and_consumes_the_key() {
+    let mut app = App::new("cycle-focus-empty", true);
+    let (key, _) = app.chart_window();
+    app.draw(key);
+    app.windows
+        .set_keyboard_target(&mut app.host, key, KeyboardTarget::Shell)
+        .unwrap();
+    drop(app.host.take_shell_inputs());
+    for modifiers in [Modifiers::NONE, Modifiers::SHIFT] {
+        let routed = app.input(key, &key_with(NamedKey::F6, modifiers, KeyState::Pressed));
+        assert!(routed.used && !routed.redraw);
+    }
+    assert!(app.host.take_shell_inputs().is_empty());
+    assert_eq!(
+        app.windows.window(key).unwrap().keyboard_target(),
+        Some(KeyboardTarget::Shell)
+    );
+}
+
+#[test]
+fn cycle_focus_respects_remapping_and_existing_reservations() {
+    let mut app = App::new("cycle-focus-remap", true);
+    let (key, _) = app.chart_window();
+    let panel = app.panel(key);
+    app.draw(key);
+    app.windows.set_primary_modifier(PrimaryModifier::Control);
+    let mut chords = ReservedChords::default();
+    chords.inspect = Some(chords.focus_next.clone());
+    app.windows.set_reserved_chords(chords.clone());
+    let f6 = key_press(Key::Named(NamedKey::F6));
+    assert!(app.input(key, &f6).used);
+    assert_eq!(
+        app.windows.take_shell_effects(),
+        [ShellEffect::Reserved {
+            window: key,
+            action: ReservedAction::Inspect
+        }]
+    );
+    chords.inspect = None;
+    chords.focus_next = primary_chord("j", Modifiers::NONE);
+    chords.focus_previous = primary_chord("k", Modifiers::NONE);
+    app.windows.set_reserved_chords(chords);
+    assert!(!app.input(key, &f6).used);
+    for (ch, target) in [("j", Some(panel)), ("k", None)] {
+        let routed = app.input(key, &char_with(ch, Modifiers::CONTROL, KeyState::Pressed));
+        assert!(routed.used && routed.redraw);
+        assert_eq!(app.windows.window(key).unwrap().panel_focus(), target);
+    }
+}
+
 fn primary_chord(ch: &str, modifiers: Modifiers) -> Chord {
     Chord {
         modifiers,
@@ -749,6 +853,7 @@ fn host_reserved_chords_intercept_before_shell_and_emit_effect_on_press_only() {
         panic: Some(primary_chord("x", Modifiers::SHIFT)),
         shells: default_shell_chord(),
         inspect: None,
+        ..ReservedChords::default()
     });
     let ctrl_shift = Modifiers {
         shift: true,

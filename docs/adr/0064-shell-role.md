@@ -196,6 +196,17 @@ and input-method events when it is the target, and answers View with a text area
 It gets no clipboard of its own: on the platform's paste chord in a shell text field, the host
 reads the clipboard and sends its text as committed text, and the shell can't copy out.
 
+The host reserves F6 and Shift+F6 in every window so a user can reach panels even when a
+shell holds the keyboard or the app runs without one (#472). The app can remap either chord
+in `ReservedChords`; a shell can't override them. On a conflict, save, settings, panic, Shells
+and Inspect keep priority, followed by forward and then backward focus. The host consumes
+repeats and releases but moves focus only on a press.
+
+F6 visits each shown panel once in placement order, starting at the first when the charts or
+shell have the keyboard. After the last panel it returns to the chart that had focus. Shift+F6
+walks the same stops backward. A failed panel's notice takes its place. Only the active panel
+tab counts in the plain window. With no panels showing, the keyboard stays where it is.
+
 ### Host calls
 
 A shell's calls act for the user, so it may make them only while it handles a press, a key or

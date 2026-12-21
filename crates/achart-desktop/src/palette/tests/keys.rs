@@ -114,27 +114,16 @@ fn refusals_replace_the_warning_and_escape_cancels_without_writing() {
     let path = empty_folder("keys-refuse").join("preferences.toml");
     let mut prefs = Preferences::open(&path).unwrap();
     input(&mut layer, &fixture, WINDOW, &named(NamedKey::Enter));
+    let shifted = |name| key(Key::Named(name), KeyState::Pressed, Modifiers::SHIFT);
     for (event, hint) in [
         (control("s", false), "App key"),
+        (named(NamedKey::F6), "App key"),
+        (shifted(NamedKey::F6), "App key"),
         (named(NamedKey::Enter), "Reserved"),
         (control(",", false), "App key"),
         (named(NamedKey::Tab), "Reserved"),
-        (
-            key(
-                Key::Named(NamedKey::Tab),
-                KeyState::Pressed,
-                Modifiers::SHIFT,
-            ),
-            "Reserved",
-        ),
-        (
-            key(
-                Key::Named(NamedKey::F10),
-                KeyState::Pressed,
-                Modifiers::SHIFT,
-            ),
-            "App key",
-        ),
+        (shifted(NamedKey::Tab), "Reserved"),
+        (shifted(NamedKey::F10), "App key"),
         (
             key(
                 Key::Character("x".into()),
