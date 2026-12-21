@@ -234,7 +234,14 @@ pub(crate) fn open(
     options: &Options<'_>,
     wake: Wake,
 ) -> Result<(DevChannel, Arc<Inbox>), DevChannelError> {
-    let user = platform::current_user()?;
+    open_for_user(options, wake, platform::current_user()?)
+}
+
+fn open_for_user(
+    options: &Options<'_>,
+    wake: Wake,
+    user: platform::User,
+) -> Result<(DevChannel, Arc<Inbox>), DevChannelError> {
     platform::prepare_folder(options.folder, Create::Yes)?;
     let lock = take_lock(options.folder)?;
     empty_out_folder(options.folder)?;

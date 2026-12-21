@@ -271,7 +271,7 @@ fn create_instance(address: &Address, first: FILE_FLAGS_AND_ATTRIBUTES) -> io::R
         CreateNamedPipeW(
             name.as_ptr(),
             PIPE_ACCESS_DUPLEX | first,
-            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+            PIPE_MODE,
             PIPE_UNLIMITED_INSTANCES,
             PIPE_BUFFER,
             PIPE_BUFFER,
@@ -285,6 +285,9 @@ fn create_instance(address: &Address, first: FILE_FLAGS_AND_ATTRIBUTES) -> io::R
     // SAFETY: `handle` is a valid pipe handle that nothing else owns or closes.
     Ok(unsafe { OwnedHandle::from_raw_handle(handle) })
 }
+
+const PIPE_MODE: windows_sys::Win32::System::Pipes::NAMED_PIPE_MODE =
+    PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS;
 
 /// The pipe's buffer each way, a hint to the system: 64 KiB.
 const PIPE_BUFFER: u32 = 64 * 1024;
@@ -565,4 +568,74 @@ fn token_user(token: &OwnedHandle) -> io::Result<User> {
     let sid = unsafe { (*buffer.as_ptr().cast::<TOKEN_USER>()).User.Sid };
     // SAFETY: `sid` points at the identifier inside `buffer`, still live.
     Ok(unsafe { sid_bytes(sid) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_KERNEL_OBJECT};
+
+    #[test]
+    #[expect(
+        unsafe_code,
+        reason = "read the actual pipe's access list through Win32"
+    )]
+    fn the_pipe_only_allows_the_local_user() {
+        assert_ne!(PIPE_MODE & PIPE_REJECT_REMOTE_CLIENTS, 0);
+        let (listener, _address) = bind(Path::new("."), None).unwrap();
+        let pipe = listener.next.unwrap();
+        let mut list = std::ptr::null_mut();
+        let mut descriptor = std::ptr::null_mut();
+        // SAFETY: the pipe stays open and both outputs point at live locals.
+        let status = unsafe {
+            GetSecurityInfo(
+                pipe.as_raw_handle(),
+                SE_KERNEL_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &raw mut list,
+                std::ptr::null_mut(),
+                &raw mut descriptor,
+            )
+        };
+        assert_eq!(status, 0);
+        let _descriptor = Descriptor(descriptor);
+        assert!(!list.is_null());
+        // SAFETY: the descriptor owns this list and lives through the read.
+        let users = unsafe { allowed_users(list) };
+        assert_eq!(users, [Some(sid_text(&current_user().unwrap()))]);
+    }
+
+    #[test]
+    #[expect(
+        unsafe_code,
+        reason = "make folders with known access lists through Win32"
+    )]
+    fn only_system_and_administrators_may_share_the_users_folder() {
+        let user = sid_text(&current_user().unwrap());
+        for (case, extra) in [
+            ("admin", "(A;;FA;;;SY)(A;;FA;;;BA)"),
+            ("everyone", "(A;;FR;;;WD)"),
+        ] {
+            let folder = crate::tests::empty_folder(&format!("dev-{case}"));
+            let path = wide(folder.as_os_str());
+            let descriptor =
+                Descriptor::from_sddl(&format!("O:{user}D:P(A;;FA;;;{user}){extra}")).unwrap();
+            let attributes = descriptor.attributes();
+            // SAFETY: the terminated path and the descriptor outlive the call.
+            let ok = unsafe { CreateDirectoryW(path.as_ptr(), &raw const attributes) };
+            assert_ne!(ok, 0, "{case}: {}", io::Error::last_os_error());
+            let result = prepare_folder(&folder, Create::Yes);
+            fs::remove_dir(&folder).unwrap();
+            if case == "admin" {
+                result.unwrap();
+            } else {
+                assert!(
+                    matches!(result, Err(DevChannelError::OpenToOthers(_))),
+                    "{result:?}"
+                );
+            }
+        }
+    }
 }
