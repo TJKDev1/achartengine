@@ -160,7 +160,6 @@ what = "Candle Draw, plugin relative to native, with 100,000 rows in view"
 ratio = 2.0
 checked_by = "benchmark"
 benchmarks = ["plugin_call/series_draw", "series/candles/draw/100000"]
-missed = 772
 
 [[budget]]
 what = "Plugin call, panel: View of a panel of 100 widgets"
