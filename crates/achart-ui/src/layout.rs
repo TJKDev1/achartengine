@@ -74,6 +74,9 @@ pub(crate) enum Part {
     },
     /// The width of a label: a button's, or a dropdown's chosen option.
     Label(f32),
+    /// A button with room for its label and shortcut at their natural widths.
+    #[cfg(feature = "button-shortcuts")]
+    Shortcut { advance: f32, indent: f32 },
     /// Each option's width, its label's and the padding on both sides, for a segmented
     /// control.
     Options(Vec<f32>),
@@ -413,6 +416,8 @@ pub(crate) fn wants<M>(ctx: Ctx<'_>, widget: &Widget<'_, M>) -> Wants {
         | Widget::Divider => leaf(leaf_width(ctx, widget)),
         #[cfg(feature = "row-parts")]
         Widget::KeyHint(_) => leaf(leaf_width(ctx, widget)),
+        #[cfg(feature = "button-shortcuts")]
+        Widget::ButtonWithShortcut(..) => leaf(leaf_width(ctx, widget)),
     }
 }
 
@@ -446,6 +451,31 @@ fn grid_wants<M>(ctx: Ctx<'_>, grid: &Grid<'_, M>) -> Wants {
     }
 }
 
+/// The button's width before any shortcut, and the width of its visible label.
+fn button_layout<M>(ctx: Ctx<'_>, button: &crate::Button<'_, M>) -> (f32, f32) {
+    let before = match button.icon {
+        ButtonIcon::None => 0.0,
+        ButtonIcon::Before(_) => ctx.icon_side() + ctx.space(Gap::Small),
+        ButtonIcon::Only(_) => return (ctx.control_height(), 0.0),
+    };
+    let label = ctx.measure(&button.label, TextStyle::Body).advance;
+    (before + label + 2.0 * ctx.pad_x(), label)
+}
+
+/// The natural width and text positions when the button gets all the space it asks for.
+#[cfg(feature = "button-shortcuts")]
+fn shortcut_layout<M>(ctx: Ctx<'_>, button: &crate::Button<'_, M>, shortcut: &str) -> (f32, Part) {
+    let (width, label) = button_layout(ctx, button);
+    if shortcut.is_empty() || matches!(button.icon, ButtonIcon::Only(_)) {
+        return (width, Part::Label(label));
+    }
+    let gap = ctx.space(Gap::Small);
+    let hint = ctx.measure(shortcut, TextStyle::Muted).advance;
+    let advance = label + gap + hint;
+    let indent = width - ctx.pad_x() + gap;
+    (width + gap + hint, Part::Shortcut { advance, indent })
+}
+
 /// How wide a widget with no widgets inside it would like to be.
 fn leaf_width<M>(ctx: Ctx<'_>, widget: &Widget<'_, M>) -> f32 {
     let pad = ctx.pad_x();
@@ -455,13 +485,9 @@ fn leaf_width<M>(ctx: Ctx<'_>, widget: &Widget<'_, M>) -> f32 {
         #[cfg(feature = "row-parts")]
         Widget::KeyHint(hint) => ctx.key_hint_width(hint),
         Widget::Icon(_) => ctx.icon_side(),
-        Widget::Button(button) => match button.icon {
-            ButtonIcon::None => label(&button.label) + 2.0 * pad,
-            ButtonIcon::Before(_) => {
-                ctx.icon_side() + ctx.space(Gap::Small) + label(&button.label) + 2.0 * pad
-            }
-            ButtonIcon::Only(_) => ctx.control_height(),
-        },
+        Widget::Button(button) => button_layout(ctx, button).0,
+        #[cfg(feature = "button-shortcuts")]
+        Widget::ButtonWithShortcut(button, shortcut) => shortcut_layout(ctx, button, shortcut).0,
         Widget::Checkbox(checkbox) => {
             ctx.mark_width(checkbox.look) + ctx.space(Gap::Small) + label(&checkbox.label)
         }
@@ -601,6 +627,15 @@ impl Placer<'_, '_> {
             Widget::Text(text) => self.text(widget, text, slot),
             Widget::Icon(_) => leaf(ctx.icon_side(), Part::None),
             Widget::Button(button) => leaf(ctx.control_height(), label(&button.label)),
+            #[cfg(feature = "button-shortcuts")]
+            Widget::ButtonWithShortcut(button, shortcut) => {
+                let part = if natural.width < wants.width {
+                    label(&button.label)
+                } else {
+                    shortcut_layout(ctx, button, shortcut).1
+                };
+                leaf(ctx.control_height(), part)
+            }
             Widget::Checkbox(checkbox) => self.checkbox(widget, checkbox, natural),
             Widget::Swatch(_) => leaf(ctx.line_height(), Part::None),
             #[cfg(feature = "row-parts")]
@@ -1056,6 +1091,8 @@ fn grows<M>(widget: &Widget<'_, M>) -> bool {
         | Widget::Divider => false,
         #[cfg(feature = "row-parts")]
         Widget::KeyHint(_) => false,
+        #[cfg(feature = "button-shortcuts")]
+        Widget::ButtonWithShortcut(..) => false,
     }
 }
 
@@ -1084,6 +1121,8 @@ fn wraps<M>(widget: &Widget<'_, M>) -> bool {
         | Widget::Divider => false,
         #[cfg(feature = "row-parts")]
         Widget::KeyHint(_) => false,
+        #[cfg(feature = "button-shortcuts")]
+        Widget::ButtonWithShortcut(..) => false,
     }
 }
 

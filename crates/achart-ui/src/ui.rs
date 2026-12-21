@@ -601,6 +601,8 @@ fn remember<M>(state: &mut State, laid: &Laid<'_, M>, seen: &mut Vec<Key>) {
                     seen.extend(headers);
                 }
             }
+            #[cfg(feature = "button-shortcuts")]
+            Part::Shortcut { .. } => {}
             Part::None | Part::Upright | Part::Lines { .. } | Part::Label(_) | Part::Options(_) => {
             }
         }

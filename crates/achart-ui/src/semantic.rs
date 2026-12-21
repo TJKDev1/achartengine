@@ -156,9 +156,11 @@ fn node<M>(ctx: Ctx<'_>, look: &Look, laid: &Laid<'_, M>, id: Key) -> Option<Nod
             let keys: Vec<&str> = hint.keys.iter().map(AsRef::as_ref).collect();
             new(Role::Text, &format!("{} {}", keys.join(" "), hint.label))
         }
-        Widget::Button(button) => {
-            let mut node = new(Role::Button, &button.label);
-            node.states.checked = pressed(button.kind);
+        Widget::Button(button) => button_node(id, rect, button),
+        #[cfg(feature = "button-shortcuts")]
+        Widget::ButtonWithShortcut(button, shortcut) => {
+            let mut node = button_node(id, rect, button);
+            node.value = String::from(shortcut.as_ref());
             node
         }
         Widget::Swatch(swatch) => new(Role::Button, &swatch.label),
@@ -205,6 +207,12 @@ fn node<M>(ctx: Ctx<'_>, look: &Look, laid: &Laid<'_, M>, id: Key) -> Option<Nod
     Some(node)
 }
 
+fn button_node<M>(id: Key, rect: Rect, button: &crate::Button<'_, M>) -> Node {
+    let mut node = Node::new(id.0, Role::Button, button.label.as_ref(), rect);
+    node.states.checked = pressed(button.kind);
+    node
+}
+
 /// A button's checked state: `Some(true)` for a toggle that is pressed, `Some(false)` for one
 /// that isn't, and `None` for a button that isn't a toggle.
 const fn pressed(kind: ButtonKind) -> Option<bool> {
@@ -227,6 +235,8 @@ fn can_interact<M>(widget: &Widget<'_, M>) -> bool {
 /// used.
 fn takes_input<M>(widget: &Widget<'_, M>) -> bool {
     match widget {
+        #[cfg(feature = "button-shortcuts")]
+        Widget::ButtonWithShortcut(..) => true,
         Widget::Button(_)
         | Widget::Checkbox(_)
         | Widget::TextField(_)

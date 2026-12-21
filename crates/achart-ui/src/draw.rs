@@ -373,6 +373,10 @@ impl Painter<'_, '_> {
                     self.button(button, rect, label);
                 }
             }
+            #[cfg(feature = "button-shortcuts")]
+            Widget::ButtonWithShortcut(button, shortcut) => {
+                self.button_with_shortcut(button, shortcut, rect, &laid.part);
+            }
             Widget::Checkbox(checkbox) => self.checkbox(checkbox, rect, &laid.part),
             Widget::Swatch(swatch) => self.swatch(swatch, rect),
             Widget::Segmented(choices) => {
@@ -485,6 +489,27 @@ impl Painter<'_, '_> {
                 height: rule,
             };
             self.push(fill(ColorToken::HeadingRule, bar));
+        }
+    }
+
+    #[cfg(feature = "button-shortcuts")]
+    fn button_with_shortcut<M>(
+        &mut self,
+        button: &Button<'_, M>,
+        shortcut: &str,
+        rect: Rect,
+        part: &Part,
+    ) {
+        if let Part::Label(label) = *part {
+            self.button(button, rect, label);
+        } else if let Part::Shortcut { advance, indent } = *part {
+            self.button(button, rect, advance);
+            let color = if button.on_press.is_some() {
+                ColorToken::TextMuted
+            } else {
+                ColorToken::TextFaint
+            };
+            self.label(shortcut, rect, indent, (color, WeightToken::Text));
         }
     }
 

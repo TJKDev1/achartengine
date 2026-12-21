@@ -56,6 +56,11 @@ pub enum Widget<'a, M> {
     KeyHint(KeyHint<'a>),
     /// A button.
     Button(Button<'a, M>),
+    /// A button with a muted shortcut after its label, such as `Remove ⌘⌫`.
+    /// The panel handles the shortcut. Screen readers get it as the button's value
+    /// even when the button is too narrow or shows only an icon. An empty hint adds no gap.
+    #[cfg(feature = "button-shortcuts")]
+    ButtonWithShortcut(Button<'a, M>, Cow<'a, str>),
     /// A box the user ticks, or a switch.
     Checkbox(Checkbox<'a, M>),
     /// A one-line text field.
@@ -1193,6 +1198,8 @@ impl<'a, M> Widget<'a, M> {
     #[must_use]
     pub fn key(&self) -> Option<Key> {
         match self {
+            #[cfg(feature = "button-shortcuts")]
+            Self::ButtonWithShortcut(button, _) => Some(button.key),
             Self::Button(Button { key, .. })
             | Self::Checkbox(Checkbox { key, .. })
             | Self::TextField(TextField { key, .. })
@@ -1220,6 +1227,8 @@ impl<'a, M> Widget<'a, M> {
     pub fn takes_focus(&self) -> bool {
         match self {
             Self::Button(button) => button.on_press.is_some(),
+            #[cfg(feature = "button-shortcuts")]
+            Self::ButtonWithShortcut(button, _) => button.on_press.is_some(),
             Self::Checkbox(checkbox) => checkbox.on_toggle.is_some(),
             Self::TextField(field) => field.on_change.is_some(),
             Self::NumberField(field) => field.on_change.is_some(),

@@ -812,3 +812,125 @@ fn a_toggle_that_is_off_looks_like_a_quiet_button_hovered_or_not() {
         );
     }
 }
+
+#[cfg(feature = "button-shortcuts")]
+mod shortcuts {
+    use super::*;
+    use crate::{ButtonIcon, Icon, testing::release};
+
+    fn remove(
+        icon: ButtonIcon,
+        shortcut: &'static str,
+        on_press: Option<Message>,
+    ) -> Widget<'static, Message> {
+        Widget::ButtonWithShortcut(
+            Button {
+                key: Key(7),
+                label: "Remove".into(),
+                icon,
+                kind: ButtonKind::Destructive,
+                on_press,
+            },
+            shortcut.into(),
+        )
+    }
+
+    #[test]
+    fn shortcut_shares_the_button_hit_area_and_accessible_node() {
+        let mut panel = fixed(|| remove(ButtonIcon::None, "⌘⌫", Some(Message::Pressed(7))));
+        let expected = lines(
+            r#"
+            |outline Down/ThinLineWidth 0,0 68x20
+            |text "Remove" 8,13 12px DownText/Text
+            |text "⌘⌫" 48,13 12px TextMuted/Text
+        "#,
+        );
+        assert_eq!(render(&panel.view().commands), expected);
+        let tree = panel.tree();
+        let [node] = tree.children.as_slice() else {
+            panic!("one button")
+        };
+        assert_eq!(node.role, achart_draw::semantic::Role::Button);
+        assert_eq!(node.id, 7);
+        assert_eq!(node.name, "Remove");
+        assert_eq!(node.value, "⌘⌫");
+        assert!(!node.states.disabled);
+        assert_eq!(
+            panel.inputs(&[
+                key(NamedKey::Tab),
+                key(NamedKey::Enter),
+                key(NamedKey::Space),
+                press(55.0, 5.0),
+                release(55.0, 5.0)
+            ]),
+            [
+                Message::Pressed(7),
+                Message::Pressed(7),
+                Message::Pressed(7)
+            ]
+        );
+    }
+
+    #[test]
+    fn shortcut_keeps_the_toggle_state() {
+        let mut panel = fixed(|| {
+            Widget::ButtonWithShortcut(
+                Button {
+                    key: Key(1),
+                    label: "Snap".into(),
+                    icon: ButtonIcon::None,
+                    kind: ButtonKind::On,
+                    on_press: Some(Message::Pressed(1)),
+                },
+                "Ctrl+S".into(),
+            )
+        });
+        panel.input(&key(NamedKey::Tab));
+        let tree = panel.tree();
+        let node = tree.children.first().expect("toggle");
+        assert_eq!(node.states.checked, Some(true));
+        assert_eq!(node.value, "Ctrl+S");
+        assert!(node.states.focused);
+        assert!(!panel.input(&crate::testing::command("s")).used);
+    }
+
+    #[test]
+    fn shortcut_yields_to_the_label_when_space_runs_out() {
+        let mut panel = fixed(|| remove(ButtonIcon::Before(Icon::PLUS), "⌘⌫", None));
+        let full = render(&panel.view().commands);
+        assert!(
+            full.contains("outline TextFaint/ThinLineWidth 0,0 88x20"),
+            "{full}"
+        );
+        assert!(full.contains(r#"text "Remove" 28,13 12px TextFaint/Text"#));
+        assert!(full.contains(r#"text "⌘⌫" 68,13 12px TextFaint/Text"#));
+        panel.area.width = 87.0;
+        let narrow = render(&panel.view().commands);
+        assert!(!narrow.contains("⌘⌫"));
+        assert!(narrow.contains(r#"text "Remove" 35.5,13"#), "{narrow}");
+        let tree = panel.tree();
+        let node = tree.children.first().expect("button");
+        assert_eq!(node.value, "⌘⌫");
+        assert!(node.states.disabled);
+    }
+
+    #[test]
+    fn empty_hints_and_icon_only_buttons_take_no_extra_space() {
+        let mut empty = fixed(|| remove(ButtonIcon::None, "", None));
+        let expected = lines(
+            r#"
+            |outline TextFaint/ThinLineWidth 0,0 52x20
+            |text "Remove" 8,13 12px TextFaint/Text
+        "#,
+        );
+        assert_eq!(render(&empty.view().commands), expected);
+        let mut icon = fixed(|| remove(ButtonIcon::Only(Icon::PLUS), "⌘⌫", None));
+        let drawn = render(&icon.view().commands);
+        assert!(
+            drawn.contains("outline TextFaint/ThinLineWidth 0,0 20x20"),
+            "{drawn}"
+        );
+        assert!(!drawn.contains("text "));
+        assert_eq!(icon.tree().children.first().expect("button").value, "⌘⌫");
+    }
+}
