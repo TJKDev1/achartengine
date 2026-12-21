@@ -212,7 +212,7 @@ fn a_stack_follows_the_owner() {
         .flat_map(|scope| {
             variants()
                 .into_iter()
-                .map(move |variant| target(scope, variant))
+                .map(move |variant| target(scope.clone(), variant))
         })
         .collect();
     assert_eq!(
@@ -231,7 +231,7 @@ fn a_node_outside_a_chart_has_no_variants() {
     let all = |scopes: &[TargetScope]| -> Vec<LayerTarget> {
         scopes
             .iter()
-            .map(|scope| target(*scope, Variant::All))
+            .map(|scope| target(scope.clone(), Variant::All))
             .collect()
     };
     assert_eq!(
@@ -1216,7 +1216,7 @@ fn an_edit_reaches_only_the_nodes_its_scope_covers() {
             .unwrap();
         owns.push(target(TargetScope::Series(series), Variant::All));
         let open = Settings::new().with("column", "open");
-        host.set_settings_layer(&target(scope, Variant::All), &open)
+        host.set_settings_layer(&target(scope.clone(), Variant::All), &open)
             .unwrap();
         let written: Vec<usize> = owns
             .iter()
@@ -1338,3 +1338,5 @@ fn a_replace_keeps_an_own_layer_the_host_cant_read() {
     assert_eq!(host.graph().layer(&own.key()), Some(&newer));
     assert_eq!(host.graph().description(node), Some(&before));
 }
+
+mod presets;

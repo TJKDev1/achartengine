@@ -185,9 +185,9 @@ pub use settings_form::{
 };
 pub use settings_stack::{
     DescriptionMismatch, DropReason, Dropped, FieldDiff, FieldDiffKind, Layer, LayerValues,
-    LayerWarning, MAX_LAYER_BYTES, Migration, ReadLayer, Resolved, SettingsDiff, Source, Warning,
-    WarningKind, check_description, check_saved_descriptions, migrate, migrate_for, resolve,
-    resolve_for,
+    LayerWarning, MAX_LAYER_BYTES, Migration, PresetId, ReadLayer, Resolved, SettingsDiff, Source,
+    Warning, WarningKind, check_description, check_saved_descriptions, migrate, migrate_for,
+    resolve, resolve_for,
 };
 pub use shell_role::{
     MAX_SHELL_STATE_BYTES, PluginShell, ShellActions, ShellCallError, ShellFailure,

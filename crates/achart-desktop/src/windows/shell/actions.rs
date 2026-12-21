@@ -606,7 +606,7 @@ fn open_settings_call(
         .description(node_id)
         .map(|description| description.kind.clone())
         .ok_or_else(|| malformed(format!("no node {node} exists")))?;
-    let scope = settings_scope(node_id, window, chart, target)?;
+    let scope = settings_scope(host, node_id, window, chart, target)?;
     let variant = settings_variant(host, chart, variant)?;
     let layer = LayerTarget {
         plugin,
@@ -653,6 +653,7 @@ fn reachable_owner(
 }
 
 fn settings_scope(
+    host: &Host,
     node: NodeId,
     window: WindowKey,
     chart: Option<ChartId>,
@@ -666,7 +667,10 @@ fn settings_scope(
         SettingsTarget::Window => Ok(TargetScope::Window(WindowId(window.0))),
         SettingsTarget::Workspace => Ok(TargetScope::Workspace),
         SettingsTarget::Defaults => Ok(TargetScope::Defaults),
-        SettingsTarget::Preset => Err(failed("presets aren't supported yet".into())),
+        SettingsTarget::Preset => host
+            .followed_preset(node)
+            .map(|id| TargetScope::Preset(node, Box::new(id)))
+            .ok_or_else(|| failed(format!("{node} follows no preset"))),
     }
 }
 

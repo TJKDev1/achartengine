@@ -20,7 +20,11 @@ mod apply;
 mod export;
 mod folder;
 mod keep;
+mod presets;
 mod preview;
+
+pub use achart_host::PresetId;
+pub use presets::{PresetChoice, PresetError};
 
 pub use apply::{ImportOutcome, SetupImportOutcome, ShareImportError};
 pub use export::{ShareExportError, export_overlay, export_theme};

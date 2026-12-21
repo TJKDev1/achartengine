@@ -836,6 +836,7 @@ pub fn target_label(target: &LayerTarget) -> String {
         TargetScope::Workspace => "Workspace",
         TargetScope::Window(_) => "This window",
         TargetScope::Chart(_) => "This chart",
+        TargetScope::Preset(..) => "Preset",
         TargetScope::Node(_) | TargetScope::Series(_) => "This one",
     };
     match &target.variant {
