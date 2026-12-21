@@ -383,11 +383,12 @@ jobs:
   # in its `needs`, until its trial of 20 runs ends (#416).
   bench:
     needs: changes
-    if: needs.changes.outputs.code == 'true' && github.event_name == 'pull_request'
+    if: needs.changes.outputs.code == 'true' && (github.event_name == 'pull_request' || github.event_name == 'push')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: read
+      actions: read
       # Reads the PR's labels for `accept-slower`.
       pull-requests: read
     steps:
@@ -414,8 +415,20 @@ jobs:
         with:
           tool: gungraun-runner@${{ steps.gungraun.outputs.version }}
       - run: sudo apt-get update && sudo apt-get install --yes valgrind
+      - name: Record counts on main
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: bash scripts/bench-compare.sh --record
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: bench-base
+          path: ${{ runner.temp }}/bench-base
+          retention-days: 7
+          if-no-files-found: error
+          overwrite: true
       # Read when the job runs, so that a re-run after adding the label sees it.
       - id: labels
+        if: github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
@@ -423,10 +436,13 @@ jobs:
           accept=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels" \
             --jq 'any(.[]; .name == "accept-slower")')
           echo "accept-slower=$accept" >> "$GITHUB_OUTPUT"
-      - env:
+      - name: Compare with the PR base
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
           BASE: ${{ github.event.pull_request.base.sha }}
           ACCEPT_SLOWER: ${{ steps.labels.outputs.accept-slower }}
-        run: bash scripts/bench-compare.sh
+        run: bash scripts/bench-compare.sh --reuse
 
   # The one result to look at for mutation testing: fails if any shard failed or was cancelled,
   # and passes when the shards were skipped because the change touches no code or ran on `push`.

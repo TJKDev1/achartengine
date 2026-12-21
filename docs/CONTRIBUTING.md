@@ -84,7 +84,11 @@ reason = "...")]`.
 - Benchmarks are needed for anything on a hot path. Each scenario is written once in `bench/`
   (`achart-bench`) and runs under criterion for times and under gungraun for the instruction
   counts CI compares with the PR's base ([ADR 0070](adr/0070-performance-budgets.md)). CI's
-  `bench` job fails a PR whose counts rose more than 3 %. To compare yourself, run
+  `bench` job fails a PR whose counts rose more than 3 %. It uses the base commit's counts from
+  a successful CI push to `main` when the CPU model and flags, tools and benchmark setup match.
+  Otherwise it counts the base in the PR job. On a hit the summary shows how long the skipped
+  run took on `main` after compilation and how long the lookup took. The PR still builds its
+  benchmarks, so compare job durations to measure the change in CI time. To compare locally, run
   `BASE=<sha> scripts/bench-compare.sh` in a Linux container with Valgrind and
   `gungraun-runner`. A PR that has to be slower gets the `accept-slower` label, and a PR that
   raises a budget does so only with a description that says why.
