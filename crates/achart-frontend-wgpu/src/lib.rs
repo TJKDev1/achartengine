@@ -10,7 +10,7 @@
 //! renderer needs a single pipeline. Draw commands are in logical pixels: the renderer scales them
 //! by the window's scale factor, snaps axis-aligned edges to device pixels (ADR 0068), and shapes
 //! text at the scaled size so glyphs are rasterised directly at device resolution into an atlas
-//! texture. Each glyph draws as a quad in the same call. The font is Inter, from `achart-text`.
+//! texture. Each glyph draws as a quad in the same call. Bundled Inter is the default.
 //! Edges of shapes aren't antialiased yet.
 //!
 //! An [`InputTranslator`] turns the window's winit events into `achart_draw::input` events in the
@@ -18,7 +18,9 @@
 //!
 //! A [`TextMeasurer`] measures text with the same shaper, font and scale factor, returning metrics
 //! in logical pixels for a host that lays out text before it draws, such as with the widget
-//! library.
+//! library. To use app fonts, pass the same [`achart_text::FontRegistry`] in an `Arc` to
+//! [`WindowRenderer::set_fonts`] and [`TextMeasurer::set_fonts`]. For runs with unresolved
+//! tokens, set the frame theme with [`TextMeasurer::set_theme`].
 //!
 //! A [`Tessellator`] builds the triangles and vertex bytes the renderer uploads, without a GPU.
 //! The renderer uses one itself, so counting it counts the renderer's CPU work. A

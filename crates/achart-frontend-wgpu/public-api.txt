@@ -90,8 +90,10 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_frontend_wgpu::InputTran
 impl core::panic::unwind_safe::UnwindSafe for achart_frontend_wgpu::InputTranslator
 pub struct achart_frontend_wgpu::Tessellator
 impl achart_frontend_wgpu::Tessellator
+pub fn achart_frontend_wgpu::Tessellator::missing_families(&self) -> &[alloc::string::String]
 pub fn achart_frontend_wgpu::Tessellator::new() -> core::result::Result<Self, achart_frontend_wgpu::RendererError>
 pub const fn achart_frontend_wgpu::Tessellator::scale_factor(&self) -> f64
+pub fn achart_frontend_wgpu::Tessellator::set_fonts(&mut self, alloc::rcs::arc::Arc<achart_text::registry::FontRegistry>)
 pub fn achart_frontend_wgpu::Tessellator::set_scale_factor(&mut self, f64)
 pub fn achart_frontend_wgpu::Tessellator::vertex_bytes(&mut self, &achart_draw::theme::Theme, &[achart_draw::Command], u32, u32) -> alloc::vec::Vec<u8>
 impl core::fmt::Debug for achart_frontend_wgpu::Tessellator
@@ -110,7 +112,10 @@ impl achart_frontend_wgpu::TextMeasurer
 pub fn achart_frontend_wgpu::TextMeasurer::new() -> core::result::Result<Self, achart_frontend_wgpu::RendererError>
 pub fn achart_frontend_wgpu::TextMeasurer::next_generation(&self)
 pub fn achart_frontend_wgpu::TextMeasurer::scale_factor(&self) -> f64
+pub fn achart_frontend_wgpu::TextMeasurer::set_fonts(&self, alloc::rcs::arc::Arc<achart_text::registry::FontRegistry>)
 pub fn achart_frontend_wgpu::TextMeasurer::set_scale_factor(&self, f64)
+pub fn achart_frontend_wgpu::TextMeasurer::set_theme(&self, achart_draw::theme::Theme)
+pub fn achart_frontend_wgpu::TextMeasurer::take_missing_families(&self) -> alloc::vec::Vec<alloc::string::String>
 pub fn achart_frontend_wgpu::TextMeasurer::use_scale_factor(&self, f64)
 pub fn achart_frontend_wgpu::TextMeasurer::with_scale_factor(f64) -> core::result::Result<Self, achart_frontend_wgpu::RendererError>
 impl achart_draw::text::Measure for achart_frontend_wgpu::TextMeasurer
@@ -125,8 +130,8 @@ impl core::marker::Send for achart_frontend_wgpu::TextMeasurer
 impl core::marker::Sync for achart_frontend_wgpu::TextMeasurer
 impl core::marker::Unpin for achart_frontend_wgpu::TextMeasurer
 impl core::marker::UnsafeUnpin for achart_frontend_wgpu::TextMeasurer
-impl !core::panic::unwind_safe::RefUnwindSafe for achart_frontend_wgpu::TextMeasurer
-impl !core::panic::unwind_safe::UnwindSafe for achart_frontend_wgpu::TextMeasurer
+impl core::panic::unwind_safe::RefUnwindSafe for achart_frontend_wgpu::TextMeasurer
+impl core::panic::unwind_safe::UnwindSafe for achart_frontend_wgpu::TextMeasurer
 pub struct achart_frontend_wgpu::TextureReadback
 impl achart_frontend_wgpu::TextureReadback
 pub fn achart_frontend_wgpu::TextureReadback::finish(self, core::time::Duration) -> core::result::Result<alloc::vec::Vec<u8>, achart_frontend_wgpu::ReadbackError>
@@ -146,8 +151,10 @@ impl achart_frontend_wgpu::TextureRenderer
 pub fn achart_frontend_wgpu::TextureRenderer::begin_readback(&self, u64) -> core::result::Result<achart_frontend_wgpu::TextureReadback, achart_frontend_wgpu::ReadbackError>
 impl achart_frontend_wgpu::TextureRenderer
 pub fn achart_frontend_wgpu::TextureRenderer::draw(&mut self, &achart_draw::theme::Theme, &[achart_draw::Command]) -> core::result::Result<(), achart_frontend_wgpu::RendererError>
+pub fn achart_frontend_wgpu::TextureRenderer::missing_families(&self) -> &[alloc::string::String]
 pub fn achart_frontend_wgpu::TextureRenderer::new(u32, u32) -> core::result::Result<Self, achart_frontend_wgpu::RendererError>
 pub const fn achart_frontend_wgpu::TextureRenderer::scale_factor(&self) -> f64
+pub fn achart_frontend_wgpu::TextureRenderer::set_fonts(&mut self, alloc::rcs::arc::Arc<achart_text::registry::FontRegistry>)
 pub fn achart_frontend_wgpu::TextureRenderer::set_scale_factor(&mut self, f64)
 pub fn achart_frontend_wgpu::TextureRenderer::with_gpu(&achart_frontend_wgpu::Gpu, u32, u32) -> core::result::Result<Self, achart_frontend_wgpu::RendererError>
 impl core::fmt::Debug for achart_frontend_wgpu::TextureRenderer
@@ -165,9 +172,11 @@ pub struct achart_frontend_wgpu::WindowRenderer
 impl achart_frontend_wgpu::WindowRenderer
 pub fn achart_frontend_wgpu::WindowRenderer::draw(&mut self, &achart_draw::theme::Theme, &[achart_draw::Command]) -> core::result::Result<(), achart_frontend_wgpu::RendererError>
 pub fn achart_frontend_wgpu::WindowRenderer::gpu(&self) -> achart_frontend_wgpu::Gpu
+pub fn achart_frontend_wgpu::WindowRenderer::missing_families(&self) -> &[alloc::string::String]
 pub fn achart_frontend_wgpu::WindowRenderer::new<D, W>(D, alloc::rcs::arc::Arc<W>, u32, u32) -> core::result::Result<Self, achart_frontend_wgpu::RendererError> where D: raw_window_handle::borrowed::HasDisplayHandle + core::fmt::Debug + core::marker::Send + core::marker::Sync + 'static, W: raw_window_handle::borrowed::HasWindowHandle + raw_window_handle::borrowed::HasDisplayHandle + core::fmt::Debug + core::marker::Send + core::marker::Sync + 'static
 pub fn achart_frontend_wgpu::WindowRenderer::resize(&mut self, u32, u32)
 pub const fn achart_frontend_wgpu::WindowRenderer::scale_factor(&self) -> f64
+pub fn achart_frontend_wgpu::WindowRenderer::set_fonts(&mut self, alloc::rcs::arc::Arc<achart_text::registry::FontRegistry>)
 pub fn achart_frontend_wgpu::WindowRenderer::set_scale_factor(&mut self, f64)
 pub fn achart_frontend_wgpu::WindowRenderer::with_gpu<W>(&achart_frontend_wgpu::Gpu, alloc::rcs::arc::Arc<W>, u32, u32) -> core::result::Result<Self, achart_frontend_wgpu::RendererError> where W: raw_window_handle::borrowed::HasWindowHandle + raw_window_handle::borrowed::HasDisplayHandle + core::fmt::Debug + core::marker::Send + core::marker::Sync + 'static
 impl core::fmt::Debug for achart_frontend_wgpu::WindowRenderer

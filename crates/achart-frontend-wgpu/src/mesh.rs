@@ -16,6 +16,7 @@
 
 use core::ops::Range;
 
+use achart_draw::text::Run as TextRun;
 use achart_draw::theme::Theme;
 use achart_draw::{Color, Command, DashPattern, Length, Paint, Point, Rect, Stroke, shadow};
 
@@ -259,15 +260,22 @@ impl Mesh<'_> {
             Command::Segments { stroke, segments } => self.push_segments(*stroke, segments),
             Command::Polyline { stroke, points } => self.push_polyline(*stroke, points),
             Command::StrokeRects { stroke, rects } => self.push_stroke_rects(*stroke, rects),
-            // The frontend draws every text in Inter Regular until it has a registry of fonts
-            // (#87).
             Command::Text {
                 origin,
                 content,
                 size,
                 color,
-                ..
-            } => self.push_text(*origin, content, *size, *color),
+                font,
+                weight,
+            } => {
+                let run = TextRun {
+                    content,
+                    size: to_f32(f64::from(self.theme.pixels(*size)) * self.grid.scale),
+                    font: font.clone(),
+                    weight: *weight,
+                };
+                self.push_text(*origin, &run, *color);
+            }
             Command::Shadow {
                 rect,
                 radius,
@@ -387,13 +395,12 @@ impl Mesh<'_> {
         }
     }
 
-    fn push_text(&mut self, origin: Point, content: &str, size: Length, color: Paint) {
+    fn push_text(&mut self, origin: Point, run: &TextRun<'_>, color: Paint) {
         let fill = self.theme.paint(color, Theme::BACKGROUND_STEP);
-        let scaled_size = to_f32(f64::from(self.theme.pixels(size)) * self.grid.scale);
         // Laid out in device pixels where it lands, so glyphs shape at device resolution and
         // snap to whole device pixels.
         let origin = self.device_point(origin);
-        for glyph in self.text.layout(origin, content, scaled_size) {
+        for glyph in self.text.layout_run(origin, run, self.theme) {
             self.push_glyph(glyph.rect, glyph.mask, fill);
         }
     }

@@ -1,8 +1,11 @@
 //! The renderer's work on the CPU: the triangles and glyphs of a draw list, and the bytes of
 //! its vertex buffer.
 
+use std::sync::Arc;
+
 use achart_draw::Command;
 use achart_draw::theme::Theme;
+use achart_text::FontRegistry;
 
 use crate::RendererError;
 use crate::mesh;
@@ -49,6 +52,20 @@ impl Tessellator {
             text,
             scale_factor: 1.0,
         })
+    }
+
+    /// Pass a clone of the registry used by [`crate::TextMeasurer::set_fonts`].
+    /// A different `Arc` allocation clears cached glyphs and missing families, even
+    /// when the faces are identical. Cloning the current `Arc` preserves both.
+    pub fn set_fonts(&mut self, fonts: Arc<FontRegistry>) {
+        self.text.set_fonts(fonts);
+    }
+
+    /// Named and generic families the last tessellated frame requested but the registry
+    /// lacked, once each. The next frame replaces this list, even if it draws no text.
+    #[must_use]
+    pub fn missing_families(&self) -> &[String] {
+        self.text.missing_families()
     }
 
     /// Sets the scale factor from logical pixels to the surface's physical pixels.
@@ -108,6 +125,9 @@ impl Tessellator {
         self.text.atlas_mut()
     }
 }
+
+#[cfg(test)]
+mod font_tests;
 
 #[cfg(test)]
 mod tests {
