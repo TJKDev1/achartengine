@@ -55,6 +55,8 @@ pub(super) struct TextMeasurer {
     pub(super) shaper: achart_frontend_wgpu::TextMeasurer,
     active: RefCell<Fonts>,
     themes: RefCell<Vec<Fonts>>,
+    // Keep only the last ad hoc theme, even if an app edits a family on each keystroke.
+    unlisted: RefCell<Option<Fonts>>,
 }
 
 impl TextMeasurer {
@@ -63,6 +65,7 @@ impl TextMeasurer {
             shaper: achart_frontend_wgpu::TextMeasurer::new().ok()?,
             active: RefCell::new(Fonts::of(&Theme::default())),
             themes: RefCell::default(),
+            unlisted: RefCell::default(),
         })
     }
 
@@ -84,7 +87,13 @@ impl Measure for TextMeasurer {
         let slot = themes
             .iter()
             .position(|fonts| fonts == &*active)
-            .unwrap_or(0);
+            .unwrap_or_else(|| {
+                let mut last = self.unlisted.borrow_mut();
+                if last.as_ref() != Some(&*active) && last.replace(active.clone()).is_some() {
+                    self.shaper.next_generation();
+                }
+                themes.len()
+            });
         self.shaper.generation().wrapping_add((slot as u64) << 32)
     }
 }
@@ -125,6 +134,7 @@ impl Registries {
 
 impl Host {
     /// Supplies app fonts to the measurer and every window. Call before starting the loop.
+    /// Registering any weight takes precedence over installed faces for the entire family.
     /// Register faces on a fresh registry to keep bundled Inter as the fallback.
     pub fn set_fonts(&mut self, fonts: Arc<FontRegistry>) {
         if self
@@ -178,7 +188,7 @@ impl Host {
         }
         let fonts: Vec<_> = fonts.collect();
         measure.active.replace(fonts.first()?.clone());
-        let first = measure.themes.replace(fonts).is_empty();
+        let first = measure.themes.replace(fonts).is_empty() && measure.unlisted.borrow().is_none();
         let generation = self.measure_generation();
         #[cfg(feature = "system-fonts")]
         self.prepare_fonts(requested);
@@ -259,6 +269,29 @@ mod tests {
             Value::parse_for(Kind::Weight, "700").unwrap(),
         );
         Theme::default().with(layer)
+    }
+
+    #[test]
+    fn unlisted_themes_do_not_share_cached_widths() {
+        let mut host = host(&empty_folder("unlisted-fonts"));
+        let before = {
+            let _early = host.enter_theme(&theme("Early, ui"));
+            host.measurer().generation()
+        };
+        let base = Theme::default();
+        let _registry = host.follow_fonts([&base].into_iter());
+        let measure = host.measurer();
+        let app = measure.generation();
+        assert_ne!(before, app);
+        let _first = host.enter_theme(&theme("First, ui"));
+        let first = measure.generation();
+        assert_ne!(first, app);
+        assert_eq!(first, measure.generation());
+        {
+            let _second = host.enter_theme(&theme("Second, ui"));
+            assert_ne!(measure.generation(), first);
+        }
+        assert_ne!(measure.generation(), first);
     }
 
     #[test]

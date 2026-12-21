@@ -278,7 +278,8 @@ them, so prices line up in columns.
 
 For each named family, app fonts and bundled Inter take priority over installed fonts.
 The desktop host enables `system-fonts` by default. It discovers installed fonts on the first
-unregistered name, then reuses that catalog. When the app or a window or chart changes fonts,
+unregistered name, then reuses that catalog. Discovery and loading run synchronously on the
+event loop before layout, so a new family can delay that frame. When the app or a window or chart changes fonts,
 the host prepares each unregistered name at the weights in that theme. A literal weight outside
 that set uses registered faces and the remaining fallbacks. Generic families use registrations
 alone. Standalone CPU and GPU renderers opt in by taking a prepared registry, so a headless
