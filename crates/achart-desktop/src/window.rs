@@ -239,8 +239,8 @@ pub trait MultiWindowApp {
     }
 
     /// The app's [`Windows`](crate::Windows), if it is built on them, so the developer
-    /// channel's `app.info` lists each window's charts and panels (ADR 0074). The default is
-    /// `None`, and `app.info` then lists the windows by key and title alone.
+    /// channel can list charts and panels in `app.info` and export a chart with `render.chart`
+    /// (ADR 0074). With the default `None`, only window keys and titles are available.
     fn chart_windows(&self) -> Option<&crate::Windows> {
         None
     }
@@ -1331,6 +1331,12 @@ impl<A: MultiWindowApp> Runner<A> {
         let view = AppView {
             windows: self.app.windows(),
             layout: self.app.chart_windows(),
+            gpu: self.gpu.as_ref(),
+            display: Some(&|key| {
+                let shown = self.shown.get(&key)?;
+                let theme = self.app.window_theme(key).unwrap_or(&self.options.theme);
+                Some((shown.scale_factor, theme))
+            }),
         };
         self.host.serve_dev_channel(&view);
         if let Some(prompt) = self.host.take_dev_prompt()

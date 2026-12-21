@@ -84,6 +84,7 @@ dependencies = [
  "arboard",
  "getrandom 0.4.3",
  "libc",
+ "png",
  "rfd",
  "rustls",
  "rustls-platform-verifier",

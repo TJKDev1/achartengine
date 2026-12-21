@@ -58,6 +58,8 @@ arboard = { version = "3.7", default-features = false, features = [
 ] }
 # The developer control channel's token, from the system's random source (ADR 0074, #516).
 getrandom = "0.4"
+# Offscreen chart exports for the developer channel (#264).
+png = "0.18.1"
 # Plugins' network calls (ADRs 0022, 0024, 0025): blocking clients on worker threads that wake
 # the event loop, so the host runs no async runtime. TLS is rustls with ring, which needs no C
 # toolchain, and certificates are checked against the operating system's store.

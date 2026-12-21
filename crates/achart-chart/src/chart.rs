@@ -121,6 +121,8 @@ const DIVIDER_STROKE: Stroke = Stroke {
 pub struct ChartView {
     /// The series whose main input the crosshair snaps to, if the app picked one.
     snap: Option<SeriesId>,
+    /// The last nonempty drawing area, kept while the chart is hidden or the window has zero size.
+    last_area: Option<Area>,
     /// The chart's sessions, kept with one origin for the chart's life.
     sessions: Option<Sessions>,
     locale: Locale,
@@ -589,6 +591,7 @@ impl ChartView {
     pub fn new() -> Self {
         Self {
             snap: None,
+            last_area: None,
             sessions: None,
             locale: Locale::default(),
             zone: ZoneOffsets::UTC,
@@ -608,6 +611,23 @@ impl ChartView {
             #[cfg(test)]
             recorded_parts: false,
         }
+    }
+
+    /// Clones the view for drawing at (0, 0), translating its pointer from window
+    /// coordinates. Returns the last nonempty drawing area, if known.
+    #[must_use]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "pointer coordinates are f32 pixels"
+    )]
+    pub fn snapshot(&self) -> (Self, Option<Area>) {
+        let mut view = self.clone();
+        if let (Some(area), Some(pointer)) = (self.last_area, &mut view.pointer) {
+            pointer.x -= area.x.min() as f32;
+            pointer.y -= area.y.min() as f32;
+        }
+        view.last_area = None;
+        (view, self.last_area)
     }
 
     /// Snaps the crosshair to the main input of `series`, or with `None` to the first series
@@ -933,6 +953,9 @@ impl ChartView {
     ) -> Result<(), ChartError> {
         let graph_chart = GraphChart { graph, chart: id };
         let panes = chart.panes.panes();
+        if area.x.max() > area.x.min() && area.y.max() > area.y.min() {
+            self.last_area = Some(area);
+        }
         let plot_y = Span::new(area.y.min() + MARGIN, area.y.max() - MARGIN);
         // Laying out the axes fills it again, if there is a plot.
         self.axis_decimals.clear();

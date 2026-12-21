@@ -63,6 +63,39 @@ const DARK_TEXT: Color = Color::rgb(1, 1, 1);
 const LIGHT_TEXT: Color = Color::rgb(2, 2, 2);
 
 #[test]
+fn export_theme_prefers_the_chart_then_the_window_then_the_fallback() {
+    let mut app = App::new("export-theme", true);
+    let id = app.two_charts(None);
+    let windows = &mut app.windows;
+    let [one, two] = charts(windows, id)[..] else {
+        panic!("two charts");
+    };
+    windows.set_theme(stack("export-stack", ModeSetting::Dark));
+    let fallback = Theme::default();
+    let window = windows.window(id).unwrap();
+    assert!(std::ptr::eq(
+        window.export_theme(one, &fallback),
+        &raw const fallback
+    ));
+
+    windows
+        .set_window_theme(&mut app.host, id, text_in("w", DARK_TEXT))
+        .unwrap();
+    windows
+        .set_chart_theme(&mut app.host, id, two, text_in("c", LIGHT_TEXT))
+        .unwrap();
+    let window = windows.window(id).unwrap();
+    assert_eq!(
+        window.export_theme(one, &fallback).color(ColorToken::Line),
+        DARK_TEXT
+    );
+    assert_eq!(
+        window.export_theme(two, &fallback).color(ColorToken::Line),
+        LIGHT_TEXT
+    );
+}
+
+#[test]
 fn a_window_and_its_charts_draw_with_their_layers_on_the_stack() {
     let mut app = App::new("theme-a-window-and-its-charts-draw-with-their-", true);
     let left = app.two_charts(None);

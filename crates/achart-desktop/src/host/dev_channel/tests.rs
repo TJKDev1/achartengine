@@ -17,7 +17,7 @@ use crate::host::Host;
 use crate::tests::empty_folder;
 use crate::windows::WindowKey;
 
-fn opened(test: &str) -> (Host, DevChannel) {
+pub(super) fn opened(test: &str) -> (Host, DevChannel) {
     let folder = empty_folder(test);
     std::fs::create_dir_all(&folder).unwrap();
     let mut host = host(&folder.join("stores"));
@@ -39,7 +39,7 @@ fn ask(host: &mut Host, op: &str, args: Option<Json>) -> Result<Json, ErrorAnswe
     ask_with(host, op, args, &AppView::default())
 }
 
-fn ask_with(
+pub(super) fn ask_with(
     host: &mut Host,
     op: &str,
     args: Option<Json>,
@@ -50,11 +50,11 @@ fn ask_with(
         op: op.to_owned(),
         args,
     };
-    host.answer_dev_request(&request, "test-tool 1.0", app)
+    host.answer_dev_request(&request, "test-tool 1.0", app)()
 }
 
 /// `text`, a JSON value, as request arguments.
-fn args(text: &str) -> Json {
+pub(super) fn args(text: &str) -> Json {
     achart_dev_channel::Answer::from_line(&format!("{{\"id\":0,\"ok\":{text}}}"))
         .unwrap()
         .result
@@ -62,7 +62,7 @@ fn args(text: &str) -> Json {
 }
 
 /// The member `name` of an object.
-fn get<'a>(json: &'a Json, name: &str) -> &'a Json {
+pub(super) fn get<'a>(json: &'a Json, name: &str) -> &'a Json {
     let Json::Object(members) = json else {
         panic!("{json:?} isn't an object");
     };
@@ -79,7 +79,7 @@ fn items(json: &Json) -> &[Json] {
     items
 }
 
-fn text(json: &Json) -> &str {
+pub(super) fn text(json: &Json) -> &str {
     let Json::Str(text) = json else {
         panic!("{json:?} isn't text");
     };
@@ -303,7 +303,7 @@ fn app_info_lists_the_windows_and_versions() {
     let (mut host, _channel) = opened("dev-app-info");
     let app = AppView {
         windows: vec![(WindowKey(4), "Main".to_owned())],
-        layout: None,
+        ..AppView::default()
     };
     let info = ask_with(&mut host, "app.info", None, &app).unwrap();
     assert_eq!(text(get(&info, "app")), "Test 1.0", "the app");
@@ -314,11 +314,10 @@ fn app_info_lists_the_windows_and_versions() {
 }
 
 #[test]
-fn later_operations_are_unsupported_and_others_unknown() {
+fn render_requires_arguments_and_unknown_operations_are_rejected() {
     let (mut host, _channel) = opened("dev-later");
     let error = ask(&mut host, "render.chart", None).unwrap_err();
-    assert_eq!(error.kind, ErrorKind::Unsupported);
-    assert!(error.message.contains("#264"));
+    assert_eq!(error.kind, ErrorKind::BadRequest);
     let unknown = ask(&mut host, "graph.edit", None).unwrap_err();
     assert_eq!(unknown.kind, ErrorKind::UnknownOp, "{unknown}");
     let bad = ask(&mut host, "graph.nodes", Some(args("[1]"))).unwrap_err();

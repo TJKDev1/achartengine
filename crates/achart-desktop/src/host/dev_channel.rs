@@ -17,6 +17,7 @@ mod answers;
 mod json;
 mod plugins;
 mod recordings;
+mod render;
 mod usage;
 
 use answers::{is_sensitive, is_shell};
@@ -39,6 +40,8 @@ pub(super) struct DevState {
     session: String,
     usage: UsageHistory,
     recordings: recordings::Recordings,
+    /// The connection owns the only strong reference until it finishes or drops the answer.
+    rendering: std::sync::Weak<()>,
     /// The plugins the channel linked, and the install waiting for the user.
     linked: Linked,
     /// The time of the latest step since the channel opened, which each answer that reads the
@@ -48,31 +51,15 @@ pub(super) struct DevState {
 
 /// What the app shows, which `app.info` gives beside what the host holds: the windows the app
 /// lists, each with its title, and the charts of those built on [`Windows`].
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(crate) struct AppView<'a> {
     pub(crate) windows: Vec<(WindowKey, String)>,
     pub(crate) layout: Option<&'a Windows>,
+    pub(crate) gpu: Option<&'a achart_frontend_wgpu::Gpu>,
+    pub(crate) display: Option<&'a DisplayFor<'a>>,
 }
 
-/// The operations of ADR 0074's table that a later issue adds, each with that issue. A request
-/// for one gets `unsupported` naming it, so a client knows the protocol has it and this host
-/// doesn't yet.
-const LATER: [(&str, &str); 1] = [("render.chart", "#264")];
-
-/// The error for an operation this host doesn't answer: `unsupported` for one a later issue
-/// adds, naming the issue, and `unknown-op` for any other.
-fn unavailable(op: &str) -> ErrorAnswer {
-    match LATER.iter().find(|(later, _)| *later == op) {
-        Some((_, issue)) => error(
-            ErrorKind::Unsupported,
-            &format!("{op} comes with {issue}; this host doesn't offer it yet"),
-        ),
-        None => error(
-            ErrorKind::UnknownOp,
-            &format!("no operation is named {op:?}"),
-        ),
-    }
-}
+type DisplayFor<'a> = dyn Fn(WindowKey) -> Option<(f64, &'a achart_draw::theme::Theme)> + 'a;
 
 impl Host {
     /// Opens the developer control channel in `folder`, for an app named `app`, such as
@@ -137,6 +124,7 @@ impl Host {
             session: dev_channel::random_hex(8)?,
             usage: UsageHistory::default(),
             recordings: recordings::Recordings::default(),
+            rendering: std::sync::Weak::new(),
             linked: Linked::new(options.folder),
             last_step: None,
         });
@@ -165,8 +153,8 @@ impl Host {
             return;
         };
         for pending in requests {
-            let result = self.answer_dev_request(&pending.request, &pending.client, app);
-            pending.answer(result);
+            let finish = self.answer_dev_request(&pending.request, &pending.client, app);
+            pending.answer(finish);
         }
     }
 
@@ -208,6 +196,24 @@ impl Host {
         request: &Request,
         client: &str,
         app: &AppView<'_>,
+    ) -> dev_channel::Finish {
+        if request.op == "render.chart" {
+            return match Args::of(request.args.as_ref())
+                .and_then(|args| self.render_chart(&args, app))
+            {
+                Ok(finish) => finish,
+                Err(reason) => Box::new(move || Err(reason)),
+            };
+        }
+        let result = self.immediate_answer(request, client, app);
+        Box::new(move || result)
+    }
+
+    fn immediate_answer(
+        &mut self,
+        request: &Request,
+        client: &str,
+        app: &AppView<'_>,
     ) -> Result<Json, ErrorAnswer> {
         let args = Args::of(request.args.as_ref())?;
         // These change the host, so they run before the channel's state is borrowed to read.
@@ -232,7 +238,10 @@ impl Host {
             "logs.read" => self.logs_read(dev, &args),
             "plugins.list" => Ok(self.plugins_list(dev)),
             "usage.read" => answers::usage_read(dev, &args),
-            op => Err(unavailable(op)),
+            op => Err(error(
+                ErrorKind::UnknownOp,
+                &format!("no operation is named {op:?}"),
+            )),
         }
     }
 }

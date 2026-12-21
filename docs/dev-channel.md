@@ -26,8 +26,10 @@ at once. Within five seconds of connecting, send this line with the file's token
 {"id":1,"op":"hello","token":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","protocol":1,"client":"achart-dev 0.3.0"}
 ```
 
-The `ok` object gives `protocol`, `app`, `engine` and `ops`, the array of operation names
-this host answers. Check `ops` before calling an operation and ignore unfamiliar fields.
+The `ok` object gives `protocol`, `app`, `engine` and `ops`, the operations this host implements.
+Check `ops` before calling an operation and ignore unfamiliar fields. A listed operation
+can still return `unsupported` if the app lacks a feature it needs. For example,
+`render.chart` needs an app that exposes chart windows.
 Adding an operation, optional argument, answer field or error kind keeps the protocol version.
 Removing or renaming an operation or changing a field's meaning raises it. The host speaks
 one version. A malformed hello or version mismatch gets `bad-request`, a wrong token gets
@@ -50,8 +52,7 @@ epoch, or `null` until the first step after opening. Node ids are nonnegative in
 
 Every operation accepts an optional `args` object. A non-object, missing required argument,
 wrong type or out-of-range count gets `bad-request`. A request the host can't parse gets
-`bad-request` with id 0. A second hello gets `bad-request`. An unknown name gets `unknown-op`;
-`render.chart` gets `unsupported` on this host.
+`bad-request` with id 0. A second hello gets `bad-request`. An unknown name gets `unknown-op`.
 Show the error's `message` even for a `kind` you don't know. The entries list further errors.
 
 For `logs.read` and single-node `usage.read`, start without a cursor. On the next request
@@ -227,6 +228,29 @@ of the value.
 An absent recording gets `not-found`. A licence that forbids export during capture gets
 `licence`. Exceeding the byte limit or failing to write the file gets `failed`. A failed
 capture leaves no file. Stop a failed recording before starting another to get its error.
+
+### `render.chart`
+
+```json
+{"id":17,"op":"render.chart","args":{"window":1,"chart":3,"width":800,"height":450,"scale":2}}
+```
+
+Use a window key and one of its chart ids from `app.info`. This draws the chart alone,
+including tools and the legend, even when hidden or minimised. Each omitted dimension
+defaults to the chart's last nonempty drawing area in logical pixels. Give both dimensions
+as positive whole numbers if the chart has never been drawn. Scale defaults to the window's
+scale and must be positive, finite and normal. The host rounds each scaled side to the
+nearest device pixel. Zero pixels, more than 67,108,864 pixels or a side beyond the GPU's
+texture limit get `bad-request`.
+
+The answer gives the PNG's `path` under `out/`, physical `width` and `height` (1600 and 900
+above), `scale`, `step` and `nodes` as in `graph.hash`, once per node whose output feeds a
+series placed on the chart. Copy the file before the channel reopens.
+
+An app without chart windows gets `unsupported`; an unknown window or chart gets
+`not-found`. A missing input dataset or a licence forbidding export gets `licence`.
+Only one render runs at a time across connections (`busy`). A GPU or file error gets
+`failed`.
 
 ### `usage.read`
 

@@ -59,7 +59,7 @@ impl<'a> Args<'a> {
         }
     }
 
-    fn get(&self, name: &str) -> Option<&'a Json> {
+    pub(super) fn get(&self, name: &str) -> Option<&'a Json> {
         self.0
             .iter()
             .find(|(member, _)| member == name)
