@@ -719,6 +719,12 @@ impl Windows {
         self.open.get(&key)?.themed.window.as_ref()
     }
 
+    pub(crate) fn chart_themes(&self) -> impl Iterator<Item = &Theme> + Clone {
+        self.open
+            .values()
+            .flat_map(|window| window.themed.charts.values())
+    }
+
     /// Sets the window `key`'s theme layer, which lies under its charts'. The graph keeps it as
     /// a settings layer (ADR 0066), so the edit is a step the history takes back. The layer is
     /// named "This window" whatever its name, so [`Theme::source`] names it the same before and

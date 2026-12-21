@@ -20,11 +20,10 @@ use std::collections::BTreeMap;
 use achart_frontend_wgpu::{InputTranslator, RendererError};
 
 use super::{
-    DrawFailure, Fonts, IconSize, ImeArea, ImeUpdate, MultiWindowApp, ONLY, OneWindow,
-    PendingDrops, SentCaret, SinceRebuild, apply_scale_change, attributes, cursor_icon,
-    deliver_file_answers, deliver_plugin_loads, draw_failure, ending_failure, fonts_changed,
-    ime_update, last_call, logical_size, monotonic_now, next_step_at, system_mode_change,
-    text_event, typed, windows_to_change,
+    DrawFailure, IconSize, ImeArea, ImeUpdate, MultiWindowApp, ONLY, OneWindow, PendingDrops,
+    SentCaret, SinceRebuild, apply_scale_change, attributes, cursor_icon, deliver_file_answers,
+    deliver_plugin_loads, draw_failure, ending_failure, ime_update, last_call, logical_size,
+    monotonic_now, next_step_at, system_mode_change, text_event, typed, windows_to_change,
 };
 use crate::folder_dialog::{DialogRequest, FilePicker, Picked};
 use crate::tests::empty_folder;
@@ -1162,36 +1161,38 @@ fn the_candidate_window_keeps_clear_of_the_caret_in_whole_pixels() {
 
 #[test]
 fn the_measurer_moves_on_when_a_font_or_weight_changes() {
+    let mut host = crate::host::tests::host(&empty_folder("window-follow-fonts"));
     let dark = Theme::new(Mode::Dark);
-    let fonts = [Fonts::of(&dark)];
-    assert!(!fonts_changed(None, &fonts), "the first frame");
-    assert!(!fonts_changed(Some(&fonts), &[Fonts::of(&dark)]));
     let mut layer = achart_draw::theme::Layer::new("test");
-    let weight = achart_draw::theme::Value::parse_for(
-        achart_draw::theme::Token::from(WeightToken::Text).kind(),
-        "700",
+    layer.set(
+        WeightToken::Text,
+        achart_draw::theme::Value::parse_for(
+            achart_draw::theme::Token::from(WeightToken::Text).kind(),
+            "700",
+        )
+        .unwrap(),
     );
-    layer.set(WeightToken::Text, weight.unwrap());
-    let heavy = Fonts::of(&dark.with(layer));
-    assert!(
-        fonts_changed(Some(&fonts), std::slice::from_ref(&heavy)),
-        "a weight"
-    );
+    let heavy = dark.with(layer);
     let mut layer = achart_draw::theme::Layer::new("test");
-    let font = achart_draw::theme::Value::parse_for(
-        achart_draw::theme::Token::from(FontToken::Mono).kind(),
-        "serif",
+    layer.set(
+        FontToken::Mono,
+        achart_draw::theme::Value::parse_for(
+            achart_draw::theme::Token::from(FontToken::Mono).kind(),
+            "serif",
+        )
+        .unwrap(),
     );
-    layer.set(FontToken::Mono, font.unwrap());
-    assert!(
-        fonts_changed(Some(&fonts), &[Fonts::of(&dark.with(layer))]),
-        "a font"
-    );
-    let two = [Fonts::of(&dark), Fonts::of(&dark)];
-    assert!(
-        fonts_changed(Some(&two), &[Fonts::of(&dark), heavy]),
-        "a window's own layer"
-    );
+    let serif = dark.with(layer);
+    for (app, window, generation, case) in [
+        (&dark, &dark, 0, "first frame"),
+        (&dark, &dark, 0, "same themes"),
+        (&dark, &heavy, 1, "window weight"),
+        (&serif, &heavy, 2, "app font"),
+        (&serif, &heavy, 2, "unchanged"),
+    ] {
+        let _registry = host.follow_fonts([app, window].into_iter());
+        assert_eq!(host.measure_generation(), generation, "{case}");
+    }
 }
 
 #[test]

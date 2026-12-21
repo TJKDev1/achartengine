@@ -19,6 +19,19 @@ use crate::dev_channel::{Finish, write_export};
 const MAX_PIXELS: u64 = 67_108_864;
 
 impl Host {
+    fn export_measurer(
+        &self,
+        scale: f64,
+        theme: &achart_draw::theme::Theme,
+    ) -> Result<TextMeasurer, ErrorAnswer> {
+        let measure = TextMeasurer::with_scale_factor(scale).map_err(failed)?;
+        if let Some(fonts) = self.fonts() {
+            measure.set_fonts(Arc::clone(fonts));
+        }
+        measure.set_theme(theme.clone());
+        Ok(measure)
+    }
+
     pub(super) fn render_chart(
         &mut self,
         args: &Args<'_>,
@@ -49,8 +62,8 @@ impl Host {
         let gpu = app.gpu.ok_or_else(|| failed("no window GPU"))?;
         let mut renderer = frame.renderer(gpu)?;
         let theme = window.export_theme(id, fallback);
-        let measure = TextMeasurer::with_scale_factor(frame.scale).map_err(failed)?;
-        measure.set_theme(theme.clone());
+        let measure = self.export_measurer(frame.scale, theme)?;
+        renderer.set_fonts(measure.fonts());
         self.before_frame(&[id]);
         let (graph, series, _, drawings) = self.window_draw_parts();
         let area = frame.logical;

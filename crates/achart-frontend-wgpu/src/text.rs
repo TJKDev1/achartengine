@@ -34,7 +34,7 @@ pub(crate) struct GlyphQuad {
 /// Labels often share a face even when their contents and sizes differ. Keep
 /// recent matches with their registry so replacing it drops all old selections.
 pub(crate) struct Selections {
-    registry: Arc<FontRegistry>,
+    pub(crate) registry: Arc<FontRegistry>,
     recent: Vec<Match>,
 }
 

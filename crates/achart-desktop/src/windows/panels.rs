@@ -640,6 +640,7 @@ impl Windows {
         let shown = window.shown_panels();
         let state = &mut window.panel_state;
         // A clone, a few dozen values, so the state stays free to change below.
+        let _fonts = host.enter_theme(theme);
         let sent = sent_theme(&mut state.sent, theme, host.measure_generation()).clone();
         state.notices.clear();
         let mut lists = Vec::new();

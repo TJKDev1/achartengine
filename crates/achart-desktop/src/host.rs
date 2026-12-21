@@ -10,7 +10,6 @@ use achart_chart::SeriesInstances;
 use achart_core::{
     ChartId, Graph, Journal, NodeDescription, NodeId, Owner, Rng, Timestamp, WindowId,
 };
-use achart_frontend_wgpu::TextMeasurer;
 use achart_host::manifest::{Manifest, Permission, Role};
 use achart_host::settings_schema::SettingsSchema;
 use achart_host::{
@@ -18,6 +17,8 @@ use achart_host::{
     read_commands, read_manifest, read_services, read_settings_schema,
 };
 use achart_host_wasmtime::{ModuleCompiler, WasmtimeRuntime};
+use fonts::Fonts;
+use fonts::{Registries, TextMeasurer};
 
 pub use approval::{CatalogRestart, NotRestarted, Regranted};
 pub use catalog::CatalogFailed;
@@ -128,6 +129,7 @@ pub struct Host {
     /// Measures panels' text with the renderer's shaper, or `None` if its font didn't load,
     /// when panels' measure calls fail.
     measurer: Option<Rc<TextMeasurer>>,
+    fonts: Registries,
     /// Stops a panel's or the shell's View after 16 ms, once the app asks for it with
     /// [`watch_views`](Self::watch_views).
     view_watch: Option<ViewWatch>,
@@ -265,6 +267,7 @@ impl Host {
         catalog_storage: FileStorage,
         runtime: WasmtimeRuntime,
     ) -> Self {
+        let measurer = TextMeasurer::new().map(Rc::new);
         Self {
             graph: Graph::with_seed(seed),
             runtime,
@@ -297,7 +300,8 @@ impl Host {
             active_tool: None,
             stepped_at: None,
             // The font is built into the renderer, so it doesn't fail to load in practice.
-            measurer: TextMeasurer::new().ok().map(Rc::new),
+            fonts: Registries::new(measurer.as_deref()),
+            measurer,
             view_watch: None,
             file_dialogs: FileDialogs::default(),
             trust_mark: None,
@@ -651,6 +655,7 @@ impl Host {
             active_tool: None,
             stepped_at: None,
             measurer: None,
+            fonts: Registries::default(),
             view_watch: None,
             file_dialogs: FileDialogs::default(),
             trust_mark: None,
@@ -783,6 +788,7 @@ mod chart_type;
 mod dev_channel;
 pub(crate) use dev_channel::AppView;
 pub(crate) mod factory;
+mod fonts;
 pub(crate) mod loading;
 mod palette;
 mod panel;

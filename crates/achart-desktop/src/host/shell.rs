@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use super::TextMeasurer;
 use achart_abi::commands::{Availability, Chord, MenuContext};
 #[cfg(test)]
 use achart_abi::panel::Event;
@@ -16,7 +17,6 @@ use achart_abi::shell::{
 use achart_abi::{ErrorKind, HostError};
 use achart_core::WindowId;
 use achart_draw::theme::Theme;
-use achart_frontend_wgpu::TextMeasurer;
 use achart_host::manifest::Role;
 use achart_host::{
     Commands, Grants, HostServices, Invocation, InvokeError, InvokedBy, Limits, Measure,
@@ -517,6 +517,7 @@ impl Host {
     /// Starts `prepared` with `launch` and sends it the theme and the installed list, without
     /// putting it in the shell slot.
     fn started(&mut self, (shell, bridge): PreparedShell, launch: ShellLaunch<'_>) -> HostedShell {
+        let _fonts = self.measurer.as_ref().map(|m| m.enter(&launch.theme.fonts));
         self.shell_generation = self.shell_generation.wrapping_add(1);
         let mut hosted = HostedShell {
             shell: Some(shell),
@@ -896,6 +897,11 @@ impl Host {
             command: command.to_owned(),
             window,
         };
+        let _fonts = self
+            .measurer
+            .as_ref()
+            .zip(hosted.themed.as_ref())
+            .map(|(m, t)| m.enter(&t.fonts));
         let result = shell.command(command, InvokedBy::User);
         hosted.failed = shell.failed().cloned();
         match result {
@@ -996,6 +1002,11 @@ impl Host {
         self.shell.as_ref()?.installed.as_ref()
     }
 
+    pub(crate) fn enter_shell_theme(&self) -> Option<super::fonts::RestoreFonts> {
+        let theme = self.last_shell_theme.as_ref()?;
+        Some(self.measurer.as_ref()?.enter(&theme.fonts))
+    }
+
     /// Takes the running shell instance and its bridge out so [`Windows`] can execute a message
     /// while moving [`Host`] and [`Windows`] into the bridge.
     pub(crate) fn take_shell(&mut self) -> Option<(WasmShell, Option<Rc<RefCell<ShellBridge>>>)> {
@@ -1093,6 +1104,7 @@ impl Host {
         theme: &PanelTheme,
         view: WindowView,
     ) -> Option<ShellFrame<'_>> {
+        let _fonts = self.measurer.as_ref().map(|m| m.enter(&theme.fonts));
         self.last_shell_theme = Some(theme.clone());
         let watch = self.view_watch.as_ref();
         let hosted = self.shell.as_mut()?;
@@ -1159,6 +1171,11 @@ impl Host {
         };
         #[cfg(test)]
         hosted.sent.push(input.event.clone());
+        let _fonts = self
+            .measurer
+            .as_ref()
+            .zip(hosted.themed.as_ref())
+            .map(|(m, t)| m.enter(&t.fonts));
         let result = shell.input(input);
         hosted.failed = shell.failed().cloned();
         let handled = match result {

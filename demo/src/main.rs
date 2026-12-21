@@ -998,6 +998,10 @@ impl MultiWindowApp for Demo {
             .collect()
     }
 
+    fn chart_windows(&self) -> Option<&Windows> {
+        Some(&self.windows)
+    }
+
     fn frame(&self, window: WindowKey) -> WindowFrame {
         self.windows.frame(window)
     }

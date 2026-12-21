@@ -61,7 +61,7 @@ impl Windows {
             return Vec::new();
         };
         let measure = host.measurer();
-        let metrics = Metrics::of(theme);
+
         let mut buttons = Vec::new();
         let mut commands = Vec::new();
         for (chart, area) in window.chart_areas(size) {
@@ -74,7 +74,17 @@ impl Windows {
             } else {
                 format!("{} missing", missing.name)
             };
-            let button = draw_empty_state(rect, &detail, metrics, measure, &mut commands);
+            let theme = window
+                .themed
+                .charts
+                .get(&chart)
+                .or(window.themed.window.as_ref())
+                .unwrap_or(theme);
+            let _fonts = host.enter_theme(theme);
+            let mut list = Vec::new();
+            let button = draw_empty_state(rect, &detail, Metrics::of(theme), measure, &mut list);
+            theme.resolve_tokens(&mut list, Theme::BACKGROUND_STEP);
+            commands.extend(list);
             buttons.push((button, missing.plugin));
         }
         window.panel_state.empty.buttons = buttons;

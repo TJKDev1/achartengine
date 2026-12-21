@@ -78,6 +78,7 @@ dependencies = [
  "achart-host-wasmtime",
  "achart-palette",
  "achart-series",
+ "achart-text",
  "achart-ui",
  "achart-view",
  "achart-workspace",

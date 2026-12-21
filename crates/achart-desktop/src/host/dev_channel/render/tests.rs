@@ -17,6 +17,14 @@ use achart_draw::theme::Theme;
 use achart_view::{Chart, PaneLayout};
 
 #[test]
+fn export_shares_the_desktop_fonts_at_its_own_scale() {
+    let (host, _channel) = opened("dev-export-fonts");
+    let measure = host.export_measurer(2.5, &Theme::default()).unwrap();
+    assert!(Arc::ptr_eq(&measure.fonts(), host.fonts().unwrap()));
+    assert_eq!(measure.scale_factor().to_bits(), 2.5_f64.to_bits());
+}
+
+#[test]
 fn logical_size_and_scale_default_independently() {
     let area = Area {
         x: Span::new(50.0, 250.0),

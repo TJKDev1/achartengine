@@ -150,6 +150,30 @@ fn a_window_and_its_charts_draw_with_their_layers_on_the_stack() {
     assert_eq!(text_colors(&commands), [text, text], "both gone");
 }
 
+#[cfg(feature = "system-fonts")]
+#[test]
+fn a_family_used_only_by_a_chart_prepares_a_new_registry() {
+    let mut app = App::new("chart-only-font", true);
+    let key = app.two_charts(None);
+    let windows = &mut app.windows;
+    let chart = charts(windows, key)[1];
+    windows.set_theme(stack("chart-only-font-stack", ModeSetting::Light));
+    let base = Theme::default();
+    let original = std::sync::Arc::clone(app.host.follow_fonts([&base].into_iter()).unwrap());
+    let mut layer = Layer::new("chart");
+    layer.set(
+        FontToken::Ui,
+        Value::parse_for(Kind::Font, "Menlo, Consolas, DejaVu Sans Mono, ui").unwrap(),
+    );
+    windows
+        .set_chart_theme(&mut app.host, key, chart, layer)
+        .unwrap();
+    let themes = core::iter::once(&base).chain(windows.chart_themes());
+    let prepared = app.host.follow_fonts(themes.clone()).unwrap();
+    assert!(!std::sync::Arc::ptr_eq(&original, prepared));
+    assert!(app.host.follow_fonts(themes).is_none());
+}
+
 #[test]
 fn a_chart_takes_the_window_layer_under_its_own() {
     let mut app = App::new("theme-a-chart-takes-the-window-layer-under-its", true);
