@@ -9,7 +9,7 @@ use achart_core::Owner;
 use achart_draw::theme::Mode;
 use achart_workspace::share::{DefaultsVariant, LayoutDirection, ShareBody, ShareFile, StudyInput};
 
-use super::super::keep::{kept_file, kept_setup, left_empty, line_needs_of};
+use super::super::keep::{kept_file, left_empty, line_needs_of};
 use super::super::preview::to_host_variant;
 use super::{add_btc_chart, cleanup, parse_share, write_file};
 use crate::YourDefaults;
@@ -161,8 +161,11 @@ fn study_node_kept_without_the_node_it_reads_is_refused_before_any_change() {
     let node_lines: Vec<_> = preview.added_nodes.iter().map(PlannedNode::line).collect();
     assert_eq!(node_lines, preview.lines, "every node is a line");
 
+    let slow_only = keep([node_line("slow")]);
+    let selected = host.preview_kept_share(&study, &slow_only, &target);
+    assert_eq!(*selected.unwrap_err(), need);
     let err = host
-        .import_share("chain", &study, &keep([node_line("slow")]), &target, None)
+        .import_share("chain", &study, &slow_only, &target, None)
         .unwrap_err();
     assert!(
         matches!(&err, ShareImportError::MissingLine(unmet) if **unmet == need),
@@ -337,7 +340,8 @@ fn layout_previews_keep_display_order_separate_from_chart_rows() {
         "[window.\"main\".chart.\"b\"]\nsymbol = \"B\"\ntimeframe = \"1h\"\nlink = \"g1\"\n",
     );
     let file = parse_share(text);
-    let preview = host.preview_share(&file, &ImportTarget::WorkspaceLayout);
+    let workspace = ImportTarget::WorkspaceLayout;
+    let preview = host.preview_share(&file, &workspace);
     let main = &preview.source_layout.as_ref().unwrap().windows["main"];
     assert_eq!(main.direction, Some(LayoutDirection::TopToBottom));
     assert_eq!(main.order, ["b", "a"]);
@@ -367,21 +371,48 @@ fn layout_previews_keep_display_order_separate_from_chart_rows() {
     );
 
     let lines = BTreeSet::from([preview.layout_charts[1].line()]);
+    let single = Keep::Lines(lines.clone());
+    let selected = host.preview_kept_share(&file, &single, &workspace).unwrap();
     let selection = SetupKeep::Files(BTreeMap::from([("layout.toml".into(), lines)]));
-    let kept = kept_setup(&setup, &selection).unwrap();
     let target = SetupImportTarget {
         apply_layout: true,
         ..SetupImportTarget::default()
     };
-    let filtered = host.preview_setup(&kept, &target);
+    let filtered = host
+        .preview_kept_setup(&setup, &selection, &target)
+        .unwrap();
     assert_eq!(filtered.files.len(), 1);
     let chart_preview = &filtered.files[0].1;
+    assert_eq!(chart_preview, &selected);
     assert_eq!(chart_preview.layout_charts, preview.layout_charts[1..]);
     let main = &chart_preview.source_layout.as_ref().unwrap().windows["main"];
     assert_eq!(main.order, ["b"]);
     assert_eq!(main.shares, [3.0]);
     assert_eq!(main.charts.len(), 1);
     assert_eq!(main.charts["b"].link.as_deref(), Some("g1"));
+    cleanup(&dir);
+}
+
+#[test]
+fn empty_selection_leaves_no_chart_rows_and_skips_setup_files() {
+    let dir = empty_folder("share-empty-preview");
+    let host = host(&dir);
+    let setup_dir = dir.join("setup");
+    write_starter_setup(&setup_dir);
+    let setup = read_setup_folder(&setup_dir).unwrap();
+    let layout = &setup.layout.as_ref().unwrap().file;
+    let preview = host
+        .preview_kept_share(layout, &keep([]), &ImportTarget::WorkspaceLayout)
+        .unwrap();
+    assert!(preview.lines.is_empty());
+    assert!(preview.layout_charts.is_empty());
+    assert!(preview.source_layout.unwrap().windows.is_empty());
+
+    let empty = SetupKeep::Files(BTreeMap::new());
+    let folder = host
+        .preview_kept_setup(&setup, &empty, &SetupImportTarget::default())
+        .unwrap();
+    assert!(folder.files.is_empty());
     cleanup(&dir);
 }
 
@@ -402,14 +433,19 @@ fn kept_layout_drops_left_out_charts_from_order_and_matching_shares() {
         window: window.into(),
         chart: chart.into(),
     };
-    let kept = kept_file(&layout, &keep([chart("main", "b"), chart("loose", "b")])).unwrap();
+    let selection = keep([chart("main", "b"), chart("loose", "b")]);
     let dir = empty_folder("share-kept-layout-preview");
-    let preview = host(&dir).preview_share(&kept, &ImportTarget::FolderOnly);
+    let preview = host(&dir)
+        .preview_kept_share(&layout, &selection, &ImportTarget::FolderOnly)
+        .unwrap();
     cleanup(&dir);
-    let ShareBody::Layout(kept) = kept.body else {
-        panic!("still a layout");
-    };
-    assert_eq!(preview.source_layout.as_ref(), Some(&kept));
+    let rows: Vec<_> = preview
+        .layout_charts
+        .iter()
+        .map(PlannedChart::line)
+        .collect();
+    assert_eq!(rows, [chart("loose", "b"), chart("main", "b")]);
+    let kept = preview.source_layout.unwrap();
     let main = &kept.windows["main"];
     assert_eq!(main.order, vec!["b".to_owned()]);
     assert_eq!(main.shares, vec![2.0], "shares follow the order");
@@ -650,10 +686,16 @@ fn setup_refuses_a_study_node_kept_without_its_upstream() {
         apply_layout: true,
         study_chart: Some((chart, None)),
     };
+    let need = host.preview_kept_setup(&read, &keep, &target).unwrap_err();
+    assert_eq!(need.line, node_line("slow"));
+    assert_eq!(need.needs, node_line("fast"));
     let err = host
         .import_setup("s", &read, &keep, &target, None)
         .unwrap_err();
-    assert!(matches!(err, ShareImportError::MissingLine(_)), "{err}");
+    assert!(
+        matches!(&err, ShareImportError::MissingLine(unmet) if unmet == &need),
+        "{err}"
+    );
     assert_eq!(host.graph().charts().count(), 1, "layout not half-applied");
     cleanup(&dir);
 }

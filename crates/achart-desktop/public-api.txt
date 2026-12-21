@@ -2851,6 +2851,8 @@ pub fn achart_desktop::Host::presets(&self, &str, &achart_desktop::UserShareFold
 pub fn achart_desktop::Host::save_preset(&self, achart_core::graph::NodeId, &str, &achart_desktop::UserShareFolders, impl core::ops::function::Fn(&str) -> bool) -> core::result::Result<std::path::PathBuf, achart_desktop::PresetError>
 pub fn achart_desktop::Host::update_preset_copies(&mut self, &str, &achart_host::settings_stack::check::PresetId, &achart_desktop::UserShareFolders) -> core::result::Result<(), achart_desktop::PresetError>
 impl achart_desktop::Host
+pub fn achart_desktop::Host::preview_kept_setup(&self, &achart_desktop::ReadSetup, &achart_desktop::SetupKeep, &achart_desktop::SetupImportTarget) -> core::result::Result<achart_desktop::SetupImportPreview, alloc::boxed::Box<achart_desktop::LineNeed>>
+pub fn achart_desktop::Host::preview_kept_share(&self, &achart_workspace::share::ShareFile, &achart_desktop::Keep, &achart_desktop::ImportTarget) -> core::result::Result<achart_desktop::ImportPreview, alloc::boxed::Box<achart_desktop::LineNeed>>
 pub fn achart_desktop::Host::preview_setup(&self, &achart_desktop::ReadSetup, &achart_desktop::SetupImportTarget) -> achart_desktop::SetupImportPreview
 pub fn achart_desktop::Host::preview_share(&self, &achart_workspace::share::ShareFile, &achart_desktop::ImportTarget) -> achart_desktop::ImportPreview
 impl achart_desktop::Host
