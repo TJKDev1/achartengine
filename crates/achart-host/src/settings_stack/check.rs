@@ -147,8 +147,9 @@ impl fmt::Display for DescriptionMismatch {
 /// skipped.
 ///
 /// Layers are looked up in `saved.layers` under ADR 0062's netstring keys from the bottom:
-/// `defaults`, `workspace`, the owning `window`, the owning `chart`, and the `node`'s own
-/// layer. For a chart-owned node, each scope checks `all`, `timeframe`, `symbol`, and `both`
+/// `defaults`, `workspace`, the owning `window`, the owning `chart`, the preset copy and the
+/// `node`'s own layer. The preset has no variants. For a chart-owned node, the other scopes
+/// check `all`, `timeframe`, `symbol`, and `both`
 /// variants in that order for the chart's saved symbol and timeframe; window-owned and unowned
 /// nodes check only `all`.
 ///
@@ -347,6 +348,67 @@ fn diff_settings(schema: &SettingsSchema, saved_bytes: &[u8], resolved: &Setting
     }
 }
 
+/// Which preset a node follows. A user's file and a built-in can have the same name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PresetId {
+    /// A name in the plugin's schema.
+    BuiltIn(String),
+    /// The stem of a file in the plugin's presets folder.
+    User(String),
+}
+
+impl PresetId {
+    /// The part of a preset layer key shared by every choice for this node.
+    #[must_use]
+    pub fn prefix(plugin: &str, node: NodeId) -> Vec<u8> {
+        let mut key = Vec::new();
+        push_netstring(&mut key, plugin);
+        push_netstring(&mut key, "preset");
+        push_netstring(&mut key, &node.index().to_string());
+        key
+    }
+
+    /// The key of the node's copy. Its values stay an ordinary settings map.
+    #[must_use]
+    pub fn key(&self, plugin: &str, node: NodeId) -> Vec<u8> {
+        let mut key = Self::prefix(plugin, node);
+        let (source, name) = match self {
+            Self::BuiltIn(name) => ("builtin", name),
+            Self::User(name) => ("user", name),
+        };
+        push_netstring(&mut key, source);
+        push_netstring(&mut key, name);
+        key
+    }
+
+    /// Reads a canonical preset layer key for this plugin and node.
+    #[must_use]
+    pub fn from_key(key: &[u8], plugin: &str, node: NodeId) -> Option<Self> {
+        let suffix =
+            core::str::from_utf8(key.strip_prefix(Self::prefix(plugin, node).as_slice())?).ok()?;
+        let (source, part) = suffix.split_once(',')?;
+        let (_, name) = part.strip_suffix(',')?.split_once(':')?;
+        if !achart_abi::manifest::valid_id(name) {
+            return None;
+        }
+        let id = match source {
+            "7:builtin" => Self::BuiltIn(name.into()),
+            "4:user" => Self::User(name.into()),
+            _ => return None,
+        };
+        (id.key(plugin, node) == key).then_some(id)
+    }
+}
+
+impl fmt::Display for PresetId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::BuiltIn(name) => write!(f, "built-in preset {name}"),
+            Self::User(name) => write!(f, "preset {name}"),
+        }
+    }
+}
+
 /// Scope part of an ADR 0062 layer key, in bottom-to-top stack order.
 #[derive(Clone, Copy)]
 enum SavedScope {
@@ -410,6 +472,20 @@ fn saved_layers<'a>(
 
     let mut found = Vec::new();
     for scope in scopes {
+        if let SavedScope::Node(id) = scope {
+            let prefix = PresetId::prefix(plugin, id);
+            let preset = saved
+                .layers
+                .range(prefix.clone()..)
+                .take_while(|(key, _)| key.starts_with(&prefix))
+                .find_map(|(key, layer)| {
+                    if layer.scope != achart_core::LayerScope::Node(id) {
+                        return None;
+                    }
+                    PresetId::from_key(key, plugin, id).map(|name| (name.to_string(), layer))
+                });
+            found.extend(preset);
+        }
         for &variant in &variants {
             let key = layer_key(plugin, scope, variant);
             if let Some(layer) = saved.layers.get(&key) {

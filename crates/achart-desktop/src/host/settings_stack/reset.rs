@@ -171,7 +171,10 @@ impl Host {
                 TargetScope::Defaults | TargetScope::Workspace => None,
                 TargetScope::Window(window) => Some(window),
                 // A chart's, a node's and a series' layers reach only this chart.
-                TargetScope::Chart(_) | TargetScope::Node(_) | TargetScope::Series(_) => continue,
+                TargetScope::Preset(..)
+                | TargetScope::Chart(_)
+                | TargetScope::Node(_)
+                | TargetScope::Series(_) => continue,
             };
             charts.extend(
                 self.graph
@@ -204,7 +207,16 @@ impl Resetting {
                 target_in(key, TargetScope::Chart(chart))
             }
             LayerScope::Node(node) if owns(Subject::Node(node)) => {
-                target_in(key, TargetScope::Node(node))
+                target_in(key, TargetScope::Node(node)).or_else(|| {
+                    let mut rest = key;
+                    let plugin = std::str::from_utf8(next(&mut rest)?).ok()?;
+                    let id = achart_host::PresetId::from_key(key, plugin, node)?;
+                    Some(LayerTarget {
+                        plugin: plugin.into(),
+                        scope: TargetScope::Preset(node, Box::new(id)),
+                        variant: Variant::All,
+                    })
+                })
             }
             LayerScope::Series(series) if owns(Subject::Series(series)) => {
                 target_in(key, TargetScope::Series(series))
@@ -249,7 +261,7 @@ fn is_rule_for(variant: &Variant, state: &ChartState) -> bool {
 pub(super) fn target_in(key: &[u8], scope: TargetScope) -> Option<LayerTarget> {
     let mut rest = key;
     let plugin = std::str::from_utf8(next(&mut rest)?).ok()?.to_owned();
-    let variant = variant_after(key, &plugin, scope)?;
+    let variant = variant_after(key, &plugin, scope.clone())?;
     let target = LayerTarget {
         plugin,
         scope,

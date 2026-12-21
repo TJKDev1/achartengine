@@ -1,17 +1,22 @@
 //! Upgrade the saved graph before the factory builds nodes or starts the journal (ADR 0062).
 
+use std::collections::BTreeMap;
+
 use achart_abi::{Settings, SettingsCodec};
 use achart_core::{
     HistoryDropped, NodeId, SavedEdit, SavedGraph, SavedHistory, SavedNode, SettingsLayer,
 };
-use achart_host::{Layer, LayerValues, MAX_LAYER_BYTES, Resolved, WarningKind, resolve_for};
+use achart_host::{
+    Layer, LayerValues, MAX_LAYER_BYTES, PresetId, Resolved, WarningKind, resolve_for,
+};
 
-use super::{Host, LayerTarget, Subject, own_target};
+use super::{Host, LayerTarget, Subject, TargetScope, differences, layer_bytes, own_target};
 use crate::LayerMigration;
 
 struct SavedLayers<'a> {
     format: u64,
-    layers: &'a std::collections::BTreeMap<Vec<u8>, SettingsLayer>,
+    layers: &'a BTreeMap<Vec<u8>, SettingsLayer>,
+    shadowed: BTreeMap<NodeId, (Vec<u8>, SettingsLayer)>,
 }
 
 impl Host {
@@ -33,7 +38,7 @@ impl Host {
                     return None;
                 };
                 let target = LayerTarget::from_key(key, layer.scope)?;
-                let installed = self.schema_of(&target.plugin).ok()?.version;
+                let installed = self.plugins.get(&target.plugin)?.schema.as_ref()?.version;
                 (layer.version != installed).then_some(HistoryDropped::SettingsVersion {
                     kind: target.plugin,
                     saved: layer.version,
@@ -57,7 +62,8 @@ impl Host {
                 changes.push(change);
             }
         }
-        let saved = SavedLayers {
+        let mut saved = SavedLayers {
+            shadowed: BTreeMap::new(),
             format,
             layers: &graph.layers,
         };
@@ -65,16 +71,32 @@ impl Host {
         for node in &mut graph.nodes {
             let subject = Subject::Node(node.id);
             let owner = graph.owners.get(&node.id).copied();
-            let stack = Self::stack_targets(&node.description.kind, owner, Some(subject), |id| {
+            let plugin = &node.description.kind;
+            let prefix = PresetId::prefix(plugin, node.id);
+            let preset = graph
+                .layers
+                .range(prefix.clone()..)
+                .take_while(|(key, _)| key.starts_with(&prefix))
+                .filter(|(_, layer)| layer.scope == achart_core::LayerScope::Node(node.id))
+                .find_map(|(key, _)| PresetId::from_key(key, plugin, node.id))
+                .map(|id| TargetScope::Preset(node.id, Box::new(id)));
+            let stack = Self::stack_targets(plugin, owner, Some(subject), preset, |id| {
                 graph.charts.get(&id)
             });
             if self
-                .refresh_description(node, &stack, &saved, &mut changes)
+                .refresh_description(node, &stack, &mut saved, &mut changes)
                 .is_some()
             {
                 rewritten.push(node.id);
             }
         }
+        let mut seeded = BTreeMap::new();
+        for (id, (key, layer)) in saved.shadowed {
+            graph.layers.insert(key.clone(), layer);
+            seeded.insert(id, key);
+        }
+        super::legacy::remove_before_change(&mut graph.history.undo, seeded.clone());
+        super::legacy::remove_before_change(&mut graph.history.redo, seeded);
         (changes, rewritten)
     }
 
@@ -83,7 +105,8 @@ impl Host {
         target: LayerTarget,
         layer: &mut SettingsLayer,
     ) -> Option<LayerMigration> {
-        let schema = self.schema_of(&target.plugin).ok()?;
+        // Series cache settings separately and carry no description version.
+        let schema = self.plugins.get(&target.plugin)?.schema.as_ref()?;
         if layer.version >= schema.version {
             return None;
         }
@@ -106,7 +129,7 @@ impl Host {
         &self,
         node: &mut SavedNode,
         stack: &[LayerTarget],
-        source: &SavedLayers<'_>,
+        source: &mut SavedLayers<'_>,
         changes: &mut Vec<LayerMigration>,
     ) -> Option<()> {
         let description = &mut node.description;
@@ -116,9 +139,14 @@ impl Host {
         if from > schema.version || (source.format < 6 && from == schema.version) {
             return None;
         }
-        Settings::decode(&description.settings).ok()?;
+        let original = Settings::decode(&description.settings).ok()?;
         let own = own_target(plugin.clone(), Subject::Node(node.id));
-        let implicit = source.format >= 6 && !source.layers.contains_key(&own.key());
+        let missing = !source.layers.contains_key(&own.key());
+        if source.format < 6 && missing {
+            // A legacy description too large to seed is still the only copy.
+            layer_bytes(&differences(&original, &schema.defaults())).ok()?;
+        }
+        let implicit = source.format >= 6 && missing;
         let mut saved = Vec::new();
         let mut own_index = None;
         for target in stack {
@@ -140,9 +168,17 @@ impl Host {
             }
         }
         let mut resolved = resolve_for(schema, &saved, Some(plugin));
+        let mut hidden = None;
         if let Some(index) = own_index {
-            if !matches!(resolved.layer(index)?.values, LayerValues::Applied(_)) {
+            let LayerValues::Applied(values) = &resolved.layer(index)?.values else {
                 return None;
+            };
+            if differences(values, &resolved.settings)
+                .iter()
+                .next()
+                .is_some()
+            {
+                hidden = layer_bytes(values).ok()?;
             }
             // With no own layer, rejected fields exist only in the description. Keep
             // them for a plugin that can read them instead of silently deleting them.
@@ -154,6 +190,16 @@ impl Host {
         let bytes = resolved.settings.encode().ok()?;
         if from == schema.version && bytes == description.settings {
             return None;
+        }
+        // The description will hold the active variant. Keep any values it hides
+        // in a real own layer so switching symbols can restore them.
+        if let Some(values) = hidden {
+            let layer = SettingsLayer {
+                scope: own.graph_scope(),
+                version: schema.version,
+                values,
+            };
+            source.shadowed.insert(node.id, (own.key(), layer));
         }
         if implicit && from < schema.version {
             changes.push(change(own, from, schema.version, resolved));

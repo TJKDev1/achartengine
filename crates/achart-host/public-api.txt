@@ -406,6 +406,32 @@ impl core::marker::Unpin for achart_host::PortHash
 impl core::marker::UnsafeUnpin for achart_host::PortHash
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::PortHash
 impl core::panic::unwind_safe::UnwindSafe for achart_host::PortHash
+pub enum achart_host::PresetId
+pub achart_host::PresetId::BuiltIn(alloc::string::String)
+pub achart_host::PresetId::User(alloc::string::String)
+impl achart_host::PresetId
+pub fn achart_host::PresetId::from_key(&[u8], &str, achart_core::graph::NodeId) -> core::option::Option<Self>
+pub fn achart_host::PresetId::key(&self, &str, achart_core::graph::NodeId) -> alloc::vec::Vec<u8>
+pub fn achart_host::PresetId::prefix(&str, achart_core::graph::NodeId) -> alloc::vec::Vec<u8>
+impl core::clone::Clone for achart_host::PresetId
+pub fn achart_host::PresetId::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::PresetId
+impl core::cmp::PartialEq for achart_host::PresetId
+pub fn achart_host::PresetId::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::PresetId
+pub fn achart_host::PresetId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_host::PresetId
+pub fn achart_host::PresetId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_host::PresetId
+impl core::marker::Forget for achart_host::PresetId
+impl core::marker::Freeze for achart_host::PresetId
+impl core::marker::Move for achart_host::PresetId
+impl core::marker::Send for achart_host::PresetId
+impl core::marker::Sync for achart_host::PresetId
+impl core::marker::Unpin for achart_host::PresetId
+impl core::marker::UnsafeUnpin for achart_host::PresetId
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::PresetId
+impl core::panic::unwind_safe::UnwindSafe for achart_host::PresetId
 pub enum achart_host::RecordError
 pub achart_host::RecordError::AlreadyRecording
 pub achart_host::RecordError::ExportForbidden

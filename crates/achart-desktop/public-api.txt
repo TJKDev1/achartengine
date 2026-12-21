@@ -23,6 +23,7 @@ pub use achart_desktop::PaletteEffect
 pub use achart_desktop::PaletteRow
 pub use achart_desktop::PaletteSetting
 pub use achart_desktop::PluginCommand
+pub use achart_desktop::PresetId
 pub use achart_desktop::QueryContext
 pub use achart_desktop::ReadWarning
 pub use achart_desktop::RowId
@@ -1090,6 +1091,25 @@ impl core::marker::Unpin for achart_desktop::PreferencesUndoError
 impl core::marker::UnsafeUnpin for achart_desktop::PreferencesUndoError
 impl !core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PreferencesUndoError
 impl !core::panic::unwind_safe::UnwindSafe for achart_desktop::PreferencesUndoError
+pub enum achart_desktop::PresetError
+pub achart_desktop::PresetError::Empty
+pub achart_desktop::PresetError::File(achart_desktop::ShareFileError)
+pub achart_desktop::PresetError::Stack(achart_desktop::StackError)
+pub achart_desktop::PresetError::Unavailable(achart_host::settings_stack::check::PresetId)
+impl core::error::Error for achart_desktop::PresetError
+impl core::fmt::Debug for achart_desktop::PresetError
+pub fn achart_desktop::PresetError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_desktop::PresetError
+pub fn achart_desktop::PresetError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_desktop::PresetError
+impl core::marker::Freeze for achart_desktop::PresetError
+impl core::marker::Move for achart_desktop::PresetError
+impl core::marker::Send for achart_desktop::PresetError
+impl core::marker::Sync for achart_desktop::PresetError
+impl core::marker::Unpin for achart_desktop::PresetError
+impl core::marker::UnsafeUnpin for achart_desktop::PresetError
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PresetError
+impl !core::panic::unwind_safe::UnwindSafe for achart_desktop::PresetError
 pub enum achart_desktop::PrimaryModifier
 pub achart_desktop::PrimaryModifier::Control
 pub achart_desktop::PrimaryModifier::Meta
@@ -1749,6 +1769,7 @@ pub enum achart_desktop::TargetScope
 pub achart_desktop::TargetScope::Chart(achart_core::chart::ChartId)
 pub achart_desktop::TargetScope::Defaults
 pub achart_desktop::TargetScope::Node(achart_core::graph::NodeId)
+pub achart_desktop::TargetScope::Preset(achart_core::graph::NodeId, alloc::boxed::Box<achart_host::settings_stack::check::PresetId>)
 pub achart_desktop::TargetScope::Series(achart_core::series::SeriesId)
 pub achart_desktop::TargetScope::Window(achart_core::chart::WindowId)
 pub achart_desktop::TargetScope::Workspace
@@ -1759,7 +1780,6 @@ impl core::cmp::PartialEq for achart_desktop::TargetScope
 pub fn achart_desktop::TargetScope::eq(&self, &Self) -> bool
 impl core::fmt::Debug for achart_desktop::TargetScope
 pub fn achart_desktop::TargetScope::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for achart_desktop::TargetScope
 impl core::marker::StructuralPartialEq for achart_desktop::TargetScope
 impl core::marker::Forget for achart_desktop::TargetScope
 impl core::marker::Freeze for achart_desktop::TargetScope
@@ -2797,6 +2817,8 @@ pub fn achart_desktop::Host::export_defaults(&self, &alloc::collections::btree::
 pub fn achart_desktop::Host::export_preset(&self, &str, &achart_core::settings::Settings, achart_draw::theme::file::About) -> achart_workspace::share::ShareFile
 pub fn achart_desktop::Host::export_study_set(&self, achart_core::chart::ChartId, &[(alloc::string::String, achart_core::graph::NodeId)], core::option::Option<achart_core::graph::NodeId>, achart_draw::theme::file::About) -> core::result::Result<achart_workspace::share::ShareFile, achart_desktop::ShareExportError>
 impl achart_desktop::Host
+pub fn achart_desktop::Host::followed_preset(&self, achart_core::graph::NodeId) -> core::option::Option<achart_host::settings_stack::check::PresetId>
+impl achart_desktop::Host
 pub fn achart_desktop::Host::form_without_node<'a>(&'a self, &achart_desktop::FormWithoutNode<'_>, achart_host::settings_form::View, core::option::Option<&'a achart_core::schema::Schema>) -> core::result::Result<achart_desktop::PluginForm<'a>, achart_desktop::StackError>
 impl achart_desktop::Host
 pub fn achart_desktop::Host::import_setup(&mut self, &str, &achart_desktop::ReadSetup, &achart_desktop::SetupKeep, &achart_desktop::SetupImportTarget, core::option::Option<&achart_desktop::UserShareFolders>) -> core::result::Result<achart_desktop::SetupImportOutcome, achart_desktop::ShareImportError>
@@ -2822,6 +2844,12 @@ pub fn achart_desktop::Host::workspace_summary(&std::path::Path) -> core::result
 impl achart_desktop::Host
 pub fn achart_desktop::Host::outdated_defaults_copies(&self) -> alloc::vec::Vec<alloc::string::String>
 pub fn achart_desktop::Host::update_defaults_copy(&mut self, &str, achart_desktop::YourDefaults<'_>) -> core::result::Result<(), achart_desktop::StackError>
+impl achart_desktop::Host
+pub fn achart_desktop::Host::outdated_preset_copies(&self, &achart_desktop::UserShareFolders) -> alloc::vec::Vec<achart_core::graph::NodeId>
+pub fn achart_desktop::Host::pick_preset(&mut self, achart_core::graph::NodeId, &achart_host::settings_stack::check::PresetId, &achart_desktop::UserShareFolders) -> core::result::Result<(), achart_desktop::PresetError>
+pub fn achart_desktop::Host::presets(&self, &str, &achart_desktop::UserShareFolders) -> core::result::Result<alloc::vec::Vec<achart_desktop::PresetChoice>, achart_desktop::PresetError>
+pub fn achart_desktop::Host::save_preset(&self, achart_core::graph::NodeId, &str, &achart_desktop::UserShareFolders, impl core::ops::function::Fn(&str) -> bool) -> core::result::Result<std::path::PathBuf, achart_desktop::PresetError>
+pub fn achart_desktop::Host::update_preset_copies(&mut self, &str, &achart_host::settings_stack::check::PresetId, &achart_desktop::UserShareFolders) -> core::result::Result<(), achart_desktop::PresetError>
 impl achart_desktop::Host
 pub fn achart_desktop::Host::preview_setup(&self, &achart_desktop::ReadSetup, &achart_desktop::SetupImportTarget) -> achart_desktop::SetupImportPreview
 pub fn achart_desktop::Host::preview_share(&self, &achart_workspace::share::ShareFile, &achart_desktop::ImportTarget) -> achart_desktop::ImportPreview
@@ -4124,6 +4152,26 @@ impl core::marker::Unpin for achart_desktop::Preferences
 impl core::marker::UnsafeUnpin for achart_desktop::Preferences
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Preferences
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Preferences
+pub struct achart_desktop::PresetChoice
+pub achart_desktop::PresetChoice::id: achart_host::settings_stack::check::PresetId
+pub achart_desktop::PresetChoice::label: alloc::string::String
+impl core::clone::Clone for achart_desktop::PresetChoice
+pub fn achart_desktop::PresetChoice::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::PresetChoice
+impl core::cmp::PartialEq for achart_desktop::PresetChoice
+pub fn achart_desktop::PresetChoice::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::PresetChoice
+pub fn achart_desktop::PresetChoice::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::PresetChoice
+impl core::marker::Forget for achart_desktop::PresetChoice
+impl core::marker::Freeze for achart_desktop::PresetChoice
+impl core::marker::Move for achart_desktop::PresetChoice
+impl core::marker::Send for achart_desktop::PresetChoice
+impl core::marker::Sync for achart_desktop::PresetChoice
+impl core::marker::Unpin for achart_desktop::PresetChoice
+impl core::marker::UnsafeUnpin for achart_desktop::PresetChoice
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PresetChoice
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PresetChoice
 pub struct achart_desktop::PromptItem
 pub achart_desktop::PromptItem::choice: achart_desktop::Choice
 pub achart_desktop::PromptItem::new: bool

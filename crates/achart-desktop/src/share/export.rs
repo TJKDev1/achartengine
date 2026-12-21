@@ -9,7 +9,7 @@ use achart_abi::services::{Version, VersionRange};
 use achart_abi::{Settings, SettingsCodec};
 use achart_core::{ChartId, Edge, NodeId};
 use achart_draw::theme::{About, ThemeFile};
-use achart_host::LayerValues;
+use achart_host::{LayerValues, PresetId};
 use achart_workspace::share::{
     DefaultsShare, PluginDefaults, PluginNeed, PresetShare, ShareBody, ShareFile, ShareHeader,
     ShareKind, StudyInput, StudyNode, StudySetShare,
@@ -121,7 +121,7 @@ impl Host {
     }
 
     /// Builds a study-set [`ShareFile`] from selected `(name, node_id)` pairs on `chart`,
-    /// recording each node's own values (without `local` fields) and wiring between selected
+    /// recording each node's preset and own values (without `local` fields) and wiring between selected
     /// nodes or from `source` (or the chart's first 0-input node when `source` is `None`).
     ///
     /// # Errors
@@ -149,13 +149,13 @@ impl Host {
                 .needs
                 .entry(desc.kind.clone())
                 .or_insert_with(|| self.plugin_need(&desc.kind));
-            let values = self.exported_node_values(*node_id, &desc.kind, &desc.settings);
+            let (preset, values) = self.exported_node_values(*node_id, &desc.kind, &desc.settings);
             let inputs = self.exported_node_inputs(*node_id, chart_source, &by_id);
             study_nodes.insert(
                 name.clone(),
                 StudyNode {
                     plugin: desc.kind.clone(),
-                    preset: None,
+                    preset,
                     values,
                     inputs,
                 },
@@ -179,21 +179,37 @@ impl Host {
         PluginNeed::new(range, settings_ver)
     }
 
-    fn exported_node_values(&self, node: NodeId, plugin: &str, raw: &[u8]) -> Settings {
+    fn exported_node_values(
+        &self,
+        node: NodeId,
+        plugin: &str,
+        raw: &[u8],
+    ) -> (Option<String>, Settings) {
         if self.schema_of(plugin).is_err() {
-            return Settings::decode(raw).unwrap_or_default();
+            return (None, Settings::decode(raw).unwrap_or_default());
         }
-        let own = LayerTarget {
+        let read = |scope| match self.settings_layer(&LayerTarget {
             plugin: plugin.into(),
-            scope: TargetScope::Node(node),
+            scope,
             variant: Variant::All,
-        };
-        match self.settings_layer(&own) {
+        }) {
             Ok(Some(LayerValues::Applied(values))) => values,
             Ok(Some(LayerValues::Newer(_) | LayerValues::Unreadable) | None) | Err(_) => {
                 Settings::new()
             }
-        }
+        };
+        let own = read(TargetScope::Node(node));
+        let Some(id) = self.followed_preset(node) else {
+            return (None, own);
+        };
+        // The recipient may lack this preset or have a different file of the same name.
+        // Carry the workspace copy underneath the node's overrides.
+        let copy = read(TargetScope::Preset(node, Box::new(id.clone())));
+        let (PresetId::BuiltIn(name) | PresetId::User(name)) = id;
+        let values = own.iter().fold(copy, |values, (field, value)| {
+            values.with(field, value.clone())
+        });
+        (Some(name), values)
     }
 
     fn exported_node_inputs(

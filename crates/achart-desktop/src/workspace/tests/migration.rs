@@ -244,3 +244,76 @@ fn a_current_own_layer_repairs_a_stale_cache_without_migrating_or_losing_undo() 
     assert!(!folder.join(BACKUP).exists());
     fs::remove_dir_all(folder).unwrap();
 }
+
+#[test]
+fn opening_uses_the_saved_preset_even_when_the_running_graph_has_none() {
+    let folder = empty_folder("open-preset");
+    let mut host = reopening_host(&folder.join("stores"), &[PLUGINS[1]]);
+    let node = add_sma(&mut host, 3);
+    rule(
+        &mut host,
+        TargetScope::Node(node),
+        Variant::All,
+        &Settings::new(),
+    );
+    let id = achart_host::PresetId::User("slow".into());
+    let preset = rule(
+        &mut host,
+        TargetScope::Preset(node, Box::new(id)),
+        Variant::All,
+        &Settings::new().with("length", 23_i64),
+    );
+    host.save_workspace(&folder, &[]).unwrap();
+    host.graph_mut().remove_layer(&preset.key()).unwrap();
+    upgrade(&mut host);
+    host.open_workspace(&folder).unwrap();
+    assert_period(&host, node, 23);
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn changing_symbols_restores_an_implicit_value_hidden_on_open() {
+    let folder = empty_folder("open-shadowed");
+    let mut host = reopening_host(&folder.join("stores"), &[PLUGINS[1]]);
+    add_window_charts(&mut host);
+    let node = add_sma(&mut host, 7);
+    let chart = ChartId(0);
+    host.graph_mut()
+        .set_owner(node, Some(Owner::Chart(chart)))
+        .unwrap();
+    let own = LayerTarget {
+        plugin: SMA.into(),
+        scope: TargetScope::Node(node),
+        variant: Variant::All,
+    };
+    host.graph_mut().remove_layer(&own.key());
+    rule(
+        &mut host,
+        TargetScope::Node(node),
+        Variant::Symbol("walk".into()),
+        &Settings::new().with("period", 17_i64),
+    );
+    host.save_workspace(&folder, &windows()).unwrap();
+    upgrade(&mut host);
+    host.open_workspace(&folder).unwrap();
+    assert_period(&host, node, 17);
+    host.set_chart_symbol(chart, "ETH".into()).unwrap();
+    assert_period(&host, node, 7);
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn an_oversized_legacy_description_is_not_replaced_with_defaults() {
+    let folder = empty_folder("open-large-legacy");
+    fs::create_dir_all(&folder).unwrap();
+    let original = r#"{"version":5,"seed":0,"windows":[],"connections":[],"drawings":[],
+        "nodes":[{"id":0,"kind":"achart.sma","settings":{"length":9,"extra":"LONG","column":"close"}}],
+        "history":{"undo":[],"redo":[]}}"#.replace("LONG", &"x".repeat(achart_host::MAX_LAYER_BYTES));
+    fs::write(folder.join(WORKSPACE_FILE), original).unwrap();
+    let mut host = reopening_host(&folder.join("stores"), &[PLUGINS[1]]);
+    upgrade(&mut host);
+    let opened = host.open_workspace(&folder).unwrap();
+    assert!(!opened.settings_changed());
+    assert_eq!(opened.unbuilt.len(), 1);
+    fs::remove_dir_all(folder).unwrap();
+}

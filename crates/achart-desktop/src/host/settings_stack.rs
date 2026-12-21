@@ -2,9 +2,9 @@
 //! edits that change what a stack resolves to (ADR 0062, ADR 0065).
 //!
 //! For a node of plugin P owned by chart C in window W, the stack is, from the bottom: P's
-//! defaults, the workspace's copy of your defaults for P, the workspace's values for P, W's, C's
-//! and the node's own. Each layer above the base has variants for C's timeframe, its symbol
-//! and both, just above it in that order. A node owned by a window skips C and every variant,
+//! defaults, the workspace's copy of your defaults for P, the workspace's values for P, W's, C's,
+//! the preset the node follows and the node's own. Each layer except the base and preset has
+//! variants for C's timeframe, its symbol and both, just above it in that order. A node owned by a window skips C and every variant,
 //! and one with no owner skips W too. A series resolves the same way by its owner:
 //! [`LayerScope::owner_chain`] gives the chain for both.
 //!
@@ -33,7 +33,8 @@ use achart_core::{
 };
 use achart_host::settings_schema::{SettingsSchema, same_setting};
 use achart_host::{
-    Layer, LayerValues, MAX_LAYER_BYTES, Resolved, SettingsForm, Source, View, resolve_for,
+    Layer, LayerValues, MAX_LAYER_BYTES, PresetId, Resolved, SettingsForm, Source, View,
+    resolve_for,
 };
 use achart_workspace::share::DefaultsVariant;
 
@@ -41,7 +42,7 @@ use super::factory::{Linked, keep_links, node_error};
 use super::{Host, SeriesKind};
 use crate::DesktopError;
 
-/// A layer of a settings stack that a form can edit: whose values it holds, for which plugin,
+/// A layer of a settings stack: whose values it holds, for which plugin,
 /// and for which of a chart's symbols and timeframes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LayerTarget {
@@ -54,7 +55,7 @@ pub struct LayerTarget {
 }
 
 /// Whose values a [`LayerTarget`] holds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TargetScope {
     /// The workspace's copy of your defaults for the plugin.
     Defaults,
@@ -64,6 +65,8 @@ pub enum TargetScope {
     Window(WindowId),
     /// A chart's values for every node of the plugin it owns.
     Chart(ChartId),
+    /// The node's copy of a preset, with no variants.
+    Preset(NodeId, Box<PresetId>),
     /// A node's own values.
     Node(NodeId),
     /// A series' own values.
@@ -147,8 +150,7 @@ pub enum StackError {
     },
     /// The values hold more than MessagePack can encode, such as a string of 4 GiB.
     Unencodable,
-    /// The layer was written for a newer settings version, or its bytes don't read, so an edit
-    /// of its values would lose what it holds. Removing it still works.
+    /// A preset copy, or an unreadable or newer layer whose values would be lost.
     Unwritable(LayerTarget),
     /// A replace sets `field` to a value that the subject's own layer for a symbol or
     /// timeframe overrides, so the node would run with settings its stack doesn't resolve to.
@@ -193,6 +195,9 @@ impl fmt::Display for StackError {
                 "the values take {len} bytes, more than {MAX_LAYER_BYTES}"
             ),
             Self::Unencodable => write!(f, "the values are too large to encode"),
+            Self::Unwritable(target) if matches!(target.scope, TargetScope::Preset(..)) => {
+                write!(f, "the saved copy of {target} is read-only")
+            }
             Self::Unwritable(target) => write!(
                 f,
                 "{target} is from a newer version or doesn't read, so an edit would lose it"
@@ -257,13 +262,15 @@ impl LayerTarget {
     /// netstring (`<length>:<bytes>,`), so no symbol or timeframe can make two targets share a
     /// key: the plugin, the scope's kind (`defaults`, `workspace`, `window`, `chart`, `node`
     /// or `series`), the id of a window, chart, node or series in decimal, then the variant's
-    /// kind (`all`, `timeframe`, `symbol` or `both`) and its symbol and timeframe.
+    /// kind (`all`, `timeframe`, `symbol` or `both`) and its symbol and timeframe. A preset
+    /// instead uses [`PresetId::key`], with its source and name after the node number.
     pub(crate) fn key(&self) -> Vec<u8> {
         let (scope, id) = match self.scope {
             TargetScope::Defaults => ("defaults", None),
             TargetScope::Workspace => ("workspace", None),
             TargetScope::Window(window) => ("window", Some(window.0.to_string())),
             TargetScope::Chart(chart) => ("chart", Some(chart.0.to_string())),
+            TargetScope::Preset(node, ref id) => return id.key(&self.plugin, node),
             TargetScope::Node(node) => ("node", Some(node.index().to_string())),
             TargetScope::Series(series) => ("series", Some(series.0.to_string())),
         };
@@ -299,7 +306,7 @@ impl LayerTarget {
             TargetScope::Defaults | TargetScope::Workspace => LayerScope::Workspace,
             TargetScope::Window(window) => LayerScope::Window(window),
             TargetScope::Chart(chart) => LayerScope::Chart(chart),
-            TargetScope::Node(node) => LayerScope::Node(node),
+            TargetScope::Preset(node, _) | TargetScope::Node(node) => LayerScope::Node(node),
             TargetScope::Series(series) => LayerScope::Series(series),
         }
     }
@@ -312,6 +319,7 @@ impl fmt::Display for LayerTarget {
             TargetScope::Workspace => write!(f, "the workspace")?,
             TargetScope::Window(window) => write!(f, "{window}")?,
             TargetScope::Chart(chart) => write!(f, "{chart}")?,
+            TargetScope::Preset(_, ref id) => write!(f, "{id}")?,
             TargetScope::Node(node) => write!(f, "{node}")?,
             TargetScope::Series(series) => write!(f, "{series}")?,
         }
@@ -395,7 +403,8 @@ impl Host {
     /// # Errors
     ///
     /// As [`resolve_settings`](Self::resolve_settings), and [`StackError::NotInStack`] if
-    /// `target` isn't in the stack.
+    /// `target` isn't in the stack. A preset copy is read-only and returns
+    /// [`StackError::Unwritable`].
     pub fn settings_form<'a>(
         &'a self,
         subject: Subject,
@@ -410,6 +419,9 @@ impl Host {
             .iter()
             .position(|layer| layer == target)
             .ok_or_else(|| StackError::NotInStack(target.clone()))?;
+        if matches!(target.scope, TargetScope::Preset(..)) {
+            return Err(StackError::Unwritable(target.clone()));
+        }
         let resolved = self.resolve_stack(schema, &stack, &Pending::default(), true)?;
         Ok(SettingsForm::for_layer(
             schema, &resolved, index, view, input,
@@ -519,9 +531,9 @@ impl Host {
     /// [`StackError::NoSchema`] if the plugin has no settings schema, [`StackError::Layer`] if
     /// the graph has no such chart, window, node or series, [`StackError::WrongPlugin`] if the
     /// target is a node or series of another plugin, [`StackError::Unwritable`] if the layer
-    /// holds values the host can't read, [`StackError::TooLarge`] if the values take more than
-    /// [`MAX_LAYER_BYTES`], and [`StackError::Build`] if a node doesn't build with its new
-    /// settings. The host then makes no edit.
+    /// is a preset copy or holds values the host can't read, [`StackError::TooLarge`] if the
+    /// values take more than [`MAX_LAYER_BYTES`], and [`StackError::Build`] if a node doesn't
+    /// build with its new settings. The host then makes no edit.
     pub fn set_settings_layer(
         &mut self,
         target: &LayerTarget,
@@ -538,6 +550,9 @@ impl Host {
     ) -> Result<(), StackError> {
         let schema = self.schema_of(&target.plugin)?;
         self.check_target(target)?;
+        if matches!(target.scope, TargetScope::Preset(..)) {
+            return Err(StackError::Unwritable(target.clone()));
+        }
         let layer = match layer_bytes(values)? {
             // A field reset can leave no values after migration. Keep the new version
             // so a save can tell this from an explicit deletion of the whole layer.
@@ -914,6 +929,9 @@ impl Host {
     /// Refuses a target whose chart, window, node or series the graph doesn't have, or whose
     /// node or series is of another plugin.
     fn check_target(&self, target: &LayerTarget) -> Result<(), StackError> {
+        if matches!(target.scope, TargetScope::Preset(..)) && target.variant != Variant::All {
+            return Err(StackError::NotInStack(target.clone()));
+        }
         let missing = StackError::Layer(LayerError::NoSuchScope(target.graph_scope()));
         let kind = match target.scope {
             TargetScope::Defaults | TargetScope::Workspace => return Ok(()),
@@ -931,7 +949,9 @@ impl Host {
                     Err(missing)
                 };
             }
-            TargetScope::Node(node) => self.graph.description(node).map(|node| &node.kind),
+            TargetScope::Preset(node, _) | TargetScope::Node(node) => {
+                self.graph.description(node).map(|node| &node.kind)
+            }
             TargetScope::Series(series) => self.graph.series(series).map(|series| &series.kind),
         };
         match kind {
@@ -1000,13 +1020,18 @@ impl Host {
                 .get(&chart)
                 .or_else(|| self.graph.chart(chart))
         };
-        Self::stack_targets(kind, owner, own, chart_of)
+        let preset = own.and_then(|subject| match subject {
+            Subject::Node(node) => self.preset_scope(kind, node, pending),
+            Subject::Series(_) => None,
+        });
+        Self::stack_targets(kind, owner, own, preset, chart_of)
     }
 
     fn stack_targets<'a>(
         kind: &str,
         owner: Option<Owner>,
         own: Option<Subject>,
+        preset: Option<TargetScope>,
         chart_of: impl Fn(ChartId) -> Option<&'a ChartState>,
     ) -> Vec<LayerTarget> {
         let chain =
@@ -1031,12 +1056,18 @@ impl Host {
         );
         let scopes = std::iter::once(TargetScope::Defaults)
             .chain(chain.into_iter().rev().map(target_scope))
+            .chain(preset)
             .chain(own.map(own_scope));
         scopes
             .flat_map(|scope| {
-                variants.iter().map(move |variant| LayerTarget {
+                let count = if matches!(scope, TargetScope::Preset(..)) {
+                    1
+                } else {
+                    variants.len()
+                };
+                variants.iter().take(count).map(move |variant| LayerTarget {
                     plugin: kind.to_owned(),
-                    scope,
+                    scope: scope.clone(),
                     variant: variant.clone(),
                 })
             })
@@ -1066,7 +1097,8 @@ impl Host {
         let subject = match target.scope {
             TargetScope::Node(node) => Subject::Node(node),
             TargetScope::Series(series) => Subject::Series(series),
-            TargetScope::Defaults
+            TargetScope::Preset(..)
+            | TargetScope::Defaults
             | TargetScope::Workspace
             | TargetScope::Window(_)
             | TargetScope::Chart(_) => return None,
@@ -1187,10 +1219,12 @@ impl Host {
                 None => false,
             },
             TargetScope::Chart(chart) => owner == Some(Owner::Chart(chart)),
-            TargetScope::Node(_) | TargetScope::Series(_) => false,
+            TargetScope::Preset(..) | TargetScope::Node(_) | TargetScope::Series(_) => false,
         };
         match target.scope {
-            TargetScope::Node(node) => return vec![Subject::Node(node)],
+            TargetScope::Preset(node, _) | TargetScope::Node(node) => {
+                return vec![Subject::Node(node)];
+            }
             TargetScope::Series(series) => return vec![Subject::Series(series)],
             TargetScope::Defaults
             | TargetScope::Workspace
@@ -1346,6 +1380,9 @@ impl Host {
         }
         let schema = self.schema_of(&target.plugin)?;
         self.check_target(target)?;
+        if matches!(target.scope, TargetScope::Preset(..)) {
+            return Err(StackError::Unwritable(target.clone()));
+        }
         let mut merged = match self.layer_values(schema, target) {
             Some(LayerValues::Newer(_) | LayerValues::Unreadable) => {
                 return Err(StackError::Unwritable(target.clone()));
@@ -1609,6 +1646,7 @@ mod defaults;
 mod entry;
 mod legacy;
 mod opening;
+mod preset;
 mod reset;
 mod without_node;
 
