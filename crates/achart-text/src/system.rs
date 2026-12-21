@@ -170,6 +170,70 @@ mod tests {
     use super::*;
     use crate::INTER;
 
+    fn face(weight: u16) -> Face {
+        Face {
+            path: PathBuf::new(),
+            index: 0,
+            metadata: FaceMetadata {
+                families: vec!["Example".into(), "Échantillon".into()],
+                weight,
+                post_script: String::new(),
+                stretch: Stretch::Normal,
+                style: Style::Normal,
+            },
+        }
+    }
+
+    #[test]
+    fn lookup_matches_any_family_name_in_unicode_lowercase() {
+        let catalog = Catalog {
+            faces: vec![face(400)],
+        };
+        assert_eq!(
+            catalog.find("éCHANTILLON", 400).map(Face::weight),
+            Some(400)
+        );
+        assert!(catalog.find("Other", 400).is_none());
+    }
+
+    #[test]
+    fn lookup_prefers_normal_width_then_upright_style_then_weight() {
+        let mut narrow = face(400);
+        narrow.metadata.stretch = Stretch::Condensed;
+        let mut italic = face(500);
+        italic.metadata.style = Style::Italic;
+        let mut catalog = Catalog {
+            faces: vec![narrow, italic],
+        };
+        assert_eq!(catalog.find("Example", 400).map(Face::weight), Some(500));
+        catalog.faces.push(face(600));
+        assert_eq!(catalog.find("Example", 400).map(Face::weight), Some(600));
+    }
+
+    #[test]
+    fn lookup_prefers_exact_weights_and_follows_css_for_missing_weights() {
+        for (requested, available, expected) in [
+            (300, [299, 300, 301], 300),
+            (400, [399, 400, 401], 400),
+            (500, [499, 500, 501], 500),
+            (700, [699, 700, 701], 700),
+            (300, [100, 200, 301], 200),
+            (400, [399, 500, 501], 500),
+            (450, [400, 501, 600], 400),
+            (500, [300, 400, 501], 400),
+            (700, [699, 800, 900], 800),
+        ] {
+            let catalog = Catalog {
+                faces: available.into_iter().map(face).collect(),
+            };
+            assert_eq!(
+                catalog.find("Example", requested).map(Face::weight),
+                Some(expected),
+                "requested {requested} from {available:?}",
+            );
+        }
+    }
+
     #[test]
     fn duplicate_faces_keep_their_own_files_and_indices() {
         let dir = std::env::temp_dir().join(format!("achart-text-{}", std::process::id()));
