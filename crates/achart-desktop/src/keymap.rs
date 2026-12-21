@@ -434,7 +434,7 @@ pub const fn default_inspect_chord() -> Chord {
 /// The chords the host keeps to itself before any shell receives key input (ADR 0064).
 ///
 /// [`shells`](Self::shells) defaults to `Ctrl+Shift+F12` ([`default_shell_chord`]) and
-/// [`inspect`](Self::inspect) to `Shift+F10` ([`default_inspect_chord`]); the app may pick other
+/// [`inspect`](Self::inspect) to `Shift+F10` ([`default_inspect_chord`]) and Menu; the app may pick other
 /// chords for them and configure its save, settings-screen and panic-key chords.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReservedChords {
@@ -447,7 +447,7 @@ pub struct ReservedChords {
     /// The chord that opens the plain window with its Shells menu open.
     pub shells: Chord,
     /// The chord that inspects what has the keyboard. The default also reserves Menu.
-    /// Setting a different chord or `None` releases both default shortcuts.
+    /// Setting a different chord or `None` also frees Menu.
     pub inspect: Option<Chord>,
     /// Move focus forward (F6). Save, settings, panic, Shells and Inspect take precedence.
     pub focus_next: Chord,

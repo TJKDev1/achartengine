@@ -1,6 +1,6 @@
 //! Runs the shell plugin, which arranges every window, and answers its calls (ADR 0064).
 
-use achart_abi::commands::MenuContext;
+use achart_abi::commands::{Chord, ChordKey, MenuContext};
 use achart_abi::panel::{Handled, ThemeValues};
 pub use achart_abi::shell::MAX_SHELL_STATE_BYTES;
 use achart_abi::shell::{
@@ -9,6 +9,7 @@ use achart_abi::shell::{
 };
 use achart_abi::{CallValue, ErrorKind, HostError, HostResponse};
 use achart_core::ChartId;
+use achart_draw::input::NamedKey;
 use alloc::format;
 use alloc::rc::Rc;
 use alloc::string::{String, ToString};
@@ -252,11 +253,22 @@ impl<P: Plugin> PluginShell<P> {
 
     /// Sends the installed panel plugins and commands, which are then the only panels the
     /// shell may open and the only commands it may run (see [`ShellActions`]).
+    /// ABI 11 shells receive no Menu shortcuts or labels for those shortcuts.
     ///
     /// # Errors
     ///
     /// As [`start`](Self::start).
-    pub fn installed(&mut self, installed: Installed) -> Result<(), ShellCallError> {
+    pub fn installed(&mut self, mut installed: Installed) -> Result<(), ShellCallError> {
+        // Older ABI 11 shells reject the whole list on tag 30. Keep each command
+        // and its other shortcuts, with their labels in the same order.
+        let supported = |chord: &Chord| chord.key != ChordKey::Named(NamedKey::ContextMenu);
+        for command in &mut installed.commands {
+            let mut chords = command.chords.iter();
+            command
+                .chord_labels
+                .retain(|_| chords.next().is_none_or(supported));
+            command.chords.retain(supported);
+        }
         let request = ShellRequest::Installed(installed);
         let answer = self.ask(ShellMessage::Installed, &request, true)?;
         self.expect_done("Installed", &answer)?;
@@ -302,7 +314,7 @@ impl<P: Plugin> PluginShell<P> {
     ///
     /// As [`command`](Self::command).
     pub fn input(&mut self, mut input: ShellInput) -> Result<Handled, ShellCallError> {
-        crate::panel_role::adapt_plugin_keys(&mut input.event);
+        crate::panel_role::hide_menu_from_abi_11_plugins(&mut input.event);
         let message = ShellMessage::Input { acts: input.acts() };
         let answer = self.ask(message, &ShellRequest::Input(input), false)?;
         let ShellResponse::Handled(handled) = answer else {

@@ -1,4 +1,4 @@
-use achart_abi::commands::{Availability, MenuContext};
+use achart_abi::commands::{Availability, Chord, ChordKey, MenuContext};
 use achart_abi::palette::Scope;
 use achart_abi::panel::{Cursor, Event, Handled, PanelResponse, ThemeValues};
 use achart_abi::shell::{
@@ -303,7 +303,7 @@ fn each_message_reaches_the_shell_and_comes_back() {
 }
 
 #[test]
-fn menu_reaches_an_abi_11_shell_as_another_key() {
+fn unmodified_menu_reaches_an_abi_11_shell_as_another_key() {
     let mut fixture = Fixture::new(&[handled()]);
     let input = |unmodified| ShellInput {
         event: Event::Input(Input::Key(KeyEvent {
@@ -321,6 +321,29 @@ fn menu_reaches_an_abi_11_shell_as_another_key() {
         Ok(HANDLED)
     );
     assert_eq!(fixture.requests(), [ShellRequest::Input(input(Key::Other))]);
+}
+
+#[test]
+fn abi_11_shells_keep_commands_and_matching_labels_when_menu_shortcuts_are_omitted() {
+    let mut fixture = Fixture::new(&[ShellResponse::Done]);
+    let chord = |key| Chord {
+        modifiers: Modifiers::ALT,
+        primary: false,
+        key: ChordKey::Named(key),
+    };
+    let mut list = watchlist();
+    list.commands[0].chords = vec![chord(NamedKey::F1), chord(NamedKey::F2)];
+    list.commands[0].chord_labels = vec!["Alt+F1".into(), "Alt+F2".into()];
+    let expected = list.clone();
+    list.commands[0]
+        .chords
+        .insert(1, chord(NamedKey::ContextMenu));
+    list.commands[0].chord_labels.insert(1, "Alt+Menu".into());
+    list.commands[1].chords.push(chord(NamedKey::ContextMenu));
+    list.commands[1].chord_labels.push("Alt+Menu".into());
+
+    fixture.shell.installed(list).unwrap();
+    assert_eq!(fixture.requests(), [ShellRequest::Installed(expected)]);
 }
 
 #[test]

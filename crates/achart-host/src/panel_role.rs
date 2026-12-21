@@ -226,7 +226,7 @@ impl<P: Plugin> PluginPanel<P> {
     ///
     /// The [`PanelCallError`] of the message. The app then treats the event as not used.
     pub fn input(&mut self, mut event: Event) -> Result<Handled, PanelCallError> {
-        adapt_plugin_keys(&mut event);
+        hide_menu_from_abi_11_plugins(&mut event);
         // The panel's calls may carry what it read out of the app, so they get the licence of
         // what its node read by its last Update, as the node's own calls do (ADR 0016).
         self.link.read_licence().set(self.link.last_read());
@@ -343,9 +343,11 @@ fn busy() -> PluginError {
     PluginError::Trap("the plugin is already answering".into())
 }
 
-/// ABI 11 includes plugins built before Menu had tag 30. Their decoders reject the whole
-/// event on an unknown tag, and the manifest can't tell us which decoder a plugin uses.
-pub(crate) fn adapt_plugin_keys(event: &mut Event) {
+/// Replaces Menu with `Key::Other` in both key fields of panel and shell input.
+///
+/// ABI 11 plugins built before Menu had tag 30 reject the whole event. The manifest
+/// doesn't distinguish those decoders, so keep this conversion until the next ABI version.
+pub(crate) fn hide_menu_from_abi_11_plugins(event: &mut Event) {
     if let Event::Input(Input::Key(event)) = event {
         for key in [&mut event.key, &mut event.unmodified] {
             if *key == Key::Named(NamedKey::ContextMenu) {
