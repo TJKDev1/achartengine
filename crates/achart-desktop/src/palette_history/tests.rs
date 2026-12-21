@@ -1297,6 +1297,12 @@ fn symbol_batches_survive_restart_and_obey_preferences() {
     assert!(file.flush_symbols().unwrap());
     assert_ne!(file, pending, "only one handle saved the batch");
     assert!(!file.flush_symbols().unwrap());
+    assert!(file.touch_symbol("a", "pair", Timestamp(7)).unwrap());
+    assert!(!file.touch_symbol("a", "missing", Timestamp(8)).unwrap());
+    let debug = format!("{file:?}");
+    assert!(debug.contains("Symbols { entries: 1, dirty: true"));
+    assert!(!debug.contains("BTC/USD"));
+    assert!(file.flush_symbols().unwrap());
     assert_eq!(file_names(&folder), ["custom.history.symbols"]);
     let mut file = PaletteHistoryFile::open(&path).unwrap();
     file.apply_settings(&Settings::new().with(PALETTE_HISTORY_SETTING, false));
@@ -1306,7 +1312,7 @@ fn symbol_batches_survive_restart_and_obey_preferences() {
     file.apply_settings(&Settings::new());
     let index = file.symbol_index().unwrap().unwrap();
     assert_eq!(index.entries().len(), 1);
-    assert_eq!(index.get("a", "pair").unwrap().1, Timestamp(5));
+    assert_eq!(index.get("a", "pair").unwrap().1, Timestamp(7));
     assert!(stage(&mut file, "b").unwrap());
     file.set_enabled(false);
     assert!(file.symbol_index().unwrap().is_none());
