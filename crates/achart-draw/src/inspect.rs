@@ -10,7 +10,7 @@ use core::fmt;
 
 use crate::text::{Measure, Run};
 use crate::theme::{ColorToken, Theme, Token};
-use crate::{Command, Dash, Font, Length, Paint, Point, Rect, Stroke, Weight};
+use crate::{Command, Dash, Length, Paint, Point, Rect, Stroke, Weight};
 
 /// What [`topmost`] needs besides the list: the theme the list was drawn with, to give token
 /// widths and font sizes their pixels, a measurer for the boxes of text, and how far from a
@@ -101,8 +101,7 @@ pub fn tokens_on(command: &Command, step: u8) -> Vec<Token> {
         } => {
             tokens.extend(on_step(*color));
             tokens.extend(length_token(*size));
-            let Font::Token(font) = font;
-            tokens.push((*font).into());
+            tokens.push(font.token().into());
             if let Weight::Token(weight) = weight {
                 tokens.push((*weight).into());
             }
@@ -158,7 +157,7 @@ fn covering<'a>(command: &'a Command, point: Point, probe: &Probe<'_>) -> Option
             let run = Run {
                 content,
                 size: probe.theme.pixels(*size),
-                font: *font,
+                font: font.clone(),
                 weight: *weight,
             };
             in_text(*origin, &run, point, probe.measure)

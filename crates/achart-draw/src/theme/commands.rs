@@ -1,17 +1,14 @@
 //! Draw commands with a theme's values in place of their tokens.
 
 use super::Theme;
-use crate::{Command, Dash, Length, Paint, Stroke, Weight};
+use crate::{Command, Dash, Font, Length, Paint, Stroke, Weight};
 
 impl Theme {
-    /// Puts the colours, lengths, dashes and weights the theme gives in place of the tokens in
+    /// Puts the colours, lengths, dashes, fonts and weights the theme gives in place of the tokens in
     /// `commands`, drawn on step `step` of the ladder of surfaces ([`Theme::paint`]), so a
     /// renderer drawing with another theme draws them as this one says. A host draws part of a
     /// window in a theme of its own this way, such as a chart with its own layer, while the rest
     /// keep their tokens for the window's theme. The commands inside a clip are resolved too.
-    ///
-    /// A [`Font`](crate::Font) is always a token, so text keeps its font token and takes the
-    /// families from the theme the renderer draws with (#383).
     pub fn resolve_tokens(&self, commands: &mut [Command], step: u8) {
         for command in commands {
             match command {
@@ -30,11 +27,15 @@ impl Theme {
                 Command::Text {
                     size,
                     color,
+                    font,
                     weight,
                     ..
                 } => {
                     *size = Length::Pixels(self.pixels(*size));
                     *color = Paint::Color(self.paint(*color, step));
+                    if let Font::Token(token) = font {
+                        *font = self.font(*token);
+                    }
                     *weight = Weight::Number(self.weight(*weight));
                 }
                 Command::Shadow {

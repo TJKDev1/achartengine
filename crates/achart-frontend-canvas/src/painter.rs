@@ -111,7 +111,7 @@ impl<'a, C: Canvas2d> Painter<'a, C> {
                 weight,
             } => {
                 let font = TextFont {
-                    font: *font,
+                    font,
                     weight: *weight,
                     size: self.theme.pixels(*size),
                 };
@@ -466,7 +466,7 @@ impl<'a, C: Canvas2d> Painter<'a, C> {
 
     /// Draws `content` at `origin` in `font`. A size that isn't a finite number above 0, or an
     /// origin that isn't finite, draws nothing.
-    fn text(&mut self, origin: Point, content: &str, font: TextFont, color: Paint) {
+    fn text(&mut self, origin: Point, content: &str, font: TextFont<'_>, color: Paint) {
         let size = font.size;
         if !(size > 0.0 && size.is_finite() && is_finite(origin)) {
             return;
@@ -584,8 +584,8 @@ impl<'a, C: Canvas2d> Painter<'a, C> {
 
 /// The font, weight and size, in pixels, of a text.
 #[derive(Clone, Copy)]
-struct TextFont {
-    font: Font,
+struct TextFont<'a> {
+    font: &'a Font,
     weight: Weight,
     size: f32,
 }

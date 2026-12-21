@@ -227,7 +227,7 @@ fn measure_with_cache(
         return Metrics::default();
     }
     let weight = theme.weight(run.weight);
-    let font = css_font(weight, run.size, theme.families(run.font));
+    let font = css_font(weight, run.size, theme.families(&run.font));
     let slot = match cache.find(&font, run.content) {
         Ok(index) => {
             if let Some(entry) = cache.entries.get(index) {

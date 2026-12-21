@@ -618,7 +618,7 @@ impl<'t> Panel<'t> {
                     .measure(&Run {
                         content,
                         size: pixels,
-                        font: *font,
+                        font: font.clone(),
                         weight: *weight,
                     })
                     .advance;

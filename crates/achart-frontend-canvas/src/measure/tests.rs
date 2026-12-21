@@ -74,6 +74,28 @@ fn a_run_measures_with_the_canvas() {
 }
 
 #[test]
+fn a_resolved_run_uses_the_charts_families_even_for_cached_text() {
+    let mut layer = Layer::new("chart");
+    layer.set(
+        FontToken::Ui,
+        Value::parse_for(Kind::Font, "Charter, serif").unwrap(),
+    );
+    let mut measure = measure();
+    let mut label = run("1");
+    measure.measure(&label);
+    calls(&mut measure);
+    label.font = Theme::default().with(layer).font(FontToken::Ui);
+    measure.measure(&label);
+    assert_eq!(
+        calls(&mut measure),
+        [
+            SetFont(String::from("400 12px \"Charter\", serif")),
+            measure_text("1")
+        ]
+    );
+}
+
+#[test]
 fn results_are_kept_by_font_and_text() {
     let mut measure = measure();
     let first = measure.measure(&run("ab"));

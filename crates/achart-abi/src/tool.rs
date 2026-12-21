@@ -365,7 +365,7 @@ pub(crate) fn write_command(writer: &mut Writer, command: &Command) {
             color,
             font,
             weight,
-        } => write_text(writer, (*origin, content), *size, *color, (*font, *weight)),
+        } => write_text(writer, (*origin, content), *size, *color, (font, *weight)),
         Command::Shadow {
             rect,
             radius,
@@ -393,7 +393,7 @@ fn write_text(
     (origin, content): (Point, &str),
     size: Length,
     color: Paint,
-    (font, weight): (Font, Weight),
+    (font, weight): (&Font, Weight),
 ) {
     write_head(writer, 7, TEXT);
     write_point(writer, origin);
@@ -743,8 +743,8 @@ fn read_stroke(reader: &mut Reader<'_>) -> Result<Stroke, DecodeError> {
 }
 
 /// Writes a font as `[1, name: str]`.
-pub(crate) fn write_font(writer: &mut Writer, font: Font) {
-    let Font::Token(token) = font;
+pub(crate) fn write_font(writer: &mut Writer, font: &Font) {
+    let token = font.token();
     writer.array(2);
     writer.uint(TOKEN);
     writer.str(token.name());
@@ -961,7 +961,7 @@ pub(crate) fn command_bytes(command: &Command) -> usize {
             .saturating_add(str_bytes(content))
             .saturating_add(length_bytes(*size))
             .saturating_add(paint_bytes(*color))
-            .saturating_add(font_bytes(*font))
+            .saturating_add(font_bytes(font))
             .saturating_add(weight_bytes(*weight)),
         Command::Shadow {
             radius,
@@ -1017,8 +1017,8 @@ fn stroke_bytes(stroke: Stroke) -> usize {
     1 + paint_bytes(stroke.color) + length_bytes(stroke.width) + dash_bytes(stroke.dash)
 }
 
-fn font_bytes(font: Font) -> usize {
-    let Font::Token(token) = font;
+fn font_bytes(font: &Font) -> usize {
+    let token = font.token();
     2 + str_bytes(token.name())
 }
 

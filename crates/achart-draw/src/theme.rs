@@ -13,7 +13,11 @@
 
 use alloc::borrow::ToOwned;
 use alloc::collections::BTreeMap;
+#[cfg(not(target_has_atomic = "ptr"))]
+use alloc::rc::Rc as Shared;
 use alloc::string::String;
+#[cfg(target_has_atomic = "ptr")]
+use alloc::sync::Arc as Shared;
 use alloc::vec::Vec;
 use core::fmt;
 
@@ -184,14 +188,29 @@ impl Theme {
     }
 
     /// The families to draw `font` in, in order of preference. The last is a
-    /// [`GenericFamily`]'s name.
+    /// [`GenericFamily`]'s name. A resolved font keeps its own families under any theme.
     #[must_use]
-    pub fn families(&self, font: Font) -> &[String] {
-        let Font::Token(token) = font;
+    pub fn families<'a>(&'a self, font: &'a Font) -> &'a [String] {
+        match font {
+            Font::Resolved(font) => &font.families,
+            Font::Token(token) => self.font_families(*token).map_or(&[], AsRef::as_ref),
+        }
+    }
+
+    /// Fixes a token's families for drawing or measuring under another theme.
+    #[must_use]
+    pub fn font(&self, token: FontToken) -> Font {
+        Font::Resolved(ResolvedFont {
+            token,
+            families: self.font_families(token).cloned().unwrap_or_default(),
+        })
+    }
+
+    fn font_families(&self, token: FontToken) -> Option<&Shared<[String]>> {
         if let Some(Resolved::Font(families)) = self.table.get(token.into()) {
-            families
+            Some(families)
         } else {
-            &[]
+            None
         }
     }
 
@@ -700,6 +719,19 @@ impl fmt::Display for BuiltIn {
     }
 }
 
+/// A font token and its validated families, shared by all text resolved with this theme.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ResolvedFont {
+    token: FontToken,
+    families: Shared<[String]>,
+}
+
+impl ResolvedFont {
+    pub(crate) const fn token(&self) -> FontToken {
+        self.token
+    }
+}
+
 /// A token's resolved value, rounded for drawing.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Resolved {
@@ -712,7 +744,7 @@ pub enum Resolved {
     /// A number, such as a knob's.
     Number(f64),
     /// A font's families, in order of preference, ending in a [`GenericFamily`]'s name.
-    Font(Vec<String>),
+    Font(Shared<[String]>),
     /// A text weight, from 100 to 900 in steps of 100.
     Weight(u16),
     /// A dash pattern.

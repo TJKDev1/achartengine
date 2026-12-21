@@ -222,7 +222,7 @@ fn text_run(command: &Command) -> Option<(Point, Run<'_>)> {
             Run {
                 content,
                 size: *size,
-                font: *font,
+                font: font.clone(),
                 weight: *weight,
             },
         )),

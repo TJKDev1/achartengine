@@ -590,7 +590,6 @@ impl<'a> core::cmp::PartialEq for achart_draw::text::Run<'a>
 pub fn achart_draw::text::Run<'a>::eq(&self, &Self) -> bool
 impl<'a> core::fmt::Debug for achart_draw::text::Run<'a>
 pub fn achart_draw::text::Run<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl<'a> core::marker::Copy for achart_draw::text::Run<'a>
 impl<'a> core::marker::StructuralPartialEq for achart_draw::text::Run<'a>
 impl<'a> core::marker::Forget for achart_draw::text::Run<'a>
 impl<'a> core::marker::Freeze for achart_draw::text::Run<'a>
@@ -1180,7 +1179,7 @@ pub enum achart_draw::theme::Resolved
 pub achart_draw::theme::Resolved::Color(achart_draw::Color)
 pub achart_draw::theme::Resolved::Dash(achart_draw::DashPattern)
 pub achart_draw::theme::Resolved::Duration(u32)
-pub achart_draw::theme::Resolved::Font(alloc::vec::Vec<alloc::string::String>)
+pub achart_draw::theme::Resolved::Font(alloc::rcs::arc::Arc<[alloc::string::String]>)
 pub achart_draw::theme::Resolved::Length(f32)
 pub achart_draw::theme::Resolved::Number(f64)
 pub achart_draw::theme::Resolved::Weight(u16)
@@ -1515,6 +1514,26 @@ impl core::marker::Unpin for achart_draw::theme::PluginValues
 impl core::marker::UnsafeUnpin for achart_draw::theme::PluginValues
 impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::theme::PluginValues
 impl core::panic::unwind_safe::UnwindSafe for achart_draw::theme::PluginValues
+pub struct achart_draw::theme::ResolvedFont
+impl core::clone::Clone for achart_draw::theme::ResolvedFont
+pub fn achart_draw::theme::ResolvedFont::clone(&self) -> Self
+impl core::cmp::Eq for achart_draw::theme::ResolvedFont
+impl core::cmp::PartialEq for achart_draw::theme::ResolvedFont
+pub fn achart_draw::theme::ResolvedFont::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_draw::theme::ResolvedFont
+pub fn achart_draw::theme::ResolvedFont::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_draw::theme::ResolvedFont
+pub fn achart_draw::theme::ResolvedFont::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for achart_draw::theme::ResolvedFont
+impl core::marker::Forget for achart_draw::theme::ResolvedFont
+impl core::marker::Freeze for achart_draw::theme::ResolvedFont
+impl core::marker::Move for achart_draw::theme::ResolvedFont
+impl core::marker::Send for achart_draw::theme::ResolvedFont
+impl core::marker::Sync for achart_draw::theme::ResolvedFont
+impl core::marker::Unpin for achart_draw::theme::ResolvedFont
+impl core::marker::UnsafeUnpin for achart_draw::theme::ResolvedFont
+impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::theme::ResolvedFont
+impl core::panic::unwind_safe::UnwindSafe for achart_draw::theme::ResolvedFont
 pub struct achart_draw::theme::Source
 pub achart_draw::theme::Source::origin: achart_draw::theme::Origin
 pub achart_draw::theme::Source::value: achart_draw::theme::Value
@@ -1541,7 +1560,8 @@ pub const achart_draw::theme::Theme::TOP_STEP: u8
 pub fn achart_draw::theme::Theme::about(&self) -> core::option::Option<&achart_draw::theme::About>
 pub fn achart_draw::theme::Theme::color(&self, achart_draw::theme::ColorToken) -> achart_draw::Color
 pub fn achart_draw::theme::Theme::dash(&self, achart_draw::Dash) -> achart_draw::DashPattern
-pub fn achart_draw::theme::Theme::families(&self, achart_draw::Font) -> &[alloc::string::String]
+pub fn achart_draw::theme::Theme::families<'a>(&'a self, &'a achart_draw::Font) -> &'a [alloc::string::String]
+pub fn achart_draw::theme::Theme::font(&self, achart_draw::theme::FontToken) -> achart_draw::Font
 pub fn achart_draw::theme::Theme::from_layers(achart_draw::theme::Mode, alloc::vec::Vec<achart_draw::theme::Layer>) -> Self
 pub fn achart_draw::theme::Theme::layers(&self) -> &[achart_draw::theme::Layer]
 pub fn achart_draw::theme::Theme::length(&self, achart_draw::theme::LengthToken) -> f32
@@ -1716,7 +1736,10 @@ impl core::marker::UnsafeUnpin for achart_draw::Dash
 impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::Dash
 impl core::panic::unwind_safe::UnwindSafe for achart_draw::Dash
 pub enum achart_draw::Font
+pub achart_draw::Font::Resolved(achart_draw::theme::ResolvedFont)
 pub achart_draw::Font::Token(achart_draw::theme::FontToken)
+impl achart_draw::Font
+pub const fn achart_draw::Font::token(&self) -> achart_draw::theme::FontToken
 impl core::clone::Clone for achart_draw::Font
 pub fn achart_draw::Font::clone(&self) -> Self
 impl core::cmp::Eq for achart_draw::Font
@@ -1728,7 +1751,6 @@ impl core::fmt::Debug for achart_draw::Font
 pub fn achart_draw::Font::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::hash::Hash for achart_draw::Font
 pub fn achart_draw::Font::hash<__H: core::hash::Hasher>(&self, &mut __H)
-impl core::marker::Copy for achart_draw::Font
 impl core::marker::StructuralPartialEq for achart_draw::Font
 impl core::marker::Forget for achart_draw::Font
 impl core::marker::Freeze for achart_draw::Font

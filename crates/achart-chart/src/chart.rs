@@ -8,7 +8,7 @@ use achart_draw::input::{
 };
 use achart_draw::text::{Measure, Metrics, Run};
 use achart_draw::theme::{ColorToken, DashToken, FontToken, LengthToken, Theme, WeightToken};
-use achart_draw::{Command, Dash, Length, Paint, Point, Rect, Stroke};
+use achart_draw::{Command, Dash, Font, Length, Paint, Point, Rect, Stroke, Weight};
 use achart_series::rows::time_key;
 use achart_series::{Bound, Drawn, LegendValue};
 use achart_view::{
@@ -68,6 +68,8 @@ const LEGEND_LINE: f32 = 14.0;
 /// What separates neighbouring values on one legend line.
 const LEGEND_SEPARATOR: &str = " ";
 const LABEL_SIZE: Length = Length::Token(LengthToken::TextXs);
+const LABEL_FONT: FontToken = FontToken::Ui;
+const LABEL_WEIGHT: Weight = Weight::Token(WeightToken::Text);
 const LABEL_COLOR: Paint = Paint::Token(ColorToken::AxisText);
 /// How far a y-axis label sits from the plot's edge, and below its tick, in pixels.
 const LABEL_GAP: f32 = 6.0;
@@ -309,11 +311,13 @@ impl KeptAxisFit {
 }
 
 /// What changes how a measured draw sizes axis labels: the measurer's generation (which moves on
-/// when fonts or display scale change) and the theme's resolved label size.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// when fonts or display scale change) and the theme's label size, font and weight.
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct MeasureContext {
     generation: u64,
     label_size_bits: u32,
+    font: Font,
+    weight: u16,
 }
 
 impl MeasureContext {
@@ -321,6 +325,8 @@ impl MeasureContext {
         Self {
             generation: labels.measure.generation(),
             label_size_bits: labels.theme.pixels(LABEL_SIZE).to_bits(),
+            font: labels.theme.font(LABEL_FONT),
+            weight: labels.theme.weight(LABEL_WEIGHT),
         }
     }
 }
@@ -384,7 +390,7 @@ impl AxisGutter {
 
 /// Stabilized y-axis widths from the last measured draw, with the context they were measured in
 /// and the theme-scaled fallback width for sides without positive label measurements.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct AxisWidths {
     context: Option<MeasureContext>,
     fallback: f64,
@@ -404,11 +410,11 @@ impl Default for AxisWidths {
 }
 
 impl AxisWidths {
-    /// Resets kept gutters and updates the fallback width when the measurer generation or resolved
-    /// label size changes.
+    /// Resets kept gutters and updates the fallback width when the measurer generation
+    /// or label metrics change.
     fn sync_context(&mut self, labels: LabelMeasure<'_>) {
         let context = MeasureContext::of(labels);
-        if self.context != Some(context) {
+        if self.context.as_ref() != Some(&context) {
             *self = Self {
                 context: Some(context),
                 fallback: fallback_axis_width(labels.theme.pixels(LABEL_SIZE)),
@@ -439,8 +445,8 @@ impl LabelMeasure<'_> {
         self.measure.measure(&Run {
             content,
             size: self.theme.pixels(LABEL_SIZE),
-            font: FontToken::Ui.into(),
-            weight: WeightToken::Text.into(),
+            font: self.theme.font(LABEL_FONT),
+            weight: Weight::Number(self.theme.weight(LABEL_WEIGHT)),
         })
     }
 }
@@ -828,7 +834,7 @@ impl ChartView {
     ///
     /// Each y-axis gutter rounds up to an 8-pixel step, grows at once when a wider label appears,
     /// and waits 30 consecutive narrower frames before shrinking so panning doesn't jump the plot.
-    /// Changing the theme's label size or `measure.generation()` re-fits the gutters at once.
+    /// Changing label size, font, weight or `measure.generation()` re-fits the gutters at once.
     /// Without measurable labels on a side, the gutter falls back to 56 pixels scaled with the
     /// theme's `size.text-xs` (at least 24 pixels).
     ///
@@ -2636,8 +2642,8 @@ fn chart_text(origin: Point, content: String, color: Paint) -> Command {
         content,
         size: LABEL_SIZE,
         color,
-        font: FontToken::Ui.into(),
-        weight: WeightToken::Text.into(),
+        font: LABEL_FONT.into(),
+        weight: LABEL_WEIGHT,
     }
 }
 

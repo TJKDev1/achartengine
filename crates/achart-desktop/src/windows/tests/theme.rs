@@ -1,7 +1,7 @@
 //! Tests of the windows' and charts' theme layers (ADR 0060).
 
-use achart_draw::theme::{Layer, LengthToken, Mode, Theme, Value};
-use achart_draw::{Color, Length};
+use achart_draw::theme::{FontToken, Kind, Layer, LengthToken, Mode, Theme, Value};
+use achart_draw::{Color, Font, Length};
 
 use achart_core::SettingsLayer;
 use achart_draw::text::{Measure, Metrics, Run};
@@ -34,14 +34,15 @@ fn text_in(name: &str, color: Color) -> Layer {
 
 /// The legends' lines of the draw list: the text that starts with the name of the column a
 /// chart's line draws.
-fn legend_lines(commands: &[Command]) -> impl Iterator<Item = (&Paint, &Length)> {
+fn legend_lines(commands: &[Command]) -> impl Iterator<Item = (&Paint, &Length, &Font)> {
     commands.iter().filter_map(|command| match command {
         Command::Text {
             content,
             color,
             size,
+            font,
             ..
-        } if content.starts_with("close ") => Some((color, size)),
+        } if content.starts_with("close ") => Some((color, size, font)),
         Command::Text { .. }
         | Command::FillRects { .. }
         | Command::FillTriangles { .. }
@@ -55,7 +56,7 @@ fn legend_lines(commands: &[Command]) -> impl Iterator<Item = (&Paint, &Length)>
 
 /// The colours of the legends' lines.
 fn text_colors(commands: &[Command]) -> Vec<Paint> {
-    legend_lines(commands).map(|(color, _)| *color).collect()
+    legend_lines(commands).map(|(color, _, _)| *color).collect()
 }
 
 const DARK_TEXT: Color = Color::rgb(1, 1, 1);
@@ -123,18 +124,34 @@ fn a_chart_takes_the_window_layer_under_its_own() {
     let windows = &mut app.windows;
     let two = charts(windows, left)[1];
     let mut window = text_in("w", DARK_TEXT);
+    window.set(
+        FontToken::Ui,
+        Value::parse_for(Kind::Font, "Window, ui").unwrap(),
+    );
     window.set(LengthToken::TextXs, Value::try_from(30.0).unwrap());
     windows
         .set_window_theme(&mut app.host, left, window)
         .unwrap();
     let mut chart = Layer::new("c");
     chart.set(ColorToken::Up, Color::rgb(3, 3, 3));
+    chart.set(
+        FontToken::Ui,
+        Value::parse_for(Kind::Font, "Chart, below({font.ui})").unwrap(),
+    );
     windows
         .set_chart_theme(&mut app.host, left, two, chart)
         .unwrap();
     windows.set_theme(stack("windows-under", ModeSetting::Light));
     let commands = draw(windows, &mut app.host, left, TWO);
-    let sizes: Vec<Length> = legend_lines(&commands).map(|(_, size)| *size).collect();
+    let theme = windows.theme(left).unwrap();
+    let fonts: Vec<_> = legend_lines(&commands).map(|(_, _, font)| font).collect();
+    let [first, second] = fonts.as_slice() else {
+        panic!("two legends")
+    };
+    assert_eq!(**first, Font::Token(FontToken::Ui));
+    assert_eq!(theme.families(first), ["Window", "ui"]);
+    assert_eq!(theme.families(second), ["Chart", "Window", "ui"]);
+    let sizes: Vec<Length> = legend_lines(&commands).map(|(_, size, _)| *size).collect();
     assert_eq!(
         sizes,
         [Length::Token(LengthToken::TextXs), Length::Pixels(30.0)]

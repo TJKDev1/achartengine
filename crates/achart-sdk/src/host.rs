@@ -79,7 +79,7 @@ thread_local! {
 ///
 /// The host's refusal, or [`ErrorKind::Malformed`] for an answer that doesn't decode.
 pub fn measure_text(run: &Run<'_>) -> Result<Metrics, HostError> {
-    value(&HostRequest::MeasureText(*run))
+    value(&HostRequest::MeasureText(run.clone()))
 }
 
 /// Puts `text` on the system clipboard, for a copy or a cut in a panel's text field

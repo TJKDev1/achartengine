@@ -789,7 +789,7 @@ fn write_measure_text(writer: &mut Writer, run: &Run<'_>) {
     writer.uint(MEASURE_TEXT);
     writer.str(run.content);
     writer.f32(run.size);
-    write_font(writer, run.font);
+    write_font(writer, &run.font);
     write_weight(writer, run.weight);
 }
 

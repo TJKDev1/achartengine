@@ -358,6 +358,23 @@ fn text_and_clip_commands(pt: achart_draw::Point, rect: Rect) -> Vec<Command> {
 }
 
 #[test]
+fn resolved_fonts_write_only_the_original_token() {
+    let theme = achart_draw::theme::Theme::default();
+    let mut drawn = Drawn {
+        commands: all_command_variants(),
+        shapes: Vec::new(),
+    };
+    let expected = Response::SeriesDrawn(drawn.clone()).encode().unwrap();
+    for command in &mut drawn.commands {
+        if let Command::Text { font, .. } = command {
+            *font = theme.font(font.token());
+        }
+    }
+    assert_eq!(super::series_drawn_bytes(&drawn), expected.len());
+    assert_eq!(Response::SeriesDrawn(drawn).encode().unwrap(), expected);
+}
+
+#[test]
 fn series_drawn_bytes_matches_encoded_length_for_every_variant() {
     use achart_draw::Point;
 

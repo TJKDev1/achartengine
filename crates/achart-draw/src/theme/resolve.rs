@@ -642,7 +642,7 @@ fn rounded(operand: Operand) -> Resolved {
         Operand::Duration(millis) => Resolved::Duration(libm::round(millis) as u32),
         Operand::Number(number) => Resolved::Number(number),
         Operand::Weight(weight) => Resolved::Weight(weight as u16),
-        Operand::Font(families) => Resolved::Font(families),
+        Operand::Font(families) => Resolved::Font(families.into()),
         Operand::Dash(pattern) => Resolved::Dash(pattern),
     }
 }
