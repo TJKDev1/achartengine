@@ -6,19 +6,19 @@ use achart_draw::text::{Boundary, Metrics, Run};
 use skrifa::Font;
 
 use crate::MAX_SIZE;
-use crate::shape::{Shaped, shape_run};
+use crate::shape::{PreparedFace, Shaped, shape_run};
 
-/// Measures `run` in `font` as it is drawn at `scale` device pixels per logical pixel, as
+/// Measures `run` in `face` as it is drawn at `scale` device pixels per logical pixel, as
 /// [`Inter::measure`](crate::Inter::measure) describes.
-pub(crate) fn measure(font: &Font, run: &Run<'_>, scale: f64) -> Metrics {
+pub(crate) fn measure(face: &PreparedFace, run: &Run<'_>, scale: f64) -> Metrics {
     let scaled_size = to_f32(f64::from(run.size) * scale);
     // From the smallest normal `f32` up, as the frontends check, which also rules out NaN.
     if !(f32::MIN_POSITIVE..=MAX_SIZE).contains(&scaled_size) {
         return Metrics::default();
     }
-    let shaped = shape_run(font, run.content, scaled_size);
+    let shaped = shape_run(face, run.content, scaled_size);
     let device_advance: f32 = shaped.glyphs.iter().map(|glyph| glyph.advance).sum();
-    let (device_ascent, device_descent) = line(font, scaled_size);
+    let (device_ascent, device_descent) = line(face.font(), scaled_size);
     let advance = to_f32(f64::from(device_advance) / scale);
     let ascent = to_f32(f64::from(device_ascent) / scale);
     let descent = to_f32(f64::from(device_descent) / scale);
@@ -123,14 +123,13 @@ mod tests {
     use achart_draw::text::{Boundary, Metrics, Run};
     use achart_draw::theme::{FontToken, WeightToken};
     use achart_draw::{Font, Weight};
-    use skrifa::Font as SkrifaFont;
 
     use super::{boundaries, measure};
-    use crate::INTER;
-    use crate::shape::shape_run;
+    use crate::Inter;
+    use crate::shape::{PreparedFace, shape_run};
 
-    fn font() -> SkrifaFont {
-        SkrifaFont::new(INTER, 0).unwrap()
+    fn face() -> &'static PreparedFace {
+        Inter::new().unwrap().face
     }
 
     fn run(content: &str, size: f32) -> Run<'_> {
@@ -143,7 +142,7 @@ mod tests {
     }
 
     fn measure_at(content: &str, size: f32, scale: f64) -> Metrics {
-        measure(&font(), &run(content, size), scale)
+        measure(face(), &run(content, size), scale)
     }
 
     fn metrics(content: &str, size: f32) -> Metrics {
@@ -169,7 +168,7 @@ mod tests {
     #[test]
     fn the_advance_is_the_shapers_pen_after_the_last_glyph() {
         // "AV" kerns, so a sum of the letters' own widths would be wrong.
-        let glyphs = shape_run(&font(), "AVa", 20.0).glyphs;
+        let glyphs = shape_run(face(), "AVa", 20.0).glyphs;
         let last = glyphs.last().unwrap();
         assert_eq!(
             metrics("AVa", 20.0).advance,
@@ -243,7 +242,7 @@ mod tests {
     #[test]
     fn a_ligature_has_no_caret_inside() {
         // Inter draws "->" as one arrow.
-        assert_eq!(shape_run(&font(), "->", 20.0).glyphs.len(), 1, "one glyph");
+        assert_eq!(shape_run(face(), "->", 20.0).glyphs.len(), 1, "one glyph");
         assert_eq!(offsets(&metrics("a->", 20.0)), [0, 1, 3]);
     }
 
