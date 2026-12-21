@@ -250,6 +250,35 @@ mod tests {
     }
 
     #[test]
+    fn prices_measure_to_the_same_width_and_end_at_the_next_glyph() {
+        let font = inter();
+        let run = |content| Run {
+            content,
+            size: 20.0,
+            font: FontToken::Ui.into(),
+            weight: WeightToken::Text.into(),
+        };
+        for scale in [1.0_f32, 1.5, 2.0] {
+            let width = font.measure(&run("111.11"), f64::from(scale)).advance;
+            assert!(width > 0.0, "scale {scale}");
+            for price in ["111.11", "888.88", "203.45"] {
+                let measured = font.measure(&run(price), f64::from(scale));
+                assert_eq!(measured.advance, width, "{price} at {scale}");
+                // The H marks the end of the price on the renderer's subpixel grid.
+                let placed = font.place(Point::new(0.0, 0.0), &format!("{price}H"), 20.0 * scale);
+                let marker = placed.last().unwrap();
+                let end = measured.advance * scale;
+                assert_eq!(marker.x, end.floor(), "{price} at {scale}");
+                assert_eq!(
+                    marker.key.step,
+                    subpixel_step(end.fract()),
+                    "{price} at {scale}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_run_measures_with_the_fonts_metrics() {
         let run = |content| Run {
             content,

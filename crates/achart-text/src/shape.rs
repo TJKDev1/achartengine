@@ -1,6 +1,6 @@
 //! Shaping text into positioned glyphs.
 
-use harfrust::{Buffer, Direction, ShapeOptions, ShaperFont};
+use harfrust::{Buffer, Direction, Feature, ShapeOptions, ShaperFont, Tag};
 use skrifa::Font;
 
 /// One shaped glyph, in pixels from the start of the text, y growing downward.
@@ -33,7 +33,10 @@ pub(crate) fn shape_run(font: &Font, content: &str, size: f32) -> ShapedRun {
         buffer.set_direction(Direction::LeftToRight);
     }
     let shaping_font = ShaperFont::new(font);
-    if harfrust::shape(&shaping_font, &mut buffer, ShapeOptions::new()).is_err() {
+    // Tabular digits keep prices aligned as their values change (ADR 0061).
+    let features = [Feature::new(Tag::new(b"tnum"), 1, ..)];
+    let options = ShapeOptions::new().features(&features);
+    if harfrust::shape(&shaping_font, &mut buffer, options).is_err() {
         return ShapedRun::default();
     }
     let right_to_left = buffer.direction() == Direction::RightToLeft;
@@ -89,6 +92,17 @@ mod tests {
 
     fn glyph_id(character: char) -> u32 {
         font().charmap().map_unicode(character).unwrap().to_u32()
+    }
+
+    #[test]
+    fn digits_have_equal_advances() {
+        let digits = shape("0123456789", 20.0);
+        assert_eq!(digits.len(), 10);
+        let width = digits[0].advance;
+        assert!(width > 0.0);
+        for digit in digits {
+            assert!((digit.advance - width).abs() < f32::EPSILON, "{digit:?}");
+        }
     }
 
     #[test]

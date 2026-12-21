@@ -1,0 +1,1 @@
+- **text:** Native renderers use equal-width digits in Inter so prices line up in columns (#87).
