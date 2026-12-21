@@ -1,0 +1,1 @@
+- **ABI:** The host decodes rectangular hit shapes from candle plugins faster (#772).

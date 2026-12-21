@@ -113,6 +113,30 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// Reads the prefix of a candle's `[row, [tag, rect]]` in one pass. Leave other
+    /// encodings and incomplete headers to the field readers so errors keep their offsets.
+    #[inline]
+    pub(crate) fn row_rect_header(&mut self, tag: u8) -> Option<usize> {
+        let (row, rest) = match self.bytes {
+            [FIXARRAY_2, 0xcd, a, b, FIXARRAY_2, actual, rest @ ..] if *actual == tag => {
+                (usize::from(u16::from_be_bytes([*a, *b])), rest)
+            }
+            [FIXARRAY_2, 0xce, a, b, c, d, FIXARRAY_2, actual, rest @ ..] if *actual == tag => {
+                let row = u32::from_be_bytes([*a, *b, *c, *d]);
+                (usize::try_from(row).ok()?, rest)
+            }
+            [FIXARRAY_2, row @ 0..=127, FIXARRAY_2, actual, rest @ ..]
+            | [FIXARRAY_2, 0xcc, row, FIXARRAY_2, actual, rest @ ..]
+                if *actual == tag =>
+            {
+                (usize::from(*row), rest)
+            }
+            _ => return None,
+        };
+        self.bytes = rest;
+        Some(row)
+    }
+
     pub(crate) fn uint(&mut self, expected: &'static str) -> Result<u64, DecodeError> {
         let at = self.at();
         let Some((&tag, rest)) = self.bytes.split_first() else {
