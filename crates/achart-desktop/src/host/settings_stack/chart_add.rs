@@ -152,7 +152,7 @@ pub(crate) struct StartedAdd {
     /// `version`.
     own: Option<Vec<u8>>,
     version: u32,
-    /// The layers this add copies for the compute plugin and the series kind.
+    /// Layers copied on first use of the compute plugin or the series kind.
     copy: Vec<(Vec<u8>, SettingsLayer)>,
     /// The output that feeds each of the node's inputs, in their order.
     wires: Vec<OutputPort>,

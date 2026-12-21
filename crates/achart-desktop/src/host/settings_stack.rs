@@ -40,7 +40,7 @@ use achart_workspace::share::DefaultsVariant;
 
 use super::factory::{Linked, keep_links, node_error};
 use super::{Host, SeriesKind};
-use crate::DesktopError;
+use crate::{DesktopError, SavedDefaults};
 
 /// A layer of a settings stack: whose values it holds, for which plugin,
 /// and for which of a chart's symbols and timeframes.
@@ -996,11 +996,11 @@ impl Host {
         }
     }
 
-    /// The preferences for a palette add or series, empty without a file or schema.
-    pub(crate) fn saved_defaults(&self, plugin: &str) -> crate::SavedDefaults {
+    /// Your defaults for `plugin` from the host's preferences, empty without a file or schema.
+    pub(crate) fn saved_defaults(&self, plugin: &str) -> SavedDefaults {
         match (self.preferences(), self.schema_of(plugin)) {
             (Some(preferences), Ok(schema)) => preferences.your_defaults(plugin, schema),
-            (None, _) | (_, Err(_)) => crate::SavedDefaults::default(),
+            (None, _) | (_, Err(_)) => SavedDefaults::default(),
         }
     }
 

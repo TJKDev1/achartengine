@@ -21,7 +21,7 @@ impl Windows {
     ///   layer on top (ADR 0062). If it is the workspace's first node of the plugin, the
     ///   workspace first takes its copy of `add.your_defaults`, in the same group.
     /// - The first series of its kind takes its defaults from the host's preferences.
-    ///   Each output column overrides the copy's `column` setting.
+    ///   Each output column overrides the stack's `column` setting.
     /// - Each of the node's inputs is wired to the first output whose schema satisfies the
     ///   input's, in the order the graph lists the chart's series and then each series' inputs.
     ///   A moving average that reads `close` takes the source the candles read.
