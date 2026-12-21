@@ -1419,8 +1419,67 @@ fn stale_flush_cannot_restore_cleared_or_removed_symbols() {
     stage(&mut stale, "b").unwrap();
     file.remove_plugin("a").unwrap();
     assert!(stale.flush_symbols().is_err());
+    assert!(
+        stale
+            .symbol_index()
+            .unwrap()
+            .unwrap()
+            .get("a", "pair")
+            .is_none()
+    );
+    stage(&mut stale, "b").unwrap();
     file.clear().unwrap();
     assert!(stale.flush_symbols().is_err());
+    assert_eq!(stale.symbol_index().unwrap().unwrap().entries().len(), 0);
     assert!(!file.symbol_index_path().exists());
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn clearing_invalidates_batches_staged_before_the_first_file() {
+    let folder = empty_folder("palette-symbol-first-clear");
+    let path = folder.join(PALETTE_HISTORY_FILE);
+    let mut writer = PaletteHistoryFile::open(&path).unwrap();
+    let mut other = PaletteHistoryFile::open(&path).unwrap();
+    let mut separate = PaletteHistoryFile::open(folder.join("other")).unwrap();
+    stage(&mut writer, "a").unwrap();
+    stage(&mut other, "a").unwrap();
+    stage(&mut separate, "a").unwrap();
+    let mut cloned = writer.clone();
+    writer.flush_symbols().unwrap();
+    writer.clear().unwrap();
+    for file in [&mut cloned, &mut other] {
+        assert!(file.flush_symbols().is_err());
+        assert_eq!(file.symbol_index().unwrap().unwrap().entries().len(), 0);
+        assert!(!file.flush_symbols().unwrap());
+    }
+    assert!(!writer.symbol_index_path().exists());
+    assert!(separate.flush_symbols().unwrap());
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn removing_a_plugin_invalidates_pending_pages_even_without_a_cache_file() {
+    let folder = empty_folder("palette-symbol-first-remove");
+    let path = folder.join(PALETTE_HISTORY_FILE);
+    let mut writer = PaletteHistoryFile::open(&path).unwrap();
+    let mut other = PaletteHistoryFile::open(&path).unwrap();
+    stage(&mut writer, "a").unwrap();
+    stage(&mut writer, "b").unwrap();
+    let mut stale = writer.clone();
+    stage(&mut other, "a").unwrap();
+    other.set_enabled(false);
+    assert!(writer.remove_plugin("a").unwrap());
+    // A second purge must not make an older snapshot current again.
+    assert!(stale.remove_plugin("b").unwrap());
+    assert!(stale.flush_symbols().is_err());
+    assert!(!other.flush_symbols().unwrap());
+    other.set_enabled(true);
+    assert!(!other.touch_symbol("a", "pair", Timestamp(3)).unwrap());
+    assert!(writer.flush_symbols().is_err());
+    assert!(!writer.symbol_index_path().exists());
+    assert!(stage(&mut writer, "c").unwrap());
+    assert!(writer.flush_symbols().unwrap());
+    assert_eq!(writer.symbol_index().unwrap().unwrap().entries().len(), 1);
     fs::remove_dir_all(folder).unwrap();
 }

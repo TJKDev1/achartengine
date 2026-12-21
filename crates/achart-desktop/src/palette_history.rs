@@ -211,7 +211,7 @@ impl PaletteHistoryFile {
         &self.warnings
     }
 
-    /// Whether history recording and frecency ranking are currently on.
+    /// Whether history recording, frecency ranking and local symbol search and collection are on.
     #[must_use]
     pub const fn is_enabled(&self) -> bool {
         self.history.is_enabled()
@@ -362,10 +362,7 @@ impl PaletteHistoryFile {
             self.history.clear();
             self.warnings.clear();
         }
-        let symbols = delete(&self.symbol_index_path());
-        if symbols.is_ok() {
-            self.symbols = None;
-        }
+        let symbols = self.clear_symbols();
         combine(history, symbols).map(|_| ())
     }
 

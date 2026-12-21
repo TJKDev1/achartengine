@@ -1,19 +1,41 @@
 //! The host batches catalog updates until the picker closes or the app shuts down.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use achart_abi::catalog::Page;
 use achart_core::Timestamp;
 use achart_palette::{MAX_SYMBOL_INDEX_BYTES, SymbolIndex};
 
-use super::{PaletteHistoryError, PaletteHistoryFile, io_error, read_at_most, replace_unique};
+use super::{
+    PaletteHistoryError, PaletteHistoryFile, delete, io_error, read_at_most, replace_unique,
+};
 
-#[derive(Clone, Default)]
+// Two handles can stage pages before the first file exists. Comparing file bytes alone
+// can't tell those handles that a clear or plugin removal invalidated their pending pages.
+type Generation = Mutex<u64>;
+
+fn generation(path: &Path) -> Arc<Generation> {
+    static LIVE: Mutex<BTreeMap<PathBuf, Weak<Generation>>> = Mutex::new(BTreeMap::new());
+    let mut live = LIVE.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(current) = live.get(path).and_then(Weak::upgrade) {
+        return current;
+    }
+    // Drop old paths on registration. Only handles with a loaded index keep a lock alive.
+    live.retain(|_, slot| slot.strong_count() != 0);
+    let current = Arc::new(Generation::default());
+    live.insert(path.to_owned(), Arc::downgrade(&current));
+    current
+}
+
+#[derive(Clone)]
 pub(super) struct Symbols {
     index: SymbolIndex,
+    current: Arc<Generation>,
+    loaded: u64,
     // Comparing the original bytes also detects deletion by another handle before a flush.
     saved: Option<Arc<[u8]>>,
     dirty: bool,
@@ -49,6 +71,8 @@ impl PaletteHistoryFile {
     }
 
     /// The local index for search, or `None` while history is off or in safe mode.
+    /// After another handle clears the cache or removes a plugin, the next access
+    /// discards this handle's stale batch and reads the remaining entries from disk.
     ///
     /// # Errors
     ///
@@ -115,8 +139,9 @@ impl PaletteHistoryFile {
     ///
     /// # Errors
     ///
-    /// Keeps changes pending on failure. If another handle changed or cleared the file,
-    /// reopen history to use the current cache.
+    /// Keeps changes pending on failure. A clear or plugin removal on the same path in
+    /// this process invalidates older batches. Read [`Self::symbol_index`] to discard
+    /// an invalidated batch. For other changes on disk, reopen history.
     pub fn flush_symbols(&mut self) -> Result<bool, PaletteHistoryError> {
         if !self.is_enabled() {
             return Ok(false);
@@ -128,16 +153,44 @@ impl PaletteHistoryFile {
         if !symbols.dirty {
             return Ok(false);
         }
+        let current = Arc::clone(&symbols.current);
+        let generation = current.lock().unwrap_or_else(PoisonError::into_inner);
+        if *generation != symbols.loaded {
+            return Err(io_error(
+                &path,
+                io::Error::other("symbol index invalidated; reload before staging more pages"),
+            ));
+        }
         symbols.save(&path)?;
         Ok(true)
     }
 
     fn load_symbols(&mut self) -> Result<&mut Symbols, PaletteHistoryError> {
+        if self
+            .symbols
+            .as_ref()
+            .is_some_and(|symbols| !symbols.is_current())
+        {
+            self.symbols = None;
+        }
         if let Some(ref mut symbols) = self.symbols {
             return Ok(symbols);
         }
-        let symbols = Symbols::open(&self.symbol_index_path())?;
+        let path = self.symbol_index_path();
+        let current = generation(&path);
+        let loaded = current.lock().unwrap_or_else(PoisonError::into_inner);
+        let symbols = Symbols::open(&path, &current, *loaded)?;
         Ok(self.symbols.insert(symbols))
+    }
+
+    pub(super) fn clear_symbols(&mut self) -> Result<bool, PaletteHistoryError> {
+        let path = self.symbol_index_path();
+        let current = generation(&path);
+        let mut loaded = current.lock().unwrap_or_else(PoisonError::into_inner);
+        let removed = delete(&path)?;
+        *loaded = loaded.wrapping_add(1);
+        self.symbols = None;
+        Ok(removed)
     }
 
     pub(super) fn remove_plugin_symbols(
@@ -145,51 +198,68 @@ impl PaletteHistoryFile {
         plugin: &str,
     ) -> Result<bool, PaletteHistoryError> {
         let path = self.symbol_index_path();
+        let current = generation(&path);
+        let mut loaded = current.lock().unwrap_or_else(PoisonError::into_inner);
         // A staged page may already have evicted a plugin that is still on disk.
         // Purge each copy separately so removal never publishes other staged changes.
         let removed = self
             .symbols
             .as_mut()
             .is_some_and(|symbols| symbols.remove_plugin(plugin));
-        let mut disk = Symbols::open(&path)?;
-        if !disk.remove_plugin(plugin) {
-            return Ok(removed);
-        }
+        let mut disk = Symbols::open(&path, &current, *loaded)?;
         let previous = disk.saved.clone();
-        disk.save(&path)?;
+        let on_disk = disk.remove_plugin(plugin);
+        if on_disk {
+            disk.save(&path)?;
+        }
+        let next = loaded.wrapping_add(1);
         if let Some(symbols) = &mut self.symbols
+            && symbols.loaded == *loaded
             && symbols.saved == previous
         {
             symbols.saved = disk.saved;
+            symbols.loaded = next;
         }
-        Ok(true)
+        *loaded = next;
+        Ok(removed || on_disk)
     }
 }
 
 impl Symbols {
+    fn is_current(&self) -> bool {
+        *self.current.lock().unwrap_or_else(PoisonError::into_inner) == self.loaded
+    }
+
     fn remove_plugin(&mut self, plugin: &str) -> bool {
         let before = self.index.entries().len();
         self.index.remove_plugin(plugin);
         self.index.entries().len() != before
     }
 
-    fn open(path: &Path) -> Result<Self, PaletteHistoryError> {
-        let Some(bytes) = read_cache(path)? else {
-            return Ok(Self::default());
+    fn open(
+        path: &Path,
+        current: &Arc<Generation>,
+        loaded: u64,
+    ) -> Result<Self, PaletteHistoryError> {
+        let bytes = read_cache(path)?;
+        let index = match &bytes {
+            None => SymbolIndex::default(),
+            Some(bytes) => SymbolIndex::decode(bytes).ok_or_else(|| {
+                io_error(
+                    path,
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "invalid or unsupported symbol index",
+                    ),
+                )
+            })?,
         };
-        let index = SymbolIndex::decode(&bytes).ok_or_else(|| {
-            io_error(
-                path,
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "invalid or unsupported symbol index",
-                ),
-            )
-        })?;
         Ok(Self {
             index,
-            saved: Some(Arc::from(bytes)),
-            ..Self::default()
+            saved: bytes.map(Arc::from),
+            dirty: false,
+            current: Arc::clone(current),
+            loaded,
         })
     }
 
