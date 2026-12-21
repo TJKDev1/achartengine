@@ -320,6 +320,7 @@ pub achart_desktop::DesktopError::Exit::failure: alloc::boxed::Box<achart_deskto
 pub achart_desktop::DesktopError::Exit::save: alloc::boxed::Box<achart_desktop::DesktopError>
 pub achart_desktop::DesktopError::Icon(winit::icon::BadIcon)
 pub achart_desktop::DesktopError::Invoke(achart_host::bus::commands::InvokeError)
+pub achart_desktop::DesktopError::Migration(achart_core::graph::migration::MigrationError)
 pub achart_desktop::DesktopError::Node(achart_core::graph::NodeError)
 pub achart_desktop::DesktopError::NotANode(alloc::string::String)
 pub achart_desktop::DesktopError::NotAPanel(alloc::string::String)
@@ -1184,6 +1185,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Purpose
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Purpose
 pub enum achart_desktop::ReloadRefused
 pub achart_desktop::ReloadRefused::NewlyAsked(alloc::vec::Vec<achart_abi::manifest::Permission>)
+pub achart_desktop::ReloadRefused::OpenInstances
 pub achart_desktop::ReloadRefused::OtherPlugin(alloc::string::String)
 pub achart_desktop::ReloadRefused::OtherRole
 pub achart_desktop::ReloadRefused::OtherRole::loaded: achart_abi::manifest::Role
@@ -4294,12 +4296,14 @@ impl core::marker::UnsafeUnpin for achart_desktop::Regranted
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Regranted
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Regranted
 pub struct achart_desktop::Reloaded
+pub achart_desktop::Reloaded::activated: alloc::vec::Vec<achart_core::graph::NodeId>
+pub achart_desktop::Reloaded::history_dropped: core::option::Option<achart_core::graph::saved::HistoryDropped>
+pub achart_desktop::Reloaded::migrated_layers: alloc::vec::Vec<achart_desktop::LayerMigration>
 pub achart_desktop::Reloaded::restarted: achart_desktop::Regranted
 pub achart_desktop::Reloaded::series: alloc::vec::Vec<achart_core::series::SeriesId>
 pub achart_desktop::Reloaded::shell: bool
 impl core::clone::Clone for achart_desktop::Reloaded
 pub fn achart_desktop::Reloaded::clone(&self) -> Self
-impl core::cmp::Eq for achart_desktop::Reloaded
 impl core::cmp::PartialEq for achart_desktop::Reloaded
 pub fn achart_desktop::Reloaded::eq(&self, &Self) -> bool
 impl core::default::Default for achart_desktop::Reloaded

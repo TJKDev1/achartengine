@@ -314,6 +314,7 @@ pub(super) fn node_error(error: DesktopError) -> NodeError {
         | DesktopError::Compiling(_)
         | DesktopError::UnknownPlugin(_)
         | DesktopError::Reload(_)
+        | DesktopError::Migration(_)
         | DesktopError::Step(_)
         | DesktopError::Chart(_)
         | DesktopError::Renderer(_)
@@ -331,7 +332,7 @@ pub(super) fn node_error(error: DesktopError) -> NodeError {
 
 /// A compiled plugin and the links built during one graph edit.
 pub(super) struct StagedPlugin {
-    candidate: Loaded,
+    pub(super) candidate: Loaded,
     built: Vec<(NodeId, Linked)>,
 }
 

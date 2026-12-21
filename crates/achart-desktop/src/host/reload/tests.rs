@@ -94,7 +94,7 @@ fn a_reload_runs_the_nodes_on_the_new_module_in_one_undo_step() {
             ..Regranted::default()
         },
         shell: false,
-        series: Vec::new(),
+        ..Reloaded::default()
     };
     assert_eq!(loaded.plugin, COUNTER);
     assert_eq!(loaded.result.unwrap(), Some(reloaded));
@@ -184,11 +184,15 @@ fn a_module_that_asks_for_more_needs_the_users_approval() {
 }
 
 #[test]
-fn a_module_that_cannot_replace_the_loaded_one_is_refused() {
+fn a_version_change_requires_a_compatible_node_plugin() {
     let folder = empty_folder("reload-refused");
     let (mut host, node) = counting(&folder);
-    let version_two =
-        with_section(&next_build(), settings_schema::SECTION, SCHEMA_VERSION_2).unwrap();
+    let version_two = with_section(
+        &with_manifest(&encoded!(COUNTER_AND_SERIES)),
+        settings_schema::SECTION,
+        SCHEMA_VERSION_2,
+    )
+    .unwrap();
     let cases = [
         (
             "another plugin",
@@ -204,7 +208,7 @@ fn a_module_that_cannot_replace_the_loaded_one_is_refused() {
             },
         ),
         (
-            "another settings version",
+            "an upgrade that also changes a series",
             version_two,
             ReloadRefused::SettingsVersion { loaded: 1, new: 2 },
         ),
@@ -224,6 +228,17 @@ fn a_module_that_cannot_replace_the_loaded_one_is_refused() {
     );
     wake_and_step(&mut host, node, 2);
     assert_eq!(i64s(&host, node, "count"), [2], "the old module runs on");
+    let upgrade = with_section(&next_build(), settings_schema::SECTION, SCHEMA_VERSION_2).unwrap();
+    let report = reload(&mut host, upgrade).result.unwrap().unwrap();
+    assert_eq!(report.restarted.restarted, [node]);
+    assert_eq!(report.migrated_layers.len(), 1);
+    let change = &report.migrated_layers[0];
+    assert_eq!(change.target.scope, crate::TargetScope::Node(node));
+    assert_eq!((change.from, change.to), (1, 2));
+    assert_eq!(host.graph().description(node).unwrap().settings_version, 2);
+    assert_ne!(host.graph().undo_label(), Some("Reload test.counter"));
+    wake_and_step(&mut host, node, 3);
+    assert_eq!(i64s(&host, node, "count"), [10]);
     let _cleanup = fs::remove_dir_all(&folder);
 }
 
@@ -309,6 +324,7 @@ fn a_plugin_with_node_and_series_roles_reloads_both() {
         },
         shell: false,
         series: vec![series],
+        ..Reloaded::default()
     };
     assert_eq!(loaded.result.unwrap(), Some(reloaded));
     assert_eq!(host.graph().undo_label(), Some("Reload test.counter"));
@@ -497,4 +513,163 @@ fn each_refusal_says_why() {
     for (refused, message) in cases {
         assert_eq!(refused.to_string(), message, "{refused:?}");
     }
+}
+
+fn counter_v2() -> Vec<u8> {
+    with_section(&next_build(), settings_schema::SECTION, SCHEMA_VERSION_2).unwrap()
+}
+
+#[test]
+fn an_upgrade_rechecks_series_added_during_compilation() {
+    let folder = empty_folder("reload-series-during-compile");
+    let (mut host, node) = counting(&folder);
+    let rings = rings(&host);
+    host.begin_reload(COUNTER, counter_v2(), &storage())
+        .unwrap();
+    let series = add_series_of(&mut host, node);
+    let finished = finish_after_wakes(&mut host, &rings, 1);
+    assert!(
+        matches!(
+            finished.as_slice(),
+            [PluginLoaded {
+                result: Err(DesktopError::Reload(ReloadRefused::SettingsVersion {
+                    loaded: 1,
+                    new: 2
+                })),
+                ..
+            }]
+        ),
+        "{finished:?}"
+    );
+    assert!(host.graph().series(series).is_some());
+    wake_and_step(&mut host, node, 2);
+    assert_eq!(i64s(&host, node, "count"), [2]);
+
+    let mut unrelated = host.graph().series(series).unwrap().clone();
+    unrelated.kind = "another.series".into();
+    host.graph_mut()
+        .set_series(series, unrelated.clone())
+        .unwrap();
+    let report = reload(&mut host, counter_v2()).result.unwrap().unwrap();
+    assert_eq!(report.restarted.restarted, [node]);
+    assert_eq!(host.graph().series(series), Some(&unrelated));
+    assert!(matches!(
+        host.begin_reload(COUNTER, next_build(), &storage()),
+        Err(DesktopError::Reload(ReloadRefused::SettingsVersion {
+            loaded: 2,
+            new: 1
+        }))
+    ));
+    let _cleanup = fs::remove_dir_all(folder);
+}
+
+#[test]
+fn a_failed_upgrade_keeps_the_live_node_and_can_still_build_the_old_plugin() {
+    let folder = empty_folder("reload-upgrade-rollback");
+    let (mut host, node) = counting(&folder);
+    let before = host.graph().description(node).unwrap().clone();
+    // This module compiles and declares the expected role, but has no node exports.
+    let empty = with_section(
+        b"\0asm\x01\0\0\0",
+        manifest::SECTION,
+        &encoded!(COUNTER_ONLY),
+    )
+    .unwrap();
+    let candidate = with_section(&empty, settings_schema::SECTION, SCHEMA_VERSION_2).unwrap();
+    let result = reload(&mut host, candidate).result;
+    assert!(
+        matches!(&result, Err(DesktopError::Migration(_))),
+        "{result:?}"
+    );
+    assert_eq!(host.graph().description(node), Some(&before));
+    wake_and_step(&mut host, node, 2);
+    assert_eq!(i64s(&host, node, "count"), [2]);
+    let extra = host
+        .add_node(
+            COUNTER,
+            crate::host::tests::no_settings(),
+            crate::YourDefaults::none(),
+        )
+        .unwrap();
+    assert_eq!(host.graph().description(extra).unwrap().settings_version, 1);
+    let _cleanup = fs::remove_dir_all(folder);
+}
+
+#[test]
+fn a_version_upgrade_activates_only_the_reserved_nodes_it_can_build() {
+    let folder = empty_folder("reload-upgrade-reserved");
+    let ws = folder.join("workspace");
+    let mut writer = host(&folder.join("writer"));
+    writer
+        .load_plugin(&counter_v2(), &[Permission::Storage])
+        .unwrap();
+    let reserved = writer
+        .add_node(
+            COUNTER,
+            crate::host::tests::no_settings(),
+            crate::YourDefaults::none(),
+        )
+        .unwrap();
+    let other = add(&mut writer, "achart-test-plugin-random-walk");
+    let sma = add(&mut writer, "achart-plugin-sma");
+    writer
+        .graph_mut()
+        .connect(other.output(0), sma.input(0))
+        .unwrap();
+    writer.save_workspace(&ws, &[]).unwrap();
+    let mut reader = host(&folder.join("reader"));
+    reader
+        .load_plugin(&wasm("achart-test-plugin-counter"), &[Permission::Storage])
+        .unwrap();
+    let _opened = reader.open_workspace(&ws).unwrap();
+    assert_eq!(reader.unbuilt_nodes().len(), 3);
+    let pending = reader.unconnected().to_vec();
+    assert_eq!(pending.len(), 1);
+    let report = reload(&mut reader, counter_v2()).result.unwrap().unwrap();
+    assert_eq!(report.activated, [reserved]);
+    assert!(report.restarted.restarted.is_empty());
+    assert!(reader.node_link(reserved).is_some());
+    assert_eq!(
+        reader
+            .graph()
+            .description(reserved)
+            .unwrap()
+            .settings_version,
+        2
+    );
+    assert_eq!(
+        reader
+            .unbuilt_nodes()
+            .iter()
+            .map(|n| n.node.id)
+            .collect::<Vec<_>>(),
+        [other, sma]
+    );
+    assert_eq!(reader.unconnected(), pending);
+    let _cleanup = fs::remove_dir_all(folder);
+}
+
+#[test]
+fn an_open_catalog_blocks_a_version_upgrade_until_closed() {
+    let folder = empty_folder("reload-catalog-upgrade");
+    let mut host = host(&folder);
+    let bytes = wasm("achart-test-plugin-catalog");
+    let asked = achart_host::read_manifest(&bytes).unwrap().permissions;
+    let id = host.load_plugin(&bytes, &asked).unwrap();
+    let approval = Approval {
+        approved: asked.clone(),
+        asked,
+    };
+    host.open_catalog(&id, crate::YourDefaults::none()).unwrap();
+    let upgrade = with_section(&bytes, settings_schema::SECTION, SCHEMA_VERSION_2).unwrap();
+    assert!(matches!(
+        host.begin_reload(&id, upgrade.clone(), &approval),
+        Err(DesktopError::Reload(ReloadRefused::OpenInstances))
+    ));
+    assert!(host.close_catalog(&id));
+    let rings = rings(&host);
+    host.begin_reload(&id, upgrade, &approval).unwrap();
+    let finished = finish_after_wakes(&mut host, &rings, 1);
+    assert!(finished[0].result.is_ok(), "{finished:?}");
+    let _cleanup = fs::remove_dir_all(folder);
 }

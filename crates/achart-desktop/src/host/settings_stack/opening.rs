@@ -15,6 +15,8 @@ use achart_host::{
 use super::{Host, LayerTarget, Subject, TargetScope, differences, layer_bytes, own_target};
 use crate::LayerMigration;
 
+mod live;
+
 struct Cache<'a> {
     subject: Subject,
     plugin: &'a str,
@@ -76,9 +78,9 @@ impl Host {
     /// including rules no live node or series uses.
     pub(crate) fn check_layer_history(&self, graph: &mut SavedGraph) -> Option<HistoryDropped> {
         let reason = history_mismatch(
-            &graph.layers,
+            |key| graph.layers.get(key),
             &graph.history,
-            |plugin| self.schema_of(plugin).ok(),
+            |plugin| self.schema_of(plugin).ok().map(|schema| schema.version),
             |plugin| self.series_schema(plugin),
         )?;
         graph.history = SavedHistory::default();
@@ -102,7 +104,8 @@ impl Host {
         for node in &mut graph.nodes {
             let owner = graph.owners.get(&node.id).copied();
             if let Some(schema) = self.node_schema(&node.description.kind)
-                && saved.refresh_node(schema, node.id, owner, &mut node.description)
+                && let Some(Refresh::Rewritten(())) =
+                    saved.refresh_node(schema, node.id, owner, &mut node.description)
             {
                 rewritten.push(node.id);
             }
@@ -138,10 +141,10 @@ impl Host {
 }
 
 // RemoveLayer carries no version, so read it from the layer before migration.
-fn history_mismatch<'s>(
-    original_layers: &BTreeMap<Vec<u8>, SettingsLayer>,
+fn history_mismatch<'s, 'a>(
+    original_layer: impl Fn(&[u8]) -> Option<&'a SettingsLayer>,
     history: &SavedHistory,
-    layer_schema: impl Fn(&str) -> Option<&'s SettingsSchema>,
+    layer_version: impl Fn(&str) -> Option<u32>,
     series_schema: impl Fn(&str) -> Option<&'s SettingsSchema>,
 ) -> Option<HistoryDropped> {
     history
@@ -163,12 +166,12 @@ fn history_mismatch<'s>(
             let (key, layer) = if let SavedEdit::SetLayer { key, layer } = edit {
                 (key, layer)
             } else if let SavedEdit::RemoveLayer { key } = edit {
-                (key, original_layers.get(key)?)
+                (key, original_layer(key)?)
             } else {
                 return None;
             };
             let target = LayerTarget::from_key(key, layer.scope)?;
-            let installed = layer_schema(&target.plugin)?.version;
+            let installed = layer_version(&target.plugin)?;
             (layer.version != installed).then_some(HistoryDropped::SettingsVersion {
                 kind: target.plugin,
                 saved: layer.version,
@@ -221,7 +224,7 @@ impl SavedLayers<'_> {
         id: NodeId,
         owner: Option<Owner>,
         description: &mut NodeDescription,
-    ) -> bool {
+    ) -> Option<Refresh<()>> {
         let cache = Cache {
             subject: Subject::Node(id),
             plugin: &description.kind,
@@ -229,12 +232,12 @@ impl SavedLayers<'_> {
             settings: &description.settings,
         };
         let preset = self.preset(cache.plugin, id);
-        let Some(bytes) = refresh_cache(schema, &cache, owner, preset, self) else {
-            return false;
+        let Refresh::Rewritten(bytes) = refresh_cache(schema, &cache, owner, preset, self)? else {
+            return Some(Refresh::Unchanged);
         };
         description.settings = bytes;
         description.settings_version = schema.version;
-        true
+        Some(Refresh::Rewritten(()))
     }
 
     fn refresh_series(
@@ -252,7 +255,10 @@ impl SavedLayers<'_> {
             version,
             settings: &series.settings,
         };
-        let Some(bytes) = refresh_cache(schema, &cache, series.owner, None, self) else {
+        // Opening keeps the saved series on failure as well as when nothing changed.
+        let Some(Refresh::Rewritten(bytes)) =
+            refresh_cache(schema, &cache, series.owner, None, self)
+        else {
             return false;
         };
         series.settings = bytes;
@@ -261,13 +267,18 @@ impl SavedLayers<'_> {
     }
 }
 
+enum Refresh<T> {
+    Unchanged,
+    Rewritten(T),
+}
+
 fn refresh_cache(
     schema: &SettingsSchema,
     cache: &Cache<'_>,
     owner: Option<Owner>,
     preset: Option<TargetScope>,
     source: &mut SavedLayers<'_>,
-) -> Option<Vec<u8>> {
+) -> Option<Refresh<Vec<u8>>> {
     let plugin = cache.plugin;
     let from = cache.version;
     if from > schema.version || (source.legacy && from == schema.version) {
@@ -314,7 +325,7 @@ fn refresh_cache(
     }
     let bytes = resolved.settings.encode().ok()?;
     if from == schema.version && bytes == cache.settings {
-        return None;
+        return Some(Refresh::Unchanged);
     }
     // The cache will hold the active variant. Keep any values it hides
     // in a real own layer so switching symbols can restore them.
@@ -331,7 +342,7 @@ fn refresh_cache(
             .changes
             .push(change(own, from, schema.version, resolved));
     }
-    Some(bytes)
+    Some(Refresh::Rewritten(bytes))
 }
 
 fn change(target: LayerTarget, from: u32, to: u32, resolved: Resolved) -> LayerMigration {

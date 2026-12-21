@@ -310,6 +310,7 @@ fn open_panel_call(
             | DesktopError::AlreadyLoaded(_)
             | DesktopError::Compiling(_)
             | DesktopError::Reload(_)
+            | DesktopError::Migration(_)
             | DesktopError::Step(_)
             | DesktopError::Chart(_)
             | DesktopError::Renderer(_)

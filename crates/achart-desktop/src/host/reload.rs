@@ -7,7 +7,7 @@
 
 use std::{error, fmt};
 
-use achart_core::SeriesId;
+use achart_core::{HistoryDropped, NodeId, SeriesId};
 use achart_host::manifest::{Manifest, Permission, Role};
 use achart_host::settings_schema::SettingsSchema;
 use achart_host::{Runtime, read_manifest, read_settings_schema};
@@ -16,15 +16,18 @@ use achart_host_wasmtime::WasmtimeRuntime;
 use super::loading::Load;
 use super::series::SeriesKind;
 use super::{Host, Loaded, ReadPlugin, Regranted, settings_version};
-use crate::{Approval, DesktopError};
+use crate::{Approval, DesktopError, LayerMigration};
+
+mod upgrade;
 
 /// What a reload started again on the new module, which
 /// [`PluginLoaded::result`](crate::PluginLoaded::result) carries.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Reloaded {
     /// What started again on the new module: the plugin's nodes and its catalog, reported as
     /// [`Host::set_approval`] reports a change of grants. The nodes start again in one undo
-    /// step labelled `Reload` and the plugin's name.
+    /// step labelled `Reload` and the plugin's name unless their settings version changes.
+    /// An upgrade restarts nodes outside undo history. See `migrated_layers` and `history_dropped`.
     pub restarted: Regranted,
     /// Whether the plugin is the app's shell and started again on the new module with the
     /// state it saved first. `false` if it isn't the shell, or if the new instance didn't
@@ -34,12 +37,20 @@ pub struct Reloaded {
     /// loaded series plugin. Each starts again on the new module at the next
     /// [`before_frame`](Host::before_frame), with the settings the graph holds for it.
     pub series: Vec<SeriesId>,
+    /// Nodes left unbuilt on open or unload that the upgrade started.
+    pub activated: Vec<NodeId>,
+    /// Layers upgraded outside undo history, including values the upgrade dropped.
+    pub migrated_layers: Vec<LayerMigration>,
+    /// Why the upgrade discarded undo or redo steps, if any.
+    pub history_dropped: Option<HistoryDropped>,
 }
 
 /// Why [`Host::begin_reload`] refused a module before compiling it. The old module keeps
 /// running.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReloadRefused {
+    /// Close the plugin's catalog or palette before retrying the upgrade.
+    OpenInstances,
     /// The module's manifest names this other plugin.
     OtherPlugin(String),
     /// The module's nodes would take another role than the loaded plugin's: a panel, compute,
@@ -52,9 +63,7 @@ pub enum ReloadRefused {
         /// The new module's role.
         new: Role,
     },
-    /// The module's settings schema has another settings version than the loaded one's. The
-    /// workspace's settings would need migrating first (ADR 0062), which a reload doesn't do
-    /// yet (#331), so the app loads it at the next start.
+    /// The version change needs a restart, for example to upgrade a series or shell.
     SettingsVersion {
         /// The loaded plugin's settings version.
         loaded: u32,
@@ -70,6 +79,9 @@ pub enum ReloadRefused {
 impl fmt::Display for ReloadRefused {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::OpenInstances => {
+                f.write_str("close the plugin's catalog or palette and retry the upgrade")
+            }
             Self::OtherPlugin(id) => write!(f, "the new module is the plugin `{id}`"),
             Self::OtherRole { loaded, new } => write!(
                 f,
@@ -96,7 +108,12 @@ impl Host {
     /// from the new build in `wasm`, to run with the permissions `approval` gives.
     ///
     /// The module compiles on a worker thread, and the plugin keeps running its old module
-    /// meanwhile ([`is_compiling`](Self::is_compiling)). When it is ready,
+    /// meanwhile ([`is_compiling`](Self::is_compiling)). A higher settings version for a
+    /// node plugin migrates its layers and rebuilds its live and unbuilt nodes outside undo
+    /// history. A failed migration keeps the running graph and plugin. Files and external
+    /// calls made during Init cannot be rolled back. Close catalogs and palettes first.
+    ///
+    /// For the same settings version, when the module is ready,
     /// [`finish_loads`](Self::finish_loads) swaps it in between two steps and then:
     ///
     /// - puts the new module's commands and services on the bus;
@@ -155,6 +172,7 @@ impl Host {
             Some(loaded) => {
                 let read = ReadPlugin::from_wasm(&wasm)?;
                 refuse_replacing(loaded, &read, approval).map_err(DesktopError::Reload)?;
+                self.check_upgrade(loaded, &read)?;
                 Some((read, approval.approved.clone()))
             }
             None => None,
@@ -196,6 +214,18 @@ impl Host {
         // loaded. The check keeps a module from being installed for a plugin that isn't there.
         if !self.is_reloadable(plugin) {
             return Err(DesktopError::UnknownPlugin(plugin.to_owned()));
+        }
+        if let Some((read, _)) = &reload.node {
+            let loaded = self
+                .plugins
+                .get(plugin)
+                .ok_or_else(|| DesktopError::UnknownPlugin(plugin.to_owned()))?;
+            // A catalog or another role may have opened during compilation.
+            if self.check_upgrade(loaded, read)?
+                && let Some((read, approved)) = reload.node
+            {
+                return self.upgrade_nodes(read.compiled(module, approved));
+            }
         }
         self.remember_workspace_losses(plugin);
         let mut reloaded = Reloaded::default();
@@ -266,13 +296,6 @@ fn refuse_replacing(
             loaded: loaded.role,
             new: read.role,
         });
-    }
-    let (old, new) = (
-        settings_version(loaded.schema.as_ref()),
-        settings_version(read.schema.as_ref()),
-    );
-    if old != new {
-        return Err(ReloadRefused::SettingsVersion { loaded: old, new });
     }
     let newly_asked = approval.newly_asked(&read.manifest);
     if !newly_asked.is_empty() {

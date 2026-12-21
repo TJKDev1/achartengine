@@ -20,19 +20,19 @@ use achart_workspace::{
 use crate::host::factory::LoadReport;
 use crate::settings::{backup_path, keep_original};
 use crate::storage::{STORE_FILE, names_a_plugin, write_synced};
-use crate::{Host, LayerTarget};
+use crate::{Host, LayerTarget, TargetScope, Variant};
 
 /// The file in a workspace's folder that holds the graph and the windows.
 pub const WORKSPACE_FILE: &str = "workspace.json";
 /// The folder in a workspace's folder that holds each plugin's store.
 pub const PLUGINS_FOLDER: &str = "plugins";
 
-/// One layer upgraded on open, including implicit layers read from nodes and series.
+/// One layer upgraded on open or reload, including implicit layers read from nodes and series.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LayerMigration {
     /// Which plugin and rule changed.
     pub target: LayerTarget,
-    /// The settings version in the file.
+    /// The settings version before this migration.
     pub from: u32,
     /// The installed settings version.
     pub to: u32,
@@ -204,6 +204,8 @@ pub(crate) struct WorkspaceFile {
     folder: PathBuf,
     bytes: Vec<u8>,
     layers: BTreeMap<Vec<u8>, SettingsLayer>,
+    // A saved node or series can carry its settings directly, without a separate layer.
+    implicit_versions: BTreeMap<Vec<u8>, u32>,
     // Losses on open still need a backup if the user later removes the layer or plugin.
     lost: BTreeMap<Vec<u8>, (String, u32)>,
     // Schema versions that would drop values from the saved layer at each key.
@@ -212,9 +214,63 @@ pub(crate) struct WorkspaceFile {
 }
 
 impl WorkspaceFile {
+    pub(crate) fn record_upgrade(&mut self, changes: &[LayerMigration]) {
+        // The live version can be ahead of the file. A rule or node created since
+        // the last save has nothing to back up.
+        for change in changes.iter().filter(|change| !change.dropped.is_empty()) {
+            let key = change.target.key();
+            let saved = self
+                .layers
+                .get(&key)
+                .map(|layer| layer.version)
+                .or_else(|| self.implicit_versions.get(&key).copied());
+            if let Some(version) = saved {
+                self.lost
+                    .entry(key)
+                    .or_insert_with(|| (change.target.plugin.clone(), version));
+            }
+        }
+    }
+
     pub(crate) fn saved_layer(&self, key: &[u8]) -> Option<&SettingsLayer> {
         self.layers.get(key)
     }
+}
+
+// Use the same keys as explicit layers, including the plugin and the node or series id.
+fn implicit_settings(graph: &SavedGraph) -> impl Iterator<Item = (Vec<u8>, (u32, &[u8]))> {
+    let nodes = graph.nodes.iter().map(|node| {
+        let target = LayerTarget {
+            plugin: node.description.kind.clone(),
+            scope: TargetScope::Node(node.id),
+            variant: Variant::All,
+        };
+        (
+            target.key(),
+            (
+                node.description.settings_version,
+                node.description.settings.as_slice(),
+            ),
+        )
+    });
+    let series = graph.series.iter().filter_map(|entry| {
+        let version = entry.series.settings_version?;
+        let target = LayerTarget {
+            plugin: entry.series.kind.clone(),
+            scope: TargetScope::Series(entry.id),
+            variant: Variant::All,
+        };
+        Some((target.key(), (version, entry.series.settings.as_slice())))
+    });
+    nodes
+        .chain(series)
+        .filter(|(key, _)| !graph.layers.contains_key(key))
+}
+
+fn saved_versions(graph: &SavedGraph) -> BTreeMap<Vec<u8>, u32> {
+    implicit_settings(graph)
+        .map(|(key, (version, _))| (key, version))
+        .collect()
 }
 
 fn losses_on_open(changes: &[LayerMigration]) -> BTreeMap<Vec<u8>, (String, u32)> {
@@ -232,7 +288,7 @@ fn losses_on_open(changes: &[LayerMigration]) -> BTreeMap<Vec<u8>, (String, u32)
 
 /// A previous save may already have protected other rules of this plugin. Reuse its
 /// original only if it also holds every layer this save would lose, byte for byte.
-fn covers_layers(path: &Path, layers: &[(&[u8], Option<&SettingsLayer>)]) -> bool {
+fn covers_layers(path: &Path, source: &[u8], layers: &[(&[u8], Option<&SettingsLayer>)]) -> bool {
     let Ok(meta) = path.symlink_metadata() else {
         return false;
     };
@@ -245,9 +301,35 @@ fn covers_layers(path: &Path, layers: &[(&[u8], Option<&SettingsLayer>)]) -> boo
     let Ok(read) = Workspace::from_json(&text) else {
         return false;
     };
-    layers
-        .iter()
-        .all(|&(key, old)| old.is_some() && read.workspace.graph.layers.get(key) == old)
+    let backup = &read.workspace.graph;
+    let mut implicit = Vec::new();
+    for &(key, old) in layers {
+        if let Some(layer) = old {
+            if backup.layers.get(key) != Some(layer) {
+                return false;
+            }
+        } else {
+            implicit.push(key);
+        }
+    }
+    if implicit.is_empty() {
+        return true;
+    }
+    // Other rules may have changed since the first backup. Compare the original
+    // descriptions only on a name collision, without retaining another copy in memory.
+    let Ok(text) = std::str::from_utf8(source) else {
+        return false;
+    };
+    let Ok(original) = Workspace::from_json(text) else {
+        return false;
+    };
+    let before: BTreeMap<_, _> = implicit_settings(&original.workspace.graph).collect();
+    let kept: BTreeMap<_, _> = implicit_settings(backup).collect();
+    implicit.into_iter().all(|key| {
+        before
+            .get(key)
+            .is_some_and(|settings| kept.get(key) == Some(settings))
+    })
 }
 
 impl Host {
@@ -292,8 +374,7 @@ impl Host {
         let mut losses = BTreeMap::<_, Vec<_>>::new();
         for (key, group) in &source.lost {
             let layers = losses.entry(group.clone()).or_default();
-            // An implicit or legacy layer exists only in the saved cache. In that case
-            // keep_original must find an exact copy of the source to reuse a backup.
+            // A missing layer means the saved description holds the values.
             layers.push((key.as_slice(), source.layers.get(key)));
         }
         for (key, old) in &source.layers {
@@ -333,7 +414,8 @@ impl Host {
                 &format!("{plugin}-v{version}"),
             );
             if let Err(error) = keep_original(&path, &source.bytes)
-                && (error.kind() != io::ErrorKind::AlreadyExists || !covers_layers(&path, &layers))
+                && (error.kind() != io::ErrorKind::AlreadyExists
+                    || !covers_layers(&path, &source.bytes, &layers))
             {
                 return Err(WorkspaceError::Io { path, error });
             }
@@ -393,6 +475,7 @@ impl Host {
             warnings,
         } = read;
         let source_layers = workspace.graph.layers.clone();
+        let implicit_versions = saved_versions(&workspace.graph);
         let legacy = version < 6;
         let seeded_layers = if legacy {
             self.seed_node_layers(&mut workspace.graph)
@@ -408,23 +491,18 @@ impl Host {
         } = workspace.drop_missing_panes();
         let unshown = workspace.unshown_charts();
         let source = workspace_folder(folder)?;
-        let LoadReport {
-            unbuilt,
-            unconnected,
-            history_dropped,
-            unplaced: chart_gone,
-            dropped_drawings: drawings_gone,
-        } = self.load_with_stores(folder, &workspace.graph)?;
-        unplaced.extend(chart_gone);
-        dropped_drawings.extend(drawings_gone);
+        let report = self.load_with_stores(folder, &workspace.graph)?;
+        unplaced.extend(report.unplaced);
+        dropped_drawings.extend(report.dropped_drawings);
         self.left_out = LeftOut {
-            unbuilt: unbuilt.clone(),
-            unconnected: unconnected.clone(),
+            unbuilt: report.unbuilt.clone(),
+            unconnected: report.unconnected.clone(),
         };
         self.workspace_file = WorkspaceFile {
             folder: source,
             bytes: text.into_bytes(),
             layers: source_layers,
+            implicit_versions,
             lost: losses_on_open(&migrated_layers),
             ..WorkspaceFile::default()
         };
@@ -436,9 +514,9 @@ impl Host {
             migrated_layers,
             rewritten_nodes,
             rewritten_series,
-            unbuilt,
-            unconnected,
-            history_dropped: history_dropped.or(layer_history),
+            unbuilt: report.unbuilt,
+            unconnected: report.unconnected,
+            history_dropped: report.history_dropped.or(layer_history),
             unplaced,
             dropped_drawings,
             unshown,
@@ -588,6 +666,7 @@ impl Host {
             folder: destination,
             lossy_upgrades,
             bytes: files.pop().map_or_else(Vec::new, |(_, bytes)| bytes),
+            implicit_versions: saved_versions(&workspace.graph),
             layers: workspace.graph.layers,
             lost: BTreeMap::new(),
             backups,
