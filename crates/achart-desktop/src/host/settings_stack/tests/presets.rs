@@ -211,6 +211,18 @@ fn listing_and_saving_presets_refuse_links_at_either_folder() {
 }
 
 #[test]
+fn listing_presets_reports_an_invalid_root_before_looking_up_the_plugin() {
+    let (host, _) = charted("preset-invalid-root");
+    let mut folders = folders("preset-invalid-root-files");
+    folders.presets.push("invalid\0name");
+    assert!(matches!(
+        host.presets(SMA, &folders),
+        Err(PresetError::File(crate::ShareFileError::Io { path, error }))
+            if path == folders.presets && error.kind() == std::io::ErrorKind::InvalidInput
+    ));
+}
+
+#[test]
 fn listing_presets_reports_a_file_in_place_of_the_plugin_folder() {
     let (host, _) = charted("preset-directory");
     let folders = folders("preset-directory-files");
@@ -271,6 +283,7 @@ fn refreshing_a_preset_keeps_overrides_and_undo_restores_every_copy() {
     let folders = folders("preset-refresh-files");
     let first = host.add_resolved(SMA, None, YourDefaults::none()).unwrap();
     let second = host.add_resolved(SMA, None, YourDefaults::none()).unwrap();
+    let independent = host.add_resolved(SMA, None, YourDefaults::none()).unwrap();
     let path = host
         .save_preset(first, "fast", &folders, |field| field == "period")
         .unwrap();
@@ -289,6 +302,8 @@ fn refreshing_a_preset_keeps_overrides_and_undo_restores_every_copy() {
     assert!(host.outdated_preset_copies(&folders).is_empty());
     assert_eq!(period_of(&host, first), Setting::Int(34));
     assert_eq!(period_of(&host, second), Setting::Int(4));
+    assert_eq!(host.followed_preset(independent), None);
+    assert_eq!(period_of(&host, independent), Setting::Int(20));
     walk(&host.undo());
     assert_eq!(host.outdated_preset_copies(&folders), [first, second]);
     assert_eq!(period_of(&host, second), Setting::Int(20));
