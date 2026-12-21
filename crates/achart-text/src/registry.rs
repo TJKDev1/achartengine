@@ -4,13 +4,15 @@ use achart_draw::theme::GenericFamily;
 
 use crate::{Inter, PreparedFont};
 
-/// App fonts in registration order, starting with bundled Inter Regular.
+/// Bundled Inter, app registrations and optional installed faces for named requests.
 #[derive(Debug)]
 pub struct FontRegistry {
     entries: Vec<Entry>,
+    #[cfg(all(feature = "system-fonts", not(target_family = "wasm")))]
+    system: BTreeMap<(String, u16), PreparedFont>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Entry {
     family: String,
     weight: u16,
@@ -36,6 +38,8 @@ impl FontRegistry {
     pub fn new() -> Option<Self> {
         let mut registry = Self {
             entries: Vec::new(),
+            #[cfg(all(feature = "system-fonts", not(target_family = "wasm")))]
+            system: BTreeMap::new(),
         };
         registry.register(
             "Inter",
@@ -65,17 +69,54 @@ impl FontRegistry {
         });
     }
 
-    /// Selects from registered fonts alone, even when `system-fonts` is enabled.
+    /// Copies the registrations and replaces all installed matches with those requested.
+    ///
+    /// Call at setup. The catalog reads each matching face on first use. Registered
+    /// families (including Inter) take precedence at every weight. Generic names
+    /// use registrations alone. Unknown or unreadable faces stay missing.
+    ///
+    /// Each installed match applies only to its requested name (in Unicode lowercase)
+    /// and requested weight, even if the catalog chose a different weight.
+    #[cfg(all(feature = "system-fonts", not(target_family = "wasm")))]
+    #[must_use]
+    pub fn with_system_fonts<'a>(
+        &self,
+        catalog: &crate::system::Catalog,
+        requests: impl IntoIterator<Item = (&'a str, u16)>,
+    ) -> Self {
+        let mut system = BTreeMap::new();
+        for (name, weight) in requests {
+            let family = name.to_lowercase();
+            if GenericFamily::from_name(name).is_some()
+                || self.entries.iter().any(|entry| entry.family == family)
+            {
+                continue;
+            }
+            if let Some(font) = catalog.prepared(name, weight) {
+                system.insert((family, weight), font);
+            }
+        }
+        Self {
+            entries: self.entries.clone(),
+            system,
+        }
+    }
+
+    /// Selects from registrations and prepared installed matches without reading files.
     ///
     /// Pass the families and numeric weight from the draw theme. Named families
     /// contribute their closest CSS weight. A generic name contributes one such
     /// match per registered family in first registration order.
     #[must_use]
     pub fn select(&self, families: &[String], weight: u16) -> FontSelection {
-        self.resolve(families, weight, |_| None)
+        #[cfg(all(feature = "system-fonts", not(target_family = "wasm")))]
+        let installed = |name| self.system.get(&(name, weight)).cloned();
+        #[cfg(not(all(feature = "system-fonts", not(target_family = "wasm"))))]
+        let installed = |_| None;
+        self.resolve(families, weight, installed)
     }
 
-    /// Like [`Self::select`], consulting installed fonts only for unregistered names.
+    /// Like [`Self::select`], using this catalog for unregistered names instead of saved matches.
     ///
     /// Generic families use only explicit registrations, including bundled Inter.
     /// Call at setup: the first match for each installed face reads its file.
@@ -88,14 +129,14 @@ impl FontRegistry {
         weight: u16,
         catalog: &crate::system::Catalog,
     ) -> FontSelection {
-        self.resolve(families, weight, |name| catalog.prepared(name, weight))
+        self.resolve(families, weight, |name| catalog.prepared(&name, weight))
     }
 
     fn resolve(
         &self,
         families: &[String],
         weight: u16,
-        installed: impl Fn(&str) -> Option<PreparedFont>,
+        installed: impl Fn(String) -> Option<PreparedFont>,
     ) -> FontSelection {
         let mut selection = FontSelection {
             fonts: Vec::new(),
@@ -110,10 +151,10 @@ impl FontRegistry {
                 selection
                     .fonts
                     .extend(matches.into_iter().map(|entry| entry.font.clone()));
-            } else if let Some(font) = self
-                .closest(&name.to_lowercase(), weight)
-                .or_else(|| installed(name))
-            {
+                continue;
+            }
+            let family = name.to_lowercase();
+            if let Some(font) = self.closest(&family, weight).or_else(|| installed(family)) {
                 selection.fonts.push(font);
             } else {
                 selection.missing.push(name.clone());
