@@ -104,7 +104,7 @@ impl PanelTheme {
             values: ThemeValues::of(theme),
             fonts: FontToken::ALL
                 .into_iter()
-                .map(|token| theme.families(Font::Token(token)).to_vec())
+                .map(|token| theme.families(&Font::Token(token)).to_vec())
                 .collect(),
             weights: WeightToken::ALL
                 .into_iter()

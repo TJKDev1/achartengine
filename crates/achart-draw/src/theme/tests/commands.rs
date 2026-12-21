@@ -12,7 +12,13 @@ use crate::{Command, Dash, Font, Length, Paint, Point, Rect, Stroke, Weight};
 /// One command of each kind, in `color`, with `stroke`, text of `size` and `weight`, and a shadow
 /// whose lengths are all `size`, the clip holding a fill in `color`.
 #[expect(clippy::too_many_lines, reason = "one command of each kind")]
-fn every_command(color: Paint, stroke: Stroke, size: Length, weight: Weight) -> Vec<Command> {
+fn every_command(
+    color: Paint,
+    stroke: Stroke,
+    size: Length,
+    weight: Weight,
+    font: Font,
+) -> Vec<Command> {
     let origin = Point::new(0.0, 0.0);
     vec![
         Command::FillRects {
@@ -50,7 +56,7 @@ fn every_command(color: Paint, stroke: Stroke, size: Length, weight: Weight) -> 
             content: "a".into(),
             size,
             color,
-            font: Font::Token(FontToken::Mono),
+            font,
             weight,
         },
         Command::Shadow {
@@ -92,7 +98,13 @@ fn resolving_tokens_puts_the_themes_values_in_every_command() {
         dash: Dash::Token(DashToken::Series5),
     };
     let strong = Weight::Token(WeightToken::Strong);
-    let mut commands = every_command(up, stroke, Length::Token(LengthToken::TextXs), strong);
+    let mut commands = every_command(
+        up,
+        stroke,
+        Length::Token(LengthToken::TextXs),
+        strong,
+        FontToken::Mono.into(),
+    );
     theme.resolve_tokens(&mut commands, 0);
     let color = Paint::Color(theme.color(ColorToken::Up));
     let dash = theme.dash(Dash::Token(DashToken::Series5));
@@ -106,8 +118,7 @@ fn resolving_tokens_puts_the_themes_values_in_every_command() {
     let weight = Weight::Number(theme.weight(strong));
     assert_eq!(
         commands,
-        every_command(color, resolved, size, weight),
-        "the font stays a token"
+        every_command(color, resolved, size, weight, theme.font(FontToken::Mono))
     );
 }
 
@@ -125,9 +136,12 @@ fn resolving_tokens_draws_on_the_step_given() {
     };
     let weight = Weight::Number(400);
     let size = Length::Pixels(11.0);
-    let mut commands = every_command(grid, stroke, size, weight);
+    let mut commands = every_command(grid, stroke, size, weight, FontToken::Mono.into());
     theme.resolve_tokens(&mut commands, 2);
     let color = Paint::Color(theme.color(ColorToken::Surface3));
     let stroke = Stroke { color, ..stroke };
-    assert_eq!(commands, every_command(color, stroke, size, weight));
+    assert_eq!(
+        commands,
+        every_command(color, stroke, size, weight, theme.font(FontToken::Mono))
+    );
 }

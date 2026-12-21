@@ -26,7 +26,7 @@ pub trait Measure {
 }
 
 /// A run of text in one font, size and weight.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Run<'a> {
     /// The text. It is one line, so it must not contain line breaks; how a measurer treats one
     /// is up to it.

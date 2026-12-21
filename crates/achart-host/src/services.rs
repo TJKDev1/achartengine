@@ -800,7 +800,7 @@ impl HostServices {
             | HostRequest::Serve { .. }
             | HostRequest::Respond { .. }
             | HostRequest::HandleCommands => self.answer_bus_call(call),
-            HostRequest::MeasureText(run) => self.measure_text(&run),
+            HostRequest::MeasureText(ref run) => self.measure_text(run),
             HostRequest::Shell(call) => self.answer_shell_call(call),
             HostRequest::CommandState { command, on } => {
                 done_or_refused(self.report_state(command, on))

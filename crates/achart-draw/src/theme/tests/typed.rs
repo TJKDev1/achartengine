@@ -17,12 +17,8 @@ const TEXT: Token = Token::Weight(WeightToken::Text);
 const STRONG: Token = Token::Weight(WeightToken::Strong);
 const GRID: Token = Token::Dash(DashToken::Grid);
 
-fn families(theme: &Theme, token: FontToken) -> Vec<&str> {
-    theme
-        .families(Font::Token(token))
-        .iter()
-        .map(String::as_str)
-        .collect()
+fn families(theme: &Theme, token: FontToken) -> Vec<String> {
+    theme.families(&Font::Token(token)).to_vec()
 }
 
 fn weight(theme: &Theme, token: WeightToken) -> u16 {
@@ -53,6 +49,19 @@ fn the_base_draws_inter_at_400_with_solid_lines() {
         for token in DashToken::ALL {
             assert_eq!(dash(&base, token), DashPattern::SOLID, "{mode} {token:?}");
         }
+    }
+}
+
+#[test]
+fn resolved_fonts_share_the_themes_family_lists() {
+    let theme = Theme::default();
+    for token in FontToken::ALL {
+        let font = theme.font(token);
+        assert_eq!(font.token(), token);
+        assert!(core::ptr::eq(
+            theme.families(&Font::Token(token)),
+            theme.families(&font)
+        ));
     }
 }
 

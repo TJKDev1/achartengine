@@ -328,7 +328,7 @@ fn draw_hash(commands: &[Command]) -> u64 {
                 hash.str(content);
                 hash.length(*size);
                 hash.paint(*color);
-                hash.font(*font, *weight);
+                hash.font(font, *weight);
             }
             Command::Shadow { .. } => hash.bytes(&[7]),
             Command::Clip {
@@ -447,8 +447,8 @@ impl Fnv {
 
     /// Text in `font.ui` at `weight.text` hashes as nothing, as before fonts, and any other font
     /// or weight as 255 and then its names or number.
-    fn font(&mut self, font: Font, weight: Weight) {
-        let Font::Token(font) = font;
+    fn font(&mut self, font: &Font, weight: Weight) {
+        let font = font.token();
         if font == FontToken::Ui && weight == Weight::Token(WeightToken::Text) {
             return;
         }

@@ -188,12 +188,6 @@ impl<'a> Resolver<'a> {
     /// Resolves every token on the whole stack, in as many rounds as it takes.
     fn run(mut self) -> Outcome {
         loop {
-            for state in &mut self.states {
-                *state = TokenMap::new();
-            }
-            self.path.clear();
-            self.origins = TokenMap::new();
-            self.surface_relative = TokenMap::new();
             let height = self.layers.len();
             let mut values = TokenMap::new();
             let mut restart = None;
@@ -223,6 +217,12 @@ impl<'a> Resolver<'a> {
                     self.warn(origin, token, None, reason);
                 }
             }
+            for state in &mut self.states {
+                *state = TokenMap::new();
+            }
+            self.path.clear();
+            self.origins = TokenMap::new();
+            self.surface_relative = TokenMap::new();
         }
     }
 
@@ -642,7 +642,7 @@ fn rounded(operand: Operand) -> Resolved {
         Operand::Duration(millis) => Resolved::Duration(libm::round(millis) as u32),
         Operand::Number(number) => Resolved::Number(number),
         Operand::Weight(weight) => Resolved::Weight(weight as u16),
-        Operand::Font(families) => Resolved::Font(families),
+        Operand::Font(families) => Resolved::Font(families.into()),
         Operand::Dash(pattern) => Resolved::Dash(pattern),
     }
 }

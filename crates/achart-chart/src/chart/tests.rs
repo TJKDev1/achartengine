@@ -3786,6 +3786,56 @@ fn matching_current_gutter_resets_the_shrink_countdown() {
 }
 
 #[test]
+fn a_change_of_families_or_weight_refits_gutters_at_the_same_generation() {
+    use achart_draw::Weight;
+    use achart_draw::theme::Kind;
+
+    struct ByFont(Theme);
+    impl Measure for ByFont {
+        fn measure(&self, run: &Run<'_>) -> Metrics {
+            let char_width = match (
+                self.0.families(&run.font).first().map(String::as_str),
+                run.weight,
+            ) {
+                (Some("Inter"), Weight::Number(400)) => 35.0,
+                (Some("Charter"), Weight::Number(400)) => 20.0,
+                (Some("Charter"), Weight::Number(300)) => 10.0,
+                other => panic!("unexpected label style: {other:?}"),
+            };
+            GenMeasure {
+                char_width,
+                generation: 0,
+            }
+            .measure(run)
+        }
+    }
+
+    let (mut graph, mut chart, _) = shown(10, &["close"]);
+    let window = ByFont(Theme::default());
+    let mut font = Layer::new("font");
+    font.set(
+        FontToken::Ui,
+        Value::parse_for(Kind::Font, "Charter, serif").unwrap(),
+    );
+    let mut weight = Layer::new("weight");
+    weight.set(WeightToken::Text, Value::parse("300").unwrap());
+    let charter = Theme::default().with(font);
+    for (theme, right) in [
+        (Theme::default(), 192.0),
+        (charter.clone(), 224.0),
+        (charter.with(weight), 248.0),
+    ] {
+        let commands = chart
+            .draw_measured(&mut graph, SIZE, &theme, &window)
+            .unwrap();
+        assert!(
+            (plot_right(&commands) - right).abs() < 1e-3,
+            "expected right edge at {right}"
+        );
+    }
+}
+
+#[test]
 fn measure_generation_change_refits_gutter_immediately() {
     let (mut graph, mut chart, _) = shown(10, &["close"]);
     let theme = Theme::default();

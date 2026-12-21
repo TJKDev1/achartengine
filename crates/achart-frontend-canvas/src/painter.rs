@@ -1,6 +1,5 @@
 //! The mapping from each draw command to canvas calls.
 
-use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -8,7 +7,7 @@ use achart_draw::theme::{ColorToken, Theme};
 use achart_draw::{Color, Command, Font, Length, Paint, Point, Rect, Stroke, Weight, shadow};
 
 use crate::dash::{Bounds, Dashes, Run, visible, wrap};
-use crate::font::css_font;
+use crate::font::{css_font, push_hex};
 use crate::grid::{Grid, Span};
 use crate::{Canvas2d, LineCap, Surface};
 
@@ -111,7 +110,7 @@ impl<'a, C: Canvas2d> Painter<'a, C> {
                 weight,
             } => {
                 let font = TextFont {
-                    font: *font,
+                    font,
                     weight: *weight,
                     size: self.theme.pixels(*size),
                 };
@@ -466,7 +465,7 @@ impl<'a, C: Canvas2d> Painter<'a, C> {
 
     /// Draws `content` at `origin` in `font`. A size that isn't a finite number above 0, or an
     /// origin that isn't finite, draws nothing.
-    fn text(&mut self, origin: Point, content: &str, font: TextFont, color: Paint) {
+    fn text(&mut self, origin: Point, content: &str, font: TextFont<'_>, color: Paint) {
         let size = font.size;
         if !(size > 0.0 && size.is_finite() && is_finite(origin)) {
             return;
@@ -584,8 +583,8 @@ impl<'a, C: Canvas2d> Painter<'a, C> {
 
 /// The font, weight and size, in pixels, of a text.
 #[derive(Clone, Copy)]
-struct TextFont {
-    font: Font,
+struct TextFont<'a> {
+    font: &'a Font,
     weight: Weight,
     size: f32,
 }
@@ -593,7 +592,12 @@ struct TextFont {
 /// `color` as CSS, `#rrggbbaa`.
 fn css_color(color: Color) -> String {
     let Color { r, g, b, a } = color;
-    format!("#{r:02x}{g:02x}{b:02x}{a:02x}")
+    let mut css = String::with_capacity(9);
+    css.push('#');
+    for component in [r, g, b, a] {
+        push_hex(&mut css, component, true);
+    }
+    css
 }
 
 fn is_finite(point: Point) -> bool {

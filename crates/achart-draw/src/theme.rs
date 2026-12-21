@@ -13,7 +13,11 @@
 
 use alloc::borrow::ToOwned;
 use alloc::collections::BTreeMap;
+#[cfg(not(target_has_atomic = "ptr"))]
+use alloc::rc::Rc as Shared;
 use alloc::string::String;
+#[cfg(target_has_atomic = "ptr")]
+use alloc::sync::Arc as Shared;
 use alloc::vec::Vec;
 use core::fmt;
 
@@ -184,14 +188,31 @@ impl Theme {
     }
 
     /// The families to draw `font` in, in order of preference. The last is a
-    /// [`GenericFamily`]'s name.
+    /// [`GenericFamily`]'s name. A resolved font keeps its own families under any theme.
     #[must_use]
-    pub fn families(&self, font: Font) -> &[String] {
-        let Font::Token(token) = font;
+    pub fn families<'a>(&'a self, font: &'a Font) -> &'a [String] {
+        match font {
+            Font::Resolved(font) => &font.families,
+            Font::Token(token) => self
+                .font_families(*token)
+                .map_or(&[], |families| families.as_slice()),
+        }
+    }
+
+    /// Fixes a token's families for drawing or measuring under another theme.
+    #[must_use]
+    pub fn font(&self, token: FontToken) -> Font {
+        Font::Resolved(ResolvedFont {
+            token,
+            families: self.font_families(token).cloned().unwrap_or_default(),
+        })
+    }
+
+    fn font_families(&self, token: FontToken) -> Option<&Families> {
         if let Some(Resolved::Font(families)) = self.table.get(token.into()) {
-            families
+            Some(families)
         } else {
-            &[]
+            None
         }
     }
 
@@ -354,52 +375,46 @@ impl Theme {
         warnings
     }
 
-    fn resolve(&mut self) {
-        let (resolution, mark_warnings) = self.resolve_marks();
-        let mut warnings = self.layer_warnings();
-        warnings.extend(resolution.warnings);
-        warnings.extend(mark_warnings);
-        warnings.extend(contrast::ladder(&resolution.table));
-        self.table = resolution.table;
-        self.origins = resolution.origins;
-        self.raised = resolution.raised;
-        warnings.extend(contrast::check(|token, step| self.color_on(token, step)));
-        self.warnings = warnings;
-    }
-
     /// Resolves the layers until the marks of live and paper trading stand apart from every
     /// other colour. While they don't, the topmost layer that sets either loses its values for
     /// both, with a warning for each such layer.
-    fn resolve_marks(&mut self) -> (resolve::Resolution, Vec<Warning>) {
+    fn resolve(&mut self) {
         let mut dropped = Vec::new();
-        let mut warnings = Vec::new();
-        loop {
+        let mut mark_warnings = Vec::new();
+        let resolved = loop {
             let resolution = resolve::resolve(&self.layers, self.mode, dropped.clone());
             // `color_on` reads the table, so the check needs this round's values.
-            self.table = resolution.table.clone();
-            self.raised = resolution.raised.clone();
+            self.table = resolution.table;
+            self.raised = resolution.raised;
+            self.origins = resolution.origins;
             if contrast::marks_apart(|token, step| self.color_on(token, step)) {
-                return (resolution, warnings);
+                break resolution.warnings;
             }
             let topmost_setter = [ColorToken::Live, ColorToken::Paper]
                 .into_iter()
-                .filter_map(|token| match resolution.origins.get(token.into()) {
+                .filter_map(|token| match self.origins.get(token.into()) {
                     Some(Origin::Layer { index, .. }) => Some(*index),
                     Some(Origin::Base) | None => None,
                 })
                 .max();
-            warnings.push(Warning::MarksTooClose {
+            mark_warnings.push(Warning::MarksTooClose {
                 layer: topmost_setter,
             });
             let Some(index) = topmost_setter else {
-                return (resolution, warnings);
+                break resolution.warnings;
             };
             for token in [ColorToken::Live, ColorToken::Paper] {
                 for mode in [None, Some(self.mode)] {
                     dropped.push((Origin::Layer { index, mode }, token.into()));
                 }
             }
-        }
+        };
+        let mut warnings = self.layer_warnings();
+        warnings.extend(resolved);
+        warnings.extend(mark_warnings);
+        warnings.extend(contrast::ladder(&self.table));
+        warnings.extend(contrast::check(|token, step| self.color_on(token, step)));
+        self.warnings = warnings;
     }
 }
 
@@ -700,6 +715,23 @@ impl fmt::Display for BuiltIn {
     }
 }
 
+// Keep the vector from theme resolution. Sharing a slice instead costs another
+// word per font and pushes the lite Wasm build over its size budget (#383).
+type Families = Shared<Vec<String>>;
+
+/// A font token and its validated families, shared by all text resolved with this theme.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ResolvedFont {
+    token: FontToken,
+    families: Families,
+}
+
+impl ResolvedFont {
+    pub(crate) const fn token(&self) -> FontToken {
+        self.token
+    }
+}
+
 /// A token's resolved value, rounded for drawing.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Resolved {
@@ -712,7 +744,8 @@ pub enum Resolved {
     /// A number, such as a knob's.
     Number(f64),
     /// A font's families, in order of preference, ending in a [`GenericFamily`]'s name.
-    Font(Vec<String>),
+    /// Sharing the original vector keeps a single pointer in each text command.
+    Font(Families),
     /// A text weight, from 100 to 900 in steps of 100.
     Weight(u16),
     /// A dash pattern.

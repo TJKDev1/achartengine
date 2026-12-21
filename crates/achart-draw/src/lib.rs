@@ -42,7 +42,7 @@ pub use oklch::{Oklab, Oklch};
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use theme::{ColorToken, DashToken, FontToken, LengthToken, WeightToken};
+use theme::{ColorToken, DashToken, FontToken, LengthToken, ResolvedFont, WeightToken};
 
 /// One thing to draw. Commands draw in order, so later ones cover earlier ones.
 ///
@@ -457,13 +457,26 @@ impl DashPattern {
     }
 }
 
-/// A font, given as a token the theme resolves to a list of families (ADR 0061).
+/// A font token or the families a theme chose for it (ADR 0061).
 ///
 /// A plugin can't name a family, so its text never depends on a font being installed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Font {
     /// The theme's font for this token.
     Token(FontToken),
+    /// The host has chosen the families for this text.
+    Resolved(ResolvedFont),
+}
+
+impl Font {
+    /// The original token, which is all a plugin can send across the ABI.
+    #[must_use]
+    pub const fn token(&self) -> FontToken {
+        match self {
+            Self::Token(token) => *token,
+            Self::Resolved(font) => font.token(),
+        }
+    }
 }
 
 impl From<FontToken> for Font {

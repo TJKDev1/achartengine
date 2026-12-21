@@ -473,7 +473,7 @@ fn token_text() -> Command {
     }
 }
 
-/// Text in literal values but its font, which is always a token.
+/// Text with a font token and literal values for the other fields.
 fn literal_text() -> Command {
     Command::Text {
         origin: Point::new(0.0, 0.0),

@@ -884,7 +884,7 @@ fn the_shell_makes_only_log_measure_command_state_and_its_own_calls() {
             level: LogLevel::Info,
             message: "hello",
         },
-        HostRequest::MeasureText(run),
+        HostRequest::MeasureText(run.clone()),
         HostRequest::StorageKeys,
         HostRequest::Publish {
             topic: "symbol.1",
@@ -916,7 +916,7 @@ fn the_shell_measures_during_a_view() {
         font: Font::Token(FontToken::Ui),
         weight: Weight::Token(WeightToken::Text),
     };
-    fixture.calls(vec![vec![HostRequest::MeasureText(run)]]);
+    fixture.calls(vec![vec![HostRequest::MeasureText(run.clone())]]);
     fixture.shell.view(window_view()).unwrap();
     assert_eq!(
         fixture.answers(),

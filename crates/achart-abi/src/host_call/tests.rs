@@ -265,6 +265,14 @@ fn the_layout_is_fixed() {
 }
 
 #[test]
+fn measure_text_writes_a_resolved_font_as_its_token() {
+    let mut label = run("abc", Weight::Number(400));
+    let expected = HostRequest::MeasureText(label.clone()).encode().unwrap();
+    label.font = achart_draw::theme::Theme::default().font(FontToken::Mono);
+    assert_eq!(HostRequest::MeasureText(label).encode().unwrap(), expected);
+}
+
+#[test]
 fn the_measure_text_layout_is_fixed() {
     let call = HostRequest::MeasureText(Run {
         content: "a",
