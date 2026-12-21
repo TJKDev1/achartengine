@@ -104,7 +104,7 @@ fn right_arrow_on_a_symbol_opens_its_timeframes_and_commands() {
     assert_eq!(titles(&palette), ["1h", "1d", "Add alert"]);
     assert_eq!(
         palette.selected_row().map(|row| row.id.clone()),
-        Some(RowId::symbol_level("tf:1d")),
+        Some(RowId::for_symbol("src.cb", "BTC-USD", "tf:1d")),
         "on the chart's timeframe"
     );
     palette.refresh(&ctx);
@@ -339,7 +339,7 @@ fn a_row_that_named_a_timeframe_starts_its_level_there() {
     drop(palette.input(&named_key(NamedKey::ArrowRight), &ctx, &draw));
     assert_eq!(
         palette.selected_row().map(|row| row.id.clone()),
-        Some(RowId::symbol_level("tf:1h")),
+        Some(RowId::for_symbol("src.cb", "BTC-USD", "tf:1h")),
         "`btc 1h` starts on 1h, not the chart's 1d"
     );
 }
@@ -398,7 +398,7 @@ fn a_timeframe_the_entry_no_longer_lists_starts_on_the_first() {
     drop(palette.input(&named_key(NamedKey::ArrowRight), &ctx, &draw));
     assert_eq!(
         palette.selected_row().map(|row| row.id.clone()),
-        Some(RowId::symbol_level("tf:1h")),
+        Some(RowId::for_symbol("src.cb", "BTC-USD", "tf:1h")),
         "never Add alert, which sits where 1d was"
     );
 }

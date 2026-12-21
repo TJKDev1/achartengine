@@ -145,9 +145,22 @@ impl RowId {
         Self(format!("symbol-level:{part}"))
     }
 
+    /// Keep the catalog id on the row: a command need not take the source, and its symbol
+    /// argument need not be the catalog entry id. Both the part and the id can contain colons.
+    pub(crate) fn for_symbol(plugin: &str, entry: &str, part: &str) -> Self {
+        let catalog = Self::catalog_entry(plugin, entry);
+        Self(format!("symbol-pick:{}:{part}{catalog}", part.len()))
+    }
+
+    fn picked_catalog_entry(&self) -> Option<Self> {
+        let (len, rest) = self.0.strip_prefix("symbol-pick:")?.split_once(':')?;
+        let catalog = rest.get(len.parse::<usize>().ok()?..)?;
+        Some(Self(String::from(catalog)))
+    }
+
     /// Whether this is one of a symbol's level's rows, which open no level of their own.
     pub(crate) fn is_symbol_level(&self) -> bool {
-        self.0.starts_with("symbol-level:")
+        self.0.starts_with("symbol-level:") || self.0.starts_with("symbol-pick:")
     }
 
     /// Row id for an app intent row (never stored in history).
@@ -377,10 +390,13 @@ impl History {
 
     /// Records a pick of `id` at `now`, returning whether history changed.
     ///
-    /// Does nothing when history is disabled, when `sensitivity` is [`Sensitivity::Sensitive`], or
-    /// when [`RowId::is_storable`] is `false`. Evicts the oldest entry when exceeding
+    /// A timeframe or command on a symbol's level counts as a pick of its catalog entry.
+    /// Skips disabled history, sensitive picks and ids that cannot be stored after resolving
+    /// the pick (see [`RowId::is_storable`]). Evicts the oldest entry when exceeding
     /// [`MAX_HISTORY_ENTRIES`].
     pub fn record(&mut self, id: &RowId, sensitivity: Sensitivity, now: Timestamp) -> bool {
+        let catalog = id.picked_catalog_entry();
+        let id = catalog.as_ref().unwrap_or(id);
         if !self.enabled || sensitivity == Sensitivity::Sensitive || !id.is_storable() {
             return false;
         }

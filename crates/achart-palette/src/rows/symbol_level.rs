@@ -43,7 +43,7 @@ pub fn symbol_level_rows(
         .map(|(index, timeframe)| {
             let name = timeframe.chart_timeframe();
             level_row(
-                &format!("tf:{name}"),
+                RowId::for_symbol(&entry.plugin_id, &entry.entry.id, &format!("tf:{name}")),
                 name,
                 (RowKind::Symbol, RowIcon::Symbol, RowGroup::Symbols),
                 PaletteAction::OpenCatalogEntry {
@@ -64,19 +64,19 @@ pub fn symbol_level_rows(
             sources
                 .symbol_commands
                 .iter()
-                .filter_map(|id| symbol_command_row(id, symbol, &entry.plugin_id, sources)),
+                .filter_map(|id| symbol_command_row(id, symbol, entry, sources)),
         );
     }
     (rows, default)
 }
 
-/// The row running the app command `id` on `symbol` from `source`, or `None` if the app
+/// The row running the app command `id` on `symbol` from `entry`, or `None` if the app
 /// doesn't declare the command, it is sensitive, it takes no parameters, or its parameters
 /// refuse the arguments.
 fn symbol_command_row(
     id: &str,
     symbol: &str,
-    source: &str,
+    entry: &CatalogEntry,
     sources: &Sources<'_>,
 ) -> Option<PaletteRow> {
     let target = sources
@@ -96,12 +96,12 @@ fn symbol_command_row(
         .flat_map(|group| group.fields.iter())
         .any(|field| field.name == SOURCE_ARGUMENT);
     if takes_source {
-        arguments = arguments.with(SOURCE_ARGUMENT, Setting::Str(String::from(source)));
+        arguments = arguments.with(SOURCE_ARGUMENT, Setting::Str(entry.plugin_id.clone()));
     }
     let arguments =
         validate_command_args(command, Some(arguments), ArgumentStringCap::Unbounded).ok()?;
     let mut row = level_row(
-        &format!("cmd:{id}"),
+        RowId::for_symbol(&entry.plugin_id, &entry.entry.id, &format!("cmd:{id}")),
         command.title.clone(),
         (RowKind::Command, RowIcon::Command, RowGroup::Commands),
         PaletteAction::RunAppCommand {
@@ -117,13 +117,13 @@ fn symbol_command_row(
 /// One of the level's rows: a timeframe in the Symbols group, which the level heads
 /// "Timeframes", or a command in the Commands group, headed "Actions".
 fn level_row(
-    part: &str,
+    id: RowId,
     title: String,
     (kind, icon, group): (RowKind, RowIcon, RowGroup),
     action: PaletteAction,
 ) -> PaletteRow {
     PaletteRow {
-        id: RowId::symbol_level(part),
+        id,
         kind,
         icon,
         origin: RowOrigin::App,

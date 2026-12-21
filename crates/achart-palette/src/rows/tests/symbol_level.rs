@@ -7,10 +7,10 @@ use alloc::vec::Vec;
 use achart_abi::catalog::{EntryKind, TimeUnit, Timeframe};
 use achart_abi::commands::CommandFlags;
 use achart_abi::settings_schema::{FieldKind, Group, GroupRole, SettingsSchema};
-use achart_core::{Setting, Settings};
+use achart_core::{Setting, Settings, Timestamp};
 
 use super::sample_entry;
-use crate::history::RowId;
+use crate::history::{History, HistoryEntry, RowId, Sensitivity};
 use crate::rows::{AppCommand, CatalogEntry, PaletteAction, RowKind, Sources, symbol_level_rows};
 use crate::test_support::{app_cmd, field};
 
@@ -78,7 +78,7 @@ fn a_symbols_level_lists_its_timeframes_and_starts_on_the_charts() {
     assert_eq!(
         rows.get(2).map(|row| (&row.id, &row.action)),
         Some((
-            &RowId::symbol_level("tf:1w"),
+            &RowId::for_symbol("ex.bin", "BTCUSDT", "tf:1w"),
             &PaletteAction::OpenCatalogEntry {
                 plugin: String::from("ex.bin"),
                 entry_id: String::from("BTCUSDT"),
@@ -141,6 +141,34 @@ fn named_commands() -> (Vec<AppCommand>, Vec<String>) {
     .map(|id| String::from(*id))
     .collect();
     (commands, ids)
+}
+
+#[test]
+fn recent_counts_timeframes_and_commands_as_picks_of_the_catalog_entry() {
+    let mut entry = entry();
+    entry.entry.id = String::from("spot:BTC:USDT");
+    let (commands, symbol_commands) = named_commands();
+    let sources = Sources {
+        app_commands: &commands,
+        symbol_commands: &symbol_commands,
+        ..Sources::default()
+    };
+    let (rows, _) = symbol_level_rows(&entry, &sources);
+    let id = RowId::catalog_entry("ex.bin", "spot:BTC:USDT");
+    let mut history = History::new();
+    assert!(history.record(&id, Sensitivity::Normal, Timestamp(1)));
+    for row in &rows {
+        assert!(history.record(&row.id, Sensitivity::Normal, Timestamp(2)));
+    }
+    // Three timeframes and two commands, including Add alert which takes no source.
+    assert_eq!(
+        history.entries(),
+        [HistoryEntry {
+            id,
+            count: 6,
+            last_used: Timestamp(2),
+        }]
+    );
 }
 
 #[test]
