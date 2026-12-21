@@ -1020,6 +1020,20 @@ impl Host {
                 .get(&chart)
                 .or_else(|| self.graph.chart(chart))
         };
+        let preset = own.and_then(|subject| match subject {
+            Subject::Node(node) => self.preset_scope(kind, node, pending),
+            Subject::Series(_) => None,
+        });
+        Self::stack_targets(kind, owner, own, preset, chart_of)
+    }
+
+    fn stack_targets<'a>(
+        kind: &str,
+        owner: Option<Owner>,
+        own: Option<Subject>,
+        preset: Option<TargetScope>,
+        chart_of: impl Fn(ChartId) -> Option<&'a ChartState>,
+    ) -> Vec<LayerTarget> {
         let chain =
             LayerScope::owner_chain(owner, |chart| chart_of(chart).map(|state| state.window));
         let chart = match owner {
@@ -1042,10 +1056,7 @@ impl Host {
         );
         let scopes = std::iter::once(TargetScope::Defaults)
             .chain(chain.into_iter().rev().map(target_scope))
-            .chain(own.and_then(|subject| match subject {
-                Subject::Node(node) => self.preset_scope(kind, node, pending),
-                Subject::Series(_) => None,
-            }))
+            .chain(preset)
             .chain(own.map(own_scope));
         scopes
             .flat_map(|scope| {
@@ -1634,6 +1645,7 @@ mod copies;
 mod defaults;
 mod entry;
 mod legacy;
+mod opening;
 mod preset;
 mod reset;
 mod without_node;

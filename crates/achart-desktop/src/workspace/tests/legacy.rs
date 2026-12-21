@@ -23,6 +23,7 @@ fn legacy_layers_load_with_the_graph_and_follow_saved_steps() {
     let opened = host.open_workspace(&folder).unwrap();
     let node = NodeId::from_index(0);
     assert_eq!(opened.seeded_layers, [node]);
+    assert!(opened.settings_changed());
     assert_eq!(opened.history_dropped, None);
     assert_eq!(fs::read_to_string(&path).unwrap(), text);
     let layer = SettingsLayer {

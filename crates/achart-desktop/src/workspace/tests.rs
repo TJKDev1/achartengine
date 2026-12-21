@@ -1194,6 +1194,7 @@ fn an_open_reads_a_bad_viewport_as_none_and_reports_a_warning() {
 }
 
 mod legacy;
+mod migration;
 mod summary;
 
 mod backups;

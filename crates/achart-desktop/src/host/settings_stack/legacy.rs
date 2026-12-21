@@ -49,7 +49,7 @@ impl Host {
 /// A remove refuses a node that still has a layer. A replace needs the old description to
 /// supply its own values again. Take the layer away in the same step, the first time either
 /// happens in each direction. Walking back restores it with the node.
-fn remove_before_change(steps: &mut [SavedStep], mut seeded: BTreeMap<NodeId, Vec<u8>>) {
+pub(super) fn remove_before_change(steps: &mut [SavedStep], mut seeded: BTreeMap<NodeId, Vec<u8>>) {
     for step in steps.iter_mut().rev() {
         if seeded.is_empty() {
             break;
