@@ -1,0 +1,233 @@
+use std::fs;
+
+use achart_abi::settings_schema::Preset;
+use achart_host::check_saved_descriptions;
+
+use super::{
+    ALERT, Owner, SMA, Setting, Settings, Subject, TargetScope, Variant, YourDefaults, charted,
+    empty_folder, period, period_of, resolves, target, walk, wasm,
+};
+use crate::{PresetChoice, PresetError, PresetId, UserShareFolders, read_share_file};
+
+fn folders(name: &str) -> UserShareFolders {
+    UserShareFolders::beside(&empty_folder(name).join("preferences.toml"))
+}
+
+fn two_fast_presets() -> (
+    crate::Host,
+    achart_core::ChartId,
+    achart_core::NodeId,
+    UserShareFolders,
+) {
+    let (mut host, chart) = charted("preset-stack");
+    let folders = folders("preset-files");
+    let mut schema = host.schema_of(SMA).unwrap().clone();
+    schema.presets.push(Preset {
+        name: "fast".into(),
+        label: "Fast".into(),
+        values: period(7),
+    });
+    host.set_schema_for_test(SMA, schema);
+    let node = host
+        .add_resolved(SMA, Some(Owner::Chart(chart)), YourDefaults::none())
+        .unwrap();
+    let own = target(TargetScope::Node(node), Variant::All);
+    let btc = target(TargetScope::Node(node), Variant::Symbol("BTCUSDT".into()));
+    host.set_settings_layer(&own, &period(31).with("column", "open"))
+        .unwrap();
+    host.set_settings_layer(&btc, &period(9)).unwrap();
+    let path = host
+        .save_preset(node, "fast", &folders, |field| field == "period")
+        .unwrap();
+    assert_eq!(path, folders.presets.join(SMA).join("fast.toml"));
+    assert!(matches!(read_share_file(&path).unwrap().file.body,
+        achart_workspace::share::ShareBody::Preset(p) if p.values == period(9) && p.plugin == SMA));
+    let builtin = PresetId::BuiltIn("fast".into());
+    let user = PresetId::User("fast".into());
+    assert_eq!(
+        host.presets(SMA, &folders).unwrap(),
+        [
+            PresetChoice {
+                id: builtin,
+                label: "Fast".into()
+            },
+            PresetChoice {
+                id: user,
+                label: "fast".into()
+            },
+        ]
+    );
+    (host, chart, node, folders)
+}
+
+#[test]
+fn picking_a_preset_keeps_other_fields_and_variants_and_undo_restores_the_choice() {
+    let (mut host, chart, node, folders) = two_fast_presets();
+    let own = target(TargetScope::Node(node), Variant::All);
+    let builtin = PresetId::BuiltIn("fast".into());
+    let user = PresetId::User("fast".into());
+    host.pick_preset(node, &builtin, &folders).unwrap();
+    assert_eq!(host.followed_preset(node), Some(builtin.clone()));
+    assert_eq!(period_of(&host, node), Setting::Int(9));
+    assert_eq!(
+        host.settings_layer(&own).unwrap(),
+        Some(achart_host::LayerValues::Applied(
+            Settings::new().with("column", "open")
+        ))
+    );
+    walk(&host.undo());
+    assert_eq!(host.followed_preset(node), None);
+    assert_eq!(
+        host.settings_layer(&own).unwrap(),
+        Some(achart_host::LayerValues::Applied(
+            period(31).with("column", "open")
+        ))
+    );
+    walk(&host.redo());
+    host.set_chart_symbol(chart, "ETH".into()).unwrap();
+    assert_eq!(period_of(&host, node), Setting::Int(7));
+    assert!(host.save_preset(node, "fast", &folders, |_| true).is_err());
+    host.pick_preset(node, &user, &folders).unwrap();
+    fs::remove_file(folders.presets.join(SMA).join("fast.toml")).unwrap();
+    assert_eq!(host.followed_preset(node), Some(user.clone()));
+    assert_eq!(period_of(&host, node), Setting::Int(9));
+    assert!(resolves(&host, Subject::Node(node)));
+    let saved = host.graph().save();
+    assert!(check_saved_descriptions(&saved, |kind| host.schema_of(kind).ok()).is_empty());
+    assert_eq!(
+        saved
+            .layers
+            .keys()
+            .filter(|key| PresetId::from_key(key, SMA, node).is_some())
+            .count(),
+        1
+    );
+    assert!(host.pick_preset(node, &user, &folders).is_err());
+    walk(&host.undo());
+    assert_eq!(host.followed_preset(node), Some(builtin));
+    assert_eq!(period_of(&host, node), Setting::Int(7));
+}
+
+#[test]
+fn preset_files_exclude_local_fields_and_skip_unusable_files() {
+    let (mut host, _) = charted("preset-local");
+    host.load_plugin(&wasm("achart-plugin-alert"), &[]).unwrap();
+    let node = host
+        .add_resolved(ALERT, None, YourDefaults::none())
+        .unwrap();
+    let folders = folders("preset-local-files");
+    assert!(host.presets(ALERT, &folders).unwrap().is_empty());
+    assert!(matches!(
+        host.save_preset(node, "private", &folders, |field| field == "webhook"),
+        Err(PresetError::Empty)
+    ));
+    assert!(
+        host.save_preset(node, "../escape", &folders, |_| true)
+            .is_err()
+    );
+    let path = host
+        .save_preset(node, "public", &folders, |_| true)
+        .unwrap();
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(!text.contains("webhook"));
+    assert!(text.contains("[needs.\"achart.alert\"]"));
+    let dir = folders.presets.join(ALERT);
+    fs::write(dir.join("broken.toml"), "garbage").unwrap();
+    fs::write(dir.join("wrong.toml"), text.replace(ALERT, SMA)).unwrap();
+    fs::write(
+        dir.join("big.toml"),
+        vec![0; achart_workspace::share::MAX_SHARE_BYTES + 1],
+    )
+    .unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&path, dir.join("link.toml")).unwrap();
+    assert_eq!(
+        host.presets(ALERT, &folders).unwrap(),
+        [PresetChoice {
+            id: PresetId::User("public".into()),
+            label: "public".into()
+        }]
+    );
+}
+
+#[test]
+fn refreshing_a_preset_keeps_overrides_and_undo_restores_every_copy() {
+    let (mut host, _) = charted("preset-refresh");
+    let folders = folders("preset-refresh-files");
+    let first = host.add_resolved(SMA, None, YourDefaults::none()).unwrap();
+    let second = host.add_resolved(SMA, None, YourDefaults::none()).unwrap();
+    let path = host
+        .save_preset(first, "fast", &folders, |field| field == "period")
+        .unwrap();
+    let id = PresetId::User("fast".into());
+    for node in [first, second] {
+        host.pick_preset(node, &id, &folders).unwrap();
+    }
+    let own = target(TargetScope::Node(first), Variant::All);
+    host.set_settings_layer(&own, &period(34)).unwrap();
+    assert!(host.outdated_preset_copies(&folders).is_empty());
+    let file = host.export_preset(SMA, &period(4), achart_draw::theme::About::default());
+    fs::write(&path, file.to_toml()).unwrap();
+    assert_eq!(host.outdated_preset_copies(&folders), [first, second]);
+    assert_eq!(period_of(&host, second), Setting::Int(20));
+    host.update_preset_copies(SMA, &id, &folders).unwrap();
+    assert!(host.outdated_preset_copies(&folders).is_empty());
+    assert_eq!(period_of(&host, first), Setting::Int(34));
+    assert_eq!(period_of(&host, second), Setting::Int(4));
+    walk(&host.undo());
+    assert_eq!(host.outdated_preset_copies(&folders), [first, second]);
+    assert_eq!(period_of(&host, second), Setting::Int(20));
+}
+
+#[test]
+fn picking_reads_user_values_again_and_a_failed_build_leaves_the_old_copy() {
+    let (mut host, _) = charted("preset-refused");
+    host.load_plugin(&wasm("achart-plugin-alert"), &[]).unwrap();
+    let node = host
+        .add_resolved(ALERT, None, YourDefaults::none())
+        .unwrap();
+    let folders = folders("preset-refused-files");
+    let path = host
+        .save_preset(node, "notice", &folders, |_| true)
+        .unwrap();
+    let id = PresetId::User("notice".into());
+    let write = |text: &str, version: u32| {
+        fs::write(
+            &path,
+            format!(
+                r#"about.kind = "preset"
+[needs."achart.alert"]
+version = "*"
+settings = {version}
+[settings."achart.alert"]
+text = "{text}"
+webhook = "https://example.invalid"
+"#
+            ),
+        )
+        .unwrap();
+    };
+    write("Hello", 1);
+    host.pick_preset(node, &id, &folders).unwrap();
+    let resolved = host.resolve_settings(Subject::Node(node)).unwrap();
+    assert_eq!(resolved.settings.str("text"), Ok("Hello"));
+    assert_ne!(
+        resolved.settings.str("webhook"),
+        Ok("https://example.invalid")
+    );
+    let before = host.graph().save();
+    write("Newer", u32::MAX);
+    assert!(matches!(
+        host.pick_preset(node, &id, &folders),
+        Err(PresetError::Unavailable(_))
+    ));
+    write("{", 1);
+    assert!(matches!(
+        host.pick_preset(node, &id, &folders),
+        Err(PresetError::Stack(crate::StackError::Build { .. }))
+    ));
+    assert_eq!(host.graph().save().layers, before.layers);
+    assert_eq!(host.graph().save().nodes, before.nodes);
+    walk(&host.undo());
+    assert_eq!(host.followed_preset(node), None);
+}

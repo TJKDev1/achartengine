@@ -12,8 +12,8 @@ mod check;
 mod migrate;
 
 pub use check::{
-    DescriptionMismatch, FieldDiff, FieldDiffKind, LayerWarning, SettingsDiff, check_description,
-    check_saved_descriptions,
+    DescriptionMismatch, FieldDiff, FieldDiffKind, LayerWarning, PresetId, SettingsDiff,
+    check_description, check_saved_descriptions,
 };
 pub use migrate::{DropReason, Dropped, Migration, migrate, migrate_for};
 
