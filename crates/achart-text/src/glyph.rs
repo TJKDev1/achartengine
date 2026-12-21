@@ -1,6 +1,6 @@
 //! Drawing one glyph's outline into a coverage mask.
 
-use skrifa::{DrawMemory, Font, GlyphId, PathSink, ScalerFont};
+use skrifa::{DrawMemory, Font, GlyphId, HintOptions, PathSink, ScalerFont};
 use zeno::{Command as PathCommand, Mask, Point as PathPoint};
 
 /// A glyph's coverage, and where it sits from the pen position.
@@ -22,10 +22,19 @@ pub struct GlyphMask {
 /// right of a whole pixel. `None` for a glyph with no ink, such as a space, or one the font
 /// can't draw.
 ///
-/// Outlines are drawn unhinted, the way browsers draw text on a high-density screen. Hinting
-/// small text on low-density screens is #88.
+/// Inter's small labels are hinted at the device sizes chosen in ADR 0007.
 pub(crate) fn draw(font: &Font, glyph: GlyphId, size: f32, shift: f32) -> Option<GlyphMask> {
-    let scaler = ScalerFont::unhinted(font.clone(), Some(size));
+    let scaler = match size {
+        10.0 | 11.0 | 12.0 => {
+            let options = HintOptions::auto().with_preserve_linear_metrics(true);
+            ScalerFont::hinted(font.clone(), size, options)
+        }
+        _ => ScalerFont::unhinted(font.clone(), Some(size)),
+    };
+    draw_outline(&scaler, glyph, shift)
+}
+
+fn draw_outline(scaler: &ScalerFont, glyph: GlyphId, shift: f32) -> Option<GlyphMask> {
     let outline = scaler.outline(glyph)?;
     let mut path = Path {
         shift,
@@ -89,9 +98,10 @@ impl PathSink for Path {
 
 #[cfg(test)]
 mod tests {
-    use super::{GlyphMask, Path, draw, fill};
-    use crate::INTER;
-    use skrifa::{Font, GlyphId, PathSink};
+    use super::{GlyphMask, Path, draw, draw_outline, fill};
+    use crate::{GlyphKey, INTER, Inter};
+    use achart_draw::Point;
+    use skrifa::{Font, GlyphId, PathSink, ScalerFont};
     use zeno::{Command as PathCommand, Point as PathPoint};
 
     fn font() -> Font {
@@ -108,6 +118,39 @@ mod tests {
 
     fn mask(character: char, size: f32, shift: f32) -> GlyphMask {
         draw(&font(), glyph_id(character), size, shift).unwrap()
+    }
+
+    #[test]
+    fn only_selected_device_sizes_hint_the_digits() {
+        let font = font();
+        let zero = glyph_id('0');
+        for size in [9.0, 10.0, 10.5, 11.0, 11.75, 12.0, 13.0, 24.0] {
+            let plain = ScalerFont::unhinted(font.clone(), Some(size));
+            let unhinted = draw_outline(&plain, zero, 0.25).unwrap();
+            let actual = draw(&font, zero, size, 0.25).unwrap();
+            let hinted = [10.0, 11.0, 12.0].contains(&size);
+            assert_eq!(actual != unhinted, hinted, "{size} px");
+        }
+    }
+
+    #[test]
+    fn hinted_labels_keep_digits_and_punctuation_at_every_step() {
+        let inter = Inter::new().unwrap();
+        let label = "0123456789−-.,:";
+        for size in [10.0, 11.0, 12.0] {
+            let placed = inter.place(Point::new(0.0, 0.0), label, size);
+            assert_eq!(placed.len(), label.chars().count());
+            for (character, glyph) in label.chars().zip(placed) {
+                let mut previous = None;
+                for step in 0..4 {
+                    let mask = inter.draw(GlyphKey { step, ..glyph.key }).unwrap();
+                    let case = format!("{character} at {size} px, step {step}");
+                    assert!(mask.coverage.iter().any(|&pixel| pixel > 0), "{case}");
+                    assert_ne!(previous.as_ref(), Some(&mask), "{case}");
+                    previous = Some(mask);
+                }
+            }
+        }
     }
 
     #[test]
