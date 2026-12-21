@@ -125,10 +125,9 @@ pub(crate) const fn pixels(size: u32) -> f32 {
 pub(crate) fn to_bytes(vertices: &[Vertex]) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(vertices.len().saturating_mul(VERTEX_SIZE));
     for vertex in vertices {
-        for value in vertex.position.into_iter().chain(vertex.uv) {
-            bytes.extend_from_slice(&value.to_le_bytes());
-        }
-        bytes.extend_from_slice(&vertex.color);
+        let [x, y] = vertex.position.map(f32::to_le_bytes);
+        let [u, v] = vertex.uv.map(f32::to_le_bytes);
+        bytes.extend_from_slice([x, y, u, v, vertex.color].as_flattened());
     }
     bytes
 }
