@@ -1,7 +1,7 @@
 //! Laying out text: placing glyphs with `achart-text` and their masks in the atlas.
 //!
 //! `achart-text` shapes the text and draws each glyph into a coverage mask. Each mask is drawn
-//! once per glyph, size and subpixel step and kept in the [`Atlas`], and a line of text becomes
+//! once per font, glyph, size and subpixel step and kept in the [`Atlas`], and a line of text becomes
 //! one textured quad per glyph.
 
 mod atlas;
@@ -16,7 +16,7 @@ use core::fmt;
 use std::collections::BTreeMap;
 
 use achart_draw::{Point, Rect};
-use achart_text::{GlyphKey, Inter};
+use achart_text::{FontId, GlyphKey, Inter, PreparedFont};
 
 /// One glyph of laid-out text: where it goes on the surface and where its mask is in the atlas.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -33,7 +33,7 @@ pub(crate) struct Text {
     atlas: Atlas,
     /// Every glyph drawn so far, with its place in the atlas. `None` for a glyph that has no
     /// ink, or is too large for the atlas at its largest, so it isn't drawn again.
-    glyphs: BTreeMap<GlyphKey, Option<AtlasGlyph>>,
+    glyphs: BTreeMap<(FontId, GlyphKey), Option<AtlasGlyph>>,
     /// Whether a glyph was left out because the atlas was full.
     overflowed: bool,
 }
@@ -74,10 +74,11 @@ impl Text {
     /// Glyphs with no ink get no quad. A glyph that doesn't fit in the atlas is left out, and
     /// [`Self::take_overflowed`] says so.
     pub(crate) fn layout(&mut self, origin: Point, content: &str, size: f32) -> Vec<GlyphQuad> {
-        let glyphs = self.font.place(origin, content, size);
+        let font = self.font.prepared();
+        let glyphs = font.place(origin, content, size);
         let mut quads = Vec::with_capacity(glyphs.len());
         for glyph in glyphs {
-            if let Some(in_atlas) = self.atlas_glyph(glyph.key) {
+            if let Some(in_atlas) = self.atlas_glyph(font, glyph.key) {
                 quads.push(GlyphQuad {
                     rect: Rect {
                         x: glyph.x + whole_pixels(in_atlas.left),
@@ -145,16 +146,17 @@ impl Text {
     }
 
     /// Finds the glyph in the atlas, or draws it and adds it.
-    fn atlas_glyph(&mut self, key: GlyphKey) -> Option<AtlasGlyph> {
-        if let Some(in_atlas) = self.glyphs.get(&key) {
+    fn atlas_glyph(&mut self, font: &PreparedFont, key: GlyphKey) -> Option<AtlasGlyph> {
+        let cache_key = (font.id(), key);
+        if let Some(in_atlas) = self.glyphs.get(&cache_key) {
             return *in_atlas;
         }
-        let mask = self.font.draw(key);
+        let mask = font.draw(key);
         // No ink, or too large for even an empty atlas at its largest: kept as `None`, so it
         // isn't drawn again.
         let atlas = &self.atlas;
         let Some(mask) = mask.filter(|mask| atlas.can_hold(mask.width, mask.height)) else {
-            self.glyphs.insert(key, None);
+            self.glyphs.insert(cache_key, None);
             return None;
         };
         let Some(rect) = self.atlas.insert(mask.width, mask.height, &mask.coverage) else {
@@ -167,7 +169,7 @@ impl Text {
             left: mask.left,
             top: mask.top,
         };
-        self.glyphs.insert(key, Some(in_atlas));
+        self.glyphs.insert(cache_key, Some(in_atlas));
         Some(in_atlas)
     }
 }
@@ -190,7 +192,7 @@ mod tests {
     use super::{GlyphQuad, Text, largest_size, whole_pixels};
     use crate::text::AtlasRect;
     use achart_draw::{Point, Rect};
-    use achart_text::Inter;
+    use achart_text::{Inter, PreparedFont};
 
     fn layout(content: &str, origin: Point, size: f32) -> Vec<GlyphQuad> {
         Text::new(MAX_ATLAS_SIZE)
@@ -208,6 +210,34 @@ mod tests {
                 coverage[start..start + mask.width as usize].to_vec()
             })
             .collect()
+    }
+
+    #[test]
+    fn glyphs_with_and_without_ink_are_cached_per_font() {
+        let inter = Inter::new().unwrap();
+        let bundled = inter.prepared();
+        let bytes = include_bytes!("../../achart-text/fonts/Inter-Regular.ttf");
+        let supplied = PreparedFont::from_bytes(bytes.to_vec(), 0).unwrap();
+        assert_ne!(bundled.id(), supplied.id());
+
+        // Only bundled Inter hints the zero at 10 pixels.
+        let [zero, space] = bundled.place(Point::new(0.25, 16.0), "0 ", 10.0)[..] else {
+            panic!("one digit and a space")
+        };
+        assert_ne!(bundled.draw(zero.key), supplied.draw(zero.key));
+        let mut text = Text::new(NO_GROWTH).unwrap();
+        for font in [bundled, &supplied, bundled] {
+            let glyph = text.atlas_glyph(font, zero.key).unwrap();
+            assert_eq!(
+                coverage_in(&mut text, glyph.mask),
+                font.draw(zero.key).unwrap().coverage
+            );
+            assert_eq!(text.atlas_glyph(font, space.key), None);
+            assert_eq!(text.glyphs.get(&(font.id(), space.key)), Some(&None));
+        }
+        assert_eq!(text.glyphs.len(), 4);
+        text.clear();
+        assert!(text.glyphs.is_empty());
     }
 
     #[test]

@@ -4,7 +4,7 @@ use achart_draw::text::{Measure, Run};
 use achart_draw::theme::{FontToken, Kind, Layer, Theme, Value, WeightToken};
 use achart_draw::{Color, Command, Length, Point, Weight};
 use achart_frontend_canvas::{Canvas2d, LineCap, MeasureCache, Surface, draw};
-use achart_text::Inter;
+use achart_text::{Inter, PreparedFont};
 use tiny_skia::Pixmap;
 
 use super::{SkiaCanvas, font_size};
@@ -39,6 +39,28 @@ fn fill_square(canvas: &mut SkiaCanvas<'_>, side: f64) {
     canvas.begin_path();
     canvas.rect(0.0, 0.0, side, side);
     canvas.fill();
+}
+
+#[test]
+fn glyphs_with_and_without_ink_are_cached_per_font() {
+    let inter = Inter::new().unwrap();
+    let bundled = inter.prepared();
+    let bytes = include_bytes!("../../../achart-text/fonts/Inter-Regular.ttf");
+    let supplied = PreparedFont::from_bytes(bytes.to_vec(), 0).unwrap();
+    assert_ne!(bundled.id(), supplied.id());
+
+    // Only bundled Inter hints the zero at 10 pixels.
+    let [zero, space] = bundled.place(Point::new(0.25, 16.0), "0 ", 10.0)[..] else {
+        panic!("one digit and a space")
+    };
+    assert_ne!(bundled.draw(zero.key), supplied.draw(zero.key));
+    let mut canvas = red_canvas(&inter);
+    for font in [bundled, &supplied, bundled] {
+        assert_eq!(canvas.mask(font, zero.key), font.draw(zero.key));
+        assert_eq!(canvas.mask(font, space.key), None);
+        assert_eq!(canvas.masks.get(&(font.id(), space.key)), Some(&None));
+    }
+    assert_eq!(canvas.masks.len(), 4);
 }
 
 #[test]

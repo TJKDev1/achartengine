@@ -8,7 +8,9 @@ with [zeno](https://crates.io/crates/zeno) (ADR 0007).
 into a pixmap. Both place glyphs and measure runs through this crate, so a draw list's text lands
 on the same pixels in each.
 
-Use `Inter::new()` for bundled Inter Regular. For an owned `skrifa::Font`, including one
+Use `Inter::new()` for bundled Inter Regular. For a font file, pass its bytes to
+`PreparedFont::from_bytes(bytes, index)` with the face index in a collection or 0 for a
+single font. For an owned `skrifa::Font`, including one
 from `system::Face::load` with the `system-fonts` feature, call `PreparedFont::new(font)`.
 Use the same instance for `measure`, `place` and `draw`. Clones share shaping plans and
 a `FontId`. Cache masks by `(font.id(), glyph.key)` across fonts. `Inter::prepared()` gives

@@ -153,6 +153,15 @@ impl PreparedFont {
         }
     }
 
+    /// Prepares a font from an owned file, with a fresh [`FontId`].
+    ///
+    /// Use the zero-based face index for a collection or 0 for a single font.
+    /// Returns `None` if the face cannot be opened at that index.
+    #[must_use]
+    pub fn from_bytes(bytes: Vec<u8>, index: u32) -> Option<Self> {
+        Font::new(bytes, index).map(Self::new)
+    }
+
     /// The cache key shared by all clones of this instance.
     #[must_use]
     pub fn id(&self) -> FontId {
@@ -268,6 +277,13 @@ mod tests {
     fn the_built_in_font_loads() {
         assert!(Inter::new().is_some(), "Inter Regular is a font");
         assert_eq!(format!("{:?}", inter()), "Inter { .. }");
+    }
+
+    #[test]
+    fn preparing_bytes_requires_a_readable_face_at_the_requested_index() {
+        assert!(PreparedFont::from_bytes(INTER.to_vec(), 0).is_some());
+        assert!(PreparedFont::from_bytes(INTER.to_vec(), 1).is_none());
+        assert!(PreparedFont::from_bytes(vec![0; 32], 0).is_none());
     }
 
     #[test]
