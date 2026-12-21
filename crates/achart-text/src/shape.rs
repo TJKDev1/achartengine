@@ -1,6 +1,8 @@
 //! Shaping text into positioned glyphs.
 
-use harfrust::{Buffer, Direction, Feature, ShapeOptions, ShaperFont, Tag};
+use std::sync::OnceLock;
+
+use harfrust::{Buffer, Direction, Feature, Script, ShapeOptions, ShapePlan, ShaperFont, Tag};
 use skrifa::Font;
 
 /// One shaped glyph, in pixels from the start of the text, y growing downward.
@@ -26,6 +28,12 @@ pub(crate) struct ShapedRun {
 /// Shapes `content` at `size` pixels per em, and says which way it runs. Text with no script of
 /// its own, such as digits, runs left to right. Text the shaper rejects gets no glyphs.
 pub(crate) fn shape_run(font: &Font, content: &str, size: f32) -> ShapedRun {
+    // Inter Regular is the only face here. Its lookup plans depend on the segment
+    // properties and features, not the label or pixel size. Keep the two common
+    // plans across frames and let harfrust plan other scripts as usual.
+    static NUMERIC: OnceLock<ShapePlan> = OnceLock::new();
+    static LATIN: OnceLock<ShapePlan> = OnceLock::new();
+
     let mut buffer = Buffer::new();
     buffer.push_str(content);
     buffer.guess_segment_properties();
@@ -35,7 +43,17 @@ pub(crate) fn shape_run(font: &Font, content: &str, size: f32) -> ShapedRun {
     let shaping_font = ShaperFont::new(font);
     // Tabular digits keep prices aligned as their values change (ADR 0061).
     let features = [Feature::new(Tag::new(b"tnum"), 1, ..)];
-    let options = ShapeOptions::new().features(&features);
+    let slot = match (buffer.direction(), buffer.script(), buffer.language()) {
+        (Direction::LeftToRight, None, None) => Some(&NUMERIC),
+        (Direction::LeftToRight, Some(Script::LATIN), None) => Some(&LATIN),
+        _ => None,
+    };
+    let plan = slot.map(|slot| {
+        slot.get_or_init(|| {
+            ShapePlan::new(font, buffer.direction(), buffer.script(), None, &features)
+        })
+    });
+    let options = ShapeOptions::new().features(&features).plan(plan);
     if harfrust::shape(&shaping_font, &mut buffer, options).is_err() {
         return ShapedRun::default();
     }
