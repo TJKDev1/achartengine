@@ -3622,6 +3622,7 @@ pub struct achart_desktop::PaletteSources
 pub achart_desktop::PaletteSources::add_plugins: alloc::vec::Vec<achart_palette::rows::AddPlugin>
 pub achart_desktop::PaletteSources::app_commands: alloc::vec::Vec<achart_palette::rows::AppCommand>
 pub achart_desktop::PaletteSources::plugin_commands: alloc::vec::Vec<achart_palette::rows::PluginCommand>
+pub achart_desktop::PaletteSources::series_plugins: alloc::vec::Vec<achart_palette::rows::SeriesPlugin>
 pub achart_desktop::PaletteSources::settings: alloc::vec::Vec<achart_palette::rows::PaletteSetting>
 impl achart_desktop::PaletteSources
 pub fn achart_desktop::PaletteSources::add_settings(&mut self, &achart_host::settings_form::SettingsForm<'_>, &achart_palette::rows::SettingTarget)

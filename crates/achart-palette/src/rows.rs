@@ -584,6 +584,19 @@ pub struct AddPlugin {
     pub default_place: PanePlace,
 }
 
+/// A loaded series plugin whose settings can appear in the palette.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SeriesPlugin {
+    /// Plugin id from the manifest.
+    pub plugin_id: String,
+    /// Display name from the manifest.
+    pub name: String,
+    /// Whether the plugin is bundled.
+    pub bundled: bool,
+    /// When the plugin was installed.
+    pub installed_at: Timestamp,
+}
+
 /// An app or chart-node setting searchable in the `#` scope or unscoped search.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PaletteSetting {
@@ -700,6 +713,8 @@ pub struct Sources<'a> {
     pub catalog_entries: &'a [CatalogEntry],
     /// Installed plugins that can be added to a chart.
     pub add_plugins: &'a [AddPlugin],
+    /// Series plugins used to identify and rank settings, without offering Add rows.
+    pub series_plugins: &'a [SeriesPlugin],
     /// Searchable app and chart-node settings.
     pub settings: &'a [PaletteSetting],
     /// Known workspace folders.

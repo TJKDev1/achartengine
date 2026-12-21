@@ -2139,6 +2139,48 @@ fn series_and_defaults() -> Vec<PaletteSetting> {
 }
 
 #[test]
+fn series_settings_rank_by_install_time_in_the_empty_settings_scope() {
+    let settings = series_and_defaults();
+    let adds = [add_plugin("achart.sma", "SMA", vec![], PanePlace::Price)];
+    let series = [
+        SeriesPlugin {
+            plugin_id: String::from("achart.line"),
+            name: String::from("Line"),
+            bundled: false,
+            installed_at: Timestamp(20),
+        },
+        SeriesPlugin {
+            plugin_id: String::from("achart.candles"),
+            name: String::from("Candlesticks"),
+            bundled: true,
+            installed_at: Timestamp(5),
+        },
+    ];
+    let sources = Sources {
+        settings: &settings,
+        add_plugins: &adds,
+        series_plugins: &series,
+        ..Sources::default()
+    };
+    let history = History::new();
+    let built = build_rows(Some(Scope::Settings), "", &qctx(&sources, &history, 100));
+    let [first, second] = built.rows.as_slice() else {
+        panic!("expected the series and SMA settings");
+    };
+    assert_eq!(first.id.as_str(), "set:series:7:wicks");
+    assert_eq!(second.id.as_str(), "set:defaults:achart.sma:period");
+    assert_eq!(
+        first.origin,
+        RowOrigin::Plugin {
+            id: String::from("achart.candles"),
+            name: String::from("Candlesticks"),
+            bundled: true,
+            installed_at: Timestamp(5),
+        }
+    );
+}
+
+#[test]
 fn series_settings_and_your_defaults_get_rows_that_set_them() {
     let settings = series_and_defaults();
     let sources = Sources {

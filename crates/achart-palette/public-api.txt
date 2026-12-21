@@ -1556,6 +1556,28 @@ impl core::marker::Unpin for achart_palette::rows::SearchProvider
 impl core::marker::UnsafeUnpin for achart_palette::rows::SearchProvider
 impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::rows::SearchProvider
 impl core::panic::unwind_safe::UnwindSafe for achart_palette::rows::SearchProvider
+pub struct achart_palette::rows::SeriesPlugin
+pub achart_palette::rows::SeriesPlugin::bundled: bool
+pub achart_palette::rows::SeriesPlugin::installed_at: achart_core::column::Timestamp
+pub achart_palette::rows::SeriesPlugin::name: alloc::string::String
+pub achart_palette::rows::SeriesPlugin::plugin_id: alloc::string::String
+impl core::clone::Clone for achart_palette::rows::SeriesPlugin
+pub fn achart_palette::rows::SeriesPlugin::clone(&self) -> Self
+impl core::cmp::Eq for achart_palette::rows::SeriesPlugin
+impl core::cmp::PartialEq for achart_palette::rows::SeriesPlugin
+pub fn achart_palette::rows::SeriesPlugin::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_palette::rows::SeriesPlugin
+pub fn achart_palette::rows::SeriesPlugin::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_palette::rows::SeriesPlugin
+impl core::marker::Forget for achart_palette::rows::SeriesPlugin
+impl core::marker::Freeze for achart_palette::rows::SeriesPlugin
+impl core::marker::Move for achart_palette::rows::SeriesPlugin
+impl core::marker::Send for achart_palette::rows::SeriesPlugin
+impl core::marker::Sync for achart_palette::rows::SeriesPlugin
+impl core::marker::Unpin for achart_palette::rows::SeriesPlugin
+impl core::marker::UnsafeUnpin for achart_palette::rows::SeriesPlugin
+impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::rows::SeriesPlugin
+impl core::panic::unwind_safe::UnwindSafe for achart_palette::rows::SeriesPlugin
 pub struct achart_palette::rows::Sources<'a>
 pub achart_palette::rows::Sources::add_plugins: &'a [achart_palette::rows::AddPlugin]
 pub achart_palette::rows::Sources::app_commands: &'a [achart_palette::rows::AppCommand]
@@ -1567,6 +1589,7 @@ pub achart_palette::rows::Sources::chart_timeframe: core::option::Option<&'a str
 pub achart_palette::rows::Sources::plugin_commands: &'a [achart_palette::rows::PluginCommand]
 pub achart_palette::rows::Sources::quotes: &'a [achart_palette::rows::SymbolQuote]
 pub achart_palette::rows::Sources::search_providers: &'a [achart_palette::rows::SearchProvider]
+pub achart_palette::rows::Sources::series_plugins: &'a [achart_palette::rows::SeriesPlugin]
 pub achart_palette::rows::Sources::settings: &'a [achart_palette::rows::PaletteSetting]
 pub achart_palette::rows::Sources::symbol_commands: &'a [alloc::string::String]
 pub achart_palette::rows::Sources::symbol_tabs: &'a [achart_palette::rows::SymbolSource]
@@ -4071,6 +4094,28 @@ impl core::marker::Unpin for achart_palette::rows::SearchProvider
 impl core::marker::UnsafeUnpin for achart_palette::rows::SearchProvider
 impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::rows::SearchProvider
 impl core::panic::unwind_safe::UnwindSafe for achart_palette::rows::SearchProvider
+pub struct achart_palette::SeriesPlugin
+pub achart_palette::SeriesPlugin::bundled: bool
+pub achart_palette::SeriesPlugin::installed_at: achart_core::column::Timestamp
+pub achart_palette::SeriesPlugin::name: alloc::string::String
+pub achart_palette::SeriesPlugin::plugin_id: alloc::string::String
+impl core::clone::Clone for achart_palette::rows::SeriesPlugin
+pub fn achart_palette::rows::SeriesPlugin::clone(&self) -> Self
+impl core::cmp::Eq for achart_palette::rows::SeriesPlugin
+impl core::cmp::PartialEq for achart_palette::rows::SeriesPlugin
+pub fn achart_palette::rows::SeriesPlugin::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_palette::rows::SeriesPlugin
+pub fn achart_palette::rows::SeriesPlugin::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_palette::rows::SeriesPlugin
+impl core::marker::Forget for achart_palette::rows::SeriesPlugin
+impl core::marker::Freeze for achart_palette::rows::SeriesPlugin
+impl core::marker::Move for achart_palette::rows::SeriesPlugin
+impl core::marker::Send for achart_palette::rows::SeriesPlugin
+impl core::marker::Sync for achart_palette::rows::SeriesPlugin
+impl core::marker::Unpin for achart_palette::rows::SeriesPlugin
+impl core::marker::UnsafeUnpin for achart_palette::rows::SeriesPlugin
+impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::rows::SeriesPlugin
+impl core::panic::unwind_safe::UnwindSafe for achart_palette::rows::SeriesPlugin
 pub struct achart_palette::Sources<'a>
 pub achart_palette::Sources::add_plugins: &'a [achart_palette::rows::AddPlugin]
 pub achart_palette::Sources::app_commands: &'a [achart_palette::rows::AppCommand]
@@ -4082,6 +4127,7 @@ pub achart_palette::Sources::chart_timeframe: core::option::Option<&'a str>
 pub achart_palette::Sources::plugin_commands: &'a [achart_palette::rows::PluginCommand]
 pub achart_palette::Sources::quotes: &'a [achart_palette::rows::SymbolQuote]
 pub achart_palette::Sources::search_providers: &'a [achart_palette::rows::SearchProvider]
+pub achart_palette::Sources::series_plugins: &'a [achart_palette::rows::SeriesPlugin]
 pub achart_palette::Sources::settings: &'a [achart_palette::rows::PaletteSetting]
 pub achart_palette::Sources::symbol_commands: &'a [alloc::string::String]
 pub achart_palette::Sources::symbol_tabs: &'a [achart_palette::rows::SymbolSource]

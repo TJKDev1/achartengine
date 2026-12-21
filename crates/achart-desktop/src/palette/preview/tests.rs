@@ -296,7 +296,11 @@ fn update(period: i64, place: PanePlace) -> PaletteEffect {
 
 #[test]
 fn the_add_scope_lists_the_loaded_compute_plugins() {
-    let app = App::new("palette-add-sources");
+    let mut app = App::new("palette-add-sources");
+    let id = app
+        .host
+        .load_series_plugin(&wasm("achart-plugin-candles"))
+        .unwrap();
     let built =
         PaletteSources::commands(&app.host, &app_commands(), &app.keymap, Platform::Windows);
     let [sma] = &built.add_plugins[..] else {
@@ -307,6 +311,13 @@ fn the_add_scope_lists_the_loaded_compute_plugins() {
     assert_eq!(&sma.schema, app.host.schema_of(SMA).unwrap(), "its inputs");
     assert_eq!(sma.default_place, PanePlace::Price);
     assert_eq!(built.sources().add_plugins, &built.add_plugins[..]);
+    let [candles] = built.sources().series_plugins else {
+        panic!("expected the candles series plugin alone");
+    };
+    assert_eq!(candles.plugin_id, id);
+    assert_eq!(candles.name, app.host.manifest(&id).unwrap().display_name());
+    assert_eq!(candles.installed_at, Timestamp(0));
+    assert!(!candles.bundled);
 }
 
 #[test]

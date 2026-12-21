@@ -36,7 +36,7 @@ use achart_draw::{Command, Rect};
 use achart_host::{Commands, Invocation, InvokeError, InvokedBy, SettingsForm, TargetState};
 use achart_palette::{
     AddPlugin, AppCommand, DrawContext, Palette, PaletteAction, PaletteEffect, PaletteSetting,
-    Placement, PluginCommand, PrimaryKey, QueryContext, SettingTarget, Sources,
+    Placement, PluginCommand, PrimaryKey, QueryContext, SeriesPlugin, SettingTarget, Sources,
 };
 
 use crate::form::panel_cursor;
@@ -608,6 +608,8 @@ pub struct PaletteSources {
     pub settings: Vec<PaletteSetting>,
     /// The plugins an Add row adds.
     pub add_plugins: Vec<AddPlugin>,
+    /// The series plugins whose settings the palette ranks.
+    pub series_plugins: Vec<SeriesPlugin>,
 }
 
 impl PaletteSources {
@@ -644,6 +646,15 @@ impl PaletteSources {
             plugin_commands: plugin_commands(host, shortcut),
             settings: Vec::new(),
             add_plugins: add_plugins(host),
+            series_plugins: host
+                .series_manifests()
+                .map(|manifest| SeriesPlugin {
+                    plugin_id: manifest.id.clone(),
+                    name: manifest.display_name().to_owned(),
+                    bundled: false,
+                    installed_at: Timestamp(0),
+                })
+                .collect(),
         }
     }
 
@@ -675,6 +686,7 @@ impl PaletteSources {
             plugin_commands: &self.plugin_commands,
             settings: &self.settings,
             add_plugins: &self.add_plugins,
+            series_plugins: &self.series_plugins,
             ..Sources::default()
         }
     }

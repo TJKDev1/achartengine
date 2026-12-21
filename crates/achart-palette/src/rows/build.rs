@@ -1390,11 +1390,22 @@ fn lookup_plugin_meta<'a>(
             entry.installed_at,
         ));
     }
-    sources
+    if let Some(command) = sources
         .plugin_commands
         .iter()
         .find(|c| c.plugin_id == plugin_id)
-        .map(|c| (c.plugin_name.as_str(), c.bundled, c.installed_at))
+    {
+        return Some((
+            command.plugin_name.as_str(),
+            command.bundled,
+            command.installed_at,
+        ));
+    }
+    sources
+        .series_plugins
+        .iter()
+        .find(|p| p.plugin_id == plugin_id)
+        .map(|p| (p.name.as_str(), p.bundled, p.installed_at))
 }
 
 /// `ws`'s row. Its hint is empty, unless another of `all` has its name: then it's the folder,
