@@ -558,6 +558,71 @@ fn remove_and_remove_plugin_persist_only_when_entries_change() {
 }
 
 #[test]
+fn stale_writers_cannot_restore_cleared_recent_rows() {
+    let folder = empty_folder("palette-history-clear-stale");
+    let path = folder.join(PALETTE_HISTORY_FILE);
+    let mut clearer = PaletteHistoryFile::open(&path).unwrap();
+    let mut writer = PaletteHistoryFile::open(&path).unwrap();
+    let old = RowId::app_command("old");
+    let first = RowId::app_command("first");
+    let second = RowId::app_command("second");
+    let pick = Sensitivity::Normal;
+    writer.record(&old, pick, Timestamp(1)).unwrap();
+    let mut cloned = writer.clone();
+    let mut opened = PaletteHistoryFile::open(&path).unwrap();
+
+    clearer.clear().unwrap();
+    assert!(!writer.remove(&old).unwrap());
+    assert!(writer.history().is_empty());
+    assert!(!path.exists());
+    cloned.record(&first, pick, Timestamp(2)).unwrap();
+    assert!(cloned.history().get(&old).is_none());
+    opened.record(&second, pick, Timestamp(3)).unwrap();
+    let saved = PaletteHistoryFile::open(&path).unwrap();
+    assert_eq!(saved, opened);
+    assert_eq!(saved.history().len(), 2);
+    assert!(saved.history().get(&first).is_some());
+    assert!(saved.history().get(&second).is_some());
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn disabled_handle_purges_plugins_added_after_open() {
+    let folder = empty_folder("palette-history-purge-stale");
+    let path = folder.join(PALETTE_HISTORY_FILE);
+    let mut disabled = PaletteHistoryFile::open(&path).unwrap();
+    disabled.set_enabled(false);
+    let mut writer = PaletteHistoryFile::empty(&path);
+    let removed = RowId::add_plugin("a");
+    let kept = RowId::add_plugin("b");
+    let command = RowId::app_command("reset");
+    for id in [&removed, &command] {
+        writer
+            .record(id, Sensitivity::Normal, Timestamp(1))
+            .unwrap();
+    }
+    let mut cloned = writer.clone();
+    let mut opened = PaletteHistoryFile::open(&path).unwrap();
+    writer
+        .record(&kept, Sensitivity::Normal, Timestamp(2))
+        .unwrap();
+    assert!(disabled.remove_plugin("a").unwrap());
+    assert!(!disabled.is_enabled());
+    assert!(disabled.history().get(&kept).is_some());
+    assert!(cloned.remove(&command).unwrap());
+    assert_eq!(cloned.history().len(), 1);
+    opened
+        .record(&command, Sensitivity::Normal, Timestamp(3))
+        .unwrap();
+    let saved = PaletteHistoryFile::open(&path).unwrap();
+    assert_eq!(saved, opened);
+    assert!(saved.history().get(&removed).is_none());
+    assert!(saved.history().get(&kept).is_some());
+    assert_eq!(saved.history().get(&command).unwrap().count, 1);
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
 fn safe_mode_reads_nothing_ignores_settings_and_never_modifies_disk() {
     let folder = empty_folder("palette-history-safe-mode");
     let path = PaletteHistoryFile::beside(&folder.join("preferences.toml"));
@@ -1379,6 +1444,7 @@ fn partial_failures_keep_successful_deletions_and_report_both_paths() {
     let id = RowId::add_plugin("a");
     file.record(&id, Sensitivity::Normal, Timestamp(1)).unwrap();
     stage(&mut file, "a").unwrap();
+    let mut stale = file.clone();
     fs::create_dir(&cache).unwrap();
     assert!(file.flush_symbols().is_err());
     assert!(file.remove_plugin("a").is_err());
@@ -1389,7 +1455,14 @@ fn partial_failures_keep_successful_deletions_and_report_both_paths() {
             .history()
             .is_empty()
     );
+    let other = RowId::app_command("other");
+    stale
+        .record(&other, Sensitivity::Normal, Timestamp(2))
+        .unwrap();
+    assert!(stale.history().get(&id).is_none());
     assert!(file.clear().is_err());
+    assert!(!path.exists());
+    assert!(!stale.remove(&other).unwrap());
     assert!(!path.exists());
     fs::create_dir(&path).unwrap();
     let error = file.clear().unwrap_err();

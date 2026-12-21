@@ -12,10 +12,12 @@
 //! [`PaletteHistoryFile::apply_settings`], clears the file with [`PaletteHistoryFile::clear`], and
 //! opens with [`PaletteHistoryFile::safe_mode`] in safe mode so nothing is read or written.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use achart_abi::Settings;
 use achart_core::Timestamp;
@@ -197,6 +199,8 @@ impl PaletteHistoryFile {
     }
 
     /// The in-memory [`History`], for ranking and Recent rows in `achart-palette`.
+    /// This snapshot can lag behind other handles. Each write applies its change to the
+    /// latest history on disk and refreshes the snapshot.
     #[must_use]
     pub fn history(&self) -> &History {
         &self.history
@@ -263,14 +267,11 @@ impl PaletteHistoryFile {
         sensitivity: Sensitivity,
         now: Timestamp,
     ) -> Result<bool, PaletteHistoryError> {
-        let mut next = self.history.clone();
-        if !next.record(id, sensitivity, now) {
+        // Let History check the pick (including symbol levels) before any disk access.
+        if !self.is_enabled() || !History::new().record(id, sensitivity, now) {
             return Ok(false);
         }
-        self.save_history(&next)?;
-        self.history = next;
-        self.warnings.clear();
-        Ok(true)
+        self.update_history(|history| history.record(id, sensitivity, now))
     }
 
     /// Records a pick of `row` at `now` and saves atomically, returning whether the history
@@ -300,20 +301,17 @@ impl PaletteHistoryFile {
 
     /// Removes one entry by `id` and saves atomically, returning whether it was present.
     ///
-    /// Does not touch disk when `id` isn't present or in safe mode.
+    /// Skips disk access in safe mode or when this handle's snapshot lacks `id`,
+    /// even if another handle has since added it.
     ///
     /// # Errors
     ///
     /// As [`record`](Self::record). Both disk and memory stay unchanged on error.
     pub fn remove(&mut self, id: &RowId) -> Result<bool, PaletteHistoryError> {
-        let mut next = self.history.clone();
-        if !next.remove(id) {
+        if self.history.get(id).is_none() {
             return Ok(false);
         }
-        self.save_history(&next)?;
-        self.history = next;
-        self.warnings.clear();
-        Ok(true)
+        self.update_history(|history| history.remove(id))
     }
 
     /// Removes a plugin from both files, even when history is disabled. Safe mode skips both.
@@ -328,21 +326,13 @@ impl PaletteHistoryFile {
         if self.safe_mode {
             return Ok(false);
         }
-        let history = self.remove_plugin_history(plugin);
+        let history = self.update_history(|history| {
+            let before = history.len();
+            history.remove_plugin(plugin);
+            history.len() != before
+        });
         let symbols = self.remove_plugin_symbols(plugin);
         combine(history, symbols)
-    }
-
-    fn remove_plugin_history(&mut self, plugin: &str) -> Result<bool, PaletteHistoryError> {
-        let mut next = self.history.clone();
-        next.remove_plugin(plugin);
-        if next.len() == self.history.len() {
-            return Ok(false);
-        }
-        self.save_history(&next)?;
-        self.history = next;
-        self.warnings.clear();
-        Ok(true)
     }
 
     /// Clears history and indexed symbols, including pending changes and damaged files.
@@ -357,13 +347,37 @@ impl PaletteHistoryFile {
         if self.safe_mode {
             return Ok(());
         }
-        let history = delete(&self.path);
+        let history = {
+            let current = generation(&self.path);
+            let _guard = current.lock().unwrap_or_else(PoisonError::into_inner);
+            delete(&self.path)
+        };
         if history.is_ok() {
             self.history.clear();
             self.warnings.clear();
         }
         let symbols = self.clear_symbols();
         combine(history, symbols).map(|_| ())
+    }
+
+    // Recent picks save immediately. Hold the path lock from read through replacement
+    // so a concurrent clear or removal can't land between them.
+    fn update_history(
+        &mut self,
+        edit: impl FnOnce(&mut History) -> bool,
+    ) -> Result<bool, PaletteHistoryError> {
+        let current = generation(&self.path);
+        let _guard = current.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut next = read_history(&self.path)?.unwrap_or_default();
+        next.history.set_enabled(self.is_enabled());
+        let changed = edit(&mut next.history);
+        if changed {
+            self.save_history(&next.history)?;
+            next.warnings.clear();
+        }
+        self.history = next.history;
+        self.warnings = next.warnings;
+        Ok(changed)
     }
 
     fn save_history(&self, history: &History) -> Result<(), PaletteHistoryError> {
@@ -373,14 +387,29 @@ impl PaletteHistoryFile {
                 path: self.path.clone(),
             });
         }
-        // Refuse to overwrite an unreadable, oversized, non-UTF-8, corrupt-header or newer file.
-        let _existing = read_history(&self.path)?;
         if let Some(folder) = self.path.parent() {
             fs::create_dir_all(folder).map_err(|error| io_error(folder, error))?;
         }
         replace_unique(&self.path, encoded.as_bytes())
             .map_err(|(path, error)| PaletteHistoryError::Io { path, error })
     }
+}
+
+// Two handles can stage pages before the first file exists. Comparing file bytes alone
+// can't tell those handles that a clear or plugin removal invalidated their pending pages.
+type Generation = Mutex<u64>;
+
+fn generation(path: &Path) -> Arc<Generation> {
+    static LIVE: Mutex<BTreeMap<PathBuf, Weak<Generation>>> = Mutex::new(BTreeMap::new());
+    let mut live = LIVE.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(current) = live.get(path).and_then(Weak::upgrade) {
+        return current;
+    }
+    // Drop old paths on registration. Loaded indexes and active writes keep their locks alive.
+    live.retain(|_, slot| slot.strong_count() != 0);
+    let current = Arc::new(Generation::default());
+    live.insert(path.to_owned(), Arc::downgrade(&current));
+    current
 }
 
 fn delete(path: &Path) -> Result<bool, PaletteHistoryError> {
