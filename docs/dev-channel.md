@@ -1,0 +1,207 @@
+# Developer control channel
+
+A tool running as the same user can inspect a desktop app and try a plugin build while the
+app runs. The app opens the channel with `Host::open_dev_channel`. Look for ` · Dev` in the
+window title. [ADR 0074](adr/0074-developer-control-channel.md) explains the access checks.
+
+## Connect
+
+Read `channel.json` in the dev folder the app chose. The host removes it when the channel
+closes. In Rust, pass the folder to `Discovery::read`, then pass the discovery record and
+your tool's name and version to `Client::connect` (see [achart-dev-channel][client]).
+
+| Field | Meaning |
+| --- | --- |
+| `format` | Integer version of this file's layout, currently 1. |
+| `protocol` | Integer version of the messages, currently 1. |
+| `app`, `engine` | Strings: the app's name and version, and the engine version. |
+| `address` | Unix socket path on macOS and Linux, named pipe name on Windows. |
+| `pid` | Host process id. On Windows check that this process serves the pipe. |
+| `token` | 64 hex digits, new each time the channel opens. Keep it out of logs. |
+
+Check the peer runs as your user before sending the token. The host accepts four connections
+at once. Within five seconds of connecting, send this line with the file's token:
+
+```json
+{"id":1,"op":"hello","token":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","protocol":1,"client":"achart-dev 0.3.0"}
+```
+
+The `ok` object gives `protocol`, `app`, `engine` and `ops`, the array of operation names
+this host answers. Check `ops` before calling an operation and ignore unfamiliar fields.
+Adding an operation, optional argument, answer field or error kind keeps the protocol version.
+Removing or renaming an operation or changing a field's meaning raises it. The host speaks
+one version. A malformed hello or version mismatch gets `bad-request`, a wrong token gets
+`refused`, and the host closes the connection in either case.
+
+## Requests and answers
+
+Send one compact UTF-8 JSON object per line, ending with a newline. Excluding the newline,
+the host reads up to 1 MiB per request and the Rust client reads up to 16 MiB per answer.
+The host answers in order, repeating the unsigned 64-bit `id` you chose:
+
+```json
+{"id":2,"op":"plugins.reload","args":{"plugin":"ind.nope"}}
+{"id":2,"error":{"kind":"not-found","message":"no plugin ind.nope is linked"}}
+```
+
+On success the answer has `ok` in place of `error`. The entries below describe the fields
+inside `ok`. A top-level `step` there is the last step's time in nanoseconds since the Unix
+epoch, or `null` until the first step after opening. Node ids are nonnegative integers.
+
+Every operation accepts an optional `args` object. A non-object, missing required argument,
+wrong type or out-of-range count gets `bad-request`. A request the host can't parse gets
+`bad-request` with id 0. A second hello gets `bad-request`. An unknown name gets `unknown-op`;
+`record.start`, `record.stop`, `record.list` and `render.chart` get `unsupported` on this host.
+Show the error's `message` even for a `kind` you don't know. The entries list further errors.
+
+For `logs.read` and single-node `usage.read`, start without a cursor. On the next request
+send the returned `session` string and pass `next` as `after` (exclusive, default 0).
+A page starts with the oldest retained entries after that number. A different session or
+a cursor beyond the newest entry restarts the read with `reset:true`. The count `dropped`
+tells how many entries expired before you could read them. Both histories keep 1,000 entries
+(log lines across plugins, updates per node). An optional integer `limit` must be 0 to 1,000.
+
+### `app.info`
+
+```json
+{"id":3,"op":"app.info"}
+```
+
+No arguments. Returns `step`, `app`, `engine`, the dev folder path `folder` and `windows`.
+Each window has a numeric `key`, a `title` and arrays of chart ids (`charts`) and panel node
+ids (`panels`). Both arrays are empty when the app supplies no layout. No further errors.
+
+### `commands.list`
+
+```json
+{"id":4,"op":"commands.list"}
+```
+
+No arguments. Returns `commands`, each with the plugin id `plugin`, command `id`, `title`
+and booleans `toggle` and `parameters` (has a parameter schema). The list omits app and
+shell commands, commands marked sensitive and all commands of sensitive plugins. A plugin
+is sensitive if it asks for orders (paper or live) or secrets, even if the user denies them.
+No further errors.
+
+### `commands.run`
+
+```json
+{"id":5,"op":"commands.run","args":{"plugin":"dev.lines","command":"set-width","arguments":{"width":2}}}
+```
+
+Pass the string ids `plugin` and `command` from `commands.list`. Optional `arguments` maps
+parameter names to booleans, numbers or strings. Returns `plugin` and `command` when the bus
+accepts the invocation. A node may still fail to receive it. A missing plugin or command gets
+`not-found`, a shell or sensitive plugin or sensitive command gets `refused`, and a bus
+error such as a schema mismatch gets `failed`.
+
+### `graph.hash`
+
+```json
+{"id":6,"op":"graph.hash","args":{"nodes":[3,7]}}
+```
+
+Pass an optional array of node ids `nodes` or omit it for all nodes. Returns `step` and
+`nodes`, sorted by `id` without duplicates. Each entry has `id` and `hash`, the node's
+output hash as 16 lowercase hex digits. Any missing node fails the request with `not-found`.
+
+### `graph.nodes`
+
+```json
+{"id":7,"op":"graph.nodes"}
+```
+
+No arguments. Returns `step` and `nodes` sorted by `id`. Each entry has `id`, `kind`,
+`plugin` (loaded plugin id or `null`), `owner` (`{"chart":1}`, `{"window":2}` or `null`),
+`settings` and `inputs`. Each input names its destination `port`, source node `from`,
+`from_port` and `edge` (`forward` or `feedback`). No further errors.
+
+Sensitive plugins show `null` for settings. Otherwise settings map names to values, or
+`{"undecodable":true}` if decoding failed. Free text and unknown strings appear as byte
+lengths such as `{"length":12}` unless the channel linked the plugin. Choices, colours,
+line styles and columns keep their values.
+
+### `logs.read`
+
+```json
+{"id":8,"op":"logs.read","args":{"plugin":"ind.sma","node":3,"after":40,"limit":20}}
+```
+
+Optional filters `plugin` (string id) and `node` combine. The default limit is 200.
+Returns `step`, `session`, `reset`, `next`, `dropped` and `lines`. Each line has a number
+`n`, `level` (`trace`, `debug`, `info`, `warn` or `error`), `message`, `plugin` and
+nullable `step` and `node`. The cursor advances past skipped lines too.
+
+The host includes lines from linked plugins and loaded non-sensitive plugins. Naming an
+unlinked sensitive plugin gets `refused` and naming an unknown plugin gets `not-found`.
+
+### `plugins.list`
+
+```json
+{"id":9,"op":"plugins.list"}
+```
+
+No arguments. Returns `plugins` sorted by `id`. Each entry has `id`, `linked` (boolean),
+`path` (source path or `null`) and `state`: `"compiling"`, `"waiting-for-user"`, `"loaded"`,
+`"unloaded"` or an object such as `{"failed":"the user refused the plugin"}`. A pending
+first install shows `linked:true` even though reload and unload must wait for a decision.
+
+Loaded entries also have `version`, `roles`, `sensitive`, permission arrays `asked` and
+`granted` (for example `["storage",{"net":["example.org"]}]`), and `last_error` (string
+or `null`). A failed reload can leave the old module `"loaded"` with the reason in
+`last_error`. No further errors.
+
+### `plugins.load`
+
+```json
+{"id":10,"op":"plugins.load","args":{"path":"/tmp/ind.sma.wasm"}}
+```
+
+Pass the absolute `path` of a Wasm plugin. A relative path gets `bad-request`. The host
+links the manifest id to that path and installs under `plugins` in the dev folder.
+It returns `plugin` and `state`: `"compiling"` or `"waiting-for-user"`. Check `plugins.list`
+for the outcome. Only the user can answer a prompt. A plugin asking for nothing skips
+the prompt, as does a non-sensitive plugin with a previous approval and no new requests.
+
+Replacing an unlinked plugin the app has loaded or is compiling gets `refused`.
+An open permission prompt gets `busy`. File, installation or startup errors get `failed`.
+
+### `plugins.reload`
+
+```json
+{"id":11,"op":"plugins.reload","args":{"plugin":"ind.sma"}}
+```
+
+Pass the linked `plugin` id as a string. The host rereads the linked file and returns
+`plugin` and `state` under the same prompt rules as `plugins.load`. The old module keeps
+running while the new build compiles. An unlinked id gets `not-found`, an open prompt gets
+`busy`, and a changed manifest id or a file, installation or startup error gets `failed`.
+
+### `plugins.unload`
+
+```json
+{"id":12,"op":"plugins.unload","args":{"plugin":"ind.sma"}}
+```
+
+Pass the linked `plugin` id as a string. The host removes its nodes in one undo step,
+forgets the link and removes the dev install. Returns `plugin` and the count `removed_nodes`
+(zero for a plugin that never loaded). An unlinked id gets `not-found`. A loaded plugin
+asking for orders gets `refused`: remove it in the window. An unload or removal error gets
+`failed`.
+
+### `usage.read`
+
+```json
+{"id":13,"op":"usage.read","args":{"node":3,"limit":10}}
+```
+
+Omit `node` to get `step` and `nodes`, each with `node` and its `newest` update or `null`.
+This form ignores paging arguments. Pass a metered `node` id to get `step`, `node`,
+`session`, `reset`, `next`, `dropped` and an array of updates in `usage`. The default limit
+is 1,000. A nonzero cursor before the node's starting cursor also resets the read.
+An id with no metered history gets `not-found`.
+
+Each update has a number `n`, its `step` time, the plugin's `fuel` and elapsed wall-clock
+`ticks` in the meter's units. Either measurement can be `null` when unavailable.
+
+[client]: https://github.com/TJKDev1/achartengine/blob/main/crates/achart-dev-channel/src/lib.rs

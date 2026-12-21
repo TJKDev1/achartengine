@@ -4,6 +4,7 @@
 
 - [Design](DESIGN.md)
 - [Your first plugin](guide/first-plugin.md)
+- [Developer control channel](dev-channel.md)
 - [Glossary](GLOSSARY.md)
 - [Style](STYLE.md)
 - [Contributing](CONTRIBUTING.md)

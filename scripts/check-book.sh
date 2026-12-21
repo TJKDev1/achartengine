@@ -36,6 +36,15 @@ if [ "$has_missing_page" -ne 0 ] || [ "$has_missing_file" -ne 0 ]; then
   exit 1
 fi
 
+# The hello lists the operations a client can call. Each has a level-three heading in the reference.
+host_ops=$(sed -n '/^pub(crate) const OPERATIONS:/,/^];/p' crates/achart-desktop/src/dev_channel.rs |
+  grep -oE '"[^"]+"' | tr -d '"' | sort)
+book_ops=$(sed -n 's/^### `\([^`]*\)`$/\1/p' docs/dev-channel.md | sort)
+if ! diff -u <(echo "$host_ops") <(echo "$book_ops"); then
+  echo "docs/dev-channel.md must list each operation in the host's hello once" >&2
+  exit 1
+fi
+
 rm -rf target/book
 mdbook build docs
 # mdBook's 404 page links to the site root, which only exists once deployed.
