@@ -54,6 +54,25 @@ fn committed_text_replaces_the_selection_and_each_edit_sends_the_whole_text() {
 }
 
 #[test]
+fn committed_text_stays_on_one_line() {
+    let mut panel = named("old");
+    let pasted = "BTC\r\nETH\t€\nA\rB\u{85}C\u{2028}D\u{2029}E\0\u{1b}\u{7f}  F";
+    assert_eq!(
+        panel.text(&commit(pasted)).messages,
+        [typed("BTC ETH € A B C D E  F")]
+    );
+}
+
+#[test]
+fn caret_follows_the_filtered_insert_before_the_suffix() {
+    let mut panel = named("ab");
+    panel.inputs(&[key(NamedKey::End), key(NamedKey::ArrowLeft)]);
+    panel.text(&commit("é\r\n\0"));
+    panel.text(&commit("!"));
+    assert_eq!(panel.state.name, "aé !b");
+}
+
+#[test]
 fn enter_submits_a_field_that_asks_for_it() {
     let mut panel = crate::testing::fixed(|| {
         let mut field = Widget::text_field(Key(1), "Symbol", "btc", Message::Typed);

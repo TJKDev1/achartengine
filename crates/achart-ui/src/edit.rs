@@ -103,9 +103,21 @@ pub(crate) fn replace(text: &str, caret: Caret, insert: &str) -> (String, Caret)
     let after = text.get(end..).unwrap_or_default();
     let mut edited = String::with_capacity(before.len() + insert.len() + after.len());
     edited.push_str(before);
-    edited.push_str(insert);
+    let mut chars = insert.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\r' => {
+                chars.next_if_eq(&'\n');
+                edited.push(' ');
+            }
+            '\n' | '\t' | '\u{85}' | '\u{2028}' | '\u{2029}' => edited.push(' '),
+            ch if ch.is_control() => {}
+            ch => edited.push(ch),
+        }
+    }
+    let caret = Caret::at(edited.len());
     edited.push_str(after);
-    (edited, Caret::at(before.len() + insert.len()))
+    (edited, caret)
 }
 
 /// Applies an edit key to `text`. Commands go with Control or the Command key, and moving or
