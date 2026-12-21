@@ -207,8 +207,14 @@ impl Host {
     ///
     /// [`DesktopError::Series`] if the graph refuses the edit.
     pub fn release_series_drag(&mut self, id: SeriesId) -> Result<bool, DesktopError> {
+        let version = self
+            .graph
+            .series(id)
+            .and_then(|series| self.series_kinds.get(&series.kind))
+            .and_then(SeriesKind::schema)
+            .map(|schema| schema.version);
         self.series
-            .release(&mut self.graph, id)
+            .release_with_version(&mut self.graph, id, version)
             .map_err(DesktopError::Series)
     }
 }

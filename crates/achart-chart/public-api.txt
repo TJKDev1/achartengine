@@ -211,6 +211,7 @@ pub fn achart_chart::SeriesInstances::drop_kind(&mut self, &str)
 pub fn achart_chart::SeriesInstances::end_frame(&mut self)
 pub fn achart_chart::SeriesInstances::new() -> Self
 pub fn achart_chart::SeriesInstances::release(&mut self, &mut achart_core::graph::Graph, achart_core::series::SeriesId) -> core::result::Result<bool, achart_core::series::SeriesError>
+pub fn achart_chart::SeriesInstances::release_with_version(&mut self, &mut achart_core::graph::Graph, achart_core::series::SeriesId, core::option::Option<u32>) -> core::result::Result<bool, achart_core::series::SeriesError>
 pub fn achart_chart::SeriesInstances::set_clock(&mut self, achart_chart::Clock, u64)
 pub fn achart_chart::SeriesInstances::take_problems(&mut self) -> alloc::vec::Vec<achart_chart::SeriesProblem>
 impl core::default::Default for achart_chart::SeriesInstances
