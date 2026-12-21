@@ -130,6 +130,34 @@ fn active_and_inactive_rules_upgrade_before_build_and_back_up_on_overwrite() {
 }
 
 #[test]
+fn a_rule_only_in_redo_still_checks_its_saved_version() {
+    let mut host = reopening_host(&empty_folder("redo-layer-version"), &[PLUGINS[1]]);
+    let target = rule(
+        &mut host,
+        TargetScope::Defaults,
+        Variant::Symbol("ETH".into()),
+        &Settings::new().with("length", 41_i64),
+    );
+    assert!(host.undo().unwrap().is_step());
+    let mut graph = host.graph().save();
+    assert!(!graph.layers.contains_key(&target.key()));
+    let history = graph.history.clone();
+    assert_eq!(host.check_layer_history(&mut graph), None);
+    assert_eq!(graph.history, history);
+
+    upgrade(&mut host);
+    assert_eq!(
+        host.check_layer_history(&mut graph),
+        Some(HistoryDropped::SettingsVersion {
+            kind: SMA.into(),
+            saved: 1,
+            installed: 2,
+        })
+    );
+    assert!(graph.history.redo.is_empty());
+}
+
+#[test]
 fn implicit_values_migrate_without_creating_a_layer_or_overwriting_on_save_as() {
     let folder = empty_folder("open-implicit");
     fs::create_dir_all(&folder).unwrap();
