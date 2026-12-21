@@ -96,24 +96,29 @@ impl ThemeLayers {
         for (layer, given) in texts.iter().enumerate() {
             let file = ThemeFile::parse(given.name, given.text)
                 .map_err(|error| ThemeError::File { layer, error })?;
+            // A later file error takes precedence over a bad base.
+            if bad_base.is_some() {
+                continue;
+            }
             if layer == 0 {
-                if let Some(base) = file.base {
-                    if let Some(named) = BuiltIn::from_name(&base) {
-                        builtin = named;
-                    } else {
-                        bad_base = Some(ThemeError::Base { layer, base });
-                    }
-                }
+                let base = file.base.as_deref().unwrap_or(BuiltIn::Default.name());
+                let Some(named) = BuiltIn::from_name(base) else {
+                    bad_base = Some(ThemeError::Base {
+                        layer,
+                        base: base.to_owned(),
+                    });
+                    continue;
+                };
+                builtin = named;
                 stack.layers = builtin.layers();
                 stack.under = stack.layers.len();
                 stack.fixed = builtin.only_mode();
-            } else if bad_base.is_none()
-                && let Some(base) = file.base
+            } else if let Some(base) = file.base
                 && base != builtin.name()
-                && !stack
-                    .layers
+                && !texts
+                    .get(..layer)
+                    .unwrap_or_default()
                     .iter()
-                    .skip(stack.under)
                     .any(|lower| lower.name == base)
             {
                 bad_base = Some(ThemeError::Base { layer, base });
@@ -127,7 +132,6 @@ impl ThemeLayers {
             }
             stack.layers.push(file.layer);
         }
-        // File errors take precedence over a bad base, even in a later layer.
         bad_base.map_or(Ok(stack), Err)
     }
 
