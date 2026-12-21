@@ -165,8 +165,9 @@ impl Appearance {
     /// # Errors
     ///
     /// [`PreferencesError::Io`] if the preferences file can't be read or written or changed into
-    /// one with damaged lines, and [`PreferencesError::Version`] or [`PreferencesError::TooLarge`]
-    /// if it changed on disk into an unreadable layout or size. Nothing changes then.
+    /// one with damaged lines, [`PreferencesError::Version`] for an unsupported file version, or
+    /// [`PreferencesError::TooLarge`] if the file on disk or the proposed save exceeds
+    /// [`Preferences::MAX_BYTES`]. Nothing changes then.
     pub fn reset(preferences: &mut Preferences) -> Result<(), PreferencesError> {
         preferences.reset_app_values(&[THEME_SETTING, OVERLAYS_SETTING, MODE_SETTING])
     }
