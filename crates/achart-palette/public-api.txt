@@ -1771,6 +1771,8 @@ pub fn achart_palette::symbol_index::SymbolIndex::touch(&mut self, &str, &str, a
 impl achart_palette::symbol_index::SymbolIndex
 pub fn achart_palette::symbol_index::SymbolIndex::decode(&[u8]) -> core::option::Option<Self>
 pub fn achart_palette::symbol_index::SymbolIndex::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::catalog::CatalogError>
+impl core::clone::Clone for achart_palette::symbol_index::SymbolIndex
+pub fn achart_palette::symbol_index::SymbolIndex::clone(&self) -> Self
 impl core::default::Default for achart_palette::symbol_index::SymbolIndex
 pub fn achart_palette::symbol_index::SymbolIndex::default() -> Self
 impl core::fmt::Debug for achart_palette::symbol_index::SymbolIndex
@@ -4385,6 +4387,8 @@ pub fn achart_palette::symbol_index::SymbolIndex::touch(&mut self, &str, &str, a
 impl achart_palette::symbol_index::SymbolIndex
 pub fn achart_palette::symbol_index::SymbolIndex::decode(&[u8]) -> core::option::Option<Self>
 pub fn achart_palette::symbol_index::SymbolIndex::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::catalog::CatalogError>
+impl core::clone::Clone for achart_palette::symbol_index::SymbolIndex
+pub fn achart_palette::symbol_index::SymbolIndex::clone(&self) -> Self
 impl core::default::Default for achart_palette::symbol_index::SymbolIndex
 pub fn achart_palette::symbol_index::SymbolIndex::default() -> Self
 impl core::fmt::Debug for achart_palette::symbol_index::SymbolIndex

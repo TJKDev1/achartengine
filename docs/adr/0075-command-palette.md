@@ -499,6 +499,16 @@ count and the time of its last use, at most 200 of them, oldest first out. It ho
 text, no provider row and no sensitive command. The user can turn the history off and clear it
 in the app's settings, and safe mode reads none of it.
 
+The same setting controls the local symbol index. Turning history off stops collecting and
+searching indexed symbols. The file stays in place so turning history back on restores access.
+Clear history removes both files, even when history is off. Safe mode neither reads nor changes
+either file. Removing a plugin purges its entries from both files even if it has no Recent rows.
+
+The host stages accepted catalog pages and successful uses in memory and flushes a batch when
+the picker or palette closes and before shutdown. `palette-history.symbols` holds at most 20,000
+entries with their latest return or use time. It keeps no queries or page cursors. Each file is
+replaced separately, so a failed clear or plugin removal reports which files need a retry.
+
 The palette's other state is app settings in a schema no screen shows (DESIGN §4.7): the sources
 pinned in `@`, each provider's "search as you type", and what each Ask provider shares. "Search
 as you type" is a list of the plugin ids that have it on. What Ask shares is two lists, the

@@ -1260,3 +1260,167 @@ fn debug_and_equality_are_deterministic_across_writes_and_line_endings() {
     );
     fs::remove_dir_all(folder).unwrap();
 }
+
+fn stage(file: &mut PaletteHistoryFile, plugin: &str) -> Result<bool, PaletteHistoryError> {
+    use achart_abi::catalog::{Entry, EntryKind, Page};
+    let page = Page {
+        entries: vec![Entry {
+            id: "pair".into(),
+            title: "BTC/USD".into(),
+            detail: "Spot".into(),
+            kind: EntryKind::Symbol("BTC".into()),
+            settings: Settings::new(),
+            timeframes: vec![],
+        }],
+        next: Some(vec![1, 2]),
+    };
+    file.record_symbol_page(plugin, &page, Timestamp(1))
+}
+
+#[test]
+fn symbol_batches_survive_restart_and_obey_preferences() {
+    let folder = empty_folder("palette-symbol-batch");
+    let path = folder.join("custom.history");
+    let mut file = PaletteHistoryFile::open(&path).unwrap();
+    let cache = folder.join("custom.history.symbols");
+    assert_eq!(file.symbol_index_path(), cache);
+    assert!(stage(&mut file, "").is_err());
+    assert!(!file.touch_symbol("a", "pair", Timestamp(3)).unwrap());
+    assert!(!file.flush_symbols().unwrap());
+    assert!(stage(&mut file, "a").unwrap());
+    assert!(file.touch_symbol("a", "pair", Timestamp(5)).unwrap());
+    assert!(!cache.exists());
+    assert!(file.flush_symbols().unwrap());
+    assert!(!file.flush_symbols().unwrap());
+    assert_eq!(file_names(&folder), ["custom.history.symbols"]);
+    let mut file = PaletteHistoryFile::open(&path).unwrap();
+    file.apply_settings(&Settings::new().with(PALETTE_HISTORY_SETTING, false));
+    assert!(file.symbol_index().unwrap().is_none());
+    assert!(!stage(&mut file, "b").unwrap());
+    assert!(!file.touch_symbol("a", "pair", Timestamp(9)).unwrap());
+    file.apply_settings(&Settings::new());
+    let index = file.symbol_index().unwrap().unwrap();
+    assert_eq!(index.entries().len(), 1);
+    assert_eq!(index.get("a", "pair").unwrap().1, Timestamp(5));
+    assert!(stage(&mut file, "b").unwrap());
+    file.set_enabled(false);
+    assert!(file.symbol_index().unwrap().is_none());
+    assert!(!file.flush_symbols().unwrap());
+    assert!(file.remove_plugin("a").unwrap());
+    let mut disk = PaletteHistoryFile::open(&path).unwrap();
+    assert_eq!(disk.symbol_index().unwrap().unwrap().entries().len(), 0);
+    file.set_enabled(true);
+    assert!(file.flush_symbols().unwrap());
+    let mut disk = PaletteHistoryFile::open(&path).unwrap();
+    let index = disk.symbol_index().unwrap().unwrap();
+    assert!(index.get("a", "pair").is_none());
+    assert!(index.get("b", "pair").is_some());
+    assert!(
+        PaletteHistoryFile::open(&path)
+            .unwrap()
+            .remove_plugin("b")
+            .unwrap()
+    );
+    assert_eq!(
+        PaletteHistoryFile::open(&path)
+            .unwrap()
+            .symbol_index()
+            .unwrap()
+            .unwrap()
+            .entries()
+            .len(),
+        0
+    );
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn damaged_cache_blocks_updates_but_safe_mode_skips_it_and_clear_resets_it() {
+    let folder = empty_folder("palette-symbol-guard");
+    fs::create_dir_all(&folder).unwrap();
+    let path = folder.join(PALETTE_HISTORY_FILE);
+    let mut file = PaletteHistoryFile::open(&path).unwrap();
+    let cache = file.symbol_index_path();
+    stage(&mut file, "a").unwrap();
+    for bytes in [
+        b"ASI\x02\0\0".to_vec(),
+        vec![0xff],
+        vec![0; achart_palette::MAX_SYMBOL_INDEX_BYTES + 1],
+    ] {
+        fs::write(&cache, &bytes).unwrap();
+        let mut fresh = PaletteHistoryFile::open(&path).unwrap();
+        assert!(fresh.symbol_index().is_err());
+        assert!(stage(&mut fresh, "b").is_err());
+        assert!(file.flush_symbols().is_err());
+        let mut safe = PaletteHistoryFile::safe_mode(&path);
+        safe.set_enabled(true);
+        assert!(safe.symbol_index().unwrap().is_none());
+        assert!(!stage(&mut safe, "a").unwrap());
+        assert!(!safe.touch_symbol("a", "pair", Timestamp(2)).unwrap());
+        assert!(!safe.remove_plugin("a").unwrap());
+        assert!(!safe.flush_symbols().unwrap());
+        safe.clear().unwrap();
+        assert_eq!(fs::read(&cache).unwrap(), bytes);
+    }
+    file.set_enabled(false);
+    file.clear().unwrap();
+    assert!(!cache.exists());
+    file.set_enabled(true);
+    assert!(!file.flush_symbols().unwrap());
+    assert_eq!(file.symbol_index().unwrap().unwrap().entries().len(), 0);
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn partial_failures_keep_successful_deletions_and_report_both_paths() {
+    let folder = empty_folder("palette-symbol-partial");
+    let path = folder.join(PALETTE_HISTORY_FILE);
+    let mut file = PaletteHistoryFile::open(&path).unwrap();
+    let cache = file.symbol_index_path();
+    let id = RowId::add_plugin("a");
+    file.record(&id, Sensitivity::Normal, Timestamp(1)).unwrap();
+    stage(&mut file, "a").unwrap();
+    fs::create_dir(&cache).unwrap();
+    assert!(file.flush_symbols().is_err());
+    assert!(file.remove_plugin("a").is_err());
+    assert!(file.history().is_empty());
+    assert!(
+        PaletteHistoryFile::open(&path)
+            .unwrap()
+            .history()
+            .is_empty()
+    );
+    assert!(file.clear().is_err());
+    assert!(!path.exists());
+    fs::create_dir(&path).unwrap();
+    let error = file.clear().unwrap_err();
+    assert!(matches!(error, PaletteHistoryError::Both { .. }));
+    assert!(error.to_string().contains("palette-history.symbols"));
+    assert!(error.source().is_some());
+    fs::remove_dir(&cache).unwrap();
+    assert!(file.flush_symbols().unwrap());
+    assert_eq!(file.symbol_index().unwrap().unwrap().entries().len(), 0);
+    stage(&mut file, "b").unwrap();
+    assert!(file.clear().is_err());
+    assert!(!cache.exists());
+    assert!(!file.flush_symbols().unwrap());
+    assert_eq!(file.symbol_index().unwrap().unwrap().entries().len(), 0);
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn stale_flush_cannot_restore_cleared_or_removed_symbols() {
+    let folder = empty_folder("palette-symbol-stale");
+    let path = folder.join(PALETTE_HISTORY_FILE);
+    let mut file = PaletteHistoryFile::open(&path).unwrap();
+    stage(&mut file, "a").unwrap();
+    file.flush_symbols().unwrap();
+    let mut stale = file.clone();
+    stage(&mut stale, "b").unwrap();
+    file.remove_plugin("a").unwrap();
+    assert!(stale.flush_symbols().is_err());
+    file.clear().unwrap();
+    assert!(stale.flush_symbols().is_err());
+    assert!(!file.symbol_index_path().exists());
+    fs::remove_dir_all(folder).unwrap();
+}

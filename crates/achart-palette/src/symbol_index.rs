@@ -25,7 +25,7 @@ type Key = (String, String);
 ///
 /// At capacity the least recently returned or used entry goes first, including the incoming
 /// entry. Ties evict the lexicographically smallest (plugin id, entry id) pair.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct SymbolIndex {
     entries: BTreeMap<Key, (Entry, Timestamp)>,
     // One record per key so eviction never scans the catalog or accumulates stale timestamps.
