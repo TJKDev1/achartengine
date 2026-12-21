@@ -1,2 +1,3 @@
-- **draw:** A chart's theme can set its own font families. Label measurement and gutter
-  widths follow the chart's font and weight (#383).
+- **draw:** Chart text now carries the chart's font families into drawing and measurement.
+  Canvas uses them for labels and gutter widths (#383). The native renderer still uses
+  Inter Regular (#87).
