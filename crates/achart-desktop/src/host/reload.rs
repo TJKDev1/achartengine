@@ -197,6 +197,7 @@ impl Host {
         if !self.is_reloadable(plugin) {
             return Err(DesktopError::UnknownPlugin(plugin.to_owned()));
         }
+        self.remember_workspace_losses(plugin);
         let mut reloaded = Reloaded::default();
         if let Some(series) = reload.series {
             reloaded.series = self.swap_series_module(plugin, series, module.clone());

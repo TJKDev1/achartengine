@@ -1,7 +1,7 @@
 //! Opening and saving a workspace: a folder holding `workspace.json` and each plugin's store
 //! (ADR 0010, ADR 0035, ADR 0055).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -203,6 +203,8 @@ pub(crate) struct WorkspaceFile {
     layers: BTreeMap<Vec<u8>, SettingsLayer>,
     // Losses on open still need a backup if the user later removes the layer or plugin.
     lost: BTreeMap<Vec<u8>, (String, u32)>,
+    // Schema versions that would drop values from the saved layer at each key.
+    lossy_upgrades: BTreeMap<Vec<u8>, BTreeSet<u32>>,
     backups: Vec<PathBuf>,
 }
 
@@ -253,6 +255,31 @@ impl Host {
         &self.workspace_file.backups
     }
 
+    pub(crate) fn remember_workspace_losses(&mut self, plugin: &str) {
+        let Ok(schema) = self.schema_of(plugin) else {
+            return;
+        };
+        let version = schema.version;
+        // An edit may be undone now and redone after unload. Check the original
+        // layers here and let the graph at save time decide which upgrades survived.
+        let mut keys = Vec::new();
+        for (key, old) in &self.workspace_file.layers {
+            if let Some(target) = LayerTarget::from_key(key, old.scope)
+                && target.plugin == plugin
+                && target.migration_drops_values(schema, old)
+            {
+                keys.push(key.clone());
+            }
+        }
+        for key in keys {
+            self.workspace_file
+                .lossy_upgrades
+                .entry(key)
+                .or_default()
+                .insert(version);
+        }
+    }
+
     fn keep_workspace(
         &self,
         folder: &Path,
@@ -278,10 +305,17 @@ impl Host {
             if old.version == new.version {
                 continue;
             }
-            if let Some(target) = LayerTarget::from_key(key, old.scope)
-                && let Ok(schema) = self.schema_of(&target.plugin)
-                && schema.version == new.version
-                && target.migration_drops_values(schema, old)
+            let Some(target) = LayerTarget::from_key(key, old.scope) else {
+                continue;
+            };
+            let remembered = source
+                .lossy_upgrades
+                .get(key)
+                .is_some_and(|versions| versions.contains(&new.version));
+            if remembered
+                || self.schema_of(&target.plugin).is_ok_and(|schema| {
+                    schema.version == new.version && target.migration_drops_values(schema, old)
+                })
             {
                 losses
                     .entry((target.plugin, old.version))
@@ -390,7 +424,7 @@ impl Host {
             bytes: text.into_bytes(),
             layers: source_layers,
             lost: losses_on_open(&migrated_layers),
-            backups: Vec::new(),
+            ..WorkspaceFile::default()
         };
         self.set_shell_states(workspace.shells);
         let _restarted = self.restart_shell_in_place();
@@ -484,8 +518,8 @@ impl Host {
     /// place.
     ///
     /// When a layer moves to the installed schema's version and migration drops values,
-    /// saving over the source keeps the original beside it. Migrations after open need the
-    /// plugin's schema at save time. See [`Self::workspace_migration_backups`].
+    /// saving over the source keeps the original beside it, even if the plugin has since
+    /// unloaded. See [`Self::workspace_migration_backups`].
     ///
     /// Every file is written beside the one it replaces and flushed to disk before any is renamed
     /// over its old file, `workspace.json` last. Only then are the stores in `plugins` of plugins
@@ -542,8 +576,14 @@ impl Host {
             };
             Ok((destination, backups))
         })?;
+        // Saving with an edit undone leaves the original layer at risk on redo.
+        let mut lossy_upgrades = std::mem::take(&mut self.workspace_file.lossy_upgrades);
+        lossy_upgrades.retain(|key, _| {
+            self.workspace_file.layers.get(key) == workspace.graph.layers.get(key)
+        });
         self.workspace_file = WorkspaceFile {
             folder: destination,
+            lossy_upgrades,
             bytes: files.pop().map_or_else(Vec::new, |(_, bytes)| bytes),
             layers: workspace.graph.layers,
             lost: BTreeMap::new(),

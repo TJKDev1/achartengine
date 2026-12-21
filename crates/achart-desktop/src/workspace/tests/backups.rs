@@ -218,6 +218,78 @@ fn resetting_the_last_field_keeps_values_dropped_by_migration() {
 }
 
 #[test]
+fn unloading_a_late_plugin_keeps_the_original_when_an_edit_drops_values() {
+    let folder = empty_folder("workspace-backup-late-plugin");
+    let mut host = reopening_host(&folder.join("stores"), &[PLUGINS[1]]);
+    let old = Settings::new().with("obsolete", 42_i64);
+    host.set_settings_layer(&rule("BTC"), &old).unwrap();
+    host.save_workspace(&folder, &[]).unwrap();
+    let path = folder.join(WORKSPACE_FILE);
+    let original = fs::read(&path).unwrap();
+
+    let mut host = reopening_host(&folder.join("late-stores"), &[]);
+    host.open_workspace(&folder).unwrap();
+    host.load_plugin(&super::wasm(PLUGINS[1]), &[]).unwrap();
+    host.set_schema_for_test(SMA, SMA_2.to_schema());
+    edit(&mut host, "BTC");
+    host.unload_plugin_keeping(SMA).unwrap();
+    host.save_workspace(&folder, &[]).unwrap();
+
+    let backup = folder.join(BACKUP);
+    assert_eq!(
+        host.workspace_migration_backups(),
+        std::slice::from_ref(&backup)
+    );
+    assert_eq!(fs::read(backup).unwrap(), original);
+    let saved = achart_workspace::Workspace::from_json(&fs::read_to_string(path).unwrap()).unwrap();
+    assert_eq!(
+        saved
+            .workspace
+            .graph
+            .layers
+            .get(&rule("BTC").key())
+            .unwrap()
+            .version,
+        2
+    );
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn an_unloaded_schema_only_protects_its_own_upgrade() {
+    let folder = empty_folder("workspace-backup-other-version");
+    let mut host = open_old(&folder);
+    edit(&mut host, "BTC");
+    host.unload_plugin_keeping(SMA).unwrap();
+    let key = rule("BTC").key();
+    let mut layer = host.graph().layer(&key).unwrap().clone();
+    layer.version = 3;
+    host.graph_mut().set_layer(key, layer).unwrap();
+    host.save_workspace(&folder, &[]).unwrap();
+    assert!(host.workspace_migration_backups().is_empty());
+    assert!(!folder.join(BACKUP).exists());
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn replacing_a_saved_layer_forgets_losses_for_its_previous_values() {
+    let folder = empty_folder("workspace-backup-replaced-layer");
+    let mut host = open_old(&folder);
+    host.unload_plugin_keeping(SMA).unwrap();
+    host.load_plugin(&super::wasm(PLUGINS[1]), &[]).unwrap();
+    // The original plugin writes a valid period at version 1.
+    edit(&mut host, "BTC");
+    host.save_workspace(&folder, &[]).unwrap();
+    host.set_schema_for_test(SMA, SMA_2.to_schema());
+    edit(&mut host, "BTC");
+    host.unload_plugin_keeping(SMA).unwrap();
+    host.save_workspace(&folder, &[]).unwrap();
+    assert!(host.workspace_migration_backups().is_empty());
+    assert!(!folder.join(BACKUP).exists());
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
 fn only_a_saved_version_change_that_loses_values_needs_a_copy() {
     let folder = empty_folder("workspace-backup-undo");
     let mut host = open_old(&folder);
@@ -229,6 +301,7 @@ fn only_a_saved_version_change_that_loses_values_needs_a_copy() {
         host.undo().unwrap(),
         achart_core::Walked::Step { .. }
     ));
+    host.unload_plugin_keeping(SMA).unwrap();
     host.save_workspace(&folder, &[]).unwrap();
     let backup = folder.join(BACKUP);
     assert!(!backup.exists());
@@ -237,6 +310,7 @@ fn only_a_saved_version_change_that_loses_values_needs_a_copy() {
         host.redo().unwrap(),
         achart_core::Walked::Step { .. }
     ));
+    host.load_plugin(&super::wasm(PLUGINS[1]), &[]).unwrap();
     fs::write(&backup, &original).unwrap();
     host.save_workspace(&folder, &[]).unwrap();
     assert_eq!(host.workspace_migration_backups(), &[backup]);
@@ -249,6 +323,7 @@ fn save_as_leaves_the_original_in_place() {
     let mut host = open_old(&folder);
     let destination = folder.join("other");
     edit(&mut host, "BTC");
+    host.unload_plugin_keeping(SMA).unwrap();
     host.save_workspace(&destination, &[]).unwrap();
     assert!(host.workspace_migration_backups().is_empty());
     assert!(!folder.join(BACKUP).exists());
