@@ -1,7 +1,7 @@
 //! Opening and saving a workspace: a folder holding `workspace.json` and each plugin's store
 //! (ADR 0010, ADR 0035, ADR 0055).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -12,7 +12,6 @@ use achart_core::{
     ChartId, DroppedDrawing, HistoryDropped, LoadError, NodeId, SavedGraph, SettingsLayer, Unbuilt,
     Unconnected, Unplaced,
 };
-use achart_host::WarningKind;
 use achart_workspace::{
     FORMAT_VERSION, MissingPanes, ReadError, ReadWarning, ReadWorkspace, SavedWindow, WindowsError,
     Workspace, check_workspace,
@@ -173,6 +172,32 @@ pub(crate) struct WorkspaceFile {
     backups: Vec<PathBuf>,
 }
 
+impl WorkspaceFile {
+    pub(crate) fn saved_layer(&self, key: &[u8]) -> Option<&SettingsLayer> {
+        self.layers.get(key)
+    }
+}
+
+/// A previous save may already have protected other rules of this plugin. Reuse its
+/// original only if it also holds every layer this save would lose, byte for byte.
+fn covers_layers(path: &Path, layers: &[(&[u8], &SettingsLayer)]) -> bool {
+    let Ok(meta) = path.symlink_metadata() else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    let Ok(text) = fs::read_to_string(path) else {
+        return false;
+    };
+    let Ok(read) = Workspace::from_json(&text) else {
+        return false;
+    };
+    layers
+        .iter()
+        .all(|&(key, old)| read.workspace.graph.layers.get(key) == Some(old))
+}
+
 impl Host {
     /// Copies of the original workspace kept by the last save, in plugin and settings
     /// version order. Opening a workspace or saving without a loss clears the list.
@@ -187,7 +212,7 @@ impl Host {
         graph: &SavedGraph,
     ) -> Result<Vec<PathBuf>, WorkspaceError> {
         let source = &self.workspace_file;
-        let mut losses = BTreeSet::new();
+        let mut losses = BTreeMap::<_, Vec<_>>::new();
         for (key, old) in &source.layers {
             let Some(new) = graph.layers.get(key) else {
                 continue;
@@ -196,25 +221,25 @@ impl Host {
                 && let Some(target) = LayerTarget::from_key(key, old.scope)
                 && let Ok(schema) = self.schema_of(&target.plugin)
                 && schema.version == new.version
-                && target
-                    .resolve_layer(schema, old)
-                    .warnings
-                    .iter()
-                    .any(|warning| matches!(warning.kind, WarningKind::Dropped(_)))
+                && target.migration_drops_values(schema, old)
             {
-                losses.insert((target.plugin, old.version));
+                losses
+                    .entry((target.plugin, old.version))
+                    .or_default()
+                    .push((key.as_slice(), old));
             }
         }
         let mut backups = Vec::new();
-        for (plugin, version) in losses {
+        for ((plugin, version), layers) in losses {
             let path = backup_path(
                 &folder.join(WORKSPACE_FILE),
                 &format!("{plugin}-v{version}"),
             );
-            keep_original(&path, &source.bytes).map_err(|error| WorkspaceError::Io {
-                path: path.clone(),
-                error,
-            })?;
+            if let Err(error) = keep_original(&path, &source.bytes)
+                && (error.kind() != io::ErrorKind::AlreadyExists || !covers_layers(&path, &layers))
+            {
+                return Err(WorkspaceError::Io { path, error });
+            }
             backups.push(path);
         }
         Ok(backups)
@@ -378,13 +403,15 @@ impl Host {
     /// now on, as a save-as does. Saving to the folder the stores are in writes each again in
     /// place.
     ///
-    /// When a layer moves to a settings version that drops values, saving over the source
-    /// keeps the original beside it. See [`Self::workspace_migration_backups`].
+    /// When a layer moves to the installed schema's version and migration drops values,
+    /// saving over the source keeps the original beside it. This requires the plugin's
+    /// schema at save time. See [`Self::workspace_migration_backups`].
     ///
     /// Every file is written beside the one it replaces and flushed to disk before any is renamed
     /// over its old file, `workspace.json` last. Only then are the stores in `plugins` of plugins
     /// that have none in the session deleted. So a save that fails while writing, such as on a full
-    /// disk, leaves the folder as it was, and a crash leaves at worst new stores beside the old
+    /// disk, leaves the workspace and stores unchanged but may leave completed backups.
+    /// A crash leaves at worst new stores beside the old
     /// `workspace.json`, never a missing store.
     ///
     /// # Errors

@@ -92,6 +92,55 @@ fn inactive_rules_keep_one_original_before_any_store_moves() {
 }
 
 #[test]
+fn a_second_rule_reuses_the_original_after_reopening_only_if_it_matches() {
+    let folder = empty_folder("workspace-backup-second-rule");
+    let mut host = open_old(&folder);
+    let path = folder.join(WORKSPACE_FILE);
+    let original = fs::read_to_string(&path).unwrap();
+    edit(&mut host, "BTC");
+    host.save_workspace(&folder, &[]).unwrap();
+    let first_save = fs::read(&path).unwrap();
+    let backup = folder.join(BACKUP);
+    assert_eq!(fs::read_to_string(&backup).unwrap(), original);
+    host.open_workspace(&folder).unwrap();
+    edit(&mut host, "ETH");
+
+    // A valid workspace with different values for ETH cannot protect this edit.
+    let mut other = achart_workspace::Workspace::from_json(&original)
+        .unwrap()
+        .workspace;
+    other.graph.layers.remove(&rule("ETH").key());
+    fs::write(&backup, other.to_json()).unwrap();
+    assert!(host.save_workspace(&folder, &[]).is_err());
+    assert_eq!(fs::read(&path).unwrap(), first_save);
+    fs::write(&backup, &original).unwrap();
+    host.save_workspace(&folder, &[]).unwrap();
+    assert_eq!(fs::read_to_string(&backup).unwrap(), original);
+    assert_eq!(host.workspace_migration_backups(), &[backup]);
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn resetting_the_last_field_keeps_values_dropped_by_migration() {
+    let folder = empty_folder("workspace-backup-field-reset");
+    let mut host = reopening_host(&folder.join("stores"), &[PLUGINS[1]]);
+    let target = rule("BTC");
+    let old = Settings::new()
+        .with("period", 15_i64)
+        .with("obsolete", 42_i64);
+    host.set_settings_layer(&target, &old).unwrap();
+    host.save_workspace(&folder, &[]).unwrap();
+    let original = fs::read(folder.join(WORKSPACE_FILE)).unwrap();
+    host.set_schema_for_test(SMA, SMA_2.to_schema());
+    host.open_workspace(&folder).unwrap();
+    edit(&mut host, "BTC");
+    host.set_layer_value(&target, "period", None).unwrap();
+    host.save_workspace(&folder, &[]).unwrap();
+    assert_eq!(fs::read(folder.join(BACKUP)).unwrap(), original);
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
 fn only_a_saved_version_change_that_loses_values_needs_a_copy() {
     let folder = empty_folder("workspace-backup-undo");
     let mut host = open_old(&folder);
