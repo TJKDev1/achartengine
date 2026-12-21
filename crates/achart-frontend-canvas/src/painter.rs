@@ -4,10 +4,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use achart_draw::theme::{ColorToken, Theme};
-use achart_draw::{Color, Command, Font, Length, Paint, Point, Rect, Stroke, Weight, shadow};
+use achart_draw::{Color, Command, Length, Paint, Point, Rect, Stroke, shadow};
 
 use crate::dash::{Bounds, Dashes, Run, visible, wrap};
-use crate::font::{css_font, push_hex};
+use crate::font::{CanvasFont, push_hex};
 use crate::grid::{Grid, Span};
 use crate::{Canvas2d, LineCap, Surface};
 
@@ -109,9 +109,10 @@ impl<'a, C: Canvas2d> Painter<'a, C> {
                 font,
                 weight,
             } => {
-                let font = TextFont {
+                let font = CanvasFont {
+                    theme: self.theme,
                     font,
-                    weight: *weight,
+                    weight: self.theme.weight(*weight),
                     size: self.theme.pixels(*size),
                 };
                 self.text(*origin, content, font, *color);
@@ -465,14 +466,17 @@ impl<'a, C: Canvas2d> Painter<'a, C> {
 
     /// Draws `content` at `origin` in `font`. A size that isn't a finite number above 0, or an
     /// origin that isn't finite, draws nothing.
-    fn text(&mut self, origin: Point, content: &str, font: TextFont<'_>, color: Paint) {
+    fn text(&mut self, origin: Point, content: &str, font: CanvasFont<'_>, color: Paint) {
         let size = font.size;
         if !(size > 0.0 && size.is_finite() && is_finite(origin)) {
             return;
         }
         self.fill_style(color);
-        let weight = self.theme.weight(font.weight);
-        self.font(css_font(weight, size, self.theme.families(font.font)));
+        let css = font.css();
+        if self.styles.font.as_ref() != Some(&css) {
+            self.canvas.set_resolved_font(&css, font);
+            self.styles.font = Some(css);
+        }
         self.canvas
             .fill_text(content, f64::from(origin.x), f64::from(origin.y));
     }
@@ -543,14 +547,6 @@ impl<'a, C: Canvas2d> Painter<'a, C> {
         }
     }
 
-    /// Sets the text font.
-    fn font(&mut self, font: String) {
-        if self.styles.font.as_ref() != Some(&font) {
-            self.canvas.set_font(&font);
-            self.styles.font = Some(font);
-        }
-    }
-
     /// Sets the fill colour of `paint`.
     fn fill_style(&mut self, paint: Paint) {
         let color = self.theme.paint(paint, Theme::BACKGROUND_STEP);
@@ -579,14 +575,6 @@ impl<'a, C: Canvas2d> Painter<'a, C> {
         }
         (x, y)
     }
-}
-
-/// The font, weight and size, in pixels, of a text.
-#[derive(Clone, Copy)]
-struct TextFont<'a> {
-    font: &'a Font,
-    weight: Weight,
-    size: f32,
 }
 
 /// `color` as CSS, `#rrggbbaa`.

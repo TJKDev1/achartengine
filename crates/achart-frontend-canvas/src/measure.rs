@@ -8,8 +8,7 @@ use core::cell::RefCell;
 use achart_draw::text::{Boundary, Measure, Metrics, Run};
 use achart_draw::theme::Theme;
 
-use crate::Canvas2d;
-use crate::font::css_font;
+use crate::{Canvas2d, CanvasFont};
 
 /// The most results a [`MeasureCache`] keeps, a few times the labels one frame measures.
 const MAX_KEPT: usize = 4096;
@@ -226,8 +225,13 @@ fn measure_with_cache(
     if !(run.size > 0.0 && run.size.is_finite()) {
         return Metrics::default();
     }
-    let weight = theme.weight(run.weight);
-    let font = css_font(weight, run.size, theme.families(&run.font));
+    let style = CanvasFont {
+        theme,
+        font: &run.font,
+        weight: theme.weight(run.weight),
+        size: run.size,
+    };
+    let font = style.css();
     let slot = match cache.find(&font, run.content) {
         Ok(index) => {
             if let Some(entry) = cache.entries.get(index) {
@@ -237,7 +241,8 @@ fn measure_with_cache(
         }
         Err(index) => index,
     };
-    let metrics = measure_text(canvas, &font, run.content);
+    canvas.set_resolved_font(&font, style);
+    let metrics = measure_text(canvas, run.content);
     let index = if cache.entries.len() >= MAX_KEPT {
         cache.entries.clear();
         0
@@ -255,14 +260,12 @@ fn measure_with_cache(
     metrics
 }
 
-/// Measures `text` in `font` on `canvas`, with a caret boundary at every `char`, whose x is
-/// the width of the text before it.
+/// Measures `text` in the current font. Each caret sits at the width of the text before it.
 #[expect(
     clippy::cast_possible_truncation,
     reason = "a text's size is a few hundred pixels, which an f32 holds"
 )]
-fn measure_text(canvas: &mut impl Canvas2d, font: &str, text: &str) -> Metrics {
-    canvas.set_font(font);
+fn measure_text(canvas: &mut impl Canvas2d, text: &str) -> Metrics {
     let whole = canvas.measure_text(text);
     let mut boundaries = Vec::new();
     for (offset, _) in text.char_indices() {

@@ -2,6 +2,41 @@
 
 use alloc::string::String;
 
+use achart_draw::Font;
+use achart_draw::theme::Theme;
+
+/// A text style in the current theme, before CSS quoting and rounding.
+#[derive(Clone, Copy, Debug)]
+pub struct CanvasFont<'a> {
+    pub(crate) theme: &'a Theme,
+    pub(crate) font: &'a Font,
+    /// Numeric weight from 100 to 900.
+    pub weight: u16,
+    /// Size in CSS pixels, before the canvas transform.
+    pub size: f32,
+}
+
+impl CanvasFont<'_> {
+    /// The family names in preference order, including the generic fallback.
+    #[must_use]
+    pub fn families(&self) -> &[String] {
+        self.theme.families(self.font)
+    }
+
+    /// Keeps the family list for a native canvas after the theme borrow ends.
+    #[must_use]
+    pub fn resolved(&self) -> Font {
+        match self.font {
+            Font::Token(token) => self.theme.font(*token),
+            Font::Resolved(_) => self.font.clone(),
+        }
+    }
+
+    pub(crate) fn css(&self) -> String {
+        css_font(self.weight, self.size, self.families())
+    }
+}
+
 /// The CSS font for text of `weight` and `size` pixels in `families`, such as
 /// `400 12px "Inter", system-ui, sans-serif`.
 ///
