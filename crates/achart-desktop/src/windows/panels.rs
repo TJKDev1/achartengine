@@ -1058,7 +1058,9 @@ impl Routing<'_> {
             .and_then(|buttons| buttons.hit(point));
         self.state.cursor = button.map_or(Cursor::Arrow, |_| Cursor::Hand);
         let pressed = matches!(action, PointerAction::Pressed(_));
-        button.filter(|_| pressed).map(|button| (node, button))
+        let button = button.filter(|_| pressed)?;
+        self.state.notice_button = button;
+        Some((node, button))
     }
 
     /// Routes a touch `input`, whose event is `event`, landing on `landed`: a finger that

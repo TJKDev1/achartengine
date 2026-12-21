@@ -871,6 +871,11 @@ fn a_failed_panel_shows_a_notice_whose_buttons_restart_and_close_it() {
     let buttons = app.windows.window(key).unwrap().panel_state.notices[&node];
     let at = |rect: Rect| (AREA.x + rect.x + 1.0, AREA.y + rect.y + 1.0);
     let (x, y) = at(buttons.restart);
+    app.windows
+        .focus_panel(&mut app.host, key, Some(node))
+        .unwrap();
+    app.input(key, &key_named(NamedKey::Tab));
+    notice_ring(&mut app, key, Some(buttons.close));
     app.input(key, &moved(x, y));
     assert_eq!(app.windows.cursor(key), Cursor::Hand, "over a button");
     app.input(key, &moved(AREA.x + 1.0, AREA.y + AREA.height - 1.0));
@@ -881,6 +886,11 @@ fn a_failed_panel_shows_a_notice_whose_buttons_restart_and_close_it() {
     app.input(key, &release(x, y));
     app.draw(key);
     assert!(app.host.panel_failed(node), "the new instance traps too");
+    notice_ring(&mut app, key, Some(buttons.restart));
+    app.input(key, &key_named(NamedKey::Enter));
+    assert_eq!(app.panels(key), [node], "Enter retries the clicked button");
+    assert!(!app.host.panel_failed(node));
+    app.draw(key);
     let (x, y) = at(buttons.close);
     app.input(key, &moved(x, y));
     assert!(
