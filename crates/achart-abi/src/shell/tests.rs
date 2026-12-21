@@ -88,6 +88,21 @@ fn installed() -> Installed {
     }
 }
 
+#[test]
+fn only_the_matching_app_command_can_disable_a_listed_tool() {
+    let mut list = installed();
+    let ray = "achart.ray";
+    assert_eq!(list.tool_availability("missing"), Availability::Hidden);
+    list.commands[1].id = "tool.use.achart.ray".into();
+    assert_eq!(list.tool_availability(ray), Availability::Enabled);
+    list.commands[1].plugin = None;
+    assert_eq!(list.tool_availability(ray), Availability::Disabled);
+    assert_eq!(
+        list.tool_availability("achart.trendline"),
+        Availability::Enabled
+    );
+}
+
 fn window_view() -> WindowView {
     WindowView {
         window: WindowId(7),
