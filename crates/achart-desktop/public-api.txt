@@ -4069,6 +4069,7 @@ pub fn achart_desktop::Preferences::app(&self, &achart_abi::settings_schema::Set
 pub fn achart_desktop::Preferences::damaged_lines(&self) -> &[achart_desktop::DamagedLine]
 pub fn achart_desktop::Preferences::empty(impl core::convert::Into<std::path::PathBuf>) -> Self
 pub fn achart_desktop::Preferences::keys(&self) -> &achart_desktop::KeyOverrides
+pub fn achart_desktop::Preferences::migration_backups(&self) -> &[std::path::PathBuf]
 pub fn achart_desktop::Preferences::open(impl core::convert::Into<std::path::PathBuf>) -> core::result::Result<Self, achart_desktop::PreferencesError>
 pub fn achart_desktop::Preferences::pages<'a>(&self, &'a achart_abi::settings_schema::SettingsSchema, impl core::iter::traits::collect::IntoIterator<Item = (&'a str, &'a achart_abi::settings_schema::SettingsSchema)>) -> alloc::vec::Vec<achart_desktop::SettingsPage<'a>>
 pub fn achart_desktop::Preferences::path(&self) -> &std::path::Path

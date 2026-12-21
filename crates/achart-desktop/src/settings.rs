@@ -53,6 +53,7 @@ pub struct Preferences {
     damaged: Vec<DamagedLine>,
     /// The raw bytes last read from or written to `path`, or `None` if no file was there.
     on_disk: Option<Vec<u8>>,
+    migration_backups: Vec<PathBuf>,
 }
 
 impl PartialEq for Preferences {
@@ -191,6 +192,7 @@ impl Preferences {
                 values: parsed.values,
                 damaged: parsed.damaged,
                 on_disk: Some(bytes),
+                migration_backups: Vec::new(),
             }),
             Err(damage) => Err(PreferencesError::Version {
                 path,
@@ -206,6 +208,16 @@ impl Preferences {
         &self.damaged
     }
 
+    /// Copies of the original file kept by the last successful save, one per plugin whose
+    /// migration dropped values, in plugin id order. Empty on open and after a lossless save.
+    /// For example, migrating from settings version 2 of `achart.rsi` keeps
+    /// `preferences.achart.rsi-v2.toml` beside `preferences.toml`. A different file at that
+    /// path blocks the save with [`PreferencesError::Io`].
+    #[must_use]
+    pub fn migration_backups(&self) -> &[PathBuf] {
+        &self.migration_backups
+    }
+
     /// No preferences in memory yet, tied to `path` without reading it.
     ///
     /// Saving checks `path` first: if a valid version 1 or 2 file exists there, the edit merges
@@ -218,6 +230,7 @@ impl Preferences {
             values: Values::default(),
             damaged: Vec::new(),
             on_disk: None,
+            migration_backups: Vec::new(),
         }
     }
 
@@ -245,6 +258,7 @@ impl Preferences {
             .plugins
             .get(plugin)
             .and_then(|section| section.migrated(plugin, schema).ok())
+            .map(|(section, _)| section)
             .unwrap_or_default();
         resolve(schema, &current.values, Some(plugin))
     }
@@ -283,7 +297,7 @@ impl Preferences {
         settings: Settings,
     ) -> Result<(), PreferencesError> {
         schema.check(&settings).map_err(PreferencesError::Invalid)?;
-        self.update(|values| {
+        self.update(|values, _| {
             let others = values
                 .app
                 .iter()
@@ -316,7 +330,7 @@ impl Preferences {
             .ok_or(Problem::Unknown)
             .and_then(|field| field.check(Some(&value)))
             .map_err(|problem| invalid(name, problem))?;
-        self.update(|values| {
+        self.update(|values, _| {
             if values.app.get(name) == Some(&value) {
                 return Ok(false);
             }
@@ -341,7 +355,7 @@ impl Preferences {
     /// Takes every app setting in `names` out of the file in one save, writing nothing if none
     /// was saved.
     pub(crate) fn reset_app_values(&mut self, names: &[&str]) -> Result<(), PreferencesError> {
-        self.update(|values| {
+        self.update(|values, _| {
             if names.iter().all(|name| values.app.get(name).is_none()) {
                 return Ok(false);
             }
@@ -377,8 +391,8 @@ impl Preferences {
         schema
             .check_for(&settings, Some(plugin))
             .map_err(PreferencesError::Invalid)?;
-        self.update(|values| {
-            migrate_section(values, plugin, schema)?.values = settings;
+        self.update(|values, losses| {
+            migrate_section(values, losses, plugin, schema)?.values = settings;
             Ok(true)
         })
     }
@@ -404,8 +418,8 @@ impl Preferences {
             return Err(PreferencesError::EmptyRule);
         }
         let mut changes = Vec::new();
-        self.update(|values| {
-            let section = migrate_section(values, plugin, schema)?;
+        self.update(|values, losses| {
+            let section = migrate_section(values, losses, plugin, schema)?;
             let settings = section.values_for(variant);
             for (field, after) in fields {
                 let before = settings.get(field).cloned();
@@ -453,16 +467,19 @@ impl Preferences {
         schema_of: impl Fn(&str) -> Option<&'s SettingsSchema>,
     ) -> Result<Vec<FieldChange>, PreferencesError> {
         let mut changes = Vec::new();
-        self.update(|values| {
+        self.update(|values, losses| {
             for (plugin, section) in &mut values.plugins {
                 let Some(schema) = schema_of(plugin) else {
                     continue;
                 };
-                let Ok(migrated) = section.migrated(plugin, schema) else {
+                let Ok((migrated, lost_version)) = section.migrated(plugin, schema) else {
                     continue;
                 };
                 if !migrated.variants.keys().any(&applies) {
                     continue;
+                }
+                if let Some(version) = lost_version {
+                    losses.insert(plugin.clone(), version);
                 }
                 *section = migrated;
                 let (removed, kept) = std::mem::take(&mut section.variants)
@@ -500,7 +517,7 @@ impl Preferences {
         changes: &[FieldChange],
         schema_of: impl Fn(&str) -> Option<&'s SettingsSchema>,
     ) -> Result<(), PreferencesError> {
-        self.update(|values| {
+        self.update(|values, losses| {
             let mut write = false;
             // A step recorded over a version 1 section matches what the file held, though the
             // migration below drops the values equal to the defaults.
@@ -514,7 +531,7 @@ impl Preferences {
                         && change.variant.is_none()
                         && section.values.get(&change.field) == change.before.as_ref()
                 });
-                let Ok(section) = migrate_section(values, &change.plugin, schema) else {
+                let Ok(section) = migrate_section(values, losses, &change.plugin, schema) else {
                     continue;
                 };
                 let variant = change.variant.as_ref();
@@ -577,7 +594,7 @@ impl Preferences {
             }
         }
         let mut saved = false;
-        self.update(|values| {
+        self.update(|values, _| {
             if expected.is_some_and(|before| *before != values.keys) {
                 return Ok(false);
             }
@@ -615,7 +632,7 @@ impl Preferences {
     /// way.
     fn update(
         &mut self,
-        edit: impl FnOnce(&mut Values) -> Result<bool, PreferencesError>,
+        edit: impl FnOnce(&mut Values, &mut BTreeMap<String, u32>) -> Result<bool, PreferencesError>,
     ) -> Result<(), PreferencesError> {
         if let DiskState::Changed { values, bytes } = self.check_disk()? {
             self.values = values;
@@ -623,13 +640,9 @@ impl Preferences {
             self.damaged.clear();
         }
         let mut values = self.values.clone();
-        if edit(&mut values)? {
-            let old_version_1 = self
-                .on_disk
-                .as_ref()
-                .filter(|old| file::is_version_1(old))
-                .cloned();
-            self.write_values(values, old_version_1)?;
+        let mut losses = BTreeMap::new();
+        if edit(&mut values, &mut losses)? {
+            self.write_values(values, losses)?;
         }
         Ok(())
     }
@@ -659,24 +672,31 @@ impl Preferences {
     }
 
     /// Writes `values` to the file and keeps them, or keeps the old ones if the write fails.
-    /// `old_version_1` holds the file's bytes if it's a version 1 file, which are kept beside it
-    /// first unless an earlier save kept a copy there already.
     fn write_values(
         &mut self,
         values: Values,
-        old_version_1: Option<Vec<u8>>,
+        losses: BTreeMap<String, u32>,
     ) -> Result<(), PreferencesError> {
         if let Some(folder) = self.path.parent() {
             fs::create_dir_all(folder).map_err(|error| io_error(folder, error))?;
         }
-        if let Some(old) = old_version_1 {
-            let copy = version_1_path(&self.path);
-            if !fs::exists(&copy).map_err(|error| io_error(&copy, error))? {
-                replace_file(&copy, &old)?;
+        let mut backups = Vec::new();
+        if let Some(old) = &self.on_disk {
+            if file::is_version_1(old) {
+                let copy = backup_path(&self.path, "v1");
+                if !fs::exists(&copy).map_err(|error| io_error(&copy, error))? {
+                    replace_file(&copy, old)?;
+                }
+            }
+            for (plugin, version) in losses {
+                let copy = backup_path(&self.path, &format!("{plugin}-v{version}"));
+                keep_original(&copy, old).map_err(|error| io_error(&copy, error))?;
+                backups.push(copy);
             }
         }
         let bytes = file::write(&values).into_bytes();
         replace_file(&self.path, &bytes)?;
+        self.migration_backups = backups;
         self.values = values;
         self.on_disk = Some(bytes);
         self.damaged.clear();
@@ -806,14 +826,22 @@ impl PluginSection {
     }
 
     /// The section migrated to `schema`'s settings version, variants and all, as a layer is,
-    /// from [`version_and_values`](Self::version_and_values). `Err` holds the section's
+    /// from [`version_and_values`](Self::version_and_values). Returns the old version alongside
+    /// the section if any value was dropped. `Err` holds the section's
     /// version if it's newer than `schema`'s.
-    fn migrated(&self, plugin: &str, schema: &SettingsSchema) -> Result<Self, u32> {
+    fn migrated(&self, plugin: &str, schema: &SettingsSchema) -> Result<(Self, Option<u32>), u32> {
         let (version, values) = self.version_and_values(schema);
-        let migrate = |values: Settings| match migrate_for(schema, version, values, Some(plugin)) {
-            Migration::Current { values, .. } => Ok(values),
-            Migration::Newer => Err(version),
-        };
+        let mut lost_version = None;
+        let mut migrate =
+            |values: Settings| match migrate_for(schema, version, values, Some(plugin)) {
+                Migration::Current { values, dropped } => {
+                    if !dropped.is_empty() {
+                        lost_version = Some(version);
+                    }
+                    Ok(values)
+                }
+                Migration::Newer => Err(version),
+            };
         let mut variants = BTreeMap::new();
         for (variant, values) in &self.variants {
             let values = migrate(values.clone())?;
@@ -821,11 +849,12 @@ impl PluginSection {
                 variants.insert(variant.clone(), values);
             }
         }
-        Ok(Self {
+        let section = Self {
             version: Some(schema.version),
             values: migrate(values)?,
             variants,
-        })
+        };
+        Ok((section, lost_version))
     }
 
     /// The values for every symbol and timeframe with `None`, or for `variant`, made if the
@@ -856,17 +885,22 @@ impl PluginSection {
 /// returns it.
 fn migrate_section<'v>(
     values: &'v mut Values,
+    losses: &mut BTreeMap<String, u32>,
     plugin: &str,
     schema: &SettingsSchema,
 ) -> Result<&'v mut PluginSection, PreferencesError> {
     let section = values.plugins.entry(plugin.into()).or_default();
-    *section =
+    let (migrated, lost_version) =
         section
             .migrated(plugin, schema)
             .map_err(|version| PreferencesError::NewerSettings {
                 plugin: plugin.into(),
                 version,
             })?;
+    if let Some(version) = lost_version {
+        losses.insert(plugin.into(), version);
+    }
+    *section = migrated;
     Ok(section)
 }
 
@@ -895,11 +929,30 @@ fn without_defaults(settings: &Settings, schema: &SettingsSchema) -> Settings {
         })
 }
 
-/// Where a version 1 file at `path` is kept before the first version 2 save over it: `.v1`
-/// before the extension, or at the end of a name without one.
-fn version_1_path(path: &Path) -> PathBuf {
+/// A retry after a failed save can reuse a complete copy. A different copy must survive too.
+fn keep_original(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    match File::create_new(path) {
+        Ok(file) => write_and_sync(file, bytes).inspect_err(|_| {
+            let _ignored = fs::remove_file(path);
+        }),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            if path.symlink_metadata()?.is_file()
+                && read_at_most(path, Preferences::MAX_BYTES)?.as_deref() == Some(bytes)
+            {
+                Ok(())
+            } else {
+                Err(error)
+            }
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Inserts `suffix` before the extension, or at the end of a name without one.
+fn backup_path(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.file_stem().unwrap_or_default().to_owned();
-    name.push(".v1");
+    name.push(".");
+    name.push(suffix);
     if let Some(extension) = path.extension() {
         name.push(".");
         name.push(extension);
