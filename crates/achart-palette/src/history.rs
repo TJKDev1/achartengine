@@ -138,6 +138,10 @@ impl RowId {
         Self(String::from("all-sources"))
     }
 
+    pub(crate) fn command_level(part: &str) -> Self {
+        Self(format!("command-level:{part}"))
+    }
+
     /// Row id for one row of a symbol's level, such as its `4h` timeframe or an app command
     /// that acts on it (never stored in history).
     #[must_use]

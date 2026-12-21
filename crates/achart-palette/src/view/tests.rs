@@ -1426,6 +1426,10 @@ fn plugin_command_form_matches_owner_and_submits_arguments() {
     palette.open(Some(Scope::Commands), &ctx);
     drop(palette.draw(placement(), &draw));
     drop(commit(&mut palette, "plug execute", &ctx, &draw));
+    drop(palette.input(&named_key(NamedKey::ArrowRight), &ctx, &draw));
+    assert_eq!(palette.selected_row().unwrap().title, "Keys");
+    assert_eq!(palette.rows().last().unwrap().title, "p.two");
+    drop(palette.input(&named_key(NamedKey::ArrowDown), &ctx, &draw));
     drop(palette.input(&named_key(NamedKey::Enter), &ctx, &draw));
     assert!(
         matches!(palette.level(), PaletteLevel::Form { state, .. } if state.title() == "Plug Execute"),

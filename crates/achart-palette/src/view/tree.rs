@@ -147,7 +147,7 @@ fn row_parts(row: &PaletteRow) -> RowParts<'static> {
         // Nothing opens below a symbol's level, so its rows (told apart by their ids) get no
         // chevron, though a timeframe row's `OpenCatalogEntry` would draw one elsewhere.
         chevron: !row.id.is_symbol_level()
-            && (opens_a_level(&row.action) || drill_label(&row.action).is_some()),
+            && (opens_a_level(&row.action) || drill_label(row).is_some()),
     }
 }
 
@@ -212,11 +212,13 @@ const fn opens_a_level(action: &PaletteAction) -> bool {
     }
 }
 
-/// What → opens on a row with `action`, as the footer names it, or `None` when → opens
-/// nothing: a command's or an Add's form, `Inputs`, which an Add that Enter adds at once has
-/// too. → never sends an Ask question; only Enter does.
-pub(crate) const fn drill_label(action: &PaletteAction) -> Option<&'static str> {
-    match action {
+/// What → opens, as the footer names it. A provider or intent that runs a command
+/// has no Keys level of its own.
+pub(crate) fn drill_label(row: &PaletteRow) -> Option<&'static str> {
+    if row.kind == RowKind::Command && row.action != PaletteAction::NoOp {
+        return Some("Keys");
+    }
+    match &row.action {
         PaletteAction::OpenCommandForm { .. }
         | PaletteAction::OpenAddForm { .. }
         | PaletteAction::AddPlugin { .. } => Some("Inputs"),
@@ -388,7 +390,8 @@ pub(crate) fn build_tree(palette: &PaletteState, height: f32) -> Widget<'_, UiMe
         PaletteLevel::Search => search_tree(palette, height),
         PaletteLevel::Form { state, .. } => form_tree(state, list_room(height), UiMessage::Form),
         PaletteLevel::Ask(session) => ask_tree(session, height),
-        PaletteLevel::Symbol { title } => symbol_tree(palette, title, height),
+        PaletteLevel::Command(level) => level_tree(palette, &level.original.title, height),
+        PaletteLevel::Symbol { title } => level_tree(palette, title, height),
     }
 }
 
@@ -650,7 +653,7 @@ fn search_footer(palette: &PaletteState) -> Widget<'_, UiMessage> {
         if let Some(verb) = enter_verb(row) {
             keys.push(Widget::key_hint(["↵"], verb));
         }
-        if let Some(level) = drill_label(&row.action) {
+        if let Some(level) = drill_label(row) {
             keys.push(Widget::key_hint(["→"], level));
         }
         if keeps_open(row) {
@@ -779,14 +782,10 @@ fn ask_tree(session: &AskSession, height: f32) -> Widget<'_, UiMessage> {
     })
 }
 
-/// A symbol's level: the head, its rows, and a footer of the selected row's Enter and Esc
+/// A list level: the head, its rows, and a footer of the selected row's Enter and Esc
 /// Back. The head has Back before the title, where SPEC §1 of the palette mock puts a level's
 /// Back. The level opens only with rows, so its list is never empty.
-fn symbol_tree<'a>(
-    palette: &'a PaletteState,
-    title: &'a str,
-    height: f32,
-) -> Widget<'a, UiMessage> {
+fn level_tree<'a>(palette: &'a PaletteState, title: &'a str, height: f32) -> Widget<'a, UiMessage> {
     let head = Widget::Stack(Stack {
         axis: Axis::Row,
         gap: Gap::Small,
@@ -803,11 +802,21 @@ fn symbol_tree<'a>(
         ],
     });
     let mut keys = Vec::new();
-    if let Some(verb) = palette.selected_row().and_then(enter_verb) {
+    if let PaletteLevel::Command(level) = &palette.level {
+        if level.capture {
+            keys.push(Widget::key_hint(["⌫"], "Remove"));
+            keys.push(Widget::Fill);
+            keys.push(Widget::key_hint(["Esc"], "Cancel"));
+        } else {
+            keys.push(Widget::key_hint(["↵"], "Select"));
+        }
+    } else if let Some(verb) = palette.selected_row().and_then(enter_verb) {
         keys.push(Widget::key_hint(["↵"], verb));
     }
-    keys.push(Widget::Fill);
-    keys.push(Widget::key_hint(["Esc"], "Back"));
+    if !matches!(&palette.level, PaletteLevel::Command(level) if level.capture) {
+        keys.push(Widget::Fill);
+        keys.push(Widget::key_hint(["Esc"], "Back"));
+    }
     Widget::Stack(Stack {
         axis: Axis::Column,
         gap: Gap::Small,

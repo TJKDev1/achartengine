@@ -91,8 +91,8 @@ fn a_plugin_commands_owner_and_keys_sit_at_the_row_end() {
         ]
     );
     assert!(
-        parts.hint.is_empty() && !parts.chevron,
-        "no inputs, no level"
+        parts.hint.is_empty() && parts.chevron,
+        "a command opens Keys"
     );
 }
 
