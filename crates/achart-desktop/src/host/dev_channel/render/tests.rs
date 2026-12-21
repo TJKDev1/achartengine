@@ -11,7 +11,7 @@ use achart_view::{Area, Span};
 
 use super::super::AppView;
 use super::super::tests::{args, ask_with, get, opened, text};
-use super::{Args, Export, Frame, export_nodes};
+use super::{Args, Export, Frame, export_nodes, logical_axis};
 use crate::{NewChart, Windows};
 use achart_draw::theme::Theme;
 use achart_view::{Chart, PaneLayout};
@@ -50,6 +50,21 @@ fn readback_limit_pads_each_device_row() {
     }
     let scaled = Frame::new(&defaults, Some(Size::new(4096, 4096).area()), 2.0).unwrap();
     assert_eq!(scaled.readback_limit(), 268_435_456);
+}
+
+#[test]
+fn logical_axis_rejects_zero_before_scaling() {
+    let request = args(r#"{"width":0,"height":1}"#);
+    let args = Args::of(Some(&request)).unwrap();
+    let last = Some(Span::new(0.0, 100.0));
+    assert_eq!(
+        logical_axis(&args, "width", last).unwrap_err().kind,
+        ErrorKind::BadRequest
+    );
+    assert_eq!(
+        logical_axis(&args, "height", last).unwrap(),
+        Span::new(0.0, 1.0)
+    );
 }
 
 #[test]
