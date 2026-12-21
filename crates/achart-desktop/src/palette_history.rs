@@ -4,7 +4,8 @@
 //! be shared. It holds at most [`MAX_HISTORY_ENTRIES`](achart_palette::MAX_HISTORY_ENTRIES) row
 //! ids with their use count and last-used timestamp, oldest first out, encoded by
 //! [`achart_palette::History`], and stores no query text, no provider rows and no sensitive
-//! commands.
+//! commands. A separate cache holds catalog entries for local search. Load it on first use
+//! so a damaged cache cannot block history or prevent the user from clearing both files.
 //!
 //! An app puts [`PALETTE_HISTORY`] (or [`palette_history_field`]) in its settings schema so the
 //! user can turn history off in [`Preferences`](crate::Preferences), applies the setting with
@@ -22,6 +23,9 @@ use achart_host::settings_schema::{StaticField, StaticGroup};
 use achart_palette::{
     DecodedHistory, History, HistoryError, HistoryWarning, PaletteRow, RowId, RowKind, Sensitivity,
 };
+
+mod symbols;
+use symbols::Symbols;
 
 use crate::settings::{read_at_most, replace_unique};
 
@@ -57,6 +61,13 @@ pub fn palette_history_enabled(settings: &Settings) -> bool {
 /// Why the palette history file couldn't be read, written or cleared.
 #[derive(Debug)]
 pub enum PaletteHistoryError {
+    /// Both files failed during a clear or plugin removal.
+    Both {
+        /// History failure.
+        history: Box<Self>,
+        /// Symbol cache failure.
+        symbols: Box<Self>,
+    },
     /// The file couldn't be read, written or removed.
     Io {
         /// The file or folder path that failed.
@@ -98,6 +109,7 @@ pub enum PaletteHistoryError {
 pub struct PaletteHistoryFile {
     path: PathBuf,
     history: History,
+    symbols: Option<Symbols>,
     warnings: Vec<HistoryWarning>,
     safe_mode: bool,
 }
@@ -141,6 +153,7 @@ impl PaletteHistoryFile {
             path,
             history: decoded.history,
             warnings: decoded.warnings,
+            symbols: None,
             safe_mode: false,
         })
     }
@@ -157,6 +170,7 @@ impl PaletteHistoryFile {
             path: path.into(),
             history: History::new(),
             warnings: Vec::new(),
+            symbols: None,
             safe_mode: false,
         }
     }
@@ -171,6 +185,7 @@ impl PaletteHistoryFile {
             path: path.into(),
             history: History::disabled(),
             warnings: Vec::new(),
+            symbols: None,
             safe_mode: true,
         }
     }
@@ -196,7 +211,7 @@ impl PaletteHistoryFile {
         &self.warnings
     }
 
-    /// Whether history recording and frecency ranking are currently on.
+    /// Whether history recording, frecency ranking and local symbol search and collection are on.
     #[must_use]
     pub const fn is_enabled(&self) -> bool {
         self.history.is_enabled()
@@ -208,7 +223,9 @@ impl PaletteHistoryFile {
         self.safe_mode
     }
 
-    /// Turns history recording and frecency ranking on or off without removing existing entries.
+    /// Turns recording, frecency ranking and local symbol search on or off.
+    ///
+    /// Disabling preserves existing entries and pauses symbol flushes until enabled again.
     ///
     /// In safe mode this does nothing; recording stays off.
     pub fn set_enabled(&mut self, enabled: bool) {
@@ -299,15 +316,24 @@ impl PaletteHistoryFile {
         Ok(true)
     }
 
-    /// Removes all entries belonging to `plugin` and saves atomically, returning whether any entry
-    /// was removed.
+    /// Removes a plugin from both files, even when history is disabled. Safe mode skips both.
     ///
-    /// Does not touch disk when no entries belong to `plugin` or in safe mode.
+    /// Returns whether either file had entries for the plugin.
     ///
     /// # Errors
     ///
-    /// As [`record`](Self::record). Both disk and memory stay unchanged on error.
+    /// Attempts both saves. Each successful change stands. The in-memory index forgets the
+    /// plugin even if the cache cannot be updated. Retry this call after fixing the reported file error.
     pub fn remove_plugin(&mut self, plugin: &str) -> Result<bool, PaletteHistoryError> {
+        if self.safe_mode {
+            return Ok(false);
+        }
+        let history = self.remove_plugin_history(plugin);
+        let symbols = self.remove_plugin_symbols(plugin);
+        combine(history, symbols)
+    }
+
+    fn remove_plugin_history(&mut self, plugin: &str) -> Result<bool, PaletteHistoryError> {
         let mut next = self.history.clone();
         next.remove_plugin(plugin);
         if next.len() == self.history.len() {
@@ -319,28 +345,25 @@ impl PaletteHistoryFile {
         Ok(true)
     }
 
-    /// Clears all entries in memory and removes the history file from disk.
+    /// Clears history and indexed symbols, including pending changes and damaged files.
     ///
-    /// Succeeds when no file exists on disk, and removes unreadable, corrupt or
-    /// unsupported-version files so a user can reset history explicitly. In safe mode this does
-    /// nothing and leaves any file on disk untouched.
+    /// Missing files count as cleared. Safe mode skips both files.
     ///
     /// # Errors
     ///
-    /// [`PaletteHistoryError::Io`] if the file exists and can't be removed. Nothing in memory
-    /// changes on error.
+    /// Attempts both deletions. Each successful deletion clears the corresponding memory.
+    /// Retry after fixing any reported errors.
     pub fn clear(&mut self) -> Result<(), PaletteHistoryError> {
         if self.safe_mode {
             return Ok(());
         }
-        match fs::remove_file(&self.path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(io_error(&self.path, error)),
+        let history = delete(&self.path);
+        if history.is_ok() {
+            self.history.clear();
+            self.warnings.clear();
         }
-        self.history.clear();
-        self.warnings.clear();
-        Ok(())
+        let symbols = self.clear_symbols();
+        combine(history, symbols).map(|_| ())
     }
 
     fn save_history(&self, history: &History) -> Result<(), PaletteHistoryError> {
@@ -357,6 +380,28 @@ impl PaletteHistoryFile {
         }
         replace_unique(&self.path, encoded.as_bytes())
             .map_err(|(path, error)| PaletteHistoryError::Io { path, error })
+    }
+}
+
+fn delete(path: &Path) -> Result<bool, PaletteHistoryError> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(io_error(path, error)),
+    }
+}
+
+fn combine(
+    history: Result<bool, PaletteHistoryError>,
+    symbols: Result<bool, PaletteHistoryError>,
+) -> Result<bool, PaletteHistoryError> {
+    match (history, symbols) {
+        (Ok(a), Ok(b)) => Ok(a || b),
+        (Err(error), Ok(_)) | (Ok(_), Err(error)) => Err(error),
+        (Err(history), Err(symbols)) => Err(PaletteHistoryError::Both {
+            history: Box::new(history),
+            symbols: Box::new(symbols),
+        }),
     }
 }
 
@@ -410,6 +455,7 @@ fn io_error(path: &Path, error: io::Error) -> PaletteHistoryError {
 impl fmt::Display for PaletteHistoryError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Both { history, symbols } => write!(f, "{history}; {symbols}"),
             Self::Io { path, error } => write!(f, "{}: {error}", path.display()),
             Self::TooLarge { path } => write!(
                 f,
@@ -426,6 +472,7 @@ impl fmt::Display for PaletteHistoryError {
 impl std::error::Error for PaletteHistoryError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
+            Self::Both { history, .. } => Some(history),
             Self::Io { error, .. } => Some(error),
             Self::Format { error, .. } => Some(error),
             Self::TooLarge { .. } | Self::InvalidUtf8 { .. } => None,

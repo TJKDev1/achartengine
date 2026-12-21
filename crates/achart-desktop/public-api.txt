@@ -912,6 +912,9 @@ impl core::marker::UnsafeUnpin for achart_desktop::PaletteAdded
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PaletteAdded
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PaletteAdded
 pub enum achart_desktop::PaletteHistoryError
+pub achart_desktop::PaletteHistoryError::Both
+pub achart_desktop::PaletteHistoryError::Both::history: alloc::boxed::Box<Self>
+pub achart_desktop::PaletteHistoryError::Both::symbols: alloc::boxed::Box<Self>
 pub achart_desktop::PaletteHistoryError::Format
 pub achart_desktop::PaletteHistoryError::Format::error: achart_palette::history::HistoryError
 pub achart_desktop::PaletteHistoryError::Format::path: std::path::PathBuf
@@ -3517,6 +3520,12 @@ pub fn achart_desktop::PaletteHistoryFile::remove_plugin(&mut self, &str) -> cor
 pub fn achart_desktop::PaletteHistoryFile::safe_mode(impl core::convert::Into<std::path::PathBuf>) -> Self
 pub fn achart_desktop::PaletteHistoryFile::set_enabled(&mut self, bool)
 pub fn achart_desktop::PaletteHistoryFile::warnings(&self) -> &[achart_palette::history::HistoryWarning]
+impl achart_desktop::PaletteHistoryFile
+pub fn achart_desktop::PaletteHistoryFile::flush_symbols(&mut self) -> core::result::Result<bool, achart_desktop::PaletteHistoryError>
+pub fn achart_desktop::PaletteHistoryFile::record_symbol_page(&mut self, &str, &achart_abi::catalog::Page, achart_core::column::Timestamp) -> core::result::Result<bool, achart_desktop::PaletteHistoryError>
+pub fn achart_desktop::PaletteHistoryFile::symbol_index(&mut self) -> core::result::Result<core::option::Option<&achart_palette::symbol_index::SymbolIndex>, achart_desktop::PaletteHistoryError>
+pub fn achart_desktop::PaletteHistoryFile::symbol_index_path(&self) -> std::path::PathBuf
+pub fn achart_desktop::PaletteHistoryFile::touch_symbol(&mut self, &str, &str, achart_core::column::Timestamp) -> core::result::Result<bool, achart_desktop::PaletteHistoryError>
 impl core::clone::Clone for achart_desktop::PaletteHistoryFile
 pub fn achart_desktop::PaletteHistoryFile::clone(&self) -> Self
 impl core::cmp::Eq for achart_desktop::PaletteHistoryFile
