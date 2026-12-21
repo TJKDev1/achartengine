@@ -94,7 +94,7 @@ fn a_reload_runs_the_nodes_on_the_new_module_in_one_undo_step() {
             ..Regranted::default()
         },
         shell: false,
-        series: Vec::new(),
+        ..Reloaded::default()
     };
     assert_eq!(loaded.plugin, COUNTER);
     assert_eq!(loaded.result.unwrap(), Some(reloaded));
@@ -184,11 +184,15 @@ fn a_module_that_asks_for_more_needs_the_users_approval() {
 }
 
 #[test]
-fn a_module_that_cannot_replace_the_loaded_one_is_refused() {
+fn a_version_change_requires_a_compatible_node_plugin() {
     let folder = empty_folder("reload-refused");
     let (mut host, node) = counting(&folder);
-    let version_two =
-        with_section(&next_build(), settings_schema::SECTION, SCHEMA_VERSION_2).unwrap();
+    let version_two = with_section(
+        &with_manifest(&encoded!(COUNTER_AND_SERIES)),
+        settings_schema::SECTION,
+        SCHEMA_VERSION_2,
+    )
+    .unwrap();
     let cases = [
         (
             "another plugin",
@@ -204,7 +208,7 @@ fn a_module_that_cannot_replace_the_loaded_one_is_refused() {
             },
         ),
         (
-            "another settings version",
+            "an upgrade that also changes a series",
             version_two,
             ReloadRefused::SettingsVersion { loaded: 1, new: 2 },
         ),
@@ -224,6 +228,13 @@ fn a_module_that_cannot_replace_the_loaded_one_is_refused() {
     );
     wake_and_step(&mut host, node, 2);
     assert_eq!(i64s(&host, node, "count"), [2], "the old module runs on");
+    let upgrade = with_section(&next_build(), settings_schema::SECTION, SCHEMA_VERSION_2).unwrap();
+    let report = reload(&mut host, upgrade).result.unwrap().unwrap();
+    assert_eq!(report.restarted.restarted, [node]);
+    assert_eq!(host.graph().description(node).unwrap().settings_version, 2);
+    assert_ne!(host.graph().undo_label(), Some("Reload test.counter"));
+    wake_and_step(&mut host, node, 3);
+    assert_eq!(i64s(&host, node, "count"), [10]);
     let _cleanup = fs::remove_dir_all(&folder);
 }
 
@@ -309,6 +320,7 @@ fn a_plugin_with_node_and_series_roles_reloads_both() {
         },
         shell: false,
         series: vec![series],
+        ..Reloaded::default()
     };
     assert_eq!(loaded.result.unwrap(), Some(reloaded));
     assert_eq!(host.graph().undo_label(), Some("Reload test.counter"));

@@ -27,7 +27,7 @@ pub const WORKSPACE_FILE: &str = "workspace.json";
 /// The folder in a workspace's folder that holds each plugin's store.
 pub const PLUGINS_FOLDER: &str = "plugins";
 
-/// One layer upgraded on open, including implicit layers read from nodes and series.
+/// One layer upgraded on open or reload, including implicit layers read from nodes and series.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LayerMigration {
     /// Which plugin and rule changed.
@@ -212,6 +212,12 @@ pub(crate) struct WorkspaceFile {
 }
 
 impl WorkspaceFile {
+    pub(crate) fn record_upgrade(&mut self, changes: &[LayerMigration]) {
+        for (key, loss) in losses_on_open(changes) {
+            self.lost.entry(key).or_insert(loss);
+        }
+    }
+
     pub(crate) fn saved_layer(&self, key: &[u8]) -> Option<&SettingsLayer> {
         self.layers.get(key)
     }

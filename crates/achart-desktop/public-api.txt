@@ -4294,12 +4294,14 @@ impl core::marker::UnsafeUnpin for achart_desktop::Regranted
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Regranted
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Regranted
 pub struct achart_desktop::Reloaded
+pub achart_desktop::Reloaded::activated: alloc::vec::Vec<achart_core::graph::NodeId>
+pub achart_desktop::Reloaded::history_dropped: core::option::Option<achart_core::graph::saved::HistoryDropped>
+pub achart_desktop::Reloaded::migrated_layers: alloc::vec::Vec<achart_desktop::LayerMigration>
 pub achart_desktop::Reloaded::restarted: achart_desktop::Regranted
 pub achart_desktop::Reloaded::series: alloc::vec::Vec<achart_core::series::SeriesId>
 pub achart_desktop::Reloaded::shell: bool
 impl core::clone::Clone for achart_desktop::Reloaded
 pub fn achart_desktop::Reloaded::clone(&self) -> Self
-impl core::cmp::Eq for achart_desktop::Reloaded
 impl core::cmp::PartialEq for achart_desktop::Reloaded
 pub fn achart_desktop::Reloaded::eq(&self, &Self) -> bool
 impl core::default::Default for achart_desktop::Reloaded

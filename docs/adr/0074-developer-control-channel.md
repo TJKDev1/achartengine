@@ -562,16 +562,26 @@ module, for `plugins.reload`, an upgrade while the app runs (#364) and the file 
 **On the loop, before the compile.** It reads the module's sections as `begin_load` does and
 refuses, with the old module running on: a plugin that isn't loaded (`UnknownPlugin`), one
 whose load or reload is compiling (`Compiling`), and, as `DesktopError::Reload`, a module whose
-manifest names another plugin, whose nodes take another role, whose settings schema has another
-settings version, or that asks for a permission the approval doesn't cover. The approval is the
+manifest names another plugin, whose nodes take another role, whose settings version cannot be upgraded live, or that asks for a permission the approval doesn't cover. The approval is the
 `Approval` the app keeps for the plugin, and the last check is ADR 0059's: the module asks for
 more when `Approval::newly_asked` isn't empty. The app then shows the permission prompt and
 begins the reload again with the approval the user gives, so a reload never widens grants
-without the user, and a permission they declined doesn't make them answer again. A settings
-version change needs the open workspace migrated outside the undo history (ADR 0062), which is
-#331's; until then the app loads such a build at the next start.
+without the user, and a permission they declined doesn't make them answer again. A higher settings version can migrate live for a node plugin (compute,
+sink or panel) with no open catalog or palette instance. Downgrades and plugins that also
+run as a series, shell or tool still need a restart.
 
-**When the module arrives.** `finish_loads` swaps it in where `begin_load`'s modules are
+**On a settings upgrade (#331).** The host resolves the plugin's layers when compilation
+finishes, including inactive rules and nodes that failed to build on open. It starts each
+candidate once and chooses replacement outputs by key and tags, preferring the old port.
+Reserved nodes have only the saved port number. Pending wires wait if an endpoint is
+still absent or the user has since connected the input. The graph checks the required
+wires after deriving schemas, restores the reserved slots with their owners and checks
+both history stacks against the original layers (ADR 0062). The host publishes the links,
+module, commands and services only on success. A failure keeps the running graph; files
+and external calls from Init can still change. The report names activated nodes, lost
+settings and discarded history. The next save protects the original as after migration on open.
+
+**When a module at the same settings version arrives.** `finish_loads` swaps it in where `begin_load`'s modules are
 installed: the plugin's commands and services on the bus become the new module's, and the host
 restarts what runs the plugin with `set_approval`'s machinery (ADR 0079). The plugin's nodes
 start again from their descriptions in one undo step labelled `Reload` and the plugin's name,
