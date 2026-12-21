@@ -239,7 +239,9 @@ mod tests {
     use achart_draw::text::Run;
     use achart_draw::theme::{FontToken, WeightToken};
 
-    use super::{GlyphKey, Inter, PlacedGlyph, SUBPIXEL_STEPS, subpixel_step};
+    use skrifa::Font;
+
+    use super::{GlyphKey, INTER, Inter, PlacedGlyph, PreparedFont, SUBPIXEL_STEPS, subpixel_step};
 
     fn inter() -> Inter {
         Inter::new().unwrap()
@@ -260,6 +262,36 @@ mod tests {
     fn the_built_in_font_loads() {
         assert!(Inter::new().is_some(), "Inter Regular is a font");
         assert_eq!(format!("{:?}", inter()), "Inter { .. }");
+    }
+
+    #[test]
+    fn each_preparation_has_its_own_id_shared_by_clones() {
+        let prepare = || PreparedFont::new(Font::new(INTER, 0).unwrap());
+        let font = prepare();
+        assert_ne!(font.id(), inter().prepared().id());
+        assert_ne!(font.id(), prepare().id());
+        assert_eq!(font.id(), font.clone().id());
+        assert_eq!(
+            format!("{font:?}"),
+            format!("PreparedFont {{ id: {:?}, .. }}", font.id())
+        );
+    }
+
+    #[test]
+    fn caller_supplied_inter_matches_bundled_measurement_and_placement() {
+        let font = PreparedFont::new(Font::new(INTER, 0).unwrap());
+        let run = Run {
+            content: "203.45",
+            size: 8.0,
+            font: FontToken::Ui.into(),
+            weight: WeightToken::Text.into(),
+        };
+        let origin = Point::new(10.25, 30.0);
+        assert_eq!(font.measure(&run, 1.5), inter().measure(&run, 1.5));
+        assert_eq!(
+            font.place(origin, run.content, 12.0),
+            inter().place(origin, run.content, 12.0)
+        );
     }
 
     #[test]

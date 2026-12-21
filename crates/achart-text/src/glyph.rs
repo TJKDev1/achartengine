@@ -133,12 +133,18 @@ mod tests {
     }
 
     #[test]
-    fn only_selected_device_sizes_hint_the_digits() {
+    fn only_bundled_inter_hints_digits_at_selected_device_sizes() {
         let font = font();
+        let supplied = super::PreparedFont::new(font.clone());
         let zero = glyph_id('0');
         for size in [9.0, 10.0, 10.5, 11.0, 11.75, 12.0, 13.0, 24.0] {
             let plain = ScalerFont::unhinted(font.clone(), Some(size));
             let unhinted = draw_outline(&plain, zero, 0.25).unwrap();
+            assert_eq!(
+                draw(&supplied, zero, size, 0.25).unwrap(),
+                unhinted,
+                "{size} px"
+            );
             let actual = draw(inter(), zero, size, 0.25).unwrap();
             let hinted = [10.0, 11.0, 12.0].contains(&size);
             assert_eq!(actual != unhinted, hinted, "{size} px");
