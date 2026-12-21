@@ -187,6 +187,8 @@ pub enum NamedKey {
     F11,
     /// F12.
     F12,
+    /// Menu (opens a context menu).
+    ContextMenu,
 }
 
 /// Whether a key went down, repeated while held, or came up.

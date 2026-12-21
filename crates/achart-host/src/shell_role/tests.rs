@@ -10,8 +10,8 @@ use achart_abi::{CallValue, ErrorKind, HostError, HostRequest, HostResponse, Log
 use achart_core::{ChartId, WindowId};
 use achart_draw::Rect;
 use achart_draw::input::{
-    Button, Input, Key, KeyEvent, KeyState, Modifiers, PointerAction, PointerEvent, TextEvent,
-    WheelDelta, WheelEvent,
+    Button, Input, Key, KeyEvent, KeyState, Modifiers, NamedKey, PointerAction, PointerEvent,
+    TextEvent, WheelDelta, WheelEvent,
 };
 use achart_draw::text::{Measure, Metrics, Run};
 use achart_draw::theme::{FontToken, WeightToken};
@@ -300,6 +300,27 @@ fn each_message_reaches_the_shell_and_comes_back() {
             ShellRequest::Save,
         ]
     );
+}
+
+#[test]
+fn menu_reaches_an_abi_11_shell_as_another_key() {
+    let mut fixture = Fixture::new(&[handled()]);
+    let input = |unmodified| ShellInput {
+        event: Event::Input(Input::Key(KeyEvent {
+            key: Key::Named(NamedKey::F1),
+            unmodified,
+            modifiers: Modifiers::ALT,
+            state: KeyState::Released,
+        })),
+        ..press()
+    };
+    assert_eq!(
+        fixture
+            .shell
+            .input(input(Key::Named(NamedKey::ContextMenu))),
+        Ok(HANDLED)
+    );
+    assert_eq!(fixture.requests(), [ShellRequest::Input(input(Key::Other))]);
 }
 
 #[test]

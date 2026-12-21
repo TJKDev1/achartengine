@@ -523,7 +523,8 @@ impl Editor {
             | NamedKey::F9
             | NamedKey::F10
             | NamedKey::F11
-            | NamedKey::F12 => false,
+            | NamedKey::F12
+            | NamedKey::ContextMenu => false,
         })
     }
 }

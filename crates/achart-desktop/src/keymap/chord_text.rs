@@ -22,7 +22,7 @@ const MODIFIERS: [(&str, Held); 5] = [
 ];
 
 /// Each named key's name.
-const NAMED_KEYS: [(&str, NamedKey); 30] = [
+const NAMED_KEYS: [(&str, NamedKey); 31] = [
     ("enter", NamedKey::Enter),
     ("escape", NamedKey::Escape),
     ("tab", NamedKey::Tab),
@@ -53,6 +53,7 @@ const NAMED_KEYS: [(&str, NamedKey); 30] = [
     ("f10", NamedKey::F10),
     ("f11", NamedKey::F11),
     ("f12", NamedKey::F12),
+    ("menu", NamedKey::ContextMenu),
 ];
 
 /// `chord` as text: the modifiers held, in the order `primary`, `control`, `alt`, `shift`,
@@ -172,6 +173,7 @@ fn named_key_name(key: NamedKey) -> &'static str {
         NamedKey::F10 => "f10",
         NamedKey::F11 => "f11",
         NamedKey::F12 => "f12",
+        NamedKey::ContextMenu => "menu",
     }
 }
 

@@ -1012,7 +1012,8 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
             | NamedKey::F9
             | NamedKey::F10
             | NamedKey::F11
-            | NamedKey::F12 => return,
+            | NamedKey::F12
+            | NamedKey::ContextMenu => return,
         };
         self.out.used = true;
         if to != choices.selected {
@@ -1384,7 +1385,8 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
             | NamedKey::F9
             | NamedKey::F10
             | NamedKey::F11
-            | NamedKey::F12 => return false,
+            | NamedKey::F12
+            | NamedKey::ContextMenu => return false,
         };
         self.ui.open = Some(Open::Dropdown { key, highlight });
         self.used();
@@ -1792,7 +1794,8 @@ fn menu_key_action<M>(
         | NamedKey::F9
         | NamedKey::F10
         | NamedKey::F11
-        | NamedKey::F12 => MenuKeyAction::Ignored,
+        | NamedKey::F12
+        | NamedKey::ContextMenu => MenuKeyAction::Ignored,
     }
 }
 

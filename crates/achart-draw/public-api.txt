@@ -96,6 +96,7 @@ pub achart_draw::input::NamedKey::ArrowLeft
 pub achart_draw::input::NamedKey::ArrowRight
 pub achart_draw::input::NamedKey::ArrowUp
 pub achart_draw::input::NamedKey::Backspace
+pub achart_draw::input::NamedKey::ContextMenu
 pub achart_draw::input::NamedKey::Control
 pub achart_draw::input::NamedKey::Delete
 pub achart_draw::input::NamedKey::End

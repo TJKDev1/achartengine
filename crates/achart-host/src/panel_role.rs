@@ -1,6 +1,7 @@
 //! Runs a panel plugin's messages between steps, on the instance its node runs (ADR 0063).
 
 use achart_abi::panel::{Event, Handled, PanelRequest, PanelResponse, ThemeValues, View, Viewed};
+use achart_draw::input::{Input, Key, NamedKey};
 use alloc::format;
 use alloc::rc::Rc;
 use alloc::string::String;
@@ -224,7 +225,8 @@ impl<P: Plugin> PluginPanel<P> {
     /// # Errors
     ///
     /// The [`PanelCallError`] of the message. The app then treats the event as not used.
-    pub fn input(&mut self, event: Event) -> Result<Handled, PanelCallError> {
+    pub fn input(&mut self, mut event: Event) -> Result<Handled, PanelCallError> {
+        adapt_plugin_keys(&mut event);
         // The panel's calls may carry what it read out of the app, so they get the licence of
         // what its node read by its last Update, as the node's own calls do (ADR 0016).
         self.link.read_licence().set(self.link.last_read());
@@ -339,6 +341,18 @@ fn wrong_answer(request: &str, answer: &PanelResponse) -> PanelCallError {
 /// The error for a call while the plugin is already answering one, which the host never makes.
 fn busy() -> PluginError {
     PluginError::Trap("the plugin is already answering".into())
+}
+
+/// ABI 11 includes plugins built before Menu had tag 30. Their decoders reject the whole
+/// event on an unknown tag, and the manifest can't tell us which decoder a plugin uses.
+pub(crate) fn adapt_plugin_keys(event: &mut Event) {
+    if let Event::Input(Input::Key(event)) = event {
+        for key in [&mut event.key, &mut event.unmodified] {
+            if *key == Key::Named(NamedKey::ContextMenu) {
+                *key = Key::Other;
+            }
+        }
+    }
 }
 
 #[cfg(test)]

@@ -166,7 +166,7 @@ command in a literal colour drew with the one the user picked, which tools use o
 a command with a token drew in the theme's. A tool that draws a literal colour of its own would
 be named as if the user picked it; option 4's tags would tell the two apart, if a tool needs it.
 
-**Keyboard Inspect.** Shift+F10 inspects what has the window's keyboard (achart-app
+**Keyboard Inspect.** Shift+F10 or Menu inspects what has the window's keyboard (achart-app
 `docs/SETTINGS.md` §7). It is a host-reserved chord (ADR 0064), `ReservedChords::inspect`, so a
 panel or the shell with the keyboard can't take it: a panel takes every key it is sent, used or
 not, and the app's keymap would never see it. The window reports it as a `ShellEffect::Reserved`
@@ -177,5 +177,12 @@ cursor to aim with, so the chart with the keyboard is inspected one pixel inside
 corner, where its background lies, and the card names the chart, its background token and its
 layer. That point goes to the chart's inspect draw alone, since the line between two charts
 lies on their shared edge, within a pixel of it. The shell with the keyboard and no text
-field gives nothing: its drawings have no focus a host can see. The Menu key needs a key name the
-ABI doesn't have yet, and comes with #664.
+field gives nothing: its drawings have no focus a host can see.
+
+**Menu (#664).** The default Inspect chord also reserves the unmodified Menu key at the same
+priority. Changing or clearing `ReservedChords::inspect` releases both defaults. An app can
+bind Menu on its own with the chord text `menu`.
+
+Menu has tag 30 in command chords and input events. ABI 11 plugins built before #664 reject an
+event with that tag. Their manifests give the host no way to tell them apart from newer builds,
+so it sends `Key::Other` for Menu in both key fields of panel and shell input under ABI 11.

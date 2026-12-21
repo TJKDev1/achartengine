@@ -248,7 +248,8 @@ fn named_key(
         | NamedKey::F9
         | NamedKey::F10
         | NamedKey::F11
-        | NamedKey::F12 => Edited::default(),
+        | NamedKey::F12
+        | NamedKey::ContextMenu => Edited::default(),
     }
 }
 

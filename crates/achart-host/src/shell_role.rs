@@ -301,7 +301,8 @@ impl<P: Plugin> PluginShell<P> {
     /// # Errors
     ///
     /// As [`command`](Self::command).
-    pub fn input(&mut self, input: ShellInput) -> Result<Handled, ShellCallError> {
+    pub fn input(&mut self, mut input: ShellInput) -> Result<Handled, ShellCallError> {
+        crate::panel_role::adapt_plugin_keys(&mut input.event);
         let message = ShellMessage::Input { acts: input.acts() };
         let answer = self.ask(message, &ShellRequest::Input(input), false)?;
         let ShellResponse::Handled(handled) = answer else {
