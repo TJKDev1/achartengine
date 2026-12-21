@@ -102,6 +102,37 @@ reason = "...")]`.
   lists the mutants that survived. To test a range by hand, run the CI workflow manually with
   `base` set to the commit to diff against.
 
+### Capture a Windows access violation
+
+The counter test binary exited once with `0xc0000005` (`STATUS_ACCESS_VIOLATION`,
+[#179](https://github.com/TJKDev1/achartengine/issues/179)). The next 70 runs passed.
+To catch a recurrence, open PowerShell at the workspace root with
+[Sysinternals ProcDump](https://learn.microsoft.com/en-us/sysinternals/downloads/procdump)
+on `PATH`. Use the executable Cargo reports for this build. Older copies can have
+different hashes in the same directory.
+
+```powershell
+$artifacts = cargo test --workspace --all-features --no-run --message-format=json
+if ($LASTEXITCODE -ne 0) { throw 'Cargo build failed' }
+$exe = @($artifacts | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object {
+    $_.reason -eq 'compiler-artifact' -and $_.profile.test -and
+    $_.target.name -eq 'achart_test_plugin_counter' -and $_.executable
+} | Select-Object -ExpandProperty executable)
+if ($exe.Count -ne 1) { throw 'Expected one counter test executable' }
+$dumps = New-Item -ItemType Directory -Path "$env:LOCALAPPDATA\counter-$(New-Guid)"
+procdump.exe -ma -e -x $dumps.FullName $exe[0]
+```
+
+Repeat the last line to run the same binary again. `-x` launches it under ProcDump.
+`-e` dumps only unhandled exceptions. Avoid `-e 1`: Wasmtime handles some first-chance
+faults itself. Keep the full dump (`-ma`) private because it contains process memory.
+
+If it crashes, copy the executable and its matching PDB beside the dump before rebuilding.
+Record `git rev-parse HEAD`, `rustc -Vv`, the Cargo command, `RUSTFLAGS` and any test
+arguments. In WinDbg, open the dump and run `!analyze -v`, `.ecxr` and `k`. Share a
+redacted faulting thread stack, module and instruction offset, access type (read, write
+or execute) and address on #179.
+
 ### Fuzzing
 
 `fuzz/` holds a libFuzzer target for each decoder that reads bytes a plugin wrote: `cargo fuzz
