@@ -301,7 +301,8 @@ impl PaletteHistoryFile {
 
     /// Removes one entry by `id` and saves atomically, returning whether it was present.
     ///
-    /// Does not touch disk when `id` isn't present or in safe mode.
+    /// Skips disk access in safe mode or when this handle's snapshot lacks `id`,
+    /// even if another handle has since added it.
     ///
     /// # Errors
     ///
