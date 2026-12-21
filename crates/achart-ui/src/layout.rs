@@ -358,6 +358,13 @@ impl Ctx<'_> {
     }
 
     /// Space before, after and above the lines. The bottom padding matches the top.
+    #[cfg_attr(
+        not(feature = "decorations"),
+        expect(
+            clippy::unused_self,
+            reason = "only decorations use the theme's spacing"
+        )
+    )]
     pub(crate) fn text_padding(self, style: TextStyle) -> (f32, f32, f32) {
         match style {
             #[cfg(feature = "decorations")]
@@ -1147,6 +1154,12 @@ fn grows<M>(widget: &Widget<'_, M>) -> bool {
 /// than it asks for.
 fn wraps<M>(widget: &Widget<'_, M>) -> bool {
     match widget {
+        // Keep a tag and its border together beside the next control.
+        #[cfg(feature = "decorations")]
+        Widget::Text(Text {
+            style: TextStyle::Tag,
+            ..
+        }) => false,
         Widget::Text(_) | Widget::Checkbox(_) => true,
         Widget::Menu(menu) => match &menu.trigger {
             MenuTrigger::Button { .. } => false,

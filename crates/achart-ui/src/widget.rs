@@ -122,7 +122,7 @@ pub enum TextStyle {
     /// Body text in `weight.strong`, without a heading rule.
     #[cfg(feature = "decorations")]
     Strong,
-    /// Muted text with a thin border and padding.
+    /// Muted text with a thin border and padding. Rows and grids keep it on one line.
     #[cfg(feature = "decorations")]
     Tag,
     /// Body text with a square in the given colour beside its first line.
@@ -210,11 +210,18 @@ pub enum ButtonKind {
 
 impl ButtonKind {
     pub(crate) fn label_style(self) -> TextStyle {
-        #[cfg(feature = "decorations")]
-        if self == Self::StrongQuiet {
-            return TextStyle::Strong;
+        match self {
+            #[cfg(feature = "decorations")]
+            Self::StrongQuiet => TextStyle::Strong,
+            #[cfg(feature = "decorations")]
+            Self::Danger | Self::Link => TextStyle::Body,
+            Self::Primary
+            | Self::Secondary
+            | Self::Quiet
+            | Self::Destructive
+            | Self::On
+            | Self::Off => TextStyle::Body,
         }
-        TextStyle::Body
     }
 }
 

@@ -453,7 +453,25 @@ impl Painter<'_, '_> {
             line,
         } = part
         {
+            #[cfg(feature = "decorations")]
+            let start = self.out.len();
             self.text(text, rect, lines, (*ascent, *line));
+            // Wrapping still emits a whole glyph when the dot or border leaves no room.
+            #[cfg(feature = "decorations")]
+            if matches!(text.style, TextStyle::Bullet(_) | TextStyle::Tag) {
+                let (left, right, _) = self.ctx.text_padding(text.style);
+                if lines
+                    .iter()
+                    .any(|(_, width)| left + width + right > rect.width)
+                {
+                    let commands = self.out.split_off(start);
+                    self.push(Command::Clip {
+                        offset: Point::new(0.0, 0.0),
+                        rect,
+                        commands,
+                    });
+                }
+            }
         }
     }
 

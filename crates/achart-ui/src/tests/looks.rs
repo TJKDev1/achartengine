@@ -233,6 +233,86 @@ fn button(key: u64, kind: ButtonKind, enabled: bool) -> Widget<'static, Message>
     })
 }
 
+#[cfg(feature = "decorations")]
+#[test]
+fn narrow_rows_and_grids_keep_tags_clear_of_buttons() {
+    let children = || {
+        vec![
+            Widget::styled("AB", TextStyle::Tag),
+            Widget::styled("C", TextStyle::Tag),
+            button(1, ButtonKind::Secondary, true),
+        ]
+    };
+    let expected = lines(
+        r#"
+        |text "AB" 4,13 12px TextMuted/Text
+        |outline Border/ThinLineWidth 0,2 20x16
+        |text "C" 32,13 12px TextMuted/Text
+        |outline Border/ThinLineWidth 28,2 14x16
+        |outline Border/ThinLineWidth 50,0 28x20
+        |text "Go" 58,13 12px Text/Text
+        "#,
+    );
+    for mut panel in [
+        crate::testing::Panel::new((), move |()| Widget::row(children()), |(), _| {}),
+        crate::testing::Panel::new((), move |()| Widget::grid(3, children()), |(), _| {}),
+    ] {
+        panel.area.width = 52.0;
+        assert_eq!(render(&panel.view().commands), expected);
+    }
+}
+
+#[cfg(feature = "decorations")]
+#[test]
+fn a_tag_in_a_column_wraps_inside_its_border() {
+    let mut panel = fixed(|| Widget::column(vec![Widget::styled("AB", TextStyle::Tag)]));
+    panel.area.width = 14.0;
+    let wrapped = lines(
+        r#"
+        |text "A" 4,11 12px TextMuted/Text
+        |text "B" 4,23 12px TextMuted/Text
+        |outline Border/ThinLineWidth 0,0 14x28
+        "#,
+    );
+    assert_eq!(render(&panel.view().commands), wrapped);
+    panel.area.width = 13.0;
+    assert!(render(&panel.view().commands).starts_with("clip 0,0 13x28 by 0,0\n"));
+}
+
+#[cfg(feature = "decorations")]
+#[test]
+fn a_bullet_wraps_after_the_dot_and_clips_only_if_a_glyph_cannot_fit() {
+    let mut panel = fixed(|| {
+        Widget::row(vec![
+            Widget::styled("AB", TextStyle::Bullet(ColorToken::Danger)),
+            button(1, ButtonKind::Secondary, true),
+        ])
+    });
+    panel.area.width = 55.0;
+    let expected = lines(
+        r#"
+        |fill Danger 0,2.9 5x5
+        |text "A" 13,9 12px Text/Text
+        |text "B" 13,21 12px Text/Text
+        |outline Border/ThinLineWidth 27,2 28x20
+        |text "Go" 35,15 12px Text/Text
+        "#,
+    );
+    assert_eq!(render(&panel.view().commands), expected);
+    panel.area.width = 38.0;
+    let clipped = lines(
+        r#"
+        |clip 0,0 2x24 by 0,0
+        |  fill Danger 0,2.9 5x5
+        |  text "A" 13,9 12px Text/Text
+        |  text "B" 13,21 12px Text/Text
+        |outline Border/ThinLineWidth 10,2 28x20
+        |text "Go" 18,15 12px Text/Text
+        "#,
+    );
+    assert_eq!(render(&panel.view().commands), clipped);
+}
+
 #[test]
 fn buttons_stand_out_by_their_kind_and_go_faint_when_disabled() {
     let buttons = || {
