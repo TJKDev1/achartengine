@@ -9,7 +9,7 @@ use crate::MAX_SIZE;
 use crate::shape::{PreparedFace, Shaped, shape_run};
 
 /// Measures `run` in `face` as it is drawn at `scale` device pixels per logical pixel, as
-/// [`Inter::measure`](crate::Inter::measure) describes.
+/// [`PreparedFont::measure`](crate::PreparedFont::measure) describes.
 pub(crate) fn measure(face: &PreparedFace, run: &Run<'_>, scale: f64) -> Metrics {
     let scaled_size = to_f32(f64::from(run.size) * scale);
     // From the smallest normal `f32` up, as the frontends check, which also rules out NaN.
@@ -129,7 +129,7 @@ mod tests {
     use crate::shape::{PreparedFace, shape_run};
 
     fn face() -> &'static PreparedFace {
-        Inter::new().unwrap().face
+        &Inter::new().unwrap().prepared().face
     }
 
     fn run(content: &str, size: f32) -> Run<'_> {

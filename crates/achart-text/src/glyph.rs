@@ -1,7 +1,9 @@
 //! Drawing one glyph's outline into a coverage mask.
 
-use skrifa::{DrawMemory, Font, GlyphId, HintOptions, PathSink, ScalerFont};
+use skrifa::{DrawMemory, GlyphId, HintOptions, PathSink, ScalerFont};
 use zeno::{Command as PathCommand, Mask, Point as PathPoint};
+
+use crate::{FontId, PreparedFont};
 
 /// A glyph's coverage, and where it sits from the pen position.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -18,14 +20,20 @@ pub struct GlyphMask {
     pub coverage: Vec<u8>,
 }
 
-/// Draws `glyph` of `font` at `size` pixels per em, with its pen position `shift` pixels to the
+/// Draws `glyph` of `instance` at `size` pixels per em, with its pen position `shift` pixels to the
 /// right of a whole pixel. `None` for a glyph with no ink, such as a space, or one the font
 /// can't draw.
 ///
-/// Inter's small labels are hinted at the device sizes chosen in ADR 0007.
-pub(crate) fn draw(font: &Font, glyph: GlyphId, size: f32, shift: f32) -> Option<GlyphMask> {
+/// Only bundled Inter is hinted, at the device sizes chosen in ADR 0007.
+pub(crate) fn draw(
+    instance: &PreparedFont,
+    glyph: GlyphId,
+    size: f32,
+    shift: f32,
+) -> Option<GlyphMask> {
+    let font = instance.face.font();
     let scaler = match size {
-        10.0 | 11.0 | 12.0 => {
+        10.0 | 11.0 | 12.0 if instance.id() == FontId::INTER => {
             let options = HintOptions::auto().with_preserve_linear_metrics(true);
             ScalerFont::hinted(font.clone(), size, options)
         }
@@ -47,9 +55,19 @@ fn draw_outline(scaler: &ScalerFont, glyph: GlyphId, shift: f32) -> Option<Glyph
 /// The coverage of the outline `commands`, filled. `None` when its bounds have no area, as for
 /// an empty outline or a flat line.
 fn fill(commands: &[PathCommand]) -> Option<GlyphMask> {
-    let (coverage, placement) = Mask::new(commands).render();
-    let has_ink = placement.width > 0 && placement.height > 0;
-    has_ink.then_some(GlyphMask {
+    // A font's outlines can extend far beyond the em. Limit each side to the largest
+    // native atlas before zeno multiplies the dimensions and allocates the mask.
+    const MAX_SIDE: u32 = 4096;
+    let mut mask = Mask::new(commands);
+    let mut fits = false;
+    mask.inspect(|_, width, height| {
+        fits = (1..=MAX_SIDE).contains(&width) && (1..=MAX_SIDE).contains(&height);
+    });
+    if !fits {
+        return None;
+    }
+    let (coverage, placement) = mask.render();
+    Some(GlyphMask {
         left: placement.left,
         top: placement.top,
         width: placement.width,
@@ -104,6 +122,10 @@ mod tests {
     use skrifa::{Font, GlyphId, PathSink, ScalerFont};
     use zeno::{Command as PathCommand, Point as PathPoint};
 
+    fn inter() -> &'static super::PreparedFont {
+        Inter::new().unwrap().prepared()
+    }
+
     fn font() -> Font {
         Font::new(INTER, 0).unwrap()
     }
@@ -117,17 +139,23 @@ mod tests {
     }
 
     fn mask(character: char, size: f32, shift: f32) -> GlyphMask {
-        draw(&font(), glyph_id(character), size, shift).unwrap()
+        draw(inter(), glyph_id(character), size, shift).unwrap()
     }
 
     #[test]
-    fn only_selected_device_sizes_hint_the_digits() {
+    fn only_bundled_inter_hints_digits_at_selected_device_sizes() {
         let font = font();
+        let supplied = super::PreparedFont::new(font.clone());
         let zero = glyph_id('0');
         for size in [9.0, 10.0, 10.5, 11.0, 11.75, 12.0, 13.0, 24.0] {
             let plain = ScalerFont::unhinted(font.clone(), Some(size));
             let unhinted = draw_outline(&plain, zero, 0.25).unwrap();
-            let actual = draw(&font, zero, size, 0.25).unwrap();
+            assert_eq!(
+                draw(&supplied, zero, size, 0.25).unwrap(),
+                unhinted,
+                "{size} px"
+            );
+            let actual = draw(inter(), zero, size, 0.25).unwrap();
             let hinted = [10.0, 11.0, 12.0].contains(&size);
             assert_eq!(actual != unhinted, hinted, "{size} px");
         }
@@ -244,6 +272,6 @@ mod tests {
 
     #[test]
     fn a_space_has_no_ink() {
-        assert_eq!(draw(&font(), glyph_id(' '), 20.0, 0.0), None);
+        assert_eq!(draw(inter(), glyph_id(' '), 20.0, 0.0), None);
     }
 }

@@ -1,13 +1,9 @@
-//! Text of AChartEngine's native frontends (ADR 0007): Inter Regular, built in, shaped with
-//! harfrust, measured for layout and drawn into coverage masks with zeno.
+//! Native text shaped with harfrust and drawn into coverage masks with zeno (ADR 0007).
 //!
-//! The wgpu frontend copies the masks into its glyph atlas, and `achart-render-cpu` blends them
-//! into its pixmap. Both place glyphs with [`Inter::place`] and measure with [`Inter::measure`],
-//! so a draw list's text lands on the same pixels in each, and a layout measured for one fits
-//! the other.
-//!
-//! Every run is drawn in Inter Regular, whatever its font and weight say, until the frontends
-//! take fonts from the app (#87). Plugins never ship fonts (DESIGN §4.2).
+//! [`PreparedFont`] measures and draws one font instance. Both native frontends use the
+//! built-in [`Inter`] until they take fonts from the app (#87). The wgpu frontend copies
+//! masks into its glyph atlas and `achart-render-cpu` blends them into its pixmap.
+//! Plugins never ship fonts (DESIGN §4.2).
 
 mod glyph;
 mod measure;
@@ -18,7 +14,8 @@ pub mod system;
 pub use glyph::GlyphMask;
 
 use core::fmt;
-use std::sync::LazyLock;
+use core::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock};
 
 use achart_draw::Point;
 use achart_draw::text::{Metrics, Run};
@@ -26,7 +23,7 @@ use skrifa::{Font, GlyphId};
 
 use shape::PreparedFace;
 
-/// The font every [`Command::Text`](achart_draw::Command::Text) is drawn in.
+/// The built-in Inter Regular face.
 const INTER: &[u8] = include_bytes!("../fonts/Inter-Regular.ttf");
 
 /// How many positions a glyph can start at between two whole pixels. Each position is drawn
@@ -42,7 +39,30 @@ pub const MAX_SIZE: f32 = 1024.0;
 /// Inter Regular, ready to shape, measure and draw.
 #[derive(Clone)]
 pub struct Inter {
-    face: &'static PreparedFace,
+    font: &'static PreparedFont,
+}
+
+/// One font instance and its shaping plans. Clones share both.
+#[derive(Clone)]
+pub struct PreparedFont {
+    face: Arc<PreparedFace>,
+    id: FontId,
+}
+
+/// A process-local cache key for one [`PreparedFont`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FontId(u64);
+
+impl FontId {
+    const INTER: Self = Self(0);
+}
+
+impl fmt::Debug for PreparedFont {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PreparedFont")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
 }
 
 // skrifa's `Font` has no `Debug`, and its bytes wouldn't help anyone reading it.
@@ -52,8 +72,7 @@ impl fmt::Debug for Inter {
     }
 }
 
-/// A glyph at one size and one subpixel position: what one coverage mask is drawn for, so a
-/// frontend keeps its masks by it.
+/// A mask key within one font. Cache it alongside [`FontId`] when drawing several fonts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct GlyphKey {
     /// The glyph's id in the font.
@@ -82,11 +101,60 @@ impl Inter {
     /// tests rule out.
     #[must_use]
     pub fn new() -> Option<Self> {
-        static FACE: LazyLock<Option<PreparedFace>> =
-            LazyLock::new(|| Font::new(INTER, 0).map(PreparedFace::new));
+        static FONT: LazyLock<Option<PreparedFont>> = LazyLock::new(|| {
+            Some(PreparedFont {
+                face: Arc::new(PreparedFace::new(Font::new(INTER, 0)?)),
+                id: FontId::INTER,
+            })
+        });
         Some(Self {
-            face: FACE.as_ref()?,
+            font: FONT.as_ref()?,
         })
+    }
+
+    /// The shared built-in instance, for use alongside caller-supplied fonts.
+    #[must_use]
+    pub fn prepared(&self) -> &'static PreparedFont {
+        self.font
+    }
+
+    /// Places glyphs in Inter Regular. See [`PreparedFont::place`] for units and limits.
+    #[must_use]
+    pub fn place(&self, origin: Point, content: &str, size: f32) -> Vec<PlacedGlyph> {
+        self.font.place(origin, content, size)
+    }
+
+    /// Draws an Inter Regular glyph as described by [`PreparedFont::draw`].
+    #[must_use]
+    pub fn draw(&self, key: GlyphKey) -> Option<GlyphMask> {
+        self.font.draw(key)
+    }
+
+    /// Measures a run in Inter Regular. See [`PreparedFont::measure`] for units and limits.
+    #[must_use]
+    pub fn measure(&self, run: &Run<'_>, scale: f64) -> Metrics {
+        self.font.measure(run, scale)
+    }
+}
+
+impl PreparedFont {
+    /// Prepares an owned font, such as one returned by `system::Face::load`.
+    ///
+    /// Each call assigns a fresh [`FontId`], even for the same font bytes. Prepare once
+    /// per face and variation setting, then clone to share plans and cache entries.
+    #[must_use]
+    pub fn new(font: Font) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self {
+            face: Arc::new(PreparedFace::new(font)),
+            id: FontId(NEXT.fetch_add(1, Ordering::Relaxed)),
+        }
+    }
+
+    /// The cache key shared by all clones of this instance.
+    #[must_use]
+    pub fn id(&self) -> FontId {
+        self.id
     }
 
     /// The glyphs of `content` at `size` pixels per em, the first starting at `origin` on the
@@ -104,7 +172,7 @@ impl Inter {
         if !drawable {
             return Vec::new();
         }
-        let shaped = shape::shape_run(self.face, content, size);
+        let shaped = shape::shape_run(&self.face, content, size);
         shaped
             .glyphs
             .into_iter()
@@ -125,17 +193,23 @@ impl Inter {
     }
 
     /// The coverage mask of the glyph `key` names. `None` for a glyph with no ink, such as a
-    /// space, or one the font can't draw.
+    /// space, or one the font can't draw. Use the same instance that placed the glyph.
+    /// Only bundled Inter uses automatic hinting, at 10, 11 and 12 device pixels per em.
+    /// Invalid sizes and masks wider or taller than 4096 pixels return `None`.
     #[must_use]
     pub fn draw(&self, key: GlyphKey) -> Option<GlyphMask> {
         let shift = f32::from(key.step) / f32::from(SUBPIXEL_STEPS);
         let size = f32::from_bits(key.size);
-        glyph::draw(self.face.font(), GlyphId::new(key.glyph), size, shift)
+        if !(f32::MIN_POSITIVE..=MAX_SIZE).contains(&size) {
+            return None;
+        }
+        glyph::draw(self, GlyphId::new(key.glyph), size, shift)
     }
 
     /// Measures `run` as it is drawn at `scale` device pixels per logical pixel, returning
     /// metrics in logical pixels (ADR 0063).
     ///
+    /// This instance supplies the face and weight regardless of the run's tokens.
     /// The run is shaped at its size times `scale`, as a frontend draws it. The boundaries are
     /// the shaper's clusters, so the caret can't stand inside a ligature (#362). A run whose
     /// scaled size is outside 0 to [`MAX_SIZE`], or whose metrics aren't finite, measures as
@@ -143,7 +217,7 @@ impl Inter {
     /// start and end.
     #[must_use]
     pub fn measure(&self, run: &Run<'_>, scale: f64) -> Metrics {
-        measure::measure(self.face, run, scale)
+        measure::measure(&self.face, run, scale)
     }
 }
 
@@ -169,7 +243,9 @@ mod tests {
     use achart_draw::text::Run;
     use achart_draw::theme::{FontToken, WeightToken};
 
-    use super::{GlyphKey, Inter, PlacedGlyph, SUBPIXEL_STEPS, subpixel_step};
+    use skrifa::Font;
+
+    use super::{GlyphKey, INTER, Inter, PlacedGlyph, PreparedFont, SUBPIXEL_STEPS, subpixel_step};
 
     fn inter() -> Inter {
         Inter::new().unwrap()
@@ -177,6 +253,7 @@ mod tests {
 
     fn glyph_id(character: char) -> u32 {
         inter()
+            .prepared()
             .face
             .font()
             .charmap()
@@ -189,6 +266,36 @@ mod tests {
     fn the_built_in_font_loads() {
         assert!(Inter::new().is_some(), "Inter Regular is a font");
         assert_eq!(format!("{:?}", inter()), "Inter { .. }");
+    }
+
+    #[test]
+    fn each_preparation_has_its_own_id_shared_by_clones() {
+        let prepare = || PreparedFont::new(Font::new(INTER, 0).unwrap());
+        let font = prepare();
+        assert_ne!(font.id(), inter().prepared().id());
+        assert_ne!(font.id(), prepare().id());
+        assert_eq!(font.id(), font.clone().id());
+        assert_eq!(
+            format!("{font:?}"),
+            format!("PreparedFont {{ id: {:?}, .. }}", font.id())
+        );
+    }
+
+    #[test]
+    fn caller_supplied_inter_matches_bundled_measurement_and_placement() {
+        let font = PreparedFont::new(Font::new(INTER, 0).unwrap());
+        let run = Run {
+            content: "203.45",
+            size: 8.0,
+            font: FontToken::Ui.into(),
+            weight: WeightToken::Text.into(),
+        };
+        let origin = Point::new(10.25, 30.0);
+        assert_eq!(font.measure(&run, 1.5), inter().measure(&run, 1.5));
+        assert_eq!(
+            font.place(origin, run.content, 12.0),
+            inter().place(origin, run.content, 12.0)
+        );
     }
 
     #[test]

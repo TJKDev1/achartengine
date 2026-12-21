@@ -33,6 +33,31 @@ impl core::marker::Unpin for achart_text::system::Face
 impl core::marker::UnsafeUnpin for achart_text::system::Face
 impl core::panic::unwind_safe::RefUnwindSafe for achart_text::system::Face
 impl core::panic::unwind_safe::UnwindSafe for achart_text::system::Face
+pub struct achart_text::FontId(_)
+impl core::clone::Clone for achart_text::FontId
+pub fn achart_text::FontId::clone(&self) -> Self
+impl core::cmp::Eq for achart_text::FontId
+impl core::cmp::Ord for achart_text::FontId
+pub fn achart_text::FontId::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for achart_text::FontId
+pub fn achart_text::FontId::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for achart_text::FontId
+pub fn achart_text::FontId::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for achart_text::FontId
+pub fn achart_text::FontId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_text::FontId
+pub fn achart_text::FontId::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_text::FontId
+impl core::marker::StructuralPartialEq for achart_text::FontId
+impl core::marker::Forget for achart_text::FontId
+impl core::marker::Freeze for achart_text::FontId
+impl core::marker::Move for achart_text::FontId
+impl core::marker::Send for achart_text::FontId
+impl core::marker::Sync for achart_text::FontId
+impl core::marker::Unpin for achart_text::FontId
+impl core::marker::UnsafeUnpin for achart_text::FontId
+impl core::panic::unwind_safe::RefUnwindSafe for achart_text::FontId
+impl core::panic::unwind_safe::UnwindSafe for achart_text::FontId
 pub struct achart_text::GlyphKey
 pub achart_text::GlyphKey::glyph: u32
 pub achart_text::GlyphKey::size: u32
@@ -88,6 +113,7 @@ pub fn achart_text::Inter::draw(&self, achart_text::GlyphKey) -> core::option::O
 pub fn achart_text::Inter::measure(&self, &achart_draw::text::Run<'_>, f64) -> achart_draw::text::Metrics
 pub fn achart_text::Inter::new() -> core::option::Option<Self>
 pub fn achart_text::Inter::place(&self, achart_draw::Point, &str, f32) -> alloc::vec::Vec<achart_text::PlacedGlyph>
+pub fn achart_text::Inter::prepared(&self) -> &'static achart_text::PreparedFont
 impl core::clone::Clone for achart_text::Inter
 pub fn achart_text::Inter::clone(&self) -> Self
 impl core::fmt::Debug for achart_text::Inter
@@ -122,5 +148,25 @@ impl core::marker::Unpin for achart_text::PlacedGlyph
 impl core::marker::UnsafeUnpin for achart_text::PlacedGlyph
 impl core::panic::unwind_safe::RefUnwindSafe for achart_text::PlacedGlyph
 impl core::panic::unwind_safe::UnwindSafe for achart_text::PlacedGlyph
+pub struct achart_text::PreparedFont
+impl achart_text::PreparedFont
+pub fn achart_text::PreparedFont::draw(&self, achart_text::GlyphKey) -> core::option::Option<achart_text::GlyphMask>
+pub fn achart_text::PreparedFont::id(&self) -> achart_text::FontId
+pub fn achart_text::PreparedFont::measure(&self, &achart_draw::text::Run<'_>, f64) -> achart_draw::text::Metrics
+pub fn achart_text::PreparedFont::new(read_fonts::model::font::Font) -> Self
+pub fn achart_text::PreparedFont::place(&self, achart_draw::Point, &str, f32) -> alloc::vec::Vec<achart_text::PlacedGlyph>
+impl core::clone::Clone for achart_text::PreparedFont
+pub fn achart_text::PreparedFont::clone(&self) -> Self
+impl core::fmt::Debug for achart_text::PreparedFont
+pub fn achart_text::PreparedFont::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_text::PreparedFont
+impl core::marker::Freeze for achart_text::PreparedFont
+impl core::marker::Move for achart_text::PreparedFont
+impl core::marker::Send for achart_text::PreparedFont
+impl core::marker::Sync for achart_text::PreparedFont
+impl core::marker::Unpin for achart_text::PreparedFont
+impl core::marker::UnsafeUnpin for achart_text::PreparedFont
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_text::PreparedFont
+impl !core::panic::unwind_safe::UnwindSafe for achart_text::PreparedFont
 pub const achart_text::MAX_SIZE: f32
 pub const achart_text::SUBPIXEL_STEPS: u8

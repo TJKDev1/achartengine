@@ -114,7 +114,7 @@ mod tests {
     use crate::Inter;
 
     fn face() -> &'static PreparedFace {
-        Inter::new().unwrap().face
+        &Inter::new().unwrap().prepared().face
     }
 
     fn shape(content: &str, size: f32) -> Vec<Shaped> {
