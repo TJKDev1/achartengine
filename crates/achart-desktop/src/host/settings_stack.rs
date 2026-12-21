@@ -219,6 +219,29 @@ impl From<StackError> for DesktopError {
 }
 
 impl LayerTarget {
+    /// Defaults copies and workspace settings share a graph scope.
+    pub(crate) fn from_key(key: &[u8], scope: LayerScope) -> Option<Self> {
+        reset::target_in(key, target_scope(scope)).or_else(|| {
+            if scope == LayerScope::Workspace {
+                reset::target_in(key, TargetScope::Defaults)
+            } else {
+                None
+            }
+        })
+    }
+
+    pub(crate) fn resolve_layer(&self, schema: &SettingsSchema, layer: &SettingsLayer) -> Resolved {
+        resolve_for(
+            schema,
+            &[Layer {
+                name: "",
+                version: layer.version,
+                values: &layer.values,
+            }],
+            Some(&self.plugin),
+        )
+    }
+
     /// The key the graph keeps the layer under, which a workspace saves. Each part is a
     /// netstring (`<length>:<bytes>,`), so no symbol or timeframe can make two targets share a
     /// key: the plugin, the scope's kind (`defaults`, `workspace`, `window`, `chart`, `node`
@@ -1064,15 +1087,7 @@ impl Host {
     fn layer_values(&self, schema: &SettingsSchema, target: &LayerTarget) -> Option<LayerValues> {
         let pending = Pending::default();
         let layer = self.read_layer(target, &pending)?;
-        let resolved = resolve_for(
-            schema,
-            &[Layer {
-                name: "",
-                version: layer.version,
-                values: &layer.values,
-            }],
-            Some(&target.plugin),
-        );
+        let resolved = target.resolve_layer(schema, &layer);
         resolved.layer(0).map(|read| read.values.clone())
     }
 
