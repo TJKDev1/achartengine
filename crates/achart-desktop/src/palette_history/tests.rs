@@ -1628,3 +1628,139 @@ fn failed_recent_save_leaves_symbol_activity_unchanged() {
     assert_eq!(index.get("a", "pair").unwrap().1, Timestamp(1));
     fs::remove_dir_all(folder).unwrap();
 }
+
+fn catalog_sources(folder: &Path) -> (crate::Host, crate::PaletteSources) {
+    use crate::host::tests::{host, wasm};
+    use crate::keymap::{Keymap, Platform};
+    let mut host = host(folder);
+    host.load_plugin(&wasm("achart-test-plugin-catalog"), &[])
+        .unwrap();
+    let mut sources = crate::PaletteSources::commands(
+        &host,
+        &achart_host::Commands::default(),
+        &Keymap::default(),
+        Platform::Windows,
+    );
+    let plugin = sources.add_plugins.first_mut().unwrap();
+    plugin.name = "Exchange".into();
+    plugin.bundled = true;
+    plugin.installed_at = Timestamp(42);
+    (host, sources)
+}
+
+#[test]
+fn local_search_uses_loaded_catalogs_without_starting_them() {
+    let folder = empty_folder("palette-index-search");
+    let (host, mut sources) = catalog_sources(&folder);
+    let path = folder.join("history");
+    let mut file = PaletteHistoryFile::empty(&path);
+    stage(&mut file, "test.catalog").unwrap();
+    stage(&mut file, "missing").unwrap();
+    file.flush_symbols().unwrap();
+    let mut file = PaletteHistoryFile::open(&path).unwrap();
+    let mut catalog = file.palette_catalog(&host, &sources).unwrap();
+    let entries = catalog.entries(&file, None, &[]);
+    assert_eq!(entries.len(), 1);
+    assert_eq!(&entries[0].manifest, host.manifest("test.catalog").unwrap());
+    let rows = build_rows(
+        None,
+        "btc",
+        &QueryContext {
+            sources: &Sources {
+                catalog_entries: entries,
+                ..sources.sources()
+            },
+            history: file.history(),
+            intents: &NoIntents,
+            now: Timestamp(50),
+        },
+    );
+    let row = &rows.rows[rows.default_enter.unwrap()];
+    assert_eq!(
+        row.origin,
+        RowOrigin::Plugin {
+            id: "test.catalog".into(),
+            name: "Exchange".into(),
+            bundled: true,
+            installed_at: Timestamp(42),
+        }
+    );
+    assert_eq!(
+        row.action,
+        PaletteAction::OpenCatalogEntry {
+            plugin: "test.catalog".into(),
+            entry_id: "pair".into(),
+            timeframe: None,
+        }
+    );
+    assert_eq!(host.open_catalogs().count(), 0);
+    sources.add_plugins[0].manifest.permissions.clear();
+    assert!(
+        file.palette_catalog(&host, &sources)
+            .unwrap()
+            .entries(&file, None, &[])
+            .is_empty()
+    );
+    sources.add_plugins.clear();
+    assert!(
+        file.palette_catalog(&host, &sources)
+            .unwrap()
+            .entries(&file, None, &[])
+            .is_empty()
+    );
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn live_results_shadow_one_key_and_survive_history_changes() {
+    use achart_abi::palette::Scope;
+    let folder = empty_folder("palette-index-live");
+    let (host, sources) = catalog_sources(&folder);
+    let path = folder.join("history");
+    let mut file = PaletteHistoryFile::empty(&path);
+    stage(&mut file, "test.catalog").unwrap();
+    file.flush_symbols().unwrap();
+    let mut catalog = file.palette_catalog(&host, &sources).unwrap();
+    assert_eq!(format!("{catalog:?}"), "PaletteCatalog { indexed: 1, .. }");
+    let mut fresh = catalog.entries(&file, None, &[])[0].clone();
+    fresh.entry.title = "New title".into();
+    let mut other = fresh.clone();
+    other.plugin_id = "other".into();
+    let mut second = fresh.clone();
+    second.entry.id = "second".into();
+    let repeated = [fresh.clone(), fresh.clone(), other.clone(), other.clone()];
+    assert_eq!(
+        catalog.entries(&file, None, &repeated),
+        [fresh.clone(), other.clone()]
+    );
+    let live = [fresh, other, second];
+    assert_eq!(catalog.entries(&file, None, &live), live);
+    assert_eq!(catalog.entries(&file, None, &live), live);
+    assert_eq!(catalog.entries(&file, None, &[])[0].entry.title, "BTC/USD");
+    let direct = &live[1..];
+    assert_eq!(catalog.entries(&file, Some(Scope::Symbols), direct), direct);
+    assert_eq!(catalog.entries(&file, None, direct).len(), 3);
+    file.set_enabled(false);
+    assert_eq!(catalog.entries(&file, None, direct), direct);
+    assert!(
+        file.palette_catalog(&host, &sources)
+            .unwrap()
+            .entries(&file, None, &[])
+            .is_empty()
+    );
+    file.set_enabled(true);
+    assert_eq!(catalog.entries(&file, None, &[]).len(), 1);
+    PaletteHistoryFile::empty(&path).clear().unwrap();
+    assert_eq!(catalog.entries(&file, None, direct), direct);
+    file.symbol_index().unwrap();
+    assert!(catalog.entries(&file, None, &[]).is_empty());
+    fs::write(file.symbol_index_path(), b"broken").unwrap();
+    let mut safe = PaletteHistoryFile::safe_mode(&path);
+    assert_eq!(
+        safe.palette_catalog(&host, &sources)
+            .unwrap()
+            .entries(&safe, None, direct),
+        direct
+    );
+    fs::remove_dir_all(folder).unwrap();
+}

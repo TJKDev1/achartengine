@@ -3461,6 +3461,22 @@ impl<'a> core::marker::Unpin for achart_desktop::PaletteAdd<'a>
 impl<'a> core::marker::UnsafeUnpin for achart_desktop::PaletteAdd<'a>
 impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PaletteAdd<'a>
 impl<'a> core::panic::unwind_safe::UnwindSafe for achart_desktop::PaletteAdd<'a>
+pub struct achart_desktop::PaletteCatalog
+impl achart_desktop::PaletteCatalog
+pub fn achart_desktop::PaletteCatalog::entries<'a>(&'a mut self, &achart_desktop::PaletteHistoryFile, core::option::Option<achart_abi::palette::Scope>, &'a [achart_palette::rows::CatalogEntry]) -> &'a [achart_palette::rows::CatalogEntry]
+impl core::default::Default for achart_desktop::PaletteCatalog
+pub fn achart_desktop::PaletteCatalog::default() -> Self
+impl core::fmt::Debug for achart_desktop::PaletteCatalog
+pub fn achart_desktop::PaletteCatalog::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_desktop::PaletteCatalog
+impl core::marker::Freeze for achart_desktop::PaletteCatalog
+impl core::marker::Move for achart_desktop::PaletteCatalog
+impl core::marker::Send for achart_desktop::PaletteCatalog
+impl core::marker::Sync for achart_desktop::PaletteCatalog
+impl core::marker::Unpin for achart_desktop::PaletteCatalog
+impl core::marker::UnsafeUnpin for achart_desktop::PaletteCatalog
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PaletteCatalog
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PaletteCatalog
 pub struct achart_desktop::PaletteCommand
 pub achart_desktop::PaletteCommand::id: &'static str
 pub achart_desktop::PaletteCommand::scope: core::option::Option<achart_abi::palette::Scope>
@@ -3526,6 +3542,8 @@ pub fn achart_desktop::PaletteHistoryFile::record_symbol_page(&mut self, &str, &
 pub fn achart_desktop::PaletteHistoryFile::symbol_index(&mut self) -> core::result::Result<core::option::Option<&achart_palette::symbol_index::SymbolIndex>, achart_desktop::PaletteHistoryError>
 pub fn achart_desktop::PaletteHistoryFile::symbol_index_path(&self) -> std::path::PathBuf
 pub fn achart_desktop::PaletteHistoryFile::touch_symbol(&mut self, &str, &str, achart_core::column::Timestamp) -> core::result::Result<bool, achart_desktop::PaletteHistoryError>
+impl achart_desktop::PaletteHistoryFile
+pub fn achart_desktop::PaletteHistoryFile::palette_catalog(&mut self, &achart_desktop::Host, &achart_desktop::PaletteSources) -> core::result::Result<achart_desktop::PaletteCatalog, achart_desktop::PaletteHistoryError>
 impl core::clone::Clone for achart_desktop::PaletteHistoryFile
 pub fn achart_desktop::PaletteHistoryFile::clone(&self) -> Self
 impl core::cmp::Eq for achart_desktop::PaletteHistoryFile
