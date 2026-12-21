@@ -12,6 +12,8 @@
 mod glyph;
 mod measure;
 mod shape;
+#[cfg(all(feature = "system-fonts", not(target_family = "wasm")))]
+pub mod system;
 
 pub use glyph::GlyphMask;
 
