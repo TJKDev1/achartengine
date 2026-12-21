@@ -178,7 +178,7 @@ impl Host {
             layer_bytes(&differences(&original, &schema.defaults())).ok()?;
         }
         let implicit = source.format >= 6 && missing;
-        let (saved, own_index) = source.stack(node, stack, implicit.then_some(&own));
+        let (mut saved, own_index) = source.stack(node, stack, implicit.then_some(&own));
         let mut resolved = resolve_for(schema, &saved, Some(plugin));
         let mut hidden = None;
         if let Some(index) = own_index {
@@ -190,7 +190,11 @@ impl Host {
                 .next()
                 .is_some()
             {
-                hidden = layer_bytes(values).ok()?;
+                // Match own_layer: fields already supplied by the stack must
+                // keep following later edits to defaults and inherited rules.
+                saved.remove(index);
+                let below = resolve_for(schema, &saved, Some(plugin));
+                hidden = layer_bytes(&differences(values, &below.settings)).ok()?;
             }
             // With no own layer, rejected fields exist only in the description. Keep
             // them for a plugin that can read them instead of silently deleting them.

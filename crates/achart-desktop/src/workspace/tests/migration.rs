@@ -297,6 +297,11 @@ fn changing_symbols_restores_an_implicit_value_hidden_on_open() {
     upgrade(&mut host);
     host.open_workspace(&folder).unwrap();
     assert_period(&host, node, 17);
+    let saved = host.graph().layer(&own.key()).unwrap();
+    assert_eq!(
+        Settings::decode(&saved.values).unwrap(),
+        Settings::new().with("period", 7_i64)
+    );
     host.set_chart_symbol(chart, "ETH".into()).unwrap();
     assert_period(&host, node, 7);
     fs::remove_dir_all(folder).unwrap();
