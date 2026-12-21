@@ -32,7 +32,7 @@ struct FaceMetadata {
 }
 
 impl Catalog {
-    /// Scans the standard font directories known to fontdb.
+    /// Scans standard font directories and, on macOS, files registered with Core Text.
     ///
     /// Unreadable files and directories are skipped. The result can be empty, including on
     /// platforms where fontdb knows no directories. Scan again to pick up newly installed fonts.
@@ -40,6 +40,8 @@ impl Catalog {
     pub fn discover() -> Self {
         let mut db = Database::new();
         db.load_system_fonts();
+        #[cfg(target_os = "macos")]
+        load_core_text_fonts(&mut db);
         Self::from_database(&db)
     }
 
@@ -115,6 +117,41 @@ impl From<&FaceInfo> for FaceMetadata {
             families: face.families.iter().map(|(name, _)| name.clone()).collect(),
             weight: face.weight.0,
             post_script: face.post_script_name.clone(),
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn load_core_text_fonts(db: &mut Database) {
+    use std::collections::BTreeSet;
+    use std::os::unix::fs::MetadataExt;
+    use std::path::Path;
+
+    // Core Text can report a different path to a file in the directory scan.
+    fn file_id(path: &Path) -> Option<(u64, u64)> {
+        let file = fs::metadata(path).ok()?;
+        file.is_file().then(|| (file.dev(), file.ino()))
+    }
+
+    let Some(descriptors) = core_text::font_collection::create_for_all_families().get_descriptors()
+    else {
+        return;
+    };
+    let mut seen: BTreeSet<_> = db
+        .faces()
+        .filter_map(|face| {
+            let Source::File(path) = &face.source else {
+                return None;
+            };
+            file_id(path)
+        })
+        .collect();
+    // Several descriptors can point to one collection. fontdb reads every face in one pass.
+    for path in descriptors.iter().filter_map(|font| font.font_path()) {
+        if let Some(id) = file_id(&path)
+            && seen.insert(id)
+        {
+            drop(db.load_font_file(path));
         }
     }
 }
