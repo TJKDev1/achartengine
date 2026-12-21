@@ -456,7 +456,8 @@ pub struct DrawingPane {
     pub axes: Vec<(AxisId, Frame)>,
 }
 
-type Overlay<'a> = dyn FnMut(DrawingPane) -> Vec<Command> + 'a;
+type Overlay<'a> =
+    dyn FnMut(&ChartView, &PaneScales<'_>, &mut DrawList) -> Result<(), ChartError> + 'a;
 
 /// What [`ChartView::draw_plot`] produced inside the plot.
 struct DrawnPlot {
@@ -888,11 +889,29 @@ impl ChartView {
     ) -> Result<Vec<Command>, ChartError> {
         let labels = LabelMeasure { theme, measure };
         let mut out = DrawList::drawing();
+        // Keep frame construction in the callback so hosts without drawing tools, including
+        // the lite web build, don't link it. All panes share the same horizontal scale.
+        let graph_chart = GraphChart {
+            graph: sources.0,
+            chart: id,
+        };
+        let mut scale = None;
+        let mut draw = |view: &ChartView, pane: &PaneScales<'_>, out: &mut DrawList| {
+            let x = match &scale {
+                Some(x) => x,
+                None => scale.insert(view.drawing_scale(graph_chart, pane.plot)?),
+            };
+            let commands = overlay(pane.drawing_pane(x));
+            if !commands.is_empty() {
+                out.commands.push(clip(pane.plot.x, pane.span, commands));
+            }
+            Ok(())
+        };
         self.draw_frame(
             sources,
             (id, chart),
             (area, Some(labels)),
-            (Some(overlay), &mut out),
+            (Some(&mut draw), &mut out),
         )?;
         Ok(out.commands)
     }
@@ -1041,11 +1060,6 @@ impl ChartView {
         });
         let left_width = self.axis_side_width(panes, AxisSide::Left);
         let mut kept = Vec::new();
-        let drawing_x = if overlay.is_some() {
-            Some(self.drawing_scale(graph_chart, plot)?)
-        } else {
-            None
-        };
         for pane in prepared {
             let shown = PaneScales {
                 pane: pane.pane,
@@ -1054,11 +1068,8 @@ impl ChartView {
                 scales: pane.scales,
             };
             kept.extend(self.draw_pane(graph_chart, series, (last, out), &shown)?);
-            if let (Some(draw), Some(x)) = (overlay.as_deref_mut(), &drawing_x) {
-                let commands = draw(shown.drawing_pane(x));
-                if !commands.is_empty() {
-                    out.commands.push(clip(plot.x, pane.span, commands));
-                }
+            if let Some(draw) = overlay.as_deref_mut() {
+                draw(self, &shown, out)?;
             }
             out.mark(Part::ValueLabels(pane.pane.id));
             out.commands
