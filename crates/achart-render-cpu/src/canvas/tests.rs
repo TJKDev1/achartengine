@@ -391,6 +391,8 @@ fn text_is_measured_at_the_transforms_scale() {
 
 #[test]
 fn canvas_measures_the_selected_faces_and_caches_both_zeros() {
+    // Digits 800 draws 'i' as zero. Only Inter covers '0', so the two glyphs
+    // have the same number but belong to different faces.
     let (theme, fonts) = crate::tests::digit_fonts();
     let mut canvas = SkiaCanvas::new(Pixmap::new(30, 20).unwrap(), &theme, &fonts);
     let run = Run {
@@ -414,7 +416,7 @@ fn canvas_measures_the_selected_faces_and_caches_both_zeros() {
     canvas.fill_text("i0", 0.25, 16.0);
     let selected = fonts.select(&["Digits".into()], 800);
     let placed = selected.place(Point::new(0.25, 16.0), "i0", 10.0);
-    assert_eq!(canvas.masks.len(), 2);
+    assert_eq!(canvas.masks.len(), 2, "one zero per face");
     for (face, glyph) in placed {
         assert_eq!(
             canvas.masks.get(&(face.id(), glyph.key)),

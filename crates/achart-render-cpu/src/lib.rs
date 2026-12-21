@@ -6,8 +6,8 @@
 //! which fills and strokes paths with antialiased edges as a browser's canvas does. So an image
 //! has the browser host's snapping to device pixels, dashes and clips, and a fix to the mapping
 //! reaches both. Text is drawn as the wgpu frontend draws it: `achart-text` places each glyph
-//! and draws its mask at the same pixels. [`CpuMeasure`] measures text with the same font, for
-//! a host that lays out a chart before it renders it.
+//! and draws its mask at the same pixels. For layout, pair [`CpuMeasure::new`] with [`render`]
+//! for bundled Inter, or [`CpuMeasure::with_fonts`] with [`render_with_fonts`] for app fonts.
 //!
 //! On one machine, the same commands, theme and size give the same PNG bytes. Another processor
 //! may round an antialiased edge differently, by up to 2 in a channel.
@@ -69,10 +69,11 @@ pub fn render(commands: &[Command], theme: &Theme, size: Size) -> Result<Image, 
     render_with_fonts(commands, theme, size, &fonts)
 }
 
-/// Draws with the fonts the app registered, including bundled Inter as a fallback.
+/// Draws commands like [`render`], choosing faces by the theme's families and weights.
+/// Bundled Inter is available as a fallback.
 ///
 /// Use the same theme, scale and registry as [`CpuMeasure::with_fonts`].
-/// Only fonts already in the registry take part in selection.
+/// Register any installed fonts first. Rendering doesn't search the system.
 ///
 /// # Errors
 ///
@@ -164,7 +165,7 @@ impl Image {
     }
 }
 
-/// Measures text as [`render`] draws it, for laying out a draw list before rendering it.
+/// Measures text as [`render`] or [`render_with_fonts`] draws it.
 ///
 /// It shapes each run at its size times the scale, as `render` draws it at a [`Size`] of that
 /// scale, and gives metrics in the draw list's pixels.
@@ -176,7 +177,8 @@ pub struct CpuMeasure {
 }
 
 impl CpuMeasure {
-    /// A measurer for images drawn at `scale` image pixels per draw-list pixel.
+    /// Measures in bundled Inter at `scale` image pixels per draw-list pixel.
+    /// Use [`Self::with_fonts`] for a custom theme and app fonts.
     ///
     /// # Errors
     ///
@@ -189,7 +191,7 @@ impl CpuMeasure {
 
     /// Measures with the registered fonts and a snapshot of the theme.
     ///
-    /// Recreate the measurer when the theme changes. Runs with resolved families
+    /// Recreate the measurer when the theme changes. Runs with [resolved families](achart_draw::Font::Resolved)
     /// keep those families even when the theme names others.
     ///
     /// # Errors

@@ -607,30 +607,33 @@ fn a_shadow_darkens_under_and_around_a_surface_and_fades_out() {
     assert!(image == draw(&[shadow], 160, 160), "deterministic");
 }
 
-// Give Inter a format 12 character map with one entry: 'i' draws a zero.
-// A following '0' has to come from the fallback face.
+/// Gives Inter a format 12 character map with one entry: 'i' draws a zero.
+/// A following '0' has to come from the fallback face.
 fn zero_for_i() -> achart_text::PreparedFont {
     let mut bytes = include_bytes!("../../achart-text/fonts/Inter-Regular.ttf").to_vec();
+    // The table directory follows the 12-byte header, one 16-byte record per table.
     let record = bytes[12..]
         .chunks_exact(16)
         .find(|r| r[..4] == *b"cmap")
         .unwrap();
+    // Bytes 8 to 11 give the table offset from the start of the font.
     let offset = u32::from_be_bytes(record[8..12].try_into().unwrap()) as usize;
     let zero = Inter::new().unwrap().place(Point::new(0.0, 0.0), "0", 20.0)[0]
         .key
         .glyph;
     let i = u32::from('i');
+    // The smaller table fits in the original cmap, so other tables keep their offsets.
     let cmap = [
-        0x0000_0001_u32,
-        0x0003_000a,
-        12,
-        0x000c_0000,
-        28,
-        0,
-        1,
-        i,
-        i,
-        zero,
+        0x0000_0001_u32, // version 0, one encoding record
+        0x0003_000a,     // Windows, full Unicode
+        12,              // subtable offset
+        0x000c_0000,     // format 12
+        28,              // subtable length
+        0,               // language
+        1,               // one group
+        i,               // first character
+        i,               // last character
+        zero,            // glyph for 'i'
     ];
     for (word, dest) in cmap.into_iter().zip(bytes[offset..].chunks_exact_mut(4)) {
         dest.copy_from_slice(&word.to_be_bytes());
@@ -638,6 +641,7 @@ fn zero_for_i() -> achart_text::PreparedFont {
     achart_text::PreparedFont::from_bytes(bytes, 0).unwrap()
 }
 
+/// The UI uses Digits: Inter at weight 400 and a face mapping only 'i' to zero at 800.
 pub(crate) fn digit_fonts() -> (Theme, Arc<FontRegistry>) {
     use achart_draw::theme::{GenericFamily, Kind, Layer, Value};
 
@@ -684,7 +688,11 @@ fn app_fonts_follow_the_theme_and_fall_back_in_the_same_run() {
         ..run.clone()
     };
     let expected = bundled.measure(&digits);
-    assert_ne!(expected, bundled.measure(&run));
+    assert_ne!(
+        expected,
+        bundled.measure(&run),
+        "Inter gives i and 0 different widths"
+    );
     assert_eq!(measure.measure(&run), expected);
     let label = |run: &Run<'_>| Command::Text {
         origin: Point::new(4.0, 20.0),
@@ -694,13 +702,14 @@ fn app_fonts_follow_the_theme_and_fall_back_in_the_same_run() {
         font: run.font.clone(),
         weight: run.weight,
     };
+    // The bundled registry has no Digits family, so both zeros come from Inter.
     let zeros = render(&[label(&digits)], &theme, size).unwrap();
     assert_ne!(zeros, render(&[label(&run)], &theme, size).unwrap());
     assert_eq!(
         render_with_fonts(&[label(&run)], &theme, size, &fonts).unwrap(),
         zeros
     );
-    for regular in [
+    for uncovered in [
         Run {
             weight: WeightToken::Text.into(),
             ..run.clone()
@@ -710,10 +719,15 @@ fn app_fonts_follow_the_theme_and_fall_back_in_the_same_run() {
             ..run
         },
     ] {
-        assert_eq!(measure.measure(&regular), bundled.measure(&regular));
         assert_eq!(
-            render_with_fonts(&[label(&regular)], &theme, size, &fonts).unwrap(),
-            render(&[label(&regular)], &theme, size).unwrap()
+            measure.measure(&uncovered),
+            bundled.measure(&uncovered),
+            "Inter metrics for {uncovered:?}"
+        );
+        assert_eq!(
+            render_with_fonts(&[label(&uncovered)], &theme, size, &fonts).unwrap(),
+            render(&[label(&uncovered)], &theme, size).unwrap(),
+            "Inter pixels for {uncovered:?}"
         );
     }
 }
