@@ -32,10 +32,10 @@ use crate::{
 
 mod placement;
 
-pub(crate) fn workspace(json: &Json) -> Result<ReadWorkspace, ReadError> {
+pub(crate) fn workspace(json: &Json) -> Result<(u64, ReadWorkspace), ReadError> {
     let root = Object::new(json, String::new())?;
     let version = root.field("version", "an unsigned integer", as_u64)?;
-    match version {
+    let read = match version {
         1 => old_chart(&root, connection_1, SavedHistory::default()),
         2 => old_chart(&root, connection_2, SavedHistory::default()),
         3 => old_chart(
@@ -48,7 +48,8 @@ pub(crate) fn workspace(json: &Json) -> Result<ReadWorkspace, ReadError> {
         6 => version_6(&root),
         7 => version_7(&root),
         version => Err(ReadError::UnknownVersion { version }),
-    }
+    }?;
+    Ok((version, read))
 }
 
 /// Version 7 is version 6 with each layout's key a window of the graph and each of its charts'

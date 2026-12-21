@@ -987,6 +987,7 @@ pub achart_workspace::Workspace::windows: alloc::vec::Vec<achart_workspace::Save
 impl achart_workspace::Workspace
 pub fn achart_workspace::Workspace::drop_missing_panes(&mut self) -> achart_workspace::MissingPanes
 pub fn achart_workspace::Workspace::from_json(&str) -> core::result::Result<achart_workspace::ReadWorkspace, achart_workspace::ReadError>
+pub fn achart_workspace::Workspace::from_json_with_version(&str) -> core::result::Result<(u64, achart_workspace::ReadWorkspace), achart_workspace::ReadError>
 pub fn achart_workspace::Workspace::take_panels_from_owners(&mut self)
 pub fn achart_workspace::Workspace::to_json(&self) -> alloc::string::String
 pub fn achart_workspace::Workspace::unshown_charts(&self) -> alloc::vec::Vec<achart_core::chart::ChartId>
