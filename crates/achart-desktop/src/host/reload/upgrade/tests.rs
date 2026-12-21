@@ -27,6 +27,7 @@ fn prices() -> Schema {
 enum Fixture {
     Source(Vec<Schema>),
     Relay,
+    ShiftedRelay,
     Sink(Schema),
 }
 
@@ -34,7 +35,7 @@ impl Fixture {
     fn add(self, graph: &mut Graph) -> NodeId {
         let kind = match self {
             Self::Source(_) => "source",
-            Self::Relay => "relay",
+            Self::Relay | Self::ShiftedRelay => "relay",
             Self::Sink(_) => "sink",
         };
         graph.add_node(
@@ -52,7 +53,7 @@ impl Node for Fixture {
     fn inputs(&self) -> Vec<Schema> {
         match self {
             Self::Source(_) => Vec::new(),
-            Self::Relay => vec![time()],
+            Self::Relay | Self::ShiftedRelay => vec![time()],
             Self::Sink(required) => vec![required.clone()],
         }
     }
@@ -61,6 +62,7 @@ impl Node for Fixture {
         match self {
             Self::Source(outputs) => outputs.clone(),
             Self::Relay => vec![time()],
+            Self::ShiftedRelay => vec![Schema::default(), time()],
             Self::Sink(_) => Vec::new(),
         }
     }
@@ -68,6 +70,11 @@ impl Node for Fixture {
     fn outputs_for(&self, inputs: &[Schema]) -> Vec<Schema> {
         match self {
             Self::Relay => inputs.to_vec(),
+            Self::ShiftedRelay => {
+                let mut outputs = vec![Schema::default()];
+                outputs.extend_from_slice(inputs);
+                outputs
+            }
             Self::Source(_) | Self::Sink(_) => self.outputs(),
         }
     }
@@ -139,6 +146,42 @@ fn the_plan_moves_only_changed_outputs_and_tracks_saved_wires_by_their_old_port(
             Connection::forward(source.output(2), pending.input(0)),
         ]
     );
+}
+
+#[test]
+fn a_moved_relay_output_gains_the_required_price_column_after_rewiring() {
+    struct MoveRelay;
+
+    impl NodeFactory for MoveRelay {
+        fn build(&mut self, _: NodeId, _: &NodeDescription) -> Result<Box<dyn Node>, NodeError> {
+            Ok(Box::new(Fixture::ShiftedRelay))
+        }
+
+        fn settings_version(&self, kind: &str) -> Option<u32> {
+            (kind == "relay").then_some(2)
+        }
+    }
+
+    let mut graph = Graph::new();
+    let source = Fixture::Source(vec![prices()]).add(&mut graph);
+    let relay = Fixture::Relay.add(&mut graph);
+    let sink = Fixture::Sink(prices()).add(&mut graph);
+    graph.connect(source.output(0), relay.input(0)).unwrap();
+    graph.connect(relay.output(0), sink.input(0)).unwrap();
+
+    let mut plan = replace(&graph, relay);
+    let mut factory = MoveRelay;
+    let mut ready = Prepared::build_nodes(&plan, &mut factory).unwrap();
+    ready.plan_wires(&graph, &mut plan, &[]).unwrap();
+    let moved = Connection::forward(relay.output(1), sink.input(0));
+    assert_eq!(
+        plan.disconnect,
+        [Connection::forward(relay.output(0), sink.input(0))]
+    );
+    assert_eq!(plan.connect, [moved]);
+
+    graph.migrate_nodes(&plan, &mut ready, |_, _| None).unwrap();
+    assert_eq!(graph.connections(sink), [moved]);
 }
 
 #[test]
