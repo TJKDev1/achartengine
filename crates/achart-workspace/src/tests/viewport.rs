@@ -10,8 +10,8 @@ use alloc::vec::Vec;
 
 use achart_core::{DrawingPlacement, Timestamp, WindowId};
 use achart_view::{
-    AxisId, AxisScale, AxisSide, ChartId, ChartLayout, ChartRange, Latest, Pane, PaneId,
-    PaneLayout, Span, Viewport, YAxis, YRange,
+    AxisId, AxisMargins, AxisScale, AxisSide, ChartId, ChartLayout, ChartRange, Latest, Pane,
+    PaneId, PaneLayout, Span, Viewport, YAxis, YRange,
 };
 
 use super::{BASE, clean, read_clean, with, written_workspace};
@@ -368,6 +368,7 @@ fn versions_1_to_3_keep_the_chart_and_panes_on_a_bad_viewport() {
             side: AxisSide::Left,
             y: YRange::Auto,
             scale: AxisScale::Linear,
+            margins: AxisMargins::default(),
         }],
     }])
     .unwrap();

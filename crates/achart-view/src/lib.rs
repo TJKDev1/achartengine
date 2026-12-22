@@ -47,7 +47,7 @@ pub use layout::{
     Area, Beside, Chart, ChartId, ChartLayout, ChartLayoutError, Direction, Divider, LayoutNode,
     LinkGroup, Place, Split, SplitChild, SplitId,
 };
-pub use panes::{AxisSide, LayoutError, Pane, PaneLayout, YAxis};
+pub use panes::{AxisMargins, AxisSide, LayoutError, Pane, PaneLayout, YAxis};
 pub use range::{ChartRange, Latest, LatestError};
 pub use readout::{ChangeDirection, ChangeSince, Readout, ReadoutChange};
 pub use scale::{

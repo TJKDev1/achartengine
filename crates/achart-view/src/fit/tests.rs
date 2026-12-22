@@ -3,7 +3,7 @@
 use super::{AxisFit, AxisScale, FitColumn, SeriesFit};
 use crate::format::{Locale, NumberFormat};
 use crate::frame::YScale;
-use crate::panes::{AxisSide, YAxis};
+use crate::panes::{AxisMargins, AxisSide, YAxis};
 use crate::scale::{LinearScale, Span};
 use crate::viewport::{Viewport, YRange};
 use achart_core::{AxisId, Column, ColumnValues, Dataset, Timestamp, Validity};
@@ -59,6 +59,7 @@ fn fitted() -> YAxis {
         side: AxisSide::Right,
         y: YRange::Auto,
         scale: AxisScale::Linear,
+        margins: AxisMargins::default(),
     }
 }
 
