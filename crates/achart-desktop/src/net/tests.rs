@@ -1294,6 +1294,27 @@ fn closing_an_event_stream_hangs_up() {
 }
 
 #[test]
+fn closing_a_silent_event_stream_ends_its_thread() {
+    let (port, _pieces, _requests) = event_server(EVENT_STREAM_HEAD);
+    // Long enough that only the close can end the read that waits.
+    let (mut net, rings) = network(Tuning {
+        event_stream_idle: Duration::from_mins(1),
+        ..TUNING
+    });
+    let log = Log::default();
+    let id = net.start_event_stream(
+        http_job(HttpMethod::Get, &format!("http://127.0.0.1:{port}/")),
+        TestEvents(log.clone()),
+    );
+    deliver_until(&mut net, &rings, || !log.seen().is_empty());
+    // Lets the thread go on to wait for the body.
+    let _quiet = rings.recv_timeout(SHORT);
+    net.close_stream(id);
+    net.live.wait_until_none(PATIENCE);
+    assert_eq!(net.live.count(), 0, "the stream's thread ended");
+}
+
+#[test]
 fn an_event_stream_that_goes_quiet_fails() {
     let (port, _pieces, _requests) = event_server(EVENT_STREAM_HEAD);
     let (mut net, rings) = network(Tuning {
