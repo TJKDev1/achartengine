@@ -20,6 +20,8 @@ use tungstenite::{Message, WebSocket};
 
 use super::flow::Flow;
 
+mod inbox;
+mod socket_threads;
 mod through_host;
 use super::{CallSink, EventSink, HttpJob, Network, SocketSink, Tuning, Wake, socket::SocketJob};
 
@@ -31,7 +33,7 @@ const TUNING: Tuning = Tuning {
     request: Duration::from_secs(10),
     event_stream_idle: Duration::from_secs(5),
     ping_after: Duration::from_secs(5),
-    poll: Duration::from_millis(10),
+    close_wait: Duration::from_secs(5),
     unread_bytes: 1 << 20,
     unread_events: 100,
     queued_send_bytes: 64,
@@ -1382,31 +1384,6 @@ fn now() -> std::time::Instant {
 }
 
 #[test]
-fn a_wait_is_counted_in_whole_polls() {
-    let poll = Duration::from_millis(10);
-    assert_eq!(
-        super::socket::polls_in(Duration::from_millis(100), poll),
-        10,
-        "ten polls"
-    );
-    assert_eq!(
-        super::socket::polls_in(Duration::from_millis(105), poll),
-        10,
-        "rounded down"
-    );
-    assert_eq!(
-        super::socket::polls_in(Duration::from_millis(5), poll),
-        1,
-        "at least one"
-    );
-    assert_eq!(
-        super::socket::polls_in(Duration::from_secs(1 << 40), Duration::ZERO),
-        u32::MAX,
-        "a poll of nothing waits as long as it can"
-    );
-}
-
-#[test]
 fn a_wake_rings_once_until_it_is_cleared() {
     let rung = Arc::new(AtomicUsize::new(0));
     let wake = Wake::default();
@@ -1555,53 +1532,18 @@ fn a_websocket_that_outpaces_the_loop_by_bytes_delivers_everything() {
 }
 
 #[test]
-fn a_read_is_retried_only_after_a_timeout() {
+fn a_read_is_retried_only_after_it_was_broken_off() {
     use super::socket::{ReadFailure, classify};
     let io = |kind| tungstenite::Error::Io(std::io::Error::from(kind));
     for (error, expected) in [
-        (io(std::io::ErrorKind::WouldBlock), ReadFailure::Timeout),
-        (io(std::io::ErrorKind::TimedOut), ReadFailure::Timeout),
+        (io(std::io::ErrorKind::WouldBlock), ReadFailure::NothingYet),
+        (io(std::io::ErrorKind::TimedOut), ReadFailure::NothingYet),
         (io(std::io::ErrorKind::ConnectionReset), ReadFailure::Broken),
         (tungstenite::Error::ConnectionClosed, ReadFailure::Closed),
         (tungstenite::Error::AlreadyClosed, ReadFailure::Broken),
     ] {
         assert_eq!(classify(&error), expected, "{error}");
     }
-}
-
-#[test]
-fn after_its_close_frame_a_socket_reads_until_the_connection_ends() {
-    use super::socket::{CLOSE_POLLS, drain_after_close};
-    let timeout = || Err(tungstenite::Error::Io(std::io::ErrorKind::TimedOut.into()));
-    let mut reads = vec![
-        timeout(),
-        Ok(Message::text("late")),
-        timeout(),
-        Err(tungstenite::Error::ConnectionClosed),
-    ]
-    .into_iter();
-    assert_eq!(
-        drain_after_close(|| reads.next().unwrap()),
-        4,
-        "timeouts and late messages read on, and the close ends it"
-    );
-    let mut reads = vec![
-        timeout(),
-        Err(tungstenite::Error::Io(
-            std::io::ErrorKind::ConnectionReset.into(),
-        )),
-    ]
-    .into_iter();
-    assert_eq!(
-        drain_after_close(|| reads.next().unwrap()),
-        2,
-        "a broken connection ends it"
-    );
-    assert_eq!(
-        drain_after_close(timeout),
-        CLOSE_POLLS,
-        "a server that never answers gets the polls and no more"
-    );
 }
 
 #[test]
