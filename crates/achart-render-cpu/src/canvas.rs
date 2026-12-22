@@ -21,6 +21,8 @@ pub(crate) struct SkiaCanvas<'a> {
     pixmap: Pixmap,
     theme: &'a Theme,
     fonts: &'a FontRegistry,
+    /// The families the text drawn so far asked for and `fonts` lacks, once each.
+    missing: Vec<String>,
     /// Every glyph drawn so far, `None` for one with no ink.
     masks: BTreeMap<(FontId, GlyphKey), Option<GlyphMask>>,
     path: PathBuilder,
@@ -85,6 +87,7 @@ impl<'a> SkiaCanvas<'a> {
             pixmap,
             theme,
             fonts,
+            missing: Vec::new(),
             masks: BTreeMap::new(),
             path: PathBuilder::new(),
             state: State::default(),
@@ -92,9 +95,9 @@ impl<'a> SkiaCanvas<'a> {
         }
     }
 
-    /// The pixmap with what was drawn on it.
-    pub(crate) fn into_pixmap(self) -> Pixmap {
-        self.pixmap
+    /// The pixmap with what was drawn on it, and the families its text couldn't use.
+    pub(crate) fn finish(self) -> (Pixmap, Vec<String>) {
+        (self.pixmap, self.missing)
     }
 }
 
@@ -276,6 +279,11 @@ impl Canvas2d for SkiaCanvas<'_> {
         let size = self.state.font_size * self.scale();
         let color = self.state.fill;
         let fonts = crate::selection(self.theme, self.fonts, &self.state.run(text));
+        for name in fonts.missing_families() {
+            if !self.missing.contains(name) {
+                self.missing.push(name.clone());
+            }
+        }
         for (font, glyph) in fonts.place(origin, text, size) {
             let Some(mask) = self.mask(font, glyph.key) else {
                 continue;

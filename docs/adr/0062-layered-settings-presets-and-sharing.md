@@ -486,10 +486,17 @@ Only then does `PreparedSeries::install` put the bound instances into service. A
 than the incoming schema keeps its bytes and version. The host drops its old instance on
 success and tries the saved settings at the next frame ([ADR 0074](0074-developer-control-channel.md)).
 
-A failed upgrade keeps the running graph, history, module and instances. On success the host
+A failed reload keeps the running graph, history, module and instances. On success the host
 sets the history as a load does, so a history that names the plugin's old settings version is
 dropped, with the report. At the same settings version, restarting nodes stays one undo step
 as 0034 has it, and restarting series adds none.
+
+A newer version can also load after the workspace opened without the plugin, or after the user
+removed the old one and kept its nodes ([ADR 0059](0059-plugin-installs-and-grants.md)). The load
+then migrates the layers, nodes and series the workspace kept and checks the history, as a reload
+does. There is no old module to go back to, so if the migration fails the new one stays loaded
+and the workspace keeps its saved settings. `Host::take_load_upgrades` gives the app the report or
+the error.
 
 ### What the schema tells a form
 

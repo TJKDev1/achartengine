@@ -31,7 +31,8 @@ pub struct PluginLoaded {
     pub plugin: String,
     /// The outcome.
     ///
-    /// `Ok(None)` is a new plugin that is now loaded. `Ok(Some(report))` is a reload that
+    /// `Ok(None)` is a new plugin that is now loaded; see [`Host::take_load_upgrades`] for
+    /// what it changed in the open workspace. `Ok(Some(report))` is a reload that
     /// swapped the plugin's module, with what started again on it. `Err` leaves the host
     /// unchanged, and a plugin being reloaded keeps its old module: [`DesktopError::Plugin`]
     /// if the module didn't compile, or, for a reload that a
@@ -267,7 +268,7 @@ impl Host {
                 Err(error) => Err(DesktopError::Plugin(error)),
                 Ok(module) => match compiling.load {
                     Load::New { read, approved } => {
-                        self.install_plugin(*read, module, approved);
+                        self.install_new_plugin(*read, module, approved);
                         Ok(None)
                     }
                     Load::Reload(reload) => self.swap_module(&plugin, *reload, module).map(Some),

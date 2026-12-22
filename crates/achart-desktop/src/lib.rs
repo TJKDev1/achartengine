@@ -110,9 +110,9 @@ pub use grants_file::{Approval, DamagedGrants, MAX_HOST_LEN, valid_host};
 pub use host::{
     AddToChart, AddToChartError, AddedToChart, CHART_TYPE_COMMAND, CatalogFailed, CatalogRestart,
     ChartReset, ChartTypeError, CommandRun, DefaultsError, EntryError, FUEL_PER_REQUEST,
-    FormWithoutNode, Host, Kept, LayerTarget, MEMORY_BYTES, MissingPlugin, Narrower, NotRestarted,
-    OpenEntry, OpenedEntry, PaletteProvider, PaletteProviderFailed, PaletteReview, PaneChoice,
-    PluginForm, PluginLoaded, PreferencesUndoError, Regranted, ReloadRefused, Reloaded,
+    FormWithoutNode, Host, Kept, LayerTarget, LoadUpgrade, MEMORY_BYTES, MissingPlugin, Narrower,
+    NotRestarted, OpenEntry, OpenedEntry, PaletteProvider, PaletteProviderFailed, PaletteReview,
+    PaneChoice, PluginForm, PluginLoaded, PreferencesUndoError, Regranted, ReloadRefused, Reloaded,
     ReviewOutcome, SERIES_COMMAND, SeriesCommandError, StackError, Subject, TargetScope,
     UnloadError, Unloaded, Variant, WATCH_INTERVAL, YourDefaults, decode_settings,
 };

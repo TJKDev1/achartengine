@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use achart_abi::manifest::{Role, StaticManifest};
 use achart_abi::settings_schema::{
     StaticField, StaticGroup, StaticRename, StaticSettingsSchema, StaticStep, ToSchema as _,
@@ -7,7 +9,7 @@ use achart_abi::{Setting, Settings, SettingsCodec as _};
 use achart_chart::ChartView;
 use achart_chart::testing::{AXIS, PANE, rows};
 use achart_core::{
-    ChartId, ChartState, OutputPort, Owner, Placement, Series, SeriesId, Timestamp, Walked,
+    ChartId, ChartState, NodeId, OutputPort, Owner, Placement, Series, SeriesId, Timestamp, Walked,
     WindowId,
 };
 use achart_draw::theme::DashToken;
@@ -1034,11 +1036,10 @@ fn a_reopened_workspace_migrates_saved_series_layers_to_a_newer_schema() {
     );
 }
 
-#[test]
-fn candles_saved_before_hollow_existed_look_the_same_when_opened() {
-    let folder = empty_folder("series-before-hollow");
-    let candles = wasm("achart-plugin-candles");
-    let without_hollow = read_settings_schema(&candles)
+/// The candles' settings as a workspace from before the `hollow` setting holds them, with green
+/// up bodies.
+fn settings_before_hollow(candles: &[u8]) -> Settings {
+    read_settings_schema(candles)
         .unwrap()
         .unwrap()
         .defaults()
@@ -1047,11 +1048,20 @@ fn candles_saved_before_hollow_existed_look_the_same_when_opened() {
         .filter(|(name, _)| *name != "hollow")
         .fold(Settings::new(), |kept, (name, value)| {
             kept.with(name, value.clone())
-        });
-    let mut old_host = new_host(&folder.join("stores"));
-    old_host.load_series_plugin(&candles).unwrap();
-    let walk = add(&mut old_host, "achart-test-plugin-random-walk");
-    let graph = old_host.graph_mut();
+        })
+}
+
+/// Saves a workspace in `folder` whose one chart shows candles with `settings` of a random walk,
+/// and returns the walk, the chart and the series.
+fn save_candles(
+    folder: &Path,
+    candles: &[u8],
+    settings: &Settings,
+) -> (NodeId, ChartId, (SeriesId, Series)) {
+    let mut host = new_host(&folder.join("stores"));
+    host.load_series_plugin(candles).unwrap();
+    let walk = add(&mut host, "achart-test-plugin-random-walk");
+    let graph = host.graph_mut();
     assert!(graph.add_window(WindowId(1)), "window 1 added");
     let chart = graph
         .add_chart(ChartState {
@@ -1060,23 +1070,29 @@ fn candles_saved_before_hollow_existed_look_the_same_when_opened() {
             window: WindowId(1),
         })
         .unwrap();
-    let saved = Series {
+    let series = Series {
         settings_version: Some(1),
-        settings: without_hollow.encode().unwrap(),
+        settings: settings.encode().unwrap(),
         ..placed_series(CANDLES, walk.output(0), chart, Some(Owner::Chart(chart)))
     };
-    let id = graph.add_series(saved.clone()).unwrap();
+    let id = graph.add_series(series.clone()).unwrap();
     let every_row = Chart {
         viewport: None,
         panes: PaneLayout::default(),
         link: None,
     };
-    let windows = [SavedWindow::new(
-        1,
-        Some(ChartLayout::single(chart, every_row)),
-        Vec::new(),
-    )];
-    old_host.save_workspace(&folder, &windows).unwrap();
+    let layout = ChartLayout::single(chart, every_row);
+    let windows = [SavedWindow::new(1, Some(layout), Vec::new())];
+    host.save_workspace(folder, &windows).unwrap();
+    (walk, chart, (id, series))
+}
+
+#[test]
+fn candles_saved_before_hollow_existed_look_the_same_when_opened() {
+    let folder = empty_folder("series-before-hollow");
+    let candles = wasm("achart-plugin-candles");
+    let old_settings = settings_before_hollow(&candles);
+    let (walk, chart, (id, saved)) = save_candles(&folder, &candles, &old_settings);
 
     let mut host = new_host(&folder.join("stores"));
     host.load_series_plugin(&candles).unwrap();
@@ -1086,7 +1102,7 @@ fn candles_saved_before_hollow_existed_look_the_same_when_opened() {
     assert_eq!(opened.rewritten_series, [id], "`hollow` was added");
     assert_eq!(
         series_settings(&host, id),
-        without_hollow.with("hollow", false)
+        old_settings.with("hollow", false)
     );
     for now in 1..20 {
         host.graph_mut().wake(walk);

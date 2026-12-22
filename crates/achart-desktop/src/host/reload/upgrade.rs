@@ -53,7 +53,10 @@ impl Host {
         Ok(true)
     }
 
-    pub(super) fn upgrade_nodes(&mut self, candidate: Loaded) -> Result<Reloaded, DesktopError> {
+    pub(in crate::host) fn upgrade_nodes(
+        &mut self,
+        candidate: Loaded,
+    ) -> Result<Reloaded, DesktopError> {
         let plugin = &candidate.manifest.id;
         let schema = candidate
             .schema
