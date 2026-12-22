@@ -373,6 +373,7 @@ fn the_services_keep_their_grants() {
         roles: vec![Role::Compute],
         permissions: vec![Permission::Storage],
         name: None,
+        icon: None,
     };
     let grants = Grants::new(&manifest, &[Permission::Storage]);
     let services = HostServices::new(Logs::new(), grants.clone());

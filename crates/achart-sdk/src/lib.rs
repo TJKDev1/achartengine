@@ -1723,16 +1723,53 @@ macro_rules! sink_plugin {
 /// #         Ok(Drawn::default())
 /// #     }
 /// # }
-/// achart_sdk::tool_plugin!(Nothing, id = "example.nothing", name = "Nothing");
+/// achart_sdk::tool_plugin!(
+///     Nothing,
+///     id = "example.nothing",
+///     name = "Nothing",
+///     icon = "horizontal-line",
+/// );
 /// ```
+///
+/// The optional `icon` is the name of the `achart-ui` icon a toolbar shows for the tool, as
+/// `Icon::name` gives it. It is a name of 1 to 64 bytes of `a-z`, `0-9`, `.`, `-` and `_`, so a
+/// path doesn't compile:
+///
+/// ```compile_fail
+/// # use achart_sdk::draw::Point;
+/// # use achart_sdk::tools::{Created, Drag, Drawn, Frame, Look, Part, Tool, ToolError};
+/// # struct Nothing;
+/// # impl Tool for Nothing {
+/// #     fn kind(&self) -> &str { "nothing" }
+/// #     fn create(&self, _: Point, _: &Frame) -> Result<Created, ToolError> {
+/// #         Ok(Created { state: Vec::new(), dragging: Part::Body })
+/// #     }
+/// #     fn drag(&self, state: &[u8], _: Drag, _: &Frame) -> Result<Vec<u8>, ToolError> {
+/// #         Ok(state.to_vec())
+/// #     }
+/// #     fn draw(&self, _: &[u8], _: &Frame, _: Look) -> Result<Drawn, ToolError> {
+/// #         Ok(Drawn::default())
+/// #     }
+/// # }
+/// achart_sdk::tool_plugin!(Nothing, id = "example.nothing", icon = "icons/nothing.svg");
+/// ```
+///
+/// The macro can't check that the set has the icon. A host whose set lacks it still loads the
+/// plugin and shows its name instead.
 ///
 /// The macro writes the manifest with the `tool` role into the module's `achart.manifest`
 /// section, and defines the ABI's `alloc`, `free` and `call` exports when the target is
 /// wasm32. `call` answers each request with [`answer_tool`]. Use it once per plugin.
 #[macro_export]
 macro_rules! tool_plugin {
-    ($tool:expr, id = $id:literal $(, name = $name:literal)? $(,)?) => {
-        $crate::__export_manifest!(Tool, $id, [$($name)?], []);
+    (
+        $tool:expr,
+        id = $id:literal
+        $(, name = $name:literal)?
+        $(, icon = $icon:literal)?
+        $(,)?
+    ) => {
+        $crate::__export_manifest!(Tool, $id, [$($name)?], [], [$($icon)?]);
 
         // Elsewhere only the plugin's tests would use the tool, so this keeps it from looking
         // unused. The closure never runs.
@@ -2271,35 +2308,29 @@ macro_rules! shell_plugin {
     };
 }
 
-/// The manifest section of a plugin of `role`, checked on every target.
+/// The manifest section of a plugin of `role`, checked on every target. Only
+/// `tool_plugin!` passes the last list, which holds its icon if it has one.
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __export_manifest {
-    ($role:ident, $id:literal, [], [$($permission:expr),*]) => {
-        $crate::__export_manifest!(
-            @inner $role,
-            $id,
-            ::core::option::Option::None,
-            [$($permission),*]
-        );
-    };
-    ($role:ident, $id:literal, [$name:literal], [$($permission:expr),*]) => {
-        $crate::__export_manifest!(
-            @inner $role,
-            $id,
-            ::core::option::Option::Some($name),
-            [$($permission),*]
-        );
-    };
-    (@inner $role:ident, $id:literal, $name:expr, [$($permission:expr),*]) => {
+    (
+        $role:ident,
+        $id:literal,
+        [$($name:literal)?],
+        [$($permission:expr),*]
+        $(, [$($icon:literal)?])?
+    ) => {
         const _: () = {
             const MANIFEST: $crate::__private::StaticManifest = $crate::__private::StaticManifest {
                 id: $id,
                 version: env!("CARGO_PKG_VERSION"),
                 roles: &[$crate::__private::Role::$role],
                 permissions: &[$($permission),*],
-                name: $name,
-            };
+                name: ::core::option::Option::None,
+                icon: ::core::option::Option::None,
+            }
+            $(.with_name($name))?
+            $($(.with_icon($icon))?)?;
 
             // Checked on every target, so a plugin's native build refuses a bad manifest too.
             const _: () = if let Err(message) = MANIFEST.check() {

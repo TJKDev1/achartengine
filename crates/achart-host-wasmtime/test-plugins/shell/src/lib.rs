@@ -326,10 +326,10 @@ impl Metrics {
 }
 
 impl Tabs {
-    /// What reached the shell, as `report` logs it: `tools: id=name, ...; active: id;
-    /// shortcuts: command=label, ...`, with `-` for no active tool, then the last View of
-    /// `window`, if it had one, as `; zone: name offset; readouts: symbol=value amount percent
-    /// direction, ...`.
+    /// What reached the shell, as `report` logs it: `tools: id=name icon, ...; active: id;
+    /// shortcuts: command=label, ...`, with `-` for no icon or no active tool, then the last
+    /// View of `window`, if it had one, as `; zone: name offset; readouts: symbol=value amount
+    /// percent direction, ...`.
     fn report(&self, window: WindowId) -> String {
         let installed = self.report_installed();
         match self.views.get(&window) {
@@ -344,7 +344,10 @@ impl Tabs {
         let tools: Vec<String> = installed
             .tools
             .iter()
-            .map(|tool| format!("{}={}", tool.plugin, tool.name))
+            .map(|tool| {
+                let icon = tool.icon.as_deref().unwrap_or("-");
+                format!("{}={} {icon}", tool.plugin, tool.name)
+            })
             .collect();
         let shortcuts: Vec<String> = installed
             .commands
