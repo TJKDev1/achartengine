@@ -1104,7 +1104,7 @@ impl ChartView {
         } = draw;
         let graph_chart = GraphChart { graph, chart: id };
         let panes = chart.panes.panes();
-        let prepared = prepared.unwrap_or_else(|| {
+        let mut prepared = prepared.unwrap_or_else(|| {
             let reading = Reading {
                 graph,
                 series,
@@ -1122,13 +1122,12 @@ impl ChartView {
         out.commands.extend(self.grid(plot, &time_ticks, &prepared));
         let mut kept = Vec::new();
         let mut tags = Vec::new();
-        let mut axis_ticks = Vec::new();
-        for mut pane in prepared {
+        for pane in &mut prepared {
             let shown = PaneScales {
                 pane: pane.pane,
                 span: pane.span,
                 plot,
-                scales: pane.scales,
+                scales: mem::take(&mut pane.scales),
             };
             kept.extend(self.draw_pane(graph_chart, series, (last, out), &shown)?);
             if let Some(line) = &pane.marks.price_line {
@@ -1139,9 +1138,8 @@ impl ChartView {
                 draw(self, &shown, out)?;
             }
             tags.append(&mut pane.marks.tags);
-            axis_ticks.push((pane.pane.id, pane.axis_ticks));
         }
-        labels_and_tags((axis_ticks, tags), (plot, &columns), theme, out);
+        labels_and_tags((prepared, tags), (plot, &columns), theme, out);
         out.mark(Part::PaneDividers);
         out.commands
             .extend(pane_dividers(plot, &chart.panes.pane_spans(plot.y)));
@@ -2631,15 +2629,15 @@ fn round_up_step(width: f64) -> f64 {
 /// a pane's edge reaches into the next pane, so every tag has its place before any label is
 /// drawn.
 fn labels_and_tags(
-    (axis_ticks, tags): (Vec<(PaneId, Vec<AxisTicks>)>, Vec<ValueTag>),
+    (panes, tags): (Vec<PreparedPane<'_>>, Vec<ValueTag>),
     (plot, columns): (&Plot, &AxisColumns),
     theme: Option<&Theme>,
     out: &mut DrawList,
 ) {
-    for (pane, ticks) in axis_ticks {
-        out.mark(Part::ValueLabels(pane));
-        out.commands
-            .extend(value_labels_of(ticks, plot, columns.left, &tags));
+    for pane in panes {
+        out.mark(Part::ValueLabels(pane.pane.id));
+        let labels = value_labels_of(pane.axis_ticks, plot, columns.left, &tags);
+        out.commands.extend(labels);
     }
     for tag in tags {
         out.mark(Part::ValueTag(tag.series));
