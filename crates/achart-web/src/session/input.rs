@@ -206,7 +206,7 @@ impl Session {
         values
     }
 
-    /// Series `id`'s [`main_value`](achart_series::Bound::main_value) as of `time`.
+    /// Series `id`'s main value (`achart_series::Bound::main_value`) as of `time`.
     fn main_value(&self, id: SeriesId, series: &Series, time: Timestamp) -> Option<f64> {
         let value = self.series.bound(id)?.main_value()?;
         let dataset = self.graph.output(*series.inputs.get(value.input)?)?;
