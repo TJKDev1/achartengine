@@ -17,9 +17,9 @@ use achart_core::{
     SavedStep, Schema, Series, SeriesId, SettingsLayer, Timestamp, WindowId,
 };
 use achart_view::{
-    AxisId, AxisScale, AxisSide, Chart, ChartId, ChartLayout, ChartLayoutError, Direction,
-    LayoutError, LayoutNode, LinkGroup, Pane, PaneId, PaneLayout, Place, Span, Split, SplitChild,
-    SplitId, Viewport, YAxis, YRange,
+    AxisId, AxisScale, AxisSide, Chart, ChartId, ChartLayout, ChartLayoutError, ChartRange,
+    Direction, LayoutError, LayoutNode, LinkGroup, Pane, PaneId, PaneLayout, Place, Span, Split,
+    SplitChild, SplitId, Viewport, YAxis, YRange,
 };
 
 use crate::{
@@ -250,7 +250,7 @@ fn saved_windows(graph: &mut Graph, panels: [NodeId; 2]) -> Vec<SavedWindow> {
     let mut charts = ChartLayout::single(
         top,
         Chart {
-            viewport: Some(viewport),
+            range: ChartRange::Fixed(viewport),
             panes: layout(),
             link: Some(LinkGroup(1)),
         },
@@ -259,7 +259,7 @@ fn saved_windows(graph: &mut Graph, panels: [NodeId; 2]) -> Vec<SavedWindow> {
     let old = first.panes.set_axis_scale(AxisId(9), AxisScale::Log);
     assert_eq!(old, Ok(AxisScale::Linear), "the scale it had");
     let second = Chart {
-        viewport: None,
+        range: ChartRange::All,
         panes: PaneLayout::default(),
         link: None,
     };
@@ -283,7 +283,7 @@ fn saved_windows(graph: &mut Graph, panels: [NodeId; 2]) -> Vec<SavedWindow> {
     let other = ChartLayout::single(
         add_chart(graph, 0, ""),
         Chart {
-            viewport: Some(Viewport::new(Timestamp(0), Timestamp(5)).unwrap()),
+            range: ChartRange::Fixed(Viewport::new(Timestamp(0), Timestamp(5)).unwrap()),
             panes: PaneLayout::default(),
             link: Some(LinkGroup(1)),
         },
@@ -594,7 +594,7 @@ fn version_3_still_opens() {
             history: fixture_history(),
         },
         windows: vec![first_chart(Chart {
-            viewport: None,
+            range: ChartRange::All,
             panes: PaneLayout::default(),
             link: None,
         })],
@@ -860,7 +860,7 @@ fn version_1_still_opens() {
             history: SavedHistory::default(),
         },
         windows: vec![first_chart(Chart {
-            viewport: Some(viewport),
+            range: ChartRange::Fixed(viewport),
             panes: layout(),
             link: None,
         })],
@@ -1001,7 +1001,7 @@ fn written_redo() -> Vec<SavedEdit> {
 /// the left and hidden.
 fn written_layout() -> ChartLayout {
     let first = Chart {
-        viewport: Some(Viewport::new(Timestamp(1), Timestamp(2)).unwrap()),
+        range: ChartRange::Fixed(Viewport::new(Timestamp(1), Timestamp(2)).unwrap()),
         panes: PaneLayout::new(vec![Pane {
             id: PaneId(0),
             height: 1.0,
@@ -1016,7 +1016,7 @@ fn written_layout() -> ChartLayout {
         link: Some(LinkGroup(7)),
     };
     let second = Chart {
-        viewport: None,
+        range: ChartRange::All,
         panes: PaneLayout::default(),
         link: None,
     };
@@ -1062,7 +1062,7 @@ fn written_layout() -> ChartLayout {
 /// A chart with one pane, with a log axis on the left and a hidden one.
 fn left_axis() -> Chart {
     Chart {
-        viewport: None,
+        range: ChartRange::All,
         panes: PaneLayout::new(vec![Pane {
             id: PaneId(0),
             height: 1.0,
@@ -1846,10 +1846,12 @@ fn version_4_opens_as_window_0() {
         .as_ref()
         .unwrap()
         .charts();
-    let viewports: Vec<_> = charts.iter().map(|(_, chart)| chart.viewport).collect();
+    let ranges: Vec<_> = charts.iter().map(|(_, chart)| chart.range).collect();
     assert_eq!(
-        viewports,
-        [Some(Viewport::new(Timestamp(0), Timestamp(1)).unwrap())],
+        ranges,
+        [ChartRange::Fixed(
+            Viewport::new(Timestamp(0), Timestamp(1)).unwrap()
+        )],
         "its chart's range"
     );
 }
@@ -1904,8 +1906,8 @@ fn only_version_5_shows_every_row_with_a_null_viewport() {
             .unwrap()
             .chart(ChartId(2))
             .unwrap()
-            .viewport,
-        None,
+            .range,
+        ChartRange::All,
         "version 5"
     );
 }
@@ -2156,11 +2158,14 @@ fn the_base_layout_reads_as_written() {
         .charts()
         .iter()
         .map(|(id, chart)| {
+            let ChartRange::Fixed(viewport) = chart.range else {
+                panic!("chart {} has a range of times", id.0);
+            };
             (
                 id.0,
                 chart.link,
                 graph.charts.get(id).unwrap().symbol.as_str(),
-                chart.viewport.unwrap().end().0,
+                viewport.end().0,
             )
         })
         .collect();
@@ -2197,7 +2202,7 @@ fn version_3_opens_as_one_chart() {
     let viewport = Viewport::new(Timestamp(0), Timestamp(1)).unwrap();
     let one = |panes| {
         vec![first_chart(Chart {
-            viewport: Some(viewport),
+            range: ChartRange::Fixed(viewport),
             panes,
             link: None,
         })]
@@ -2257,11 +2262,12 @@ fn version_4_still_opens() {
     // This file is frozen: a later format version must still read it to the same workspace.
     let text = include_str!("../fixtures/version-4.json");
     let read = read_clean(text);
-    let viewport = |start, end| Some(Viewport::new(Timestamp(start), Timestamp(end)).unwrap());
-    let chart = |id, viewport, link: Option<u64>| LayoutNode::Chart {
+    let range =
+        |start, end| ChartRange::Fixed(Viewport::new(Timestamp(start), Timestamp(end)).unwrap());
+    let chart = |id, range, link: Option<u64>| LayoutNode::Chart {
         id: ChartId(id),
         chart: Chart {
-            viewport,
+            range,
             panes: PaneLayout::default(),
             link: link.map(LinkGroup),
         },
@@ -2274,11 +2280,11 @@ fn version_4_still_opens() {
         children: vec![
             SplitChild {
                 share: 1.0,
-                node: chart(1, viewport(0, 86_400_000_000_000), Some(1)),
+                node: chart(1, range(0, 86_400_000_000_000), Some(1)),
             },
             SplitChild {
                 share: 1.5,
-                node: chart(2, Some(fixed), None),
+                node: chart(2, ChartRange::Fixed(fixed), None),
             },
         ],
     });
@@ -2288,7 +2294,7 @@ fn version_4_still_opens() {
         children: vec![
             SplitChild {
                 share: 2.0,
-                node: chart(0, viewport(0, 3_600_000_000_000), Some(1)),
+                node: chart(0, range(0, 3_600_000_000_000), Some(1)),
             },
             SplitChild {
                 share: 1.0,
@@ -2322,7 +2328,7 @@ fn version_5_still_opens() {
     let text = include_str!("../fixtures/version-5.json");
     let read = read_clean(text);
     let hour = Viewport::new(Timestamp(0), Timestamp(3_600_000_000_000)).unwrap();
-    let single = ChartLayout::single(ChartId(0), fixture_chart(Some(hour), Some(1)));
+    let single = ChartLayout::single(ChartId(0), fixture_chart(ChartRange::Fixed(hour), Some(1)));
     assert_eq!(
         read.windows,
         [
@@ -2359,9 +2365,9 @@ fn version_5_still_opens() {
 }
 
 /// A chart of the version 5 fixture.
-fn fixture_chart(viewport: Option<Viewport>, link: Option<u64>) -> Chart {
+fn fixture_chart(range: ChartRange, link: Option<u64>) -> Chart {
     Chart {
-        viewport,
+        range,
         panes: PaneLayout::default(),
         link: link.map(LinkGroup),
     }
@@ -2379,14 +2385,14 @@ fn fixture_split() -> ChartLayout {
                 share: 2.0,
                 node: LayoutNode::Chart {
                     id: ChartId(1),
-                    chart: fixture_chart(None, Some(1)),
+                    chart: fixture_chart(ChartRange::All, Some(1)),
                 },
             },
             SplitChild {
                 share: 1.0,
                 node: LayoutNode::Chart {
                     id: ChartId(2),
-                    chart: fixture_chart(Some(fixed), None),
+                    chart: fixture_chart(ChartRange::Fixed(fixed), None),
                 },
             },
         ],
@@ -2446,7 +2452,7 @@ fn the_deepest_layout_opens_again() {
 
 fn chart_with_fixed_y() -> Chart {
     Chart {
-        viewport: Some(Viewport::new(Timestamp(1), Timestamp(2)).unwrap()),
+        range: ChartRange::Fixed(Viewport::new(Timestamp(1), Timestamp(2)).unwrap()),
         panes: PaneLayout::new(vec![Pane {
             id: PaneId(0),
             height: 1.0,

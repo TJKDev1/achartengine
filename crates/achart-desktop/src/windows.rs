@@ -33,8 +33,8 @@ use achart_draw::theme::{ColorToken, Layer, LengthToken, Theme};
 use achart_draw::{Command, Dash, Length, Paint, Point, Stroke};
 use achart_host::{Bus, Chord, Listener, MAX_LAYER_BYTES};
 use achart_view::{
-    Area, Beside, Chart, ChartId, ChartLayout, ChartLayoutError, Direction, Divider, LayoutNode,
-    LinkGroup, SplitId,
+    Area, Beside, Chart, ChartId, ChartLayout, ChartLayoutError, ChartRange, Direction, Divider,
+    LayoutNode, LinkGroup, SplitId,
 };
 use achart_workspace::{
     MAX_WINDOW_KEY, SavedTheme, SavedWindow, ThemeScope, WindowFrame, WindowsError, check_windows,
@@ -72,7 +72,7 @@ pub struct WindowKey(pub u64);
 pub struct NewChart {
     /// What it draws.
     pub view: ChartView,
-    /// Its viewport, panes and link group.
+    /// Its range, panes and link group.
     pub chart: Chart,
     /// What it shows, such as a ticker, which the graph keeps (ADR 0062).
     pub symbol: String,
@@ -199,7 +199,7 @@ impl From<StackError> for WindowError {
 /// one undo takes back both. After an [undo](Host::undo) or a [redo](Host::redo), the app hands
 /// the step's app edits to [`walked`](Self::walked), which lays the windows out again.
 ///
-/// Each window keeps its own charts, with their viewports, and its own focus: keys go to the
+/// Each window keeps its own charts, with their ranges, and its own focus: keys go to the
 /// chart last clicked in that window, the pointer and the wheel to the chart under them.
 /// [`focused`](Self::focused) says which window has the keyboard.
 ///
@@ -261,7 +261,7 @@ struct DividerDrag {
 pub struct ChartWindow {
     // Invariant: `views` has a view for each chart of `layout` and no other, `focus` and
     // `hovered` name charts of `layout`, and `focus` is `None` only without a layout.
-    /// Where the charts are, and the viewport, panes and link group of each, or `None` once the
+    /// Where the charts are, and the range, panes and link group of each, or `None` once the
     /// last chart of a window with panels moved out (ADR 0062).
     layout: Option<ChartLayout>,
     /// What each chart plots, and its pointer.
@@ -298,7 +298,7 @@ struct Themed {
 }
 
 impl ChartWindow {
-    /// The window's layout, with each chart's viewport, panes and link group, or `None` if the
+    /// The window's layout, with each chart's range, panes and link group, or `None` if the
     /// window holds only panels.
     #[must_use]
     pub fn layout(&self) -> Option<&ChartLayout> {
@@ -413,7 +413,7 @@ impl ChartWindow {
         }
     }
 
-    /// The chart `chart`'s viewport, panes and link group.
+    /// The chart `chart`'s range, panes and link group.
     fn chart(&self, chart: ChartId) -> Option<&Chart> {
         self.layout.as_ref()?.chart(chart)
     }
@@ -817,8 +817,8 @@ impl Windows {
 
     /// Opens a window of the chart `new`, and returns its key and the chart's id. The graph gets
     /// a window with the key as its id and a chart in it showing `new`'s symbol and timeframe, in
-    /// one undo group with the window's layout. `new.chart` holds the range its view draws, a
-    /// `None` viewport to show every row, and the link group.
+    /// one undo group with the window's layout. `new.chart` holds the range its view draws and
+    /// the link group.
     ///
     /// Keys count up from 0, or from above the highest key restored, and skip the keys of the
     /// graph's windows. A workspace saves keys below [`MAX_WINDOW_KEY`], 2^53, which counting
@@ -965,12 +965,12 @@ impl Windows {
     /// Each window's key, layout, panels and frame, in the order of their keys, for
     /// [`Host::save_workspace`]. Their theme layers are in the graph.
     ///
-    /// A layout holds each chart's viewport, panes and link group; the graph holds its symbol.
-    /// A chart that shows every row keeps a `None` viewport while rows come in. What this gives
+    /// A layout holds each chart's range, panes and link group; the graph holds its symbol.
+    /// A chart that follows the newest rows keeps its range as it is while rows come in. What this gives
     /// changes with a pan, a zoom, Home, a layout edit, or the window moving or changing size
     /// ([`set_frame`](Self::set_frame)); never with the pointer, the crosshair or new rows. To
     /// tell whether the windows changed since a save, keep what this gave then and compare it
-    /// with what it gives now, with the graph's [revision](Graph::revision) for the rest: a chart is a viewport and a few panes, so a
+    /// with what it gives now, with the graph's [revision](Graph::revision) for the rest: a chart is a range and a few panes, so a
     /// handful of windows is a few kilobytes at most, however large the graph and its data grow
     /// (ADR 0066).
     #[must_use]
@@ -1041,7 +1041,7 @@ impl Windows {
     /// and redo through here before it applies its own, so its windows match the graph's.
     ///
     /// Each of the windows' app edits gives the windows it names their layouts. A chart that
-    /// stays keeps its view and its viewport, and `view` gives what a chart that comes back
+    /// stays keeps its view and its range, and `view` gives what a chart that comes back
     /// plots, from its window's key, its id and its state; it comes back showing every row
     /// (ADR 0066). Then a window whose graph window is gone closes, one left with neither a chart
     /// nor a panel closes, and a window of panels alone opens for each graph window that owns a
@@ -1073,13 +1073,13 @@ impl Windows {
         view: &mut impl FnMut(WindowKey, ChartId, &Chart) -> ChartView,
     ) {
         let mut views = BTreeMap::new();
-        let mut viewports = BTreeMap::new();
+        let mut ranges = BTreeMap::new();
         for (key, _) in &layouts {
             let Some(window) = self.open.get_mut(key) else {
                 continue;
             };
             let charts = window.layout.iter().flat_map(ChartLayout::charts);
-            viewports.extend(charts.map(|(id, chart)| (id, chart.viewport)));
+            ranges.extend(charts.map(|(id, chart)| (id, chart.range)));
             views.append(&mut window.views);
         }
         for (key, mut layout) in layouts {
@@ -1096,7 +1096,7 @@ impl Windows {
                 let Some(chart) = layout.as_mut().and_then(|layout| layout.chart_mut(id)) else {
                     continue;
                 };
-                chart.viewport = viewports.remove(&id).flatten();
+                chart.range = ranges.remove(&id).unwrap_or_default();
                 let mut shown = views.remove(&id).unwrap_or_else(|| view(key, id, chart));
                 shown.forget_pointer();
                 window.views.insert(id, shown);
@@ -2103,7 +2103,7 @@ fn set_symbols(
 }
 
 /// A window an edit lays out again: its layout before the edit and after it, without
-/// viewports, which stay out of the history (ADR 0066).
+/// ranges, which stay out of the history (ADR 0066).
 struct Relaid {
     key: WindowKey,
     before: Option<ChartLayout>,
@@ -2114,8 +2114,8 @@ impl Relaid {
     fn new(key: WindowKey, before: Option<ChartLayout>, after: Option<&ChartLayout>) -> Self {
         Self {
             key,
-            before: before.map(without_viewports),
-            after: after.cloned().map(without_viewports),
+            before: before.map(without_ranges),
+            after: after.cloned().map(without_ranges),
         }
     }
 }
@@ -2139,12 +2139,12 @@ fn record(graph: &mut Graph, relaid: &[Relaid]) {
     });
 }
 
-/// `layout` with every chart's viewport `None`.
-fn without_viewports(mut layout: ChartLayout) -> ChartLayout {
+/// `layout` with every chart showing every row.
+fn without_ranges(mut layout: ChartLayout) -> ChartLayout {
     let ids: Vec<ChartId> = layout.charts().iter().map(|&(id, _)| id).collect();
     for id in ids {
         if let Some(chart) = layout.chart_mut(id) {
-            chart.viewport = None;
+            chart.range = ChartRange::All;
         }
     }
     layout

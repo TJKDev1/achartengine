@@ -123,6 +123,29 @@ impl core::marker::Unpin for achart_view::ChartLayoutError
 impl core::marker::UnsafeUnpin for achart_view::ChartLayoutError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::ChartLayoutError
 impl core::panic::unwind_safe::UnwindSafe for achart_view::ChartLayoutError
+pub enum achart_view::ChartRange
+pub achart_view::ChartRange::All
+pub achart_view::ChartRange::Fixed(achart_view::Viewport)
+pub achart_view::ChartRange::Latest(achart_view::Latest)
+impl core::clone::Clone for achart_view::ChartRange
+pub fn achart_view::ChartRange::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_view::ChartRange
+pub fn achart_view::ChartRange::eq(&self, &Self) -> bool
+impl core::default::Default for achart_view::ChartRange
+pub fn achart_view::ChartRange::default() -> Self
+impl core::fmt::Debug for achart_view::ChartRange
+pub fn achart_view::ChartRange::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_view::ChartRange
+impl core::marker::StructuralPartialEq for achart_view::ChartRange
+impl core::marker::Forget for achart_view::ChartRange
+impl core::marker::Freeze for achart_view::ChartRange
+impl core::marker::Move for achart_view::ChartRange
+impl core::marker::Send for achart_view::ChartRange
+impl core::marker::Sync for achart_view::ChartRange
+impl core::marker::Unpin for achart_view::ChartRange
+impl core::marker::UnsafeUnpin for achart_view::ChartRange
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::ChartRange
+impl core::panic::unwind_safe::UnwindSafe for achart_view::ChartRange
 pub enum achart_view::Clock
 pub achart_view::Clock::TwelveHour
 pub achart_view::Clock::TwelveHour::am: alloc::string::String
@@ -234,6 +257,30 @@ impl core::marker::Unpin for achart_view::Grouping
 impl core::marker::UnsafeUnpin for achart_view::Grouping
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::Grouping
 impl core::panic::unwind_safe::UnwindSafe for achart_view::Grouping
+pub enum achart_view::LatestError
+pub achart_view::LatestError::InvalidBarWidth
+pub achart_view::LatestError::InvalidRoom
+impl core::clone::Clone for achart_view::LatestError
+pub fn achart_view::LatestError::clone(&self) -> Self
+impl core::cmp::Eq for achart_view::LatestError
+impl core::cmp::PartialEq for achart_view::LatestError
+pub fn achart_view::LatestError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_view::LatestError
+impl core::fmt::Debug for achart_view::LatestError
+pub fn achart_view::LatestError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_view::LatestError
+pub fn achart_view::LatestError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_view::LatestError
+impl core::marker::StructuralPartialEq for achart_view::LatestError
+impl core::marker::Forget for achart_view::LatestError
+impl core::marker::Freeze for achart_view::LatestError
+impl core::marker::Move for achart_view::LatestError
+impl core::marker::Send for achart_view::LatestError
+impl core::marker::Sync for achart_view::LatestError
+impl core::marker::Unpin for achart_view::LatestError
+impl core::marker::UnsafeUnpin for achart_view::LatestError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::LatestError
+impl core::panic::unwind_safe::UnwindSafe for achart_view::LatestError
 pub enum achart_view::LayoutError
 pub achart_view::LayoutError::DuplicateAxis(achart_core::series::AxisId)
 pub achart_view::LayoutError::DuplicatePane(achart_core::series::PaneId)
@@ -701,7 +748,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_view::Beside
 pub struct achart_view::Chart
 pub achart_view::Chart::link: core::option::Option<achart_view::LinkGroup>
 pub achart_view::Chart::panes: achart_view::PaneLayout
-pub achart_view::Chart::viewport: core::option::Option<achart_view::Viewport>
+pub achart_view::Chart::range: achart_view::ChartRange
 impl core::clone::Clone for achart_view::Chart
 pub fn achart_view::Chart::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_view::Chart
@@ -953,6 +1000,30 @@ impl core::marker::Unpin for achart_view::HitShape
 impl core::marker::UnsafeUnpin for achart_view::HitShape
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::HitShape
 impl core::panic::unwind_safe::UnwindSafe for achart_view::HitShape
+pub struct achart_view::Latest
+impl achart_view::Latest
+pub const fn achart_view::Latest::bar_width(&self) -> f64
+pub fn achart_view::Latest::new(f64, f64) -> core::result::Result<Self, achart_view::LatestError>
+pub const fn achart_view::Latest::room(&self) -> f64
+pub fn achart_view::Latest::showing(&achart_view::Viewport, &[achart_core::column::Timestamp], f64, core::option::Option<&achart_view::Sessions>) -> core::option::Option<Self>
+pub fn achart_view::Latest::viewport(&self, &[achart_core::column::Timestamp], f64, core::option::Option<&achart_view::Sessions>) -> core::option::Option<achart_view::Viewport>
+impl core::clone::Clone for achart_view::Latest
+pub fn achart_view::Latest::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_view::Latest
+pub fn achart_view::Latest::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_view::Latest
+pub fn achart_view::Latest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_view::Latest
+impl core::marker::StructuralPartialEq for achart_view::Latest
+impl core::marker::Forget for achart_view::Latest
+impl core::marker::Freeze for achart_view::Latest
+impl core::marker::Move for achart_view::Latest
+impl core::marker::Send for achart_view::Latest
+impl core::marker::Sync for achart_view::Latest
+impl core::marker::Unpin for achart_view::Latest
+impl core::marker::UnsafeUnpin for achart_view::Latest
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::Latest
+impl core::panic::unwind_safe::UnwindSafe for achart_view::Latest
 pub struct achart_view::LinearScale
 impl achart_view::LinearScale
 pub const fn achart_view::LinearScale::domain(&self) -> achart_view::Span

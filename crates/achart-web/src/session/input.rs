@@ -4,7 +4,7 @@
 use achart_core::{ColumnValues, Dataset, Series, SeriesId, Timestamp};
 use achart_draw::Point;
 use achart_draw::input::{Button, Input, PointerAction, TouchEvent, TouchPhase};
-use achart_view::Viewport;
+use achart_view::{ChartRange, Viewport};
 
 use super::Session;
 use crate::event::{Click, CrosshairAt, Event, Reaction, TimeRange};
@@ -36,7 +36,7 @@ impl Session {
     /// `-` zoom; and Home shows every row again (`ChartView`). A crosshair's values come from what
     /// the series bound, so they are `None` until the chart has been drawn once.
     pub fn input(&mut self, input: &Input) -> Reaction {
-        let before = self.chart.viewport;
+        let before = self.chart.range;
         let click = self.track_click(input);
         let mut events = Vec::new();
         let chart = (self.chart_id, &mut self.chart);
@@ -47,8 +47,8 @@ impl Session {
                 events.push(Event::Error(error.to_string()));
                 false
             });
-        if self.chart.viewport != before {
-            events.push(Event::Range(self.chart.viewport.map(time_range)));
+        if self.chart.range != before {
+            events.push(self.range_event());
             events.extend(self.older_events());
         }
         events.extend(self.crosshair_event());
@@ -56,10 +56,24 @@ impl Session {
         Reaction { redraw, events }
     }
 
+    /// The range of times the view shows, or `None` if it shows every row.
+    pub(super) fn shown_range(&self) -> Option<Viewport> {
+        if self.chart.range == ChartRange::All {
+            return None;
+        }
+        self.view
+            .viewport(&self.graph, (self.chart_id, &self.chart), self.area)
+    }
+
+    /// The range event for what the view shows now.
+    pub(super) fn range_event(&self) -> Event {
+        Event::Range(self.shown_range().map(time_range))
+    }
+
     /// An older event for each feed whose first row the view now reaches, once for each first
     /// row.
     pub(super) fn older_events(&mut self) -> Vec<Event> {
-        let Some(viewport) = self.chart.viewport else {
+        let Some(viewport) = self.shown_range() else {
             return Vec::new();
         };
         let mut events = Vec::new();

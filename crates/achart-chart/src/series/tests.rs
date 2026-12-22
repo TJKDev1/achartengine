@@ -3,7 +3,7 @@ use achart_core::{
     NodeDescription, NodeError, Schema, SeriesId, Timestamp,
 };
 use achart_series::{Drawn, Line};
-use achart_view::{Frame, LinearScale, Span, TimeScale, XScale, YScale};
+use achart_view::{ChartRange, Frame, LinearScale, Span, TimeScale, XScale, YScale};
 use alloc::boxed::Box;
 use alloc::rc::Rc;
 use alloc::string::{String, ToString};
@@ -724,7 +724,7 @@ fn series_version_debug_is_opaque_and_chart_view_debug_is_deterministic() {
     assert_eq!(alloc::format!("{second_version:?}"), "SeriesVersion(..)");
 
     let chart_state = achart_view::Chart {
-        viewport: None,
+        range: ChartRange::All,
         panes: achart_view::PaneLayout::default(),
         link: None,
     };

@@ -14,8 +14,8 @@ use achart_core::{
 };
 use achart_json::Json;
 use achart_view::{
-    AxisScale, AxisSide, Chart, ChartId, Direction, LayoutNode, Pane, PaneLayout, Span, Split,
-    Viewport, YAxis, YRange,
+    AxisScale, AxisSide, Chart, ChartId, ChartRange, Direction, LayoutNode, Pane, PaneLayout, Span,
+    Split, YAxis, YRange,
 };
 
 use crate::{FORMAT_VERSION, SavedWindow, WindowFrame, Workspace};
@@ -458,10 +458,7 @@ pub(crate) fn layout_node(node: &LayoutNode) -> Json {
 fn chart(id: ChartId, chart: &Chart) -> Json {
     object([
         ("chart", number(id.0)),
-        (
-            "viewport",
-            chart.viewport.as_ref().map_or(Json::Null, viewport),
-        ),
+        ("viewport", range(&chart.range)),
         ("panes", panes(&chart.panes)),
         (
             "link",
@@ -492,12 +489,19 @@ fn split(split: &Split) -> Json {
     ])
 }
 
-fn viewport(viewport: &Viewport) -> Json {
-    object([
-        ("start", Json::Number(format!("{}", viewport.start().0))),
-        ("end", Json::Number(format!("{}", viewport.end().0))),
-        ("y", y_range(viewport.y)),
-    ])
+fn range(range: &ChartRange) -> Json {
+    match range {
+        ChartRange::All => Json::Null,
+        ChartRange::Fixed(viewport) => object([
+            ("start", Json::Number(format!("{}", viewport.start().0))),
+            ("end", Json::Number(format!("{}", viewport.end().0))),
+            ("y", y_range(viewport.y)),
+        ]),
+        ChartRange::Latest(latest) => object([
+            ("bar_width", float(latest.bar_width())),
+            ("room", float(latest.room())),
+        ]),
+    }
 }
 
 fn panes(layout: &PaneLayout) -> Json {

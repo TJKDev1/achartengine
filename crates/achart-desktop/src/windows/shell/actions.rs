@@ -18,7 +18,7 @@ use achart_chart::ChartView;
 use achart_core::{ChartId, NodeId, Owner, WindowId};
 use achart_draw::Rect;
 use achart_host::{Invocation, InvokedBy, View};
-use achart_view::{Beside, Chart, Direction, PaneLayout, Place};
+use achart_view::{Beside, Chart, ChartRange, Direction, PaneLayout, Place};
 use winit::dpi::PhysicalSize;
 
 use super::node_number;
@@ -750,7 +750,7 @@ fn empty_chart(symbol: String, timeframe: String) -> NewChart {
     NewChart {
         view: ChartView::new(),
         chart: Chart {
-            viewport: None,
+            range: ChartRange::All,
             panes: PaneLayout::default(),
             link: None,
         },

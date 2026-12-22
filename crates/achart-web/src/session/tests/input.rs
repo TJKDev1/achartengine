@@ -40,7 +40,7 @@ fn series(session: &Session) -> Vec<SeriesId> {
 
 /// The range the session's chart shows, in milliseconds.
 fn shown(session: &Session) -> Option<TimeRange> {
-    session.chart.viewport.map(time_range)
+    session.shown_range().map(time_range)
 }
 
 #[test]

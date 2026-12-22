@@ -3,7 +3,7 @@
 //! Today that is the scales, which map data values to pixels and back and choose the ticks an
 //! axis shows, among them the [`SessionScale`] that leaves out the closed time between
 //! [`Sessions`], the [`Viewport`], which says which keys are visible and fits the y range to
-//! them, the [`PaneLayout`], which stacks the chart's panes and gives each y-axis its pixels,
+//! them, the [`ChartRange`], which says whether a chart follows new rows, the [`PaneLayout`], which stacks the chart's panes and gives each y-axis its pixels,
 //! the [`ChartLayout`], which splits a window into charts and links their crosshairs and
 //! symbols, the [`Crosshair`], which finds the row under the cursor and its values, and
 //! [`pixel_columns`], which groups rows by pixel column so a series draws millions of them as a
@@ -27,6 +27,7 @@ mod frame;
 mod hit;
 mod layout;
 mod panes;
+mod range;
 mod readout;
 mod scale;
 mod session;
@@ -47,6 +48,7 @@ pub use layout::{
     LinkGroup, Place, Split, SplitChild, SplitId,
 };
 pub use panes::{AxisSide, LayoutError, Pane, PaneLayout, YAxis};
+pub use range::{ChartRange, Latest, LatestError};
 pub use readout::{ChangeDirection, ChangeSince, Readout, ReadoutChange};
 pub use scale::{
     BandScale, LinearScale, LogScale, ScaleError, SessionScale, Span, Tick, TimeScale,

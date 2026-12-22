@@ -20,7 +20,7 @@ use achart_host::{
     Chord, ChordKey, Commands, InvokeError, MemoryClipboard, PluginError, ShellFailure,
     read_manifest,
 };
-use achart_view::{Beside, Chart, Direction, PaneLayout, Place};
+use achart_view::{Beside, Chart, ChartRange, Direction, PaneLayout, Place};
 use winit::dpi::LogicalSize;
 
 use super::{Arranged, Frame, Target, is_paste, is_paste_on, node_number, window_view};
@@ -231,7 +231,7 @@ fn new_chart(symbol: &str) -> NewChart {
     NewChart {
         view: ChartView::new(),
         chart: Chart {
-            viewport: None,
+            range: ChartRange::All,
             panes: PaneLayout::default(),
             link: None,
         },

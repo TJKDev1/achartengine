@@ -9,7 +9,7 @@ use achart_draw::theme::{Mode, Theme};
 use achart_host::{Command as AbiCommand, Commands, Keybinding};
 use achart_palette::{History, NoIntents, PaletteAction, PaletteEffect, QueryContext};
 use achart_series::Line;
-use achart_view::{Chart, ChartLayout, LinkGroup, PaneLayout};
+use achart_view::{Chart, ChartLayout, ChartRange, LinkGroup, PaneLayout};
 
 use super::{PaletteAdd, PaletteAddError, PaletteAdded};
 use crate::host::tests::{host, wasm};
@@ -108,7 +108,7 @@ impl App {
         let new = NewChart {
             view: ChartView::new(),
             chart: Chart {
-                viewport: None,
+                range: ChartRange::All,
                 panes: PaneLayout::default(),
                 link: None,
             },

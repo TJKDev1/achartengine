@@ -17,8 +17,8 @@ use achart_core::{
     Placement, Rng, SavedEdit, SavedGraph, Series, SeriesId, SettingsLayer, Timestamp, WindowId,
 };
 use achart_view::{
-    AxisId, AxisScale, AxisSide, Chart, ChartId, ChartLayout, Direction, LayoutNode, Pane, PaneId,
-    PaneLayout, Split, SplitChild, SplitId, YAxis, YRange,
+    AxisId, AxisScale, AxisSide, Chart, ChartId, ChartLayout, ChartRange, Direction, LayoutNode,
+    Pane, PaneId, PaneLayout, Split, SplitChild, SplitId, YAxis, YRange,
 };
 
 use super::{BASE, clean, describe, factory, read_clean, with, written_workspace};
@@ -792,7 +792,7 @@ fn layouts(graph: &SavedGraph) -> Vec<SavedWindow> {
                 .map(|(&id, _)| LayoutNode::Chart {
                     id,
                     chart: Chart {
-                        viewport: None,
+                        range: ChartRange::All,
                         panes: three_panes(),
                         link: None,
                     },

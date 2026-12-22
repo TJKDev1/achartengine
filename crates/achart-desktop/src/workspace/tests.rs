@@ -11,7 +11,7 @@ use achart_core::{
     WindowId,
 };
 use achart_view::ChartId;
-use achart_view::{Chart, ChartLayout, LinkGroup, PaneLayout, Viewport};
+use achart_view::{Chart, ChartLayout, ChartRange, LinkGroup, PaneLayout, Viewport};
 use achart_workspace::{
     FORMAT_VERSION, FramePosition, FrameSize, MAX_WINDOW_KEY, ReadError, ReadWarning, SavedTheme,
     SavedWindow, ThemeScope, ViewportProblem, WindowFrame, WindowsError, Workspace,
@@ -162,8 +162,8 @@ fn add_window_charts(host: &mut Host) {
 
 /// Windows 1 and 3, with the graph's charts 0 and 1, which [`add_window_charts`] adds.
 fn windows() -> Vec<SavedWindow> {
-    let chart = |viewport| Chart {
-        viewport,
+    let chart = |range| Chart {
+        range,
         panes: PaneLayout::default(),
         link: Some(LinkGroup(4)),
     };
@@ -171,7 +171,10 @@ fn windows() -> Vec<SavedWindow> {
     vec![
         SavedWindow::new(
             1,
-            Some(ChartLayout::single(ChartId(0), chart(Some(range)))),
+            Some(ChartLayout::single(
+                ChartId(0),
+                chart(ChartRange::Fixed(range)),
+            )),
             Vec::new(),
         ),
         SavedWindow {
@@ -186,7 +189,7 @@ fn windows() -> Vec<SavedWindow> {
             },
             ..SavedWindow::new(
                 3,
-                Some(ChartLayout::single(ChartId(1), chart(None))),
+                Some(ChartLayout::single(ChartId(1), chart(ChartRange::All))),
                 vec![NodeId::from_index(3)],
             )
         },
@@ -987,7 +990,7 @@ fn windows_opened_through_the_graph_reopen_and_undo_after_a_save() {
     let new = || NewChart {
         view: ChartView::new(),
         chart: Chart {
-            viewport: None,
+            range: ChartRange::All,
             panes: PaneLayout::default(),
             link: Some(LinkGroup(1)),
         },
@@ -1124,19 +1127,14 @@ fn a_repair_after_an_open_stays_out_of_the_undo_history() {
     fs::remove_dir_all(&folder).unwrap();
 }
 
-fn set_chart_viewport(
-    saved: &mut [SavedWindow],
-    window: usize,
-    chart: ChartId,
-    viewport: Option<Viewport>,
-) {
+fn set_chart_range(saved: &mut [SavedWindow], window: usize, chart: ChartId, range: ChartRange) {
     saved[window]
         .layout
         .as_mut()
         .unwrap()
         .chart_mut(chart)
         .unwrap()
-        .viewport = viewport;
+        .range = range;
 }
 
 #[test]
@@ -1148,7 +1146,12 @@ fn an_open_reads_a_bad_viewport_as_none_and_reports_a_warning() {
     let before = saved.outputs();
     let mut saved_windows = windows();
     let valid_range = Viewport::new(Timestamp(10), Timestamp(20)).unwrap();
-    set_chart_viewport(&mut saved_windows, 1, ChartId(1), Some(valid_range));
+    set_chart_range(
+        &mut saved_windows,
+        1,
+        ChartId(1),
+        ChartRange::Fixed(valid_range),
+    );
     saved.host.save_workspace(&folder, &saved_windows).unwrap();
     let graph = saved.host.graph().save();
 
@@ -1177,7 +1180,7 @@ fn an_open_reads_a_bad_viewport_as_none_and_reports_a_warning() {
         }],
         "the bad viewport is reported as a warning"
     );
-    set_chart_viewport(&mut saved_windows, 0, ChartId(0), None);
+    set_chart_range(&mut saved_windows, 0, ChartId(0), ChartRange::All);
     assert_eq!(
         opened.windows, saved_windows,
         "chart 0 reads as None while chart 1 keeps its valid viewport"

@@ -2,14 +2,16 @@ use std::collections::BTreeMap;
 use std::error::Error as _;
 
 use achart_abi::bus::{Crosshair, CrosshairAt, SymbolChange, TopicMessage};
-use achart_chart::testing::{self, Kinds, key, pointer, range, touch, wheel};
+use achart_chart::testing::{self, Kinds, key, pointer, touch, wheel};
 use achart_chart::{ChartView, SeriesInstances};
 use achart_core::{AppEdit, ChartError, NodeId, Owner, Timestamp, Walked, WindowId};
 use achart_draw::input::{Button, Input, Key, KeyState, NamedKey, PointerAction, TouchPhase};
 use achart_draw::theme::ColorToken;
 use achart_draw::{Command, Paint};
 use achart_host::Bus;
-use achart_view::{Chart, ChartId, ChartLayoutError, Direction, LinkGroup, PaneLayout, Place};
+use achart_view::{
+    Chart, ChartId, ChartLayoutError, ChartRange, Direction, LinkGroup, PaneLayout, Place,
+};
 use winit::dpi::LogicalSize;
 
 use super::{NewChart, SymbolChanged, WindowError, WindowKey, Windows};
@@ -31,7 +33,7 @@ const ONE: LogicalSize<u32> = LogicalSize::new(248, 148);
 /// A chart in `link`, for the layout.
 fn chart(link: Option<u64>) -> Chart {
     Chart {
-        viewport: None,
+        range: ChartRange::All,
         panes: PaneLayout::default(),
         link: link.map(LinkGroup),
     }
@@ -141,10 +143,11 @@ impl App {
         charts(&self.windows, key)
     }
 
-    /// The viewport of the chart `chart` of the window `key`, as a range.
-    fn viewport(&self, key: WindowKey, chart: ChartId) -> Option<(i64, i64)> {
+    /// The range of the chart `chart` of the window `key`, or `None` if it shows every row.
+    fn range(&self, key: WindowKey, chart: ChartId) -> Option<ChartRange> {
         let window = self.windows.window(key).unwrap();
-        range(window.layout().unwrap().chart(chart).unwrap().viewport)
+        let range = window.layout().unwrap().chart(chart).unwrap().range;
+        (range != ChartRange::All).then_some(range)
     }
 
     /// Undoes the latest step, and lays the windows out again.
@@ -347,7 +350,7 @@ fn a_chart_moves_between_windows_with_its_id_link_and_view() {
     // A zoomed view, to see that it moves along.
     app.input(c, &wheel(1.0, 124.0), ONE);
     let moving = app.first(c);
-    let zoomed = app.viewport(c, moving);
+    let zoomed = app.range(c, moving);
     assert!(zoomed.is_some(), "the wheel zoomed c");
 
     let to = right_of(app.first(a));
@@ -371,7 +374,7 @@ fn a_chart_moves_between_windows_with_its_id_link_and_view() {
     let state = app.windows.window(a).unwrap().layout().unwrap();
     let state = state.chart(moving).unwrap();
     assert_eq!(state.link, Some(LinkGroup(3)), "its link moved with it");
-    assert_eq!(range(state.viewport), zoomed, "its viewport moved with it");
+    assert_eq!(Some(state.range), zoomed, "its viewport moved with it");
 
     let to = right_of(app.first(b));
     let closed = app.move_chart(moving, b, to).unwrap();
@@ -398,7 +401,7 @@ fn undoing_a_move_puts_the_chart_and_its_window_back() {
     let to = right_of(app.first(a));
     app.move_chart(moving, a, to).unwrap();
     app.input(a, &wheel(1.0, 124.0), TWO);
-    let kept = app.viewport(a, app.first(a));
+    let kept = app.range(a, app.first(a));
     assert!(kept.is_some(), "a's own chart zoomed after the move");
 
     app.undo();
@@ -406,7 +409,7 @@ fn undoing_a_move_puts_the_chart_and_its_window_back() {
     assert_eq!(app.charts(c), [moving], "with the chart");
     assert_eq!(app.charts(a).len(), 1, "a has its own chart alone");
     assert_eq!(
-        app.viewport(a, app.first(a)),
+        app.range(a, app.first(a)),
         kept,
         "a chart that stays keeps its viewport"
     );
@@ -628,7 +631,7 @@ fn closing_a_window_is_one_undo_step() {
     assert_eq!(app.windows.keys(), [key]);
     assert_eq!(app.charts(key), ids, "with its charts");
     assert_eq!(
-        app.viewport(key, ids[0]),
+        app.range(key, ids[0]),
         None,
         "a chart that comes back shows every row"
     );
@@ -739,18 +742,10 @@ fn each_chart_and_window_keeps_its_own_viewport() {
         app.input(left, &wheel(1.0, 372.0), TWO),
         "the wheel over the right chart"
     );
-    assert_eq!(
-        app.viewport(left, ids[0]),
-        None,
-        "the left chart didn't move"
-    );
-    assert!(app.viewport(left, ids[1]).is_some(), "the right one zoomed");
+    assert_eq!(app.range(left, ids[0]), None, "the left chart didn't move");
+    assert!(app.range(left, ids[1]).is_some(), "the right one zoomed");
     let in_other = app.first(other);
-    assert_eq!(
-        app.viewport(other, in_other),
-        None,
-        "nor did the other window"
-    );
+    assert_eq!(app.range(other, in_other), None, "nor did the other window");
 }
 
 #[test]
@@ -783,11 +778,11 @@ fn keys_go_to_the_chart_last_clicked_in_each_window() {
     );
     assert!(app.input(left, &home, TWO), "Home");
     assert_eq!(
-        app.viewport(left, ids[1]),
+        app.range(left, ids[1]),
         None,
         "Home reset the focused chart"
     );
-    assert!(app.viewport(left, ids[0]).is_some(), "and left the other");
+    assert!(app.range(left, ids[0]).is_some(), "and left the other");
 }
 
 #[test]
@@ -815,15 +810,23 @@ fn touches_go_to_the_chart_a_finger_is_on() {
         !send(&mut app, TouchPhase::Moved, 2, 100.0),
         "a move after the fingers lifted"
     );
-    assert_eq!(
-        app.viewport(left, ids[0]),
-        None,
-        "the left chart didn't move"
-    );
-    let right = app.viewport(left, ids[1]).unwrap();
+    assert_eq!(app.range(left, ids[0]), None, "the left chart didn't move");
+    let window = app.windows.window(left).unwrap();
+    let state = window.layout().unwrap().chart(ids[1]).unwrap();
+    let area = achart_chart::Size::new(200, 300).area();
+    let every_row = Chart {
+        range: ChartRange::All,
+        ..state.clone()
+    };
+    let width = |state: &Chart| {
+        let view = window.view(ids[1]).unwrap();
+        let shown = view.viewport(app.host.graph(), (ids[1], state), area);
+        shown.map(|shown| shown.end().0 - shown.start().0)
+    };
     assert!(
-        right.1 - right.0 > 90,
-        "the right chart panned and zoomed out: {right:?}"
+        width(state) > width(&every_row),
+        "the right chart zoomed out: {:?}",
+        state.range
     );
     assert_eq!(
         app.windows.window(left).unwrap().focus(),
@@ -1569,8 +1572,8 @@ fn the_windows_save_and_open_again_with_their_keys_and_charts() {
         .unwrap()
         .chart(right)
         .unwrap()
-        .viewport;
-    assert!(zoomed.is_some(), "the zoomed chart's range");
+        .range;
+    assert_ne!(zoomed, ChartRange::All, "the zoomed chart's range");
 
     let mut restored = Windows::new(&Bus::new());
     let replaced = restored.open(&mut app.host, new_chart(None)).unwrap().0;

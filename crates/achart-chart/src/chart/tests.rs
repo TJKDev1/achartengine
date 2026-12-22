@@ -12,9 +12,9 @@ use achart_draw::theme::{ColorToken, FontToken, Layer, LengthToken, Theme, Value
 use achart_draw::{Command, Paint, Point, Rect};
 use achart_series::{Bound, Drawn, LegendValue};
 use achart_view::{
-    Area, AxisFit, AxisScale, AxisSide, ChangeDirection, ChangeSince, Chart, FitColumn, Frame, Hit,
-    Locale, LogScale, Pane, PaneLayout, Readout, Session, Span, Target, Viewport, YAxis, YRange,
-    ZoneOffsets,
+    Area, AxisFit, AxisScale, AxisSide, ChangeDirection, ChangeSince, Chart, ChartRange, FitColumn,
+    Frame, Hit, Locale, LogScale, Pane, PaneLayout, Readout, Session, Span, Target, Viewport,
+    YAxis, YRange, ZoneOffsets,
 };
 use alloc::boxed::Box;
 use alloc::string::{String, ToString};
@@ -29,6 +29,8 @@ use crate::testing::{
 };
 use crate::{ChartError, SeriesInstance, SeriesInstances, SeriesKinds, Size};
 
+mod latest;
+
 /// A window 280 pixels wide, so the plot spans pixels 24 to 224, with the right axis' labels
 /// beside it: 200 pixels for the 90 ns from the first row to the last. It is 148 pixels tall,
 /// so the plot runs from 24 to 124.
@@ -42,6 +44,8 @@ struct ShownChart {
     chart: Chart,
     series: SeriesInstances,
     kinds: CountingKinds,
+    /// The range of times it showed after the last input, for [`viewport`](Self::viewport).
+    moved_to: Option<Viewport>,
 }
 
 impl ShownChart {
@@ -55,22 +59,39 @@ impl ShownChart {
             view: ChartView::new(),
             id: chart,
             chart: Chart {
-                viewport: None,
+                range: ChartRange::All,
                 panes,
                 link: None,
             },
             series: SeriesInstances::new(),
             kinds: CountingKinds::default(),
+            moved_to: None,
         }
     }
 
+    /// The range of times it shows, or `None` if it shows every row.
     fn viewport(&self) -> Option<Viewport> {
-        self.chart.viewport
+        match self.chart.range {
+            ChartRange::All => None,
+            ChartRange::Fixed(viewport) => Some(viewport),
+            ChartRange::Latest(_) => self.moved_to,
+        }
+    }
+
+    /// The range of times it shows in a window of [`SIZE`].
+    fn shown(&self, graph: &Graph) -> Option<Viewport> {
+        self.view
+            .viewport(graph, (self.id, &self.chart), SIZE.area())
     }
 
     fn input(&mut self, graph: &Graph, input: &Input, size: Size) -> Result<bool, ChartError> {
-        self.view
-            .input(graph, (self.id, &mut self.chart), input, size)
+        let changed = self
+            .view
+            .input(graph, (self.id, &mut self.chart), input, size)?;
+        self.moved_to = self
+            .view
+            .viewport(graph, (self.id, &self.chart), size.area());
+        Ok(changed)
     }
 
     /// Gets the series ready and draws, as a host does each frame.
@@ -1012,33 +1033,20 @@ fn a_series_whose_outputs_dont_fit_draws_nothing_and_is_reported() {
     );
 }
 
-/// What the view of `chart` reads its rows from.
-fn graph_chart<'a>(graph: &'a Graph, chart: &ShownChart) -> super::GraphChart<'a> {
-    super::GraphChart {
-        graph,
-        chart: chart.id,
-    }
-}
-
 #[test]
 fn every_row_shows_until_the_user_moves_the_view() {
-    let (graph, chart, _) = shown(10, &["close"]);
-    let viewport = ChartView::current_viewport(graph_chart(&graph, &chart), None);
-    assert_eq!(range(viewport), Some((0, 90)), "every row");
+    let (graph, mut chart, _) = shown(10, &["close"]);
+    assert_eq!(range(chart.shown(&graph)), Some((0, 90)), "every row");
     let moved = Viewport::new(Timestamp(20), Timestamp(40)).unwrap();
-    assert_eq!(
-        ChartView::current_viewport(graph_chart(&graph, &chart), Some(moved)),
-        Some(moved),
-        "the user's range"
-    );
+    chart.chart.range = ChartRange::Fixed(moved);
+    assert_eq!(chart.shown(&graph), Some(moved), "the user's range");
 }
 
 #[test]
 fn one_row_gets_a_nanosecond_of_room() {
     let (mut graph, mut chart, _) = shown(1, &["close"]);
-    let viewport = ChartView::current_viewport(graph_chart(&graph, &chart), None);
     assert_eq!(
-        range(viewport),
+        range(chart.shown(&graph)),
         Some((0, 1)),
         "the row's time and a nanosecond after"
     );
@@ -1081,7 +1089,7 @@ fn the_legend_and_readout_show_at_least_the_axis_decimals() {
 #[test]
 fn the_view_shows_and_moves_the_charts_range() {
     let (mut graph, mut chart, _) = shown(10, &["close"]);
-    chart.chart.viewport = Some(Viewport::new(Timestamp(20), Timestamp(40)).unwrap());
+    chart.chart.range = ChartRange::Fixed(Viewport::new(Timestamp(20), Timestamp(40)).unwrap());
     let commands = chart.draw(&mut graph, SIZE).unwrap();
     assert_eq!(legend(&commands), ["close 10"], "the last value");
     let first_point = lines(&commands)
@@ -1297,7 +1305,7 @@ fn drawing_frames_map_loaded_rows_on_both_sides_of_the_visible_session() {
         .view
         .set_sessions(sessions(&[(0, 20), (100, 120), (200, 220)]))
         .unwrap();
-    shown.chart.viewport = Some(Viewport::new(Timestamp(100), Timestamp(110)).unwrap());
+    shown.chart.range = ChartRange::Fixed(Viewport::new(Timestamp(100), Timestamp(110)).unwrap());
     shown
         .series
         .before_frame(&mut graph, &mut shown.kinds, &[id]);
@@ -1993,7 +2001,7 @@ fn a_point_on_a_chart_without_series_reads_the_time_under_it() {
         None,
         "no rows to show, so no plot"
     );
-    chart.chart.viewport = Some(Viewport::new(Timestamp(0), Timestamp(100)).unwrap());
+    chart.chart.range = ChartRange::Fixed(Viewport::new(Timestamp(0), Timestamp(100)).unwrap());
     chart.draw(&mut graph, SIZE).unwrap();
     assert_eq!(
         point_at(&graph, &chart, 124.0, 74.0),
@@ -2098,7 +2106,7 @@ fn home_resets_only_on_press_when_a_viewport_is_set() {
         !chart.input(&graph, &home(KeyState::Pressed), SIZE).unwrap(),
         "Home with no viewport changes nothing"
     );
-    chart.chart.viewport = Some(Viewport::new(Timestamp(16), Timestamp(74)).unwrap());
+    chart.chart.range = ChartRange::Fixed(Viewport::new(Timestamp(16), Timestamp(74)).unwrap());
     assert!(
         !chart
             .input(&graph, &home(KeyState::Repeated), SIZE)
@@ -2121,7 +2129,7 @@ fn home_resets_only_on_press_when_a_viewport_is_set() {
 fn key_modifiers_and_other_keys_are_ignored() {
     let (graph, chart_id) = one_chart();
     let mut chart = ShownChart::new(chart_id);
-    chart.chart.viewport = Some(Viewport::new(Timestamp(20), Timestamp(70)).unwrap());
+    chart.chart.range = ChartRange::Fixed(Viewport::new(Timestamp(20), Timestamp(70)).unwrap());
 
     let all_keys = [
         Key::Named(NamedKey::Home),
@@ -2246,7 +2254,8 @@ fn keys_stop_at_the_viewport_bounds() {
         ((min, max), &right, false, (min, max), "full range right"),
     ];
     for ((start, end), input, changed, expected, case) in cases {
-        chart.chart.viewport = Some(Viewport::new(Timestamp(start), Timestamp(end)).unwrap());
+        chart.chart.range =
+            ChartRange::Fixed(Viewport::new(Timestamp(start), Timestamp(end)).unwrap());
         assert_eq!(chart.input(&graph, input, SIZE).unwrap(), changed, "{case}");
         assert_eq!(range(chart.viewport()), Some(expected), "{case}");
     }
@@ -2280,7 +2289,7 @@ fn keys_pan_and_zoom_in_open_time_on_sessions() {
     assert_eq!(range(chart.viewport()), Some((-8, 1032)), "8 ns later");
 
     // Open time 10..70 (60 ns) starts above zero, so a tenth is 6 ns of open time.
-    chart.chart.viewport = Some(Viewport::new(Timestamp(10), Timestamp(1030)).unwrap());
+    chart.chart.range = ChartRange::Fixed(Viewport::new(Timestamp(10), Timestamp(1030)).unwrap());
     assert!(
         chart.input(&graph, &right, SIZE).unwrap(),
         "Right from positive start"
@@ -2298,7 +2307,8 @@ fn keys_pan_and_zoom_in_open_time_on_sessions() {
         .view
         .set_sessions(sessions(&[(0, 10), (1000, 1070)]))
         .unwrap();
-    asymmetric.chart.viewport = Some(Viewport::new(Timestamp(0), Timestamp(1070)).unwrap());
+    asymmetric.chart.range =
+        ChartRange::Fixed(Viewport::new(Timestamp(0), Timestamp(1070)).unwrap());
     let plus = key(Key::Character("+".into()), KeyState::Pressed);
     let minus = key(Key::Character("-".into()), KeyState::Pressed);
     assert!(
@@ -2933,7 +2943,7 @@ impl LegendHarness {
             view: ChartView::new(),
             id,
             chart: Chart {
-                viewport: None,
+                range: ChartRange::All,
                 panes: PaneLayout::default(),
                 link: None,
             },
@@ -3580,7 +3590,7 @@ fn long_labels_widen_immediately_and_short_labels_stay_compact() {
     };
 
     // Short labels ("1", "5", 1 char = 8px -> 20px -> clamped to MARGIN = 24px, below 56px).
-    chart.chart.viewport = Some(Viewport::new(Timestamp(0), Timestamp(10)).unwrap());
+    chart.chart.range = ChartRange::Fixed(Viewport::new(Timestamp(0), Timestamp(10)).unwrap());
     let short_cmds = chart
         .draw_measured(&mut graph, SIZE, &theme, &measure)
         .unwrap();
@@ -3591,7 +3601,7 @@ fn long_labels_widen_immediately_and_short_labels_stay_compact() {
     );
 
     // Pan to long labels ("1,000,000" / "1,200,000", 9 chars = 72px -> 84px -> stepped 88px).
-    chart.chart.viewport = Some(Viewport::new(Timestamp(20), Timestamp(30)).unwrap());
+    chart.chart.range = ChartRange::Fixed(Viewport::new(Timestamp(20), Timestamp(30)).unwrap());
     let long_cmds = chart
         .draw_measured(&mut graph, SIZE, &theme, &measure)
         .unwrap();
@@ -3624,7 +3634,7 @@ fn panning_across_varying_label_widths_does_not_jump_and_aligns_input() {
 
     // Oscillate between narrow and wide regions: gutter stays locked at 64px (plot right = 216).
     for cycle in 0..4 {
-        chart.chart.viewport = Some(wide_view);
+        chart.chart.range = ChartRange::Fixed(wide_view);
         let wide_cmds = chart
             .draw_measured(&mut graph, SIZE, &theme, &TEN_PX)
             .unwrap();
@@ -3633,7 +3643,7 @@ fn panning_across_varying_label_widths_does_not_jump_and_aligns_input() {
             "cycle {cycle} wide pan stays steady at 64px: right={}",
             plot_right(&wide_cmds)
         );
-        chart.chart.viewport = Some(narrow_view);
+        chart.chart.range = ChartRange::Fixed(narrow_view);
         for _ in 0..10 {
             let narrow_cmds = chart
                 .draw_measured(&mut graph, SIZE, &theme, &TEN_PX)
@@ -3691,7 +3701,7 @@ fn gutter_shrinks_after_sustained_narrower_frames_to_window_max() {
     let mid = Viewport::new(Timestamp(20), Timestamp(30)).unwrap();
     let wide = Viewport::new(Timestamp(40), Timestamp(50)).unwrap();
 
-    chart.chart.viewport = Some(wide);
+    chart.chart.range = ChartRange::Fixed(wide);
     let cmds = chart
         .draw_measured(&mut graph, SIZE, &theme, &TEN_PX)
         .unwrap();
@@ -3702,7 +3712,7 @@ fn gutter_shrinks_after_sustained_narrower_frames_to_window_max() {
 
     // 29 narrower frames mixing `mid` (48px) and `tiny` (24px): stays at 88px.
     for frame in 0..(super::GUTTER_SHRINK_FRAMES - 1) {
-        chart.chart.viewport = Some(if frame == 5 { mid } else { tiny });
+        chart.chart.range = ChartRange::Fixed(if frame == 5 { mid } else { tiny });
         let cmds = chart
             .draw_measured(&mut graph, SIZE, &theme, &TEN_PX)
             .unwrap();
@@ -3712,7 +3722,7 @@ fn gutter_shrinks_after_sustained_narrower_frames_to_window_max() {
         );
     }
     // 30th narrower frame (`tiny`) shrinks to window max `mid` (48px -> right 232), not 24px.
-    chart.chart.viewport = Some(tiny);
+    chart.chart.range = ChartRange::Fixed(tiny);
     let shrunk = chart
         .draw_measured(&mut graph, SIZE, &theme, &TEN_PX)
         .unwrap();
@@ -3750,23 +3760,23 @@ fn matching_current_gutter_resets_the_shrink_countdown() {
     let tiny = Viewport::new(Timestamp(0), Timestamp(10)).unwrap();
     let wide = Viewport::new(Timestamp(20), Timestamp(30)).unwrap();
 
-    chart.chart.viewport = Some(wide);
+    chart.chart.range = ChartRange::Fixed(wide);
     chart
         .draw_measured(&mut graph, SIZE, &theme, &TEN_PX)
         .unwrap();
 
     // 15 narrow frames, 1 frame back at current (88px), then 29 narrow frames -> still 88px.
-    chart.chart.viewport = Some(tiny);
+    chart.chart.range = ChartRange::Fixed(tiny);
     for _ in 0..15 {
         chart
             .draw_measured(&mut graph, SIZE, &theme, &TEN_PX)
             .unwrap();
     }
-    chart.chart.viewport = Some(wide);
+    chart.chart.range = ChartRange::Fixed(wide);
     chart
         .draw_measured(&mut graph, SIZE, &theme, &TEN_PX)
         .unwrap();
-    chart.chart.viewport = Some(tiny);
+    chart.chart.range = ChartRange::Fixed(tiny);
     for frame in 0..(super::GUTTER_SHRINK_FRAMES - 1) {
         let cmds = chart
             .draw_measured(&mut graph, SIZE, &theme, &TEN_PX)
@@ -3899,7 +3909,7 @@ fn panning_past_data_holds_measured_gutters() {
     );
 
     // Pan past all rows: no value ticks draw, yet gutters stay held instead of jumping to 56px.
-    chart.chart.viewport = Some(Viewport::new(Timestamp(200), Timestamp(300)).unwrap());
+    chart.chart.range = ChartRange::Fixed(Viewport::new(Timestamp(200), Timestamp(300)).unwrap());
     chart
         .draw_measured(&mut graph, SIZE, &theme, &wide)
         .unwrap();
@@ -4247,8 +4257,7 @@ fn point_at_uses_cached_axis_fit_after_draw_and_falls_back_before_draw() {
     assert!(cold_point.and_then(|p| p.value).is_some(), "cold point_at");
 
     chart.draw(&mut graph, SIZE).unwrap();
-    let viewport =
-        ChartView::current_viewport(graph_chart(&graph, &chart), chart.viewport()).unwrap();
+    let viewport = chart.shown(&graph).unwrap();
     let pane = &chart.chart.panes.panes()[0];
     let reading = super::Reading {
         graph: &graph,
@@ -4297,12 +4306,12 @@ fn viewport_changes_invalidate_cached_axis_fits() {
     chart.draw(&mut graph, SIZE).unwrap();
     assert_eq!(chart.view.axis_fits_computed, 1);
 
-    chart.chart.viewport = Some(Viewport::new(Timestamp(20), Timestamp(90)).unwrap());
+    chart.chart.range = ChartRange::Fixed(Viewport::new(Timestamp(20), Timestamp(90)).unwrap());
     let start_only = chart.draw(&mut graph, SIZE).unwrap();
     assert_eq!(chart.view.axis_fits_computed, 2, "start changed");
     assert_matches_fresh(&graph, &mut chart, SIZE, &start_only, "start changed");
 
-    chart.chart.viewport = Some(Viewport::new(Timestamp(20), Timestamp(60)).unwrap());
+    chart.chart.range = ChartRange::Fixed(Viewport::new(Timestamp(20), Timestamp(60)).unwrap());
     let end_only = chart.draw(&mut graph, SIZE).unwrap();
     assert_eq!(chart.view.axis_fits_computed, 3, "end changed");
     assert_matches_fresh(&graph, &mut chart, SIZE, &end_only, "end changed");
@@ -4412,7 +4421,7 @@ fn scripted_chart(
     graph.step(Timestamp(0)).unwrap();
     let (chart_id, _) = chart(&mut graph, node, &["close"]).unwrap();
     let mut shown = ShownChart::new(chart_id);
-    shown.chart.viewport = Some(Viewport::new(Timestamp(0), Timestamp(30)).unwrap());
+    shown.chart.range = ChartRange::Fixed(Viewport::new(Timestamp(0), Timestamp(30)).unwrap());
     (graph, node, pending, schema, shown)
 }
 
