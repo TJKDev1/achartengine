@@ -108,13 +108,13 @@ pub use folder_dialog::{
 pub use form::{FormContext, FormEdit, FormFrame, FormResponse, SettingsScreen, target_label};
 pub use grants_file::{Approval, DamagedGrants, MAX_HOST_LEN, valid_host};
 pub use host::{
-    AddToChart, AddToChartError, AddedToChart, CHART_TYPE_COMMAND, CatalogFailed, CatalogRestart,
-    ChartReset, ChartTypeError, CommandRun, DefaultsError, EntryError, FUEL_PER_REQUEST,
-    FormWithoutNode, Host, Kept, LayerTarget, LoadUpgrade, MEMORY_BYTES, MissingPlugin, Narrower,
-    NotRestarted, OpenEntry, OpenedEntry, PaletteProvider, PaletteProviderFailed, PaletteReview,
-    PaneChoice, PluginForm, PluginLoaded, PreferencesUndoError, Regranted, ReloadRefused, Reloaded,
-    ReviewOutcome, StackError, Subject, TargetScope, UnloadError, Unloaded, Variant,
-    WATCH_INTERVAL, YourDefaults, decode_settings,
+    AddToChart, AddToChartError, AddedToChart, AppState, AppStateError, CHART_TYPE_COMMAND,
+    CatalogFailed, CatalogRestart, ChartReset, ChartTypeError, CommandRun, DefaultsError,
+    EntryError, FUEL_PER_REQUEST, FormWithoutNode, Host, Kept, LayerTarget, LoadUpgrade,
+    MEMORY_BYTES, MissingPlugin, Narrower, NotRestarted, OpenEntry, OpenedEntry, PaletteProvider,
+    PaletteProviderFailed, PaletteReview, PaneChoice, PluginForm, PluginLoaded,
+    PreferencesUndoError, Regranted, ReloadRefused, Reloaded, ReviewOutcome, StackError, Subject,
+    TargetScope, UnloadError, Unloaded, Variant, WATCH_INTERVAL, YourDefaults, decode_settings,
 };
 pub use install::{
     InstallError, InstalledPlugin, Listed, MAX_PLUGIN_BYTES, MAX_VERSION_LEN, PluginFile,

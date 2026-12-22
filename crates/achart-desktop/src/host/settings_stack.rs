@@ -1615,7 +1615,7 @@ fn defaults_prefix(plugin: &str) -> Vec<u8> {
 }
 
 /// Adds `part` to `key` as a netstring.
-fn push_part(key: &mut Vec<u8>, part: &str) {
+pub(super) fn push_part(key: &mut Vec<u8>, part: &str) {
     key.extend_from_slice(part.len().to_string().as_bytes());
     key.push(b':');
     key.extend_from_slice(part.as_bytes());
