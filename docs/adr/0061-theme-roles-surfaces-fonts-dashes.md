@@ -224,9 +224,10 @@ at 10, 12 and 16 pixels. The app sets its own five. `color.surface` becomes `col
 For the two engine releases after the renames ship, theme files may use the old names: the parser
 reads them as the new ones and warns.
 
-`color.last-price-up` and `-down` let a theme colour the last-price tag by the last bar's
+`color.last-price-up` and `-down` let a theme colour the last-price line and tag by the last bar's
 direction; Print sets them to `{color.up}` and `{color.down}`, and other themes leave them
-following `color.last-price`.
+following `color.last-price`. A theme sets no colour for the text on the tag: `Theme::ink_on` picks
+one that reads on the fill, since a tag may be filled with any series colour (#827).
 
 The candle series always draws a candle's wick in two parts, above and below the body, and its
 border as an outline inside the body's edge, `width.thin` wide. A body of `#00000000` then draws

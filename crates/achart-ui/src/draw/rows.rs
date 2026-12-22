@@ -8,7 +8,7 @@ use core::ops::Range;
 use achart_draw::theme::{ColorToken, LengthToken, WeightToken};
 use achart_draw::{Command, Point, Rect};
 
-use super::{Painter, RowLook, outline, stroke};
+use super::{Corners, Painter, RowLook, stroke};
 use crate::icon::CIRCLE;
 use crate::layout::float;
 use crate::widget::{CheckLook, Gap, List, MAX_WHY_WIDTH, RowEnd, RowParts};
@@ -177,11 +177,7 @@ impl Painter<'_, '_> {
         if badge.width <= 0.0 {
             return;
         }
-        self.push(outline(
-            ColorToken::Divider,
-            LengthToken::ThinLineWidth,
-            badge,
-        ));
+        self.control_edge(ColorToken::Divider, badge, Corners::All);
         let mut label = Vec::new();
         let mut painter = Painter {
             ctx: self.ctx,

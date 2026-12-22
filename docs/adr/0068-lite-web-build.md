@@ -517,7 +517,7 @@ names by URL. The repo is public, so the tarball is too; nothing points people t
 
 `scripts/check-web-size.sh` builds the package and fails CI when either is over its budget:
 
-- the lite `.wasm`, gzipped at level 9: 162,000 bytes (#527 amended #228's initial 120,000-byte
+- the lite `.wasm`, gzipped at level 9: 165,000 bytes (#527 amended #228's initial 120,000-byte
   guess to the measured 149,279 bytes plus 5 % on macOS with `wasm-opt` 134, 342,335 bytes raw).
   Each later raise says why in its commit, as `check-wasm-size.sh` asks. #597 raised it to
   158,000 bytes: readouts that match their axis's decimals and a significant-digit cap on
@@ -525,9 +525,18 @@ names by URL. The repo is public, so the tarball is too; nothing points people t
   raised it to 159,000 bytes: the canvas frontend draws the new shadow command's bands, about
   650 bytes, which took the build from 157,460 bytes on CI to 158,100 locally. #826 raised it to
   160,000 bytes: the grid adds 523 bytes, which took the build from 158,318 bytes to 158,841
-  locally and to 159,307 on CI. #851 raised it to 162,000 bytes: a range that follows the newest
-  bar at a fixed width adds 1,606 bytes, which took the build from 158,920 bytes to 160,526
-  locally.
+  locally and to 159,307 on CI. CI's Linux build comes out larger than one on macOS, here by 466
+  bytes, so leave room for that when a budget follows a local number. #827 raised it to 164,000
+  bytes for several changes that were ready at once, since each fits a budget of its own but not all
+  of them together. The last-price line and the value tags add 2,510 bytes, which took the build
+  from 158,920 bytes to 161,430 locally: drawing the tags is 475 of them, moving them apart 200,
+  picking a text colour that reads on any fill 154 and the time left in the bar 100. Titled legend
+  rows (#848) add 443 bytes and axis margins (#838) about 130, and the three together measured
+  162,049 locally, about 162,500 on CI. The rest is for the indicator kernels (#854), whose build
+  measured 160,031 on CI before #827, and the candles' `hollow` setting (#837). #851 raised it to
+  165,000 bytes: a range that follows the newest bar at a fixed width adds 1,563 bytes, which took
+  the build from 161,754 bytes to 163,317 locally, about 163,790 on CI. The legend rows and the
+  kernels, which #827 counted and which aren't merged yet, need about 1,170 more.
 - the lite JS, the wrapper and the glue bundled and minified with esbuild, leaving out the full
   chunk, then gzipped: 12,000 bytes, which leaves the website 48 KB of its 60 KB.
 

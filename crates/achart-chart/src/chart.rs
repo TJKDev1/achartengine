@@ -29,10 +29,13 @@ pub use grid::GridLines;
 use grid::KeptGrid;
 use inspect::DrawList;
 pub use inspect::{Inspected, Part, naming_settings};
+pub use last_values::LastValues;
+use last_values::{AxisColumns, PaneMarks, ValueTag};
 
 mod fingers;
 mod grid;
 mod inspect;
+mod last_values;
 
 /// Pixels left free above and below the plot, and beside it on a side without axis labels.
 const MARGIN: f64 = 24.0;
@@ -112,9 +115,9 @@ const DIVIDER_STROKE: Stroke = Stroke {
 /// its range of times otherwise.
 ///
 /// The [grid](GridLines) lies behind the series. Each pane draws its series in the graph's
-/// order, each in a clip to the pane, then the axes' labels, the crosshair and each pane's
-/// legend. A series is drawn again only when its frame, rows or settings changed; otherwise
-/// the chart draws its last list, kept for each placement.
+/// order, each in a clip to the pane, then the [last values](LastValues), the axes' labels, the
+/// crosshair and each pane's legend. A series is drawn again only when its frame, rows or
+/// settings changed; otherwise the chart draws its last list, kept for each placement.
 /// Auto-scaled axes also keep their fitted value spans across frames while the viewport, axis
 /// scale, placed series and input datasets stay unchanged. So the crosshair, a locale or a zone
 /// change redraws the labels and calls no series or axis refit, and the pointer hit-tests the
@@ -149,6 +152,9 @@ pub struct ChartView {
     /// How often this view built its grid, for cache hit tests.
     #[cfg(test)]
     grids_built: usize,
+    last_values: LastValues,
+    /// The time left in the forming bar as the main series' tag writes it, if the app gave it.
+    bar_time_left: Option<String>,
     /// Where the pointer is, while it's over the window.
     pointer: Option<Point>,
     /// Where the latest drag event was, while the primary button is down.
@@ -517,6 +523,7 @@ struct PreparedPane<'a> {
     span: Span,
     scales: Vec<(AxisId, YScale)>,
     axis_ticks: Vec<AxisTicks>,
+    marks: PaneMarks,
 }
 
 /// A pane being drawn: the pane, its pixels down the plot, the plot, and the y scale of each
@@ -620,6 +627,8 @@ impl ChartView {
             kept_grid: None,
             #[cfg(test)]
             grids_built: 0,
+            last_values: LastValues::default(),
+            bar_time_left: None,
             pointer: None,
             dragged_to: None,
             fingers: Fingers::default(),
@@ -892,8 +901,10 @@ impl ChartView {
 
     /// The draw list for `chart`, the graph's chart's id with its state in the layout, in a
     /// window of `size` that it fills: the background, the grid, each pane's series in a clip to
-    /// the pane, the lines between panes, the axes' labels, the crosshair and each pane's
-    /// legend. The background lets a host draw a chart in a theme of
+    /// the pane, the line and the tags of the last values, the lines between panes, the axes'
+    /// labels, the crosshair and each pane's legend.
+    ///
+    /// The background lets a host draw a chart in a theme of
     /// its own, whose background differs from the window's (ADR 0060).
     ///
     /// `series` runs the graph's series; the host calls its
@@ -1174,7 +1185,7 @@ impl ChartView {
         } = draw;
         let graph_chart = GraphChart { graph, chart: id };
         let panes = chart.panes.panes();
-        let prepared = prepared.unwrap_or_else(|| {
+        let mut prepared = prepared.unwrap_or_else(|| {
             let reading = Reading {
                 graph,
                 series,
@@ -1182,26 +1193,34 @@ impl ChartView {
             };
             self.prepare_panes(reading, chart, (plot.y, &plot.viewport), None)
         });
-        let left_width = self.axis_side_width(panes, AxisSide::Left);
+        let columns = AxisColumns {
+            left: self.axis_side_width(panes, AxisSide::Left),
+            right: self.axis_side_width(panes, AxisSide::Right),
+        };
+        let theme = labels.map(|labels| labels.theme);
         let time_ticks = self.time_ticks(plot);
         out.mark(Part::Grid);
         out.commands.extend(self.grid(plot, &time_ticks, &prepared));
         let mut kept = Vec::new();
-        for pane in prepared {
+        let mut tags = Vec::new();
+        for pane in &mut prepared {
             let shown = PaneScales {
                 pane: pane.pane,
                 span: pane.span,
                 plot,
-                scales: pane.scales,
+                scales: mem::take(&mut pane.scales),
             };
             kept.extend(self.draw_pane(graph_chart, series, (last, out), &shown)?);
+            if let Some(line) = &pane.marks.price_line {
+                out.mark(Part::LastPriceLine(line.series));
+                out.commands.push(line.command(plot));
+            }
             if let Some(draw) = overlay.as_deref_mut() {
                 draw(self, &shown, out)?;
             }
-            out.mark(Part::ValueLabels(pane.pane.id));
-            out.commands
-                .extend(value_labels_of(pane.axis_ticks, plot, left_width));
+            tags.append(&mut pane.marks.tags);
         }
+        labels_and_tags((prepared, tags), (plot, &columns), theme, out);
         out.mark(Part::PaneDividers);
         out.commands
             .extend(pane_dividers(plot, &chart.panes.pane_spans(plot.y)));
@@ -1242,6 +1261,8 @@ impl ChartView {
     ) -> Vec<PreparedPane<'a>> {
         let panes = chart.panes.panes();
         let spans = chart.panes.pane_spans(plot_y);
+        // The main series is main in the top pane alone, which the loop starts with.
+        let mut main = main_series(reading, panes).map(|main| main.id);
         let mut used = 0;
         let mut prepared = Vec::with_capacity(panes.len());
         self.axis_decimals.clear();
@@ -1252,11 +1273,13 @@ impl ChartView {
                 self.axis_decimals
                     .push((pane.id, ticks.axis, ticks.decimals));
             }
+            let marks = self.pane_marks((reading, main.take()), (pane, span), &scales, labels);
             prepared.push(PreparedPane {
                 pane,
                 span,
                 scales,
                 axis_ticks,
+                marks,
             });
         }
         self.axis_fits.truncate(used);
@@ -1544,26 +1567,23 @@ impl ChartView {
     ) -> Result<Option<Readout>, ChartError> {
         let graph_chart = GraphChart { graph, chart: id };
         let panes = chart.panes.panes();
-        let Some(pane) = panes.first() else {
+        let reading = Reading {
+            graph,
+            series,
+            chart: id,
+        };
+        let Some(main) = main_series(reading, panes) else {
             return Ok(None);
         };
         let plot = self.plot(graph, (id, chart), self.plot_pixels(area, panes))?;
         let crosshair = plot
             .as_ref()
             .and_then(|plot| self.crosshair(graph_chart, chart, plot));
-        let first = graph
-            .series_in_pane(id, pane.id)
-            .find_map(|(series_id, on, placed)| {
-                let value = series.bound(series_id)?.main_value()?;
-                Some((value, on, placed))
-            });
-        let Some((value, on, placed)) = first else {
-            return Ok(None);
-        };
-        let min_decimals = self.axis_decimals(pane.id, on);
-        let readout = placed
+        let min_decimals = self.axis_decimals(main.pane, main.axis);
+        let readout = main
+            .placed
             .inputs
-            .get(value.input)
+            .get(main.value.input)
             .and_then(|&port| graph.output(port))
             .map_or_else(
                 || {
@@ -1574,7 +1594,7 @@ impl ChartView {
                         &NumberFormat::default(),
                     )
                 },
-                |dataset| self.readout_of(dataset, &value.column, (crosshair, min_decimals)),
+                |dataset| self.readout_of(dataset, &main.value.column, (crosshair, min_decimals)),
             );
         Ok(Some(readout))
     }
@@ -2347,6 +2367,32 @@ fn scale_of(scales: &[(AxisId, YScale)], axis: AxisId) -> Option<YScale> {
         .map(|&(_, scale)| scale)
 }
 
+/// The series whose value the corner readout and the last-price line show, and where it is.
+struct MainSeries<'a> {
+    id: SeriesId,
+    pane: PaneId,
+    axis: AxisId,
+    placed: &'a Series,
+    value: &'a LegendValue,
+}
+
+/// The first series of the top one of `panes` that has a [`Bound::main_value`].
+fn main_series<'a>(reading: Reading<'a>, panes: &[Pane]) -> Option<MainSeries<'a>> {
+    let pane = panes.first()?.id;
+    reading
+        .graph
+        .series_in_pane(reading.chart, pane)
+        .find_map(|(id, axis, placed)| {
+            Some(MainSeries {
+                id,
+                pane,
+                axis,
+                placed,
+                value: reading.series.bound(id)?.main_value()?,
+            })
+        })
+}
+
 /// The time key of `series`' main input, if it has a dataset keyed by time.
 fn main_times<'g>(graph: &'g Graph, series: &Series) -> Option<&'g [Timestamp]> {
     let dataset = graph.output(*series.inputs.first()?)?;
@@ -2560,7 +2606,7 @@ fn has_axis(panes: &[Pane], wanted: AxisSide) -> bool {
         .any(|axis| axis.side == wanted)
 }
 
-/// Summarizes the widest measured label width on each side across all panes.
+/// Summarizes the widest measured width of a label or a tag on each side across all panes.
 fn side_measures(panes: &[Pane], prepared: &[PreparedPane<'_>]) -> (SideMeasure, SideMeasure) {
     let mut left = SideAcc::new(has_axis(panes, AxisSide::Left));
     let mut right = SideAcc::new(has_axis(panes, AxisSide::Right));
@@ -2573,6 +2619,17 @@ fn side_measures(panes: &[Pane], prepared: &[PreparedPane<'_>]) -> (SideMeasure,
             };
             for (_, metrics) in &axis.ticks {
                 acc.observe(metrics.as_ref());
+            }
+        }
+        for tag in &pane.marks.tags {
+            let acc = match tag.side {
+                AxisSide::Left => &mut left,
+                AxisSide::Right => &mut right,
+                AxisSide::Hidden => continue,
+            };
+            acc.observe(tag.value.metrics.as_ref());
+            if let Some(time_left) = &tag.time_left {
+                acc.observe(time_left.metrics.as_ref());
             }
         }
     }
@@ -2612,18 +2669,51 @@ fn round_up_step(width: f64) -> f64 {
     f64::from(rounded) * GUTTER_STEP
 }
 
+/// Draws the value-axis labels of each pane and the `tags` of all of them into `out`. A label at
+/// a pane's edge reaches into the next pane, so every tag has its place before any label is
+/// drawn.
+fn labels_and_tags(
+    (panes, tags): (Vec<PreparedPane<'_>>, Vec<ValueTag>),
+    (plot, columns): (&Plot, &AxisColumns),
+    theme: Option<&Theme>,
+    out: &mut DrawList,
+) {
+    for pane in panes {
+        out.mark(Part::ValueLabels(pane.pane.id));
+        let labels = value_labels_of(pane.axis_ticks, plot, columns.left, &tags);
+        out.commands.extend(labels);
+    }
+    for tag in tags {
+        out.mark(Part::ValueTag(tag.series));
+        tag.draw(plot, columns, theme, &mut out.commands);
+    }
+}
+
 /// The draw commands for a pane's value-axis labels, placed using `plot` and each label's measured
-/// metrics when present.
+/// metrics when present. A label under one of the `tags` is left out.
 #[expect(
     clippy::cast_possible_truncation,
     reason = "pixel positions fit an f32 to well under a pixel"
 )]
-fn value_labels_of(axis_ticks: Vec<AxisTicks>, plot: &Plot, left_width: f64) -> Vec<Command> {
+fn value_labels_of(
+    axis_ticks: Vec<AxisTicks>,
+    plot: &Plot,
+    left_width: f64,
+    tags: &[ValueTag],
+) -> Vec<Command> {
     let mut labels = Vec::new();
     for axis in axis_ticks {
         for (tick, metrics) in axis.ticks {
-            let x = value_label_x(axis.side, plot.x, left_width, metrics.as_ref());
-            let y = axis.scale.pixel_of(tick.value) as f32 + label_drop(metrics.as_ref());
+            let metrics = metrics.as_ref();
+            let tick_y = axis.scale.pixel_of(tick.value);
+            if tags
+                .iter()
+                .any(|tag| tag.covers(axis.side, tick_y, metrics))
+            {
+                continue;
+            }
+            let x = value_label_x(axis.side, plot.x, left_width, metrics);
+            let y = tick_y as f32 + label_drop(metrics);
             labels.push(label(Point::new(x, y), tick.label));
         }
     }

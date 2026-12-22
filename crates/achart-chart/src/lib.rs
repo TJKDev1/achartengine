@@ -20,7 +20,9 @@ mod series;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 
-pub use chart::{ChartView, DrawingPane, GridLines, Inspected, Part, PlotPoint, naming_settings};
+pub use chart::{
+    ChartView, DrawingPane, GridLines, Inspected, LastValues, Part, PlotPoint, naming_settings,
+};
 pub use series::{
     Clock, DRAW_BUDGET_NANOS, DecodeSettings, FRAMES_OVER_BUDGET, NativeSeries, PreparedSeries,
     Problem, SeriesInstance, SeriesInstances, SeriesKinds, SeriesProblem,

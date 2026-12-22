@@ -8,7 +8,7 @@ use achart_draw::{Color, Command, Length, Paint, Point, Rect};
 use achart_frontend_wgpu::TextMeasurer;
 use achart_view::{ControlId, HitShape, Shape, Target};
 
-use super::super::mark::{TrustMark, contrast_ratio};
+use super::super::mark::TrustMark;
 use super::{ButtonKind, Laid, Panel, Row, Screen, Tone, scroll_by};
 use crate::LogicalSize;
 
@@ -393,15 +393,14 @@ pub(crate) fn assert_draws_trust_mark(
         "{case}: symbol origin {origin:?} lies inside {badge_rect:?}"
     );
     assert_eq!(ink, mark.ink(theme), "{case}: ink matches TrustMark::ink");
-    let text_contrast = contrast_ratio(ink, mark.color());
+    let text_contrast = ink.contrast(mark.color());
     assert!(
         text_contrast >= 4.5,
         "{case}: symbol contrast {text_contrast} < 4.5"
     );
-    let border_contrast = contrast_ratio(
-        theme.color(ColorToken::Border),
-        theme.color(ColorToken::Surface1),
-    );
+    let border_contrast = theme
+        .color(ColorToken::Border)
+        .contrast(theme.color(ColorToken::Surface1));
     assert!(
         border_contrast >= 3.0,
         "{case}: badge border contrast against surface-1 {border_contrast} < 3.0"
@@ -743,11 +742,13 @@ fn a_panel_lays_out_rows_and_buttons_by_the_themes_lengths() {
     // padding, 8 px gaps, 12 px text on 12 px lines, so 6 px a character, and controls 20 px
     // tall with their label's baseline 13 px down. The column starts at (32, 32) and is 336
     // px wide, and the footer's buttons sit at y = 248. A wider focus ring, which the screens
-    // don't draw, moves nothing.
+    // don't draw, moves nothing. Square corners make each control one plain rectangle.
     for ring in ["2", "5"] {
         let mut layer = achart_draw::theme::Layer::new("ring");
         let value = achart_draw::theme::Value::parse(ring).expect("a length");
         layer.set(LengthToken::FocusWidth, value);
+        let square = achart_draw::theme::Value::parse("0").expect("a length");
+        layer.set(LengthToken::SmallRadius, square);
         lays_out_by_the_lengths(&Theme::default().with(layer));
     }
 }

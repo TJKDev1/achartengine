@@ -27,11 +27,13 @@ impl core::panic::unwind_safe::UnwindSafe for achart_chart::ChartError
 pub enum achart_chart::Part
 pub achart_chart::Part::Background
 pub achart_chart::Part::Grid
+pub achart_chart::Part::LastPriceLine(achart_core::series::SeriesId)
 pub achart_chart::Part::Legend(achart_core::series::SeriesId)
 pub achart_chart::Part::PaneDividers
 pub achart_chart::Part::Series(achart_core::series::SeriesId)
 pub achart_chart::Part::TimeLabels
 pub achart_chart::Part::ValueLabels(achart_core::series::PaneId)
+pub achart_chart::Part::ValueTag(achart_core::series::SeriesId)
 impl achart_chart::Part
 pub const fn achart_chart::Part::series(self) -> core::option::Option<achart_core::series::SeriesId>
 impl core::clone::Clone for achart_chart::Part
@@ -114,6 +116,10 @@ pub const fn achart_chart::ChartView::grid_lines(&self) -> achart_chart::GridLin
 pub fn achart_chart::ChartView::set_grid_lines(&mut self, achart_chart::GridLines) -> bool
 impl achart_chart::ChartView
 pub fn achart_chart::ChartView::inspect(&mut self, (&achart_core::graph::Graph, &mut achart_chart::SeriesInstances), (achart_core::chart::ChartId, &achart_view::layout::Chart), (achart_view::layout::Area, achart_draw::Point), (&achart_draw::theme::Theme, &dyn achart_draw::text::Measure)) -> core::result::Result<core::option::Option<achart_chart::Inspected>, achart_chart::ChartError>
+impl achart_chart::ChartView
+pub const fn achart_chart::ChartView::last_values(&self) -> achart_chart::LastValues
+pub fn achart_chart::ChartView::set_bar_time_left(&mut self, core::option::Option<core::time::Duration>) -> bool
+pub fn achart_chart::ChartView::set_last_values(&mut self, achart_chart::LastValues) -> bool
 impl core::clone::Clone for achart_chart::ChartView
 pub fn achart_chart::ChartView::clone(&self) -> Self
 impl core::default::Default for achart_chart::ChartView
@@ -189,6 +195,29 @@ impl core::marker::Unpin for achart_chart::Inspected
 impl core::marker::UnsafeUnpin for achart_chart::Inspected
 impl core::panic::unwind_safe::RefUnwindSafe for achart_chart::Inspected
 impl core::panic::unwind_safe::UnwindSafe for achart_chart::Inspected
+pub struct achart_chart::LastValues
+pub achart_chart::LastValues::line: bool
+pub achart_chart::LastValues::tags: bool
+impl core::clone::Clone for achart_chart::LastValues
+pub fn achart_chart::LastValues::clone(&self) -> Self
+impl core::cmp::Eq for achart_chart::LastValues
+impl core::cmp::PartialEq for achart_chart::LastValues
+pub fn achart_chart::LastValues::eq(&self, &Self) -> bool
+impl core::default::Default for achart_chart::LastValues
+pub fn achart_chart::LastValues::default() -> Self
+impl core::fmt::Debug for achart_chart::LastValues
+pub fn achart_chart::LastValues::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_chart::LastValues
+impl core::marker::StructuralPartialEq for achart_chart::LastValues
+impl core::marker::Forget for achart_chart::LastValues
+impl core::marker::Freeze for achart_chart::LastValues
+impl core::marker::Move for achart_chart::LastValues
+impl core::marker::Send for achart_chart::LastValues
+impl core::marker::Sync for achart_chart::LastValues
+impl core::marker::Unpin for achart_chart::LastValues
+impl core::marker::UnsafeUnpin for achart_chart::LastValues
+impl core::panic::unwind_safe::RefUnwindSafe for achart_chart::LastValues
+impl core::panic::unwind_safe::UnwindSafe for achart_chart::LastValues
 pub struct achart_chart::NativeSeries
 impl achart_chart::NativeSeries
 pub fn achart_chart::NativeSeries::new(alloc::boxed::Box<dyn achart_series::series::Series>, achart_chart::DecodeSettings) -> Self

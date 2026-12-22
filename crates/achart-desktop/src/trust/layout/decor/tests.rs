@@ -167,7 +167,7 @@ fn a_button_is_filled_and_its_label_drawn_over_the_fill() {
     let commands = last(&panel);
     let added = commands.as_slice();
     let [
-        Command::FillRects { color, rects },
+        Command::FillTriangles { color, triangles },
         Command::Text {
             content,
             color: ink,
@@ -178,7 +178,7 @@ fn a_button_is_filled_and_its_label_drawn_over_the_fill() {
         panic!("a fill and the label: {added:?}");
     };
     assert_eq!(*color, Paint::Token(ColorToken::Danger), "the fill");
-    assert_eq!(rects.as_slice(), [rect], "over the button");
+    assert_bounds(triangles.as_flattened(), rect, "the fill over the button");
     assert_eq!(content, "Remove", "the label");
     assert_eq!(*ink, Paint::Token(ColorToken::OnAccent), "in the ink");
 
@@ -190,7 +190,7 @@ fn a_button_is_filled_and_its_label_drawn_over_the_fill() {
     );
     assert!(matches!(
         last(&disabled).as_slice(),
-        [Command::StrokeRects { .. }, Command::Text { .. }]
+        [Command::Polyline { .. }, Command::Text { .. }]
     ));
 }
 
@@ -213,7 +213,8 @@ fn a_bullet_has_a_dot_beside_its_text() {
     assert_eq!(*color, Paint::Token(ColorToken::Danger), "the dot's colour");
     let expected = Rect {
         x: 0.0,
-        y: origin.y - font * 0.3 - size / 2.0,
+        // Rounded shapes lie on whole pixels.
+        y: (origin.y - font * 0.3 - size / 2.0).round(),
         width: size,
         height: size,
     };
