@@ -90,7 +90,7 @@ fn as_version_8(folder: &Path) {
     let path = folder.join(WORKSPACE_FILE);
     let text = fs::read_to_string(&path).unwrap();
     let old = text
-        .replacen("\"version\": 9", "\"version\": 8", 1)
+        .replacen("\"version\": 10", "\"version\": 8", 1)
         .replacen("  \"stores\": \"plugins\",\n", "", 1);
     assert!(!old.contains("\"stores\""), "{old}");
     fs::write(path, old).unwrap();
@@ -333,7 +333,7 @@ fn an_older_workspace_moves_to_the_new_version_in_place() {
     let read = Workspace::from_json(&text).unwrap().workspace;
     assert_eq!(read.stores, StoresFolder::Plugins, "the stores stay");
     assert!(
-        text.contains("\"version\": 9"),
+        text.contains("\"version\": 10"),
         "so an older app refuses it"
     );
     assert_eq!(opened(&folder), Some(whole(1)));

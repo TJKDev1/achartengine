@@ -247,6 +247,12 @@ pub enum HostEdit {
         /// The short label the host gave the group, if any (#511).
         label: Option<String>,
     },
+    /// [`Graph::reopen_step`](crate::Graph::reopen_step) opened the latest undo step again as a
+    /// group.
+    ReopenStep {
+        /// The node the step added or removed.
+        node: NodeId,
+    },
     /// [`Graph::end_group`](crate::Graph::end_group) ended the latest group started.
     EndGroup,
     /// [`Graph::abandon_group`](crate::Graph::abandon_group) took back the edits of the
@@ -311,6 +317,7 @@ impl HostEdit {
             | Self::LoadOlder { .. }
             | Self::Reserve { .. }
             | Self::BeginGroup { .. }
+            | Self::ReopenStep { .. }
             | Self::EndGroup
             | Self::AbandonGroup { .. }
             | Self::Undo { .. }
@@ -375,6 +382,9 @@ impl fmt::Display for HostEdit {
                 write!(f, "start a group of edits: {label}")
             }
             Self::BeginGroup { label: None } => write!(f, "start a group of edits"),
+            Self::ReopenStep { node } => {
+                write!(f, "go on with the step that added or removed {node}")
+            }
             Self::EndGroup => write!(f, "end a group of edits"),
             Self::AbandonGroup { .. } => write!(f, "take back a group of edits and end it"),
             Self::Undo { .. } => write!(f, "undo the latest step"),

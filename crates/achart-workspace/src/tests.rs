@@ -1327,7 +1327,7 @@ fn written_series() -> Vec<SavedSeries> {
 #[test]
 fn the_writer_writes_no_theme_member() {
     let written = written_workspace().to_json();
-    assert!(written.starts_with("{\n  \"version\": 9,"), "{written}");
+    assert!(written.starts_with("{\n  \"version\": 10,"), "{written}");
     assert!(!written.contains("\"theme\""), "{written}");
     assert!(
         written.contains("\"key\": \"12:achart.theme,6:window,1:4,3:all,\""),
@@ -2091,8 +2091,8 @@ fn read_errors_say_what_is_wrong() {
             "workspace.json isn't JSON: expected a value at byte 4",
         ),
         (
-            ReadError::UnknownVersion { version: 10 },
-            "workspace.json has format version 10, and this engine reads format versions 1 up to 9",
+            ReadError::UnknownVersion { version: 11 },
+            "workspace.json has format version 11, and this engine reads format versions 1 up to 10",
         ),
         (
             ReadError::Field {

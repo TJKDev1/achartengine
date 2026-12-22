@@ -461,12 +461,17 @@ pub enum LoadError {
         /// The node.
         node: NodeId,
     },
-    /// A node is owned by a chart or a window the saved graph doesn't have.
+    /// A node is owned by a chart, a window or a node the saved graph doesn't have.
     NoSuchOwner {
         /// The node.
         node: NodeId,
         /// The owner it names.
         owner: Owner,
+    },
+    /// A node that owns this one is itself owned by a node (ADR 0098).
+    NestedOwner {
+        /// The node.
+        node: NodeId,
     },
     /// A settings layer is saved under an empty key.
     EmptyLayerKey,
@@ -533,6 +538,9 @@ impl fmt::Display for LoadError {
             }
             Self::NoSuchOwner { node, owner } => {
                 write!(f, "{node} is owned by {owner}, which wasn't saved")
+            }
+            Self::NestedOwner { node } => {
+                write!(f, "{node} is owned by a node that a node owns")
             }
             Self::EmptyLayerKey => write!(f, "a settings layer is saved under an empty key"),
             Self::NoSuchScope { scope } => {
@@ -682,6 +690,7 @@ impl Graph {
     /// [`LoadError::NoSuchWindow`] if a chart is in a window that wasn't saved,
     /// [`LoadError::OwnerOfNoNode`] if an owner is saved for a node that wasn't,
     /// [`LoadError::NoSuchOwner`] if a node's owner wasn't saved,
+    /// [`LoadError::NestedOwner`] if a node that owns one is owned by a node,
     /// [`LoadError::EmptyLayerKey`] if a settings layer's key is empty,
     /// [`LoadError::NoSuchScope`] if a settings layer's chart, window or node wasn't saved,
     /// [`LoadError::SeriesIdTooHigh`] if a series' id isn't below [`MAX_SERIES_ID`],
@@ -1042,9 +1051,9 @@ impl SavedGraph {
     /// connections in `unconnected` to or from one of them. Call it on a loaded graph's
     /// [`save`](Graph::save), so its next save keeps the nodes whose plugin was missing.
     ///
-    /// Each unbuilt node comes back with its owner and its settings layers, unless its owner
-    /// chart or window is no longer saved: then it stays out with its layers, as a removed
-    /// chart or window takes the nodes it owns with it. A layer of the graph under the same key
+    /// Each unbuilt node comes back with its owner and its settings layers, unless its owner is
+    /// no longer saved: then it stays out with its layers, as a removed owner takes the nodes it
+    /// owns with it. A layer of the graph under the same key
     /// as one of an unbuilt node's, set since the load, wins.
     ///
     /// A connection comes back only if both its nodes are in the saved graph and nothing else
@@ -1057,15 +1066,21 @@ impl SavedGraph {
     /// [`save`](Graph::save) gives them.
     pub fn keep_unbuilt(&mut self, unbuilt: &[Unbuilt], unconnected: &[Unconnected]) {
         let mut kept_unbuilt = BTreeSet::new();
+        // A node owned by one that is unbuilt too needs that one in the graph first.
+        let by_node = |entry: &&Unbuilt| matches!(entry.owner, Some(Owner::Node(_)));
+        let owners_first = unbuilt
+            .iter()
+            .filter(|entry| !by_node(entry))
+            .chain(unbuilt.iter().filter(by_node));
         for Unbuilt {
             node: saved_node,
             owner,
             layers,
             ..
-        } in unbuilt
+        } in owners_first
         {
             if let Some(owner) = owner {
-                // The chart or window was removed since the load, so the node went with it,
+                // The owner was removed since the load, so the node went with it,
                 // and its connections stay out with it.
                 if !self.has_owner(*owner) {
                     continue;
@@ -1088,6 +1103,10 @@ impl SavedGraph {
             }
             kept_unbuilt.insert(saved_node.id);
         }
+        // A built node outlives its unbuilt owner that went with a chart or window.
+        let nodes: BTreeSet<NodeId> = self.nodes.iter().map(|saved| saved.id).collect();
+        self.owners
+            .retain(|_, owner| !matches!(owner, Owner::Node(owning) if !nodes.contains(owning)));
         let affected = self.forward_downstream(&kept_unbuilt, unconnected);
         for Unconnected { connection, error } in unconnected {
             let connection = *connection;
@@ -1171,18 +1190,22 @@ impl SavedGraph {
         (series, unplaced)
     }
 
-    /// Whether the chart or window `owner` is saved.
+    /// Whether the chart, window or node `owner` is saved.
     fn has_owner(&self, owner: Owner) -> bool {
         match owner {
             Owner::Chart(chart) => self.charts.contains_key(&chart),
             Owner::Window(window) => self.windows.contains(&window),
+            Owner::Node(node) => self.has_node(node),
         }
+    }
+
+    fn has_node(&self, id: NodeId) -> bool {
+        self.nodes.iter().any(|node| node.id == id)
     }
 
     /// Whether both of `connection`'s nodes are saved.
     fn both_nodes_saved(&self, connection: Connection) -> bool {
-        let saved = |id: NodeId| self.nodes.iter().any(|node| node.id == id);
-        saved(connection.from.node) && saved(connection.to.node)
+        self.has_node(connection.from.node) && self.has_node(connection.to.node)
     }
 }
 
@@ -1199,11 +1222,12 @@ pub(super) enum Named {
 }
 
 impl Named {
-    /// The chart or window `owner` is.
+    /// The chart, window or node `owner` is.
     pub(super) fn owner(owner: Owner) -> Self {
         match owner {
             Owner::Chart(chart) => Self::Chart(chart),
             Owner::Window(window) => Self::Window(window),
+            Owner::Node(node) => Self::Node(node),
         }
     }
 
@@ -1751,7 +1775,8 @@ fn check_layers(saved: &SavedGraph) -> Result<(), LoadError> {
     Ok(())
 }
 
-/// Checks that each owner of `saved` is of a saved node and is a saved chart or window.
+/// Checks that each owner of `saved` is of a saved node and is a saved chart, window or node, and
+/// that no node which owns one is owned by a node.
 fn check_owners(saved: &SavedGraph) -> Result<(), LoadError> {
     for (&node, &owner) in &saved.owners {
         if saved
@@ -1763,6 +1788,11 @@ fn check_owners(saved: &SavedGraph) -> Result<(), LoadError> {
         }
         if !saved.has_owner(owner) {
             return Err(LoadError::NoSuchOwner { node, owner });
+        }
+        if let Owner::Node(owning) = owner
+            && matches!(saved.owners.get(&owning), Some(Owner::Node(_)))
+        {
+            return Err(LoadError::NestedOwner { node });
         }
     }
     Ok(())
@@ -1785,7 +1815,7 @@ fn check_series(saved: &SavedGraph) -> Result<(), LoadError> {
             return Err(LoadError::SeriesIdTwice { series: *id });
         }
         if let Some(owner) = series.owner
-            && !saved.has_owner(owner)
+            && (matches!(owner, Owner::Node(_)) || !saved.has_owner(owner))
         {
             return Err(LoadError::NoSuchSeriesOwner { series: *id, owner });
         }

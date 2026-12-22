@@ -990,6 +990,8 @@ pub achart_core::HostEdit::RemoveSeries
 pub achart_core::HostEdit::RemoveSeries::id: achart_core::SeriesId
 pub achart_core::HostEdit::RemoveWindow
 pub achart_core::HostEdit::RemoveWindow::id: achart_core::WindowId
+pub achart_core::HostEdit::ReopenStep
+pub achart_core::HostEdit::ReopenStep::node: achart_core::NodeId
 pub achart_core::HostEdit::Replace
 pub achart_core::HostEdit::Replace::description: achart_core::NodeDescription
 pub achart_core::HostEdit::Replace::node: achart_core::NodeId
@@ -1131,6 +1133,8 @@ pub achart_core::LoadError::IdTooHigh
 pub achart_core::LoadError::IdTooHigh::node: achart_core::NodeId
 pub achart_core::LoadError::IdsOutOfOrder
 pub achart_core::LoadError::IdsOutOfOrder::node: achart_core::NodeId
+pub achart_core::LoadError::NestedOwner
+pub achart_core::LoadError::NestedOwner::node: achart_core::NodeId
 pub achart_core::LoadError::NoSuchOwner
 pub achart_core::LoadError::NoSuchOwner::node: achart_core::NodeId
 pub achart_core::LoadError::NoSuchOwner::owner: achart_core::Owner
@@ -1221,6 +1225,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Missing
 impl core::panic::unwind_safe::UnwindSafe for achart_core::Missing
 pub enum achart_core::Owner
 pub achart_core::Owner::Chart(achart_core::ChartId)
+pub achart_core::Owner::Node(achart_core::NodeId)
 pub achart_core::Owner::Window(achart_core::WindowId)
 impl core::clone::Clone for achart_core::Owner
 pub fn achart_core::Owner::clone(&self) -> Self
@@ -1249,6 +1254,7 @@ impl core::marker::UnsafeUnpin for achart_core::Owner
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Owner
 impl core::panic::unwind_safe::UnwindSafe for achart_core::Owner
 pub enum achart_core::OwnerError
+pub achart_core::OwnerError::Nested(achart_core::NodeId)
 pub achart_core::OwnerError::NoSuchNode(achart_core::NodeId)
 pub achart_core::OwnerError::NoSuchOwner(achart_core::Owner)
 impl core::clone::Clone for achart_core::OwnerError
@@ -2088,6 +2094,7 @@ pub fn achart_core::Graph::can_undo(&self) -> bool
 pub fn achart_core::Graph::end_group(&mut self)
 pub fn achart_core::Graph::redo(&mut self, &mut dyn achart_core::NodeFactory) -> core::result::Result<achart_core::Walked, achart_core::UndoError>
 pub fn achart_core::Graph::redo_label(&self) -> core::option::Option<&str>
+pub fn achart_core::Graph::reopen_step(&mut self, achart_core::NodeId) -> bool
 pub fn achart_core::Graph::set_undo_limit(&mut self, usize)
 pub fn achart_core::Graph::undo(&mut self, &mut dyn achart_core::NodeFactory) -> core::result::Result<achart_core::Walked, achart_core::UndoError>
 pub fn achart_core::Graph::undo_label(&self) -> core::option::Option<&str>

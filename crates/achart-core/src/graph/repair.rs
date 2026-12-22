@@ -359,6 +359,7 @@ fn touched(edit: &HostEdit) -> (Vec<Named>, Vec<Named>) {
         | HostEdit::LoadOlder { .. }
         | HostEdit::Reserve { .. }
         | HostEdit::BeginGroup { .. }
+        | HostEdit::ReopenStep { .. }
         | HostEdit::EndGroup
         | HostEdit::AbandonGroup { .. }
         | HostEdit::Undo { .. }

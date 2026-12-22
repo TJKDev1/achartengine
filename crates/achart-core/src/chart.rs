@@ -89,17 +89,21 @@ impl fmt::Display for ChartError {
 
 impl core::error::Error for ChartError {}
 
-/// The chart or window a node belongs to (ADR 0062). A strategy added on its own has none.
+/// The chart, window or node a node belongs to (ADR 0062, ADR 0098). A strategy added on its own
+/// has none.
 ///
-/// The host sets it when it adds a node for a chart or a panel for a window. Removing the chart
-/// or the window removes the nodes it owns, and the owner decides which settings layers reach a
-/// node.
+/// The host sets it when it adds a node for a chart, a panel for a window or a source for a
+/// panel. Removing the owner removes the nodes it owns, and the owner decides which settings
+/// layers reach a node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Owner {
     /// A chart, such as for an indicator on it.
     Chart(ChartId),
     /// A window, such as for a panel in it.
     Window(WindowId),
+    /// A node, such as the panel that a source feeds (ADR 0098). A node owned this way owns
+    /// none itself, and a series is never owned this way.
+    Node(NodeId),
 }
 
 impl fmt::Display for Owner {
@@ -107,6 +111,7 @@ impl fmt::Display for Owner {
         match self {
             Self::Chart(chart) => chart.fmt(f),
             Self::Window(window) => window.fmt(f),
+            Self::Node(node) => node.fmt(f),
         }
     }
 }
@@ -116,8 +121,10 @@ impl fmt::Display for Owner {
 pub enum OwnerError {
     /// The graph has no node with this id.
     NoSuchNode(NodeId),
-    /// The graph has no such chart or window to own the node.
+    /// The graph has no such chart, window or node to own the node.
     NoSuchOwner(Owner),
+    /// This node would own a node and be owned by one itself, or own itself.
+    Nested(NodeId),
 }
 
 impl fmt::Display for OwnerError {
@@ -125,6 +132,9 @@ impl fmt::Display for OwnerError {
         match self {
             Self::NoSuchNode(node) => write!(f, "the graph has no {node}"),
             Self::NoSuchOwner(owner) => write!(f, "the graph has no {owner} to own a node"),
+            Self::Nested(node) => {
+                write!(f, "{node} can't own a node while a node owns it")
+            }
         }
     }
 }
@@ -134,7 +144,7 @@ impl core::error::Error for OwnerError {}
 /// Why [`Graph::add_described_owned`](crate::Graph::add_described_owned) added no node.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AddOwnedError {
-    /// The graph has no such chart or window to own the node.
+    /// The graph refused the owner.
     Owner(OwnerError),
     /// The factory couldn't build the node.
     Build(NodeError),

@@ -961,6 +961,11 @@ fn a_failed_panel_shows_a_notice_whose_buttons_restart_and_close_it() {
     app.input(key, &press(x, y));
     assert_eq!(app.panels(key), [], "closed");
     assert!(app.host.graph().description(node).is_none());
+    let effects = app.windows.take_shell_effects();
+    assert!(
+        matches!(effects.as_slice(), [crate::ShellEffect::PanelClosed { node: closed, .. }] if *closed == node),
+        "{effects:?}"
+    );
 }
 
 fn notice_ring(app: &mut App, key: WindowKey, button: Option<Rect>) {

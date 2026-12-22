@@ -94,6 +94,43 @@ impl Graph {
         self.edits.push(HostEdit::BeginGroup { label });
     }
 
+    /// Opens a group that goes on with the latest undo step, if that step added or removed
+    /// `node`, and returns whether it did. End it with [`end_group`](Self::end_group), as a
+    /// group [`begin_group`](Self::begin_group) starts.
+    ///
+    /// A host that learns only afterwards that a panel opened or closed adds its own edits this
+    /// way, such as the panel's sources, so one undo takes back all of them (ADR 0098).
+    /// [`abandon_group`](Self::abandon_group) takes back only the new edits.
+    ///
+    /// Changes nothing and returns `false` if a group or a repair is open, or if another edit, an
+    /// undo or a redo came after the step.
+    pub fn reopen_step(&mut self, node: NodeId) -> bool {
+        let history = &mut self.history;
+        let is_latest = history.repair.is_none()
+            && history.group_depth == 0
+            && history.redo.is_empty()
+            && history
+                .undo
+                .last()
+                .is_some_and(|step| step.puts_or_takes(node));
+        if !is_latest {
+            return false;
+        }
+        let Some(step) = history.undo.pop() else {
+            return false;
+        };
+        history.group = Inverse::of(step.edits);
+        history.group_depth = 1;
+        history.group_starts.push(GroupStart {
+            inverses: history.group.len(),
+            recorded: history.recorded,
+            label: step.label,
+            redo: Vec::new(),
+        });
+        self.edits.push(HostEdit::ReopenStep { node });
+        true
+    }
+
     /// Ends the group the latest [`begin_group`](Self::begin_group) or
     /// [`begin_group_with_label`](Self::begin_group_with_label) started. A group with no edits
     /// leaves no step.
@@ -1027,6 +1064,19 @@ pub(super) struct HistoryStep {
     pub(super) label: Option<String>,
 }
 
+impl HistoryStep {
+    /// Whether taking the step back puts `node` in the graph or takes it out.
+    fn puts_or_takes(&self, node: NodeId) -> bool {
+        self.edits.iter().any(|edit| {
+            matches!(
+                edit,
+                InverseEdit::Remove { node: named } | InverseEdit::Restore { node: named, .. }
+                    if *named == node
+            )
+        })
+    }
+}
+
 /// Where the open group's edits stood when a group started, and the label it was opened with.
 #[derive(Debug)]
 struct GroupStart {
@@ -1351,6 +1401,16 @@ pub(super) struct Inverse {
 }
 
 impl Inverse {
+    /// What [`finish`](Self::finish) gave as `edits`, to add more to. The next edit can't be
+    /// folded into them.
+    fn of(mut edits: Vec<InverseEdit>) -> Self {
+        edits.reverse();
+        Self {
+            reversed: edits,
+            replaced: None,
+        }
+    }
+
     fn is_empty(&self) -> bool {
         self.reversed.is_empty()
     }

@@ -509,6 +509,7 @@ fn owner_json(owner: Owner) -> Json {
     match owner {
         Owner::Chart(chart) => object([("chart", number(chart.0))]),
         Owner::Window(window) => object([("window", number(window.0))]),
+        Owner::Node(id) => object([("node", node(id))]),
     }
 }
 

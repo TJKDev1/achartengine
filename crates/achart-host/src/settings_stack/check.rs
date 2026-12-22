@@ -455,7 +455,7 @@ fn saved_layers<'a>(
             scopes.push(SavedScope::Window(window));
             None
         }
-        None => None,
+        Some(Owner::Node(_)) | None => None,
     };
     scopes.push(SavedScope::Node(node));
 

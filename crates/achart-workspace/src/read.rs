@@ -48,14 +48,15 @@ pub(crate) fn workspace(json: &Json) -> Result<(u64, ReadWorkspace), ReadError> 
         6 => version_6(&root),
         7 => version_7_on(&root, Format::Seven),
         8 => version_7_on(&root, Format::Eight),
-        9 => version_9(&root),
+        9 | 10 => version_9_on(&root),
         version => Err(ReadError::UnknownVersion { version }),
     }?;
     Ok((version, read))
 }
 
 /// Version 9 is version 8 with the name of the folder that holds the plugins' stores (ADR 0096).
-fn version_9(root: &Object<'_>) -> Result<ReadWorkspace, ReadError> {
+/// Version 10 adds only that a node may own a node (ADR 0098).
+fn version_9_on(root: &Object<'_>) -> Result<ReadWorkspace, ReadError> {
     let mut read = version_7_on(root, Format::Eight)?;
     read.workspace.stores =
         root.field("stores", "`plugins` or `stores-` and a number", |json| {
@@ -489,18 +490,23 @@ fn owned_node(json: &Json, path: String) -> Result<(SavedNode, Option<Owner>), R
 }
 
 /// What an owner must be.
-const OWNER: &str = r#"{"chart": an id} or {"window": an id}"#;
+const OWNER: &str = r#"{"chart": an id}, {"window": an id} or {"node": an id}"#;
 
-/// An owner: an object with one member, `chart` or `window`, holding the id.
+/// An owner: an object with one member, `chart`, `window` or `node`, holding the id. Nothing wrote
+/// a `node` before version 10, so it isn't refused in an older file.
 fn owner(json: &Json, path: String) -> Result<Owner, ReadError> {
-    match one_member(json, &["chart", "window"]) {
-        Some(("chart", id)) => Ok(Owner::Chart(ChartId(id))),
-        Some(("window", id)) => Ok(Owner::Window(WindowId(id))),
-        _ => Err(ReadError::Field {
-            path,
-            expected: OWNER,
-        }),
-    }
+    let found = match one_member(json, &["chart", "window", "node"]) {
+        Some(("chart", id)) => Some(Owner::Chart(ChartId(id))),
+        Some(("window", id)) => Some(Owner::Window(WindowId(id))),
+        Some(("node", id)) => usize::try_from(id)
+            .ok()
+            .map(|id| Owner::Node(NodeId::from_index(id))),
+        _ => None,
+    };
+    found.ok_or(ReadError::Field {
+        path,
+        expected: OWNER,
+    })
 }
 
 /// What a layer's scope must be.
@@ -1561,7 +1567,7 @@ fn set_owner(edit: &Object<'_>) -> Result<SavedEdit, ReadError> {
 }
 
 /// What a `set-owner` edit's `owner` must be.
-const OWNER_OR_NULL: &str = r#"{"chart": an id}, {"window": an id} or null"#;
+const OWNER_OR_NULL: &str = r#"{"chart": an id}, {"window": an id}, {"node": an id} or null"#;
 
 /// An app edit: `apply` and `take_back`, each in hex.
 fn app_edit(edit: &Object<'_>) -> Result<SavedEdit, ReadError> {

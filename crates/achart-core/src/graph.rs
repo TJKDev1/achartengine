@@ -591,16 +591,20 @@ impl Graph {
     /// further downstream that relied on a schema it passed on are dropped
     /// ([`take_dropped`](Self::take_dropped)). The other nodes keep their ids.
     ///
-    /// The [settings layers](Self::set_layer) scoped to the node go first, in order of key,
-    /// then its [owner](Self::owner), in a group with the remove, so one undo puts the node
-    /// back with its owner and its layers.
+    /// The nodes it [owns](Owner::Node) go first, in order of id, except those something else
+    /// still reads (ADR 0098): such a node goes to the owner of the reader, or stays with no
+    /// owner if only series read it. Then the [settings layers](Self::set_layer) scoped to the
+    /// node go, in order of key, and its [owner](Self::owner). All of it is in a group with the
+    /// remove, so one undo puts back the node, its owner, its layers and the nodes it owned.
     pub fn remove(&mut self, node: NodeId) -> bool {
         let scope = LayerScope::Node(node);
         let owned = self.owners.contains_key(&node);
-        if !owned && !self.has_layers_scoped(scope) {
+        let owns = self.owned_by(Owner::Node(node));
+        if !self.exists(node) || (!owned && owns.is_empty() && !self.has_layers_scoped(scope)) {
             return self.remove_unowned(node);
         }
         self.begin_group();
+        self.release_owned(node, &owns);
         self.remove_layers_scoped(scope);
         self.put_owner(node, None);
         let removed = self.remove_unowned(node);
@@ -1044,7 +1048,7 @@ impl Graph {
     }
 
     /// Whether `node` was added and then removed.
-    fn is_removed(&self, node: NodeId) -> bool {
+    pub(crate) fn is_removed(&self, node: NodeId) -> bool {
         self.nodes.get(node.0).is_some_and(Option::is_none)
     }
 
@@ -1205,6 +1209,7 @@ impl Graph {
                 self.replay_begin_group(label.as_deref());
                 true
             }
+            HostEdit::ReopenStep { node } => self.reopen_step(*node),
             HostEdit::EndGroup => {
                 self.end_group();
                 true
@@ -1294,6 +1299,7 @@ impl Graph {
             | HostEdit::LoadOlder { .. }
             | HostEdit::Reserve { .. }
             | HostEdit::BeginGroup { .. }
+            | HostEdit::ReopenStep { .. }
             | HostEdit::EndGroup
             | HostEdit::SetHistory { .. } => {
                 let made = self.apply_without_build(edit);
@@ -2140,6 +2146,8 @@ mod chart_tests;
 mod drawing_place_tests;
 #[cfg(test)]
 mod layer_tests;
+#[cfg(test)]
+mod owner_node_tests;
 #[cfg(test)]
 mod owner_tests;
 #[cfg(test)]

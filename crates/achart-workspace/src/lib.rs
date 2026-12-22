@@ -16,12 +16,12 @@
 //!
 //! # Format
 //!
-//! Version 9 looks like this, shortened; `fixtures/version-9.json` has every member and every
+//! Version 10 looks like this, shortened; `fixtures/version-10.json` has every member and every
 //! kind of edit:
 //!
 //! ```json
 //! {
-//!   "version": 9,
+//!   "version": 10,
 //!   "stores": "plugins",
 //!   "seed": 7,
 //!   "nodes": [
@@ -128,8 +128,8 @@
 //! ```
 //!
 //! - A node has its `settings_version`, the version of its plugin's settings schema its
-//!   settings were resolved for (ADR 0062), and an `owner` if it has one, `{"chart": id}` or
-//!   `{"window": id}`. Its settings are the MessagePack map of `achart-abi`'s `Settings`,
+//!   settings were resolved for (ADR 0062), and an `owner` if it has one, `{"chart": id}`,
+//!   `{"window": id}` or `{"node": id}`. Its settings are the MessagePack map of `achart-abi`'s `Settings`,
 //!   written as a JSON object so people can read and edit them. An integer is written without a
 //!   decimal point and an `f64` always with one or an exponent, so each reads back as the type
 //!   it was. A NaN or infinite `f64` is written `{"f64": "NaN"}`, `"inf"` or `"-inf"`. Settings
@@ -276,6 +276,9 @@
 //!   `"plugins"` or `"stores-<number>"` ([`StoresFolder`], ADR 0096). In versions 1 to 8 it is
 //!   always `plugins`. An older engine would look there and find other stores or none, so the
 //!   format version goes up and it refuses the file.
+//! - Version 10 lets a node own a node (ADR 0098): a node's `owner`, and that of a `set-owner` in
+//!   the history, may be `{"node": id}`, the id of a node that no node owns. An older engine would
+//!   call the file damaged, so the format version goes up and it says the file is newer.
 
 #![no_std]
 
@@ -305,7 +308,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The format version [`Workspace::to_json`] writes. [`Workspace::from_json`] reads this one
 /// and every one before it.
-pub const FORMAT_VERSION: u64 = 9;
+pub const FORMAT_VERSION: u64 = 10;
 
 /// Everything `workspace.json` holds.
 #[derive(Clone, Debug, PartialEq)]

@@ -1,6 +1,6 @@
 # 0062: Plugin settings resolve from a stack of layers, and presets and setups are shared as data
 
-- Status: accepted, amended by #331 (a series carries its settings version), #296 and #381 (a settings layer's scope and settings version are typed fields the graph keeps), #600 (an import applies only the preview lines the user keeps), #615 (an undo of an edit of your defaults restores the preferences file), #616 (a form for a plugin with no node, in a chart's context), #617 (resetting a chart is one undo step across the workspace and the preferences file) and #329 (the layout of the preferences file's version 2, and the copy of your defaults on every add)
+- Status: accepted, amended by [ADR 0098](0098-nodes-own-nodes.md) (a node may own nodes), #331 (a series carries its settings version), #296 and #381 (a settings layer's scope and settings version are typed fields the graph keeps), #600 (an import applies only the preview lines the user keeps), #615 (an undo of an edit of your defaults restores the preferences file), #616 (a form for a plugin with no node, in a chart's context), #617 (resetting a chart is one undo step across the workspace and the preferences file) and #329 (the layout of the preferences file's version 2, and the copy of your defaults on every add)
 - Date: 2026-12-12
 - Issue: #267
 - Amends: [ADR 0034](0034-node-usage-and-hot-reload.md), [ADR 0035](0035-workspace-json.md),

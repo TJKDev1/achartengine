@@ -33,7 +33,8 @@ pub enum LayerScope {
 impl LayerScope {
     /// The scopes a node or series owned by `owner` resolves from below its own, the one that
     /// wins first: a chart and the window `window_of` gives for it, or a window, then the
-    /// workspace (ADR 0062, ADR 0065). A host that resolves as if a chart had moved passes a
+    /// workspace (ADR 0062, ADR 0065). For a node owned by a node that is the workspace alone, so
+    /// moving a panel to another window doesn't start its sources again (ADR 0098). A host that resolves as if a chart had moved passes a
     /// `window_of` that says where it moves.
     #[must_use]
     pub fn owner_chain(
@@ -47,7 +48,7 @@ impl LayerScope {
                 scopes.extend(window_of(chart).map(Self::Window));
             }
             Some(Owner::Window(window)) => scopes.push(Self::Window(window)),
-            None => {}
+            Some(Owner::Node(_)) | None => {}
         }
         scopes.push(Self::Workspace);
         scopes

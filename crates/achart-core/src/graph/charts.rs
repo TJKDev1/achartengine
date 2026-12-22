@@ -206,17 +206,16 @@ impl Graph {
     ///
     /// # Errors
     ///
-    /// [`OwnerError::NoSuchOwner`] if the graph doesn't have the chart or window. The graph is
-    /// left unchanged.
+    /// [`OwnerError::NoSuchOwner`] if the graph doesn't have the owner, and
+    /// [`OwnerError::Nested`] if it is a node that another node owns. The graph is left
+    /// unchanged.
     pub fn add_owned(
         &mut self,
         node: Box<dyn Node>,
         description: NodeDescription,
         owner: Owner,
     ) -> Result<NodeId, OwnerError> {
-        if !self.has_owner(owner) {
-            return Err(OwnerError::NoSuchOwner(owner));
-        }
+        self.check_owner(None, owner)?;
         self.begin_group();
         let id = self.add_node(node, description);
         self.put_owner(id, Some(owner));
@@ -229,7 +228,7 @@ impl Graph {
     ///
     /// # Errors
     ///
-    /// [`AddOwnedError::Owner`] if the graph doesn't have the chart or window, and
+    /// [`AddOwnedError::Owner`] as [`add_owned`](Self::add_owned) refuses the owner, and
     /// [`AddOwnedError::Build`] with what the factory reports. The graph is left unchanged.
     pub fn add_described_owned(
         &mut self,
@@ -237,9 +236,8 @@ impl Graph {
         owner: Owner,
         factory: &mut dyn NodeFactory,
     ) -> Result<NodeId, AddOwnedError> {
-        if !self.has_owner(owner) {
-            return Err(AddOwnedError::Owner(OwnerError::NoSuchOwner(owner)));
-        }
+        self.check_owner(None, owner)
+            .map_err(AddOwnedError::Owner)?;
         let node = factory
             .build(NodeId(self.nodes.len()), &description)
             .map_err(AddOwnedError::Build)?;
@@ -252,19 +250,117 @@ impl Graph {
     ///
     /// # Errors
     ///
-    /// [`OwnerError::NoSuchNode`] if there is no such node, and [`OwnerError::NoSuchOwner`] if
-    /// the graph doesn't have the chart or window.
+    /// [`OwnerError::NoSuchNode`] if there is no such node, [`OwnerError::NoSuchOwner`] if the
+    /// graph doesn't have the owner, and [`OwnerError::Nested`] if a node would own one and be
+    /// owned by one itself.
     pub fn set_owner(&mut self, node: NodeId, owner: Option<Owner>) -> Result<(), OwnerError> {
         if !self.exists(node) {
             return Err(OwnerError::NoSuchNode(node));
         }
-        if let Some(owner) = owner
-            && !self.has_owner(owner)
-        {
-            return Err(OwnerError::NoSuchOwner(owner));
+        if let Some(owner) = owner {
+            self.check_owner(Some(node), owner)?;
         }
         self.put_owner(node, owner);
         Ok(())
+    }
+
+    /// Whether `owner` may own `node`, or a new node for `None`.
+    fn check_owner(&self, node: Option<NodeId>, owner: Owner) -> Result<(), OwnerError> {
+        let Owner::Node(owning) = owner else {
+            return if self.has_owner(owner) {
+                Ok(())
+            } else {
+                Err(OwnerError::NoSuchOwner(owner))
+            };
+        };
+        if !self.exists(owning) {
+            return Err(OwnerError::NoSuchOwner(owner));
+        }
+        if node == Some(owning) || matches!(self.owner(owning), Some(Owner::Node(_))) {
+            return Err(OwnerError::Nested(owning));
+        }
+        match node {
+            Some(node) if !self.owned_by(Owner::Node(node)).is_empty() => {
+                Err(OwnerError::Nested(node))
+            }
+            Some(_) | None => Ok(()),
+        }
+    }
+
+    /// Lets go of `owned`, the nodes `node` owns, before it is removed: gives each that
+    /// something else still reads to its next owner, and removes the others.
+    pub(super) fn release_owned(&mut self, node: NodeId, owned: &[NodeId]) {
+        let staying = self.staying(node, owned);
+        for &source in owned {
+            match staying.iter().find(|stays| stays.node == source) {
+                Some(stays) => {
+                    self.put_owner(source, stays.owner);
+                }
+                None => {
+                    self.remove(source);
+                }
+            }
+        }
+    }
+
+    /// Those of `owned` that stay once `node`, which owns them, is removed. The others are read
+    /// by nothing but `node` and each other.
+    fn staying(&self, node: NodeId, owned: &[NodeId]) -> Vec<Staying> {
+        let mut staying: Vec<Staying> = Vec::new();
+        // One of them may feed another that stays, so look again until nothing more stays.
+        loop {
+            let before = staying.len();
+            for &source in owned {
+                if !staying.iter().any(|stays| stays.node == source)
+                    && let Some(stays) = self.stays(source, (node, owned), &staying)
+                {
+                    staying.push(stays);
+                }
+            }
+            if staying.len() == before {
+                return staying;
+            }
+        }
+    }
+
+    /// `source` with its next owner, if anything reads it besides `node` and those of `owned`
+    /// that go. The owner is the first node that reads it, or the node that owns that one, or
+    /// none if only series read it.
+    fn stays(
+        &self,
+        source: NodeId,
+        (node, owned): (NodeId, &[NodeId]),
+        staying: &[Staying],
+    ) -> Option<Staying> {
+        let mut is_read = self.has_series_reading(source);
+        for wire in self.connections(source) {
+            let reader = wire.to.node;
+            if wire.from.node != source || reader == node {
+                continue;
+            }
+            let next = if owned.contains(&reader) {
+                let Some(stays) = staying.iter().find(|stays| stays.node == reader) else {
+                    continue;
+                };
+                stays.owner
+            } else {
+                match self.owner(reader) {
+                    Some(by_node @ Owner::Node(_)) => Some(by_node),
+                    Some(Owner::Chart(_) | Owner::Window(_)) | None => Some(Owner::Node(reader)),
+                }
+            };
+            is_read = true;
+            if next.is_some() {
+                return Some(Staying {
+                    node: source,
+                    owner: next,
+                });
+            }
+        }
+        is_read.then_some(Staying {
+            node: source,
+            owner: None,
+        })
     }
 
     /// `node`'s owner, or `None` if it has none or there is no such node.
@@ -303,11 +399,14 @@ impl Graph {
         true
     }
 
-    /// Whether the graph has the chart or window `owner`.
+    /// Whether the graph has the chart or window `owner`, or handed out the id of the node. A
+    /// panel whose plugin isn't loaded keeps its sources: the host holds the panel's description
+    /// and puts it back under its id (ADR 0098).
     pub(super) fn has_owner(&self, owner: Owner) -> bool {
         match owner {
             Owner::Chart(chart) => self.charts.contains_key(&chart),
             Owner::Window(window) => self.windows.contains(&window),
+            Owner::Node(node) => self.exists(node) || self.is_removed(node),
         }
     }
 
@@ -416,4 +515,10 @@ impl Graph {
     pub(super) fn reserve_chart(&mut self, id: ChartId) {
         self.next_chart = self.next_chart.max(id.0.saturating_add(1));
     }
+}
+
+/// A node that outlives the node that owned it, and its next owner.
+struct Staying {
+    node: NodeId,
+    owner: Option<Owner>,
 }

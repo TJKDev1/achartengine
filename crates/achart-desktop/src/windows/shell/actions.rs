@@ -54,6 +54,29 @@ pub enum ShellEffect {
         /// The chart it was split from.
         from: ChartId,
     },
+    /// The shell opened a panel (`OpenPanel`). To add what the panel shows, such as a source it
+    /// owns, in the same undo step, the app goes on with that step
+    /// ([`Graph::reopen_step`](achart_core::Graph::reopen_step), ADR 0098).
+    PanelOpened {
+        /// The window it opened in.
+        window: WindowKey,
+        /// The panel's node.
+        node: NodeId,
+        /// The panel's plugin.
+        plugin: String,
+    },
+    /// A panel closed without the app closing it: the shell closed it (`ClosePanel`) or its
+    /// window (`CloseWindow`), or the user pressed Close on the notice of a failed panel. The
+    /// nodes it owned went in the same undo step, and the app can go on with that step as after
+    /// [`PanelOpened`](Self::PanelOpened).
+    PanelClosed {
+        /// The window it was in, which may have closed with it.
+        window: WindowKey,
+        /// The node it had.
+        node: NodeId,
+        /// The panel's plugin.
+        plugin: String,
+    },
     /// The shell changed a chart's symbol (`SetSymbol`), including each chart linked to it.
     SymbolChanged(SymbolChanged),
     /// The shell changed a chart's timeframe (`SetTimeframe`).
@@ -262,7 +285,16 @@ fn close_window_call(
     window: WindowId,
 ) -> Result<ShellCallAnswer, HostError> {
     let key = existing_window(windows, window)?;
-    let _closed = windows.close(host, key);
+    let panels = windows
+        .window(key)
+        .map_or_else(Vec::new, |window| window.panels().to_vec());
+    let closed: Vec<ShellEffect> = panels
+        .into_iter()
+        .filter_map(|node| panel_closed(host, key, node))
+        .collect();
+    if windows.close(host, key) {
+        windows.effects.extend(closed);
+    }
     Ok(ShellCallAnswer::Done)
 }
 
@@ -294,7 +326,7 @@ fn open_panel_call(
     window: WindowId,
     plugin: &str,
 ) -> Result<ShellCallAnswer, HostError> {
-    let _key = existing_window(windows, window)?;
+    let key = existing_window(windows, window)?;
     let node = host
         .open_panel_resolved(plugin, window)
         .map_err(|error| match error {
@@ -324,6 +356,11 @@ fn open_panel_call(
             | DesktopError::Series(_) => failed(error.to_string()),
         })?;
     windows.follow_graph(host.graph());
+    windows.effects.push(ShellEffect::PanelOpened {
+        window: key,
+        node,
+        plugin: plugin.to_owned(),
+    });
     Ok(ShellCallAnswer::Node(node_number(node)))
 }
 
@@ -334,9 +371,35 @@ fn close_panel_call(
 ) -> Result<ShellCallAnswer, HostError> {
     let (key, node_id) = find_panel(windows, host, node)?;
     windows
-        .close_panel(host, key, node_id)
+        .close_panel_and_report(host, key, node_id)
         .map_err(|error| window_error(&error))?;
     Ok(ShellCallAnswer::Done)
+}
+
+/// What to tell the app once the panel `node` of `window`, which is still open, has closed.
+fn panel_closed(host: &Host, window: WindowKey, node: NodeId) -> Option<ShellEffect> {
+    let plugin = host.graph().description(node)?.kind.clone();
+    Some(ShellEffect::PanelClosed {
+        window,
+        node,
+        plugin,
+    })
+}
+
+impl Windows {
+    /// Closes a panel as [`close_panel`](Self::close_panel) does, for the shell or the user, and
+    /// tells the app.
+    pub(in crate::windows) fn close_panel_and_report(
+        &mut self,
+        host: &mut Host,
+        key: WindowKey,
+        node: NodeId,
+    ) -> Result<(), WindowError> {
+        let closed = panel_closed(host, key, node);
+        self.close_panel(host, key, node)?;
+        self.effects.extend(closed);
+        Ok(())
+    }
 }
 
 fn move_panel_call(
@@ -637,6 +700,10 @@ fn reachable_owner(
     node: NodeId,
 ) -> Result<(WindowKey, Option<ChartId>), HostError> {
     match host.graph().owner(node) {
+        // A panel's source is reached where the panel is, but no chart's rules reach it.
+        Some(Owner::Node(owner)) => {
+            reachable_owner(windows, host, owner).map(|(window, _)| (window, None))
+        }
         Some(Owner::Window(id)) => {
             let key = WindowKey(id.0);
             if windows.open.contains_key(&key) {

@@ -464,8 +464,9 @@ impl Windows {
         }
     }
 
-    /// Closes the panel `node` of the window `key`: the graph removes its node, with its owner
-    /// and settings layers, in one undo group, so an undo puts it back in this window. If it
+    /// Closes the panel `node` of the window `key`: the graph removes its node, with its owner,
+    /// its settings layers and the nodes it [owns](achart_core::Owner::Node), in one undo group,
+    /// so an undo puts them back in this window. If it
     /// was all the window held, the window closes in the same group, and its key is returned.
     ///
     /// # Errors
@@ -731,7 +732,7 @@ impl Windows {
                 }
                 NoticeButton::Close => {
                     // The window has the panel: its notice was drawn there.
-                    let _closed = self.close_panel(host, key, node);
+                    let _closed = self.close_panel_and_report(host, key, node);
                 }
             }
         }
