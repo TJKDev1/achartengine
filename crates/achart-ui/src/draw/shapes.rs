@@ -219,7 +219,7 @@ impl Rounded {
 /// square.
 fn on_whole_pixels(rect: Rect, corners: Corners) -> Rect {
     let (x, height) = (whole(rect.x), whole(rect.height));
-    let is_square = corners == Corners::All && (rect.width - rect.height).abs() < 1e-3;
+    let is_square = corners == Corners::All && rect.width.total_cmp(&rect.height).is_eq();
     let width = if is_square {
         height
     } else {
@@ -276,6 +276,61 @@ pub(super) fn stroke(color: ColorToken, width: LengthToken) -> Stroke {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::measures::Measures;
+    use crate::testing::HalfEm;
+    use achart_draw::theme::Lengths;
+
+    fn rect(x: f32, width: f32) -> Rect {
+        Rect {
+            x,
+            y: 0.0,
+            width,
+            height: 36.0,
+        }
+    }
+
+    #[test]
+    fn a_part_rounds_the_corners_the_whole_control_has_there() {
+        let shape = |x, width, corners| Rounded {
+            rect: rect(x, width),
+            radius: 18.0,
+            corners,
+        };
+        let whole = shape(0.0, 100.0, Corners::All).points(0.0);
+        // Parts narrower than the corners' height, so each takes the same arcs as the whole.
+        let first = shape(0.0, 30.0, Corners::Left).points(0.0);
+        let last = shape(70.0, 30.0, Corners::Right).points(0.0);
+        let arcs = |points: &[Point], left: bool| -> Vec<Point> {
+            let round = |p: &&Point| if left { p.x <= 18.0 } else { p.x >= 82.0 };
+            points.iter().filter(round).copied().collect()
+        };
+        assert_eq!(arcs(&first, true), arcs(&whole, true), "the left arcs");
+        let right = arcs(&last, false);
+        let corners = [Point::new(70.0, 0.0), Point::new(70.0, 36.0)];
+        assert_eq!(right, arcs(&whole, false), "the right arcs");
+        assert!(corners.iter().all(|corner| last.contains(corner)));
+        assert_eq!(last.len(), right.len() + 2, "and two square corners");
+    }
+
+    #[test]
+    fn a_shape_no_larger_than_its_line_is_a_plain_outline() {
+        let lengths = Lengths::base();
+        let (measure, measures) = (HalfEm::default(), Measures::default());
+        let ctx = Ctx::new(&lengths, &measure, &measures);
+        let line = (ColorToken::Border, LengthToken::ThinLineWidth);
+        let rounding = (LengthToken::SmallRadius, Corners::All);
+        for (width, plain) in [(0.0, true), (1.0, true), (2.0, false)] {
+            let drawn = rounded_outline(ctx, line, rect(0.0, width), rounding);
+            let is_plain = matches!(drawn, Command::StrokeRects { .. });
+            assert_eq!(is_plain, plain, "{width} wide: {drawn:?}");
+        }
+        let flat = Rect {
+            height: 1.0,
+            ..rect(0.0, 20.0)
+        };
+        let drawn = rounded_outline(ctx, line, flat, rounding);
+        assert!(matches!(drawn, Command::StrokeRects { .. }), "{drawn:?}");
+    }
 
     #[test]
     fn whole_rounds_to_the_nearest_with_halves_up() {

@@ -421,6 +421,11 @@ fn a_radius_no_larger_than_half_the_line_leaves_the_outline_square() {
         )
     };
     assert_eq!(square_corners(&edge(0.5)[0]), [true; 4], "half of 1 pixel");
+    assert_eq!(
+        edge(0.5)[0].len(),
+        6,
+        "a point for each corner, and the join"
+    );
     assert_eq!(square_corners(&edge(0.6)[0]), [false; 4], "just over it");
 }
 
