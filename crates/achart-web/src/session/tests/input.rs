@@ -5,10 +5,30 @@ use achart_draw::input::{
     TouchEvent, TouchPhase, WheelDelta, WheelEvent,
 };
 
+use achart_abi::Settings;
+
 use super::{MINUTE, bars, candles_and_sma, with_rows};
 use crate::session::Session;
 use crate::session::input::time_range;
-use crate::{Click, CrosshairAt, Event, Reaction, TimeRange};
+use crate::{
+    Click, CrosshairAt, Event, Latest, LatestError, Reaction, ShownRange, TimeRange, WebError,
+};
+
+/// The event of a view that stays on `times`.
+fn fixed_range_event(times: TimeRange) -> Event {
+    let latest = None;
+    Event::Range(Some(ShownRange { times, latest }))
+}
+
+/// `reaction` without how the view follows, for tests that check only the times it shows.
+fn times_only(mut reaction: Reaction) -> Reaction {
+    for event in &mut reaction.events {
+        if let Event::Range(Some(range)) = event {
+            range.latest = None;
+        }
+    }
+    reaction
+}
 
 /// The pointer doing `action` at (`x`, `y`).
 fn pointer(action: PointerAction, x: f32, y: f32) -> Input {
@@ -57,7 +77,7 @@ fn the_wheel_zooms_and_returns_the_range() {
         reaction,
         Reaction {
             redraw: true,
-            events: vec![Event::Range(Some(range))],
+            events: vec![fixed_range_event(range)],
         },
         "zoomed in"
     );
@@ -85,7 +105,7 @@ fn a_drag_pans_and_home_shows_every_row_again() {
     };
     assert_eq!(
         moved.events.first(),
-        Some(&Event::Range(Some(range))),
+        Some(&fixed_range_event(range)),
         "the range moved: {:?}",
         moved.events
     );
@@ -151,10 +171,10 @@ fn arrow_plus_and_minus_keys_move_the_view_and_emit_events() {
         })
     };
     let range = |from: f64, to: f64| {
-        Event::Range(Some(TimeRange {
+        fixed_range_event(TimeRange {
             from: from * MINUTE,
             to: to * MINUTE,
-        }))
+        })
     };
     let moved = |events: Vec<Event>| Reaction {
         redraw: true,
@@ -197,7 +217,8 @@ fn arrow_plus_and_minus_keys_move_the_view_and_emit_events() {
         (ctrl_minus, Reaction::default(), "Ctrl+- is ignored"),
     ];
     for (input, expected, case) in cases {
-        assert_eq!(session.input(&input), expected, "{case}");
+        // Some of these views follow the newest row, which another test checks.
+        assert_eq!(times_only(session.input(&input)), expected, "{case}");
     }
 }
 
@@ -211,7 +232,7 @@ fn a_range_set_by_the_page_returns_its_events() {
     assert_eq!(
         session.set_range(Some(range)),
         Ok(vec![
-            Event::Range(Some(range)),
+            fixed_range_event(range),
             Event::Older { feed, before: 0.0 }
         ]),
         "the range, and older since it starts before the first row"
@@ -235,7 +256,7 @@ fn a_range_set_by_the_page_returns_its_events() {
     ] {
         let refused = session.set_range(Some(TimeRange { from, to }));
         assert!(
-            matches!(refused, Err(crate::WebError::BadRange { .. })),
+            matches!(refused, Err(WebError::BadRange { .. })),
             "{case}: {refused:?}"
         );
     }
@@ -487,7 +508,7 @@ fn a_missing_value_reads_as_none_at_the_crosshair() {
     let (feed, _) = session
         .add_feed(crate::FeedSchema::Points, &rows, 1.0)
         .unwrap();
-    let line = achart_core::Settings::new().with("column", "value");
+    let line = Settings::new().with("column", "value");
     let id = session
         .add_series(super::LINE, feed, Session::TOP_PANE, &line)
         .unwrap();
@@ -631,4 +652,93 @@ fn a_finger_doesnt_end_a_button_press() {
         [],
         "a release that no press began ends the tap"
     );
+}
+
+/// The one range event among `events`.
+fn range_in(events: &[Event]) -> ShownRange {
+    let ranges: Vec<ShownRange> = events
+        .iter()
+        .filter_map(|event| {
+            if let Event::Range(range) = event {
+                *range
+            } else {
+                None
+            }
+        })
+        .collect();
+    let [range] = ranges[..] else {
+        panic!("one range: {events:?}");
+    };
+    range
+}
+
+#[test]
+fn a_view_that_follows_its_newest_rows_says_how() {
+    let (mut session, feed, _) = candles_and_sma();
+    let latest = Latest::new(20.0, 2.0).unwrap();
+    let events = session.follow(20.0, 2.0).unwrap();
+    // The newest of the 30 rows is at 29 minutes, with two bars of room after it.
+    let to = Some(31.0 * MINUTE);
+    assert_eq!(shown(&session).map(|times| times.to), to);
+    let range = range_in(&events);
+    assert_eq!(Some(range.times), shown(&session));
+    assert_eq!(range.latest, Some(latest));
+    assert_eq!(session.follow(20.0, 2.0), Ok(Vec::new()), "it does already");
+
+    let appended = with_rows(&bars(30, 1), |rows| session.append(feed, rows, 3.0)).unwrap();
+    assert_eq!(appended, [], "a new row sends no event");
+    let to = Some(32.0 * MINUTE);
+    assert_eq!(shown(&session).map(|times| times.to), to, "but moves it");
+}
+
+#[test]
+fn a_bar_width_or_room_that_doesnt_fit_is_refused() {
+    let (mut session, ..) = candles_and_sma();
+    for (bar_width, room, error) in [
+        (0.0, 2.0, LatestError::InvalidBarWidth),
+        (f64::NAN, 2.0, LatestError::InvalidBarWidth),
+        (20.0, -1.0, LatestError::InvalidRoom),
+    ] {
+        let refused = session.follow(bar_width, room);
+        assert_eq!(
+            refused,
+            Err(WebError::BadLatest(error)),
+            "{bar_width}, {room}"
+        );
+    }
+    assert_eq!(shown(&session), None, "the view stays on every row");
+}
+
+#[test]
+fn a_draw_asks_for_the_older_rows_a_resize_reaches() {
+    let (mut session, feed, _) = candles_and_sma();
+    session.follow(20.0, 2.0).unwrap();
+    assert_eq!(session.draw().events, [], "inside the rows");
+    session.set_size(1_000.0, 300.0).unwrap();
+    let older = Event::Older { feed, before: 0.0 };
+    assert_eq!(session.draw().events, [older], "past the first row");
+    assert_eq!(session.draw().events, [], "asked once");
+}
+
+#[test]
+fn a_view_that_follows_before_it_can_tell_its_times_sends_them_with_a_draw() {
+    let mut session = super::session();
+    session.set_size(0.0, 0.0).unwrap();
+    assert_eq!(session.follow(20.0, 2.0), Ok(Vec::new()), "no rows");
+    let feed = super::add_bars(&mut session, &bars(0, 30), 1.0);
+    let candles = Settings::new().with("body_fraction", 0.7);
+    session
+        .add_series(super::CANDLES, feed, Session::TOP_PANE, &candles)
+        .unwrap();
+    assert_eq!(session.draw().events, [], "no size");
+    session.set_size(1_000.0, 300.0).unwrap();
+    let events = session.draw().events;
+    let range = range_in(&events);
+    assert_eq!(Some(range.times), shown(&session));
+    assert_eq!(range.times.to.to_bits(), (31.0 * MINUTE).to_bits());
+    assert!(
+        events.contains(&Event::Older { feed, before: 0.0 }),
+        "and asks for the rows before the first: {events:?}"
+    );
+    assert_eq!(session.draw().events, [], "once");
 }

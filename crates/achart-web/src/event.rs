@@ -3,6 +3,7 @@
 
 use achart_core::{NodeId, PaneId, SeriesId};
 use achart_draw::Command;
+use achart_view::Latest;
 
 /// Something the page may want to act on, which a call caused. Times are in milliseconds since
 /// the Unix epoch, as the page gave them.
@@ -12,8 +13,9 @@ pub enum Event {
     Crosshair(Option<CrosshairAt>),
     /// The user clicked the plot without dragging.
     Click(Click),
-    /// The view shows another range, or with `None` every row again.
-    Range(Option<TimeRange>),
+    /// The user or the page moved the view to another range, or with `None` back to every row. New
+    /// rows and a resize move a view that follows its newest rows without this event.
+    Range(Option<ShownRange>),
     /// The view reached the first row of a feed, so the page may [prepend](crate::Session::prepend)
     /// older rows. It comes once for each first row the feed has.
     Older {
@@ -57,6 +59,15 @@ pub struct TimeRange {
     pub from: f64,
     /// The last time shown, which is included, in ms since the Unix epoch.
     pub to: f64,
+}
+
+/// What the view shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShownRange {
+    /// The times it shows.
+    pub times: TimeRange,
+    /// How it follows the newest rows, or `None` if it stays on its times.
+    pub latest: Option<Latest>,
 }
 
 /// What an input did: whether the chart should be drawn again, and the events it caused.

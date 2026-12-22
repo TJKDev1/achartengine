@@ -23,6 +23,7 @@ export type RawEvent =
   | ["click", time: number, value: number | null, pane: number]
   | ["range", null]
   | ["range", from: number, to: number]
+  | ["range", from: number, to: number, barWidth: number, room: number]
   | ["older", feed: number, before: number]
   | ["error", message: string];
 
@@ -260,6 +261,17 @@ impl Engine {
     #[wasm_bindgen(js_name = setRange, unchecked_return_type = "RawEvent[]")]
     pub fn set_range(&mut self, from: f64, to: f64) -> Result<JsValue, JsValue> {
         thrown(self.chart.set_range(Some((from, to)))).map(to_js)
+    }
+
+    /// Follows the newest rows, `bar_width` pixels apart with `room` bars of empty space to the
+    /// right of the last.
+    ///
+    /// # Errors
+    ///
+    /// A `ChartError` if `bar_width` isn't a finite number above 0, or `room` one of at least 0.
+    #[wasm_bindgen(unchecked_return_type = "RawEvent[]")]
+    pub fn follow(&mut self, bar_width: f64, room: f64) -> Result<JsValue, JsValue> {
+        thrown(self.chart.follow(bar_width, room)).map(to_js)
     }
 
     /// Shows every row again.

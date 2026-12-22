@@ -1412,7 +1412,8 @@ impl Windows {
             .ok_or(ChartLayoutError::NoSuchChart(chart))?;
         let changed = state.range != range;
         state.range = range;
-        // The range was picked for what the chart shows now.
+        // Forget the label the old range was picked for. Otherwise the next draw would see a
+        // symbol changed just before this call and reset the new range.
         self.labels.remove(&chart);
         Ok(changed)
     }
@@ -1421,13 +1422,14 @@ impl Windows {
     /// or a redo brings back. It is [`ChartRange::All`] until the app sets it. Setting it doesn't
     /// move the charts already open.
     ///
-    /// An open chart goes to this range when its symbol or timeframe changes while it is on a
-    /// fixed range of times, whoever changed it: a call here, [`Host::open_entry`] or an undo. A
-    /// chart that follows its newest rows keeps its bar width, except when its timeframe changes
-    /// while its bars are less than a pixel apart, too close to tell one from the next. The
-    /// windows look for such a change, in all of them, when one draws or takes input. So an edit
-    /// that is taken back before then moves nothing, and until then [`saved`](Self::saved) and
-    /// [`window`](Self::window) give the range as it was.
+    /// An open chart on a fixed range of times goes to this range when its symbol or timeframe
+    /// changes, whether through these windows, [`Host::open_entry`] or an undo. A chart that
+    /// follows its newest rows keeps its bar width, unless its timeframe changes while its bars are
+    /// less than a pixel apart, too close to tell one from the next.
+    ///
+    /// The move happens at the next draw or input of any window, and covers every window. Until
+    /// then [`saved`](Self::saved) and [`window`](Self::window) give the old range, and an edit
+    /// taken back before then moves nothing.
     pub fn set_starting_range(&mut self, range: ChartRange) {
         self.starting_range = range;
     }
@@ -2190,11 +2192,11 @@ fn any_shows_another(host: &Host, charts: &[(WindowKey, ChartId)], symbol: &str)
     })
 }
 
-/// Whether `range`, picked for a chart of `old`, doesn't suit it as `new`.
+/// Whether a chart that changed from `old` to `new` should leave `range`.
 ///
-/// A fixed range of times doesn't: the new rows may not reach those times, or may fill them with
-/// thousands of bars. Bars less than a pixel apart don't once the timeframe changes, since nobody
-/// picked that width to read bars at.
+/// It leaves a fixed range of times, because the new rows may not reach those times or may fill
+/// them with thousands of bars. After a new timeframe it also leaves bars less than a pixel apart,
+/// since nobody picked that width to read bars at.
 fn is_stale(range: ChartRange, old: &Label, new: &Label) -> bool {
     match range {
         ChartRange::All => false,

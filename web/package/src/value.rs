@@ -97,7 +97,8 @@ pub(crate) fn js_id(id: u64) -> f64 {
 /// - `["crosshair", null]` when the crosshair left the plot, and otherwise
 ///   `["crosshair", time, [[series, value or null], …]]`;
 /// - `["click", time, value or null, pane]`;
-/// - `["range", null]` when the view shows every row, and otherwise `["range", from, to]`;
+/// - `["range", null]` when the view shows every row, `["range", from, to]` when it stays on
+///   those times, and `["range", from, to, bar width, room]` when it follows the newest rows;
 /// - `["older", feed, before]`;
 /// - `["error", message]`.
 ///
@@ -119,7 +120,14 @@ pub(crate) fn event(event: &Event) -> Value {
             js_id(click.pane.0).into(),
         ],
         Event::Range(None) => vec!["range".into(), Value::Null],
-        Event::Range(Some(range)) => vec!["range".into(), range.from.into(), range.to.into()],
+        Event::Range(Some(range)) => {
+            let times = range.times;
+            let mut fields = vec!["range".into(), times.from.into(), times.to.into()];
+            if let Some(latest) = range.latest {
+                fields.extend([latest.bar_width().into(), latest.room().into()]);
+            }
+            fields
+        }
         Event::Older { feed, before } => {
             vec!["older".into(), js_node_id(*feed).into(), (*before).into()]
         }

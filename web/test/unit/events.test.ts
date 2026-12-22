@@ -46,6 +46,11 @@ test("raw events decode into the page's objects", () => {
       decoded: { name: "range", event: { from: 100, to: 200 } },
     },
     {
+      name: "a range that follows the newest rows",
+      raw: ["range", 100, 200, 7.5, 4],
+      decoded: { name: "range", event: { from: 100, to: 200, barWidth: 7.5, room: 4 } },
+    },
+    {
       name: "older",
       raw: ["older", 2, 5000],
       decoded: { name: "older", event: { feed, before: 5000 } },

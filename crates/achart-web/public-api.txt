@@ -3,6 +3,8 @@ pub use achart_web::Canvas2d
 pub use achart_web::Clock
 pub use achart_web::DateOrder
 pub use achart_web::Grouping
+pub use achart_web::Latest
+pub use achart_web::LatestError
 pub use achart_web::LineCap
 pub use achart_web::Locale
 pub use achart_web::Mode
@@ -24,7 +26,7 @@ pub achart_web::Event::Error(alloc::string::String)
 pub achart_web::Event::Older
 pub achart_web::Event::Older::before: f64
 pub achart_web::Event::Older::feed: achart_core::graph::NodeId
-pub achart_web::Event::Range(core::option::Option<achart_web::TimeRange>)
+pub achart_web::Event::Range(core::option::Option<achart_web::ShownRange>)
 impl core::clone::Clone for achart_web::Event
 pub fn achart_web::Event::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_web::Event
@@ -136,6 +138,7 @@ impl core::marker::UnsafeUnpin for achart_web::ThemeError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_web::ThemeError
 impl core::panic::unwind_safe::UnwindSafe for achart_web::ThemeError
 pub enum achart_web::WebError
+pub achart_web::WebError::BadLatest(achart_view::range::LatestError)
 pub achart_web::WebError::BadRange
 pub achart_web::WebError::BadRange::from: f64
 pub achart_web::WebError::BadRange::to: f64
@@ -289,6 +292,7 @@ pub fn achart_web::Session::clear_measure_cache(&mut self)
 pub fn achart_web::Session::draw(&mut self) -> achart_web::Redraw
 pub fn achart_web::Session::draw_measured(&mut self, &dyn achart_draw::text::Measure) -> achart_web::Redraw
 pub fn achart_web::Session::feed_schema(&self, achart_core::graph::NodeId) -> core::option::Option<achart_web::FeedSchema>
+pub fn achart_web::Session::follow(&mut self, f64, f64) -> core::result::Result<alloc::vec::Vec<achart_web::Event>, achart_web::WebError>
 pub const fn achart_web::Session::legend(&self) -> bool
 pub fn achart_web::Session::new(alloc::boxed::Box<dyn achart_core::description::NodeFactory>, alloc::boxed::Box<dyn achart_chart::series::SeriesKinds>, alloc::boxed::Box<dyn achart_web::SettingsSchemas>) -> core::result::Result<Self, achart_web::WebError>
 pub fn achart_web::Session::paint(&mut self, &mut impl achart_frontend_canvas::Canvas2d, f64) -> alloc::vec::Vec<achart_web::Event>
@@ -326,6 +330,26 @@ impl core::marker::Unpin for achart_web::Session
 impl core::marker::UnsafeUnpin for achart_web::Session
 impl !core::panic::unwind_safe::RefUnwindSafe for achart_web::Session
 impl !core::panic::unwind_safe::UnwindSafe for achart_web::Session
+pub struct achart_web::ShownRange
+pub achart_web::ShownRange::latest: core::option::Option<achart_view::range::Latest>
+pub achart_web::ShownRange::times: achart_web::TimeRange
+impl core::clone::Clone for achart_web::ShownRange
+pub fn achart_web::ShownRange::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_web::ShownRange
+pub fn achart_web::ShownRange::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_web::ShownRange
+pub fn achart_web::ShownRange::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_web::ShownRange
+impl core::marker::StructuralPartialEq for achart_web::ShownRange
+impl core::marker::Forget for achart_web::ShownRange
+impl core::marker::Freeze for achart_web::ShownRange
+impl core::marker::Move for achart_web::ShownRange
+impl core::marker::Send for achart_web::ShownRange
+impl core::marker::Sync for achart_web::ShownRange
+impl core::marker::Unpin for achart_web::ShownRange
+impl core::marker::UnsafeUnpin for achart_web::ShownRange
+impl core::panic::unwind_safe::RefUnwindSafe for achart_web::ShownRange
+impl core::panic::unwind_safe::UnwindSafe for achart_web::ShownRange
 pub struct achart_web::ThemeText<'a>
 pub achart_web::ThemeText::name: &'a str
 pub achart_web::ThemeText::text: &'a str

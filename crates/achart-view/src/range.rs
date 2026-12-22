@@ -3,7 +3,6 @@
 
 use achart_core::Timestamp;
 use alloc::vec::Vec;
-use core::cmp::Reverse;
 use core::fmt;
 
 use crate::session::Sessions;
@@ -45,10 +44,10 @@ pub enum LatestError {
 
 impl fmt::Display for LatestError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::InvalidBarWidth => write!(f, "a bar width must be a finite number above zero"),
-            Self::InvalidRoom => write!(f, "the room must be a finite number, at least zero"),
-        }
+        f.write_str(match self {
+            Self::InvalidBarWidth => "a bar width must be a finite number above zero",
+            Self::InvalidRoom => "the room must be a finite number, at least zero",
+        })
     }
 }
 
@@ -203,23 +202,36 @@ fn bar_step(times: &[Timestamp], sessions: Option<&Sessions>) -> Option<f64> {
 ///   multiples of the step, so it is their greatest common divisor. For trades that is the unit of
 ///   their times.
 fn usual_step(gaps: &[i64]) -> Option<i64> {
-    // Counting takes at most 2,500 steps and keeps a sort out of the lite `.wasm` (ADR 0068).
-    let count = |gap: i64| gaps.iter().filter(|&&other| other == gap).count();
-    let shortest = gaps.iter().copied().min()?;
-    let longest = gaps.iter().copied().max()?;
+    if gaps.is_empty() {
+        return None;
+    }
+    let (mut shortest, mut longest) = (i64::MAX, 0);
+    let (mut most_common, mut most_common_count) = (0, 0);
+    let (mut shortest_common, mut gaps_of_common_length) = (i64::MAX, 0);
+    let mut divisor = 0;
+    // One pass, and counting instead of a sort, keep this small in the lite `.wasm` (ADR 0068).
+    // Counting each gap against the others takes at most `RECENT_GAPS`², or 2,500, comparisons.
+    for &gap in gaps {
+        let count = gaps.iter().filter(|&&other| other == gap).count();
+        shortest = shortest.min(gap);
+        longest = longest.max(gap);
+        divisor = common_divisor(divisor, gap);
+        if count > most_common_count || (count == most_common_count && gap < most_common) {
+            (most_common, most_common_count) = (gap, count);
+        }
+        if count * 5 > gaps.len() {
+            gaps_of_common_length += 1;
+            shortest_common = shortest_common.min(gap);
+        }
+    }
     let about_one_length = longest - shortest <= shortest / 2;
     if about_one_length || gaps.len() < ENOUGH_GAPS {
-        return gaps
-            .iter()
-            .copied()
-            .max_by_key(|&gap| (count(gap), Reverse(gap)));
+        Some(most_common)
+    } else if gaps_of_common_length * 5 >= gaps.len() * 3 {
+        Some(shortest_common)
+    } else {
+        Some(divisor)
     }
-    let is_common = |gap: i64| count(gap) * 5 > gaps.len();
-    let common = gaps.iter().copied().filter(|&gap| is_common(gap));
-    if common.clone().count() * 5 >= gaps.len() * 3 {
-        return common.min();
-    }
-    Some(gaps.iter().copied().fold(0, common_divisor))
 }
 
 /// The greatest common divisor of `a` and `b`, neither below 0.

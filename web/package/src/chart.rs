@@ -6,7 +6,7 @@
 use achart_core::{NodeId, PaneId, SeriesId};
 use achart_web::input::{Input, Modifiers};
 use achart_web::{
-    Canvas2d, FeedSchema, Mode, Point, Rows, Session, ThemeText, TimeRange, WebError,
+    Canvas2d, Event, FeedSchema, Mode, Point, Rows, Session, ThemeText, TimeRange, WebError,
 };
 
 use crate::kinds::Kinds;
@@ -18,6 +18,13 @@ use crate::{input, locale};
 #[derive(Debug)]
 pub(crate) struct Chart {
     session: Session,
+}
+
+/// The events of a session's call as the wrapper decodes them, or its error's message.
+fn events_or_message(events: Result<Vec<Event>, WebError>) -> Result<Value, String> {
+    events
+        .map(|events| value::events(&events))
+        .map_err(|error| error.to_string())
 }
 
 /// Rows as the wrapper packs them: each row's time in milliseconds since the Unix epoch, and the
@@ -108,14 +115,12 @@ impl Chart {
             time: rows.time,
             columns: &columns,
         };
-        let events = match edit {
+        events_or_message(match edit {
             FeedEdit::SetData => self.session.set_data(feed, &rows, now),
             FeedEdit::Append => self.session.append(feed, &rows, now),
             FeedEdit::UpdateLast => self.session.update_last(feed, &rows, now),
             FeedEdit::Prepend => self.session.prepend(feed, &rows, now),
-        }
-        .map_err(|error| error.to_string())?;
-        Ok(value::events(&events))
+        })
     }
 
     /// Adds an indicator of `kind` reading `input`, with `settings`, which the session fills
@@ -169,11 +174,7 @@ impl Chart {
     /// Takes the feed or indicator `node` out, and returns the events.
     pub(crate) fn remove_node(&mut self, node: f64, now: f64) -> Result<Value, String> {
         let node = node_id(node)?;
-        let events = self
-            .session
-            .remove_node(node, now)
-            .map_err(|error| error.to_string())?;
-        Ok(value::events(&events))
+        events_or_message(self.session.remove_node(node, now))
     }
 
     /// Takes series `series` off the chart.
@@ -196,11 +197,13 @@ impl Chart {
     /// Shows the times from `from` to `to`, or every row with `None`, and returns the events.
     pub(crate) fn set_range(&mut self, range: Option<(f64, f64)>) -> Result<Value, String> {
         let range = range.map(|(from, to)| TimeRange { from, to });
-        let events = self
-            .session
-            .set_range(range)
-            .map_err(|error| error.to_string())?;
-        Ok(value::events(&events))
+        events_or_message(self.session.set_range(range))
+    }
+
+    /// Follows the newest rows, `bar_width` pixels apart with `room` bars of empty space, and
+    /// returns the events.
+    pub(crate) fn follow(&mut self, bar_width: f64, room: f64) -> Result<Value, String> {
+        events_or_message(self.session.follow(bar_width, room))
     }
 
     /// Writes labels in the locale `fields` describe, as [`locale::locale`] reads them, and

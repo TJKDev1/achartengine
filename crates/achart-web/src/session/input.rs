@@ -7,7 +7,7 @@ use achart_draw::input::{Button, Input, PointerAction, TouchEvent, TouchPhase};
 use achart_view::{ChartRange, Viewport};
 
 use super::Session;
-use crate::event::{Click, CrosshairAt, Event, Reaction, TimeRange};
+use crate::event::{Click, CrosshairAt, Event, Reaction, ShownRange, TimeRange};
 use crate::time::{key_times, to_millis};
 
 /// How far, in CSS pixels, a press or a finger may move before it lifts and still be a click.
@@ -48,7 +48,7 @@ impl Session {
                 false
             });
         if self.chart.range != before {
-            events.push(self.range_event());
+            events.extend(self.range_event());
             events.extend(self.older_events());
         }
         events.extend(self.crosshair_event());
@@ -65,9 +65,32 @@ impl Session {
             .viewport(&self.graph, (self.chart_id, &self.chart), self.area)
     }
 
-    /// The range event for what the view shows now.
-    pub(super) fn range_event(&self) -> Event {
-        Event::Range(self.shown_range().map(time_range))
+    /// The range event for what the view shows now, or `None` while a view that follows has no
+    /// rows or no size to tell its times from. The next draw that can then sends it.
+    pub(super) fn range_event(&mut self) -> Option<Event> {
+        let latest = match self.chart.range {
+            ChartRange::All | ChartRange::Fixed(_) => None,
+            ChartRange::Latest(latest) => Some(latest),
+        };
+        let shown = self.shown_range();
+        self.range_unsent = latest.is_some() && (shown.is_none() || self.area.x.max() <= 0.0);
+        if self.range_unsent {
+            return None;
+        }
+        let range = shown.map(|shown| ShownRange {
+            times: time_range(shown),
+            latest,
+        });
+        Some(Event::Range(range))
+    }
+
+    /// Adds what only a draw can tell: the range event that couldn't be sent before, and the older
+    /// events of a view that a resize or a new series changed.
+    pub(super) fn collect_view_events(&mut self, events: &mut Vec<Event>) {
+        if self.range_unsent {
+            events.extend(self.range_event());
+        }
+        events.extend(self.older_events());
     }
 
     /// An older event for each feed whose first row the view now reaches, once for each first

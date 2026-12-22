@@ -47,6 +47,22 @@ fn an_open_charts_range_is_set_without_an_undo_step() {
     ));
 }
 
+impl App {
+    /// Rebinds the first line to 30 rows in place of 10, so its newest bar moves.
+    fn show_longer_rows(&mut self) {
+        let times = (0..30).map(|row| row * 10).collect();
+        let rows = testing::rows(self.host.graph_mut(), times).unwrap();
+        self.host.graph_mut().step(Timestamp(1)).unwrap();
+        let first = self.host.graph().series_in_order().next();
+        let (id, line) = first.map(|(id, line)| (id, line.clone())).unwrap();
+        let rebound = Series {
+            inputs: vec![rows.output(0)],
+            ..line
+        };
+        self.host.graph_mut().set_series(id, rebound).unwrap();
+    }
+}
+
 #[test]
 fn new_rows_and_a_resize_leave_nothing_to_save() {
     let mut app = App::new("range-saved", true);
@@ -55,18 +71,7 @@ fn new_rows_and_a_resize_leave_nothing_to_save() {
     app.windows.set_range(key, chart, latest(20.0)).unwrap();
     let before = app.draw(key, ONE);
     let saved = app.windows.saved();
-    // Swap in 30 rows, so the newest bar moves.
-    let longer = (0..30).map(|row| row * 10).collect();
-    let longer = testing::rows(app.host.graph_mut(), longer).unwrap();
-    app.host.graph_mut().step(Timestamp(1)).unwrap();
-    let mut all = app.host.graph().series_in_order();
-    let (id, line) = all.next().map(|(id, line)| (id, line.clone())).unwrap();
-    drop(all);
-    let rebound = Series {
-        inputs: vec![longer.output(0)],
-        ..line
-    };
-    app.host.graph_mut().set_series(id, rebound).unwrap();
+    app.show_longer_rows();
     assert_ne!(app.draw(key, ONE), before, "it follows the new rows");
     app.draw(key, TWO);
     assert_eq!(
@@ -213,9 +218,9 @@ fn a_range_set_for_the_new_symbol_stays() {
     assert_eq!(app.range(key, chart), fixed());
 }
 
-#[test]
-fn an_undo_of_a_new_timeframe_starts_over_and_one_taken_back_doesnt() {
-    let mut app = starting_on_latest("range-relabel-undo");
+/// A chart that went to `1m` and then to a fixed range, in an app drawn since.
+fn fixed_after_a_new_timeframe(test: &str) -> (App, WindowKey, ChartId) {
+    let mut app = starting_on_latest(test);
     let key = app.open(None);
     let chart = app.first(key);
     app.windows
@@ -223,7 +228,20 @@ fn an_undo_of_a_new_timeframe_starts_over_and_one_taken_back_doesnt() {
         .unwrap();
     app.windows.set_range(key, chart, fixed()).unwrap();
     app.draw(key, ONE);
+    (app, key, chart)
+}
 
+#[test]
+fn undoing_a_new_timeframe_starts_over() {
+    let (mut app, key, chart) = fixed_after_a_new_timeframe("range-relabel-undo");
+    app.undo();
+    app.draw(key, ONE);
+    assert_eq!(app.range(key, chart), latest(7.5));
+}
+
+#[test]
+fn an_abandoned_timeframe_change_keeps_the_range() {
+    let (mut app, key, chart) = fixed_after_a_new_timeframe("range-relabel-abandon");
     app.host.graph_mut().begin_group();
     app.relabel(chart, Relabel::Timeframe, "1d");
     let abandoned = app
@@ -231,11 +249,7 @@ fn an_undo_of_a_new_timeframe_starts_over_and_one_taken_back_doesnt() {
         .with_factory(|graph, factory| graph.abandon_group(factory));
     assert!(abandoned.is_ok(), "taken back");
     app.draw(key, ONE);
-    assert_eq!(app.range(key, chart), fixed(), "a change taken back");
-
-    app.undo();
-    app.draw(key, ONE);
-    assert_eq!(app.range(key, chart), latest(7.5), "back to no timeframe");
+    assert_eq!(app.range(key, chart), fixed());
 }
 
 #[test]

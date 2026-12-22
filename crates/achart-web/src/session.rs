@@ -12,7 +12,9 @@ use achart_core::{
 use achart_draw::text::Measure;
 use achart_draw::theme::{Layer, Mode, Theme};
 use achart_frontend_canvas::{Canvas2d, MeasureCache, Surface};
-use achart_view::{Area, Chart, ChartRange, Locale, PaneLayout, Span, Viewport, ZoneOffsets};
+use achart_view::{
+    Area, Chart, ChartRange, Latest, Locale, PaneLayout, Span, Viewport, ZoneOffsets,
+};
 
 use crate::WebError;
 use crate::event::{Event, Redraw, TimeRange};
@@ -50,6 +52,8 @@ pub struct Session {
     chart_id: ChartId,
     /// The panes and range, which the session owns.
     chart: Chart,
+    /// Whether the view moved to a range whose times it couldn't tell yet, so a draw sends them.
+    range_unsent: bool,
     /// Feeds added to the session, kept sorted by id. A chart has a handful, so a list avoids a
     /// `BTreeMap` instantiation in the lite `.wasm` (#527).
     feeds: Vec<(NodeId, FeedState)>,
@@ -136,6 +140,7 @@ impl Session {
                 panes: PaneLayout::default(),
                 link: None,
             },
+            range_unsent: false,
             feeds: Vec::new(),
             last_step: None,
             area: area(0.0, 0.0),
@@ -190,13 +195,31 @@ impl Session {
             None => ChartRange::All,
             Some(range) => ChartRange::Fixed(viewport_of(range)?),
         };
+        Ok(self.move_to(range))
+    }
+
+    /// Shows the newest rows, `bar_width` pixels from one to the next with `room` bars of empty
+    /// space to the right of the last, and follows new ones, as `setRange` does. Returns the
+    /// events as [`set_range`](Self::set_range) does.
+    ///
+    /// # Errors
+    ///
+    /// [`WebError::BadLatest`] if `bar_width` isn't finite and above 0, or `room` isn't finite and
+    /// at least 0. The range is unchanged.
+    pub fn follow(&mut self, bar_width: f64, room: f64) -> Result<Vec<Event>, WebError> {
+        let latest = Latest::new(bar_width, room).map_err(WebError::BadLatest)?;
+        Ok(self.move_to(ChartRange::Latest(latest)))
+    }
+
+    fn move_to(&mut self, range: ChartRange) -> Vec<Event> {
         if range == self.chart.range {
-            return Ok(Vec::new());
+            return Vec::new();
         }
         self.chart.range = range;
-        let mut events = vec![self.range_event()];
+        let mut events = Vec::new();
+        events.extend(self.range_event());
         events.extend(self.older_events());
-        Ok(events)
+        events
     }
 
     /// Writes labels in `locale` from now on, which the page fills from `Intl`, and says whether
@@ -276,6 +299,10 @@ impl Session {
 
     /// Gets the series ready and draws the chart, filling the canvas. A series that failed comes
     /// back as an [`Event::Error`], once.
+    ///
+    /// The events also have an [`Event::Older`] for each feed whose first row the view newly
+    /// reaches, as after a resize or a new series, and the [`Event::Range`] of a view that began to
+    /// follow before it had rows or a size.
     pub fn draw(&mut self) -> Redraw {
         self.draw_with(None)
     }
@@ -308,6 +335,7 @@ impl Session {
             Vec::new()
         });
         self.collect_series_errors(&mut events);
+        self.collect_view_events(&mut events);
         Redraw { commands, events }
     }
 
@@ -335,6 +363,7 @@ impl Session {
                 })
         };
         self.collect_series_errors(&mut events);
+        self.collect_view_events(&mut events);
         let surface = Surface {
             width: self.area.x.end,
             height: self.area.y.end,

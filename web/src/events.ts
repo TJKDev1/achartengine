@@ -43,7 +43,13 @@ export function decodeEvent(raw: RawEvent, handles: Handles): ChartEvent | null 
       if (raw.length === 2) {
         return { name: "range", event: null };
       }
-      return { name: "range", event: { from: raw[1], to: raw[2] } };
+      if (raw.length === 3) {
+        return { name: "range", event: { from: raw[1], to: raw[2] } };
+      }
+      return {
+        name: "range",
+        event: { from: raw[1], to: raw[2], barWidth: raw[3], room: raw[4] },
+      };
     case "older": {
       const feed = handles.feed(raw[1]);
       return feed === undefined ? null : { name: "older", event: { feed, before: raw[2] } };

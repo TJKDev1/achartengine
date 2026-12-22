@@ -1,0 +1,1 @@
+- **web:** `Event::Range` holds a `ShownRange` (#851)

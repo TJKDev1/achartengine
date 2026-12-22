@@ -148,13 +148,31 @@ export interface Plugin {
 /** The permissions a page grants a plugin (#227). */
 export type Grants = readonly string[];
 
+/** The times from `from` to `to`. */
+export interface TimeRange {
+  from: Time;
+  to: Time;
+}
+
+/** The newest rows at a fixed bar width, following new ones. */
+export interface LatestRange {
+  /** CSS pixels from one bar to the next. */
+  barWidth: number;
+  /** Bars of empty space to the right of the newest one. Default 4. */
+  room?: number;
+}
+
 export interface ChartEvents {
   /** Where the crosshair is, or `null` when it left the plot. */
   crosshair: { time: Time; values: Map<Series, number | null> } | null;
   /** A click on a pane; `value` is `null` in a pane without rows. */
   click: { time: Time; value: number | null; pane: Pane };
-  /** The times the view shows, or `null` while it shows every row. */
-  range: { from: Time; to: Time } | null;
+  /**
+   * Sent when the user or `setRange` moves the view, but not when new rows or a resize do. It has
+   * the times shown, plus the bar width and room if the view follows the newest rows, or is `null`
+   * for every row. You can pass it to `setRange` later to restore the view.
+   */
+  range: TimeRange | (TimeRange & Required<LatestRange>) | null;
   /** The view reached the feed's first row: the page may `prepend` older ones. */
   older: { feed: Feed<Bar | Point>; before: Time };
   /** A series or node failed, or the chart stopped after a fault in the engine. */
@@ -173,8 +191,8 @@ export interface Chart {
 
   setTheme(theme: ThemeInput | ThemeInput[]): ThemeWarning[];
   setMode(mode: Mode): void;
-  /** Shows the times from `from` to `to`, or every row with `null`. */
-  setRange(range: { from: Time; to: Time } | null): void;
+  /** Shows a range of times, the newest rows at a bar width, or every row with `null`. */
+  setRange(range: TimeRange | LatestRange | null): void;
   /** Calls `handler` for each `event`, and returns a function that stops it. */
   on<E extends keyof ChartEvents>(event: E, handler: (event: ChartEvents[E]) => void): () => void;
 

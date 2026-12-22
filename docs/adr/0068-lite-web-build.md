@@ -321,8 +321,15 @@ are missing values (ADR 0015). The dataset's checks run as for any source: rows 
 throw a `ChartError` naming the first bad row, and the graph keeps what it had. `prepend` keeps
 only the rows dated before the feed's first row, as `Dataset::rows_before` does for a source, so
 a fetch that overlaps the rows the feed has adds none of them twice and the feed's own rows win.
-After each call that changes rows, and after `setRange`, the host checks whether the view now
-reaches a feed's first row, so an `older` event follows a `prepend` that didn't fill the view.
+After each call that changes rows, after `setRange` and at each draw, the host checks whether the
+view now reaches a feed's first row, so an `older` event follows a `prepend` that didn't fill the
+view, and a resize or a new series that shows more.
+
+(Amended by #851.) `setRange` also takes `{ barWidth, room }`, the newest rows at a fixed bar width
+([ADR 0066](0066-windows-in-workspace-json.md)). A `range` event for a view that follows its newest
+rows carries both beside the times, so a page can keep the event and give it back to `setRange`.
+New rows and a resize move such a view without an event. One that begins to follow before it has rows
+or a size sends its event with the first draw that can tell the times.
 
 The host steps the graph after each call with the time the wrapper passes from `Date.now()`,
 never letting it go back, as `achart-desktop` does (ADR 0053). The engine reads no clock. The
@@ -389,6 +396,8 @@ export interface ChartOptions {
 export type Time = number;                   // milliseconds since the Unix epoch, UTC
 export interface Bar { time: Time; open: number; high: number; low: number; close: number; volume?: number | null }
 export interface Point { time: Time; value: number | null }
+export interface TimeRange { from: Time; to: Time }
+export interface LatestRange { barWidth: number; room?: number }    // room in bars, default 4
 export type Columns<Row> = { [K in keyof Row]-?: Float64Array | Row[K][] };
 export type ThemeInput = string | ThemeObject;
 export type Input = Feed<Bar> | Feed<Point> | Indicator | Source;
@@ -405,7 +414,7 @@ export interface Chart {
 
   setTheme(theme: ThemeInput | ThemeInput[]): ThemeWarning[];
   setMode(mode: "light" | "dark" | "system"): void;
-  setRange(range: { from: Time; to: Time } | null): void;   // null shows every row
+  setRange(range: TimeRange | LatestRange | null): void;    // null shows every row
   on<E extends keyof ChartEvents>(event: E, handler: (e: ChartEvents[E]) => void): () => void;
 
   addPlugin(source: string | URL | ArrayBuffer, options?: { grants?: Grants }): Promise<Plugin>;
@@ -427,7 +436,7 @@ export type PluginId = `${string}.${string}`;
 export interface ChartEvents {
   crosshair: { time: Time; values: Map<Series, number | null> } | null;
   click: { time: Time; value: number | null; pane: Pane };   // null in a pane without rows
-  range: { from: Time; to: Time } | null;
+  range: TimeRange | (TimeRange & Required<LatestRange>) | null;
   older: { feed: Feed<Bar | Point>; before: Time };   // the view reached the first row
   error: ChartError;
 }
@@ -527,7 +536,7 @@ names by URL. The repo is public, so the tarball is too; nothing points people t
   160,000 bytes: the grid adds 523 bytes, which took the build from 158,318 bytes to 158,841
   locally and to 159,307 on CI. #851 raised it to 162,000 bytes: a range that follows the newest
   bar at a fixed width adds 1,606 bytes, which took the build from 158,920 bytes to 160,526
-  locally.
+  locally, and `setRange` for it another 146.
 - the lite JS, the wrapper and the glue bundled and minified with esbuild, leaving out the full
   chunk, then gzipped: 12,000 bytes, which leaves the website 48 KB of its 60 KB.
 

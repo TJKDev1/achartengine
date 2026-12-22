@@ -27,6 +27,7 @@ class FakeEngine {
   nextPaneId = 1;
   readonly nodeSchemas = new Map<number, "bars" | "points">();
   readonly sizes: [number, number][] = [];
+  readonly followed: [barWidth: number, room: number][] = [];
   readonly draws: number[] = [];
   readonly modes: string[] = [];
   readonly reducedMotions: boolean[] = [];
@@ -125,6 +126,11 @@ class FakeEngine {
 
   setRange(from: number, to: number): RawEvent[] {
     return this.onSetRange ? this.onSetRange(from, to) : [];
+  }
+
+  follow(barWidth: number, room: number): RawEvent[] {
+    this.followed.push([barWidth, room]);
+    return [];
   }
 
   showAll(): RawEvent[] {
@@ -596,6 +602,47 @@ test("setRange covers local time zone offsets for the requested span", () => {
   // Farther range triggers a fresh setZone.
   chart.setRange({ from: Date.UTC(2019, 0, 1), to: Date.UTC(2019, 6, 1) });
   assert.equal(engine.zones.length, 2, "outside covered range probes again");
+});
+
+test("setRange follows the newest rows for a bar width, and takes a range event back", () => {
+  const { chart, engine } = createHarness();
+  chart.setRange({ barWidth: 7.5 });
+  chart.setRange({ barWidth: 7.5, room: 0 });
+  chart.setRange({ from: 100, to: 200, barWidth: 9, room: 2 });
+  assert.deepEqual(engine.followed, [
+    [7.5, 4],
+    [7.5, 0],
+    [9, 2],
+  ]);
+});
+
+test("setRange reads only the fields of the kind of range it was given", () => {
+  const { chart, engine } = createHarness({ timeZone: "local" });
+  const times: [number, number][] = [];
+  engine.onSetRange = (from, to) => {
+    times.push([from, to]);
+    return [];
+  };
+  // Times that a view which follows ignores mustn't reach the time zone either.
+  const both = { from: Number.NaN, to: Number.NaN, barWidth: 7.5 };
+  chart.setRange(both);
+  assert.equal(engine.zones.length, 0, "no time zone to cover");
+  const noWidth = { from: 100, to: 200, barWidth: undefined };
+  chart.setRange(noWidth as unknown as { from: number; to: number });
+  assert.deepEqual(times, [[100, 200]], "a bar width of undefined is none");
+});
+
+test("setRange refuses what isn't a range and the chart goes on", () => {
+  const { chart, engine } = createHarness();
+  for (const given of ["all", 5, undefined]) {
+    assert.throws(
+      () => chart.setRange(given as unknown as null),
+      (thrown: unknown) =>
+        thrown instanceof ChartError && thrown.message === `a range is an object or null, not ${given}`,
+    );
+  }
+  chart.setRange({ barWidth: 7.5 });
+  assert.equal(engine.followed.length, 1, "it still takes calls");
 });
 
 test("checkOptions validates engine, mode, timeZone, wheel and legend upfront", () => {

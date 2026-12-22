@@ -1,6 +1,6 @@
 use achart_core::{NodeId, PaneId, SeriesId};
 use achart_draw::theme::{ColorToken, Token};
-use achart_web::{Click, CrosshairAt, Event, ThemeWarning, TimeRange};
+use achart_web::{Click, CrosshairAt, Event, Latest, ShownRange, ThemeWarning, TimeRange};
 
 use super::{Value, counted, event, events, id_from_js, js_id, js_node_id, warnings, whole_number};
 
@@ -125,8 +125,24 @@ fn range_older_and_error_events_are_arrays_with_their_kind_first() {
     let cases = [
         (Event::Range(None), list(["range".into(), Value::Null])),
         (
-            Event::Range(Some(range)),
+            Event::Range(Some(ShownRange {
+                times: range,
+                latest: None,
+            })),
             list(["range".into(), 0.0.into(), 180_000.0.into()]),
+        ),
+        (
+            Event::Range(Some(ShownRange {
+                times: range,
+                latest: Some(Latest::new(7.5, 4.0).unwrap()),
+            })),
+            list([
+                "range".into(),
+                0.0.into(),
+                180_000.0.into(),
+                7.5.into(),
+                4.0.into(),
+            ]),
         ),
         (
             Event::Older {

@@ -24,7 +24,7 @@ mod theme;
 mod time;
 
 pub use error::WebError;
-pub use event::{Click, CrosshairAt, Event, Reaction, Redraw, TimeRange};
+pub use event::{Click, CrosshairAt, Event, Reaction, Redraw, ShownRange, TimeRange};
 pub use feed::{FEED_KIND, FEED_SETTINGS_VERSION, FeedError, FeedSchema, Rows, TIME_COLUMN};
 pub use session::{Session, SettingsSchemas};
 pub use theme::{ThemeError, ThemeText, ThemeWarning};
@@ -38,7 +38,9 @@ pub use achart_draw::Point;
 pub use achart_draw::input;
 pub use achart_draw::theme::Mode;
 pub use achart_frontend_canvas::{Canvas2d, LineCap, TextSize};
-pub use achart_view::{Clock, DateOrder, Grouping, Locale, OffsetChange, ZoneError, ZoneOffsets};
+pub use achart_view::{
+    Clock, DateOrder, Grouping, Latest, LatestError, Locale, OffsetChange, ZoneError, ZoneOffsets,
+};
 
 use achart_abi::SettingsCodec as _;
 use achart_core::Settings;

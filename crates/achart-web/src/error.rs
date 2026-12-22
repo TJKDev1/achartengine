@@ -4,7 +4,7 @@ use std::fmt;
 
 use achart_abi::settings_schema::InvalidSettings;
 use achart_core::{ConnectError, NodeError, NodeId, PaneId, SeriesId};
-use achart_view::LayoutError;
+use achart_view::{LatestError, LayoutError};
 
 use crate::feed::FeedError;
 use crate::theme::ThemeError;
@@ -54,6 +54,8 @@ pub enum WebError {
         /// The end given.
         to: f64,
     },
+    /// The bar width isn't finite and above 0, or the room isn't finite and at least 0.
+    BadLatest(LatestError),
     /// A size isn't a finite number of pixels, at least 0.
     BadSize {
         /// The width given.
@@ -96,6 +98,7 @@ impl fmt::Display for WebError {
                 plain_f64(*from),
                 plain_f64(*to)
             ),
+            Self::BadLatest(error) => write!(f, "{error}"),
             Self::BadSize { width, height } => write!(
                 f,
                 "a chart can't be {} by {} pixels: a size is a finite number, at least 0",

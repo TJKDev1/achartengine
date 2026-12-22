@@ -21,6 +21,7 @@ import type {
   Indicator,
   IndicatorKind,
   Input,
+  LatestRange,
   LineSeries,
   Mode,
   Pane,
@@ -34,9 +35,20 @@ import type {
   Source,
   ThemeInput,
   ThemeWarning,
-  Time,
+  TimeRange,
 } from "./types.ts";
 import { LocalZone } from "./zone.ts";
+
+/** `LatestRange.room` if the page gives none. */
+const DEFAULT_ROOM = 4;
+
+/**
+ * Whether `range` follows the newest rows. A `range` event of a view that follows has times too,
+ * and its bar width wins.
+ */
+function isLatest(range: TimeRange | LatestRange): range is LatestRange {
+  return "barWidth" in range && range.barWidth !== undefined;
+}
 
 /** Attaches listeners and observers to a canvas; defaults to `bindDom`. */
 export type DomBinder = (
@@ -259,11 +271,20 @@ export class LiteChart implements Chart {
     this.#applyMode();
   }
 
-  setRange(range: { from: Time; to: Time } | null): void {
-    const events = this.#call((engine) =>
-      range === null ? engine.showAll() : engine.setRange(range.from, range.to),
-    );
-    if (range !== null) {
+  setRange(range: TimeRange | LatestRange | null): void {
+    // Checked here, since an exception inside `#call` stops the chart.
+    if (typeof range !== "object") {
+      throw new ChartError(`a range is an object or null, not ${String(range)}`);
+    }
+    const events = this.#call((engine) => {
+      if (range === null) {
+        return engine.showAll();
+      }
+      return isLatest(range)
+        ? engine.follow(range.barWidth, range.room ?? DEFAULT_ROOM)
+        : engine.setRange(range.from, range.to);
+    });
+    if (range !== null && !isLatest(range)) {
       this.#coverZoneSpan(range.from, range.to);
     }
     this.#dispatchAndDraw(events);
