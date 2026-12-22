@@ -5,7 +5,16 @@ use achart_host::StorageBackend as _;
 
 use crate::tests::empty_folder;
 
-use super::{FileStorage, PARTIAL_FILE, STORE_FILE, Store, decode, encode};
+use super::{FileStorage, PARTIAL_FILE, STORE_FILE, Store, Stores, decode, encode};
+
+/// `plugin`'s value under `key`, for the tests of what keeps stores.
+pub(crate) fn value(
+    storage: &mut FileStorage,
+    plugin: &str,
+    key: &str,
+) -> Result<Option<Vec<u8>>, achart_abi::HostError> {
+    storage.get(plugin, key)
+}
 
 #[test]
 fn a_store_reads_back_what_it_kept_after_the_app_restarts() {
@@ -328,12 +337,39 @@ fn a_failed_clear_blocks_reads_until_cleared_cleanly() {
     assert!(storage.clear("test.a").is_err(), "clear fails again");
     assert!(storage.get("test.a", "k").is_err(), "blocked again");
     let other = empty_folder("clear-switch");
-    storage.switch_to(other.clone());
+    let _old = storage.switch_to(Stores::new(other.clone(), None));
     assert_eq!(
         storage.get("test.a", "k").unwrap(),
         None,
         "the new folder starts clean"
     );
     assert!(!other.exists(), "reading an empty folder writes nothing");
+    fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn only_a_workspaces_stores_folder_gets_lock_files() {
+    let folder = empty_folder("lock-files");
+    for (name, locked) in [("catalogs", false), ("plugins", true), ("stores-2", true)] {
+        let mut storage = FileStorage::new(folder.join(name), 1000);
+        storage.set("test.a", "k".into(), vec![1]).unwrap();
+        let in_use = folder.join(name).join(crate::locks::IN_USE_FILE);
+        assert_eq!(in_use.exists(), locked, "{name}");
+        let workspace = folder.join(crate::locks::LOCK_FILE);
+        assert_eq!(workspace.exists(), locked, "{name}");
+    }
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_store_no_save_keeps_whole_starts_again_when_its_folder_goes() {
+    let folder = empty_folder("untracked");
+    let mut storage = FileStorage::new(&folder, 1000);
+    storage.set("test.a", "k".into(), vec![1]).unwrap();
+    fs::remove_dir_all(&folder).unwrap();
+    assert_eq!(storage.get("test.b", "k").unwrap(), None);
+    storage.set("test.a", "l".into(), vec![2]).unwrap();
+    let mut restarted = FileStorage::new(&folder, 1000);
+    assert_eq!(restarted.keys("test.a").unwrap(), ["k", "l"]);
     fs::remove_dir_all(&folder).unwrap();
 }

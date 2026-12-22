@@ -1,7 +1,7 @@
 //! A [`Workspace`] as the JSON value of the current format version.
 
 use alloc::format;
-use alloc::string::String;
+use alloc::string::{String, ToString as _};
 use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt::Write as _;
@@ -32,6 +32,7 @@ pub(crate) fn workspace(workspace: &Workspace) -> Json {
     let [windows, charts, series, layers] = graph_state(graph);
     object([
         ("version", number(FORMAT_VERSION)),
+        ("stores", Json::Str(workspace.stores.to_string())),
         ("seed", number(graph.seed)),
         ("nodes", Json::Array(nodes)),
         (

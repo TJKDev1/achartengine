@@ -59,6 +59,7 @@ fn through_json(graph: &Graph) -> Graph {
         graph: graph.save(),
         windows: Vec::new(),
         shells: BTreeMap::new(),
+        stores: achart_workspace::StoresFolder::Plugins,
     };
     let read = Workspace::from_json(&workspace.to_json()).unwrap();
     assert_eq!(read.warnings, [], "round-trip leaves no warnings");

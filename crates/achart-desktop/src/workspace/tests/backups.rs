@@ -374,3 +374,34 @@ fn unreadable_and_newer_rules_do_not_report_losses() {
     assert!(!folder.join(BACKUP).exists());
     fs::remove_dir_all(folder).unwrap();
 }
+
+#[test]
+fn a_crash_leaves_a_whole_backup_or_none_and_the_next_save_goes_through() {
+    for at in 0.. {
+        let folder = empty_folder("workspace-backup-crash");
+        let mut host = open_old(&folder);
+        let path = folder.join(WORKSPACE_FILE);
+        let original = fs::read(&path).unwrap();
+        edit(&mut host, "BTC");
+        host.disk.fault.replace(crate::disk::fault::Fault {
+            at: Some(at),
+            crash: true,
+            ..Default::default()
+        });
+        let finished = host.save_workspace(&folder, &[]).is_ok();
+        let steps = host.disk.fault.take().log.len();
+        let backup = folder.join(BACKUP);
+        if backup.exists() {
+            assert_eq!(fs::read(&backup).unwrap(), original, "step {at}");
+        }
+        if fs::read(&path).unwrap() != original {
+            assert!(backup.exists(), "step {at}: replaced without a backup");
+        }
+        host.save_workspace(&folder, &[]).unwrap();
+        assert_eq!(fs::read(&backup).unwrap(), original, "step {at}");
+        fs::remove_dir_all(folder).unwrap();
+        if finished && at >= steps {
+            break;
+        }
+    }
+}
