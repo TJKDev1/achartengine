@@ -1,9 +1,9 @@
 //! The candlestick series: a body from open to close and a wick from high to low for each bar.
 
 use achart_core::Dataset;
-use achart_core::settings::{Settings, StaticField, StaticGroup, StaticSettingsSchema};
+use achart_core::settings::{Setting, Settings, StaticField, StaticGroup, StaticSettingsSchema};
 use achart_draw::theme::{ColorToken, LengthToken};
-use achart_draw::{Command, Dash, Length, Paint, Point, Rect, Stroke};
+use achart_draw::{Color, Command, Dash, Length, Paint, Point, Rect, Stroke};
 use achart_view::{Frame, XScale};
 use alloc::vec::Vec;
 
@@ -96,8 +96,9 @@ pub fn candles(
 /// The candle series as a [`Series`]: [`candles()`] of its one input, in the theme's candle
 /// colours unless overridden by settings.
 ///
-/// Its settings are `body_fraction` (0.7 unless set), `up_body`, `up_border`, `up_wick`,
-/// `down_body`, `down_border` and `down_wick` (the theme's candle colour tokens unless set). The
+/// Its settings are `body_fraction` (0.7 unless set), `hollow` (off unless set), `up_body`,
+/// `up_border`, `up_wick`, `down_body`, `down_border` and `down_wick` (the theme's candle colour
+/// tokens unless set). With `hollow` on, up bodies are unfilled whatever `up_body` is. The
 /// axis fits the highs and lows, and the legend shows the open, high, low and close. Each candle
 /// is a hit shape from its high to its low, as wide as its body, naming the last bar it merges.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -109,6 +110,8 @@ impl Candles {
         "Style",
         &[
             StaticField::f64("body_fraction", "Body width", 0.7, 0.0..=1.0, 0.05),
+            StaticField::bool("hollow", "Hollow up candles", false)
+                .with_keywords(&["filled", "body"]),
             StaticField::colour("up_body", "Up body", "{color.candle-up-body}").primary(),
             StaticField::colour("up_border", "Up border", "{color.candle-up-border}"),
             StaticField::colour("up_wick", "Up wick", "{color.candle-up-wick}"),
@@ -118,6 +121,14 @@ impl Candles {
         ],
     )]);
 }
+
+/// The body paint of a hollow candle.
+const NO_FILL: Paint = Paint::Color(Color {
+    r: 0,
+    g: 0,
+    b: 0,
+    a: 0,
+});
 
 impl Series for Candles {
     fn settings(&self) -> StaticSettingsSchema {
@@ -134,9 +145,15 @@ impl Series for Candles {
         inputs: &[&Dataset],
         frame: &Frame,
     ) -> Result<Drawn, SeriesError> {
+        // A workspace saved before this setting may hold series without it, which must still draw.
+        let hollow = settings.get("hollow") == Some(&Setting::Bool(true));
         let style = CandleStyle {
             up: CandleColors {
-                body: paint_setting(settings, "up_body")?,
+                body: if hollow {
+                    NO_FILL
+                } else {
+                    paint_setting(settings, "up_body")?
+                },
                 border: paint_setting(settings, "up_border")?,
                 wick: paint_setting(settings, "up_wick")?,
             },
