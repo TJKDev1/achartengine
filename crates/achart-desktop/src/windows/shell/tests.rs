@@ -4,7 +4,6 @@ use achart_abi::commands::{
 use achart_abi::panel::{Cursor, Event};
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Duration;
 
 use achart_abi::shell::{Item, KeyboardTarget, ShellViewed};
 use achart_chart::ChartView;
@@ -25,6 +24,7 @@ use winit::dpi::LogicalSize;
 
 use super::{Arranged, Frame, Target, is_paste, is_paste_on, node_number, window_view};
 use crate::YourDefaults;
+use crate::host::HUNG_VIEW_TICKS;
 use crate::host::tests::{host, no_settings, wasm};
 use crate::keymap::PrimaryModifier;
 use crate::tests::empty_folder;
@@ -1594,11 +1594,27 @@ fn follow_shell_asks_for_a_redraw_only_for_windows_that_have_not_drawn_since() {
 }
 
 #[test]
-fn a_view_past_its_deadline_fails_the_shell() {
+fn a_late_view_keeps_the_shell_and_is_logged() {
+    let mut app = App::new("shell-late", true);
+    let (key, _) = app.chart_window();
+    app.host.tick_during_views(HUNG_VIEW_TICKS - 1);
+    app.draw(key);
+    assert_eq!(app.host.shell_failure(), None, "one tick short");
+    let logged = app.logged();
+    assert!(
+        logged
+            .iter()
+            .any(|line| line.contains("late Views so far: 1")),
+        "{logged:?}"
+    );
+}
+
+#[test]
+fn a_hung_view_fails_the_shell() {
     let mut app = App::new("shell-deadline", true);
     let (key, _) = app.chart_window();
     app.draw(key);
-    app.host.watch_views_every(Some(Duration::from_micros(100)));
+    app.host.tick_during_views(HUNG_VIEW_TICKS);
     assert!(app.host.shell_command(WindowId(key.0), "spin"));
     app.draw(key);
     assert_eq!(
@@ -1606,7 +1622,13 @@ fn a_view_past_its_deadline_fails_the_shell() {
         Some(&ShellFailure::Trapped(PluginError::DeadlineExceeded)),
         "the watch stopped it, not its fuel"
     );
-    app.host.watch_views_every(None);
+    let logged = app.logged();
+    assert!(
+        logged
+            .iter()
+            .any(|line| line.contains("past its deadline of 2000 ms")),
+        "the log says why: {logged:?}"
+    );
 }
 
 #[test]
