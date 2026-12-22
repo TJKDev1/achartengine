@@ -2826,6 +2826,7 @@ impl achart_desktop::Host
 pub fn achart_desktop::Host::followed_preset(&self, achart_core::graph::NodeId) -> core::option::Option<achart_host::settings_stack::check::PresetId>
 impl achart_desktop::Host
 pub fn achart_desktop::Host::fonts(&self) -> core::option::Option<&alloc::rcs::arc::Arc<achart_text::registry::FontRegistry>>
+pub fn achart_desktop::Host::missing_families(&self) -> &[alloc::string::String]
 pub fn achart_desktop::Host::set_fonts(&mut self, alloc::rcs::arc::Arc<achart_text::registry::FontRegistry>)
 impl achart_desktop::Host
 pub fn achart_desktop::Host::form_without_node<'a>(&'a self, &achart_desktop::FormWithoutNode<'_>, achart_host::settings_form::View, core::option::Option<&'a achart_core::schema::Schema>) -> core::result::Result<achart_desktop::PluginForm<'a>, achart_desktop::StackError>
