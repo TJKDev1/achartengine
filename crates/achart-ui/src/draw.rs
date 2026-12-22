@@ -13,6 +13,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use achart_draw::semantic::Sort;
+#[cfg(feature = "decorations")]
+use achart_draw::shadow;
 use achart_draw::theme::{ColorToken, FontToken, LengthToken, WeightToken};
 use achart_draw::{Command, Dash, Font, Length, Paint, Point, Rect, Stroke, Weight};
 
@@ -496,10 +498,11 @@ impl Painter<'_, '_> {
         #[cfg(feature = "decorations")]
         if let TextStyle::Bullet(dot) = text.style {
             let diameter = self.ctx.dot_size();
-            // Centre the square on the first line's lowercase letters.
+            // Centre the dot on the first line's lowercase letters.
             let centre = top + ascent - self.ctx.length(size) * 0.3;
-            self.push(fill(
+            self.push(rounded_fill(
                 dot,
+                self.ctx.length(LengthToken::LargeRadius),
                 Rect {
                     x: rect.x,
                     y: centre - diameter / 2.0,
@@ -517,14 +520,10 @@ impl Painter<'_, '_> {
         #[cfg(feature = "decorations")]
         if text.style == TextStyle::Tag {
             let width = lines.iter().map(|(_, width)| *width).fold(0.0, f32::max);
-            self.push(outline(
-                ColorToken::Border,
-                LengthToken::ThinLineWidth,
-                Rect {
-                    width: width + 2.0 * left,
-                    ..rect
-                },
-            ));
+            self.push(self.rounded_border(Rect {
+                width: width + 2.0 * left,
+                ..rect
+            }));
         }
         let rule = self.ctx.length(LengthToken::HeadingRuleWidth);
         if text.style == TextStyle::Heading && rule > 0.0 {
@@ -535,6 +534,29 @@ impl Painter<'_, '_> {
                 height: rule,
             };
             self.push(fill(ColorToken::HeadingRule, bar));
+        }
+    }
+
+    /// A thin `color.border` line just inside `rect`'s edge, with corners of `radius.large`.
+    #[cfg(feature = "decorations")]
+    fn rounded_border(&self, rect: Rect) -> Command {
+        let radius = self.ctx.length(LengthToken::LargeRadius);
+        if radius <= 0.0 {
+            return outline(ColorToken::Border, LengthToken::ThinLineWidth, rect);
+        }
+        // A polyline is centred on its points, so move them in by half the line's width.
+        let inset = self.ctx.length(LengthToken::ThinLineWidth) / 2.0;
+        let middle = Rect {
+            x: rect.x + inset,
+            y: rect.y + inset,
+            width: rect.width - 2.0 * inset,
+            height: rect.height - 2.0 * inset,
+        };
+        let mut points = shadow::rounded_outline(middle, radius - inset);
+        points.extend(points.first().copied());
+        Command::Polyline {
+            stroke: stroke(ColorToken::Border, LengthToken::ThinLineWidth),
+            points,
         }
     }
 
@@ -1660,6 +1682,19 @@ fn fill(color: impl Into<Paint>, rect: Rect) -> Command {
     Command::FillRects {
         color: color.into(),
         rects: vec![rect],
+    }
+}
+
+/// `rect` filled with `color`, with corners of `radius`, which stops at half the shorter side.
+#[cfg(feature = "decorations")]
+fn rounded_fill(color: ColorToken, radius: f32, rect: Rect) -> Command {
+    if radius <= 0.0 {
+        return fill(color, rect);
+    }
+    let centre = Point::new(rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
+    Command::FillTriangles {
+        color: color.into(),
+        triangles: shadow::fan(centre, &shadow::rounded_outline(rect, radius)),
     }
 }
 
