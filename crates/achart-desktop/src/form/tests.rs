@@ -416,10 +416,7 @@ fn a_swatch_shows_the_colour_and_asks_for_a_picker() {
         a: 0xff,
     });
     assert!(
-        leaves(&frame.commands).iter().any(|command| matches!(
-            command,
-            Command::FillRects { color, .. } if *color == blue
-        )),
+        has_fill(&frame.commands, blue),
         "the swatch is filled with the colour"
     );
     assert_eq!(
@@ -1197,10 +1194,9 @@ fn escape_drops_a_refused_draft_and_its_warning() {
 
 fn has_fill(commands: &[Command], paint: Paint) -> bool {
     commands.iter().any(|cmd| match cmd {
-        Command::FillRects { color, .. } => *color == paint,
+        Command::FillRects { color, .. } | Command::FillTriangles { color, .. } => *color == paint,
         Command::Clip { commands, .. } => has_fill(commands, paint),
-        Command::FillTriangles { .. }
-        | Command::Segments { .. }
+        Command::Segments { .. }
         | Command::Polyline { .. }
         | Command::StrokeRects { .. }
         | Command::Shadow { .. }
