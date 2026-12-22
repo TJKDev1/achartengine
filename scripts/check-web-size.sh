@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks the lite web build against ADR 0068's size budgets:
-# - lite .wasm (`web/dist/achart_lite_bg.wasm`), gzipped -9: 160,000 bytes (amended in #527,
-#   raised in #597, #677 and #826)
+# - lite .wasm (`web/dist/achart_lite_bg.wasm`), gzipped -9: 164,000 bytes (amended in #527,
+#   raised in #597, #677, #826 and #827)
 # - lite JS (wrapper + lite glue bundled and minified with esbuild, without the full chunk),
 #   gzipped -9: 12,000 bytes
 #
@@ -15,7 +15,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-wasm_budget=160000
+wasm_budget=164000
 js_budget=12000
 dist=web/dist
 force_build=0

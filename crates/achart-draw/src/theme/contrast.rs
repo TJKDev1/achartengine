@@ -6,7 +6,10 @@ use alloc::vec::Vec;
 
 use super::token_map::TokenMap;
 use super::{ColorToken, Resolved, Theme, Token, Warning};
-use crate::{Color, Oklab};
+use crate::{Color, Oklab, Paint};
+
+/// The contrast text needs with what it's drawn on (WCAG 1.4.3).
+const MIN_TEXT_CONTRAST: f64 = 4.5;
 
 /// Text needs 4.5 to 1 against what it's drawn on (WCAG 1.4.3), and the marks of data,
 /// drawings and controls need 3 to 1 (WCAG 1.4.11). These colours are drawn on every step of the
@@ -197,6 +200,37 @@ pub(super) fn check(color: impl Fn(ColorToken, u8) -> Color) -> Vec<Warning> {
     warnings
 }
 
+/// The paint for text on `fill`, which lies over `surface`, with `color` giving a token's colour:
+/// see [`Theme::ink_on`](super::Theme::ink_on).
+pub(super) fn ink(fill: Color, surface: Color, color: impl Fn(ColorToken) -> Color) -> Paint {
+    let fill = over(fill, surface);
+    let readable = |token| {
+        let ink = color(token);
+        // A see-through ink counts as unreadable, since what lies under it shows.
+        if ink.a == u8::MAX {
+            contrast(ink, fill)
+        } else {
+            0.0
+        }
+    };
+    let (text, background) = (readable(ColorToken::Text), readable(ColorToken::Background));
+    if !below_minimum(text.max(background), MIN_TEXT_CONTRAST) {
+        return Paint::Token(if text > background {
+            ColorToken::Text
+        } else {
+            ColorToken::Background
+        });
+    }
+    // Every opaque colour has at least sqrt(21), about 4.58 to 1, against one of the two.
+    let black = Color::rgb(0, 0, 0);
+    let white = Color::rgb(255, 255, 255);
+    if contrast(black, fill) >= contrast(white, fill) {
+        Paint::Color(black)
+    } else {
+        Paint::Color(white)
+    }
+}
+
 /// The least distance in OKLab between a mark of live or paper trading and any other colour.
 const LEAST_MARK_DISTANCE: f64 = 0.1;
 
@@ -313,7 +347,7 @@ fn color_or_black(table: &TokenMap<Resolved>, token: ColorToken) -> Color {
 }
 
 /// WCAG 2's contrast ratio between two opaque colours, from 1 (the same) to 21 (black on white).
-pub(super) fn contrast(a: Color, b: Color) -> f64 {
+pub(crate) fn contrast(a: Color, b: Color) -> f64 {
     let (a, b) = (luminance(a), luminance(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }

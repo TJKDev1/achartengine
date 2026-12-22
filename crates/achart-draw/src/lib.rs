@@ -222,6 +222,13 @@ impl Color {
     pub fn parse(text: &str) -> Option<Self> {
         theme::parse_color(text)
     }
+
+    /// WCAG 2's contrast ratio with `other`, from 1 (the same) to 21 (black on white). It reads
+    /// both colours as opaque.
+    #[must_use]
+    pub fn contrast(self, other: Self) -> f64 {
+        theme::contrast(self, other)
+    }
 }
 
 /// A colour, given as a value or as a token the theme resolves when the host draws.

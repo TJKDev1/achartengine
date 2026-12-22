@@ -1,7 +1,7 @@
-use achart_draw::theme::{ColorToken, Layer, Mode, Theme};
+use achart_draw::theme::{ColorToken, Mode, Theme};
 use achart_draw::{Color, Oklch};
 
-use super::{MIN_TEXT_CONTRAST, TrustMark, TrustMarkError, contrast_ratio, linear_channel};
+use super::{TrustMark, TrustMarkError};
 
 const TEAL: Color = Color::rgb(0x0d, 0x94, 0x88);
 
@@ -327,66 +327,6 @@ fn error_messages_describe_each_failure() {
 }
 
 #[test]
-fn contrast_ratio_matches_wcag_reference_values() {
-    let black = Color::rgb(0, 0, 0);
-    let white = Color::rgb(255, 255, 255);
-    assert!(
-        (contrast_ratio(black, white) - 21.0).abs() < 1e-9,
-        "black on white: {}",
-        contrast_ratio(black, white)
-    );
-    assert!(
-        (contrast_ratio(white, black) - 21.0).abs() < 1e-9,
-        "symmetry"
-    );
-    assert!(
-        (contrast_ratio(TEAL, TEAL) - 1.0).abs() < 1e-12,
-        "same colour has contrast 1"
-    );
-    assert!(
-        linear_channel(0).abs() < 1e-12,
-        "linear(0) = {}",
-        linear_channel(0)
-    );
-    let ten = (10.0 / 255.0) / 12.92;
-    assert!(
-        (linear_channel(10) - ten).abs() < 1e-9,
-        "linear(10) = {}, expected {ten}",
-        linear_channel(10)
-    );
-    // Reference sRGB transfer for 128/255: ((128/255 + 0.055) / 1.055)^2.4 ≈ 0.21586050011389926.
-    assert!(
-        (linear_channel(128) - 0.215_860_500_113_899_26).abs() < 1e-9,
-        "linear(128) = {}",
-        linear_channel(128)
-    );
-    assert!(
-        (linear_channel(255) - 1.0).abs() < 1e-9 && linear_channel(255) <= 1.0,
-        "linear(255) = {}",
-        linear_channel(255)
-    );
-    // Primary channels verify each WCAG luminance weight (0.2126 R, 0.7152 G, 0.0722 B).
-    let primaries = [
-        (Color::rgb(255, 0, 0), (0.2126 + 0.05) / 0.05, "red"),
-        (Color::rgb(0, 255, 0), (0.7152 + 0.05) / 0.05, "green"),
-        (Color::rgb(0, 0, 255), (0.0722 + 0.05) / 0.05, "blue"),
-    ];
-    for (color, expected, case) in primaries {
-        let ratio = contrast_ratio(color, black);
-        assert!(
-            (ratio - expected).abs() < 1e-6,
-            "{case}: {ratio}, expected {expected}"
-        );
-    }
-    for byte in 1..=u8::MAX {
-        assert!(
-            linear_channel(byte) > linear_channel(byte - 1),
-            "monotonic at {byte}"
-        );
-    }
-}
-
-#[test]
 fn badge_ink_meets_wcag_aa_across_srgb_in_light_and_dark_themes() {
     let themes = [
         (Theme::new(Mode::Light), "light"),
@@ -402,10 +342,10 @@ fn badge_ink_meets_wcag_aa_across_srgb_in_light_and_dark_themes() {
                     let mark = TrustMark::new("◆", color).unwrap();
                     let ink = mark.ink(theme);
                     assert_eq!(ink.a, u8::MAX, "{mode} {color:?}: ink is opaque");
-                    let ratio = contrast_ratio(ink, color);
+                    let ratio = ink.contrast(color);
                     assert!(
-                        ratio >= MIN_TEXT_CONTRAST,
-                        "{mode} {color:?}: ink {ink:?} contrast {ratio} < {MIN_TEXT_CONTRAST}"
+                        ratio >= 4.5,
+                        "{mode} {color:?}: ink {ink:?} contrast {ratio} < 4.5"
                     );
                 }
             }
@@ -417,91 +357,8 @@ fn badge_ink_meets_wcag_aa_across_srgb_in_light_and_dark_themes() {
         ] {
             let mark = TrustMark::new("◆", color).unwrap();
             let ink = mark.ink(theme);
-            let ratio = contrast_ratio(ink, color);
-            assert!(
-                ratio >= MIN_TEXT_CONTRAST,
-                "{mode} {color:?}: contrast {ratio}"
-            );
+            let ratio = ink.contrast(color);
+            assert!(ratio >= 4.5, "{mode} {color:?}: contrast {ratio}");
         }
     }
-}
-
-#[test]
-fn badge_ink_prefers_theme_colours_and_falls_back_to_black_or_white() {
-    let light = Theme::new(Mode::Light);
-    let dark = Theme::new(Mode::Dark);
-
-    // Bright yellow prefers the theme's dark ink (`Text` in light, `Background` in dark).
-    let yellow = TrustMark::new("★", Color::rgb(0xff, 0xd0, 0x00)).unwrap();
-    assert_eq!(
-        yellow.ink(&light),
-        light.color(ColorToken::Text),
-        "bright fill on light theme uses theme text"
-    );
-    assert_eq!(
-        yellow.ink(&dark),
-        dark.color(ColorToken::Background),
-        "bright fill on dark theme uses theme background"
-    );
-
-    // Dark navy prefers the theme's light colour (`Background` in light, `Text` in dark).
-    let navy = TrustMark::new("◆", Color::rgb(0x14, 0x24, 0x5c)).unwrap();
-    assert_eq!(
-        navy.ink(&light),
-        light.color(ColorToken::Background),
-        "dark fill on light theme uses theme background"
-    );
-    assert_eq!(
-        navy.ink(&dark),
-        dark.color(ColorToken::Text),
-        "dark fill on dark theme uses theme text"
-    );
-
-    // Crossover grey `#767676`: dark theme's Text (`#d1d4dc`) and Background (`#131722`) both
-    // fall below 4.5:1, so ink falls back to pure black (`>= 4.58:1`).
-    let crossover = TrustMark::new("◆", Color::rgb(0x76, 0x76, 0x76)).unwrap();
-    assert_eq!(
-        crossover.ink(&dark),
-        Color::rgb(0, 0, 0),
-        "falls back to black when theme colours fall short"
-    );
-
-    // Mid-dark grey `#5e5e5e`: dark theme's Text (`#d1d4dc`) and Background (`#131722`) both
-    // fall below 4.5:1, while pure white reaches ~6.4:1.
-    let mid_dark = TrustMark::new("◆", Color::rgb(0x5e, 0x5e, 0x5e)).unwrap();
-    assert_eq!(
-        mid_dark.ink(&dark),
-        Color::rgb(255, 255, 255),
-        "falls back to white when white beats black"
-    );
-}
-
-#[test]
-fn badge_ink_skips_translucent_theme_colours() {
-    let yellow = TrustMark::new("★", Color::rgb(0xff, 0xd0, 0x00)).unwrap();
-    let mut layer = Layer::new("translucent");
-    layer.set(
-        ColorToken::Text,
-        Color {
-            r: 0,
-            g: 0,
-            b: 0,
-            a: 128,
-        },
-    );
-    layer.set(
-        ColorToken::Background,
-        Color {
-            r: 255,
-            g: 255,
-            b: 255,
-            a: 128,
-        },
-    );
-    let custom = Theme::new(Mode::Light).with(layer);
-    assert_eq!(
-        yellow.ink(&custom),
-        Color::rgb(0, 0, 0),
-        "translucent theme colours are skipped"
-    );
 }

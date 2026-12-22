@@ -289,6 +289,8 @@ fn chart_parts_name_their_tokens() {
             | Part::ValueLabels(_)
             | Part::PaneDividers
             | Part::TimeLabels
+            | Part::LastPriceLine(_)
+            | Part::ValueTag(_)
             | Part::Legend(_) => None,
         };
         assert_eq!(found.part.series(), series, "{case}: its series");
@@ -326,7 +328,7 @@ fn each_legend_line_names_its_series() {
     let legend = commands
         .iter()
         .filter_map(|command| match command {
-            Command::Text { origin, color, .. } if *color != ColorToken::AxisText.into() => {
+            Command::Text { origin, color, .. } if *color == ColorToken::Line.into() => {
                 Some(Point::new(origin.x + 3.0, origin.y - 3.0))
             }
             Command::FillRects { .. }

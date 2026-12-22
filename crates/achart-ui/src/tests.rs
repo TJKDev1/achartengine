@@ -25,6 +25,7 @@ mod looks;
 mod measuring;
 mod menu;
 mod roles;
+mod rounded;
 #[cfg(feature = "row-parts")]
 mod rows;
 mod search;
