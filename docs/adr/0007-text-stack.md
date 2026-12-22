@@ -80,5 +80,4 @@ faces used, or the first face's metrics for empty text. This means a label can g
 when its text needs a different face. Unused fallback fonts do not affect its height.
 
 Placement pairs each glyph with the prepared font that draws it. A renderer caching masks
-across fonts needs both the font id and the glyph key. The native renderers still use
-bundled Inter until they take selections from the app.
+across fonts needs both the font id and the glyph key.

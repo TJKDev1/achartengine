@@ -48,6 +48,7 @@ impl !core::panic::unwind_safe::UnwindSafe for achart_render_cpu::CpuMeasure
 pub struct achart_render_cpu::Image
 impl achart_render_cpu::Image
 pub fn achart_render_cpu::Image::height(&self) -> u32
+pub fn achart_render_cpu::Image::missing_families(&self) -> &[alloc::string::String]
 pub fn achart_render_cpu::Image::pixel(&self, u32, u32) -> core::option::Option<achart_draw::Color>
 pub fn achart_render_cpu::Image::to_png(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_render_cpu::RenderError>
 pub fn achart_render_cpu::Image::width(&self) -> u32
@@ -57,7 +58,6 @@ impl core::cmp::PartialEq for achart_render_cpu::Image
 pub fn achart_render_cpu::Image::eq(&self, &Self) -> bool
 impl core::fmt::Debug for achart_render_cpu::Image
 pub fn achart_render_cpu::Image::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for achart_render_cpu::Image
 impl core::marker::Forget for achart_render_cpu::Image
 impl core::marker::Freeze for achart_render_cpu::Image
 impl core::marker::Move for achart_render_cpu::Image
