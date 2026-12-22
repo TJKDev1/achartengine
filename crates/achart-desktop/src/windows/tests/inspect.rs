@@ -6,7 +6,7 @@ use achart_chart::testing::{AXIS, PANE, leaves};
 use achart_core::{Placement, Series, SeriesId};
 use achart_draw::Point;
 use achart_draw::theme::{Layer, LengthToken, Mode, Origin, Theme, Token};
-use achart_draw::{Color, Rect};
+use achart_draw::{Color, Dash, Rect};
 use achart_series::{Histogram, Line, Series as _};
 
 use super::*;
@@ -186,7 +186,9 @@ fn on_the_divider(commands: &[Command]) -> Point {
     commands
         .iter()
         .find_map(|command| match command {
-            Command::Segments { stroke, segments } if stroke.color == ColorToken::Grid.into() => {
+            Command::Segments { stroke, segments }
+                if stroke.color == ColorToken::Grid.into() && stroke.dash == Dash::SOLID =>
+            {
                 segments
                     .first()
                     .map(|[a, b]| Point::new(f32::midpoint(a.x, b.x), a.y))
@@ -374,7 +376,7 @@ fn tokens_name_the_window_and_chart_theme_layers_that_set_them() {
 }
 
 #[test]
-fn the_background_and_the_grid_name_their_tokens_and_no_setting() {
+fn the_background_and_the_divider_name_their_tokens_and_no_setting() {
     let mut bars = Bars::new("inspect-chart-parts");
     let commands = bars.draw();
     let divider = on_the_divider(&commands);

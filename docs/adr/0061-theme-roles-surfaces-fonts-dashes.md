@@ -272,9 +272,15 @@ a serif. The frontend draws each character in the first family in the list that 
 the registered families in the order the app first registered them. Each family contributes
 its closest CSS weight. If none covers the character, the frontend tries the remaining faces
 in registration order before drawing the missing glyph. A
-family the frontend can't find is skipped and appears in the frontend's list of warnings, which the
-app can show next to the theme's. Digits are drawn with tabular figures wherever the font has
+family the frontend can't find is skipped, and native frontends list it so the app can show it
+next to the theme's warnings. Digits are drawn with tabular figures wherever the font has
 them, so prices line up in columns.
+
+The wgpu renderers and the CPU renderer's `Image` have a `missing_families` list for the text
+they drew (#87). `Host::missing_families` on the desktop host checks the themes in use instead,
+so the app learns of a missing family before any text needs it. It leaves out the generic names,
+because the app provides those. A page can't give such a list: Canvas2D doesn't report which
+family it drew with, and `document.fonts.check` returns true for a family that doesn't exist.
 
 For each named family, app fonts and bundled Inter take priority over installed fonts.
 The desktop host enables `system-fonts` by default. It discovers installed fonts on the first

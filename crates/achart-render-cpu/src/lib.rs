@@ -103,15 +103,21 @@ pub fn render_with_fonts(
         ratio: size.scale,
     };
     achart_frontend_canvas::draw(commands, theme, surface, &mut canvas);
-    Ok(Image {
-        pixmap: canvas.into_pixmap(),
-    })
+    let (pixmap, missing) = canvas.finish();
+    Ok(Image { pixmap, missing })
 }
 
-/// A rendered draw list.
-#[derive(Clone, PartialEq)]
+/// A rendered draw list. Two images are equal if their pixels are.
+#[derive(Clone)]
 pub struct Image {
     pixmap: Pixmap,
+    missing: Vec<String>,
+}
+
+impl PartialEq for Image {
+    fn eq(&self, other: &Self) -> bool {
+        self.pixmap == other.pixmap
+    }
 }
 
 impl fmt::Debug for Image {
@@ -151,6 +157,13 @@ impl Image {
             b: pixel.blue(),
             a: pixel.alpha(),
         })
+    }
+
+    /// The named and generic families the text asked for and the registry lacked, once each in
+    /// drawing order. That text is drawn in the next font of its list, or in a fallback.
+    #[must_use]
+    pub fn missing_families(&self) -> &[String] {
+        &self.missing
     }
 
     /// The image as a PNG file: 8-bit RGBA, with no metadata that changes between runs.

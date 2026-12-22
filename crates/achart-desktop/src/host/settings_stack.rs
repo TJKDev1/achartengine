@@ -1696,6 +1696,7 @@ mod without_node;
 pub use chart_add::{AddToChart, AddToChartError, AddedToChart, PaneChoice};
 pub use defaults::{DefaultsError, PreferencesUndoError};
 pub use entry::{EntryError, OpenEntry, OpenedEntry, YourDefaults};
+pub use opening::LoadUpgrade;
 pub use reset::ChartReset;
 pub use without_node::{FormWithoutNode, Narrower, PluginForm};
 

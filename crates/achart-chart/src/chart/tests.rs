@@ -29,6 +29,8 @@ use crate::testing::{
 };
 use crate::{ChartError, SeriesInstance, SeriesInstances, SeriesKinds, Size};
 
+mod grid;
+
 /// A window 280 pixels wide, so the plot spans pixels 24 to 224, with the right axis' labels
 /// beside it: 200 pixels for the 90 ns from the first row to the last. It is 148 pixels tall,
 /// so the plot runs from 24 to 124.
@@ -4157,8 +4159,8 @@ fn short_vertical_area_skips_measuring_ticks() {
     );
 }
 
-/// Draws `chart` with a clone whose `kept` and `axis_fits` caches are emptied, asserting exact
-/// equality against `actual`.
+/// Draws `chart` with a clone whose `kept`, `axis_fits` and `kept_grid` caches are emptied,
+/// asserting exact equality against `actual`.
 fn assert_matches_fresh(
     graph: &Graph,
     chart: &mut ShownChart,
@@ -4169,6 +4171,7 @@ fn assert_matches_fresh(
     let mut fresh = chart.view.clone();
     fresh.kept.clear();
     fresh.axis_fits.clear();
+    fresh.kept_grid = None;
     let expected = fresh
         .draw(graph, &mut chart.series, (chart.id, &chart.chart), size)
         .unwrap();
