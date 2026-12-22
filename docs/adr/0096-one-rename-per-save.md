@@ -86,7 +86,12 @@ deletes a folder only if it can lock that file alone. `.workspace.lock` is held 
 time, and shared by a process while it finds or claims its stores, so no save deletes them in
 between. The system drops the locks of a process that ends. A process that may only read a lock
 file still locks it, but it can't make one, so its stores can go from a folder that no version 9
-save has written to. Its own save then fails instead of writing a workspace without them. Where the save can't lock, as on some network shares, it deletes nothing.
+save has written to. Where the save can't lock, as on some network shares, it deletes nothing.
+
+**Stores that go anyway.** Someone can still delete or move a folder in use, where it can't be
+locked or by hand. The host remembers which plugins had a store. A save writes those that it had
+read again from memory, and `Host::lost_stores` names the others. It doesn't refuse: that would
+lose the graph too, and bring no store back.
 
 If the sync after the rename fails, the save has succeeded, but a power cut could still bring the
 old file back, so its stores stay until the next save.

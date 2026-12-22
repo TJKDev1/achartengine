@@ -11,7 +11,7 @@ use achart_host::{StorageBackend, StorageCall};
 use achart_workspace::StoresFolder;
 
 use crate::disk::{Disk, parent_of};
-use crate::locks::{Access, Stores, StoresLock, lock_folder};
+use crate::locks::{Access, StoresLock, lock_folder};
 
 /// The name of a plugin's store file in its folder.
 pub(crate) const STORE_FILE: &str = "store";
@@ -45,19 +45,56 @@ const WINDOWS_NUMBERED_DEVICES: [&str; 2] = ["com", "lpt"];
 /// a little-endian `u32` length and its bytes.
 #[derive(Debug)]
 pub struct FileStorage {
-    folder: PathBuf,
     quota: usize,
+    open: Stores,
+}
+
+/// A stores folder, and what this process knows of the stores in it.
+#[derive(Debug)]
+pub(crate) struct Stores {
+    pub(crate) folder: PathBuf,
+    /// Keeps a save in another process from deleting `folder`, once this one uses it.
+    pub(crate) lock: Option<StoresLock>,
     /// The stores read so far, by plugin id.
-    stores: BTreeMap<String, Store>,
+    read: BTreeMap<String, Store>,
     /// Why an earlier [`StorageBackend::clear`] couldn't remove a plugin's store file, kept so
     /// a later read or write fails instead of returning data from before the clear.
     failed_clear: BTreeMap<String, HostError>,
-    /// Keeps a save in another process from deleting `folder`, once this one uses it.
-    lock: Option<StoresLock>,
-    /// Whether `folder` was there when this process opened it or wrote to it.
-    existed: bool,
+    /// The plugins whose store files have to be there, or `None` before the first look. Where
+    /// the folder can't be locked, a save in another process can delete them.
+    kept: Option<BTreeSet<String>>,
+    /// The plugins whose stores were deleted before this process read them.
+    lost: BTreeSet<String>,
     /// What a save has to sync besides `workspace.json`.
     unsynced: Unsynced,
+}
+
+impl Stores {
+    pub(crate) const fn new(folder: PathBuf, lock: Option<StoresLock>) -> Self {
+        Self {
+            folder,
+            lock,
+            read: BTreeMap::new(),
+            failed_clear: BTreeMap::new(),
+            kept: None,
+            lost: BTreeSet::new(),
+            unsynced: Unsynced::Unknown,
+        }
+    }
+
+    /// The plugins whose store files have to be there, after a first look at the folder.
+    pub(crate) fn kept(&mut self) -> &mut BTreeSet<String> {
+        let folder = &self.folder;
+        // A folder that can't be listed fails the reads and the save that need it.
+        self.kept
+            .get_or_insert_with(|| plugins_with_stores(folder).unwrap_or_default())
+    }
+
+    /// Notes that the store of `plugin` was deleted before this process read it.
+    fn note_lost(&mut self, plugin: &str) {
+        self.kept().remove(plugin);
+        self.lost.insert(plugin.to_owned());
+    }
 }
 
 /// Which plugins' folders may hold a new name that isn't on disk yet. Writing a store waits for
@@ -85,90 +122,124 @@ impl FileStorage {
     #[must_use]
     pub fn new(folder: impl Into<PathBuf>, quota: usize) -> Self {
         Self {
-            folder: folder.into(),
             quota,
-            stores: BTreeMap::new(),
-            failed_clear: BTreeMap::new(),
-            lock: None,
-            existed: false,
-            unsynced: Unsynced::Unknown,
+            open: Stores::new(folder.into(), None),
         }
     }
 
     /// The folder holding each plugin's store.
     #[must_use]
     pub fn folder(&self) -> &Path {
-        &self.folder
+        &self.open.folder
     }
 
     /// Uses `stores` from now on, as when the host opens a workspace, and returns the ones it
-    /// used. The stores read so far are forgotten, so each is read from its file on first use.
-    pub(crate) fn switch_to(&mut self, stores: Stores) -> Stores {
-        self.stores.clear();
-        self.failed_clear.clear();
-        self.unsynced = Unsynced::Unknown;
-        self.existed = stores.folder.is_dir();
-        Stores {
-            folder: std::mem::replace(&mut self.folder, stores.folder),
-            lock: std::mem::replace(&mut self.lock, stores.lock),
+    /// used.
+    pub(crate) const fn switch_to(&mut self, stores: Stores) -> Stores {
+        std::mem::replace(&mut self.open, stores)
+    }
+
+    /// The plugins whose stores were gone before this process read them, since the last call.
+    pub(crate) fn take_lost(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.open.lost).into_iter().collect()
+    }
+
+    /// The plugins with a store to copy: those with a file, and those whose file is gone.
+    pub(crate) fn plugins(&mut self) -> io::Result<BTreeSet<String>> {
+        let mut plugins = plugins_with_stores(&self.open.folder)?;
+        plugins.extend(self.open.kept().iter().cloned());
+        Ok(plugins)
+    }
+
+    /// The bytes of `plugin`'s store file, or of the store in memory if the file is gone.
+    /// `None` if both are, which [`take_lost`](Self::take_lost) then reports.
+    pub(crate) fn bytes_of(&mut self, plugin: &str) -> io::Result<Option<Vec<u8>>> {
+        match fs::read(self.open.folder.join(plugin).join(STORE_FILE)) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let kept = self.open.read.get(plugin).and_then(encode);
+                if kept.is_none() {
+                    self.open.note_lost(plugin);
+                }
+                Ok(kept)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Writes the stores whose files are gone again from memory, and notes the ones that were
+    /// never read as lost. The caller holds the workspace's folder for a save.
+    fn restore(&mut self) -> io::Result<()> {
+        for plugin in self.open.kept().clone() {
+            let folder = self.open.folder.join(&plugin);
+            if folder.join(STORE_FILE).exists() {
+                continue;
+            }
+            let Some(store) = self.open.read.get(&plugin) else {
+                self.open.note_lost(&plugin);
+                continue;
+            };
+            save(&folder, store).map_err(|error| io::Error::other(error.message))?;
+            self.note_changed(&plugin);
+        }
+        Ok(())
+    }
+
+    fn note_changed(&mut self, plugin: &str) {
+        if let Unsynced::Only(plugins) = &mut self.open.unsynced {
+            plugins.insert(plugin.to_owned());
         }
     }
 
     /// Waits until every store is on disk under its name, for a save whose `workspace.json` goes
-    /// with them. Costs nothing if no store changed since the last call. The caller holds the
+    /// with them. Restores those that another process deleted. Costs nothing if no store changed since the last call. The caller holds the
     /// workspace's folder for a save.
     pub(crate) fn sync(&mut self, disk: &Disk) -> io::Result<()> {
-        if !self.folder.is_dir() {
+        self.restore()?;
+        if !self.open.folder.is_dir() {
             return Ok(());
         }
         // Lock even if no plugin has read a store yet: the file is about to name this folder.
-        if self.lock.is_none() {
-            self.lock = StoresLock::shared(&self.folder);
+        if self.open.lock.is_none() {
+            self.open.lock = StoresLock::shared(&self.open.folder);
         }
-        let changed: Vec<PathBuf> = match &self.unsynced {
+        let changed: Vec<PathBuf> = match &self.open.unsynced {
             Unsynced::Only(plugins) if plugins.is_empty() => return Ok(()),
-            Unsynced::Only(plugins) => plugins.iter().map(|id| self.folder.join(id)).collect(),
-            Unsynced::Unknown => plugin_folders(&self.folder)?,
+            Unsynced::Only(plugins) => plugins.iter().map(|id| self.open.folder.join(id)).collect(),
+            Unsynced::Unknown => plugin_folders(&self.open.folder)?,
         };
         for folder in changed.iter().filter(|folder| folder.is_dir()) {
             disk.sync_dir(folder)?;
         }
-        disk.sync_dir(&self.folder)?;
-        self.unsynced = Unsynced::Only(BTreeSet::new());
+        disk.sync_dir(&self.open.folder)?;
+        self.open.unsynced = Unsynced::Only(BTreeSet::new());
         Ok(())
-    }
-
-    /// Whether the folder with this process's stores is gone. Without a lock, a save in another
-    /// process can delete it, and a copy of it would then hold no stores.
-    pub(crate) fn is_lost(&self) -> bool {
-        self.existed && !self.folder.is_dir()
     }
 
     /// Whether a save could delete the folder: it has the name of a workspace's stores folder.
     /// Then this process has to mark it as in use.
     fn needs_lock(&self) -> bool {
-        let name = self.folder.file_name().and_then(|name| name.to_str());
-        self.lock.is_none() && name.and_then(StoresFolder::from_name).is_some()
+        let name = self.open.folder.file_name().and_then(|name| name.to_str());
+        self.open.lock.is_none() && name.and_then(StoresFolder::from_name).is_some()
     }
 
     /// Marks the folder as in use before a read, if it is there.
     fn lock_for_reading(&mut self) {
-        if self.needs_lock() && self.folder.is_dir() {
-            let _no_save = lock_folder(parent_of(&self.folder), Access::Stores);
-            self.lock = StoresLock::shared(&self.folder);
+        if self.needs_lock() && self.open.folder.is_dir() {
+            let _no_save = lock_folder(parent_of(&self.open.folder), Access::Stores);
+            self.open.lock = StoresLock::shared(&self.open.folder);
         }
     }
 
     /// Makes the folder if it's missing and marks it as in use, so that no save deletes what is
     /// written there.
     fn lock_for_writing(&mut self) -> io::Result<()> {
-        fs::create_dir_all(&self.folder)?;
-        self.existed = true;
+        fs::create_dir_all(&self.open.folder)?;
         if self.needs_lock() {
-            let _no_save = lock_folder(parent_of(&self.folder), Access::Stores);
+            let _no_save = lock_folder(parent_of(&self.open.folder), Access::Stores);
             // A save that held the lock until now may have deleted it.
-            fs::create_dir_all(&self.folder)?;
-            self.lock = StoresLock::shared(&self.folder);
+            fs::create_dir_all(&self.open.folder)?;
+            self.open.lock = StoresLock::shared(&self.open.folder);
         }
         Ok(())
     }
@@ -177,12 +248,11 @@ impl FileStorage {
     fn replace(&mut self, plugin: &str, changed: Store) -> Result<(), HostError> {
         let folder = self.plugin_folder(plugin)?;
         self.lock_for_writing()
-            .map_err(|error| io_failed("create", &self.folder, &error))?;
-        if let Unsynced::Only(plugins) = &mut self.unsynced {
-            plugins.insert(plugin.to_owned());
-        }
+            .map_err(|error| io_failed("create", &self.open.folder, &error))?;
+        self.note_changed(plugin);
         save(&folder, &changed)?;
-        self.stores.insert(plugin.to_owned(), changed);
+        self.open.kept().insert(plugin.to_owned());
+        self.open.read.insert(plugin.to_owned(), changed);
         Ok(())
     }
 
@@ -236,15 +306,19 @@ impl FileStorage {
 
     /// `plugin`'s store, read from its file the first time.
     fn store(&mut self, plugin: &str) -> Result<&mut Store, HostError> {
-        if let Some(error) = self.failed_clear.get(plugin) {
+        if let Some(error) = self.open.failed_clear.get(plugin) {
             return Err(error.clone());
         }
-        if !self.stores.contains_key(plugin) {
+        if !self.open.read.contains_key(plugin) {
             self.lock_for_reading();
-            let store = load(&self.plugin_folder(plugin)?)?;
-            self.stores.insert(plugin.to_owned(), store);
+            let folder = self.plugin_folder(plugin)?;
+            let store = load(&folder)?;
+            if self.open.kept().contains(plugin) && !folder.join(STORE_FILE).exists() {
+                self.open.note_lost(plugin);
+            }
+            self.open.read.insert(plugin.to_owned(), store);
         }
-        self.stores.get_mut(plugin).ok_or_else(|| HostError {
+        self.open.read.get_mut(plugin).ok_or_else(|| HostError {
             kind: ErrorKind::Failed,
             message: "the store went missing".into(),
         })
@@ -252,11 +326,10 @@ impl FileStorage {
 
     /// Removes `plugin`'s cached store and its files on disk.
     fn remove_store(&mut self, plugin: &str) -> Result<(), HostError> {
-        self.stores.remove(plugin);
+        self.open.read.remove(plugin);
+        self.open.kept().remove(plugin);
         let folder = self.plugin_folder(plugin)?;
-        if let Unsynced::Only(plugins) = &mut self.unsynced {
-            plugins.insert(plugin.to_owned());
-        }
+        self.note_changed(plugin);
         for file in [STORE_FILE, PARTIAL_FILE] {
             let path = folder.join(file);
             match fs::remove_file(&path) {
@@ -278,7 +351,7 @@ impl FileStorage {
                 message: format!("`{plugin}` can't name a folder"),
             });
         }
-        Ok(self.folder.join(plugin))
+        Ok(self.open.folder.join(plugin))
     }
 }
 
@@ -295,11 +368,13 @@ impl StorageBackend for FileStorage {
     fn clear(&mut self, plugin: &str) -> Result<(), HostError> {
         match self.remove_store(plugin) {
             Ok(()) => {
-                self.failed_clear.remove(plugin);
+                self.open.failed_clear.remove(plugin);
                 Ok(())
             }
             Err(error) => {
-                self.failed_clear.insert(plugin.to_owned(), error.clone());
+                self.open
+                    .failed_clear
+                    .insert(plugin.to_owned(), error.clone());
                 Err(error)
             }
         }
@@ -328,6 +403,25 @@ pub(crate) fn names_a_folder(id: &str) -> bool {
         })
     });
     !numbered && !WINDOWS_DEVICES.contains(&stem)
+}
+
+/// The plugins under `folder` that have a store. None if `folder` doesn't exist.
+///
+/// Only a folder named after a plugin id with a store file in it counts, and neither may be a
+/// link, so a workspace from elsewhere can't make a save read a file outside it.
+fn plugins_with_stores(folder: &Path) -> io::Result<BTreeSet<String>> {
+    let folders = match plugin_folders(folder) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(BTreeSet::new()),
+        folders => folders?,
+    };
+    let with_store = folders.into_iter().filter(|folder| {
+        // `symlink_metadata` doesn't follow links.
+        let store = folder.join(STORE_FILE).symlink_metadata();
+        store.is_ok_and(|store| store.is_file())
+    });
+    Ok(with_store
+        .filter_map(|folder| Some(folder.file_name()?.to_str()?.to_owned()))
+        .collect())
 }
 
 /// The folders under `folder` named after a plugin id.

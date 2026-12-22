@@ -3,10 +3,9 @@ use std::fs;
 use achart_abi::ErrorKind;
 use achart_host::StorageBackend as _;
 
-use crate::locks::Stores;
 use crate::tests::empty_folder;
 
-use super::{FileStorage, PARTIAL_FILE, STORE_FILE, Store, decode, encode};
+use super::{FileStorage, PARTIAL_FILE, STORE_FILE, Store, Stores, decode, encode};
 
 /// `plugin`'s value under `key`, for the tests of what keeps stores.
 pub(crate) fn value(storage: &mut FileStorage, plugin: &str, key: &str) -> Option<Vec<u8>> {
@@ -334,10 +333,7 @@ fn a_failed_clear_blocks_reads_until_cleared_cleanly() {
     assert!(storage.clear("test.a").is_err(), "clear fails again");
     assert!(storage.get("test.a", "k").is_err(), "blocked again");
     let other = empty_folder("clear-switch");
-    storage.switch_to(Stores {
-        folder: other.clone(),
-        lock: None,
-    });
+    let _old = storage.switch_to(Stores::new(other.clone(), None));
     assert_eq!(
         storage.get("test.a", "k").unwrap(),
         None,

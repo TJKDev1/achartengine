@@ -9,8 +9,10 @@ use achart_workspace::{ReadWorkspace, StoresFolder, Workspace};
 
 use super::{WORKSPACE_FILE, WorkspaceError, read_error};
 use crate::disk::{Disk, parent_of};
-use crate::locks::{Access, IN_USE_FILE, Stores, StoresLock, lock_folder};
-use crate::storage::{PARTIAL_FILE, STORE_FILE, is_store_file, names_a_plugin};
+use crate::locks::{Access, IN_USE_FILE, StoresLock, lock_folder};
+use crate::storage::{
+    FileStorage, PARTIAL_FILE, STORE_FILE, Stores, is_store_file, names_a_plugin,
+};
 
 /// What an open read, and the stores it goes with.
 pub(super) struct Found {
@@ -51,15 +53,16 @@ fn find_after(folder: &Path, before_lock: impl FnOnce()) -> Result<Found, Worksp
         (version, read) = parse(&now)?;
         text = now;
     }
-    let stores = folder.join(read.workspace.stores.to_string());
+    let folder = folder.join(read.workspace.stores.to_string());
+    let lock = StoresLock::shared(&folder);
+    let mut stores = Stores::new(folder, lock);
+    // Look now, so a store that another process deletes later is missed.
+    stores.kept();
     Ok(Found {
         text,
         version,
         read,
-        stores: Stores {
-            lock: StoresLock::shared(&stores),
-            folder: stores,
-        },
+        stores,
     })
 }
 
@@ -78,14 +81,14 @@ pub(super) struct NewStores {
 }
 
 impl NewStores {
-    /// Makes a new stores folder in `workspace` and copies the store of each of `plugins` from
-    /// `source` to it. On an error, removes what it made.
+    /// Makes a new stores folder in `workspace` and copies the stores of `storage` to it. On an
+    /// error, removes what it made.
     pub(super) fn copy(
         disk: &Disk,
         workspace: &Path,
-        source: &Path,
-        plugins: &[String],
+        storage: &mut FileStorage,
     ) -> Result<Self, WorkspaceError> {
+        let plugins = storage.plugins().map_err(at(storage.folder()))?;
         // Never `plugins`, even if it is missing. A `workspace.json` from before version 9 means
         // that folder and would open with the new stores after a crash, and a process with a
         // new workspace here keeps its stores there without having made the folder yet.
@@ -96,12 +99,12 @@ impl NewStores {
         let lock = StoresLock::shared(&folder);
         let new = Self {
             name,
-            stores: Stores { folder, lock },
+            stores: Stores::new(folder, lock),
         };
         let to = &new.stores.folder;
         let copied = plugins
             .iter()
-            .try_for_each(|plugin| copy_store(disk, plugin, source, to))
+            .try_for_each(|plugin| copy_store(disk, storage, plugin, to))
             .and_then(|()| disk.sync_dir(to).map_err(at(to)));
         match copied {
             Ok(()) => Ok(new),
@@ -132,10 +135,17 @@ impl NewStores {
     }
 }
 
-/// Copies the store of `plugin` from the stores folder `from` to `to`, which has none of it.
-fn copy_store(disk: &Disk, plugin: &str, from: &Path, to: &Path) -> Result<(), WorkspaceError> {
-    let source = from.join(plugin).join(STORE_FILE);
-    let bytes = fs::read(&source).map_err(at(&source))?;
+/// Copies the store of `plugin` in `storage` to the stores folder `to`, which has none of it.
+fn copy_store(
+    disk: &Disk,
+    storage: &mut FileStorage,
+    plugin: &str,
+    to: &Path,
+) -> Result<(), WorkspaceError> {
+    let source = storage.folder().join(plugin).join(STORE_FILE);
+    let Some(bytes) = storage.bytes_of(plugin).map_err(at(&source))? else {
+        return Ok(());
+    };
     let folder = to.join(plugin);
     disk.create_dir(&folder).map_err(at(&folder))?;
     let copy = folder.join(STORE_FILE);

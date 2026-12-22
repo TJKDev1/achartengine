@@ -521,27 +521,108 @@ fn stores_a_new_workspace_only_read_are_in_use() {
     fs::remove_dir_all(stores).unwrap();
 }
 
-#[test]
-fn a_save_refuses_to_copy_stores_that_are_gone() {
-    let folder = empty_folder("atomic-lost");
-    let to = empty_folder("atomic-lost-to");
-    make_old(Before::Plugins, &folder);
-    let mut host = host_at(&folder.with_extension("lost"));
-    host.open_workspace(&folder).unwrap();
+/// Deletes the stores of workspace 1 under a live host that read only `test.shared`, as another
+/// process may where nothing can be locked.
+fn host_with_deleted_stores(folder: &Path, keep_folder: bool) -> Host {
+    make_old(Before::Plugins, folder);
+    let mut host = host_at(&folder.with_extension("live"));
+    host.open_workspace(folder).unwrap();
+    assert_eq!(get(&host, "test.shared"), whole(1).shared);
     let stores = folder.join(PLUGINS_FOLDER);
     fs::remove_dir_all(&stores).unwrap();
-    let error = host.save_workspace(&to, &[]).unwrap_err();
-    assert!(
-        matches!(&error, WorkspaceError::Io { path, .. } if *path == stores),
-        "{error}"
-    );
-    assert!(!to.join(WORKSPACE_FILE).exists());
-    set(&host, "test.shared", vec![7]);
-    host.save_workspace(&to, &[]).unwrap();
-    assert_eq!(opened(&to).unwrap().shared, Some(vec![7]));
+    if keep_folder {
+        fs::create_dir(&stores).unwrap();
+        fs::write(stores.join(".DS_Store"), b"").unwrap();
+    }
+    host
+}
+
+#[test]
+fn a_save_restores_deleted_stores_it_read_and_reports_the_others() {
+    for (elsewhere, keep_folder) in [(true, true), (true, false), (false, true), (false, false)] {
+        let case = format!("elsewhere: {elsewhere}, folder kept: {keep_folder}");
+        let folder = empty_folder("atomic-deleted");
+        let mut host = host_with_deleted_stores(&folder, keep_folder);
+        let to = if elsewhere {
+            empty_folder("atomic-deleted-to")
+        } else {
+            folder.clone()
+        };
+        host.save_workspace(&to, &[]).unwrap();
+        assert_eq!(host.lost_stores(), ["test.own1"], "{case}");
+        let found = opened(&to).unwrap();
+        assert_eq!(found.shared, whole(1).shared, "{case}: it was in memory");
+        assert_eq!(found.own, None, "{case}");
+        host.save_workspace(&to, &[]).unwrap();
+        assert!(host.lost_stores().is_empty(), "{case}: reported once");
+        assert_eq!(opened(&to), Some(found), "{case}");
+        drop(host);
+        for folder in BTreeSet::from([folder, to]) {
+            fs::remove_dir_all(folder).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_loss_is_reported_whatever_the_host_does_before_it_saves() {
+    let to = empty_folder("atomic-loss-to");
+    for step in ["write another", "read it", "write it", "fail to open"] {
+        let folder = empty_folder("atomic-loss");
+        let mut host = host_with_deleted_stores(&folder, false);
+        match step {
+            "write another" => set(&host, "test.new", vec![1]),
+            "read it" => assert_eq!(get(&host, "test.own1"), None),
+            "write it" => set(&host, "test.own1", vec![1]),
+            _ => {
+                let bad = empty_folder("atomic-loss-bad");
+                make_old(Before::Nothing, &bad);
+                let nodes = [1, 0].map(|index| achart_core::SavedNode {
+                    id: achart_core::NodeId::from_index(index),
+                    description: achart_core::NodeDescription {
+                        kind: "test.none".into(),
+                        settings: Vec::new(),
+                        settings_version: 1,
+                    },
+                });
+                let out_of_order = Workspace {
+                    graph: achart_core::SavedGraph {
+                        nodes: nodes.into(),
+                        ..Default::default()
+                    },
+                    windows: Vec::new(),
+                    shells: std::collections::BTreeMap::new(),
+                    stores: StoresFolder::Plugins,
+                };
+                fs::write(bad.join(WORKSPACE_FILE), out_of_order.to_json()).unwrap();
+                // It fails after the host switched to the other stores.
+                let error = host.open_workspace(&bad).unwrap_err();
+                assert!(matches!(error, WorkspaceError::Load(_)), "{error}");
+                fs::remove_dir_all(bad).unwrap();
+            }
+        }
+        host.save_workspace(&to, &[]).unwrap();
+        assert_eq!(host.lost_stores(), ["test.own1"], "{step}");
+        assert_eq!(opened(&to).unwrap().shared, whole(1).shared, "{step}");
+        drop(host);
+        fs::remove_dir_all(folder).unwrap();
+        fs::remove_dir_all(&to).unwrap();
+    }
+}
+
+#[test]
+fn a_cleared_store_is_not_lost() {
+    use achart_host::StorageBackend as _;
+
+    let folder = empty_folder("atomic-cleared");
+    make_old(Before::Plugins, &folder);
+    let mut host = host_at(&folder.with_extension("live"));
+    host.open_workspace(&folder).unwrap();
+    host.storage.borrow_mut().clear("test.own1").unwrap();
+    host.save_workspace(&folder, &[]).unwrap();
+    assert!(host.lost_stores().is_empty());
+    assert_eq!(opened(&folder).unwrap().own, None);
     drop(host);
     fs::remove_dir_all(folder).unwrap();
-    fs::remove_dir_all(to).unwrap();
 }
 
 #[test]

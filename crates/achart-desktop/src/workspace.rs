@@ -26,9 +26,9 @@ use achart_workspace::{
 };
 
 use crate::host::factory::LoadReport;
-use crate::locks::{Access, Stores, lock_folder};
+use crate::locks::{Access, lock_folder};
 use crate::settings::{backup_path, keep_original};
-use crate::storage::{STORE_FILE, names_a_plugin};
+use crate::storage::Stores;
 use crate::{Host, LayerTarget, TargetScope, Variant};
 
 mod folder;
@@ -229,6 +229,8 @@ pub(crate) struct WorkspaceFile {
     // Schema versions that would drop values from the saved layer at each key.
     lossy_upgrades: BTreeMap<Vec<u8>, BTreeSet<u32>>,
     backups: Vec<PathBuf>,
+    // The plugins whose stores the last save couldn't find.
+    lost_stores: Vec<String>,
 }
 
 impl WorkspaceFile {
@@ -445,6 +447,17 @@ impl Host {
             backups.push(path);
         }
         Ok(backups)
+    }
+
+    /// The plugins, by id, whose stores were gone when the last save looked for them. The save
+    /// went on without them, since refusing it would lose the graph too. Tell the user.
+    ///
+    /// This takes another process that deleted or moved the files, such as a save over the
+    /// workspace where files can't be locked. A store this process had read comes back from
+    /// memory and isn't listed. The next open or save clears the list.
+    #[must_use]
+    pub fn lost_stores(&self) -> &[String] {
+        &self.workspace_file.lost_stores
     }
 
     /// Writes `bytes` to a backup at `path`, or accepts one that already holds them. A crash
@@ -715,11 +728,7 @@ impl Host {
             let synced = self.storage.borrow_mut().sync(&self.disk);
             return synced.map(|()| (name, None)).map_err(at(&stores));
         }
-        if self.storage.borrow().is_lost() {
-            return Err(at(&stores)(io::ErrorKind::NotFound.into()));
-        }
-        let plugins = plugins_with_stores(&stores)?;
-        let new = NewStores::copy(&self.disk, folder, &stores, &plugins)?;
+        let new = NewStores::copy(&self.disk, folder, &mut self.storage.borrow_mut())?;
         Ok((new.name, Some(new)))
     }
 
@@ -771,6 +780,7 @@ impl Host {
             layers: graph.layers,
             lost: BTreeMap::new(),
             backups,
+            lost_stores: self.storage.borrow_mut().take_lost(),
         };
     }
 }
@@ -796,41 +806,6 @@ pub(crate) fn newer_version(error: &ReadError) -> Option<u64> {
         | ReadError::Layout(_)
         | ReadError::Windows(_) => None,
     }
-}
-
-/// The plugins under `folder` that have a store, in order. None if `folder` doesn't exist.
-///
-/// Only a folder named after a plugin id with a store file in it counts, and neither may be a
-/// link, so a workspace from elsewhere can't make a save read or delete a file outside it.
-fn plugins_with_stores(folder: &Path) -> Result<Vec<String>, WorkspaceError> {
-    let listing_failed = |error| WorkspaceError::Io {
-        path: folder.to_path_buf(),
-        error,
-    };
-    let entries = match fs::read_dir(folder) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(listing_failed(error)),
-    };
-    let mut plugins = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(listing_failed)?;
-        // `file_type` and `symlink_metadata` don't follow links.
-        let is_folder = entry.file_type().map_err(listing_failed)?.is_dir();
-        let has_store = || {
-            fs::symlink_metadata(entry.path().join(STORE_FILE))
-                .is_ok_and(|store| store.file_type().is_file())
-        };
-        if let Some(name) = entry.file_name().to_str()
-            && names_a_plugin(name)
-            && is_folder
-            && has_store()
-        {
-            plugins.push(name.to_owned());
-        }
-    }
-    plugins.sort();
-    Ok(plugins)
 }
 
 /// Compare folders after resolving relative paths and directory symlinks.

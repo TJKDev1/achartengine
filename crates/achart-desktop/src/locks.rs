@@ -4,7 +4,7 @@
 //! read, so a process that may not write in a workspace still keeps its stores.
 
 use std::fs::{File, OpenOptions};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Locked while a save changes a workspace's folder, and while a process finds or claims its
 /// stores. It stays when nobody holds it, since deleting a lock file lets two processes lock two
@@ -61,13 +61,6 @@ impl StoresLock {
         file.try_lock().ok()?;
         Some(Self { _file: file })
     }
-}
-
-/// A stores folder, and the lock that marks it as in use if it could be locked.
-#[derive(Debug)]
-pub(crate) struct Stores {
-    pub(crate) folder: PathBuf,
-    pub(crate) lock: Option<StoresLock>,
 }
 
 /// Opens the lock file at `path`, making it if it's missing. One that may only be read, such as
