@@ -56,11 +56,14 @@ impl Host {
         Ok((plan, upgraded.changes))
     }
 
+    /// Migrates the plugin's series. A reload passes its new `module` to bind replacements
+    /// before committing. A load has no running series to protect and passes `None`: the
+    /// next frame starts them, as after an open.
     pub(in crate::host) fn series_upgrade(
         &mut self,
         plugin: &str,
         schema: &SettingsSchema,
-        module: &<WasmtimeRuntime as Runtime>::Module,
+        module: Option<&<WasmtimeRuntime as Runtime>::Module>,
     ) -> Result<crate::Reloaded, crate::DesktopError> {
         let layers = self.plugin_layers(plugin);
         let mut prepared = Vec::new();
@@ -87,13 +90,9 @@ impl Host {
                     Refresh::Rewritten(bytes) => updates.entry(id).or_insert(bytes),
                     Refresh::Unchanged => &current.settings,
                 };
-                let replacement = start_plugin(&self.runtime, module, plugin)
-                    .map_err(Problem::Start)
-                    .and_then(|instance| PreparedSeries::bind(&self.graph, id, settings, instance))
-                    .map_err(|problem| NodeError {
-                        message: format!("series {id:?} of {plugin}: {problem}"),
-                    })?;
-                prepared.push(replacement);
+                if let Some(module) = module {
+                    prepared.push(self.prepare_series((id, plugin), settings, module)?);
+                }
             }
             Ok(())
         })?;
@@ -124,6 +123,20 @@ impl Host {
             history_dropped,
             ..crate::Reloaded::default()
         })
+    }
+
+    fn prepare_series(
+        &self,
+        (id, plugin): (SeriesId, &str),
+        settings: &[u8],
+        module: &<WasmtimeRuntime as Runtime>::Module,
+    ) -> Result<PreparedSeries, NodeError> {
+        start_plugin(&self.runtime, module, plugin)
+            .map_err(Problem::Start)
+            .and_then(|instance| PreparedSeries::bind(&self.graph, id, settings, instance))
+            .map_err(|problem| NodeError {
+                message: format!("series {id:?} of {plugin}: {problem}"),
+            })
     }
 
     fn resolve_upgrade(

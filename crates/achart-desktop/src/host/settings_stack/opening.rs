@@ -15,7 +15,10 @@ use achart_host::{
 use super::{Host, LayerTarget, Subject, TargetScope, differences, layer_bytes, own_target};
 use crate::LayerMigration;
 
+mod late;
 mod live;
+
+pub use late::LoadUpgrade;
 
 struct Cache<'a> {
     subject: Subject,

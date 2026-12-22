@@ -350,7 +350,7 @@ impl Host {
     }
 
     /// The graph's series of kind `id`, in the graph's series order.
-    fn series_of_kind(&self, id: &str) -> Vec<SeriesId> {
+    pub(super) fn series_of_kind(&self, id: &str) -> Vec<SeriesId> {
         self.graph
             .series_in_order()
             .filter(|(_, series)| series.kind == id)

@@ -324,6 +324,7 @@ A node says it is a source or broker with `Node::journaled`. For every step the 
 - **Single-node recording and replay** captures one `PluginNode`'s inputs, generator state, host-call answers and outputs in `achart-host` and replays them against a compiled WASM module in `achart-host-wasmtime`'s `testing` feature without a graph, window or network (#262, [ADR 0074](adr/0074-developer-control-channel.md)). A recording started mid-session normalizes its first step to `starting_over = true` with `Change::Reset` input snapshots so a fresh `Init` can replay it; callers may pass the node's prior cached outputs (`RecordConfig::with_initial_outputs`) to anchor §7 output hashes from step 0. Every `storage.get` answer is redacted to a key-and-length marker, and rows whose licence forbids `export` are refused before writing. The file format starts with `b"ACHREC\0\0"` followed by a little-endian `u32` format version (`RECORDING_FORMAT_VERSION = 1`) and bounded length-prefixed records (documented in `achart_host::recording`).
 - The host may measure the wall time of each node's update for a profiler, with a clock the app gives it, and keeps it apart from everything a replay compares (§4.4).
 - Floating point: avoid fast-math. WASM float semantics are deterministic apart from NaN bit patterns, which we canonicalize.
+- `achart-indicator-maths` holds the indicators' maths as kernels, fed one bar at a time, which ChartScript shares. Tests pin the bits of every kernel, and a change to one bit is a breaking change ([ADR 0094](adr/0094-indicator-maths-crate.md)).
 
 ## 8. Permissions (D9)
 
@@ -471,6 +472,8 @@ abi/                      plugin message schemas (versioned)
 plugins/                  first-party plugins, and the native crates they're built from, which assume
                           a kind of data such as bars or orders. Published, but outside the engine:
                           engine crates use them only in tests and test plugins (ADR 0030)
+  indicator-maths/        achart-indicator-maths: indicators fed one bar at a time, which
+                          ChartScript shares (ADR 0094)
   indicators/             achart-indicators: SMA and EMA as native nodes (T3)
   sma/, ema/              those indicators built as plugins with achart-sdk
   alert/                  the alert sink, built as a plugin with achart-sdk (T9)
