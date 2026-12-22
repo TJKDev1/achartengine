@@ -3,7 +3,7 @@
 use achart_core::Timestamp;
 use achart_draw::theme::{ColorToken, DashToken, LengthToken};
 use achart_draw::{Command, Dash, Length, Paint, Stroke};
-use achart_view::{Span, Tick, XScale, YScale};
+use achart_view::{Span, Tick};
 use alloc::vec::Vec;
 
 use super::{AxisTicks, ChartView, Plot, PreparedPane, point};
@@ -42,58 +42,25 @@ pub(super) struct KeptGrid {
     command: Option<Command>,
 }
 
-/// Everything the grid's command depends on.
+/// Everything the grid's command depends on: the plot's pixels, and where the lines are in them.
 #[derive(Clone, Debug, PartialEq)]
 struct GridInputs {
-    lines: GridLines,
     plot_x: Span,
     plot_y: Span,
-    time_scale: XScale,
-    time_ticks: Vec<Timestamp>,
-    /// For each pane with a labelled axis, the axis's scale, which holds the pane's pixels, and
-    /// the values of its ticks.
-    value_ticks: Vec<(YScale, Vec<f64>)>,
+    /// The x of each line down the plot.
+    down: Vec<f64>,
+    /// The y of each line across it.
+    across: Vec<f64>,
 }
 
 impl GridInputs {
-    fn new(
-        lines: GridLines,
-        plot: &Plot,
-        time_ticks: &[Tick<Timestamp>],
-        panes: &[PreparedPane<'_>],
-    ) -> Self {
-        Self {
-            lines,
-            plot_x: plot.x,
-            plot_y: plot.y,
-            time_scale: plot.scale.clone(),
-            time_ticks: time_ticks.iter().map(|tick| tick.value).collect(),
-            value_ticks: panes
-                .iter()
-                .filter_map(first_labelled_axis)
-                .map(|axis| {
-                    let values = axis.ticks.iter().map(|(tick, _)| tick.value);
-                    (axis.scale, values.collect())
-                })
-                .collect(),
-        }
-    }
-
     fn command(&self) -> Option<Command> {
-        let mut segments = Vec::new();
-        if self.lines.vertical {
-            for &time in &self.time_ticks {
-                let x = self.time_scale.pixel_of(time);
-                segments.push([point(x, self.plot_y.min()), point(x, self.plot_y.max())]);
-            }
+        let mut segments = Vec::with_capacity(self.down.len() + self.across.len());
+        for &x in &self.down {
+            segments.push([point(x, self.plot_y.min()), point(x, self.plot_y.max())]);
         }
-        if self.lines.horizontal {
-            for (scale, values) in &self.value_ticks {
-                for &value in values {
-                    let y = scale.pixel_of(value);
-                    segments.push([point(self.plot_x.min(), y), point(self.plot_x.max(), y)]);
-                }
-            }
+        for &y in &self.across {
+            segments.push([point(self.plot_x.min(), y), point(self.plot_x.max(), y)]);
         }
         (!segments.is_empty()).then_some(Command::Segments {
             stroke: GRID_STROKE,
@@ -124,7 +91,24 @@ impl ChartView {
         time_ticks: &[Tick<Timestamp>],
         panes: &[PreparedPane<'_>],
     ) -> Option<Command> {
-        let inputs = GridInputs::new(self.grid_lines, plot, time_ticks, panes);
+        let mut inputs = GridInputs {
+            plot_x: plot.x,
+            plot_y: plot.y,
+            down: Vec::new(),
+            across: Vec::new(),
+        };
+        if self.grid_lines.vertical {
+            for tick in time_ticks {
+                inputs.down.push(plot.scale.pixel_of(tick.value));
+            }
+        }
+        if self.grid_lines.horizontal {
+            for axis in panes.iter().filter_map(first_labelled_axis) {
+                for (tick, _) in &axis.ticks {
+                    inputs.across.push(axis.scale.pixel_of(tick.value));
+                }
+            }
+        }
         if let Some(kept) = &self.kept_grid
             && kept.inputs == inputs
         {
