@@ -20,7 +20,7 @@ use achart_ui::{Area, ButtonKind, Gap, Stack, TextStyle, Ui, Widget};
 use achart_view::{ControlId, HitShape, Shape, Target};
 
 use crate::LogicalSize;
-use crate::trust::{Screen, fill, outline, translated, visit};
+use crate::trust::{Screen, Span, fill, outline, translated, visit};
 
 /// The widest a dialog gets, in pixels: narrower than the trust screens' 640, so it can't pass
 /// for one.
@@ -673,6 +673,10 @@ fn lay_out(
         controls,
         max_scroll: 0.0,
         field: None,
+        frame: Span {
+            top: card.y,
+            height: card.height,
+        },
     }
 }
 
@@ -786,6 +790,10 @@ fn too_small_screen(
         controls: Vec::new(),
         max_scroll: 0.0,
         field: None,
+        frame: Span {
+            top: card.y,
+            height: card.height,
+        },
     }
 }
 

@@ -247,12 +247,12 @@ fn narrow_rows_and_grids_keep_tags_clear_of_buttons() {
     };
     let expected = lines(
         r#"
-        |text "AB" 4,13 12px TextMuted/Text
-        |outline Border/ThinLineWidth 0,2 20x16
-        |text "C" 32,13 12px TextMuted/Text
-        |outline Border/ThinLineWidth 28,2 14x16
-        |outline Border/ThinLineWidth 50,0 28x20
-        |text "Go" 58,13 12px Text/Text
+        |text "AB" 6,13 10px TextMuted/Text
+        |outline Border/ThinLineWidth 0,3 22x14
+        |text "C" 36,13 10px TextMuted/Text
+        |outline Border/ThinLineWidth 30,3 17x14
+        |outline Border/ThinLineWidth 55,0 28x20
+        |text "Go" 63,13 12px Text/Text
         "#,
     );
     for mut panel in [
@@ -272,18 +272,18 @@ fn a_tag_in_a_column_wraps_inside_its_border() {
     panel.lengths.set_length(LengthToken::LargeRadius, 0.0);
     let wrapped = lines(
         r#"
-        |text "A" 4,11 12px TextMuted/Text
-        |text "B" 4,23 12px TextMuted/Text
-        |outline Border/ThinLineWidth 0,0 14x28
+        |text "A" 6,10 10px TextMuted/Text
+        |text "B" 6,22 10px TextMuted/Text
+        |outline Border/ThinLineWidth 0,0 17x26
         "#,
     );
     // Both widths fit one glyph per line. The border hugs the text, even with room left over.
-    for width in [14.0, 18.0] {
+    for width in [17.0, 21.0] {
         panel.area.width = width;
         assert_eq!(render(&panel.view().commands), wrapped);
     }
-    panel.area.width = 13.0;
-    assert!(render(&panel.view().commands).starts_with("clip 0,0 13x28 by 0,0\n"));
+    panel.area.width = 16.0;
+    assert!(render(&panel.view().commands).starts_with("clip 0,0 16x26 by 0,0\n"));
 }
 
 #[cfg(feature = "decorations")]
@@ -333,15 +333,15 @@ fn a_tag_and_a_dot_round_their_corners_by_the_themes_large_radius() {
         panic!("the text and its border: {commands:?}");
     };
     assert_eq!(stroke(s), "Border/ThinLineWidth");
-    // The tag is 20 by 16. Its line is 3 wide, so its middle runs 1.5 inside with corners of
+    // The tag is 22 by 18. Its line is 3 wide, so its middle runs 1.5 inside with corners of
     // 2.5.
     let middle = Rect {
         x: 1.5,
         y: 1.5,
-        width: 17.0,
-        height: 13.0,
+        width: 19.0,
+        height: 15.0,
     };
-    let start = Point::new(1.5, 8.0);
+    let start = Point::new(1.5, 9.0);
     let mut expected = vec![start];
     expected.extend(shadow::rounded_outline(middle, 2.5));
     expected.push(start);
@@ -1163,4 +1163,62 @@ mod shortcuts {
         assert!(!drawn.contains("text "));
         assert_eq!(icon.tree().children.first().expect("button").value, "⌘⌫");
     }
+}
+
+#[cfg(feature = "decorations")]
+#[test]
+fn small_text_tags_and_compact_labels_share_the_baseline_of_body_text() {
+    let mut panel = fixed(|| {
+        Widget::row(vec![
+            Widget::styled("A", TextStyle::Body),
+            Widget::styled("B", TextStyle::Small),
+            Widget::styled("C", TextStyle::SmallStrong),
+            Widget::styled("D", TextStyle::StrongTag),
+            button(1, ButtonKind::Quiet, true),
+            button(2, ButtonKind::Name, true),
+        ])
+    });
+    panel.ui.set_compact(true);
+    let commands = panel.view().commands;
+    let texts: Vec<(&str, f32, String)> = commands
+        .iter()
+        .filter_map(|command| match command {
+            Command::Text {
+                content,
+                origin,
+                size,
+                color,
+                weight,
+                ..
+            } => Some((
+                content.as_str(),
+                origin.y,
+                format!("{size:?} {color:?} {weight:?}"),
+            )),
+            Command::FillRects { .. }
+            | Command::FillTriangles { .. }
+            | Command::Segments { .. }
+            | Command::Polyline { .. }
+            | Command::StrokeRects { .. }
+            | Command::Shadow { .. }
+            | Command::Clip { .. } => None,
+        })
+        .collect();
+    let baseline = texts[0].1;
+    assert_eq!(texts.len(), 6);
+    for (word, y, _) in &texts {
+        assert_eq!(y.to_bits(), baseline.to_bits(), "{word}: {texts:?}");
+    }
+    let looks: Vec<&str> = texts.iter().map(|(_, _, look)| look.as_str()).collect();
+    assert_eq!(
+        looks,
+        [
+            "Pixels(12.0) Token(Text) Token(Text)",
+            "Pixels(11.0) Token(TextMuted) Token(Text)",
+            "Pixels(11.0) Token(TextMuted) Token(Strong)",
+            "Pixels(10.0) Token(Text) Token(Text)",
+            "Pixels(11.0) Token(TextMuted) Token(Text)",
+            "Pixels(12.0) Token(Text) Token(Strong)",
+        ]
+    );
 }

@@ -6,7 +6,7 @@ use achart_ui::{Gap, TextStyle, Widget};
 use achart_view::ControlId;
 
 use super::super::tests::Halves;
-use super::super::{ButtonKind, Panel, Tree, button_row, row};
+use super::super::{ButtonKind, Panel, Tree, row};
 use crate::LogicalSize;
 
 const ID: ControlId = ControlId(9);
@@ -70,7 +70,9 @@ fn a_tag_is_outlined_around_its_word() {
     );
     let commands = last(&panel);
     let (origin, size, ..) = text_of(&commands, "Required").unwrap();
-    let pad = theme.length(LengthToken::SmallSpace);
+    let pad = 1.5 * theme.length(LengthToken::SmallSpace);
+    let line = theme.length(LengthToken::ThinLineWidth);
+    let body = theme.length(LengthToken::TextMd);
     let borders: Vec<&[Point]> = commands
         .iter()
         .filter_map(|command| match command {
@@ -87,15 +89,16 @@ fn a_tag_is_outlined_around_its_word() {
     let [border] = borders.as_slice() else {
         panic!("one border, around Required only: {commands:?}");
     };
-    // `Halves`: "Required" is 8 half-sizes wide, its ascent 0.75 and its height 1 size. The
-    // line's middle is half its width inside the tag's edge.
-    let inset = theme.length(LengthToken::ThinLineWidth) / 2.0;
-    let (left, top) = (origin.x - pad, origin.y - 0.75 * size - pad / 2.0);
+    // `Halves`: "Required" is 8 half-sizes wide, and a tag takes the line of body text: its
+    // ascent 0.75 and its height 1 body size. The line's middle is half its width inside the
+    // tag's edge.
+    let inset = line / 2.0;
+    let (left, top) = (origin.x - pad, origin.y - 0.75 * body - line);
     let expected = Rect {
         x: left + inset,
         y: top + inset,
         width: 4.0 * size + 2.0 * pad - 2.0 * inset,
-        height: size + pad - 2.0 * inset,
+        height: body + 2.0 * line - 2.0 * inset,
     };
     assert_bounds(border, expected, "the tag's border");
 }
@@ -186,12 +189,22 @@ fn a_button_is_filled_and_its_label_drawn_over_the_fill() {
     disabled.custom_row(&button(None), &[ID]);
     assert_eq!(
         text_of(&last(&disabled), "Remove").unwrap().3,
-        Paint::Token(ColorToken::TextFaint)
+        Paint::Token(ColorToken::TextMuted),
+        "dimmed"
     );
-    assert!(matches!(
-        last(&disabled).as_slice(),
-        [Command::Polyline { .. }, Command::Text { .. }]
-    ));
+    let fills = last(&disabled)
+        .iter()
+        .filter(|command| {
+            matches!(
+                command,
+                Command::FillTriangles {
+                    color: Paint::Token(ColorToken::DownFill),
+                    ..
+                }
+            )
+        })
+        .count();
+    assert_eq!(fills, 2, "still red, but faint");
 }
 
 #[test]
@@ -256,29 +269,6 @@ fn a_link_is_underlined_from_its_start_to_its_end() {
             Point::new(origin.x + 8.0 * size, y)
         ]],
         "one line under the label"
-    );
-}
-
-#[test]
-fn a_quiet_buttons_label_lines_up_with_the_column() {
-    let theme = Theme::default();
-    let mut panel = panel(&theme);
-    let (tree, ids) = button_row(&[(ID, "Kraken", ButtonKind::Quiet)], true);
-    panel.custom_row(&tree, &ids);
-    let before = panel.rows.last().unwrap().laid.controls[0].1;
-    let (label_before, ..) = text_of(&last(&panel), "Kraken").unwrap();
-    panel.align_first_label();
-    let after = panel.rows.last().unwrap().laid.controls[0].1;
-    let (label, ..) = text_of(&last(&panel), "Kraken").unwrap();
-    assert_eq!(
-        label.x.to_bits(),
-        before.x.to_bits(),
-        "the label starts where the button started"
-    );
-    assert_eq!(
-        after.x.to_bits(),
-        (before.x - (label_before.x - before.x)).to_bits(),
-        "the button moves left with it"
     );
 }
 
@@ -475,31 +465,6 @@ fn a_wrapped_bullet_stays_inside_the_column() {
 }
 
 #[test]
-fn a_quiet_button_after_a_word_lines_its_label_up_where_it_started() {
-    let theme = Theme::default();
-    let mut panel = panel(&theme);
-    let (buttons, ids) = button_row(&[(ID, "Kraken", ButtonKind::Quiet)], true);
-    let tree = row(Gap::Medium, vec![Widget::text("Name".to_owned()), buttons]);
-    panel.custom_row(&tree, &ids);
-    let before = panel.rows.last().unwrap().laid.controls[0].1;
-    let (label_before, ..) = text_of(&last(&panel), "Kraken").unwrap();
-    panel.align_first_label();
-    let after = panel.rows.last().unwrap().laid.controls[0].1;
-    let (label, ..) = text_of(&last(&panel), "Kraken").unwrap();
-    assert!(before.x > 0.0, "the button isn't at the row's start");
-    assert_eq!(
-        label.x.to_bits(),
-        before.x.to_bits(),
-        "the label moves to where the button was"
-    );
-    assert_eq!(
-        after.x.to_bits(),
-        (before.x - (label_before.x - before.x)).to_bits(),
-        "the button moves left by the label's inset"
-    );
-}
-
-#[test]
 fn a_bullets_text_wraps_in_the_width_left_after_the_dot() {
     let theme = Theme::default();
     let mut panel = panel(&theme);
@@ -550,7 +515,7 @@ fn banded(theme: &Theme) -> Panel<'_> {
     panel.custom_row(&words(&["Before"]), &[]);
     let start = panel.row_count();
     panel.custom_row(&words(&["Inside"]), &[]);
-    panel.band(start, Some(ColorToken::Hover), ColorToken::Danger);
+    panel.band(start, Some(ColorToken::Hover.into()), ColorToken::Danger);
     panel
 }
 

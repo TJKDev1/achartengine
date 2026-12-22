@@ -1,6 +1,8 @@
 //! The plugin manager: the bundled and installed plugins, what each may do, removing the
 //! installed ones, and removing and restoring the bundled ones (ADR 0059).
 
+use std::time::Duration;
+
 use achart_draw::Point;
 use achart_draw::input::{
     Button, Input, Key, KeyEvent, KeyState, NamedKey, PointerAction, PointerEvent, TextEvent,
@@ -9,16 +11,18 @@ use achart_draw::text::Measure;
 use achart_draw::theme::{Lengths, Theme};
 use achart_host::Dependent;
 use achart_host::manifest::{Orders, Permission};
-use achart_ui::{Response, Ui, Widget};
+use achart_ui::{Icon, Response, Ui, Widget};
 use achart_view::ControlId;
 
-use bundled::{CANCEL, CONFIRM, Confirming, FieldMessage, INSTALL, RESTORE_DEFAULTS, UNDO};
+use bundled::{
+    CANCEL, CONFIRM, Confirming, FieldMessage, INSTALL, INSTALL_FIRST, RESTORE_DEFAULTS, UNDO,
+};
 
 use super::describe::{PermissionText, describe};
-use super::layout::{ButtonKind, Panel, Screen, Tone, contains, scroll_by};
+use super::layout::{ButtonKind, Panel, Screen, Span, Tone, contains, scroll_by};
 use super::mark::TrustMark;
-use crate::LogicalSize;
 use crate::install::Listed;
+use crate::{DOUBLE_CLICK, LogicalSize};
 
 /// The screen that lists the installed plugins with the permissions each was granted, and lets
 /// the user review a plugin's permissions or remove it.
@@ -58,6 +62,22 @@ pub struct PluginManager {
     /// The id of the bundled plugin whose permissions show under its row, after a click on its
     /// name.
     expanded: Option<String>,
+    /// Where the pointer is, so the control under it is drawn hovered.
+    pointer: Option<Point>,
+    /// The last press, until the pointer moves away from it.
+    press: Option<Press>,
+    /// The time the app gave last, if it gives any.
+    now: Option<Duration>,
+    /// Where and when a press last did something, once the app gives the time.
+    acted: Option<(Point, Duration)>,
+}
+
+/// A press on the manager: where it was, the window's size, and where the card was.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Press {
+    at: Point,
+    window: LogicalSize<u32>,
+    card: Span,
 }
 
 /// A plugin the app bundles, as the manager lists it.
@@ -78,6 +98,12 @@ pub struct BundledRow {
     pub required: bool,
     /// Whether it is loaded or the user removed it.
     pub state: BundledState,
+    /// The icon before its name, if the app gives one. When any row has one, the names of the
+    /// others still line up with its.
+    pub icon: Option<Icon>,
+    /// What it adds, in a short line such as "Draws prices as candlesticks", or empty. The row
+    /// shows it under the name.
+    pub summary: String,
     /// How much the workspace uses it, in a few words such as "4 charts", or empty.
     pub usage: String,
     /// What removing it does, one or two short lines such as "Bars leave all 4 charts". A
@@ -122,6 +148,10 @@ pub struct ManagerRow {
 pub enum RowState {
     /// The plugin reads.
     Ready {
+        /// The name its manifest gives it, or its id if it gives none. Two plugins may share a
+        /// name, and a plugin picks its own, so the manager shows the id under it
+        /// when the two differ.
+        name: String,
         /// Its version.
         version: String,
         /// What it may do, in words: its grants.
@@ -200,6 +230,8 @@ const REMOVE_ANYWAY: ControlId = ControlId(0);
 const KEEP: ControlId = ControlId(1);
 const CLOSE: ControlId = ControlId(2);
 const FIRST_ROW: u64 = 100;
+/// How far the pointer may move, in pixels, between the clicks of a double click.
+const DOUBLE_CLICK_SLOP: f32 = 8.0;
 
 impl PluginManager {
     /// A manager listing the plugins of [`PluginFolder::list`](crate::PluginFolder::list).
@@ -214,6 +246,10 @@ impl PluginManager {
             confirming: None,
             toast: None,
             expanded: None,
+            pointer: None,
+            press: None,
+            now: None,
+            acted: None,
         }
     }
 
@@ -256,6 +292,17 @@ impl PluginManager {
         {
             self.cancel();
         }
+    }
+
+    /// Gives the manager the time, on any clock that doesn't go back, for the input that follows.
+    ///
+    /// A press can put another row's button, or a question's, under the pointer. With the time,
+    /// the manager ignores the second press of a double click ([`DOUBLE_CLICK`]) after one that
+    /// did something, so it can't remove a second plugin or answer a question the user hasn't
+    /// read. An app that doesn't call this gets no such check. Keep the manager open and refresh
+    /// its rows after a request, because a new one doesn't know of the first press.
+    pub fn set_now(&mut self, now: Duration) {
+        self.now = Some(now);
     }
 
     /// Sets the user's [`TrustMark`] on this manager, such as from
@@ -328,6 +375,66 @@ impl PluginManager {
             size,
             measure,
         };
+        let moved = self.follow_pointer(input, window);
+        let mut response = self.route(input, window);
+        response.redraw |= moved;
+        response
+    }
+
+    /// Keeps where the pointer is and where it last pressed, and returns whether the manager looks
+    /// different for it.
+    fn follow_pointer(&mut self, input: &Input, window: ManagerWindow<'_>) -> bool {
+        let Input::Pointer(event) = input else {
+            return false;
+        };
+        let pointer = match event.action {
+            PointerAction::Left => None,
+            PointerAction::Moved => Some(event.point),
+            PointerAction::Pressed(_) => {
+                self.press = Some(Press {
+                    at: event.point,
+                    window: window.size,
+                    card: self.draw_hovered(window, None).frame,
+                });
+                return false;
+            }
+            PointerAction::Released(_) => return false,
+        };
+        let card_moved = self.release_card(pointer, window);
+        let hover_changed = self.hover(pointer, window);
+        card_moved || hover_changed
+    }
+
+    /// Forgets a press that `pointer` has left, and returns whether the card moves now that
+    /// nothing holds it.
+    fn release_card(&mut self, pointer: Option<Point>, window: ManagerWindow<'_>) -> bool {
+        let Some(press) = self.press else {
+            return false;
+        };
+        if pointer.is_some_and(|point| is_near(point, press.at)) {
+            return false;
+        }
+        let held = self.draw_hovered(window, None).frame;
+        self.press = None;
+        self.draw_hovered(window, None).frame != held
+    }
+
+    /// Moves the pointer to `pointer`, and returns whether it is over another control now.
+    fn hover(&mut self, pointer: Option<Point>, window: ManagerWindow<'_>) -> bool {
+        let screen = self.draw_hovered(window, None);
+        let over = |point: Option<Point>| point.and_then(|point| screen.control_at(point));
+        let changed = over(self.pointer) != over(pointer);
+        self.pointer = pointer;
+        changed
+    }
+
+    /// Hands `input` to the open field, or to the rest of the manager.
+    fn route(&mut self, input: &Input, window: ManagerWindow<'_>) -> ManagerResponse {
+        let ManagerWindow {
+            theme,
+            size,
+            measure,
+        } = window;
         if let Input::Pointer(event) = input
             && let Some(response) = self.field_pointer(event, window)
         {
@@ -335,9 +442,7 @@ impl PluginManager {
         }
         match input {
             Input::Pointer(event) => match event.action {
-                PointerAction::Pressed(Button::Primary) => {
-                    self.click(theme, size, measure, event.point)
-                }
+                PointerAction::Pressed(Button::Primary) => self.press_at(event.point, window),
                 PointerAction::Pressed(_)
                 | PointerAction::Released(_)
                 | PointerAction::Moved
@@ -527,17 +632,50 @@ impl PluginManager {
     /// [`Host::measurer`]: crate::Host::measurer
     #[must_use]
     pub fn draw(&self, theme: &Theme, size: LogicalSize<u32>, measure: &dyn Measure) -> Screen {
+        let window = ManagerWindow {
+            theme,
+            size,
+            measure,
+        };
+        let screen = self.draw_hovered(window, None);
+        // Hovering moves nothing, so the first screen says what the pointer is over.
+        match self.pointer.and_then(|point| screen.control_at(point)) {
+            Some(control) => self.draw_hovered(window, Some(control)),
+            None => screen,
+        }
+    }
+
+    /// The manager with `hovered` drawn as the control under the pointer.
+    fn draw_hovered(&self, window: ManagerWindow<'_>, hovered: Option<ControlId>) -> Screen {
         match &self.stage {
-            ManagerStage::List => self.draw_list(theme, size, measure),
+            ManagerStage::List => self.draw_list(window, hovered),
             ManagerStage::ConfirmRemove { id, left_without } => {
-                let panel = Panel::new(theme, measure, size, 0.0, self.trust_mark.as_ref());
+                let list = self.draw_list(window, None);
+                let mut panel = self.card(window, 0.0, hovered);
+                panel.at_least_as_tall_as(list.frame.height);
                 draw_confirm_remove(panel, id, left_without)
             }
         }
     }
 
-    fn draw_list(&self, theme: &Theme, size: LogicalSize<u32>, measure: &dyn Measure) -> Screen {
-        let mut panel = Panel::new(theme, measure, size, self.scroll, self.trust_mark.as_ref());
+    /// The manager's empty card, with its trust mark and the control under the pointer.
+    fn card<'a>(
+        &'a self,
+        window: ManagerWindow<'a>,
+        scroll: f32,
+        hovered: Option<ControlId>,
+    ) -> Panel<'a> {
+        let mark = self.trust_mark.as_ref();
+        let mut panel = Panel::card(window.theme, window.measure, window.size, scroll, mark);
+        panel.set_hovered(hovered);
+        // In a window of another size, where the card was says nothing about where it fits.
+        let press = self.press.filter(|press| press.window == window.size);
+        panel.hold(press.map(|press| press.card));
+        panel
+    }
+
+    fn draw_list(&self, window: ManagerWindow<'_>, hovered: Option<ControlId>) -> Screen {
+        let mut panel = self.card(window, self.scroll, hovered);
         panel.heading_with_buttons(
             "Plugins",
             &[
@@ -545,6 +683,9 @@ impl PluginManager {
                 (CLOSE, "Close", ButtonKind::Close),
             ],
         );
+        if self.bundled.iter().any(|row| row.icon.is_some()) {
+            panel.make_room_for_icons();
+        }
         if !self.bundled.is_empty() {
             let shown = bundled::Shown {
                 confirming: self.confirming.as_ref(),
@@ -552,33 +693,38 @@ impl PluginManager {
                 expanded: self.expanded.as_deref(),
             };
             bundled::draw_rows(&mut panel, &self.bundled, shown);
-            panel.gap();
-            bundled::section(&mut panel, "Installed", Some(self.rows.len()));
+            let count = Some(self.rows.len()).filter(|&count| count > 0);
+            panel.section("Installed", count);
         }
-        // With bundled rows above, the Installed section's count says there are none.
-        if self.rows.is_empty() && self.bundled.is_empty() {
-            panel.text("No plugins are installed.", Tone::Muted);
+        if self.rows.is_empty() {
+            installed::draw_none(&mut panel);
         }
         for (index, row) in self.rows.iter().enumerate() {
-            panel.gap();
-            draw_row(&mut panel, row);
-            let (review, remove) = row_ids(index);
-            // A row's buttons sit in the list, where they scroll with the row.
-            let remove = (remove, "Remove", ButtonKind::Secondary);
-            match row.state {
-                RowState::Ready { .. } => panel.buttons(&[
-                    (review, "Review permissions", ButtonKind::Secondary),
-                    remove,
-                ]),
-                RowState::Unreadable(_) => panel.buttons(&[remove]),
-            }
+            installed::draw_row(&mut panel, row, row_ids(index));
         }
         if self.bundled.is_empty() {
+            panel.footer_label(&format!("{} installed", self.rows.len()));
             panel.finish(&[])
         } else {
             panel.footer_label(&format!("{} built in", self.bundled.len()));
             panel.finish(&[(RESTORE_DEFAULTS, "Restore defaults", ButtonKind::Link)])
         }
+    }
+
+    /// Clicks what is at `point`, unless this is the second press of a double click whose first
+    /// did something.
+    fn press_at(&mut self, point: Point, window: ManagerWindow<'_>) -> ManagerResponse {
+        if let (Some(now), Some((at, then))) = (self.now, self.acted)
+            && is_near(point, at)
+            && now.saturating_sub(then) < DOUBLE_CLICK
+        {
+            return ManagerResponse::default();
+        }
+        let response = self.click(window.theme, window.size, window.measure, point);
+        if response.redraw || response.request.is_some() {
+            self.acted = self.now.map(|now| (point, now));
+        }
+        response
     }
 
     fn click(
@@ -640,7 +786,7 @@ impl PluginManager {
             })
         };
         match control {
-            INSTALL => return asked(ManagerRequest::Install),
+            INSTALL | INSTALL_FIRST => return asked(ManagerRequest::Install),
             RESTORE_DEFAULTS => return asked(ManagerRequest::RestoreDefaults),
             UNDO => {
                 let id = self.toast.take()?;
@@ -689,6 +835,11 @@ impl PluginManager {
     }
 }
 
+/// Whether `a` and `b` are close enough for two presses there to be a double click.
+fn is_near(a: Point, b: Point) -> bool {
+    (a.x - b.x).abs() <= DOUBLE_CLICK_SLOP && (a.y - b.y).abs() <= DOUBLE_CLICK_SLOP
+}
+
 fn row(listed: &Listed) -> ManagerRow {
     let state = match &listed.plugin {
         Ok(plugin) => {
@@ -699,6 +850,7 @@ fn row(listed: &Listed) -> ManagerRow {
                 .permissions
                 .contains(&Permission::Orders(Orders::Live));
             RowState::Ready {
+                name: plugin.file.manifest().display_name().to_owned(),
                 version: plugin.file.manifest().version.clone(),
                 granted: grants.permissions().iter().map(describe).collect(),
                 newly_asked: plugin.newly_asked().iter().map(describe).collect(),
@@ -714,50 +866,6 @@ fn row(listed: &Listed) -> ManagerRow {
     }
 }
 
-fn draw_row(panel: &mut Panel<'_>, row: &ManagerRow) {
-    match &row.state {
-        RowState::Ready {
-            version,
-            granted,
-            newly_asked,
-            decided,
-            paper_only,
-        } => {
-            let label = if *paper_only {
-                format!("{} {version}, paper only", row.id)
-            } else {
-                format!("{} {version}", row.id)
-            };
-            panel.text(&label, Tone::Normal);
-            draw_granted(panel, granted);
-            if !newly_asked.is_empty() {
-                let note = if *decided {
-                    "Asks for more since you approved it. Review it to decide:"
-                } else {
-                    "You haven't decided what it may do. Review it to decide:"
-                };
-                panel.text(note, Tone::Warning);
-                for text in newly_asked {
-                    panel.detail(&text.summary);
-                }
-            }
-        }
-        RowState::Unreadable(reason) => {
-            panel.text(&row.id, Tone::Normal);
-            panel.text(&format!("Doesn't load: {reason}"), Tone::Warning);
-        }
-    }
-}
-
-fn draw_granted(panel: &mut Panel<'_>, granted: &[PermissionText]) {
-    if granted.is_empty() {
-        panel.detail("May do nothing beyond computing on its inputs.");
-    }
-    for text in granted {
-        panel.detail(&text.summary);
-    }
-}
-
 fn draw_confirm_remove(mut panel: Panel<'_>, id: &str, left_without: &[String]) -> Screen {
     panel.heading(&format!("Remove {id}?"));
     panel.gap();
@@ -768,6 +876,7 @@ fn draw_confirm_remove(mut panel: Panel<'_>, id: &str, left_without: &[String]) 
     for plugin in left_without {
         panel.detail(plugin);
     }
+    panel.gap();
     panel.finish_unscrolled(&[
         (KEEP, "Keep it", ButtonKind::Secondary),
         (REMOVE_ANYWAY, "Remove anyway", ButtonKind::Primary),
@@ -785,6 +894,7 @@ fn row_ids(index: usize) -> (ControlId, ControlId) {
 }
 
 mod bundled;
+mod installed;
 
 #[cfg(test)]
 mod tests;

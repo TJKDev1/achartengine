@@ -1345,6 +1345,7 @@ pub enum achart_desktop::RowState
 pub achart_desktop::RowState::Ready
 pub achart_desktop::RowState::Ready::decided: bool
 pub achart_desktop::RowState::Ready::granted: alloc::vec::Vec<achart_desktop::PermissionText>
+pub achart_desktop::RowState::Ready::name: alloc::string::String
 pub achart_desktop::RowState::Ready::newly_asked: alloc::vec::Vec<achart_desktop::PermissionText>
 pub achart_desktop::RowState::Ready::paper_only: bool
 pub achart_desktop::RowState::Ready::version: alloc::string::String
@@ -2153,11 +2154,13 @@ pub struct achart_desktop::BundledRow
 pub achart_desktop::BundledRow::confirm: achart_desktop::ConfirmLevel
 pub achart_desktop::BundledRow::effects: alloc::vec::Vec<alloc::string::String>
 pub achart_desktop::BundledRow::granted: alloc::vec::Vec<achart_abi::manifest::Permission>
+pub achart_desktop::BundledRow::icon: core::option::Option<achart_ui::icon::Icon>
 pub achart_desktop::BundledRow::id: alloc::string::String
 pub achart_desktop::BundledRow::kind: alloc::string::String
 pub achart_desktop::BundledRow::name: alloc::string::String
 pub achart_desktop::BundledRow::required: bool
 pub achart_desktop::BundledRow::state: achart_desktop::BundledState
+pub achart_desktop::BundledRow::summary: alloc::string::String
 pub achart_desktop::BundledRow::usage: alloc::string::String
 pub achart_desktop::BundledRow::version: alloc::string::String
 impl core::clone::Clone for achart_desktop::BundledRow
@@ -4183,6 +4186,7 @@ pub fn achart_desktop::PluginManager::new(&[achart_desktop::Listed]) -> Self
 pub fn achart_desktop::PluginManager::rows(&self) -> &[achart_desktop::ManagerRow]
 pub fn achart_desktop::PluginManager::set_bundled(&mut self, alloc::vec::Vec<achart_desktop::BundledRow>)
 pub fn achart_desktop::PluginManager::set_installed(&mut self, &[achart_desktop::Listed])
+pub fn achart_desktop::PluginManager::set_now(&mut self, core::time::Duration)
 pub fn achart_desktop::PluginManager::set_trust_mark(&mut self, core::option::Option<achart_desktop::TrustMark>)
 pub fn achart_desktop::PluginManager::stage(&self) -> &achart_desktop::ManagerStage
 pub fn achart_desktop::PluginManager::text(&mut self, &achart_draw::input::TextEvent, &achart_draw::theme::Theme, dpi::LogicalSize<u32>, &dyn achart_draw::text::Measure) -> achart_desktop::ManagerResponse

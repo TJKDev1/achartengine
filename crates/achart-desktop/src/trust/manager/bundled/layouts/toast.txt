@@ -1,25 +1,30 @@
-fill Surface1 [40.00 14.00 640.00 492.00]
-polyline Border (40.00 14.00) (680.00 14.00) (680.00 506.00) (40.00 506.00) (40.00 14.00)
-text "Plugins" (54.00 45.00) Text Token(Strong)
-text "Install…" (570.00 45.00) Text Token(Text)
-polyline TextMuted (648.50 38.50) (655.50 45.50)
-polyline TextMuted (655.50 38.50) (648.50 45.50)
-text "Built in" (54.00 71.00) Text Token(Strong)
-text "Candles" (54.00 101.00) Text Token(Text)
-text "Removed · 4 charts" (126.00 101.00) TextMuted Token(Text)
-polyline Border (622.50 98.00) (622.50 86.00) (622.61 85.43) (622.94 84.94) (623.43 84.61) (624.00 84.50) (664.00 84.50) (664.57 84.61) (665.06 84.94) (665.39 85.43) (665.50 86.00) (665.50 110.00) (665.39 110.57) (665.06 111.06) (664.57 111.39) (664.00 111.50) (624.00 111.50) (623.43 111.39) (622.94 111.06) (622.61 110.57) (622.50 110.00) (622.50 98.00)
-text "Undo" (632.00 101.00) Text Token(Text)
-text "Installed" (54.00 131.00) Text Token(Strong)
-text "0" (660.00 131.00) TextMuted Token(Text)
-fill Text [47.00 427.00 158.00 34.00]
-text "Removed Candles" (54.00 447.00) Background Token(Text)
-text "Undo" (164.00 447.00) Background Token(Strong)
-text "1 built in" (54.00 481.00) TextMuted Token(Text)
-text "Restore defaults" (560.00 481.00) Text Token(Text)
-line Text (560.00 482.80)-(656.00 482.80)
-control 8 [560.00 28.00 68.00 28.00]
-control 2 [638.00 28.00 28.00 28.00]
-control 8589934592 [44.00 84.00 62.00 28.00]
-control 4294967296 [622.00 84.00 44.00 28.00]
-control 4 [154.00 430.00 44.00 28.00]
-control 3 [550.00 464.00 116.00 28.00]
+shadow Shadow [125.00 65.00 470.00 245.00] radius Pixels(8.0) offset Token(ShadowOffset) blur Token(ShadowBlur)
+triangles Surface1 20 [125.00 65.00 470.00 245.00]
+polyline Raised(Divider, 1) (125.00 73.00) (125.61 69.94) (127.34 67.34) (129.94 65.61) (133.00 65.00) (587.00 65.00) (590.06 65.61) (592.66 67.34) (594.39 69.94) (595.00 73.00) (595.00 302.00) (594.39 305.06) (592.66 307.66) (590.06 309.39) (587.00 310.00) (133.00 310.00) (129.94 309.39) (127.34 307.66) (125.61 305.06) (125.00 302.00) (125.00 73.00)
+text "Plugins" (141.00 88.00) Text Token(Strong)
+text "Install…" (499.00 88.00) TextMuted Token(Text)
+polyline TextMuted (570.50 81.50) (577.50 88.50)
+polyline TextMuted (577.50 81.50) (570.50 88.50)
+text "Built in" (141.00 124.00) TextMuted Token(Strong)
+text "Candles" (141.00 151.50) TextMuted Token(Text)
+text "Removed · 4 charts" (193.00 151.50) TextMuted Token(Text)
+polyline Border (543.50 148.50) (543.50 139.50) (543.61 138.93) (543.94 138.44) (544.43 138.11) (545.00 138.00) (583.00 138.00) (583.57 138.11) (584.06 138.44) (584.39 138.93) (584.50 139.50) (584.50 157.50) (584.39 158.07) (584.06 158.56) (583.57 158.89) (583.00 159.00) (545.00 159.00) (544.43 158.89) (543.94 158.56) (543.61 158.07) (543.50 157.50) (543.50 148.50)
+text "Undo" (553.00 151.50) Text Token(Text)
+text "Installed" (141.00 183.00) TextMuted Token(Strong)
+text "No plugins installed" (141.00 210.50) TextMuted Token(Text)
+polyline Border (521.50 207.50) (521.50 198.50) (521.61 197.93) (521.94 197.44) (522.43 197.11) (523.00 197.00) (583.00 197.00) (583.57 197.11) (584.06 197.44) (584.39 197.93) (584.50 198.50) (584.50 216.50) (584.39 217.07) (584.06 217.56) (583.57 217.89) (583.00 218.00) (523.00 218.00) (522.43 217.89) (521.94 217.56) (521.61 217.07) (521.50 216.50) (521.50 207.50)
+text "Install…" (531.00 210.50) Text Token(Text)
+triangles Text 20 [141.00 235.00 444.00 31.00]
+text "Removed Candles" (151.00 253.50) Background Token(Text)
+text "Undo" (253.50 253.50) Background Token(Strong)
+text "1 built in" (141.00 297.50) TextMuted Token(Text)
+text "Restore defaults" (497.00 297.50) Text Token(Text)
+line Text (497.00 299.15)-(585.00 299.15)
+fill Raised(Divider, 1) [125.00 104.00 470.00 1.00] [125.00 278.00 470.00 1.00]
+control 8 [489.00 74.00 64.00 22.00]
+control 2 [563.00 74.00 22.00 22.00]
+control 8589934592 [141.00 137.50 42.00 22.00]
+control 4294967296 [543.00 137.50 42.00 22.00]
+control 9 [521.00 196.50 64.00 22.00]
+control 4 [243.50 239.50 42.00 22.00]
+control 3 [497.00 283.50 88.00 22.00]

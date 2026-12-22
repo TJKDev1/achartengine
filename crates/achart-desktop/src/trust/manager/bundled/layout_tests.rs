@@ -17,7 +17,7 @@ use achart_view::{ControlId, Shape, Target};
 
 use super::super::super::layout::Screen;
 use super::super::super::mark::TrustMark;
-use super::super::super::tests::Halves;
+use super::super::super::tests::{Halves, bounds};
 use super::super::tests::bundled;
 use super::super::{BundledRow, BundledState, ConfirmLevel, PluginManager};
 use super::{CONFIRM, details_control, row_control};
@@ -159,6 +159,12 @@ fn states() -> Vec<(&'static str, PluginManager)> {
     removed[0].state = BundledState::Removed;
     toast.set_bundled(removed);
 
+    let mut rows = rows();
+    rows[0].icon = Some(achart_ui::Icon::LINE);
+    rows[0].summary = "Draws prices as candlesticks".into();
+    let mut icons = PluginManager::new(&[]).with_bundled(rows);
+    press(&mut icons, row_control(0));
+
     vec![
         ("list", list),
         ("marked", marked),
@@ -167,6 +173,7 @@ fn states() -> Vec<(&'static str, PluginManager)> {
         ("typed", typed),
         ("named", named),
         ("toast", toast),
+        ("icons", icons),
     ]
 }
 
@@ -252,7 +259,13 @@ fn line_of(command: &Command) -> String {
             format!("polyline {} {}", paint(stroke.color), points.join(" "))
         }
         Command::FillTriangles { color, triangles } => {
-            format!("triangles {} {}", paint(*color), triangles.len())
+            let around = bounds(triangles.iter().flatten().copied());
+            format!(
+                "triangles {} {} {}",
+                paint(*color),
+                triangles.len(),
+                rect_text(around)
+            )
         }
         Command::Text {
             origin,
@@ -297,6 +310,7 @@ fn expected(state: &str) -> &'static str {
         "typed" => include_str!("layouts/typed.txt"),
         "named" => include_str!("layouts/named.txt"),
         "toast" => include_str!("layouts/toast.txt"),
+        "icons" => include_str!("layouts/icons.txt"),
         _other => "",
     }
 }

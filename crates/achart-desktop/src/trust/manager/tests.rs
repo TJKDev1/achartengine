@@ -1,3 +1,4 @@
+use achart_abi::manifest::StaticManifest;
 use achart_draw::input::{
     Button, Input, Key, KeyEvent, KeyState, Modifiers, NamedKey, PointerAction, PointerEvent,
     WheelDelta, WheelEvent,
@@ -62,7 +63,7 @@ fn request(request: ManagerRequest) -> ManagerResponse {
     }
 }
 
-fn dependent(plugin: &str) -> Dependent {
+pub(super) fn dependent(plugin: &str) -> Dependent {
     Dependent {
         plugin: plugin.into(),
         need: Needed {
@@ -105,6 +106,7 @@ fn each_row_shows_what_the_plugin_may_do() {
     assert_eq!(
         **plain,
         RowState::Ready {
+            name: "test.plain".into(),
             version: "1.0.0".into(),
             granted: Vec::new(),
             newly_asked: Vec::new(),
@@ -116,6 +118,7 @@ fn each_row_shows_what_the_plugin_may_do() {
     assert_eq!(
         **feed,
         RowState::Ready {
+            name: "test.feed".into(),
             version: "1.1.0".into(),
             granted: vec![
                 describe(&Permission::Storage),
@@ -184,8 +187,8 @@ fn the_list_draws_each_row() {
     let manager = four_rows();
     let screen = manager.draw(&Theme::default(), window(), measure());
     let shown = texts(&screen);
-    assert!(shown.contains(&"test.feed 1.1.0, paper only"), "{shown:?}");
-    assert!(shown.contains(&"test.plain 1.0.0"), "{shown:?}");
+    assert!(shown.contains(&"1.1.0 · paper only"), "{shown:?}");
+    assert!(shown.contains(&"test.plain"), "{shown:?}");
     assert!(
         shown.contains(&"Asks for more since you approved it. Review it to decide:"),
         "{shown:?}"
@@ -234,7 +237,13 @@ fn a_manager_with_no_plugins_says_so() {
     let shown = texts(&drawn);
     assert_eq!(
         shown,
-        ["Plugins", "Install…", "No plugins are installed."],
+        [
+            "Plugins",
+            "Install…",
+            "No plugins installed",
+            "Install…",
+            "0 installed",
+        ],
         "the screen"
     );
 }
@@ -244,6 +253,8 @@ pub(super) fn bundled(id: &str, granted: &[Permission], required: bool) -> Bundl
         id: id.into(),
         name: id.trim_start_matches("app.").into(),
         kind: "Series".into(),
+        icon: None,
+        summary: String::new(),
         version: "0.1.0".into(),
         granted: granted.to_vec(),
         required,
@@ -277,10 +288,11 @@ fn bundled_plugins_are_listed_apart_from_installed_ones() {
             "Remove",
             "Installed",
             "1",
-            "test.plain 1.0.0",
-            "May do nothing beyond computing on its inputs.",
+            "test.plain",
+            "1.0.0",
             "Review permissions",
             "Remove",
+            "No permissions",
             "2 built in",
             "Restore defaults",
         ],
@@ -309,7 +321,8 @@ fn installed_group_says_none_when_only_bundled() {
             "Required",
             "Remove",
             "Installed",
-            "0",
+            "No plugins installed",
+            "Install…",
             "1 built in",
             "Restore defaults",
         ],
@@ -669,5 +682,87 @@ fn set_installed_replaces_the_installed_rows() {
     assert!(
         matches!(manager.stage(), ManagerStage::ConfirmRemove { .. }),
         "a question about a plugin still listed stays"
+    );
+}
+
+#[test]
+fn asking_about_dependents_while_a_name_is_typed_keeps_the_footer_down() {
+    let plain = || listed(&encoded!(PLAIN), Some(Vec::new()), None);
+    let mut typed = bundled("app.candles", &[], true);
+    typed.confirm = ConfirmLevel::TypeName;
+    let mut manager = PluginManager::new(&[plain(), plain()]).with_bundled(vec![typed]);
+    let _opened = click(&mut manager, super::bundled::row_control(0));
+    let list = manager.draw(&Theme::default(), window(), measure());
+    let (_, remove) = row_ids(1);
+    let _asked = click(&mut manager, remove);
+    manager.confirm_removal("test.plain", &[]);
+    let asking = manager.draw(&Theme::default(), window(), measure());
+    let anyway = center_of(&asking, REMOVE_ANYWAY).y;
+    assert!(
+        anyway > center_of(&list, remove).y + 20.0,
+        "Remove anyway stays below the row the user clicked"
+    );
+}
+
+#[test]
+fn an_installed_plugin_shows_its_display_name_and_always_its_id() {
+    // Names itself after a bundled plugin, which its id gives away.
+    const NAMED: StaticManifest = StaticManifest {
+        name: Some("Candles"),
+        ..PLAIN
+    };
+    let shown = |manifest: &[u8]| -> Vec<String> {
+        let manager = PluginManager::new(&[listed(manifest, Some(Vec::new()), None)]);
+        let screen = manager.draw(&Theme::default(), window(), measure());
+        let words = texts(&screen).into_iter().map(String::from);
+        words.skip(2).take(5).collect()
+    };
+    assert_eq!(
+        shown(&encoded!(NAMED)),
+        [
+            "Candles",
+            "1.0.0",
+            "Review permissions",
+            "Remove",
+            "test.plain"
+        ]
+    );
+    assert_eq!(
+        shown(&encoded!(PLAIN)),
+        [
+            "test.plain",
+            "1.0.0",
+            "Review permissions",
+            "Remove",
+            "No permissions"
+        ],
+        "the id once when it is the name"
+    );
+}
+
+#[test]
+fn a_double_click_removes_one_installed_plugin() {
+    let plain = || listed(&encoded!(PLAIN), Some(Vec::new()), None);
+    let trader = || listed(&encoded!(TRADER), Some(Vec::new()), None);
+    let mut manager = PluginManager::new(&[plain(), trader()]);
+    manager.set_now(std::time::Duration::from_secs(1));
+    let (_, remove) = row_ids(0);
+    let point = center_of(
+        &manager.draw(&Theme::default(), window(), measure()),
+        remove,
+    );
+    let mut double = |listed: &[Listed]| {
+        manager.set_installed(listed);
+        let response = manager.input(&press(point), &Theme::default(), window(), measure());
+        response.request
+    };
+    assert_eq!(
+        double(&[plain(), trader()]),
+        Some(ManagerRequest::Remove("test.plain".into()))
+    );
+    assert_eq!(
+        double(&[trader()]),
+        None,
+        "the next plugin's Remove took its place"
     );
 }
