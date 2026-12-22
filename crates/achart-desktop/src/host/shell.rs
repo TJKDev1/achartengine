@@ -718,10 +718,9 @@ impl Host {
             .plugins
             .iter()
             .filter(|(_, loaded)| loaded.role == Role::Panel)
-            .map(|(id, _)| PanelPlugin {
+            .map(|(id, loaded)| PanelPlugin {
                 plugin: id.clone(),
-                // A manifest has no display name yet, so the shell shows the id.
-                name: id.clone(),
+                name: loaded.manifest.display_name().to_owned(),
             })
             .collect();
         let app_commands = app
