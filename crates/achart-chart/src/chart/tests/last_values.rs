@@ -4,7 +4,7 @@
 )]
 
 use achart_draw::theme::{BuiltIn, DashToken, Mode};
-use achart_draw::{Color, Dash, Length, Stroke};
+use achart_draw::{Color, Dash, DashPattern, Length, Stroke};
 use core::time::Duration;
 
 use super::super::last_values::{TagLine, ValueTag, insert_if_fits, separate};
@@ -14,7 +14,7 @@ use crate::testing::Kinds;
 /// The colour of a tag's text on a draw without a theme.
 const PLAIN_INK: Paint = Paint::Token(ColorToken::Background);
 
-/// The y and the colour of each last-price line, checking that it is dotted and spans `x`.
+/// The y and the colour of each last-price line, checking that it is dashed and spans `x`.
 fn price_lines(commands: &[Command], x: [f32; 2]) -> Vec<(f32, Paint)> {
     let mut lines = Vec::new();
     for command in commands {
@@ -24,12 +24,12 @@ fn price_lines(commands: &[Command], x: [f32; 2]) -> Vec<(f32, Paint)> {
         if stroke.dash == Dash::Token(DashToken::Grid) || stroke.dash == Dash::SOLID {
             continue;
         }
-        let dotted = Stroke {
+        let dashed = Stroke {
             color: stroke.color,
             width: Length::Token(LengthToken::ThinLineWidth),
-            dash: Dash::DOTTED,
+            dash: Dash::Pattern(DashPattern::new(&[2.0, 3.0]).unwrap()),
         };
-        assert_eq!(*stroke, dotted, "a thin dotted line");
+        assert_eq!(*stroke, dashed, "a thin dashed line");
         for [from, to] in segments {
             assert_eq!(
                 [*from, *to],

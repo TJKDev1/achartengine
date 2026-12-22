@@ -1,4 +1,4 @@
-- **chart:** charts mark their series' last values (#827). A dotted line crosses the pane at the main
+- **chart:** charts mark their series' last values (#827). A dashed line crosses the pane at the main
   series' value, and each series has a tag on the value axis. The main series' line and tag are in
   `color.last-price-up` or `color.last-price-down` by the last bar's direction, or in
   `color.last-price` if the value isn't a close or its rows have no open. Other tags have their

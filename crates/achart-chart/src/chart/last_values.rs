@@ -4,7 +4,7 @@
 use achart_core::{Dataset, Series, SeriesId};
 use achart_draw::text::Metrics;
 use achart_draw::theme::{ColorToken, LengthToken, Theme};
-use achart_draw::{Command, Dash, Length, Paint, Point, Rect, Stroke};
+use achart_draw::{Command, Dash, DashPattern, Length, Paint, Point, Rect, Stroke};
 use achart_series::LegendValue;
 use achart_view::{AxisId, AxisSide, Pane, Span, YScale};
 use alloc::format;
@@ -20,6 +20,8 @@ use super::{
 
 /// The height of a line of text in a tag, and of an axis label, when labels aren't measured.
 const LINE_HEIGHT: f64 = 14.0;
+/// The line widths the last-price line draws and skips.
+const PRICE_LINE_DASH: [f32; 2] = [2.0, 3.0];
 /// Pixels between a tag's edge and its text, above and below.
 const TAG_PADDING: f64 = 2.0;
 /// How many pixels outside its axis a value may lie and still count as shown. An axis fitted to
@@ -69,7 +71,9 @@ impl LastPriceLine {
             stroke: Stroke {
                 color: self.color,
                 width: Length::Token(LengthToken::ThinLineWidth),
-                dash: Dash::DOTTED,
+                // `DOTTED` would draw a round dot every 2 pixels, about a thousand across a wide
+                // chart, which more than doubles the cost of a crosshair move.
+                dash: DashPattern::new(&PRICE_LINE_DASH).map_or(Dash::SOLID, Dash::Pattern),
             },
             segments: vec![[point(plot.x.min(), self.y), point(plot.x.max(), self.y)]],
         }
