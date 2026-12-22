@@ -1,6 +1,6 @@
 //! Commands derived from series' settings, from the list to the edit and its undo (#467).
 
-use achart_abi::commands::{Availability, Commands};
+use achart_abi::commands::{Availability, Commands, MAX_TITLE_BYTES};
 use achart_abi::settings_schema::{
     StaticChoice, StaticField, StaticGroup, StaticSettingsSchema, StaticValue,
 };
@@ -50,8 +50,6 @@ const ONLY_ONE: &[StaticChoice] = &[StaticChoice {
     label: "One",
 }];
 
-const LONG_LABEL: &str = "A label so long that a title with it and the kind is over the limit";
-
 /// A native series that reads and draws nothing, with the settings it is given.
 struct Quiet(StaticSettingsSchema);
 
@@ -90,7 +88,6 @@ const BANDS_SETTINGS: StaticSettingsSchema = StaticSettingsSchema::new(&[
                 .with_when("on", &[StaticValue::Bool(true)]),
             StaticField::choice("single", "Single", "one", ONLY_ONE),
             StaticField::colour("color", "Colour", "{color.line}"),
-            StaticField::bool("long", LONG_LABEL, false),
         ],
     ),
 ]);
@@ -187,7 +184,7 @@ fn each_setting_with_a_next_value_is_a_command() {
             (BANDS_ON, "test.bands: Bands", true),
             (BANDS_MODE, "test.bands: Mode (next)", false),
         ],
-        "no command for a number, a colour, a column, a lone option or a title over 64 bytes"
+        "no command for a number, a colour, a column or a lone option"
     );
     assert!(
         commands.iter().all(|command| command.flags.undoable),
@@ -201,6 +198,36 @@ fn each_setting_with_a_next_value_is_a_command() {
         (&bands.aliases[..], &bands.keywords[..]),
         (&["envelope".to_owned()][..], &["range".to_owned()][..]),
         "the setting's search terms"
+    );
+}
+
+#[test]
+fn a_title_may_be_as_long_as_a_commands_and_no_longer() {
+    const LONGEST: &str = "0123456789012345678901234567890123456789012345678901234567890";
+    const TOO_LONG: &str = "01234567890123456789012345678901234567890123456789012345678901";
+    const LONG: StaticSettingsSchema = StaticSettingsSchema::new(&[StaticGroup::style(
+        "Style",
+        &[
+            StaticField::bool("fits", LONGEST, false),
+            StaticField::bool("over", TOO_LONG, false),
+        ],
+    )]);
+    let mut host = new_host(&empty_folder("series-command-title"));
+    host.add_native_series("k", || Box::new(Quiet(LONG)))
+        .unwrap();
+    let titles: Vec<String> = host
+        .series_commands()
+        .into_iter()
+        .map(|command| command.title)
+        .collect();
+    assert_eq!(
+        titles,
+        [format!("k: {LONGEST}")],
+        "the 65-byte one is left out"
+    );
+    assert!(
+        titles.iter().all(|title| title.len() == MAX_TITLE_BYTES),
+        "the other is at the limit"
     );
 }
 

@@ -15,10 +15,12 @@ use achart_draw::{Color, Command, Dash, Paint};
 use achart_host::settings_schema::SettingsSchema;
 use achart_host::{LayerValues, Source, View, WarningKind, read_settings_schema, with_section};
 use achart_series::Histogram;
+use achart_view::{Chart, ChartLayout, PaneLayout};
+use achart_workspace::SavedWindow;
 
 use super::{NATIVE, PLUGIN, clipped, draw};
 use crate::YourDefaults;
-use crate::host::tests::{host as new_host, wasm};
+use crate::host::tests::{add, host as new_host, wasm};
 use crate::keymap::Owner as PageOwner;
 use crate::storage::FileStorage;
 use crate::tests::empty_folder;
@@ -1030,6 +1032,78 @@ fn a_reopened_workspace_migrates_saved_series_layers_to_a_newer_schema() {
         Some(&Setting::from("#abcdef")),
         "v1 workspace layer migrated `color` to `stroke_color` under the upgraded series schema"
     );
+}
+
+#[test]
+fn candles_saved_before_hollow_existed_look_the_same_when_opened() {
+    let folder = empty_folder("series-before-hollow");
+    let candles = wasm("achart-plugin-candles");
+    let without_hollow = read_settings_schema(&candles)
+        .unwrap()
+        .unwrap()
+        .defaults()
+        .with("up_body", "#00ff00")
+        .iter()
+        .filter(|(name, _)| *name != "hollow")
+        .fold(Settings::new(), |kept, (name, value)| {
+            kept.with(name, value.clone())
+        });
+    let mut old_host = new_host(&folder.join("stores"));
+    old_host.load_series_plugin(&candles).unwrap();
+    let walk = add(&mut old_host, "achart-test-plugin-random-walk");
+    let graph = old_host.graph_mut();
+    assert!(graph.add_window(WindowId(1)), "window 1 added");
+    let chart = graph
+        .add_chart(ChartState {
+            symbol: "BTCUSDT".into(),
+            timeframe: "1h".into(),
+            window: WindowId(1),
+        })
+        .unwrap();
+    let saved = Series {
+        settings_version: Some(1),
+        settings: without_hollow.encode().unwrap(),
+        ..placed_series(CANDLES, walk.output(0), chart, Some(Owner::Chart(chart)))
+    };
+    let id = graph.add_series(saved.clone()).unwrap();
+    let every_row = Chart {
+        viewport: None,
+        panes: PaneLayout::default(),
+        link: None,
+    };
+    let windows = [SavedWindow::new(
+        1,
+        Some(ChartLayout::single(chart, every_row)),
+        Vec::new(),
+    )];
+    old_host.save_workspace(&folder, &windows).unwrap();
+
+    let mut host = new_host(&folder.join("stores"));
+    host.load_series_plugin(&candles).unwrap();
+    host.load_plugin(&wasm("achart-test-plugin-random-walk"), &[])
+        .unwrap();
+    let opened = host.open_workspace(&folder).unwrap();
+    assert_eq!(opened.rewritten_series, [id], "`hollow` was added");
+    assert_eq!(
+        series_settings(&host, id),
+        without_hollow.with("hollow", false)
+    );
+    for now in 1..20 {
+        host.graph_mut().wake(walk);
+        host.step(Timestamp(now)).unwrap();
+    }
+    let mut view = ChartView::new();
+    let shown = draw(&mut host, &mut view, chart);
+    let up_body = Paint::Color(Color::rgb(0, 255, 0));
+    let is_up_body = |command: &Command| matches!(command, Command::FillRects { color, .. } if *color == up_body);
+    assert!(
+        clipped(&shown).into_iter().flatten().any(is_up_body),
+        "the up candles keep their colour: {shown:?}"
+    );
+
+    // The same rows drawn with the settings exactly as the old workspace held them.
+    host.graph_mut().set_series(id, saved).unwrap();
+    assert_eq!(draw(&mut host, &mut view, chart), shown);
 }
 
 #[test]
