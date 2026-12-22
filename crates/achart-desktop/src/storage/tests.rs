@@ -362,6 +362,47 @@ fn only_a_workspaces_stores_folder_gets_lock_files() {
 }
 
 #[test]
+fn only_folders_named_after_plugins_hold_stores() {
+    let folder = empty_folder("plugin-folders");
+    // A file with a plugin's name, and a folder no plugin could have, with a store file in it.
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("test.file"), "mine").unwrap();
+    for name in ["test.b", "test.a", "My notes"] {
+        fs::create_dir(folder.join(name)).unwrap();
+        fs::write(folder.join(name).join(STORE_FILE), super::MAGIC).unwrap();
+    }
+    let folders = super::plugin_folders(&folder).unwrap();
+    assert_eq!(folders, [folder.join("test.a"), folder.join("test.b")]);
+    let with_store: Vec<String> = super::plugins_with_stores(&folder)
+        .unwrap()
+        .into_iter()
+        .collect();
+    assert_eq!(with_store, ["test.a", "test.b"]);
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_read_locks_a_workspaces_stores_only_if_they_are_there() {
+    let folder = empty_folder("lock-on-read");
+    for name in ["catalogs", "plugins"] {
+        fs::create_dir_all(folder.join(name)).unwrap();
+    }
+    let read = |name: &str| {
+        let mut storage = FileStorage::new(folder.join(name), 1000);
+        assert_eq!(storage.get("test.a", "k").unwrap(), None);
+    };
+    let exists = |path: &str| folder.join(path).exists();
+    read("stores-1");
+    assert!(!exists("stores-1"), "a read makes no folder");
+    read("catalogs");
+    assert!(!exists("catalogs/in use"), "not a workspace's stores");
+    assert!(!exists(crate::locks::LOCK_FILE), "nor the workspace's lock");
+    read("plugins");
+    assert!(exists("plugins/in use") && exists(crate::locks::LOCK_FILE));
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
 fn a_store_no_save_keeps_whole_starts_again_when_its_folder_goes() {
     let folder = empty_folder("untracked");
     let mut storage = FileStorage::new(&folder, 1000);
@@ -369,7 +410,12 @@ fn a_store_no_save_keeps_whole_starts_again_when_its_folder_goes() {
     fs::remove_dir_all(&folder).unwrap();
     assert_eq!(storage.get("test.b", "k").unwrap(), None);
     storage.set("test.a", "l".into(), vec![2]).unwrap();
+    storage.set("test.b", "k".into(), vec![3]).unwrap();
+    // One that found its stores there doesn't miss them either.
     let mut restarted = FileStorage::new(&folder, 1000);
     assert_eq!(restarted.keys("test.a").unwrap(), ["k", "l"]);
+    fs::remove_dir_all(&folder).unwrap();
+    assert_eq!(restarted.get("test.b", "k").unwrap(), None);
+    restarted.set("test.b", "k".into(), vec![4]).unwrap();
     fs::remove_dir_all(&folder).unwrap();
 }

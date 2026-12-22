@@ -516,6 +516,38 @@ fn a_file_in_the_place_of_the_stores_stays_and_the_save_makes_a_new_folder() {
     fs::remove_dir_all(folder).unwrap();
 }
 
+/// Without permission to look, the host can't tell whether the stores are there. Taking them for
+/// gone would save the workspace without them.
+#[cfg(unix)]
+#[test]
+fn stores_that_cannot_be_looked_at_are_not_taken_for_gone() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let folder = empty_folder("atomic-no-permission");
+    let to = empty_folder("atomic-no-permission-to");
+    let mut host = host_that_read_one(&folder);
+    let allow = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+    allow(0o000);
+    let refused = host.save_workspace(&to, &[]);
+    let read = crate::storage::tests::value(&mut host.storage.borrow_mut(), "test.own1", "k");
+    allow(0o755);
+    let error = refused.unwrap_err();
+    assert!(
+        matches!(&error, WorkspaceError::Io { error, .. } if error.kind() == std::io::ErrorKind::PermissionDenied),
+        "{error}"
+    );
+    assert!(!to.join(WORKSPACE_FILE).exists(), "nothing was saved");
+    assert!(host.lost_stores().is_empty());
+    assert!(!read.unwrap_err().message.ends_with("is gone"));
+
+    host.save_workspace(&to, &[]).unwrap();
+    assert!(host.lost_stores().is_empty());
+    assert_eq!(opened(&to), Some(whole(1)), "with every store");
+    drop(host);
+    fs::remove_dir_all(folder).unwrap();
+    fs::remove_dir_all(to).unwrap();
+}
+
 #[test]
 fn a_rename_that_reports_a_failure_but_was_made_keeps_its_stores() {
     let folder = empty_folder("atomic-lying");
