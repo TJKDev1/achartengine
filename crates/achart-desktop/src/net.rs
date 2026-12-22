@@ -15,6 +15,7 @@ mod event_stream;
 mod flow;
 mod http;
 mod inbox;
+mod interrupt;
 mod link;
 mod requests;
 mod sinks;
