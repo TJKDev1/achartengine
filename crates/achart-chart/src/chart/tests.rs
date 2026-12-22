@@ -27,9 +27,10 @@ use crate::series::tests::CountingKinds;
 use crate::testing::{
     AXIS, PANE, chart, graph, key, leaves, line, pointer, range, rows, touch, wheel, wheel_by,
 };
-use crate::{ChartError, SeriesInstance, SeriesInstances, SeriesKinds, Size};
+use crate::{ChartError, LastValues, SeriesInstance, SeriesInstances, SeriesKinds, Size};
 
 mod grid;
+mod last_values;
 
 /// A window 280 pixels wide, so the plot spans pixels 24 to 224, with the right axis' labels
 /// beside it: 200 pixels for the 90 ns from the first row to the last. It is 148 pixels tall,
@@ -46,15 +47,26 @@ struct ShownChart {
     kinds: CountingKinds,
 }
 
+/// A view that draws no last values.
+fn without_last_values() -> ChartView {
+    let mut view = ChartView::new();
+    view.set_last_values(LastValues {
+        line: false,
+        tags: false,
+    });
+    view
+}
+
 impl ShownChart {
-    /// A view of the graph's chart `chart` that shows every row.
+    /// A view of the graph's chart `chart` that shows every row. It draws no last values, whose
+    /// texts would count as the axes' or the legends'; the tests of them turn them on.
     fn new(chart: ChartId) -> Self {
         Self::with_panes(chart, PaneLayout::default())
     }
 
     fn with_panes(chart: ChartId, panes: PaneLayout) -> Self {
         Self {
-            view: ChartView::new(),
+            view: without_last_values(),
             id: chart,
             chart: Chart {
                 viewport: None,
@@ -2952,7 +2964,7 @@ impl LegendHarness {
         }
         Self {
             graph,
-            view: ChartView::new(),
+            view: without_last_values(),
             id,
             chart: Chart {
                 viewport: None,

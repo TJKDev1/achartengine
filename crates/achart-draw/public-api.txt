@@ -1564,6 +1564,7 @@ pub fn achart_draw::theme::Theme::dash(&self, achart_draw::Dash) -> achart_draw:
 pub fn achart_draw::theme::Theme::families<'a>(&'a self, &'a achart_draw::Font) -> &'a [alloc::string::String]
 pub fn achart_draw::theme::Theme::font(&self, achart_draw::theme::FontToken) -> achart_draw::Font
 pub fn achart_draw::theme::Theme::from_layers(achart_draw::theme::Mode, alloc::vec::Vec<achart_draw::theme::Layer>) -> Self
+pub fn achart_draw::theme::Theme::ink_on(&self, achart_draw::Paint, u8) -> achart_draw::Paint
 pub fn achart_draw::theme::Theme::layers(&self) -> &[achart_draw::theme::Layer]
 pub fn achart_draw::theme::Theme::length(&self, achart_draw::theme::LengthToken) -> f32
 pub const fn achart_draw::theme::Theme::mode(&self) -> achart_draw::theme::Mode
@@ -1850,13 +1851,14 @@ pub achart_draw::Color::b: u8
 pub achart_draw::Color::g: u8
 pub achart_draw::Color::r: u8
 impl achart_draw::Color
+pub fn achart_draw::Color::contrast(self, Self) -> f64
+pub fn achart_draw::Color::parse(&str) -> core::option::Option<Self>
+pub const fn achart_draw::Color::rgb(u8, u8, u8) -> Self
+impl achart_draw::Color
 pub fn achart_draw::Color::from_oklab(achart_draw::Oklab) -> Self
 pub fn achart_draw::Color::from_oklch(achart_draw::Oklch) -> Self
 pub fn achart_draw::Color::to_oklab(self) -> achart_draw::Oklab
 pub fn achart_draw::Color::to_oklch(self) -> achart_draw::Oklch
-impl achart_draw::Color
-pub fn achart_draw::Color::parse(&str) -> core::option::Option<Self>
-pub const fn achart_draw::Color::rgb(u8, u8, u8) -> Self
 impl core::clone::Clone for achart_draw::Color
 pub fn achart_draw::Color::clone(&self) -> Self
 impl core::cmp::Eq for achart_draw::Color

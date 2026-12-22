@@ -35,6 +35,7 @@ mod token_map;
 mod tokens;
 mod value;
 
+pub(crate) use contrast::contrast;
 pub use dashes::DashToken;
 pub use file::{About, FileError, Modes, Problem, ThemeFile};
 pub use fonts::{FontToken, GenericFamily, WeightToken};
@@ -280,6 +281,21 @@ impl Theme {
             ) => TRANSPARENT,
             None => self.color(token),
         }
+    }
+
+    /// The paint for text on `fill`, with a contrast of at least 4.5 to 1 (WCAG 1.4.3). Both are
+    /// on step `step` of the ladder.
+    ///
+    /// It is `color.text` or `color.background`, whichever contrasts more, so the text stays in
+    /// the theme and Inspect can name its token. A see-through one is skipped. If neither is
+    /// left with 4.5, it is black or white, since one of those reaches 4.5 on any fill. A
+    /// see-through fill counts as lying over the surface of `step`.
+    #[must_use]
+    pub fn ink_on(&self, fill: Paint, step: u8) -> Paint {
+        let surface = self.paint(Paint::Surface(0), step);
+        contrast::ink(self.paint(fill, step), surface, |token| {
+            self.color_on(token, step)
+        })
     }
 
     /// The pixels of `length`.
