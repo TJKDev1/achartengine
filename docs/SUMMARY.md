@@ -89,5 +89,9 @@
   - [0079: Changing a loaded plugin's grants](adr/0079-changing-a-loaded-plugins-grants.md)
   - [0093: Inspect finds what drew a pixel in a second draw that records parts](adr/0093-inspect-a-pixel.md)
   - [0094: Indicator maths in a crate of kernels that ChartScript shares](adr/0094-indicator-maths-crate.md)
+<<<<<<< HEAD
   - [0096: A save is one rename, and `workspace.json` names the folder of its stores](adr/0096-one-rename-per-save.md)
+=======
+  - [0097: An app keeps state of its own in the workspace, under undo](adr/0097-app-state-in-the-workspace.md)
+>>>>>>> origin/feat/867-app-state
   - [Template](adr/0000-template.md)
