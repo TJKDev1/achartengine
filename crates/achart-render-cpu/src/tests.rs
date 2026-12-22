@@ -724,6 +724,34 @@ fn app_fonts_follow_the_theme_and_fall_back_in_the_same_run() {
     }
 }
 
+#[test]
+fn an_image_lists_each_family_its_text_could_not_use_once() {
+    use achart_draw::theme::{Kind, Layer, Value};
+
+    let mut layer = Layer::new("chart");
+    layer.set(
+        FontToken::Ui,
+        Value::parse_for(Kind::Font, "Absent, Inter, Gone, ui").unwrap(),
+    );
+    let theme = Theme::default().with(layer);
+    let run = |font: FontToken| Run {
+        content: "1",
+        size: 12.0,
+        font: font.into(),
+        weight: WeightToken::Text.into(),
+    };
+    let ui = font_label(&run(FontToken::Ui));
+    let mono = font_label(&run(FontToken::Mono));
+    let size = Size::new(20, 30);
+    let image = render(&[ui.clone(), mono, ui.clone()], &theme, size).unwrap();
+    // The bundled registry has only Inter, registered as `ui`, so `mono` is missing too.
+    assert_eq!(image.missing_families(), ["Absent", "Gone", "mono"]);
+    let plain = render(&[ui], &Theme::default(), size).unwrap();
+    assert!(plain.missing_families().is_empty());
+    let empty = render(&[], &theme, size).unwrap();
+    assert!(empty.missing_families().is_empty(), "no text drawn");
+}
+
 fn font_label(run: &Run<'_>) -> Command {
     Command::Text {
         origin: Point::new(4.0, 20.0),

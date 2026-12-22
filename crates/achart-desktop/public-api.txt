@@ -2826,6 +2826,7 @@ impl achart_desktop::Host
 pub fn achart_desktop::Host::followed_preset(&self, achart_core::graph::NodeId) -> core::option::Option<achart_host::settings_stack::check::PresetId>
 impl achart_desktop::Host
 pub fn achart_desktop::Host::fonts(&self) -> core::option::Option<&alloc::rcs::arc::Arc<achart_text::registry::FontRegistry>>
+pub fn achart_desktop::Host::missing_families(&self) -> &[alloc::string::String]
 pub fn achart_desktop::Host::set_fonts(&mut self, alloc::rcs::arc::Arc<achart_text::registry::FontRegistry>)
 impl achart_desktop::Host
 pub fn achart_desktop::Host::form_without_node<'a>(&'a self, &achart_desktop::FormWithoutNode<'_>, achart_host::settings_form::View, core::option::Option<&'a achart_core::schema::Schema>) -> core::result::Result<achart_desktop::PluginForm<'a>, achart_desktop::StackError>
@@ -2877,6 +2878,8 @@ pub fn achart_desktop::Host::set_your_defaults(&mut self, &str, &achart_desktop:
 pub fn achart_desktop::Host::undo_with_preferences(&mut self) -> core::result::Result<achart_core::graph::history::Walked, achart_desktop::PreferencesUndoError>
 impl achart_desktop::Host
 pub fn achart_desktop::Host::set_approval(&mut self, &str, &[achart_abi::manifest::Permission]) -> core::result::Result<achart_desktop::Regranted, achart_desktop::DesktopError>
+impl achart_desktop::Host
+pub fn achart_desktop::Host::take_load_upgrades(&mut self) -> alloc::vec::Vec<achart_desktop::LoadUpgrade>
 impl core::fmt::Debug for achart_desktop::Host
 pub fn achart_desktop::Host::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Forget for achart_desktop::Host
@@ -3243,6 +3246,20 @@ impl core::marker::Unpin for achart_desktop::ListedTheme
 impl core::marker::UnsafeUnpin for achart_desktop::ListedTheme
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ListedTheme
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::ListedTheme
+pub struct achart_desktop::LoadUpgrade
+pub achart_desktop::LoadUpgrade::plugin: alloc::string::String
+pub achart_desktop::LoadUpgrade::result: core::result::Result<achart_desktop::Reloaded, achart_desktop::DesktopError>
+impl core::fmt::Debug for achart_desktop::LoadUpgrade
+pub fn achart_desktop::LoadUpgrade::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_desktop::LoadUpgrade
+impl core::marker::Freeze for achart_desktop::LoadUpgrade
+impl core::marker::Move for achart_desktop::LoadUpgrade
+impl core::marker::Send for achart_desktop::LoadUpgrade
+impl core::marker::Sync for achart_desktop::LoadUpgrade
+impl core::marker::Unpin for achart_desktop::LoadUpgrade
+impl core::marker::UnsafeUnpin for achart_desktop::LoadUpgrade
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_desktop::LoadUpgrade
+impl !core::panic::unwind_safe::UnwindSafe for achart_desktop::LoadUpgrade
 pub struct achart_desktop::ManagerResponse
 pub achart_desktop::ManagerResponse::redraw: bool
 pub achart_desktop::ManagerResponse::request: core::option::Option<achart_desktop::ManagerRequest>

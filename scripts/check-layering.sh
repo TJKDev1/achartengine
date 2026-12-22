@@ -59,6 +59,8 @@ declare -A allowed=(
   # First-party market crates in plugins/ (ADR 0030). The engine crates above may use them only
   # as dev-dependencies; the test plugins below may build them as plugins.
   [achart-sources]="achart-core"
+  # Indicators one bar at a time, which ChartScript's VM links without the engine (ADR 0094).
+  [achart-indicator-maths]=""
   [achart-indicators]="achart-core"
   [achart-transforms]="achart-core"
   # Orders, fills and positions, with a strategy and a backtest broker (T8, ADR 0027).
@@ -145,6 +147,7 @@ declare -A forbidden=(
   [achart-abi]="$engine_forbidden"
   [achart-host]="achart-host-wasmtime $engine_forbidden"
   [achart-sources]="$engine_forbidden"
+  [achart-indicator-maths]="$engine_forbidden"
   [achart-indicators]="$engine_forbidden"
   [achart-transforms]="$engine_forbidden"
   [achart-trading]="$engine_forbidden"
