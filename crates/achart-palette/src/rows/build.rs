@@ -187,7 +187,7 @@ fn append_recent_rows(ctx: &QueryContext<'_>, out: &mut Vec<PaletteRow>) {
     }
     let mut scored: Vec<(u64, Timestamp, InstallOrder, PaletteRow)> = Vec::new();
     for entry in ctx.history.entries() {
-        let Some((order, mut row)) = resolve_recent_row(&entry.id, ctx.sources) else {
+        let Some((order, mut row)) = resolve_recent_row(&entry.id, ctx) else {
             continue;
         };
         if row.sensitive {
@@ -207,7 +207,8 @@ fn append_recent_rows(ctx: &QueryContext<'_>, out: &mut Vec<PaletteRow>) {
     out.extend(scored.into_iter().map(|(_, _, _, row)| row));
 }
 
-fn resolve_recent_row(id: &RowId, sources: &Sources<'_>) -> Option<(InstallOrder, PaletteRow)> {
+fn resolve_recent_row(id: &RowId, ctx: &QueryContext<'_>) -> Option<(InstallOrder, PaletteRow)> {
+    let sources = ctx.sources;
     if let Some(cmd) = sources
         .app_commands
         .iter()
@@ -253,7 +254,7 @@ fn resolve_recent_row(id: &RowId, sources: &Sources<'_>) -> Option<(InstallOrder
         .workspaces
         .iter()
         .find(|w| RowId::workspace(&w.folder) == *id)
-        .map(|ws| (InstallOrder::App, workspace_row(ws, sources.workspaces)))
+        .map(|ws| (InstallOrder::App, workspace_row(ws, ctx)))
 }
 
 fn append_all_commands(ctx: &QueryContext<'_>, out: &mut Vec<PaletteRow>) {
@@ -344,7 +345,7 @@ fn append_all_workspaces(ctx: &QueryContext<'_>, out: &mut Vec<PaletteRow>) {
         .workspaces
         .iter()
         .map(|ws| {
-            let mut row = workspace_row(ws, ctx.sources.workspaces);
+            let mut row = workspace_row(ws, ctx);
             row.can_be_default = false;
             let frecency = ctx.history.frecency(&row.id, ctx.now);
             (frecency, InstallOrder::App, row)
@@ -388,7 +389,12 @@ fn append_matched_rows(
         let reached = |plugin: &str| {
             scope != Some(Scope::Symbols) || symbols.reaches(ctx.sources.symbol_tabs, plugin)
         };
-        match_symbols(body, ctx, reached, &mut scored);
+        let mut symbol_rows = Vec::new();
+        match_symbols(body, ctx, reached, &mut symbol_rows);
+        // `out` holds only the intents so far. A symbol row that opens what an intent opens, at
+        // the same timeframe, would repeat it.
+        symbol_rows.retain(|(_, row)| !out.iter().any(|intent| intent.action == row.action));
+        scored.append(&mut symbol_rows);
     }
     if include(Scope::Add) {
         match_add_plugins(body, ctx, aliases, &mut scored);
@@ -483,11 +489,14 @@ fn append_intents(
     }
 }
 
-/// What an intent's checked action runs, with the shortcut and sensitivity its row shows.
+/// What an intent's checked action runs, and what its row shows besides the intent's own text.
 struct CheckedIntent {
     action: PaletteAction,
     shortcut: Option<String>,
     sensitive: bool,
+    icon: RowIcon,
+    origin: RowOrigin,
+    quote: Option<SymbolQuote>,
 }
 
 impl CheckedIntent {
@@ -496,6 +505,9 @@ impl CheckedIntent {
             action,
             shortcut: None,
             sensitive: false,
+            icon: RowIcon::Intent,
+            origin: RowOrigin::App,
+            quote: None,
         }
     }
 }
@@ -519,12 +531,7 @@ fn validate_intent(
             plugin,
             entry_id,
             timeframe,
-        } => CheckedIntent::plain(check_intent_symbol(
-            plugin,
-            entry_id,
-            timeframe.as_deref(),
-            sources.catalog_entries,
-        )?),
+        } => check_intent_symbol(&plugin, &entry_id, timeframe.as_deref(), sources)?,
         IntentAction::OpenWorkspace { folder } => {
             sources.workspaces.iter().find(|ws| ws.folder == folder)?;
             CheckedIntent::plain(PaletteAction::OpenWorkspace { folder })
@@ -554,14 +561,14 @@ fn validate_intent(
         why: None,
         id: RowId::intent(&intent.id),
         kind: RowKind::Intent,
-        icon: RowIcon::Intent,
-        origin: RowOrigin::App,
+        icon: checked.icon,
+        origin: checked.origin,
         group: RowGroup::BestMatch,
         title: intent.title,
         hint: intent.hint,
         shortcut: checked.shortcut,
         toggled_on: None,
-        quote: None,
+        quote: checked.quote,
         sensitive: checked.sensitive,
         can_be_default: !checked.sensitive,
         action: checked.action,
@@ -594,21 +601,23 @@ fn check_intent_command(
     }
     let arguments = validate_command_args(cmd, arguments, ArgumentStringCap::Unbounded).ok()?;
     Some(CheckedIntent {
-        action: PaletteAction::RunAppCommand { command, arguments },
         shortcut: target.shortcut.clone(),
         sensitive: cmd.flags.sensitive,
+        ..CheckedIntent::plain(PaletteAction::RunAppCommand { command, arguments })
     })
 }
 
-/// Checks an intent that opens a catalog entry: the entry must be in `entries`, and a timeframe
-/// must be one it lists, named exactly as a chart names it.
+/// Checks an intent that opens a catalog entry: the entry must be in `sources`, and a timeframe
+/// must be one it lists, named exactly as a chart names it. The intent's row then shows the
+/// entry's price and source, because it stands in for the entry's own row.
 fn check_intent_symbol(
-    plugin: String,
-    entry_id: String,
+    plugin: &str,
+    entry_id: &str,
     timeframe: Option<&str>,
-    entries: &[CatalogEntry],
-) -> Option<PaletteAction> {
-    let entry = entries
+    sources: &Sources<'_>,
+) -> Option<CheckedIntent> {
+    let entry = sources
+        .catalog_entries
         .iter()
         .find(|entry| entry.plugin_id == plugin && entry.entry.id == entry_id)?;
     let timeframe = match timeframe {
@@ -621,10 +630,12 @@ fn check_intent_symbol(
                 .position(|tf| tf.chart_timeframe() == name)?,
         ),
     };
-    Some(PaletteAction::OpenCatalogEntry {
-        plugin,
-        entry_id,
-        timeframe,
+    let row = catalog_entry_row(entry, timeframe, sources.quotes);
+    Some(CheckedIntent {
+        icon: row.icon,
+        origin: row.origin,
+        quote: row.quote,
+        ..CheckedIntent::plain(row.action)
     })
 }
 
@@ -928,12 +939,21 @@ fn push_symbol_row(
     let frecency = ctx.history.frecency(&row.id, ctx.now);
     let order = plugin_order(entry.installed_at, &entry.plugin_id);
     let mut key = rank_key(score, frecency, order, &row.id);
-    key.in_context = ctx
-        .sources
+    key.context = context_points(entry, ctx.sources);
+    out.push((key, row));
+}
+
+/// [`RankKey::context`] for `entry` (the palette mock's SPEC §4).
+fn context_points(entry: &CatalogEntry, sources: &Sources<'_>) -> u8 {
+    let from_source = sources
         .symbol_tabs
         .iter()
         .any(|tab| tab.current && tab.plugin_id == entry.plugin_id);
-    out.push((key, row));
+    let same_symbol = match &entry.entry.kind {
+        EntryKind::Symbol(symbol) => sources.chart_symbol == Some(symbol.as_str()),
+        EntryKind::File | EntryKind::Metric => false,
+    };
+    2 * u8::from(from_source) + u8::from(same_symbol)
 }
 
 fn match_add_plugins(
@@ -1036,7 +1056,7 @@ fn match_workspaces(body: &str, ctx: &QueryContext<'_>, out: &mut Vec<(RankKey, 
         // The name only: a folder path's words would make a workspace the match for anything
         // its path holds, such as `btc` in `~/Desks/btc-swing`.
         if let Some(score) = match_text(body, &ws.name) {
-            let row = workspace_row(ws, ctx.sources.workspaces);
+            let row = workspace_row(ws, ctx);
             let frecency = ctx.history.frecency(&row.id, ctx.now);
             out.push((rank_key(score, frecency, InstallOrder::App, &row.id), row));
         }
@@ -1408,17 +1428,21 @@ fn lookup_plugin_meta<'a>(
         .map(|p| (p.name.as_str(), p.bundled, p.installed_at))
 }
 
-/// `ws`'s row. Its hint is empty, unless another of `all` has its name: then it's the folder,
-/// so the user can tell which one Enter opens.
-fn workspace_row(ws: &Workspace, all: &[Workspace]) -> PaletteRow {
-    let namesakes = all
+/// `ws`'s row. Its hint says how long ago it was saved, if the app knows. When another workspace
+/// has its name the folder comes first, so the user can tell which one Enter opens.
+fn workspace_row(ws: &Workspace, ctx: &QueryContext<'_>) -> PaletteRow {
+    let namesakes = ctx
+        .sources
+        .workspaces
         .iter()
         .filter(|other| other.name.eq_ignore_ascii_case(&ws.name))
         .count();
-    let hint = if namesakes > 1 {
-        ws.folder.clone()
-    } else {
-        String::new()
+    let folder = (namesakes > 1).then(|| ws.folder.clone());
+    let saved = ws.saved.map(|saved| time_ago(saved, ctx.now));
+    let hint = match (folder, saved) {
+        (Some(folder), Some(saved)) => format!("{folder} · {saved}"),
+        (Some(only), None) | (None, Some(only)) => only,
+        (None, None) => String::new(),
     };
     PaletteRow {
         why: None,
@@ -1450,6 +1474,32 @@ fn workspace_status(ws: &Workspace) -> Option<String> {
         (false, Some(count)) => Some(format!("{count} charts")),
         (false, None) => None,
     }
+}
+
+/// The time from `then` to `now` in the largest unit that fits, such as `2 h ago`.
+///
+/// Less than a minute is `Just now`. So is a `then` later than `now`, which happens when the file
+/// came from a machine whose clock runs ahead. `Yesterday` or a date would need the user's time
+/// zone, which the palette doesn't have.
+fn time_ago(then: Timestamp, now: Timestamp) -> String {
+    const MINUTE: i64 = 60_000_000_000;
+    const HOUR: i64 = 60 * MINUTE;
+    const DAY: i64 = 24 * HOUR;
+    const UNITS: [(i64, &str); 5] = [
+        (365 * DAY, "y"),
+        (7 * DAY, "wk"),
+        (DAY, "d"),
+        (HOUR, "h"),
+        (MINUTE, "min"),
+    ];
+    let elapsed = now.0.saturating_sub(then.0);
+    UNITS
+        .into_iter()
+        .find(|(length, _)| elapsed >= *length)
+        .map_or_else(
+            || String::from("Just now"),
+            |(length, unit)| format!("{} {unit} ago", elapsed / length),
+        )
 }
 
 fn setting_row_id(setting: &PaletteSetting) -> RowId {
@@ -1486,7 +1536,7 @@ fn rank_key(
 ) -> RankKey {
     RankKey {
         match_score,
-        in_context: false,
+        context: 0,
         frecency,
         install_order,
         id: id.clone(),

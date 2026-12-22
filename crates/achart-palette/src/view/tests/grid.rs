@@ -233,6 +233,7 @@ fn a_rows_value_is_the_last_text_at_its_end() {
         name: String::from("Swing"),
         current: true,
         charts: Some(3),
+        saved: None,
     }];
     let sources = Sources {
         workspaces: &workspaces,
