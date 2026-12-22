@@ -575,6 +575,7 @@ fn networked(responses: &[Vec<u8>]) -> Fixture {
         roles: vec![Role::Panel],
         permissions: vec![net.clone()],
         name: None,
+        icon: None,
     };
     let services = HostServices::new(Logs::new(), Grants::new(&manifest, &[net]));
     Fixture::with_services(services, responses, 20)

@@ -410,7 +410,12 @@ impl Host {
             .get(id)
             .map(|loaded| loaded.manifest.display_name())
             .or_else(|| self.series_kinds.get(id).and_then(SeriesKind::display_name))
-            .or_else(|| self.drawings.plugins.get(id).map(|(name, _)| name.as_str()))
+            .or_else(|| {
+                self.drawings
+                    .plugins
+                    .get(id)
+                    .map(|(listing, _)| listing.name.as_str())
+            })
             .unwrap_or(id)
     }
 

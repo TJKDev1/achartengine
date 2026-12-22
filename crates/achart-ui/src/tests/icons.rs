@@ -9,7 +9,7 @@ use achart_draw::{Command, Length, Paint};
 use crate::Icon;
 
 /// Every icon.
-const ICONS: [Icon; 29] = Icon::ALL;
+const ICONS: [Icon; 31] = Icon::ALL;
 
 /// Each icon's drawing in a 16-pixel square at (10, 20).
 fn icon_drawings() -> Vec<Vec<Command>> {
@@ -64,6 +64,11 @@ fn every_icon_has_its_own_name_and_equals_only_itself() {
         assert_eq!(named, 1, "{icon:?}'s name is unique");
         let equal = ICONS.iter().filter(|other| **other == icon).count();
         assert_eq!(equal, 1, "{icon:?} equals only itself");
+        assert_eq!(
+            Icon::from_name(icon.name()),
+            Some(icon),
+            "{icon:?} is found by its name"
+        );
     }
     assert_eq!(alloc::format!("{:?}", Icon::SEARCH), "Icon(search)");
 }
@@ -216,4 +221,17 @@ fn the_pin_is_a_closed_head_over_a_needle_down_its_middle() {
         [(8.0, 8.5), (8.0, 14.0)],
         "the needle runs from the collar's middle down"
     );
+}
+
+#[test]
+fn a_name_the_set_lacks_finds_no_icon() {
+    for name in ["", "Candles", "candles ", "candles.svg", "from-a-newer-set"] {
+        assert_eq!(Icon::from_name(name), None, "{name:?}");
+    }
+}
+
+#[test]
+fn the_chart_type_icons_have_fixed_names() {
+    assert_eq!(Icon::CANDLES.name(), "candles");
+    assert_eq!(Icon::LINE.name(), "line");
 }

@@ -1,5 +1,5 @@
-//! A plugin's manifest: its id, optional display name, version, roles and permissions, in a custom
-//! section of its module (ADR 0012).
+//! A plugin's manifest: its id, version, roles and permissions, with an optional display name and
+//! icon, in a custom section of its module (ADR 0012).
 //!
 //! The SDK writes a [`StaticManifest`] into the module at compile time, with
 //! [`StaticManifest::encode`], which runs in `const`. The host reads the section back with
@@ -29,6 +29,10 @@ const FIELDS: usize = 5;
 
 /// How many fields a manifest has with an optional display name after permissions.
 const FIELDS_WITH_NAME: usize = 6;
+
+/// How many fields a manifest has with an icon. The display name before it is nil if the plugin
+/// declares none.
+const FIELDS_WITH_ICON: usize = 7;
 
 /// The tags of [`Permission`]'s variants.
 const NET: u64 = 0;
@@ -135,12 +139,14 @@ pub enum Permission {
 }
 
 /// What a manifest is, as a decode error says it.
-const EXPECTED_MANIFEST: &str = "a manifest: an array of 5 or 6";
+const EXPECTED_MANIFEST: &str = "a manifest: an array of 5, 6 or 7";
 /// What a valid id is, as a decode error says it.
 const EXPECTED_ID: &str = "an id: 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'";
 /// What a valid display name is, as a decode error says it.
 const EXPECTED_NAME: &str = "a display name: 1 to 64 bytes, no leading or trailing whitespace, \
      control or invisible format characters, or bare joiners or variation selectors";
+/// What a valid icon name is, as a decode error says it.
+const EXPECTED_ICON: &str = "an icon's name: 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'";
 /// What a shell's permissions are, as a decode error says it.
 const EXPECTED_SHELL_PERMISSIONS: &str = "a shell's permissions: none";
 /// What a valid version is, as a decode error says it.
@@ -159,6 +165,10 @@ pub struct Manifest {
     pub permissions: Vec<Permission>,
     /// The plugin's short human-readable display name, such as `"Kraken"`, if declared.
     pub name: Option<String>,
+    /// The name of the `achart-ui` icon that stands for the plugin, such as `trend-line`, if
+    /// declared. It follows [`valid_id`]'s rule. The host doesn't check that the icon exists
+    /// (ADR 0012).
+    pub icon: Option<String>,
 }
 
 impl Manifest {
@@ -185,7 +195,7 @@ impl Manifest {
         if abi_version != ABI_VERSION {
             return Err(ManifestError::AbiVersion(abi_version));
         }
-        if fields != FIELDS && fields != FIELDS_WITH_NAME {
+        if !(FIELDS..=FIELDS_WITH_ICON).contains(&fields) {
             return Err(malformed(EXPECTED_MANIFEST, 0).into());
         }
         let at = reader.at();
@@ -204,26 +214,60 @@ impl Manifest {
         if roles.contains(&Role::Shell) && !permissions.is_empty() {
             return Err(malformed(EXPECTED_SHELL_PERMISSIONS, at).into());
         }
-        let name = if fields == FIELDS_WITH_NAME {
-            let at = reader.at();
-            let name = reader.str("a display name: a str")?;
-            if !valid_name(name) {
-                return Err(malformed(EXPECTED_NAME, at).into());
-            }
-            Some(name.into())
-        } else {
-            None
-        };
+        let (name, icon) = read_name_and_icon(&mut reader, fields)?;
         let manifest = Self {
             id: id.into(),
             version: version.into(),
             roles,
             permissions,
             name,
+            icon,
         };
         reader.end()?;
         Ok(manifest)
     }
+}
+
+/// Reads the display name and the icon of a manifest of `fields` fields.
+fn read_name_and_icon(
+    reader: &mut Reader<'_>,
+    fields: usize,
+) -> Result<(Option<String>, Option<String>), DecodeError> {
+    if fields == FIELDS {
+        return Ok((None, None));
+    }
+    let has_icon = fields == FIELDS_WITH_ICON;
+    // A nil name is valid only when an icon follows it.
+    let name = if has_icon && reader.nil() {
+        None
+    } else {
+        Some(read_name(reader)?)
+    };
+    let icon = if has_icon {
+        Some(read_icon(reader)?)
+    } else {
+        None
+    };
+    Ok((name, icon))
+}
+
+fn read_name(reader: &mut Reader<'_>) -> Result<String, DecodeError> {
+    let at = reader.at();
+    let name = reader.str("a display name: a str")?;
+    if !valid_name(name) {
+        return Err(malformed(EXPECTED_NAME, at));
+    }
+    Ok(name.into())
+}
+
+/// Reads an icon's name, which this host's icon set may not have.
+fn read_icon(reader: &mut Reader<'_>) -> Result<String, DecodeError> {
+    let at = reader.at();
+    let icon = reader.str("an icon's name: a str")?;
+    if !valid_id(icon) {
+        return Err(malformed(EXPECTED_ICON, at));
+    }
+    Ok(icon.into())
 }
 
 /// Reads the roles. A role this host has no number for is [`ManifestError::UnknownRole`]
@@ -535,6 +579,8 @@ pub struct StaticManifest {
     pub permissions: &'static [StaticPermission],
     /// [`Manifest::name`].
     pub name: Option<&'static str>,
+    /// [`Manifest::icon`].
+    pub icon: Option<&'static str>,
 }
 
 impl StaticManifest {
@@ -542,6 +588,13 @@ impl StaticManifest {
     #[must_use]
     pub const fn with_name(mut self, name: &'static str) -> Self {
         self.name = Some(name);
+        self
+    }
+
+    /// This manifest with `icon` as the name of its icon.
+    #[must_use]
+    pub const fn with_icon(mut self, icon: &'static str) -> Self {
+        self.icon = Some(icon);
         self
     }
 
@@ -561,6 +614,11 @@ impl StaticManifest {
                 "the display name must be 1 to 64 bytes with no leading or trailing whitespace, \
                  control or invisible format characters, or bare joiners or variation selectors",
             );
+        }
+        if let Some(icon) = self.icon
+            && !valid_id(icon)
+        {
+            return Err("the icon's name must be 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'");
         }
         if self.version.is_empty() {
             return Err("the version must not be empty");
@@ -618,7 +676,9 @@ impl StaticManifest {
 
     const fn write<const N: usize>(&self) -> ConstWriter<N> {
         let mut writer = ConstWriter::new();
-        let fields = if self.name.is_some() {
+        let fields = if self.icon.is_some() {
+            FIELDS_WITH_ICON
+        } else if self.name.is_some() {
             FIELDS_WITH_NAME
         } else {
             FIELDS
@@ -639,8 +699,13 @@ impl StaticManifest {
             write_permission(&mut writer, permission);
             permissions = rest;
         }
-        if let Some(name) = self.name {
-            writer.str(name);
+        match self.name {
+            Some(name) => writer.str(name),
+            None if self.icon.is_some() => writer.nil(),
+            None => {}
+        }
+        if let Some(icon) = self.icon {
+            writer.str(icon);
         }
         writer
     }

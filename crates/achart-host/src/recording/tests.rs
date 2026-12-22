@@ -111,6 +111,7 @@ fn storage_manifest() -> Manifest {
         roles: vec![Role::Compute],
         permissions: vec![Permission::Storage],
         name: None,
+        icon: None,
     }
 }
 
@@ -551,6 +552,7 @@ fn received_bus_licence_forbidding_export_blocks_recording() {
             subscribe: vec!["feed".into()],
         }],
         name: None,
+        icon: None,
     };
     let services = HostServices::new(
         Logs::new(),
