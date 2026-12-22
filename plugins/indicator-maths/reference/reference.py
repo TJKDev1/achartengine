@@ -245,6 +245,102 @@ def donchian(high, low, length):
     return top, combine(lambda t, b: (t + b) / 2, top, bottom), bottom
 
 
+def adx(high, low, close, length, smoothing):
+    """Over the bars that have prices, as if the others weren't there."""
+    bars = [bar for bar in zip(high, low, close) if None not in bar]
+    ups, downs = [], []
+    for (high_before, low_before, _), (h, l, _) in zip(bars, bars[1:]):
+        up, down = h - high_before, low_before - l
+        ups.append(up if up > max(down, 0) else 0)
+        downs.append(down if down > max(up, 0) else 0)
+    average_ranges = atr(*map(list, zip(*bars)), length)
+    share = lambda move, average_range: 100 * move / average_range
+    plus = combine(share, [None, *rma(ups, length)], average_ranges)
+    minus = combine(share, [None, *rma(downs, length)], average_ranges)
+    apart = combine(lambda p, m: abs(p - m) / (p + m) if p + m else 0, plus, minus)
+    strength = [None if value is None else 100 * value for value in rma(apart, smoothing)]
+    return [spread(column, close) for column in (strength, plus, minus)]
+
+
+FLAT, LONG, SHORT = 0, 1, 2
+
+
+def supertrend(high, low, close, factor, length):
+    average_ranges = atr(high, low, close, length)
+    lines, sides = [], []
+    trend = None
+    for h, l, c, r in zip(high, low, close, average_ranges):
+        if c is None or r is None:
+            lines.append(None)
+            sides.append(Fraction(FLAT))
+            continue
+        upper, lower = (h + l) / 2 + factor * r, (h + l) / 2 - factor * r
+        side = SHORT
+        if trend is not None:
+            last_upper, last_lower, last_close, side = trend
+            if last_close <= last_upper:
+                upper = min(upper, last_upper)
+            if last_close >= last_lower:
+                lower = max(lower, last_lower)
+            if side == SHORT and c > upper:
+                side = LONG
+            elif side == LONG and c < lower:
+                side = SHORT
+        trend = upper, lower, c, side
+        lines.append(lower if side == LONG else upper)
+        sides.append(Fraction(side))
+    return lines, sides
+
+
+def ichimoku(high, low, close, conversion, base, span_b):
+    middles = [donchian(high, low, length)[1] for length in (conversion, base, span_b)]
+    span_a = combine(lambda c, b: (c + b) / 2, *middles[:2])
+    return middles[0], middles[1], span_a, middles[2], close
+
+
+def heikin_ashi(open_, high, low, close):
+    candles = []
+    for bar in zip(open_, high, low, close):
+        if None in bar:
+            candles.append([None] * 4)
+            continue
+        drawn = [candle for candle in candles if None not in candle]
+        ha_close = sum(bar) / 4
+        ha_open = (drawn[-1][0] + drawn[-1][3]) / 2 if drawn else (bar[0] + bar[3]) / 2
+        prices = (*bar, ha_open, ha_close)
+        candles.append([ha_open, max(prices), min(prices), ha_close])
+    return list(zip(*candles))
+
+
+def flags(conditions):
+    return [Fraction(condition) for condition in conditions]
+
+
+def crossover(a, b):
+    pairs = list(zip(a, b))
+    crossed = [
+        None not in (*before, *now) and now[0] > now[1] and before[0] <= before[1]
+        for before, now in zip(pairs, pairs[1:])
+    ]
+    return flags([False, *crossed])
+
+
+def rising(series, length):
+    windows = [window(series, index, length + 1) for index in range(len(series))]
+    return flags(w is not None and w[-1] > max(w[:-1]) for w in windows)
+
+
+def pivot_high(series, left, right):
+    windows = [window(series, index, left + right + 1) for index in range(len(series))]
+    return flags(
+        w is not None and w[left] > max(w[:left] + w[left + 1 :]) for w in windows
+    )
+
+
+def negated(series):
+    return [None if value is None else -value for value in series]
+
+
 def named(prefix, names, columns):
     return {f"{prefix}_{name}": column for name, column in zip(names, columns)}
 
@@ -284,6 +380,20 @@ def reference_columns(bars):
         **named("bbands", BANDS, bands(sma(close, 5), stdev(close, 5), 2)),
         **named("keltner", BANDS, bands(ema(close, 6), atr(high, low, close, 4), 2)),
         **named("donchian", BANDS, donchian(high, low, 5)),
+        **named("adx", ["adx", "plus", "minus"], adx(high, low, close, 4, 3)),
+        **named("supertrend", ["line", "side"], supertrend(high, low, close, 1, 4)),
+        **named(
+            "ichimoku",
+            ["conversion", "base", "span_a", "span_b", "lagging"],
+            ichimoku(high, low, close, 3, 5, 9),
+        ),
+        **named("ha", ["open", "high", "low", "close"], heikin_ashi(open_, high, low, close)),
+        "crossover": crossover(close, ema(close, 5)),
+        "crossunder": crossover(ema(close, 5), close),
+        "rising_3": rising(close, 3),
+        "falling_3": rising(negated(close), 3),
+        "pivot_high_3_2": pivot_high(high, 3, 2),
+        "pivot_low_3_2": pivot_high(negated(low), 3, 2),
     }
 
 

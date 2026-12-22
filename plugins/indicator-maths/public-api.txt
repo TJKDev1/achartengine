@@ -1,4 +1,72 @@
 pub mod achart_indicator_maths
+pub enum achart_indicator_maths::Side
+pub achart_indicator_maths::Side::Flat
+pub achart_indicator_maths::Side::Long
+pub achart_indicator_maths::Side::Short
+impl core::clone::Clone for achart_indicator_maths::Side
+pub fn achart_indicator_maths::Side::clone(&self) -> Self
+impl core::cmp::Eq for achart_indicator_maths::Side
+impl core::cmp::PartialEq for achart_indicator_maths::Side
+pub fn achart_indicator_maths::Side::eq(&self, &Self) -> bool
+impl core::default::Default for achart_indicator_maths::Side
+pub fn achart_indicator_maths::Side::default() -> Self
+impl core::fmt::Debug for achart_indicator_maths::Side
+pub fn achart_indicator_maths::Side::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_indicator_maths::Side
+impl core::marker::StructuralPartialEq for achart_indicator_maths::Side
+impl core::marker::Forget for achart_indicator_maths::Side
+impl core::marker::Freeze for achart_indicator_maths::Side
+impl core::marker::Move for achart_indicator_maths::Side
+impl core::marker::Send for achart_indicator_maths::Side
+impl core::marker::Sync for achart_indicator_maths::Side
+impl core::marker::Unpin for achart_indicator_maths::Side
+impl core::marker::UnsafeUnpin for achart_indicator_maths::Side
+impl core::panic::unwind_safe::RefUnwindSafe for achart_indicator_maths::Side
+impl core::panic::unwind_safe::UnwindSafe for achart_indicator_maths::Side
+pub struct achart_indicator_maths::Adx
+impl achart_indicator_maths::Adx
+pub fn achart_indicator_maths::Adx::new(u32, u32) -> core::result::Result<Self, achart_indicator_maths::LengthError>
+impl achart_indicator_maths::Indicator for achart_indicator_maths::Adx
+pub type achart_indicator_maths::Adx::Input = achart_indicator_maths::Bar
+pub type achart_indicator_maths::Adx::Output = achart_indicator_maths::AdxOutput
+pub fn achart_indicator_maths::Adx::peek(&self, achart_indicator_maths::Bar) -> achart_indicator_maths::AdxOutput
+pub fn achart_indicator_maths::Adx::push(&mut self, achart_indicator_maths::Bar) -> achart_indicator_maths::AdxOutput
+impl core::clone::Clone for achart_indicator_maths::Adx
+pub fn achart_indicator_maths::Adx::clone(&self) -> Self
+impl core::fmt::Debug for achart_indicator_maths::Adx
+pub fn achart_indicator_maths::Adx::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_indicator_maths::Adx
+impl core::marker::Freeze for achart_indicator_maths::Adx
+impl core::marker::Move for achart_indicator_maths::Adx
+impl core::marker::Send for achart_indicator_maths::Adx
+impl core::marker::Sync for achart_indicator_maths::Adx
+impl core::marker::Unpin for achart_indicator_maths::Adx
+impl core::marker::UnsafeUnpin for achart_indicator_maths::Adx
+impl core::panic::unwind_safe::RefUnwindSafe for achart_indicator_maths::Adx
+impl core::panic::unwind_safe::UnwindSafe for achart_indicator_maths::Adx
+pub struct achart_indicator_maths::AdxOutput
+pub achart_indicator_maths::AdxOutput::adx: core::option::Option<f64>
+pub achart_indicator_maths::AdxOutput::minus: core::option::Option<f64>
+pub achart_indicator_maths::AdxOutput::plus: core::option::Option<f64>
+impl core::clone::Clone for achart_indicator_maths::AdxOutput
+pub fn achart_indicator_maths::AdxOutput::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_indicator_maths::AdxOutput
+pub fn achart_indicator_maths::AdxOutput::eq(&self, &Self) -> bool
+impl core::default::Default for achart_indicator_maths::AdxOutput
+pub fn achart_indicator_maths::AdxOutput::default() -> Self
+impl core::fmt::Debug for achart_indicator_maths::AdxOutput
+pub fn achart_indicator_maths::AdxOutput::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_indicator_maths::AdxOutput
+impl core::marker::StructuralPartialEq for achart_indicator_maths::AdxOutput
+impl core::marker::Forget for achart_indicator_maths::AdxOutput
+impl core::marker::Freeze for achart_indicator_maths::AdxOutput
+impl core::marker::Move for achart_indicator_maths::AdxOutput
+impl core::marker::Send for achart_indicator_maths::AdxOutput
+impl core::marker::Sync for achart_indicator_maths::AdxOutput
+impl core::marker::Unpin for achart_indicator_maths::AdxOutput
+impl core::marker::UnsafeUnpin for achart_indicator_maths::AdxOutput
+impl core::panic::unwind_safe::RefUnwindSafe for achart_indicator_maths::AdxOutput
+impl core::panic::unwind_safe::UnwindSafe for achart_indicator_maths::AdxOutput
 pub struct achart_indicator_maths::Atr
 impl achart_indicator_maths::Atr
 pub fn achart_indicator_maths::Atr::new(u32) -> core::result::Result<Self, achart_indicator_maths::LengthError>
@@ -154,6 +222,97 @@ impl core::marker::Unpin for achart_indicator_maths::Change
 impl core::marker::UnsafeUnpin for achart_indicator_maths::Change
 impl core::panic::unwind_safe::RefUnwindSafe for achart_indicator_maths::Change
 impl core::panic::unwind_safe::UnwindSafe for achart_indicator_maths::Change
+pub struct achart_indicator_maths::Cross
+impl achart_indicator_maths::Cross
+pub fn achart_indicator_maths::Cross::new() -> Self
+impl achart_indicator_maths::Indicator for achart_indicator_maths::Cross
+pub type achart_indicator_maths::Cross::Input = achart_indicator_maths::CrossInput
+pub type achart_indicator_maths::Cross::Output = bool
+pub fn achart_indicator_maths::Cross::peek(&self, achart_indicator_maths::CrossInput) -> bool
+pub fn achart_indicator_maths::Cross::push(&mut self, achart_indicator_maths::CrossInput) -> bool
+impl core::clone::Clone for achart_indicator_maths::Cross
+pub fn achart_indicator_maths::Cross::clone(&self) -> Self
+impl core::default::Default for achart_indicator_maths::Cross
+pub fn achart_indicator_maths::Cross::default() -> Self
+impl core::fmt::Debug for achart_indicator_maths::Cross
+pub fn achart_indicator_maths::Cross::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_indicator_maths::Cross
+impl core::marker::Freeze for achart_indicator_maths::Cross
+impl core::marker::Move for achart_indicator_maths::Cross
+impl core::marker::Send for achart_indicator_maths::Cross
+impl core::marker::Sync for achart_indicator_maths::Cross
+impl core::marker::Unpin for achart_indicator_maths::Cross
+impl core::marker::UnsafeUnpin for achart_indicator_maths::Cross
+impl core::panic::unwind_safe::RefUnwindSafe for achart_indicator_maths::Cross
+impl core::panic::unwind_safe::UnwindSafe for achart_indicator_maths::Cross
+pub struct achart_indicator_maths::CrossInput
+pub achart_indicator_maths::CrossInput::a: core::option::Option<f64>
+pub achart_indicator_maths::CrossInput::b: core::option::Option<f64>
+impl core::clone::Clone for achart_indicator_maths::CrossInput
+pub fn achart_indicator_maths::CrossInput::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_indicator_maths::CrossInput
+pub fn achart_indicator_maths::CrossInput::eq(&self, &Self) -> bool
+impl core::default::Default for achart_indicator_maths::CrossInput
+pub fn achart_indicator_maths::CrossInput::default() -> Self
+impl core::fmt::Debug for achart_indicator_maths::CrossInput
+pub fn achart_indicator_maths::CrossInput::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_indicator_maths::CrossInput
+impl core::marker::StructuralPartialEq for achart_indicator_maths::CrossInput
+impl core::marker::Forget for achart_indicator_maths::CrossInput
+impl core::marker::Freeze for achart_indicator_maths::CrossInput
+impl core::marker::Move for achart_indicator_maths::CrossInput
+impl core::marker::Send for achart_indicator_maths::CrossInput
+impl core::marker::Sync for achart_indicator_maths::CrossInput
+impl core::marker::Unpin for achart_indicator_maths::CrossInput
+impl core::marker::UnsafeUnpin for achart_indicator_maths::CrossInput
+impl core::panic::unwind_safe::RefUnwindSafe for achart_indicator_maths::CrossInput
+impl core::panic::unwind_safe::UnwindSafe for achart_indicator_maths::CrossInput
+pub struct achart_indicator_maths::Crossover
+impl achart_indicator_maths::Crossover
+pub fn achart_indicator_maths::Crossover::new() -> Self
+impl achart_indicator_maths::Indicator for achart_indicator_maths::Crossover
+pub type achart_indicator_maths::Crossover::Input = achart_indicator_maths::CrossInput
+pub type achart_indicator_maths::Crossover::Output = bool
+pub fn achart_indicator_maths::Crossover::peek(&self, achart_indicator_maths::CrossInput) -> bool
+pub fn achart_indicator_maths::Crossover::push(&mut self, achart_indicator_maths::CrossInput) -> bool
+impl core::clone::Clone for achart_indicator_maths::Crossover
+pub fn achart_indicator_maths::Crossover::clone(&self) -> Self
+impl core::default::Default for achart_indicator_maths::Crossover
+pub fn achart_indicator_maths::Crossover::default() -> Self
+impl core::fmt::Debug for achart_indicator_maths::Crossover
+pub fn achart_indicator_maths::Crossover::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_indicator_maths::Crossover
+impl core::marker::Freeze for achart_indicator_maths::Crossover
+impl core::marker::Move for achart_indicator_maths::Crossover
+impl core::marker::Send for achart_indicator_maths::Crossover
+impl core::marker::Sync for achart_indicator_maths::Crossover
+impl core::marker::Unpin for achart_indicator_maths::Crossover
+impl core::marker::UnsafeUnpin for achart_indicator_maths::Crossover
+impl core::panic::unwind_safe::RefUnwindSafe for achart_indicator_maths::Crossover
+impl core::panic::unwind_safe::UnwindSafe for achart_indicator_maths::Crossover
+pub struct achart_indicator_maths::Crossunder
+impl achart_indicator_maths::Crossunder
+pub fn achart_indicator_maths::Crossunder::new() -> Self
+impl achart_indicator_maths::Indicator for achart_indicator_maths::Crossunder
+pub type achart_indicator_maths::Crossunder::Input = achart_indicator_maths::CrossInput
+pub type achart_indicator_maths::Crossunder::Output = bool
+pub fn achart_indicator_maths::Crossunder::peek(&self, achart_indicator_maths::CrossInput) -> bool
+pub fn achart_indicator_maths::Crossunder::push(&mut self, achart_indicator_maths::CrossInput) -> bool
+impl core::clone::Clone for achart_indicator_maths::Crossunder
+pub fn achart_indicator_maths::Crossunder::clone(&self) -> Self
+impl core::default::Default for achart_indicator_maths::Crossunder
+pub fn achart_indicator_maths::Crossunder::default() -> Self
+impl core::fmt::Debug for achart_indicator_maths::Crossunder
+pub fn achart_indicator_maths::Crossunder::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_indicator_maths::Crossunder
+impl core::marker::Freeze for achart_indicator_maths::Crossunder
+impl core::marker::Move for achart_indicator_maths::Crossunder
+impl core::marker::Send for achart_indicator_maths::Crossunder
+impl core::marker::Sync for achart_indicator_maths::Crossunder
+impl core::marker::Unpin for achart_indicator_maths::Crossunder
+impl core::marker::UnsafeUnpin for achart_indicator_maths::Crossunder
+impl core::panic::unwind_safe::RefUnwindSafe for achart_indicator_maths::Crossunder
+impl core::panic::unwind_safe::UnwindSafe for achart_indicator_maths::Crossunder
 pub struct achart_indicator_maths::Donchian
 impl achart_indicator_maths::Donchian
 pub fn achart_indicator_maths::Donchian::new(u32) -> core::result::Result<Self, achart_indicator_maths::LengthError>
@@ -196,6 +355,74 @@ impl core::marker::Unpin for achart_indicator_maths::Ema
 impl core::marker::UnsafeUnpin for achart_indicator_maths::Ema
 impl core::panic::unwind_safe::RefUnwindSafe for achart_indicator_maths::Ema
 impl core::panic::unwind_safe::UnwindSafe for achart_indicator_maths::Ema
+pub struct achart_indicator_maths::Falling
+impl achart_indicator_maths::Falling
+pub fn achart_indicator_maths::Falling::new(u32) -> core::result::Result<Self, achart_indicator_maths::LengthError>
+impl achart_indicator_maths::Indicator for achart_indicator_maths::Falling
+pub type achart_indicator_maths::Falling::Input = core::option::Option<f64>
+pub type achart_indicator_maths::Falling::Output = bool
+pub fn achart_indicator_maths::Falling::peek(&self, core::option::Option<f64>) -> bool
+pub fn achart_indicator_maths::Falling::push(&mut self, core::option::Option<f64>) -> bool
+impl core::clone::Clone for achart_indicator_maths::Falling
+pub fn achart_indicator_maths::Falling::clone(&self) -> Self
+impl core::fmt::Debug for achart_indicator_maths::Falling
+pub fn achart_indicator_maths::Falling::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_indicator_maths::Falling
+impl core::marker::Freeze for achart_indicator_maths::Falling
+impl core::marker::Move for achart_indicator_maths::Falling
+impl core::marker::Send for achart_indicator_maths::Falling
+impl core::marker::Sync for achart_indicator_maths::Falling
+impl core::marker::Unpin for achart_indicator_maths::Falling
+impl core::marker::UnsafeUnpin for achart_indicator_maths::Falling
+impl core::panic::unwind_safe::RefUnwindSafe for achart_indicator_maths::Falling
+impl core::panic::unwind_safe::UnwindSafe for achart_indicator_maths::Falling
+pub struct achart_indicator_maths::HeikinAshi
+impl achart_indicator_maths::HeikinAshi
+pub fn achart_indicator_maths::HeikinAshi::new() -> Self
+impl achart_indicator_maths::Indicator for achart_indicator_maths::HeikinAshi
+pub type achart_indicator_maths::HeikinAshi::Input = achart_indicator_maths::Bar
+pub type achart_indicator_maths::HeikinAshi::Output = achart_indicator_maths::HeikinAshiOutput
+pub fn achart_indicator_maths::HeikinAshi::peek(&self, achart_indicator_maths::Bar) -> achart_indicator_maths::HeikinAshiOutput
+pub fn achart_indicator_maths::HeikinAshi::push(&mut self, achart_indicator_maths::Bar) -> achart_indicator_maths::HeikinAshiOutput
+impl core::clone::Clone for achart_indicator_maths::HeikinAshi
+pub fn achart_indicator_maths::HeikinAshi::clone(&self) -> Self
+impl core::default::Default for achart_indicator_maths::HeikinAshi
+pub fn achart_indicator_maths::HeikinAshi::default() -> Self
+impl core::fmt::Debug for achart_indicator_maths::HeikinAshi
+pub fn achart_indicator_maths::HeikinAshi::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_indicator_maths::HeikinAshi
+impl core::marker::Freeze for achart_indicator_maths::HeikinAshi
+impl core::marker::Move for achart_indicator_maths::HeikinAshi
+impl core::marker::Send for achart_indicator_maths::HeikinAshi
+impl core::marker::Sync for achart_indicator_maths::HeikinAshi
+impl core::marker::Unpin for achart_indicator_maths::HeikinAshi
+impl core::marker::UnsafeUnpin for achart_indicator_maths::HeikinAshi
+impl core::panic::unwind_safe::RefUnwindSafe for achart_indicator_maths::HeikinAshi
+impl core::panic::unwind_safe::UnwindSafe for achart_indicator_maths::HeikinAshi
+pub struct achart_indicator_maths::HeikinAshiOutput
+pub achart_indicator_maths::HeikinAshiOutput::close: core::option::Option<f64>
+pub achart_indicator_maths::HeikinAshiOutput::high: core::option::Option<f64>
+pub achart_indicator_maths::HeikinAshiOutput::low: core::option::Option<f64>
+pub achart_indicator_maths::HeikinAshiOutput::open: core::option::Option<f64>
+impl core::clone::Clone for achart_indicator_maths::HeikinAshiOutput
+pub fn achart_indicator_maths::HeikinAshiOutput::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_indicator_maths::HeikinAshiOutput
+pub fn achart_indicator_maths::HeikinAshiOutput::eq(&self, &Self) -> bool
+impl core::default::Default for achart_indicator_maths::HeikinAshiOutput
+pub fn achart_indicator_maths::HeikinAshiOutput::default() -> Self
+impl core::fmt::Debug for achart_indicator_maths::HeikinAshiOutput
+pub fn achart_indicator_maths::HeikinAshiOutput::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_indicator_maths::HeikinAshiOutput
+impl core::marker::StructuralPartialEq for achart_indicator_maths::HeikinAshiOutput
+impl core::marker::Forget for achart_indicator_maths::HeikinAshiOutput
+impl core::marker::Freeze for achart_indicator_maths::HeikinAshiOutput
+impl core::marker::Move for achart_indicator_maths::HeikinAshiOutput
+impl core::marker::Send for achart_indicator_maths::HeikinAshiOutput
+impl core::marker::Sync for achart_indicator_maths::HeikinAshiOutput
+impl core::marker::Unpin for achart_indicator_maths::HeikinAshiOutput
+impl core::marker::UnsafeUnpin for achart_indicator_maths::HeikinAshiOutput
+impl core::panic::unwind_safe::RefUnwindSafe for achart_indicator_maths::HeikinAshiOutput
+impl core::panic::unwind_safe::UnwindSafe for achart_indicator_maths::HeikinAshiOutput
 pub struct achart_indicator_maths::Highest
 impl achart_indicator_maths::Highest
 pub fn achart_indicator_maths::Highest::new(u32) -> core::result::Result<Self, achart_indicator_maths::LengthError>
@@ -238,6 +465,52 @@ impl core::marker::Unpin for achart_indicator_maths::Hma
 impl core::marker::UnsafeUnpin for achart_indicator_maths::Hma
 impl core::panic::unwind_safe::RefUnwindSafe for achart_indicator_maths::Hma
 impl core::panic::unwind_safe::UnwindSafe for achart_indicator_maths::Hma
+pub struct achart_indicator_maths::Ichimoku
+impl achart_indicator_maths::Ichimoku
+pub fn achart_indicator_maths::Ichimoku::new(u32, u32, u32) -> core::result::Result<Self, achart_indicator_maths::LengthError>
+impl achart_indicator_maths::Indicator for achart_indicator_maths::Ichimoku
+pub type achart_indicator_maths::Ichimoku::Input = achart_indicator_maths::Bar
+pub type achart_indicator_maths::Ichimoku::Output = achart_indicator_maths::IchimokuOutput
+pub fn achart_indicator_maths::Ichimoku::peek(&self, achart_indicator_maths::Bar) -> achart_indicator_maths::IchimokuOutput
+pub fn achart_indicator_maths::Ichimoku::push(&mut self, achart_indicator_maths::Bar) -> achart_indicator_maths::IchimokuOutput
+impl core::clone::Clone for achart_indicator_maths::Ichimoku
+pub fn achart_indicator_maths::Ichimoku::clone(&self) -> Self
+impl core::fmt::Debug for achart_indicator_maths::Ichimoku
+pub fn achart_indicator_maths::Ichimoku::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_indicator_maths::Ichimoku
+impl core::marker::Freeze for achart_indicator_maths::Ichimoku
+impl core::marker::Move for achart_indicator_maths::Ichimoku
+impl core::marker::Send for achart_indicator_maths::Ichimoku
+impl core::marker::Sync for achart_indicator_maths::Ichimoku
+impl core::marker::Unpin for achart_indicator_maths::Ichimoku
+impl core::marker::UnsafeUnpin for achart_indicator_maths::Ichimoku
+impl core::panic::unwind_safe::RefUnwindSafe for achart_indicator_maths::Ichimoku
+impl core::panic::unwind_safe::UnwindSafe for achart_indicator_maths::Ichimoku
+pub struct achart_indicator_maths::IchimokuOutput
+pub achart_indicator_maths::IchimokuOutput::base: core::option::Option<f64>
+pub achart_indicator_maths::IchimokuOutput::conversion: core::option::Option<f64>
+pub achart_indicator_maths::IchimokuOutput::lagging: core::option::Option<f64>
+pub achart_indicator_maths::IchimokuOutput::span_a: core::option::Option<f64>
+pub achart_indicator_maths::IchimokuOutput::span_b: core::option::Option<f64>
+impl core::clone::Clone for achart_indicator_maths::IchimokuOutput
+pub fn achart_indicator_maths::IchimokuOutput::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_indicator_maths::IchimokuOutput
+pub fn achart_indicator_maths::IchimokuOutput::eq(&self, &Self) -> bool
+impl core::default::Default for achart_indicator_maths::IchimokuOutput
+pub fn achart_indicator_maths::IchimokuOutput::default() -> Self
+impl core::fmt::Debug for achart_indicator_maths::IchimokuOutput
+pub fn achart_indicator_maths::IchimokuOutput::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_indicator_maths::IchimokuOutput
+impl core::marker::StructuralPartialEq for achart_indicator_maths::IchimokuOutput
+impl core::marker::Forget for achart_indicator_maths::IchimokuOutput
+impl core::marker::Freeze for achart_indicator_maths::IchimokuOutput
+impl core::marker::Move for achart_indicator_maths::IchimokuOutput
+impl core::marker::Send for achart_indicator_maths::IchimokuOutput
+impl core::marker::Sync for achart_indicator_maths::IchimokuOutput
+impl core::marker::Unpin for achart_indicator_maths::IchimokuOutput
+impl core::marker::UnsafeUnpin for achart_indicator_maths::IchimokuOutput
+impl core::panic::unwind_safe::RefUnwindSafe for achart_indicator_maths::IchimokuOutput
+impl core::panic::unwind_safe::UnwindSafe for achart_indicator_maths::IchimokuOutput
 pub struct achart_indicator_maths::Keltner
 impl achart_indicator_maths::Keltner
 pub fn achart_indicator_maths::Keltner::new(u32, f64, u32) -> core::result::Result<Self, achart_indicator_maths::LengthError>
@@ -413,6 +686,69 @@ impl core::marker::Unpin for achart_indicator_maths::Mfi
 impl core::marker::UnsafeUnpin for achart_indicator_maths::Mfi
 impl core::panic::unwind_safe::RefUnwindSafe for achart_indicator_maths::Mfi
 impl core::panic::unwind_safe::UnwindSafe for achart_indicator_maths::Mfi
+pub struct achart_indicator_maths::PivotHigh
+impl achart_indicator_maths::PivotHigh
+pub fn achart_indicator_maths::PivotHigh::new(u32, u32) -> core::result::Result<Self, achart_indicator_maths::LengthError>
+impl achart_indicator_maths::Indicator for achart_indicator_maths::PivotHigh
+pub type achart_indicator_maths::PivotHigh::Input = core::option::Option<f64>
+pub type achart_indicator_maths::PivotHigh::Output = bool
+pub fn achart_indicator_maths::PivotHigh::peek(&self, core::option::Option<f64>) -> bool
+pub fn achart_indicator_maths::PivotHigh::push(&mut self, core::option::Option<f64>) -> bool
+impl core::clone::Clone for achart_indicator_maths::PivotHigh
+pub fn achart_indicator_maths::PivotHigh::clone(&self) -> Self
+impl core::fmt::Debug for achart_indicator_maths::PivotHigh
+pub fn achart_indicator_maths::PivotHigh::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_indicator_maths::PivotHigh
+impl core::marker::Freeze for achart_indicator_maths::PivotHigh
+impl core::marker::Move for achart_indicator_maths::PivotHigh
+impl core::marker::Send for achart_indicator_maths::PivotHigh
+impl core::marker::Sync for achart_indicator_maths::PivotHigh
+impl core::marker::Unpin for achart_indicator_maths::PivotHigh
+impl core::marker::UnsafeUnpin for achart_indicator_maths::PivotHigh
+impl core::panic::unwind_safe::RefUnwindSafe for achart_indicator_maths::PivotHigh
+impl core::panic::unwind_safe::UnwindSafe for achart_indicator_maths::PivotHigh
+pub struct achart_indicator_maths::PivotLow
+impl achart_indicator_maths::PivotLow
+pub fn achart_indicator_maths::PivotLow::new(u32, u32) -> core::result::Result<Self, achart_indicator_maths::LengthError>
+impl achart_indicator_maths::Indicator for achart_indicator_maths::PivotLow
+pub type achart_indicator_maths::PivotLow::Input = core::option::Option<f64>
+pub type achart_indicator_maths::PivotLow::Output = bool
+pub fn achart_indicator_maths::PivotLow::peek(&self, core::option::Option<f64>) -> bool
+pub fn achart_indicator_maths::PivotLow::push(&mut self, core::option::Option<f64>) -> bool
+impl core::clone::Clone for achart_indicator_maths::PivotLow
+pub fn achart_indicator_maths::PivotLow::clone(&self) -> Self
+impl core::fmt::Debug for achart_indicator_maths::PivotLow
+pub fn achart_indicator_maths::PivotLow::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_indicator_maths::PivotLow
+impl core::marker::Freeze for achart_indicator_maths::PivotLow
+impl core::marker::Move for achart_indicator_maths::PivotLow
+impl core::marker::Send for achart_indicator_maths::PivotLow
+impl core::marker::Sync for achart_indicator_maths::PivotLow
+impl core::marker::Unpin for achart_indicator_maths::PivotLow
+impl core::marker::UnsafeUnpin for achart_indicator_maths::PivotLow
+impl core::panic::unwind_safe::RefUnwindSafe for achart_indicator_maths::PivotLow
+impl core::panic::unwind_safe::UnwindSafe for achart_indicator_maths::PivotLow
+pub struct achart_indicator_maths::Rising
+impl achart_indicator_maths::Rising
+pub fn achart_indicator_maths::Rising::new(u32) -> core::result::Result<Self, achart_indicator_maths::LengthError>
+impl achart_indicator_maths::Indicator for achart_indicator_maths::Rising
+pub type achart_indicator_maths::Rising::Input = core::option::Option<f64>
+pub type achart_indicator_maths::Rising::Output = bool
+pub fn achart_indicator_maths::Rising::peek(&self, core::option::Option<f64>) -> bool
+pub fn achart_indicator_maths::Rising::push(&mut self, core::option::Option<f64>) -> bool
+impl core::clone::Clone for achart_indicator_maths::Rising
+pub fn achart_indicator_maths::Rising::clone(&self) -> Self
+impl core::fmt::Debug for achart_indicator_maths::Rising
+pub fn achart_indicator_maths::Rising::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_indicator_maths::Rising
+impl core::marker::Freeze for achart_indicator_maths::Rising
+impl core::marker::Move for achart_indicator_maths::Rising
+impl core::marker::Send for achart_indicator_maths::Rising
+impl core::marker::Sync for achart_indicator_maths::Rising
+impl core::marker::Unpin for achart_indicator_maths::Rising
+impl core::marker::UnsafeUnpin for achart_indicator_maths::Rising
+impl core::panic::unwind_safe::RefUnwindSafe for achart_indicator_maths::Rising
+impl core::panic::unwind_safe::UnwindSafe for achart_indicator_maths::Rising
 pub struct achart_indicator_maths::Rma
 impl achart_indicator_maths::Rma
 pub fn achart_indicator_maths::Rma::new(u32) -> core::result::Result<Self, achart_indicator_maths::LengthError>
@@ -582,6 +918,49 @@ impl core::marker::Unpin for achart_indicator_maths::Sum
 impl core::marker::UnsafeUnpin for achart_indicator_maths::Sum
 impl core::panic::unwind_safe::RefUnwindSafe for achart_indicator_maths::Sum
 impl core::panic::unwind_safe::UnwindSafe for achart_indicator_maths::Sum
+pub struct achart_indicator_maths::Supertrend
+impl achart_indicator_maths::Supertrend
+pub fn achart_indicator_maths::Supertrend::new(f64, u32) -> core::result::Result<Self, achart_indicator_maths::LengthError>
+impl achart_indicator_maths::Indicator for achart_indicator_maths::Supertrend
+pub type achart_indicator_maths::Supertrend::Input = achart_indicator_maths::Bar
+pub type achart_indicator_maths::Supertrend::Output = achart_indicator_maths::SupertrendOutput
+pub fn achart_indicator_maths::Supertrend::peek(&self, achart_indicator_maths::Bar) -> achart_indicator_maths::SupertrendOutput
+pub fn achart_indicator_maths::Supertrend::push(&mut self, achart_indicator_maths::Bar) -> achart_indicator_maths::SupertrendOutput
+impl core::clone::Clone for achart_indicator_maths::Supertrend
+pub fn achart_indicator_maths::Supertrend::clone(&self) -> Self
+impl core::fmt::Debug for achart_indicator_maths::Supertrend
+pub fn achart_indicator_maths::Supertrend::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_indicator_maths::Supertrend
+impl core::marker::Freeze for achart_indicator_maths::Supertrend
+impl core::marker::Move for achart_indicator_maths::Supertrend
+impl core::marker::Send for achart_indicator_maths::Supertrend
+impl core::marker::Sync for achart_indicator_maths::Supertrend
+impl core::marker::Unpin for achart_indicator_maths::Supertrend
+impl core::marker::UnsafeUnpin for achart_indicator_maths::Supertrend
+impl core::panic::unwind_safe::RefUnwindSafe for achart_indicator_maths::Supertrend
+impl core::panic::unwind_safe::UnwindSafe for achart_indicator_maths::Supertrend
+pub struct achart_indicator_maths::SupertrendOutput
+pub achart_indicator_maths::SupertrendOutput::line: core::option::Option<f64>
+pub achart_indicator_maths::SupertrendOutput::side: achart_indicator_maths::Side
+impl core::clone::Clone for achart_indicator_maths::SupertrendOutput
+pub fn achart_indicator_maths::SupertrendOutput::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_indicator_maths::SupertrendOutput
+pub fn achart_indicator_maths::SupertrendOutput::eq(&self, &Self) -> bool
+impl core::default::Default for achart_indicator_maths::SupertrendOutput
+pub fn achart_indicator_maths::SupertrendOutput::default() -> Self
+impl core::fmt::Debug for achart_indicator_maths::SupertrendOutput
+pub fn achart_indicator_maths::SupertrendOutput::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_indicator_maths::SupertrendOutput
+impl core::marker::StructuralPartialEq for achart_indicator_maths::SupertrendOutput
+impl core::marker::Forget for achart_indicator_maths::SupertrendOutput
+impl core::marker::Freeze for achart_indicator_maths::SupertrendOutput
+impl core::marker::Move for achart_indicator_maths::SupertrendOutput
+impl core::marker::Send for achart_indicator_maths::SupertrendOutput
+impl core::marker::Sync for achart_indicator_maths::SupertrendOutput
+impl core::marker::Unpin for achart_indicator_maths::SupertrendOutput
+impl core::marker::UnsafeUnpin for achart_indicator_maths::SupertrendOutput
+impl core::panic::unwind_safe::RefUnwindSafe for achart_indicator_maths::SupertrendOutput
+impl core::panic::unwind_safe::UnwindSafe for achart_indicator_maths::SupertrendOutput
 pub struct achart_indicator_maths::Vwap
 impl achart_indicator_maths::Vwap
 pub fn achart_indicator_maths::Vwap::new() -> Self
@@ -698,6 +1077,11 @@ pub type achart_indicator_maths::Indicator::Input
 pub type achart_indicator_maths::Indicator::Output
 pub fn achart_indicator_maths::Indicator::peek(&self, Self::Input) -> Self::Output
 pub fn achart_indicator_maths::Indicator::push(&mut self, Self::Input) -> Self::Output
+impl achart_indicator_maths::Indicator for achart_indicator_maths::Adx
+pub type achart_indicator_maths::Adx::Input = achart_indicator_maths::Bar
+pub type achart_indicator_maths::Adx::Output = achart_indicator_maths::AdxOutput
+pub fn achart_indicator_maths::Adx::peek(&self, achart_indicator_maths::Bar) -> achart_indicator_maths::AdxOutput
+pub fn achart_indicator_maths::Adx::push(&mut self, achart_indicator_maths::Bar) -> achart_indicator_maths::AdxOutput
 impl achart_indicator_maths::Indicator for achart_indicator_maths::Atr
 pub type achart_indicator_maths::Atr::Input = achart_indicator_maths::Bar
 pub type achart_indicator_maths::Atr::Output = core::option::Option<f64>
@@ -723,6 +1107,21 @@ pub type achart_indicator_maths::Change::Input = core::option::Option<f64>
 pub type achart_indicator_maths::Change::Output = core::option::Option<f64>
 pub fn achart_indicator_maths::Change::peek(&self, core::option::Option<f64>) -> core::option::Option<f64>
 pub fn achart_indicator_maths::Change::push(&mut self, core::option::Option<f64>) -> core::option::Option<f64>
+impl achart_indicator_maths::Indicator for achart_indicator_maths::Cross
+pub type achart_indicator_maths::Cross::Input = achart_indicator_maths::CrossInput
+pub type achart_indicator_maths::Cross::Output = bool
+pub fn achart_indicator_maths::Cross::peek(&self, achart_indicator_maths::CrossInput) -> bool
+pub fn achart_indicator_maths::Cross::push(&mut self, achart_indicator_maths::CrossInput) -> bool
+impl achart_indicator_maths::Indicator for achart_indicator_maths::Crossover
+pub type achart_indicator_maths::Crossover::Input = achart_indicator_maths::CrossInput
+pub type achart_indicator_maths::Crossover::Output = bool
+pub fn achart_indicator_maths::Crossover::peek(&self, achart_indicator_maths::CrossInput) -> bool
+pub fn achart_indicator_maths::Crossover::push(&mut self, achart_indicator_maths::CrossInput) -> bool
+impl achart_indicator_maths::Indicator for achart_indicator_maths::Crossunder
+pub type achart_indicator_maths::Crossunder::Input = achart_indicator_maths::CrossInput
+pub type achart_indicator_maths::Crossunder::Output = bool
+pub fn achart_indicator_maths::Crossunder::peek(&self, achart_indicator_maths::CrossInput) -> bool
+pub fn achart_indicator_maths::Crossunder::push(&mut self, achart_indicator_maths::CrossInput) -> bool
 impl achart_indicator_maths::Indicator for achart_indicator_maths::Donchian
 pub type achart_indicator_maths::Donchian::Input = achart_indicator_maths::Bar
 pub type achart_indicator_maths::Donchian::Output = achart_indicator_maths::BandsOutput
@@ -733,6 +1132,16 @@ pub type achart_indicator_maths::Ema::Input = core::option::Option<f64>
 pub type achart_indicator_maths::Ema::Output = core::option::Option<f64>
 pub fn achart_indicator_maths::Ema::peek(&self, core::option::Option<f64>) -> core::option::Option<f64>
 pub fn achart_indicator_maths::Ema::push(&mut self, core::option::Option<f64>) -> core::option::Option<f64>
+impl achart_indicator_maths::Indicator for achart_indicator_maths::Falling
+pub type achart_indicator_maths::Falling::Input = core::option::Option<f64>
+pub type achart_indicator_maths::Falling::Output = bool
+pub fn achart_indicator_maths::Falling::peek(&self, core::option::Option<f64>) -> bool
+pub fn achart_indicator_maths::Falling::push(&mut self, core::option::Option<f64>) -> bool
+impl achart_indicator_maths::Indicator for achart_indicator_maths::HeikinAshi
+pub type achart_indicator_maths::HeikinAshi::Input = achart_indicator_maths::Bar
+pub type achart_indicator_maths::HeikinAshi::Output = achart_indicator_maths::HeikinAshiOutput
+pub fn achart_indicator_maths::HeikinAshi::peek(&self, achart_indicator_maths::Bar) -> achart_indicator_maths::HeikinAshiOutput
+pub fn achart_indicator_maths::HeikinAshi::push(&mut self, achart_indicator_maths::Bar) -> achart_indicator_maths::HeikinAshiOutput
 impl achart_indicator_maths::Indicator for achart_indicator_maths::Highest
 pub type achart_indicator_maths::Highest::Input = core::option::Option<f64>
 pub type achart_indicator_maths::Highest::Output = core::option::Option<f64>
@@ -743,6 +1152,11 @@ pub type achart_indicator_maths::Hma::Input = core::option::Option<f64>
 pub type achart_indicator_maths::Hma::Output = core::option::Option<f64>
 pub fn achart_indicator_maths::Hma::peek(&self, core::option::Option<f64>) -> core::option::Option<f64>
 pub fn achart_indicator_maths::Hma::push(&mut self, core::option::Option<f64>) -> core::option::Option<f64>
+impl achart_indicator_maths::Indicator for achart_indicator_maths::Ichimoku
+pub type achart_indicator_maths::Ichimoku::Input = achart_indicator_maths::Bar
+pub type achart_indicator_maths::Ichimoku::Output = achart_indicator_maths::IchimokuOutput
+pub fn achart_indicator_maths::Ichimoku::peek(&self, achart_indicator_maths::Bar) -> achart_indicator_maths::IchimokuOutput
+pub fn achart_indicator_maths::Ichimoku::push(&mut self, achart_indicator_maths::Bar) -> achart_indicator_maths::IchimokuOutput
 impl achart_indicator_maths::Indicator for achart_indicator_maths::Keltner
 pub type achart_indicator_maths::Keltner::Input = achart_indicator_maths::KeltnerInput
 pub type achart_indicator_maths::Keltner::Output = achart_indicator_maths::BandsOutput
@@ -768,6 +1182,21 @@ pub type achart_indicator_maths::Mfi::Input = achart_indicator_maths::Bar
 pub type achart_indicator_maths::Mfi::Output = core::option::Option<f64>
 pub fn achart_indicator_maths::Mfi::peek(&self, achart_indicator_maths::Bar) -> core::option::Option<f64>
 pub fn achart_indicator_maths::Mfi::push(&mut self, achart_indicator_maths::Bar) -> core::option::Option<f64>
+impl achart_indicator_maths::Indicator for achart_indicator_maths::PivotHigh
+pub type achart_indicator_maths::PivotHigh::Input = core::option::Option<f64>
+pub type achart_indicator_maths::PivotHigh::Output = bool
+pub fn achart_indicator_maths::PivotHigh::peek(&self, core::option::Option<f64>) -> bool
+pub fn achart_indicator_maths::PivotHigh::push(&mut self, core::option::Option<f64>) -> bool
+impl achart_indicator_maths::Indicator for achart_indicator_maths::PivotLow
+pub type achart_indicator_maths::PivotLow::Input = core::option::Option<f64>
+pub type achart_indicator_maths::PivotLow::Output = bool
+pub fn achart_indicator_maths::PivotLow::peek(&self, core::option::Option<f64>) -> bool
+pub fn achart_indicator_maths::PivotLow::push(&mut self, core::option::Option<f64>) -> bool
+impl achart_indicator_maths::Indicator for achart_indicator_maths::Rising
+pub type achart_indicator_maths::Rising::Input = core::option::Option<f64>
+pub type achart_indicator_maths::Rising::Output = bool
+pub fn achart_indicator_maths::Rising::peek(&self, core::option::Option<f64>) -> bool
+pub fn achart_indicator_maths::Rising::push(&mut self, core::option::Option<f64>) -> bool
 impl achart_indicator_maths::Indicator for achart_indicator_maths::Rma
 pub type achart_indicator_maths::Rma::Input = core::option::Option<f64>
 pub type achart_indicator_maths::Rma::Output = core::option::Option<f64>
@@ -803,6 +1232,11 @@ pub type achart_indicator_maths::Sum::Input = core::option::Option<f64>
 pub type achart_indicator_maths::Sum::Output = core::option::Option<f64>
 pub fn achart_indicator_maths::Sum::peek(&self, core::option::Option<f64>) -> core::option::Option<f64>
 pub fn achart_indicator_maths::Sum::push(&mut self, core::option::Option<f64>) -> core::option::Option<f64>
+impl achart_indicator_maths::Indicator for achart_indicator_maths::Supertrend
+pub type achart_indicator_maths::Supertrend::Input = achart_indicator_maths::Bar
+pub type achart_indicator_maths::Supertrend::Output = achart_indicator_maths::SupertrendOutput
+pub fn achart_indicator_maths::Supertrend::peek(&self, achart_indicator_maths::Bar) -> achart_indicator_maths::SupertrendOutput
+pub fn achart_indicator_maths::Supertrend::push(&mut self, achart_indicator_maths::Bar) -> achart_indicator_maths::SupertrendOutput
 impl achart_indicator_maths::Indicator for achart_indicator_maths::Vwap
 pub type achart_indicator_maths::Vwap::Input = achart_indicator_maths::VwapInput
 pub type achart_indicator_maths::Vwap::Output = core::option::Option<f64>
