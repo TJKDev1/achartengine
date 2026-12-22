@@ -8,7 +8,7 @@ use achart_draw::{Color, Command, Length, Paint, Point, Rect};
 use achart_frontend_wgpu::TextMeasurer;
 use achart_view::{ControlId, HitShape, Shape, Target};
 
-use super::super::mark::{TrustMark, contrast_ratio};
+use super::super::mark::TrustMark;
 use super::{ButtonKind, Laid, Panel, Row, Screen, Tone, scroll_by};
 use crate::LogicalSize;
 
@@ -393,15 +393,14 @@ pub(crate) fn assert_draws_trust_mark(
         "{case}: symbol origin {origin:?} lies inside {badge_rect:?}"
     );
     assert_eq!(ink, mark.ink(theme), "{case}: ink matches TrustMark::ink");
-    let text_contrast = contrast_ratio(ink, mark.color());
+    let text_contrast = ink.contrast(mark.color());
     assert!(
         text_contrast >= 4.5,
         "{case}: symbol contrast {text_contrast} < 4.5"
     );
-    let border_contrast = contrast_ratio(
-        theme.color(ColorToken::Border),
-        theme.color(ColorToken::Surface1),
-    );
+    let border_contrast = theme
+        .color(ColorToken::Border)
+        .contrast(theme.color(ColorToken::Surface1));
     assert!(
         border_contrast >= 3.0,
         "{case}: badge border contrast against surface-1 {border_contrast} < 3.0"

@@ -3,6 +3,7 @@
 use achart_draw::theme::{FontToken, Kind, Layer, LengthToken, Mode, Theme, Value};
 use achart_draw::{Color, Font, Length};
 
+use achart_chart::LastValues;
 use achart_core::SettingsLayer;
 use achart_draw::text::{Measure, Metrics, Run};
 use achart_host::MAX_LAYER_BYTES;
@@ -251,6 +252,14 @@ fn a_chart_with_a_layer_fills_its_area_with_its_background() {
     let left = app.two_charts(None);
     let windows = &mut app.windows;
     let two = charts(windows, left)[1];
+    // The tags of the last values are fills too.
+    for chart in charts(windows, left) {
+        let view = windows.view_mut(left, chart).unwrap();
+        view.set_last_values(LastValues {
+            line: false,
+            tags: false,
+        });
+    }
     windows.set_theme(stack("windows-background", ModeSetting::Dark));
     let token = Paint::Token(ColorToken::Background);
     let commands = draw(windows, &mut app.host, left, TWO);

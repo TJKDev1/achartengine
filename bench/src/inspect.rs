@@ -8,7 +8,7 @@
 //! command under the point. A normal frame with Inspect off is the frame benchmarks of
 //! [`frame`](crate::frame): its cost is what they time and count.
 
-use achart_chart::Inspected;
+use achart_chart::{Inspected, Part};
 use achart_draw::Point;
 use achart_draw::theme::{Mode, Theme};
 use achart_frontend_wgpu::TextMeasurer;
@@ -17,6 +17,9 @@ use crate::Error;
 use crate::chart::StandardChart;
 use crate::frame::Shown;
 use crate::standard::Build;
+
+/// How many pixels right of the chart's middle to look for a point no mark covers.
+const FREE_POINT_STEPS: u32 = 50;
 
 /// An Inspect query on the standard chart.
 #[derive(Debug)]
@@ -30,8 +33,8 @@ pub struct InspectQuery {
 
 impl InspectQuery {
     /// The standard chart of `rows` bars in the native build, every bar in view, drawn once,
-    /// with the point to inspect in the middle of the chart. No mark covers it, so the hit test
-    /// walks every command of the list down to the background: the slowest query there is.
+    /// with the point to inspect near the middle of the chart, between the marks. The hit test
+    /// then walks every command of the list down to the background: the slowest query there is.
     ///
     /// # Errors
     ///
@@ -52,7 +55,15 @@ impl InspectQuery {
         query
             .shown
             .draw_measured(&mut query.standard, (&query.theme, &query.measurer))?;
-        query.run()?;
+        // How wide the axis' labels are decides whether a mark covers the middle, so step right
+        // until none does. With many bars in view one may cover every step, and the middle does.
+        for _ in 0..FREE_POINT_STEPS {
+            if query.run()?.part == Part::Background {
+                return Ok(query);
+            }
+            query.point.x += 1.0;
+        }
+        query.point = point;
         Ok(query)
     }
 
