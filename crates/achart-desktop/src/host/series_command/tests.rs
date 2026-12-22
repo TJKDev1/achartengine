@@ -27,6 +27,7 @@ const CANDLES: &str = "chart.candles";
 const LINE: &str = "chart.line";
 const BANDS_ON: &str = "series.test.bands.on";
 const BANDS_MODE: &str = "series.test.bands.mode";
+const BANDS_SIDE: &str = "series.test.bands.side";
 const HOLLOW: &str = "series.chart.candles.hollow";
 const LINE_STYLE: &str = "series.chart.line.line_style";
 
@@ -42,6 +43,17 @@ const MODES: &[StaticChoice] = &[
     StaticChoice {
         value: "both",
         label: "Both",
+    },
+];
+
+const SIDES: &[StaticChoice] = &[
+    StaticChoice {
+        value: "left",
+        label: "Left",
+    },
+    StaticChoice {
+        value: "right",
+        label: "Right",
     },
 ];
 
@@ -86,6 +98,7 @@ const BANDS_SETTINGS: StaticSettingsSchema = StaticSettingsSchema::new(&[
                 .with_keywords(&["range"]),
             StaticField::choice("mode", "Mode", "fill", MODES)
                 .with_when("on", &[StaticValue::Bool(true)]),
+            StaticField::choice("side", "Side", "right", SIDES),
             StaticField::choice("single", "Single", "one", ONLY_ONE),
             StaticField::colour("color", "Colour", "{color.line}"),
         ],
@@ -183,6 +196,7 @@ fn each_setting_with_a_next_value_is_a_command() {
             (LINE_STYLE, "Line: Line style (next)", false),
             (BANDS_ON, "test.bands: Bands", true),
             (BANDS_MODE, "test.bands: Mode (next)", false),
+            (BANDS_SIDE, "test.bands: Side (next)", false),
         ],
         "no command for a number, a colour, a column or a lone option"
     );
@@ -312,6 +326,17 @@ fn stepping_goes_through_the_options_and_starts_after_solid() {
         None,
         "a step has no state"
     );
+}
+
+#[test]
+fn stepping_a_choice_of_two_goes_back_and_forth() {
+    let (mut host, [chart, _], port) = charted("series-command-two");
+    let bands = add(&mut host, BANDS, port, chart);
+    assert_eq!(setting(&host, bands, "side"), Setting::from("right"));
+    for side in ["left", "right"] {
+        assert_eq!(host.run_series_command(chart, BANDS_SIDE), Some(Ok(())));
+        assert_eq!(setting(&host, bands, "side"), Setting::from(side));
+    }
 }
 
 #[test]
