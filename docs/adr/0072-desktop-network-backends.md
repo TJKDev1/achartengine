@@ -120,14 +120,24 @@ and tungstenite stay on that thread, above the inbox, so what rustls has decrypt
 before the thread waits again, and no lock is held during a write.
 
 The reader stops once 64 KiB wait in the inbox, so a server that outpaces the thread still
-backs up in its socket. When the WebSocket's own thread is done, it shuts the TCP connection
-down, which ends the reader's blocked read. The connection sets `TCP_NODELAY`, since the system
-could otherwise hold a small send until the server acknowledged the one before.
+backs up in its socket. The connection sets `TCP_NODELAY`, since the system could otherwise
+hold a small send until the server acknowledged the one before.
+
+When the WebSocket's own thread is done, it shuts the TCP connection down and ends the reader,
+which may be blocked on a server that keeps its side open and sends nothing. On macOS and Linux
+the shutdown ends that read. On Windows it only refuses later reads, so the thread also cancels
+the read with `CancelIoEx`, as the developer channel does for its pipe (ADR 0074). A cancel can
+come just before the read it is meant for, so the thread repeats it every 10 ms until the
+reader has ended, for half a second at most. If something between the app and Winsock, such as
+a VPN's socket layer, ignored every cancel, the reader would stay, and count against the 64
+streams, until the server sent something or closed. A read timeout would need no `unsafe` code,
+but Windows leaves a socket whose read timed out in an undefined state that should be closed,
+so an open connection can't read on after one.
 
 The alternative was a non-blocking socket with `poll` on the socket and a wake pipe, on one
-thread. It needs `unsafe` code for Unix and again for Windows, where `WSAPoll` takes only
-sockets, so the pipe would be a loopback connection. The second thread costs its stack, needs
-only `std` and is the same code on every platform.
+thread. It needs `unsafe` code to wait on Unix and again on Windows, where `WSAPoll` takes only
+sockets, so the pipe would be a loopback connection. The second thread costs its stack, and is
+the same code on every platform but for the one `CancelIoEx` call.
 
 **Redirects.** None are followed, for requests, event streams or WebSocket handshakes. A 3xx
 reaches the plugin as a response with its `location`, and the plugin's next request passes the
@@ -161,8 +171,10 @@ already reach only localhost, which the user named.
 
 **Shutdown.** Closing a stream, when a plugin forgets it or its node goes, sends a WebSocket's
 close frame with code 1000, or shuts its event stream's agent down, which breaks off the read
-wherever it waits. Dropping the network, when the host goes, closes every stream, breaks off
-the requests in flight, and waits up to a second for the streams' threads to end.
+wherever it waits. On Windows it doesn't break off a read that already waits, so a closed event
+stream's thread stays until its server sends something or closes, or 5 minutes pass (#859).
+Dropping the network, when the host goes, closes every stream, breaks off the requests in
+flight, and waits up to a second for the streams' threads to end.
 
 **Response headers.** ureq gives the headers grouped by name, so a name the server sent twice
 with another between them reaches the plugin with its two values side by side. Every value

@@ -4,22 +4,29 @@
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpStream};
 use std::sync::Arc;
-use std::thread;
+use std::thread::{self, JoinHandle};
 
 use achart_abi::HostError;
 
 use super::inbox::Inbox;
 use super::{LiveStream, Tuning, failed};
 
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows::end_read;
+
 /// The stream under a WebSocket, and under its TLS. Reads take what the reader's thread put in
 /// the [`Inbox`], and writes go to the TCP connection directly. TLS sits above it, so
 /// rustls hands over what it has already decrypted before it asks this stream for more.
 ///
-/// Dropping it shuts the TCP connection down, which ends the reader.
+/// Dropping it shuts the TCP connection down and ends the reader, even while the server keeps
+/// its side open and sends nothing.
 #[derive(Debug)]
 pub(super) struct Link {
-    tcp: TcpStream,
+    tcp: Arc<TcpStream>,
     inbox: Arc<Inbox>,
+    reader: JoinHandle<()>,
 }
 
 impl Link {
@@ -30,29 +37,25 @@ impl Link {
         tuning: Tuning,
         live: Arc<LiveStream>,
     ) -> Result<Self, HostError> {
-        let mut reading = tcp
-            .try_clone()
-            .map_err(|error| failed(format!("the socket couldn't be shared: {error}")))?;
         // Without `TCP_NODELAY` a small send could wait for the server to acknowledge the one
         // before, which servers put off by up to 40 ms.
         tcp.set_nodelay(true)
             .and_then(|()| tcp.set_write_timeout(Some(tuning.idle)))
             .map_err(|error| failed(format!("the socket couldn't be set up: {error}")))?;
-        let link = Self {
-            tcp,
-            inbox: Arc::clone(&inbox),
-        };
-        thread::Builder::new()
+        let tcp = Arc::new(tcp);
+        let reading = Arc::clone(&tcp);
+        let delivering = Arc::clone(&inbox);
+        let reader = thread::Builder::new()
             .name("achart-websocket-reader".into())
             .spawn(move || {
                 let _live = live;
                 // Returns once the server closes the connection, the link is dropped, or the
                 // connection breaks.
-                let copied = io::copy(&mut reading, &mut Delivery(&inbox));
-                inbox.end_received(copied.err());
+                let copied = io::copy(&mut &*reading, &mut Delivery(&delivering));
+                delivering.end_received(copied.err());
             })
             .map_err(|error| failed(format!("the connection's reader didn't start: {error}")))?;
-        Ok(link)
+        Ok(Self { tcp, inbox, reader })
     }
 }
 
@@ -64,7 +67,7 @@ impl Read for Link {
 
 impl Write for Link {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.tcp.write(buf)
+        (&*self.tcp).write(buf)
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -78,8 +81,13 @@ impl Drop for Link {
         self.inbox.stop_reader();
         // It fails if the connection is gone already, which has ended the reader too.
         let _gone = self.tcp.shutdown(Shutdown::Both);
+        end_read(&self.tcp, &self.reader);
     }
 }
+
+/// Does nothing: outside Windows the shutdown has ended the reader's blocked read.
+#[cfg(not(windows))]
+const fn end_read(_tcp: &TcpStream, _reader: &JoinHandle<()>) {}
 
 /// Writes the server's bytes to the inbox.
 struct Delivery<'a>(&'a Inbox);

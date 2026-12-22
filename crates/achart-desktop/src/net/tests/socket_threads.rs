@@ -272,3 +272,23 @@ fn a_server_that_ignores_the_close_frame_is_left_after_the_wait() {
     assert!(waited >= SHORT, "it waited for the server: {waited:?}");
     drop(release);
 }
+
+#[test]
+fn dropping_the_network_doesnt_wait_for_a_silent_server() {
+    let (release, held) = mpsc::channel::<()>();
+    let (port, _offered) = ws_server(None, move |_socket| {
+        let _released = held.recv();
+    });
+    let tuning = Tuning {
+        close_wait: SHORT,
+        ..TUNING
+    };
+    let (net, _rings, _log, _id) = open(tuning, port, Scheme::Ws);
+    let live = Arc::clone(&net.live);
+    let started = now();
+    drop(net);
+    let waited = now() - started;
+    assert!(waited < TUNING.shutdown / 2, "it took {waited:?}");
+    assert_eq!(live.count(), 0, "both of the connection's threads ended");
+    drop(release);
+}
