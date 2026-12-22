@@ -88,10 +88,13 @@ between. The system drops the locks of a process that ends. A process that may o
 file still locks it, but it can't make one, so its stores can go from a folder that no version 9
 save has written to. Where the save can't lock, as on some network shares, it deletes nothing.
 
-**Stores that go anyway.** Someone can still delete or move a folder in use, where it can't be
-locked or by hand. The host remembers which plugins had a store. A save writes those that it had
-read again from memory, and `Host::lost_stores` names the others. It doesn't refuse: that would
-lose the graph too, and bring no store back.
+**Stores that go anyway.** Someone can still delete or move a folder in use, by hand or where it
+can't be locked. The host remembers which plugins had a store and checks that the folder is still
+the one it locked. If a store is gone or the folder is another, the save copies its stores to a
+new folder, as a save from elsewhere does, taking what it had read from memory.
+`Host::lost_stores` names the plugins whose stores were gone unread. The save doesn't refuse: that
+would lose the graph too, and bring no store back. Until then a plugin's calls on such a store
+fail, so an empty one doesn't replace it if it comes back.
 
 If the sync after the rename fails, the save has succeeded, but a power cut could still bring the
 old file back, so its stores stay until the next save.

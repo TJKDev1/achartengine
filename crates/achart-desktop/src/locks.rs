@@ -42,7 +42,7 @@ pub(crate) fn lock_folder(folder: &Path, access: Access) -> Option<File> {
 /// deletes the lock file in between.
 #[derive(Debug)]
 pub(crate) struct StoresLock {
-    _file: File,
+    file: File,
 }
 
 impl StoresLock {
@@ -51,7 +51,27 @@ impl StoresLock {
     pub(crate) fn shared(folder: &Path) -> Option<Self> {
         let file = open(&folder.join(IN_USE_FILE))?;
         file.lock_shared().ok()?;
-        Some(Self { _file: file })
+        Some(Self { file })
+    }
+
+    /// Whether `folder` is still the one this locked. Another may be in its place, if someone
+    /// moved or deleted the folder.
+    pub(crate) fn is_of(&self, folder: &Path) -> bool {
+        let Ok(there) = folder.join(IN_USE_FILE).metadata() else {
+            return false;
+        };
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt as _;
+            self.file
+                .metadata()
+                .is_ok_and(|own| (own.dev(), own.ino()) == (there.dev(), there.ino()))
+        }
+        // Windows moves no folder that holds an open file, so a lock file there is this one.
+        #[cfg(not(unix))]
+        {
+            there.is_file() && self.file.metadata().is_ok()
+        }
     }
 
     /// Locks `folder` for deleting it, or gives `None` if a process uses it or it can't be
@@ -59,7 +79,7 @@ impl StoresLock {
     pub(crate) fn try_exclusive(folder: &Path) -> Option<Self> {
         let file = open(&folder.join(IN_USE_FILE))?;
         file.try_lock().ok()?;
-        Some(Self { _file: file })
+        Some(Self { file })
     }
 }
 

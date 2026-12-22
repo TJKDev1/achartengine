@@ -45,7 +45,7 @@ fn set(host: &Host, plugin: &str, value: Vec<u8>) {
 }
 
 fn get(host: &Host, plugin: &str) -> Option<Vec<u8>> {
-    crate::storage::tests::value(&mut host.storage.borrow_mut(), plugin, "k")
+    crate::storage::tests::value(&mut host.storage.borrow_mut(), plugin, "k").unwrap()
 }
 
 fn whole(window: u64) -> Contents {
@@ -521,13 +521,19 @@ fn stores_a_new_workspace_only_read_are_in_use() {
     fs::remove_dir_all(stores).unwrap();
 }
 
-/// Deletes the stores of workspace 1 under a live host that read only `test.shared`, as another
-/// process may where nothing can be locked.
-fn host_with_deleted_stores(folder: &Path, keep_folder: bool) -> Host {
+/// A host that opened workspace 1 in `folder` and read only `test.shared`.
+fn host_that_read_one(folder: &Path) -> Host {
     make_old(Before::Plugins, folder);
     let mut host = host_at(&folder.with_extension("live"));
     host.open_workspace(folder).unwrap();
     assert_eq!(get(&host, "test.shared"), whole(1).shared);
+    host
+}
+
+/// Deletes the stores under [`host_that_read_one`], as another process may where nothing can be
+/// locked.
+fn host_with_deleted_stores(folder: &Path, keep_folder: bool) -> Host {
+    let host = host_that_read_one(folder);
     let stores = folder.join(PLUGINS_FOLDER);
     fs::remove_dir_all(&stores).unwrap();
     if keep_folder {
@@ -566,13 +572,19 @@ fn a_save_restores_deleted_stores_it_read_and_reports_the_others() {
 #[test]
 fn a_loss_is_reported_whatever_the_host_does_before_it_saves() {
     let to = empty_folder("atomic-loss-to");
-    for step in ["write another", "read it", "write it", "fail to open"] {
+    let refused = |host: &Host| {
+        let mut storage = host.storage.borrow_mut();
+        let read = crate::storage::tests::value(&mut storage, "test.own1", "k");
+        // An empty answer would let the plugin write over the store if it comes back.
+        assert!(read.unwrap_err().message.ends_with("is gone"));
+        assert!(storage.set("test.own1", "k".into(), vec![1]).is_err());
+    };
+    for step in ["write another", "use it", "fail to open"] {
         let folder = empty_folder("atomic-loss");
         let mut host = host_with_deleted_stores(&folder, false);
         match step {
             "write another" => set(&host, "test.new", vec![1]),
-            "read it" => assert_eq!(get(&host, "test.own1"), None),
-            "write it" => set(&host, "test.own1", vec![1]),
+            "use it" => refused(&host),
             _ => {
                 let bad = empty_folder("atomic-loss-bad");
                 make_old(Before::Nothing, &bad);
@@ -603,9 +615,98 @@ fn a_loss_is_reported_whatever_the_host_does_before_it_saves() {
         host.save_workspace(&to, &[]).unwrap();
         assert_eq!(host.lost_stores(), ["test.own1"], "{step}");
         assert_eq!(opened(&to).unwrap().shared, whole(1).shared, "{step}");
+        assert_eq!(get(&host, "test.own1"), None, "{step}: given up");
         drop(host);
         fs::remove_dir_all(folder).unwrap();
         fs::remove_dir_all(&to).unwrap();
+    }
+}
+
+#[test]
+fn a_loss_before_any_read_is_reported() {
+    let folder = empty_folder("atomic-unread-loss");
+    make_old(Before::Plugins, &folder);
+    let mut host = host_at(&folder.with_extension("live"));
+    host.open_workspace(&folder).unwrap();
+    fs::remove_dir_all(folder.join(PLUGINS_FOLDER)).unwrap();
+    host.save_workspace(&folder, &[]).unwrap();
+    assert_eq!(host.lost_stores(), ["test.own1", "test.shared"]);
+    drop(host);
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_store_written_or_moved_survives_the_loss_of_its_folder() {
+    let stores = empty_folder("atomic-written");
+    let folder = empty_folder("atomic-written-to");
+    let mut host = host_at(&stores);
+    fill(&mut host, 1);
+    fs::remove_dir_all(&stores).unwrap();
+    host.save_workspace(&folder, &[]).unwrap();
+    assert_eq!(opened(&folder), Some(whole(1)), "after a write");
+    let moved = host.storage.borrow().folder().to_path_buf();
+    fs::remove_dir_all(moved).unwrap();
+    host.save_workspace(&folder, &[]).unwrap();
+    assert_eq!(opened(&folder), Some(whole(1)), "after a move");
+    assert!(host.lost_stores().is_empty());
+    drop(host);
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_store_that_cannot_be_read_fails_the_save() {
+    let folder = empty_folder("atomic-unreadable");
+    let to = empty_folder("atomic-unreadable-to");
+    let mut host = host_that_read_one(&folder);
+    let store = folder.join("plugins/test.own1/store");
+    fs::remove_file(&store).unwrap();
+    fs::create_dir(&store).unwrap();
+    let error = host.save_workspace(&to, &[]).unwrap_err();
+    assert!(
+        matches!(&error, WorkspaceError::Io { path, .. } if *path == store),
+        "{error}"
+    );
+    assert!(host.lost_stores().is_empty(), "it is there");
+    drop(host);
+    fs::remove_dir_all(folder).unwrap();
+    fs::remove_dir_all(to).unwrap();
+}
+
+/// Windows moves no folder that holds an open file.
+#[cfg(unix)]
+#[test]
+fn a_folder_put_in_the_place_of_a_live_ones_keeps_its_stores() {
+    let folder = empty_folder("atomic-replaced");
+    let aside = empty_folder("atomic-replaced-aside");
+    let stores = empty_folder("atomic-replaced-stores");
+    make_old(Before::Numbered, &folder);
+    let mut live = host_at(&folder.with_extension("live"));
+    live.open_workspace(&folder).unwrap();
+    for plugin in ["test.shared", "test.own1"] {
+        assert_eq!(get(&live, plugin), whole(1).own);
+    }
+    // As an app does with a workspace whose file is damaged.
+    fs::rename(&folder, &aside).unwrap();
+    let mut other = host_at(&stores);
+    fill(&mut other, 2);
+    other.save_workspace(&folder, &[]).unwrap();
+    assert_eq!(
+        names(&folder),
+        ["stores-1", WORKSPACE_FILE],
+        "the same name"
+    );
+
+    live.save_workspace(&folder, &[]).unwrap();
+    assert_eq!(opened(&folder), Some(whole(1)));
+    other.save_workspace(&folder, &[]).unwrap();
+    assert_eq!(
+        opened(&folder),
+        Some(whole(2)),
+        "nobody wrote in its stores"
+    );
+    drop((live, other));
+    for folder in [folder, aside, stores] {
+        fs::remove_dir_all(folder).unwrap();
     }
 }
 

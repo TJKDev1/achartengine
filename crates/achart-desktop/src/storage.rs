@@ -83,17 +83,19 @@ impl Stores {
     }
 
     /// The plugins whose store files have to be there, after a first look at the folder.
-    pub(crate) fn kept(&mut self) -> &mut BTreeSet<String> {
-        let folder = &self.folder;
-        // A folder that can't be listed fails the reads and the save that need it.
-        self.kept
-            .get_or_insert_with(|| plugins_with_stores(folder).unwrap_or_default())
+    pub(crate) fn kept(&mut self) -> io::Result<&mut BTreeSet<String>> {
+        let seen = match self.kept.take() {
+            Some(kept) => kept,
+            None => plugins_with_stores(&self.folder)?,
+        };
+        Ok(self.kept.insert(seen))
     }
 
-    /// Notes that the store of `plugin` was deleted before this process read it.
-    fn note_lost(&mut self, plugin: &str) {
-        self.kept().remove(plugin);
-        self.lost.insert(plugin.to_owned());
+    /// Whether the folder is still the one this process locked, or was never locked.
+    fn is_own(&self) -> bool {
+        self.lock
+            .as_ref()
+            .is_none_or(|lock| lock.is_of(&self.folder))
     }
 }
 
@@ -139,50 +141,65 @@ impl FileStorage {
         std::mem::replace(&mut self.open, stores)
     }
 
+    /// Uses `stores`, a copy of the ones in use, from now on. Keeps what was read, which can
+    /// replace a file that goes missing.
+    pub(crate) fn move_to(&mut self, stores: Stores) {
+        let old = self.switch_to(stores);
+        self.open.read = old.read;
+        self.open.kept = old.kept;
+    }
+
     /// The plugins whose stores were gone before this process read them, since the last call.
     pub(crate) fn take_lost(&mut self) -> Vec<String> {
         std::mem::take(&mut self.open.lost).into_iter().collect()
     }
 
+    /// Whether every store this process counts on is in the folder, and the folder is its own. If
+    /// not, a save has to copy the stores to a new one.
+    pub(crate) fn is_whole(&mut self) -> io::Result<bool> {
+        let folder = self.open.folder.clone();
+        for plugin in self.open.kept()?.iter() {
+            if !folder.join(plugin).join(STORE_FILE).try_exists()? {
+                return Ok(false);
+            }
+        }
+        Ok(self.open.is_own())
+    }
+
     /// The plugins with a store to copy: those with a file, and those whose file is gone.
     pub(crate) fn plugins(&mut self) -> io::Result<BTreeSet<String>> {
-        let mut plugins = plugins_with_stores(&self.open.folder)?;
-        plugins.extend(self.open.kept().iter().cloned());
+        let mut plugins = self.open.kept()?.clone();
+        if self.open.is_own() {
+            plugins.extend(plugins_with_stores(&self.open.folder)?);
+        }
         Ok(plugins)
     }
 
-    /// The bytes of `plugin`'s store file, or of the store in memory if the file is gone.
-    /// `None` if both are, which [`take_lost`](Self::take_lost) then reports.
+    /// The bytes of `plugin`'s store file, or of the store in memory if the file is gone or
+    /// another process's. `None` if the store was never read, which
+    /// [`take_lost`](Self::take_lost) then reports.
     pub(crate) fn bytes_of(&mut self, plugin: &str) -> io::Result<Option<Vec<u8>>> {
-        match fs::read(self.open.folder.join(plugin).join(STORE_FILE)) {
-            Ok(bytes) => Ok(Some(bytes)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                let kept = self.open.read.get(plugin).and_then(encode);
-                if kept.is_none() {
-                    self.open.note_lost(plugin);
+        if self.open.is_own() {
+            match fs::read(self.open.folder.join(plugin).join(STORE_FILE)) {
+                Ok(bytes) => {
+                    // Another process that shares the folder may have written it since.
+                    if let Some(read) = self.open.read.get_mut(plugin)
+                        && let Some(now) = decode(&bytes)
+                    {
+                        *read = now;
+                    }
+                    return Ok(Some(bytes));
                 }
-                Ok(kept)
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
             }
-            Err(error) => Err(error),
         }
-    }
-
-    /// Writes the stores whose files are gone again from memory, and notes the ones that were
-    /// never read as lost. The caller holds the workspace's folder for a save.
-    fn restore(&mut self) -> io::Result<()> {
-        for plugin in self.open.kept().clone() {
-            let folder = self.open.folder.join(&plugin);
-            if folder.join(STORE_FILE).exists() {
-                continue;
-            }
-            let Some(store) = self.open.read.get(&plugin) else {
-                self.open.note_lost(&plugin);
-                continue;
-            };
-            save(&folder, store).map_err(|error| io::Error::other(error.message))?;
-            self.note_changed(&plugin);
+        let bytes = self.open.read.get(plugin).and_then(encode);
+        if bytes.is_none() {
+            self.open.kept()?.remove(plugin);
+            self.open.lost.insert(plugin.to_owned());
         }
-        Ok(())
+        Ok(bytes)
     }
 
     fn note_changed(&mut self, plugin: &str) {
@@ -192,10 +209,9 @@ impl FileStorage {
     }
 
     /// Waits until every store is on disk under its name, for a save whose `workspace.json` goes
-    /// with them. Restores those that another process deleted. Costs nothing if no store changed since the last call. The caller holds the
+    /// with them. Costs nothing if no store changed since the last call. The caller holds the
     /// workspace's folder for a save.
     pub(crate) fn sync(&mut self, disk: &Disk) -> io::Result<()> {
-        self.restore()?;
         if !self.open.folder.is_dir() {
             return Ok(());
         }
@@ -251,7 +267,9 @@ impl FileStorage {
             .map_err(|error| io_failed("create", &self.open.folder, &error))?;
         self.note_changed(plugin);
         save(&folder, &changed)?;
-        self.open.kept().insert(plugin.to_owned());
+        if let Some(kept) = &mut self.open.kept {
+            kept.insert(plugin.to_owned());
+        }
         self.open.read.insert(plugin.to_owned(), changed);
         Ok(())
     }
@@ -312,10 +330,17 @@ impl FileStorage {
         if !self.open.read.contains_key(plugin) {
             self.lock_for_reading();
             let folder = self.plugin_folder(plugin)?;
-            let store = load(&folder)?;
-            if self.open.kept().contains(plugin) && !folder.join(STORE_FILE).exists() {
-                self.open.note_lost(plugin);
+            let kept = self.open.kept();
+            let kept = kept.map_err(|error| io_failed("list", &folder, &error))?;
+            // An empty store would overwrite the file if it comes back, as on a network share
+            // that dropped out. The next save gives the store up and reports it.
+            if kept.contains(plugin) && !folder.join(STORE_FILE).exists() {
+                return Err(HostError {
+                    kind: ErrorKind::Failed,
+                    message: format!("{} is gone", folder.display()),
+                });
             }
+            let store = load(&folder)?;
             self.open.read.insert(plugin.to_owned(), store);
         }
         self.open.read.get_mut(plugin).ok_or_else(|| HostError {
@@ -327,7 +352,9 @@ impl FileStorage {
     /// Removes `plugin`'s cached store and its files on disk.
     fn remove_store(&mut self, plugin: &str) -> Result<(), HostError> {
         self.open.read.remove(plugin);
-        self.open.kept().remove(plugin);
+        if let Some(kept) = &mut self.open.kept {
+            kept.remove(plugin);
+        }
         let folder = self.plugin_folder(plugin)?;
         self.note_changed(plugin);
         for file in [STORE_FILE, PARTIAL_FILE] {

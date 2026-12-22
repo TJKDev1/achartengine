@@ -167,8 +167,8 @@ pub(crate) mod fault {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use std::path::Path;
-    use std::{fs, io};
 
     use super::{Disk, parent_of};
     use crate::tests::empty_folder;
@@ -204,6 +204,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_folder_that_fails_to_sync_fails_unless_no_folder_can() {
+        use std::io;
+
         for (kind, never) in [
             (io::ErrorKind::InvalidInput, true),
             (io::ErrorKind::Unsupported, true),

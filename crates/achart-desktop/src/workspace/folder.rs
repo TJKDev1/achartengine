@@ -56,8 +56,9 @@ fn find_after(folder: &Path, before_lock: impl FnOnce()) -> Result<Found, Worksp
     let folder = folder.join(read.workspace.stores.to_string());
     let lock = StoresLock::shared(&folder);
     let mut stores = Stores::new(folder, lock);
-    // Look now, so a store that another process deletes later is missed.
-    stores.kept();
+    // Look now, so a store that another process deletes later is missed. If it can't be listed,
+    // the first read of a store tries again.
+    let _listed = stores.kept();
     Ok(Found {
         text,
         version,
@@ -189,10 +190,10 @@ fn named_in(path: &Path) -> Option<StoresFolder> {
 /// replaced `workspace.json` named, and those of saves that crashed. One it can't remove stays
 /// for the next save. The caller holds the workspace's folder for a save.
 pub(super) fn sweep(disk: &Disk, workspace: &Path, keep: StoresFolder) {
-    let Ok(entries) = fs::read_dir(workspace) else {
+    let Ok(entries) = entries_by_name(workspace) else {
         return;
     };
-    for entry in entries.flatten() {
+    for entry in entries {
         let name = entry.file_name().to_str().and_then(StoresFolder::from_name);
         // `file_type` doesn't follow links.
         let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
@@ -208,8 +209,7 @@ fn remove_stores(disk: &Disk, folder: &Path) -> io::Result<()> {
     let Some(lock) = StoresLock::try_exclusive(folder) else {
         return Ok(());
     };
-    for entry in fs::read_dir(folder)? {
-        let entry = entry?;
+    for entry in entries_by_name(folder)? {
         let is_plugin = entry.file_name().to_str().is_some_and(names_a_plugin);
         if !is_plugin || !entry.file_type()?.is_dir() {
             continue;
@@ -227,6 +227,14 @@ fn remove_stores(disk: &Disk, folder: &Path) -> io::Result<()> {
     drop(lock);
     let _ignored = disk.remove_dir(folder);
     Ok(())
+}
+
+/// What is in `folder`, in order of name. A file system lists it in an order of its own, and a
+/// save takes the same steps on each, so that a crash at one of them can be repeated.
+fn entries_by_name(folder: &Path) -> io::Result<Vec<fs::DirEntry>> {
+    let mut entries = fs::read_dir(folder)?.collect::<io::Result<Vec<_>>>()?;
+    entries.sort_by_key(fs::DirEntry::file_name);
+    Ok(entries)
 }
 
 /// Makes the [`WorkspaceError`] of an operation on `path`.

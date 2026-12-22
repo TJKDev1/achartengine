@@ -706,7 +706,7 @@ impl Host {
         };
         self.note_saved(canonical_folder, workspace.graph, bytes, backups);
         if let Some(new) = new_stores {
-            self.storage.borrow_mut().switch_to(new.stores);
+            self.storage.borrow_mut().move_to(new.stores);
         }
         // Without the lock another process may be using the old stores, and until the rename is
         // on disk a power cut can bring back the file that names them.
@@ -717,14 +717,16 @@ impl Host {
     }
 
     /// Makes the stores ready for a `workspace.json` in `folder` to name. If the session keeps
-    /// them there already, they only have to reach the disk. Otherwise this copies them to a new
-    /// folder there, which it returns with the name.
+    /// them there already, they only have to reach the disk. Otherwise, or if some are gone or
+    /// the folder is another process's now, this copies them to a new folder there, which it
+    /// returns with the name.
     fn prepare_stores(
         &self,
         folder: &Path,
     ) -> Result<(StoresFolder, Option<NewStores>), WorkspaceError> {
         let stores = self.storage.borrow().folder().to_path_buf();
-        if let Some(name) = own_stores(folder, &stores) {
+        let whole = self.storage.borrow_mut().is_whole().map_err(at(&stores))?;
+        if whole && let Some(name) = own_stores(folder, &stores) {
             let synced = self.storage.borrow_mut().sync(&self.disk);
             return synced.map(|()| (name, None)).map_err(at(&stores));
         }

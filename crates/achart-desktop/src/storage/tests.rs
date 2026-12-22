@@ -8,8 +8,12 @@ use crate::tests::empty_folder;
 use super::{FileStorage, PARTIAL_FILE, STORE_FILE, Store, Stores, decode, encode};
 
 /// `plugin`'s value under `key`, for the tests of what keeps stores.
-pub(crate) fn value(storage: &mut FileStorage, plugin: &str, key: &str) -> Option<Vec<u8>> {
-    storage.get(plugin, key).unwrap()
+pub(crate) fn value(
+    storage: &mut FileStorage,
+    plugin: &str,
+    key: &str,
+) -> Result<Option<Vec<u8>>, achart_abi::HostError> {
+    storage.get(plugin, key)
 }
 
 #[test]
