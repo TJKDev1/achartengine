@@ -1528,6 +1528,7 @@ pub fn achart_host::Logs::keep_history(&self)
 pub fn achart_host::Logs::name_node(&self, achart_core::graph::NodeId)
 pub fn achart_host::Logs::new() -> Self
 pub fn achart_host::Logs::take(&self) -> alloc::vec::Vec<achart_host::LogLine>
+pub fn achart_host::Logs::write(&self, achart_abi::host_call::LogLevel, &str)
 pub fn achart_host::Logs::written_by(&self, &str) -> Self
 impl core::clone::Clone for achart_host::Logs
 pub fn achart_host::Logs::clone(&self) -> Self

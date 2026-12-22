@@ -1,6 +1,6 @@
 # 0064: A shell arranges each window, and the host keeps the content and the trust marks
 
-- Status: accepted, amended by #306 (the layouts of the messages and calls, which events act, and what the host and app refuse), [ADR 0074](0074-developer-control-channel.md) (the title bar shows a `Dev` mark while the developer control channel is open, and no shell host call acts during a command the channel runs), [ADR 0075](0075-command-palette.md) (the host draws the command palette, and the shell opens it with call 33), #593 (a Charts item says where the charts' legends start), [ADR 0078](0078-toggle-command-state.md) (Installed says whether each toggle is on), [ADR 0065](0065-series-plugins.md)'s amendment for #688 (call 36 sets a chart's type), #684 to #689 (what the shell's chrome needs from the host: chord labels, the tool plugins and the active tool, the time zone, the readout's parts, and each chart's source with its connection state, which a source reports with host call 38) and #722 (the readout's change is since the previous session's close or a day before, and says which), and #736 (call 39 selects or clears a drawing tool)
+- Status: accepted, amended by #306 (the layouts of the messages and calls, which events act, and what the host and app refuse), [ADR 0074](0074-developer-control-channel.md) (the title bar shows a `Dev` mark while the developer control channel is open, and no shell host call acts during a command the channel runs), [ADR 0075](0075-command-palette.md) (the host draws the command palette, and the shell opens it with call 33), #593 (a Charts item says where the charts' legends start), [ADR 0078](0078-toggle-command-state.md) (Installed says whether each toggle is on), [ADR 0065](0065-series-plugins.md)'s amendment for #688 (call 36 sets a chart's type), #684 to #689 (what the shell's chrome needs from the host: chord labels, the tool plugins and the active tool, the time zone, the readout's parts, and each chart's source with its connection state, which a source reports with host call 38) and #722 (the readout's change is since the previous session's close or a day before, and says which), #736 (call 39 selects or clears a drawing tool), and #843 (a late View is logged, and only a hung one fails the shell)
 - Date: 2026-12-12
 - Issue: #269
 - Depends on: #267 ([ADR 0062](0062-layered-settings-presets-and-sharing.md), PR #312)
@@ -182,7 +182,7 @@ The host draws the items in order, each inside a clip to its area (#290), and a 
 (ADR 0063) above them all. A panel or chart the answer leaves out is hidden, and keeps running. A
 layout may be shown once in a window, and with it no chart alone. As with a panel, the host asks
 for a View only when something it lists changed or an Input asked for a redraw, and draws the
-items it has otherwise; a View gets the same fuel and 16 ms deadline as a panel's, and may make
+items it has otherwise; a View gets the same fuel and deadline as a panel's, and may make
 only the log and measure host calls.
 
 **Input routing.** For a pointer event the host walks the items from the top: a shell region, a
@@ -626,3 +626,13 @@ The desktop calls `Host::set_active_tool`, which refuses an unloaded tool withou
 selection. Success returns Done as a unit value. The selection is transient and has no undo
 entry. When it changes, the shell gets Installed after its current message returns, before
 the next View, so the rail can mark the active tool.
+
+## Amendment: a late View doesn't stop the shell (#843)
+
+A shell's View follows the same limits as a panel's, which [ADR 0063](0063-panel-role-and-achart-ui.md)'s
+amendment for #843 sets and explains. One that takes longer than 16 ms runs to its end, and the
+host logs a warning under the shell's id. One whose call is still running after 2 s fails the
+shell, so its windows become the plain window, and the log says that the deadline was the cause.
+
+A shell that is late on every frame, but never by 2 s, stays the app's shell. The user can leave
+it with the chord the host reserves for the plain window, which the host handles between Views.

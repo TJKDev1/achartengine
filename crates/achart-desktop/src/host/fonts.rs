@@ -57,6 +57,9 @@ pub(super) struct TextMeasurer {
     themes: RefCell<Vec<Fonts>>,
     // Keep only the last ad hoc theme, even if an app edits a family on each keystroke.
     unlisted: RefCell<Option<Fonts>>,
+    /// What a test runs before each measure.
+    #[cfg(test)]
+    before_measure: RefCell<Option<Box<dyn Fn()>>>,
 }
 
 impl TextMeasurer {
@@ -66,7 +69,15 @@ impl TextMeasurer {
             active: RefCell::new(Fonts::of(&Theme::default())),
             themes: RefCell::default(),
             unlisted: RefCell::default(),
+            #[cfg(test)]
+            before_measure: RefCell::default(),
         })
+    }
+
+    /// Runs `hook` before each measure from now on.
+    #[cfg(test)]
+    pub(super) fn before_measure(&self, hook: impl Fn() + 'static) {
+        *self.before_measure.borrow_mut() = Some(Box::new(hook));
     }
 
     pub(super) fn enter(self: &Rc<Self>, fonts: &Fonts) -> RestoreFonts {
@@ -76,6 +87,10 @@ impl TextMeasurer {
 
 impl Measure for TextMeasurer {
     fn measure(&self, run: &Run<'_>) -> Metrics {
+        #[cfg(test)]
+        if let Some(hook) = &*self.before_measure.borrow() {
+            hook();
+        }
         self.shaper.measure(&self.active.borrow().resolve(run))
     }
 

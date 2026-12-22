@@ -158,8 +158,8 @@ impl<P: Plugin> PluginPanel<P> {
     /// Makes the panel's Views stop after `ticks` of the backend's clock, besides running out
     /// of fuel. As [`Limits::deadline_ticks`](crate::Limits::deadline_ticks) does, the deadline
     /// counts from the start of each export call the View makes, such as `call`, not from the
-    /// start of the View. The app sets the ticks of 16 ms in live use, when it builds the panel,
-    /// and none in tests and replays, which never ask for a View. Every other call keeps the
+    /// start of the View. The app sets a deadline in live use, far past the View's budget, since a
+    /// call it stops fails the panel, and none in tests and replays, which never ask for a View. Every other call keeps the
     /// deadline the plugin was started with.
     ///
     /// # Errors

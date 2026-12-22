@@ -1,8 +1,6 @@
 //! Tests of shell failure detection, the plain window UI/tabs/dropdown, escape hatch and
 //! host-reserved chords (#333, ADR 0064).
 
-use std::time::Duration;
-
 use achart_abi::commands::{Command as AppCommand, MenuContext};
 use achart_abi::manifest::{Role, StaticManifest};
 use achart_abi::panel::{Cursor, Event};
@@ -21,6 +19,7 @@ use super::swap::{SHELL_B, load_shell_b};
 use super::{
     App, SHELL, SIZE, clip, key_press, labels, moved, press, rect, release, secondary, texts, touch,
 };
+use crate::host::HUNG_VIEW_TICKS;
 use crate::host::tests::{form_settings, wasm};
 use crate::{
     KeyOverrides, Keymap, PrimaryModifier, ReservedAction, ReservedChords, ShellChoice,
@@ -341,18 +340,17 @@ fn trap_fuel_and_deadline_fail_shell_while_input_and_command_errors_do_not() {
         Some(&ShellFailure::Trapped(PluginError::OutOfFuel))
     );
 
-    // 3. View deadline exceeded (`spin` + `watch_views_every`).
+    // 3. View deadline exceeded (`spin` + `tick_during_views`).
     let mut app = App::new("plain-fail-deadline", true);
     let (key, _) = app.chart_window();
     app.draw(key);
     assert!(app.host.shell_command(WindowId(key.0), "spin"));
-    app.host.watch_views_every(Some(Duration::from_micros(100)));
+    app.host.tick_during_views(HUNG_VIEW_TICKS);
     assert!(texts(&app.draw(key)).contains(&format!("{SHELL} stopped")));
     assert_eq!(
         app.host.shell_failure(),
         Some(&ShellFailure::Trapped(PluginError::DeadlineExceeded))
     );
-    app.host.watch_views_every(None);
 
     // 4. Error answers to Input and Command do NOT fail the shell.
     let mut app = App::new("plain-non-fatal", true);

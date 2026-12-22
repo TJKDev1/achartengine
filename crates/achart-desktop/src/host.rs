@@ -44,6 +44,8 @@ use crate::{DesktopError, Preferences, PreferencesError};
 use factory::Linked;
 #[cfg(test)]
 pub(crate) use panel::Estimate;
+#[cfg(test)]
+pub(crate) use panel::HUNG_VIEW_TICKS;
 use panel::ViewWatch;
 pub(crate) use panel::{PanelFrame, PanelTheme};
 use series::SeriesKind;
@@ -130,7 +132,7 @@ pub struct Host {
     /// when panels' measure calls fail.
     measurer: Option<Rc<TextMeasurer>>,
     fonts: Registries,
-    /// Stops a panel's or the shell's View after 16 ms, once the app asks for it with
+    /// Stops a panel's or the shell's hung View and logs a late one, once the app asks for it with
     /// [`watch_views`](Self::watch_views).
     view_watch: Option<ViewWatch>,
     /// The folder or share dialog the app asked for, until it has the answer (#478, #599).

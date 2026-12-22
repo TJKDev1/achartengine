@@ -1,5 +1,5 @@
 //! A panel's side between steps in the desktop host: the Theme it was sent, the draw list it
-//! last gave and when to ask for another, and the watch that stops a View after 16 ms (ADR 0063).
+//! last gave and when to ask for another, and the watch that notes a late View and stops a hung one (ADR 0063).
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -10,19 +10,22 @@ use achart_abi::panel::{Event, Handled, ThemeValues, View, Viewed};
 use achart_core::{NodeDescription, NodeId, Owner, WindowId};
 use achart_draw::text::{Boundary, Measure, Metrics, Run};
 use achart_draw::theme::Theme;
-use achart_host::{HostServices, Meter, PanelCallError, PluginPanel};
+use achart_host::{HostServices, LogLevel, Logs, Meter, PanelCallError, PluginError, PluginPanel};
 use achart_host_wasmtime::WasmtimePlugin;
 
 use super::{Host, settings_version};
 use crate::DesktopError;
 use achart_host::manifest::Role;
 
-/// How long a View may take before the host stops it, besides its fuel: a frame at 60 Hz.
-pub(crate) const VIEW_DEADLINE: Duration = Duration::from_millis(16);
+/// How often the watch ticks while a View runs: a frame at 60 Hz. A View that is still running
+/// at the first tick is late.
+const VIEW_TICK: Duration = Duration::from_millis(16);
 
-/// The shortest time between the watch's ticks. Each wait between them releases the lock, so a
-/// View that ends can always disarm the watch; a wait of no time would return holding it.
-pub(crate) const MIN_TICK: Duration = Duration::from_micros(50);
+/// How many ticks after a View's call starts the host stops it as hung, besides its fuel: 2 s.
+/// A busy machine can hold a correct View up for many frames, and a trap leaves the instance
+/// unusable, so this is far past any wait for a processor that ADR 0063 expects, and as long as
+/// a user should look at a frozen window.
+pub(crate) const HUNG_VIEW_TICKS: u64 = 125;
 
 /// Measures text when the host has no measurer, which happens only if the renderer's built-in
 /// font didn't load: 0.6 font sizes a character, with a boundary after each, so text still wraps.
@@ -63,6 +66,7 @@ pub(crate) struct HostedPanel {
     cache: ViewCache,
     /// Whether the panel's Views stop at the host's [`ViewWatch`].
     watched: bool,
+    late: LateViews,
 }
 
 impl HostedPanel {
@@ -79,6 +83,7 @@ impl HostedPanel {
             themed: None,
             cache: ViewCache::default(),
             watched: false,
+            late: LateViews::default(),
         }
     }
 }
@@ -262,27 +267,31 @@ impl Host {
         self.add_started(description, Some(Owner::Window(window)), Vec::new())
     }
 
-    /// Stops each of a panel's View calls 16 ms after it starts, besides its fuel, as ADR 0063
-    /// asks in live use. A thread wakes the plugin runtime while a View runs, and sleeps
-    /// otherwise. It covers the shell's Views too. [`run_windows`](crate::run_windows) calls it
+    /// Stops a panel's View that has run for 2 s, besides its fuel, as ADR 0063 asks in live use,
+    /// and logs one that takes longer than 16 ms, which may be the machine's doing. A thread
+    /// wakes the plugin runtime while a View runs, and sleeps otherwise. It covers the shell's
+    /// Views too. [`run_windows`](crate::run_windows) calls it
     /// as its loop starts; an app that runs its own loop opts in by calling it. Tests and
     /// replays don't, so their results don't depend on the machine's speed. If the thread can't
     /// start, Views run on fuel alone.
     pub fn watch_views(&mut self) {
         if self.view_watch.is_none() {
             let ticker = self.runtime.ticker();
-            self.view_watch = ViewWatch::start(move || ticker.tick(), VIEW_DEADLINE);
+            self.view_watch = ViewWatch::start(move || ticker.tick(), VIEW_TICK);
         }
     }
 
-    /// Watches Views as [`watch_views`](Self::watch_views) does, ticking every `every`, or
-    /// stops watching with `None`, for a test that makes a View run past its deadline.
+    /// Watches Views as [`watch_views`](Self::watch_views) does, but instead of the time
+    /// passing, each View's first text measure ticks the watch `ticks` times. A test then makes
+    /// a View late or hung whatever the machine's speed.
     #[cfg(test)]
-    pub(crate) fn watch_views_every(&mut self, every: Option<Duration>) {
-        self.view_watch = every.and_then(|every| {
-            let ticker = self.runtime.ticker();
-            ViewWatch::start(move || ticker.tick(), every)
-        });
+    pub(crate) fn tick_during_views(&mut self, ticks: u64) {
+        let ticker = self.runtime.ticker();
+        let watch = ViewWatch::start(move || ticker.tick(), Duration::from_hours(1)).unwrap();
+        let shared = Arc::clone(&watch.shared);
+        let measurer = self.measurer.as_ref().unwrap();
+        measurer.before_measure(move || shared.tick_until(ticks));
+        self.view_watch = Some(watch);
     }
 
     /// The generation of the host's measurer, which a panel's Theme carries.
@@ -308,7 +317,9 @@ impl Host {
             .as_mut()?;
         if hosted.panel.failed().is_none() {
             let _fonts = self.measurer.as_ref().map(|m| m.enter(&theme.fonts));
-            refresh(hosted, theme, view, watch);
+            let logs = self.logs.written_by(&hosted.plugin);
+            logs.name_node(node);
+            refresh(hosted, theme, view, watch, &logs);
         }
         Some(if hosted.panel.failed().is_some() {
             PanelFrame::Failed {
@@ -410,8 +421,14 @@ impl Host {
 }
 
 /// Sends `hosted` a Theme if `theme` differs from the one it has, and asks for a View if its
-/// last list may be stale, stopping the View at `watch` if the host has one.
-fn refresh(hosted: &mut HostedPanel, theme: &PanelTheme, view: View, watch: Option<&ViewWatch>) {
+/// last list may be stale. If the host has a `watch`, it stops a hung View and logs a late one.
+fn refresh(
+    hosted: &mut HostedPanel,
+    theme: &PanelTheme,
+    view: View,
+    watch: Option<&ViewWatch>,
+    logs: &Logs,
+) {
     if hosted.themed.as_ref() != Some(theme) {
         // A Theme the plugin answers with an error fails only that message, and the host sends
         // the next one when the theme changes again rather than on every frame.
@@ -420,37 +437,74 @@ fn refresh(hosted: &mut HostedPanel, theme: &PanelTheme, view: View, watch: Opti
         hosted.cache.invalidate();
     }
     if watch.is_some() && !hosted.watched {
-        // Every View then stops at the first tick of the watch after its call starts.
-        hosted.watched = hosted.panel.set_view_deadline(1).is_ok();
+        hosted.watched = hosted.panel.set_view_deadline(HUNG_VIEW_TICKS).is_ok();
     }
     let updates = hosted.meter.updates();
     if hosted.panel.failed().is_some() || !hosted.cache.needs_view(&view, updates) {
         return;
     }
-    let answer = {
-        let _armed = watch.filter(|_| hosted.watched).map(ViewWatch::arm);
-        hosted.panel.view(view)
-    };
+    let watch = watch.filter(|_| hosted.watched);
+    let (answer, ticks) = ViewWatch::run(watch, || hosted.panel.view(view));
+    let hung = hosted.panel.failed() == Some(PluginError::DeadlineExceeded);
+    hosted.late.note(ticks, hung, logs);
     hosted.cache.answered(view, updates, answer.ok());
 }
 
-/// A thread that calls `tick` every [`VIEW_DEADLINE`] while a View is armed, so the plugin
-/// runtime stops a View that runs past it. It sleeps while nothing is armed, so an idle app
+/// Logs the Views of one plugin instance that ran late, for the plugin's developer.
+#[derive(Debug, Default)]
+pub(super) struct LateViews {
+    count: u64,
+}
+
+impl LateViews {
+    /// Notes a View the watch ticked `ticks` times during, which the host stopped if `hung`.
+    ///
+    /// It logs the 1st, 2nd, 4th, 8th late View and so on, so a plugin that is late on every
+    /// frame doesn't push everything else out of the log.
+    pub(super) fn note(&mut self, ticks: u64, hung: bool, logs: &Logs) {
+        if hung {
+            let limit = VIEW_TICK.as_millis() * u128::from(HUNG_VIEW_TICKS);
+            logs.write(
+                LogLevel::Error,
+                &format!("the host stopped the plugin: a View ran past its deadline of {limit} ms"),
+            );
+        } else if ticks > 0 {
+            self.count += 1;
+            if self.count.is_power_of_two() {
+                let took = VIEW_TICK.as_millis() * u128::from(ticks);
+                let count = self.count;
+                logs.write(
+                    LogLevel::Warn,
+                    &format!(
+                        "a View took over {took} ms and held up the window, because of the \
+                         plugin or a busy machine (late Views so far: {count})"
+                    ),
+                );
+            }
+        }
+    }
+}
+
+/// A thread that calls `tick` every [`VIEW_TICK`] while a View is armed, so the plugin runtime
+/// stops a View after [`HUNG_VIEW_TICKS`]. It sleeps while nothing is armed, so an idle app
 /// doesn't wake for it.
+///
+/// The host counts ticks instead of reading a clock, so time in which the whole app stood still,
+/// as while the computer slept, counts as one tick.
 ///
 /// It ticks while it holds the lock that [`Armed`]'s drop takes, so once a View is disarmed no
 /// tick meant for it can land on the next one.
-#[derive(Debug)]
 pub(crate) struct ViewWatch {
     shared: Arc<Watched>,
     /// The thread, which the drop waits for.
     thread: Option<JoinHandle<()>>,
 }
 
-#[derive(Debug, Default)]
 struct Watched {
     state: Mutex<WatchState>,
     changed: Condvar,
+    /// Moves the plugin runtime's epoch on.
+    tick: Box<dyn Fn() + Send + Sync>,
 }
 
 #[derive(Debug, Default)]
@@ -459,25 +513,38 @@ struct WatchState {
     armed: Option<u64>,
     /// The number the next arm takes.
     next: u64,
+    /// How many ticks the armed View, or else the last one, ran through.
+    ticks: u64,
     /// Whether the watch was dropped, so the thread ends.
     stopped: bool,
 }
 
 impl ViewWatch {
-    /// Starts the thread, which calls `tick` every `every`, and at least every [`MIN_TICK`],
-    /// while a View is armed, or returns `None` if it can't start.
-    pub(crate) fn start(tick: impl Fn() + Send + 'static, every: Duration) -> Option<Self> {
-        let every = every.max(MIN_TICK);
-        let shared = Arc::new(Watched::default());
+    /// Starts the thread, which calls `tick` every `every` while a View is armed, or returns
+    /// `None` if it can't start.
+    pub(crate) fn start(tick: impl Fn() + Send + Sync + 'static, every: Duration) -> Option<Self> {
+        let shared = Arc::new(Watched {
+            state: Mutex::default(),
+            changed: Condvar::new(),
+            tick: Box::new(tick),
+        });
         let watched = Arc::clone(&shared);
         let thread = thread::Builder::new()
             .name("achart-view-watch".into())
-            .spawn(move || watch(&watched, &tick, every))
+            .spawn(move || watch(&watched, every))
             .ok()?;
         Some(Self {
             shared,
             thread: Some(thread),
         })
+    }
+
+    /// Runs `view`, watched by `watch` if there is one, and returns its answer and how many
+    /// ticks it ran through.
+    pub(super) fn run<T>(watch: Option<&Self>, view: impl FnOnce() -> T) -> (T, u64) {
+        let armed = watch.map(Self::arm);
+        let answer = view();
+        (answer, armed.map_or(0, |armed| armed.ticks()))
     }
 
     /// Watches a View until the guard drops.
@@ -486,6 +553,7 @@ impl ViewWatch {
         let id = state.next;
         state.next = state.next.wrapping_add(1);
         state.armed = Some(id);
+        state.ticks = 0;
         self.shared.changed.notify_all();
         Armed(&self.shared)
     }
@@ -504,8 +572,14 @@ impl Drop for ViewWatch {
 }
 
 /// A View being watched, until it drops.
-#[derive(Debug)]
 pub(crate) struct Armed<'a>(&'a Watched);
+
+impl Armed<'_> {
+    /// How many ticks the View has run through.
+    fn ticks(&self) -> u64 {
+        lock(&self.0.state).ticks
+    }
+}
 
 impl Drop for Armed<'_> {
     fn drop(&mut self) {
@@ -519,7 +593,7 @@ impl Drop for Armed<'_> {
 /// A tick moves the plugin runtime's epoch for every instance, so it would count against any
 /// other store the host gave a deadline in ticks. Only Views have one: every other call runs on
 /// fuel alone.
-fn watch(watched: &Watched, tick: &dyn Fn(), every: Duration) {
+fn watch(watched: &Watched, every: Duration) {
     let mut state = lock(&watched.state);
     loop {
         if state.stopped {
@@ -541,7 +615,24 @@ fn watch(watched: &Watched, tick: &dyn Fn(), every: Duration) {
             .unwrap_or_else(PoisonError::into_inner);
         state = next;
         if waited.timed_out() && state.watches(id) {
-            tick();
+            watched.tick(&mut state);
+        }
+    }
+}
+
+impl Watched {
+    /// Ticks for the armed View, whose `state` the caller holds the lock of.
+    fn tick(&self, state: &mut WatchState) {
+        (self.tick)();
+        state.ticks += 1;
+    }
+
+    /// Ticks until the armed View has run through `ticks`, for tests.
+    #[cfg(test)]
+    fn tick_until(&self, ticks: u64) {
+        let mut state = lock(&self.state);
+        while state.armed.is_some() && state.ticks < ticks {
+            self.tick(&mut state);
         }
     }
 }

@@ -186,7 +186,8 @@ which closes the popover, and the panel learns of it from the focus-lost event.
 The host asks for a View only when it has to draw and the panel's last list may be stale: after a
 step that updated the node, an Input answered with redraw, a resize, a focus change or a Theme.
 Otherwise it draws the list it has. A View gets the same fuel as any message and a deadline of
-16 ms of wall time; a View that runs past either fails the panel as a trap does. A View may make
+16 ms of wall time (2 s since the amendment for #843); a View that runs past either fails the
+panel as a trap does. A View may make
 only the log and measure host calls, since the host asks for one whenever it needs a frame.
 
 **Input** carries one event, in the panel's pixels:
@@ -420,7 +421,7 @@ whether a step updated the panel's node.
 the panel. It doesn't. ADR 0034 marks no node for a slow update either: it records wall time as a
 diagnostic, because it differs from machine to machine and run to run, and leaves showing it to
 the app. So an app or a profiler compares the slowest View with the budget and shows it, and the
-16 ms deadline above is the only limit that stops a View.
+16 ms deadline above is the only limit that stops a View (2 s since the amendment for #843).
 
 ## Amendment: panels in desktop windows (#304)
 
@@ -448,7 +449,7 @@ chart, so the focused chart moves only while the charts have the target.
 so a drag on a chart that crosses a panel stays with the chart. A finger that touches captures
 what it lands on until it ends. A capture by a panel the placement no longer shows ends.
 
-**The 16 ms deadline is a watch on a thread.** wasmtime stops a call when its epoch moves past the
+**The 16 ms deadline is a watch on a thread** (2 s, or 125 ticks, since the amendment for #843). wasmtime stops a call when its epoch moves past the
 call's deadline, and the epoch moves only when something ticks it. A thread that ticked it every
 millisecond would wake an idle app a thousand times a second, so the host starts one thread that
 sleeps until a View starts, then ticks every 16 ms until the View ends. Each of the View's export
@@ -533,3 +534,45 @@ plugin id as the source and the link group of its setting `group`, where 0 is no
 node, whose next update writes the symbol on its one output. The output is what a replay sees:
 the panel's Inputs never run in a replay, and the journal gives back the symbol each update wrote.
 The sparkline writes how far back its line ends in the same way, after a drag that moved it.
+
+## Amendment: a late View is logged, and only a hung one is stopped (#843)
+
+One View past 16 ms failed the panel or the shell until the user restarted it. Wall time also
+counts the time the thread waits for a processor, so a busy machine alone could stop a correct
+plugin. Three limits now do what the one deadline did:
+
+- **Fuel** bounds what a View computes, as before, and doesn't depend on the machine. A test
+  shell that burns the whole tank of 100 million in a View ends in 9 ms on an M1 Max.
+- **A View still running after 16 ms is late.** It runs to its end, and the host draws its list.
+  The host logs a warning in the plugin's log with the time it took, for the 1st, 2nd, 4th, 8th
+  late View of the instance and so on, so a plugin that is late on every frame shows up without
+  filling the log. The app's log and the developer channel's `logs.read` show it. Any number of
+  late Views in a row leave the plugin running.
+- **A View whose call is still running after 2 s is hung.** The host stops it, which fails the
+  plugin as a trap does, and logs an error that names the deadline.
+
+**Why 2 s.** The window is frozen while a View runs, so the limit is how long a user should look
+at a frozen window: Windows marks a window as not responding after 5 s, and this stays well
+below that. It is also 125 times a frame, far past the time a correct View waits for a processor
+even at the load of about 150 where the shell was seen to stop. Fuel ends nearly every runaway
+View first. The deadline is for one that spends its time in host calls, which cost little fuel:
+a test View that only measures text took 1.1 s to run out of fuel in a debug build on a busy
+machine.
+
+**The host counts ticks.** The watch still ticks every 16 ms while a View runs, and a View's
+deadline is 125 ticks in place of one. When the whole app stands still, as while the computer
+sleeps, the watch's thread stands still too, and that time counts as one tick. Views are still
+the only calls with a deadline in ticks, so the ticks stop nothing else. As before, the deadline
+restarts with each of a View's export calls.
+
+**Why a late View isn't stopped and asked again later.** A trap leaves the instance as it was in
+the middle of the call: its stack pointer isn't put back, and what it had half changed or
+borrowed stays so. wasmtime would run the next call, on memory no Rust code expects, so a stopped
+instance can't be used again. Rebuilding it would lose what a panel keeps outside its settings
+and store, and a shell what it changed since its last Save, and on a machine that stays busy the
+next View would be late too. wasmtime's epoch callback can extend a deadline without a trap, but
+a deadline that is long from the start does the same with no callback.
+
+**Why not processor time.** It would tell a slow plugin from a busy machine, but each platform
+has its own call for it, behind `unsafe` code, and a View that waits without computing would
+freeze the window and never reach the limit.

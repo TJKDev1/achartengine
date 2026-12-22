@@ -7,9 +7,9 @@ use achart_core::{NodeDescription, NodeId, Owner, Timestamp, WindowId};
 use achart_draw::input::{Button, Input, PointerAction, PointerEvent};
 use achart_draw::theme::{FontToken, Layer, LengthToken, Mode, Theme, Token, Value, WeightToken};
 use achart_draw::{Color, Point, input::Modifiers};
-use achart_host::read_manifest;
+use achart_host::{LogLevel, Logs, read_manifest};
 
-use super::{PanelFrame, PanelTheme, ViewCache, ViewWatch, WatchState};
+use super::{HUNG_VIEW_TICKS, LateViews, PanelFrame, PanelTheme, ViewCache, ViewWatch, WatchState};
 use crate::host::tests::{add, host, no_settings, wasm};
 use crate::tests::empty_folder;
 use crate::{DesktopError, Host, StackError, TrustMark};
@@ -108,9 +108,11 @@ fn the_watch_ticks_while_a_view_is_armed() {
     .unwrap();
     let armed = watch.arm();
     assert!(
-        ticked.recv_timeout(Duration::from_secs(10)).is_ok(),
-        "a View past the deadline is stopped"
+        ticked.recv_timeout(Duration::from_secs(10)).is_ok()
+            && ticked.recv_timeout(Duration::from_secs(10)).is_ok(),
+        "it ticks again and again"
     );
+    assert!(armed.ticks() >= 2, "and counts them");
     drop(armed);
     // A tick in flight when the View was disarmed has landed by now, as it ticks under the
     // lock the disarm takes.
@@ -119,6 +121,11 @@ fn the_watch_ticks_while_a_view_is_armed() {
         ticked.recv_timeout(Duration::from_millis(50)).is_err(),
         "no tick once disarmed"
     );
+    assert_eq!(
+        ViewWatch::run(Some(&watch), || "answer"),
+        ("answer", 0),
+        "the next View counts from 0"
+    );
 }
 
 #[test]
@@ -126,6 +133,7 @@ fn the_watch_watches_only_the_view_still_armed_while_it_runs() {
     let state = |armed, stopped| WatchState {
         armed,
         next: 2,
+        ticks: 0,
         stopped,
     };
     assert!(state(Some(1), false).watches(1));
@@ -313,16 +321,66 @@ fn failing(how: &str) -> Vec<u8> {
     Settings::new().with("fail", how).encode().unwrap()
 }
 
+/// The lines logged since the last call, with the node each names.
+fn logged(host: &Host) -> Vec<(LogLevel, Option<NodeId>, String)> {
+    host.logs()
+        .take()
+        .into_iter()
+        .map(|line| {
+            let node = line.source.and_then(|source| source.node);
+            (line.level, node, line.message)
+        })
+        .collect()
+}
+
 #[test]
-fn a_view_past_its_deadline_fails_the_panel_and_a_restart_builds_it_again() {
+fn a_late_view_is_drawn_and_logged_and_the_panel_goes_on() {
+    let (mut host, window) = panel_host("panel-late");
+    let node = host.add_panel("test.panel", no_settings(), window).unwrap();
+    host.tick_during_views(HUNG_VIEW_TICKS - 1);
+    let theme = Theme::new(Mode::Dark);
+    assert_eq!(frame(&mut host, node, &theme, 300.0).unwrap(), "Clicks");
+    assert!(!host.panel_failed(node), "one tick short of its deadline");
+    let line = "a View took over 1984 ms and held up the window, because of the plugin or a \
+                busy machine (late Views so far: 1)";
+    assert_eq!(
+        logged(&host),
+        [(LogLevel::Warn, Some(node), line.to_owned())]
+    );
+    host.fonts_changed();
+    assert_eq!(frame(&mut host, node, &theme, 320.0).unwrap(), "Clicks");
+    let lines = logged(&host);
+    assert!(
+        lines.len() == 1 && lines[0].2.ends_with("(late Views so far: 2)"),
+        "the same instance answers again: {lines:?}"
+    );
+}
+
+#[test]
+fn a_panel_that_is_always_late_is_logged_less_and_less_often() {
+    let logs = Logs::new();
+    let mut late = LateViews::default();
+    late.note(0, false, &logs);
+    assert!(logs.take().is_empty(), "a View in time isn't logged");
+    let logged: Vec<u32> = (1..=20)
+        .filter(|_| {
+            late.note(1, false, &logs);
+            !logs.take().is_empty()
+        })
+        .collect();
+    assert_eq!(logged, [1, 2, 4, 8, 16], "the late Views that are logged");
+}
+
+#[test]
+fn a_hung_view_fails_the_panel_and_a_restart_builds_it_again() {
     let (mut host, window) = panel_host("panel-deadline");
-    // The View measures text until something stops it, far longer than the watch's tick.
+    // The View measures text until something stops it.
     let node = host
         .add_panel("test.panel", failing("spin"), window)
         .unwrap();
     host.watch_views();
     assert!(host.view_watch.is_some(), "watching");
-    host.watch_views_every(Some(Duration::from_micros(100)));
+    host.tick_during_views(HUNG_VIEW_TICKS);
     let theme = Theme::new(Mode::Dark);
     assert_eq!(
         frame(&mut host, node, &theme, 300.0).unwrap(),
@@ -344,7 +402,13 @@ fn a_view_past_its_deadline_fails_the_panel_and_a_restart_builds_it_again() {
         Some(achart_host::PluginError::DeadlineExceeded),
         "the watch stopped it, not its fuel"
     );
-    host.watch_views_every(None);
+    let line = "the host stopped the plugin: a View ran past its deadline of 2000 ms";
+    assert_eq!(
+        logged(&host),
+        [(LogLevel::Error, Some(node), line.to_owned())],
+        "the log says why"
+    );
+    host.view_watch = None;
     host.restart(node).unwrap();
     assert!(!host.panel_failed(node), "a new instance");
     let plain = NodeDescription {
