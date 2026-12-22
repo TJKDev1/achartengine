@@ -1,6 +1,6 @@
 //! What the kernels' tests share: series to feed them, and the checks every kernel must pass.
 
-use crate::Indicator;
+use crate::{Indicator, LengthError, MAX_LENGTH};
 use alloc::format;
 use alloc::vec::Vec;
 use core::{any, fmt};
@@ -44,6 +44,34 @@ pub(crate) fn prices(seed: u64, count: usize) -> Vec<Option<f64>> {
             (random.below(10) > 0).then_some(price)
         })
         .collect()
+}
+
+/// The last `count` values of `history`, or `None` if there are fewer or one is missing.
+pub(crate) fn last(history: &[Option<f64>], count: usize) -> Option<Vec<f64>> {
+    let start = history.len().checked_sub(count)?;
+    history[start..].iter().copied().collect()
+}
+
+/// Checks that `new` takes lengths from `min` to [`MAX_LENGTH`], and says so when it refuses one.
+pub(crate) fn check_lengths<K>(min: u32, new: impl Fn(u32) -> Result<K, LengthError>)
+where
+    K: fmt::Debug,
+{
+    let name = any::type_name::<K>();
+    for length in [min, MAX_LENGTH] {
+        assert!(new(length).is_ok(), "{name} with {length}");
+    }
+    for got in [min.checked_sub(1), Some(MAX_LENGTH + 1)]
+        .into_iter()
+        .flatten()
+    {
+        let refused = LengthError {
+            min,
+            max: MAX_LENGTH,
+            got,
+        };
+        assert_eq!(new(got).unwrap_err(), refused, "{name} with {got}");
+    }
 }
 
 /// What `kernel` gives for each of `inputs`, checking on the way that a tick changes nothing and

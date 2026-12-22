@@ -3,7 +3,7 @@
 use alloc::boxed::Box;
 use alloc::vec;
 
-use crate::number::finite;
+use crate::number::{finite, max, min};
 
 /// The last `length` values pushed, in a ring reserved in full from the start.
 ///
@@ -81,16 +81,42 @@ impl Values<'_> {
     /// instead, but its rounding errors build up, so a value would depend on where the data
     /// started and not only on the window.
     pub(crate) fn sum(self) -> Option<f64> {
+        let mut sum = 0.0;
+        self.for_each(|value| sum += value);
+        finite(Some(sum))
+    }
+
+    /// The largest value, the oldest of equal ones.
+    pub(crate) fn largest(self) -> f64 {
+        let mut largest = f64::NEG_INFINITY;
+        self.for_each(|value| largest = max(largest, value));
+        largest
+    }
+
+    /// The smallest value, the oldest of equal ones.
+    pub(crate) fn smallest(self) -> f64 {
+        let mut smallest = f64::INFINITY;
+        self.for_each(|value| smallest = min(smallest, value));
+        smallest
+    }
+
+    /// The oldest and the newest value, which are the same one in a window of length 1.
+    pub(crate) fn oldest_and_newest(self) -> (f64, f64) {
+        let oldest = self.older.first().or(self.newer.first());
+        (oldest.copied().unwrap_or(self.newest), self.newest)
+    }
+
+    /// Calls `visit` with each value, from the oldest to the newest.
+    pub(crate) fn for_each(self, mut visit: impl FnMut(f64)) {
         // Two plain loops, because an iterator chained over both parts costs a plugin several
         // times the fuel for each value.
-        let mut sum = 0.0;
-        for value in self.older {
-            sum += value;
+        for &value in self.older {
+            visit(value);
         }
-        for value in self.newer {
-            sum += value;
+        for &value in self.newer {
+            visit(value);
         }
-        finite(Some(sum + self.newest))
+        visit(self.newest);
     }
 }
 

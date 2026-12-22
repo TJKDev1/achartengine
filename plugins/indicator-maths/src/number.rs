@@ -8,6 +8,20 @@ pub(crate) fn finite(value: Option<f64>) -> Option<f64> {
     value.filter(|value| value.is_finite())
 }
 
+/// The larger of `a` and `b`, or `a` if they are equal.
+///
+/// `f64::max` may return either zero for 0 and -0, so its bits can differ between machines.
+pub(crate) fn max(a: f64, b: f64) -> f64 {
+    if b > a { b } else { a }
+}
+
+/// The smaller of `a` and `b`, or `a` if they are equal.
+///
+/// `f64::min` may return either zero for 0 and -0, as `f64::max` may.
+pub(crate) fn min(a: f64, b: f64) -> f64 {
+    if b < a { b } else { a }
+}
+
 #[cfg(test)]
 mod tests {
     use super::finite;
