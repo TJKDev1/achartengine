@@ -121,9 +121,11 @@ impl Latest {
         Viewport::new(start, end.max(last)).ok()
     }
 
-    /// The `Latest` that shows what `viewport` does, or `None` if the newest of `times` is outside
-    /// it, no two rows have open time between them to measure a bar by, or it has a fixed y range, which this can't hold.
-    /// The arguments are as for [`viewport`](Self::viewport).
+    /// The `Latest` that shows what `viewport` does, with the arguments of
+    /// [`viewport`](Self::viewport).
+    ///
+    /// `None` if the newest of `times` is outside it, if no two rows have open time between them to
+    /// measure a bar by, or if it has a fixed y range, which this can't hold.
     #[must_use]
     pub fn showing(
         viewport: &Viewport,
@@ -151,7 +153,7 @@ impl Latest {
 
 /// How many of the newest gaps between rows [`bar_step`] looks at.
 const RECENT_GAPS: usize = 50;
-/// The fewest gaps whose common divisor says something about the step.
+/// With fewer gaps than this, [`usual_step`] takes the most common one.
 const ENOUGH_GAPS: usize = 10;
 
 /// The nanoseconds from one bar to the next in the newest rows of `times`, in open time if there
@@ -160,8 +162,11 @@ const ENOUGH_GAPS: usize = 10;
 /// It must stay the same as rows come in, or the chart would change its scale. [`usual_step`]
 /// works it out from the last [`RECENT_GAPS`] gaps.
 fn bar_step(times: &[Timestamp], sessions: Option<&Sessions>) -> Option<f64> {
-    let mut whole = Vec::new();
-    let mut cut = Vec::new();
+    // Gaps with closed time in them count only if there are no others: the last bar of a session
+    // is often short, and so is the open time from it to the next one. Bars of a session or more
+    // have closed time in every gap.
+    let mut open_gaps = Vec::new();
+    let mut gaps_with_closed_time = Vec::new();
     for pair in times.windows(2).rev() {
         let &[earlier, later] = pair else { continue };
         let gap = open_nanos(later, sessions).saturating_sub(open_nanos(earlier, sessions));
@@ -169,29 +174,34 @@ fn bar_step(times: &[Timestamp], sessions: Option<&Sessions>) -> Option<f64> {
             continue;
         }
         if gap == later.0.saturating_sub(earlier.0) {
-            whole.push(gap);
+            open_gaps.push(gap);
         } else {
-            cut.push(gap);
+            gaps_with_closed_time.push(gap);
         }
-        if whole.len() + cut.len() == RECENT_GAPS {
+        if open_gaps.len() + gaps_with_closed_time.len() == RECENT_GAPS {
             break;
         }
     }
-    // The last bar of a session is often shorter than the rest, and so is the open time to the
-    // next one. Only bars of a session or more have closed time in every gap.
-    let gaps = if whole.is_empty() { cut } else { whole };
+    let gaps = if open_gaps.is_empty() {
+        gaps_with_closed_time
+    } else {
+        open_gaps
+    };
     usual_step(&gaps).map(to_f64)
 }
 
 /// The step that `gaps`, all above 0, are made of.
 ///
-/// - Gaps of about one length, such as months or days around a clock change, are each one step,
-///   and it is the one there are most of.
-/// - Otherwise, if the lengths that more than a fifth have make up two thirds of the gaps, it is
-///   the shortest of those. The longer ones are nights and weekends, and the rest odd rows.
-/// - Otherwise bars are missing by chance, as in a market that seldom trades, which gives gaps of
-///   many lengths. They are multiples of the step, and it is their greatest common divisor. For
-///   trades that is the unit of their times.
+/// - If the longest gap is at most half as long again as the shortest, as with months or days
+///   around a clock change, each gap is one step. The most common length wins, and the shortest of
+///   a tie. Fewer than [`ENOUGH_GAPS`] gaps are treated the same way, since they say too little for
+///   the rules below.
+/// - Otherwise, call a length common if more than a fifth of the gaps have it. If at least three
+///   fifths of the gaps have a common length, the step is the shortest common one. The longer ones
+///   are nights and weekends, and the rest are odd rows.
+/// - Otherwise bars are missing by chance, as in a market that seldom trades. The gaps are
+///   multiples of the step, so it is their greatest common divisor. For trades that is the unit of
+///   their times.
 fn usual_step(gaps: &[i64]) -> Option<i64> {
     // Counting takes at most 2,500 steps and keeps a sort out of the lite `.wasm` (ADR 0068).
     let count = |gap: i64| gaps.iter().filter(|&&other| other == gap).count();
@@ -206,7 +216,7 @@ fn usual_step(gaps: &[i64]) -> Option<i64> {
     }
     let is_common = |gap: i64| count(gap) * 5 > gaps.len();
     let common = gaps.iter().copied().filter(|&gap| is_common(gap));
-    if common.clone().count() * 3 >= gaps.len() * 2 {
+    if common.clone().count() * 5 >= gaps.len() * 3 {
         return common.min();
     }
     Some(gaps.iter().copied().fold(0, common_divisor))

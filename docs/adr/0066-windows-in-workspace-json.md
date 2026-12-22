@@ -459,28 +459,28 @@ draws the chart's series again, as it does on a chart that shows every row.
 **The bars.** The rows of the series the crosshair snaps to say which bar is the newest and how
 much time one takes, so an indicator drawn ahead of the price doesn't pull the chart along. The
 time per bar is worked out from the last 50 gaps between rows. It should stay the same as rows come
-in, or the chart would change its scale by itself, so each kind of gap has its rule:
+in, or the chart would change its scale by itself. With fewer than ten gaps it is the most common
+one, so it can change in a chart's first rows. After that, each kind of gap has its rule:
 
 - Gaps of about one length, where the longest is at most half as long again as the shortest, are
   each one bar: months, quarters, or days around a clock change. The most common one is taken.
-- Otherwise, if the lengths that more than a fifth of the gaps have make up two thirds of them, the
-  bar is the shortest of those. The longer ones are nights and weekends, and the rest odd rows, such
-  as the ones a half day makes.
-- Otherwise bars are missing by chance, as in a market that seldom trades, which gives gaps of many
-  lengths. They are multiples of the bar, and it is their greatest common divisor.
-
-With fewer than ten gaps the most common one is taken, so the step can change in a chart's first
-rows.
+- Otherwise, a length is common if more than a fifth of the gaps have it. If at least three fifths
+  of the gaps have a common length, the bar is the shortest common one. The longer ones are nights
+  and weekends, and the rest are odd rows, such as the ones a lunch break or a half day makes.
+- Otherwise bars are missing by chance, as in a market that seldom trades. The gaps are multiples of
+  the bar, so it is their greatest common divisor.
 
 A chart with sessions counts open time alone, and takes only gaps with no closed time in them if it
 has any: the last bar of a day is often short, as the half hour that ends a 6.5-hour day of hourly
 bars, and so is the open time to the next day's first bar.
 
-The common divisor of trades is the unit of their times, such as a millisecond, and that of bars
-made by volume or range is as small. A chart of them the user moves follows at the scale the user
-left, but one an app opens at a width meant for bars shows a few milliseconds, so an app opens those
-with every row. One row off the grid among sparse bars does the same until 50 newer ones are in.
-With fewer than two rows there is no gap, and the chart shows every row until there is.
+For trades the common divisor is the unit of their times, such as a millisecond, and for bars made
+by volume or range it is as small. At a bar width meant for time bars, such a chart would show a few
+milliseconds, so an app opens it on every row. Once the user has moved it, it follows at the scale
+they chose. Sparse time bars have the same problem if one row is off the grid, and
+a smaller one after a clock change or a half day: the divisor stays small until 50 newer gaps have
+pushed that row out. With fewer than two rows there is no gap, and the
+chart shows every row until there is.
 
 A `Latest` could hold the time per bar, or the app could pass it. The first would go stale when the
 chart's timeframe changes, and the second asks every host for what the rows already say.

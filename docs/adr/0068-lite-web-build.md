@@ -517,7 +517,7 @@ names by URL. The repo is public, so the tarball is too; nothing points people t
 
 `scripts/check-web-size.sh` builds the package and fails CI when either is over its budget:
 
-- the lite `.wasm`, gzipped at level 9: 161,500 bytes (#527 amended #228's initial 120,000-byte
+- the lite `.wasm`, gzipped at level 9: 162,000 bytes (#527 amended #228's initial 120,000-byte
   guess to the measured 149,279 bytes plus 5 % on macOS with `wasm-opt` 134, 342,335 bytes raw).
   Each later raise says why in its commit, as `check-wasm-size.sh` asks. #597 raised it to
   158,000 bytes: readouts that match their axis's decimals and a significant-digit cap on
@@ -525,9 +525,9 @@ names by URL. The repo is public, so the tarball is too; nothing points people t
   raised it to 159,000 bytes: the canvas frontend draws the new shadow command's bands, about
   650 bytes, which took the build from 157,460 bytes on CI to 158,100 locally. #826 raised it to
   160,000 bytes: the grid adds 523 bytes, which took the build from 158,318 bytes to 158,841
-  locally and to 159,307 on CI. #851 raised it to 161,500 bytes: a range that follows the newest
-  bar at a fixed width adds 1,370 bytes, which took the build from 158,318 bytes to 159,688
-  locally, before the grid.
+  locally and to 159,307 on CI. #851 raised it to 162,000 bytes: a range that follows the newest
+  bar at a fixed width adds 1,606 bytes, which took the build from 158,920 bytes to 160,526
+  locally.
 - the lite JS, the wrapper and the glue bundled and minified with esbuild, leaving out the full
   chunk, then gzipped: 12,000 bytes, which leaves the website 48 KB of its 60 KB.
 

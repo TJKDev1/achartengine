@@ -147,7 +147,7 @@ fn step(times: &[Timestamp], sessions: Option<&Sessions>) -> Option<i64> {
 }
 
 #[test]
-fn a_bar_is_the_step_most_rows_are_apart() {
+fn the_step_is_found_from_the_gaps() {
     let day = 24 * HOUR;
     let cases = [
         (vec![30, 10, 20], 10, "of a few gaps, the smallest"),
@@ -207,19 +207,25 @@ fn a_bar_is_the_step_most_rows_are_apart() {
 }
 
 #[test]
-fn the_step_of_bars_of_uneven_length_doesnt_change_much_as_they_come_in() {
+fn the_step_of_bars_of_uneven_length_doesnt_change_as_they_come_in() {
     let day = 24 * HOUR;
     let quarters = [
         90, 91, 92, 92, 90, 91, 92, 92, 90, 91, 92, 92, 91, 91, 92, 92,
     ];
     let months = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-    let cases: [(Vec<i64>, i64, &str); 3] = [
-        (quarters.repeat(8), 92, "quarters"),
-        (months.repeat(16), 31, "months"),
-        ([5, 19].repeat(100), 5, "5-hour bars, two a day"),
+    // The gaps and the step in units, the unit and the case.
+    let cases: [(Vec<i64>, i64, i64, &str); 4] = [
+        (quarters.repeat(8), 92, day, "quarters"),
+        (months.repeat(16), 31, day, "months"),
+        ([5, 19].repeat(100), 5, HOUR, "5-hour bars, two a day"),
+        (
+            [60, 60, 90, 60, 60, 1_110].repeat(60),
+            60,
+            HOUR / 60,
+            "hourly bars with a lunch break",
+        ),
     ];
-    for (gaps, expected, case) in cases {
-        let unit = if expected == 5 { HOUR } else { day };
+    for (gaps, expected, unit, case) in cases {
         let times = spaced(gaps.into_iter().map(|gap| gap * unit));
         for count in 51..=times.len() {
             let step = step(&times[..count], None).unwrap();
