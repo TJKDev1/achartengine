@@ -111,6 +111,7 @@ fn every_schema_keeps_the_rules_a_plugins_schema_keeps() {
         Candles.settings().defaults(),
         Settings::new()
             .with("body_fraction", 0.7)
+            .with("hollow", false)
             .with("up_body", "{color.candle-up-body}")
             .with("up_border", "{color.candle-up-border}")
             .with("up_wick", "{color.candle-up-wick}")
@@ -235,6 +236,48 @@ fn bars_draw_what_their_functions_draw_with_a_shape_per_bar() {
         drawn.shapes.first(),
         Some(&bar_shape(0, 10.0, 6.0, 40.0, 10.0)),
         "an OHLC bar's shape is as wide as its ticks together"
+    );
+}
+
+#[test]
+fn hollow_candles_leave_only_the_up_bodies_unfilled() {
+    let filled = Candles.settings().defaults();
+    let fills = |settings: &Settings| -> Vec<Paint> {
+        Candles
+            .draw(settings, &[&three_bars()], &frame())
+            .unwrap()
+            .commands
+            .into_iter()
+            .filter_map(|command| {
+                if let Command::FillRects { color, .. } = command {
+                    Some(color)
+                } else {
+                    None
+                }
+            })
+            .collect()
+    };
+    let (up, down) = (
+        ColorToken::CandleUpBody.into(),
+        ColorToken::CandleDownBody.into(),
+    );
+    let clear = Paint::Color(Color::parse("#00000000").unwrap());
+    assert_eq!(fills(&filled), [up, down], "filled by default");
+    assert_eq!(
+        fills(&filled.clone().with("hollow", true)),
+        [clear, down],
+        "hollow"
+    );
+    let before_the_setting = filled
+        .iter()
+        .filter(|(name, _)| *name != "hollow")
+        .fold(Settings::new(), |kept, (name, value)| {
+            kept.with(name, value.clone())
+        });
+    assert_eq!(
+        fills(&before_the_setting),
+        [up, down],
+        "settings saved before `hollow` still draw"
     );
 }
 

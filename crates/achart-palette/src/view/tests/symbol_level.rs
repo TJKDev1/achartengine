@@ -12,6 +12,7 @@ use achart_draw::input::NamedKey;
 
 use super::{commit, draw_ctx, named_key, placement, qctx};
 use crate::history::{History, RowId};
+use crate::query::{IntentAction, IntentContext, IntentRow, Intents};
 use crate::rows::{AppCommand, CatalogEntry, PaletteAction, QueryContext, Sources};
 use crate::test_support::{app_cmd, dark_theme, field, manifest_with};
 use crate::view::{DrawContext, Palette, PaletteEffect, PaletteLevel};
@@ -266,6 +267,61 @@ fn going_back_up_keeps_the_selection_and_puts_the_caret_at_the_end() {
     }
     drop(commit(&mut palette, "x", &ctx, &draw));
     assert_eq!(palette.query(), "btcx", "typing goes on at the end");
+}
+
+/// An app that offers to open BTC-USD for any query.
+#[derive(Debug)]
+struct OpensBtcUsd;
+
+impl Intents for OpensBtcUsd {
+    fn parse(&self, _context: IntentContext<'_>) -> Vec<IntentRow> {
+        vec![IntentRow {
+            id: String::from("open"),
+            title: String::from("Open BTC-USD"),
+            hint: String::new(),
+            action: IntentAction::OpenSymbol {
+                plugin: String::from("src.cb"),
+                entry_id: String::from("BTC-USD"),
+                timeframe: None,
+            },
+        }]
+    }
+}
+
+#[test]
+fn the_selection_follows_a_symbol_row_to_the_intent_that_replaces_it() {
+    let entries = vec![entry_titled("BTC-EUR"), entry_titled("BTC-USD")];
+    let sources = Sources {
+        catalog_entries: &entries,
+        ..Sources::default()
+    };
+    let (history, theme) = (History::new(), dark_theme());
+    let (ctx, draw) = (qctx(&sources, &history, 100), draw_ctx(&theme));
+    let mut palette = Palette::new();
+    palette.open(Some(Scope::Symbols), &ctx);
+    drop(palette.draw(placement(), &draw));
+    drop(commit(&mut palette, "btc", &ctx, &draw));
+    drop(palette.input(&named_key(NamedKey::ArrowDown), &ctx, &draw));
+    let selected = |palette: &Palette| palette.selected_row().map(|row| row.id.clone());
+    assert_eq!(
+        selected(&palette),
+        Some(RowId::catalog_entry("src.cb", "BTC-USD"))
+    );
+
+    let with_intent = QueryContext {
+        intents: &OpensBtcUsd,
+        ..ctx
+    };
+    palette.refresh(&with_intent);
+    assert_eq!(
+        selected(&palette),
+        Some(RowId::intent("open")),
+        "the row that opens the same symbol"
+    );
+
+    let nothing = Sources::default();
+    palette.refresh(&qctx(&nothing, &history, 100));
+    assert_eq!(selected(&palette), None, "no row opens it any more");
 }
 
 #[test]

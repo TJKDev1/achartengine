@@ -381,6 +381,25 @@ fn record_row_enforces_row_kind_and_sensitivity() {
 }
 
 #[test]
+fn an_intent_that_opens_a_symbol_records_the_symbol() {
+    let folder = empty_folder("palette-history-intent-symbol");
+    let path = PaletteHistoryFile::beside(&folder.join("preferences.toml"));
+    let mut file = PaletteHistoryFile::open(&path).unwrap();
+    let entry = RowId::catalog_entry("ex.a", "BTC");
+    let mut row = sample_row(RowId::intent("open btc 4h"), RowKind::Intent, false);
+    row.action = PaletteAction::OpenCatalogEntry {
+        plugin: "ex.a".into(),
+        entry_id: "BTC".into(),
+        timeframe: Some(0),
+    };
+    assert!(file.record_row(&row, Timestamp(10)).unwrap(), "recorded");
+    assert!(file.history().get(&entry).is_some(), "under the entry's id");
+    let raw = fs::read_to_string(&path).unwrap();
+    assert!(!raw.contains("open btc"), "no typed text is saved: {raw}");
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
 fn record_row_never_persists_typed_query_text() {
     let folder = empty_folder("palette-history-no-query");
     let path = PaletteHistoryFile::beside(&folder.join("preferences.toml"));
