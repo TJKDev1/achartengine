@@ -8,7 +8,7 @@ use std::rc::Rc;
 use achart_abi::{Settings, SettingsCodec};
 use achart_chart::SeriesInstances;
 use achart_core::{
-    ChartId, Graph, Journal, NodeDescription, NodeId, Owner, Rng, Timestamp, WindowId,
+    ChartId, Graph, Journal, NodeDescription, NodeId, Owner, Rng, SeriesId, Timestamp, WindowId,
 };
 use achart_host::manifest::{Manifest, Permission, Role};
 use achart_host::settings_schema::SettingsSchema;
@@ -30,6 +30,7 @@ pub use palette::{PaletteProvider, PaletteProviderFailed};
 pub use reload::{ReloadRefused, Reloaded};
 pub use review::{PaletteReview, ReviewOutcome};
 pub use series::decode_settings;
+pub use series_command::{SERIES_COMMAND, SeriesCommandError};
 pub use shell::CommandRun;
 pub(crate) use shell::{PlainBarMode, ShellBridge, ShellSlot, WasmShell};
 pub use unload::{Kept, MissingPlugin, UnloadError, Unloaded};
@@ -121,8 +122,11 @@ pub struct Host {
     series_kinds: BTreeMap<String, SeriesKind>,
     /// The kinds of `series_kinds` that can draw a chart's prices, its chart types (#688).
     chart_types: BTreeSet<String>,
-    /// The chart whose type the chart-type commands mark as on, if the app named one.
-    chart_type_shown: Option<ChartId>,
+    /// The chart the user works in, which the chart-type and series commands mark, if the app
+    /// named one.
+    command_chart: Option<ChartId>,
+    /// The series the user selected, which series commands act on first (ADR 0095).
+    command_series: Option<SeriesId>,
     /// An instance of each of the graph's series.
     series: SeriesInstances,
     /// The tool plugins the app loaded, each a kind of drawing, by id (ADR 0048).
@@ -301,7 +305,8 @@ impl Host {
             unreached: Vec::new(),
             series_kinds: BTreeMap::new(),
             chart_types: BTreeSet::new(),
-            chart_type_shown: None,
+            command_chart: None,
+            command_series: None,
             series: SeriesInstances::new(),
             drawings: tools::Drawings::default(),
             active_tool: None,
@@ -694,7 +699,8 @@ impl Host {
             unreached: Vec::new(),
             series_kinds: BTreeMap::new(),
             chart_types: BTreeSet::new(),
-            chart_type_shown: None,
+            command_chart: None,
+            command_series: None,
             series: SeriesInstances::new(),
             drawings: tools::Drawings::default(),
             active_tool: None,
@@ -841,6 +847,7 @@ mod panel;
 mod reload;
 mod review;
 mod series;
+mod series_command;
 mod settings_stack;
 mod shell;
 mod toggle;

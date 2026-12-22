@@ -1,12 +1,10 @@
-//! A WebSocket's thread: it opens the connection, reads what the server sends, and writes what
-//! the plugin queues (ADR 0024).
+//! A WebSocket's thread: it opens the connection, passes on what the server sends, and writes
+//! what the plugin queues (ADR 0024).
 
 use std::io::ErrorKind as IoKind;
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs as _};
-use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
-use std::time::Duration;
 
 use achart_abi::{ErrorKind, HostError, SocketMessage};
 use achart_host::{MAX_UNREAD_SOCKET_BYTES, SocketRequest};
@@ -19,13 +17,12 @@ use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Connector, HandshakeError, Message, WebSocket};
 
 use super::flow::Flow;
-use super::{LiveThread, Outbox, Report, SocketReport, Tuning, failed};
+use super::inbox::{Inbox, KeepAlive};
+use super::link::Link;
+use super::{LiveStream, Outbox, Report, SocketReport, Tuning, failed};
 
 /// The header that offers subprotocols and names the one the server chose.
 const PROTOCOL_HEADER: &str = "sec-websocket-protocol";
-
-/// How many polls the thread waits for the server's close frame after sending its own.
-pub(super) const CLOSE_POLLS: u32 = 10;
 
 /// A connection as the network opens it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -108,10 +105,11 @@ pub(super) struct Thread {
     pub(super) flow: Arc<Flow>,
     /// The bytes of sends not written yet, which the network counts up and this counts down.
     pub(super) queued: Arc<Mutex<usize>>,
-    pub(super) commands: Receiver<Control>,
+    /// Where the event loop's commands and the server's bytes arrive.
+    pub(super) inbox: Arc<Inbox>,
 }
 
-type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
+type Socket = WebSocket<MaybeTlsStream<Link>>;
 
 /// What the thread does after passing on a message.
 enum Next {
@@ -130,20 +128,19 @@ enum Ending {
 }
 
 impl Thread {
-    /// Starts the thread, which holds `live` until it ends.
-    pub(super) fn spawn(self, live: LiveThread) -> Result<(), HostError> {
+    /// Starts the thread. It and the connection's reader hold `live` until both have ended.
+    pub(super) fn spawn(self, live: LiveStream) -> Result<(), HostError> {
         thread::Builder::new()
             .name("achart-websocket".into())
             .spawn(move || {
-                let _live = live;
-                self.run();
+                self.run(&Arc::new(live));
             })
             .map(drop)
             .map_err(|error| failed(format!("the connection's thread didn't start: {error}")))
     }
 
-    fn run(self) {
-        let ending = match self.open() {
+    fn run(self, live: &Arc<LiveStream>) {
+        let ending = match self.open(live) {
             Ok(socket) => self.follow(socket),
             Err(error) => Ending::Failed(error),
         };
@@ -155,9 +152,13 @@ impl Thread {
     }
 
     /// Connects, shakes hands, and reports Opened.
-    fn open(&self) -> Result<Socket, HostError> {
-        let stream = self.connect_tcp()?;
-        set_timeouts(&stream, self.tuning.idle, self.tuning.idle)?;
+    fn open(&self, live: &Arc<LiveStream>) -> Result<Socket, HostError> {
+        let link = Link::start(
+            self.connect_tcp()?,
+            Arc::clone(&self.inbox),
+            self.tuning,
+            Arc::clone(live),
+        )?;
         let mut request = self
             .job
             .url
@@ -179,7 +180,7 @@ impl Thread {
             None => Connector::Plain,
         };
         let (socket, response) =
-            tungstenite::client_tls_with_config(request, stream, Some(config), Some(connector))
+            tungstenite::client_tls_with_config(request, link, Some(config), Some(connector))
                 .map_err(|error| match error {
                     HandshakeError::Failure(error) => self.failure(&error),
                     HandshakeError::Interrupted(_) => {
@@ -191,14 +192,7 @@ impl Thread {
             .get(PROTOCOL_HEADER)
             .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned())
             .unwrap_or_default();
-        // Reads wait a poll at most, so queued sends go out while the server is quiet. The
-        // timeouts go on the stream the socket reads: on Windows a timeout set on a clone of a
-        // socket doesn't reach the original, whose reads would then never time out.
-        set_timeouts(
-            tcp_of(socket.get_ref())?,
-            self.tuning.poll,
-            self.tuning.idle,
-        )?;
+        self.inbox.start_open(self.tuning.ping_after);
         self.report(SocketReport::Opened(protocol));
         Ok(socket)
     }
@@ -225,27 +219,21 @@ impl Thread {
 
     /// Reads and writes until the connection ends, pinging a quiet server.
     fn follow(&self, mut socket: Socket) -> Ending {
-        let ping_polls = polls_in(self.tuning.ping_after, self.tuning.poll);
-        let mut quiet_polls = 0;
         loop {
             match self.take_commands(&mut socket) {
                 Ok(true) => {}
-                Ok(false) => return close(&mut socket),
+                Ok(false) => return self.close(&mut socket),
                 Err(error) => return Ending::Failed(error),
             }
             match socket.read() {
-                Ok(message) => {
-                    quiet_polls = 0;
-                    match self.pass_on(message) {
-                        Next::Read => {}
-                        Next::HostClosed => return close(&mut socket),
-                        Next::ServerClosed => return Ending::Quiet,
-                    }
-                }
+                Ok(message) => match self.pass_on(message) {
+                    Next::Read => {}
+                    Next::HostClosed => return self.close(&mut socket),
+                    Next::ServerClosed => return Ending::Quiet,
+                },
                 Err(error) => match classify(&error) {
-                    ReadFailure::Timeout => {
-                        quiet_polls += 1;
-                        if let Err(error) = self.keep_alive(&mut socket, quiet_polls, ping_polls) {
+                    ReadFailure::NothingYet => {
+                        if let Err(error) = self.keep_alive(&mut socket) {
                             return Ending::Failed(error);
                         }
                     }
@@ -256,30 +244,23 @@ impl Thread {
         }
     }
 
-    /// Pings the server once it has been quiet for `ping_polls` polls, and fails the
-    /// connection once it has been quiet for twice as many.
-    fn keep_alive(
-        &self,
-        socket: &mut Socket,
-        quiet_polls: u32,
-        ping_polls: u32,
-    ) -> Result<(), HostError> {
-        if quiet_polls == ping_polls {
-            socket
+    /// Pings a server that has been quiet for [`ping_after`](Tuning::ping_after), and fails the
+    /// connection once the ping has gone unanswered for as long.
+    fn keep_alive(&self, socket: &mut Socket) -> Result<(), HostError> {
+        match self.inbox.next_keep_alive() {
+            KeepAlive::Wait => Ok(()),
+            KeepAlive::Ping => socket
                 .send(Message::Ping(Vec::new().into()))
-                .map_err(|error| self.failure(&error))
-        } else if quiet_polls >= ping_polls.saturating_mul(2) {
-            Err(failed(format!("{} stopped answering pings", self.job.url)))
-        } else {
-            Ok(())
+                .map_err(|error| self.failure(&error)),
+            KeepAlive::GiveUp => Err(failed(format!("{} stopped answering pings", self.job.url))),
         }
     }
 
     /// Writes what the plugin queued. Returns `false` once the event loop asked for a close.
     fn take_commands(&self, socket: &mut Socket) -> Result<bool, HostError> {
-        loop {
-            match self.commands.try_recv() {
-                Ok(Control::Send(outgoing)) => {
+        while let Some(command) = self.inbox.take_command() {
+            match command {
+                Control::Send(outgoing) => {
                     let len = outgoing.len();
                     let sent = socket.send(outgoing.into_message());
                     let mut queued = self.queued.lock().unwrap_or_else(PoisonError::into_inner);
@@ -287,10 +268,30 @@ impl Thread {
                     drop(queued);
                     sent.map_err(|error| self.failure(&error))?;
                 }
-                Ok(Control::Close) | Err(TryRecvError::Disconnected) => return Ok(false),
-                Err(TryRecvError::Empty) => return Ok(true),
+                Control::Close => return Ok(false),
             }
         }
+        Ok(true)
+    }
+
+    /// Sends a close frame with code 1000 and reads until the server's close frame ends the connection or
+    /// [`close_wait`](Tuning::close_wait) has passed, so the server sees a clean close.
+    fn close(&self, socket: &mut Socket) -> Ending {
+        let frame = CloseFrame {
+            code: CloseCode::Normal,
+            reason: Utf8Bytes::from_static(""),
+        };
+        if socket.close(Some(frame)).is_ok() {
+            self.inbox.start_closing(self.tuning.close_wait);
+            while !self.inbox.closing_ran_out() {
+                match socket.read().map_err(|error| classify(&error)) {
+                    // A message the server sent before it saw the close frame.
+                    Ok(_) | Err(ReadFailure::NothingYet) => {}
+                    Err(ReadFailure::Closed | ReadFailure::Broken) => break,
+                }
+            }
+        }
+        Ending::Quiet
     }
 
     /// Reports `message`, and says what to do next.
@@ -342,81 +343,29 @@ impl Thread {
     }
 }
 
-/// Sends a close frame with code 1000 and waits a few polls for the server's, so the server
-/// sees a clean close.
-fn close(socket: &mut Socket) -> Ending {
-    let frame = CloseFrame {
-        code: CloseCode::Normal,
-        reason: Utf8Bytes::from_static(""),
-    };
-    if socket.close(Some(frame)).is_ok() {
-        drain_after_close(|| socket.read());
-    }
-    Ending::Quiet
-}
-
-/// Reads with `read` after the close frame went out, until the server's close ends the
-/// connection or [`CLOSE_POLLS`] polls pass, and returns how many reads it made. A read that
-/// timed out polls again; one that found the connection closed or broken ends it.
-pub(super) fn drain_after_close(mut read: impl FnMut() -> tungstenite::Result<Message>) -> u32 {
-    for reads in 1..=CLOSE_POLLS {
-        if let Err(error) = read() {
-            match classify(&error) {
-                ReadFailure::Timeout => {}
-                ReadFailure::Closed | ReadFailure::Broken => return reads,
-            }
-        }
-    }
-    CLOSE_POLLS
-}
-
 /// Why a read on a connection returned no message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ReadFailure {
-    /// The poll's timeout ran out: read again.
-    Timeout,
+    /// A command or the end of its wait stopped it: read again.
+    NothingYet,
     /// The close handshake finished.
     Closed,
     /// Anything else: the connection is lost.
     Broken,
 }
 
-/// Why `error` stopped a read. A timeout reads as `WouldBlock` on Unix and as `TimedOut` on
-/// Windows.
+/// Why `error` stopped a read. [`Inbox::read`] gives `WouldBlock` when its wait ends without a
+/// byte. A read can also write, since tungstenite answers pings as it reads, and on Windows that
+/// write gives `TimedOut` if the server doesn't take the answer in time. The answer then goes
+/// out with the next message.
 pub(super) fn classify(error: &tungstenite::Error) -> ReadFailure {
     if let tungstenite::Error::Io(io) = error
         && matches!(io.kind(), IoKind::WouldBlock | IoKind::TimedOut)
     {
-        ReadFailure::Timeout
+        ReadFailure::NothingYet
     } else if matches!(error, tungstenite::Error::ConnectionClosed) {
         ReadFailure::Closed
     } else {
         ReadFailure::Broken
     }
-}
-
-/// How many polls of `poll` make `wait`, at least one.
-pub(super) fn polls_in(wait: Duration, poll: Duration) -> u32 {
-    let polls = wait.as_nanos() / poll.as_nanos().max(1);
-    u32::try_from(polls).unwrap_or(u32::MAX).max(1)
-}
-
-/// The TCP stream under `stream`, with or without TLS.
-fn tcp_of(stream: &MaybeTlsStream<TcpStream>) -> Result<&TcpStream, HostError> {
-    // tungstenite's enum is non-exhaustive; the network turns on only its plain and rustls
-    // kinds.
-    match stream {
-        MaybeTlsStream::Plain(tcp) => Ok(tcp),
-        MaybeTlsStream::Rustls(tls) => Ok(tls.get_ref()),
-        _ => Err(failed(
-            "the connection uses a TLS stack the network doesn't know".into(),
-        )),
-    }
-}
-
-fn set_timeouts(stream: &TcpStream, read: Duration, write: Duration) -> Result<(), HostError> {
-    stream
-        .set_read_timeout(Some(read))
-        .and_then(|()| stream.set_write_timeout(Some(write)))
-        .map_err(|error| failed(format!("the socket's timeouts couldn't be set: {error}")))
 }

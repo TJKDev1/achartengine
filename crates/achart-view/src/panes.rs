@@ -39,6 +39,25 @@ pub struct YAxis {
     /// Whether the axis is linear or logarithmic. A log axis fits and draws only values above
     /// zero.
     pub scale: AxisScale,
+    /// The room the axis leaves free in its pane.
+    pub margins: AxisMargins,
+}
+
+/// The room a y-axis leaves free at the top and the bottom of its pane, as shares of the pane's
+/// height. Both are 0 by default, so the axis fills its pane.
+///
+/// The axis's range covers what is left, so with `top: 0.8` a hidden axis keeps volume in the
+/// lowest fifth of the price's pane. Values outside the range still map onto pixels, in the
+/// margins or past them, and the pane clips what its series draw.
+///
+/// `top` and `bottom` are at least 0 and add up to less than 1. [`PaneLayout`] refuses others
+/// with [`LayoutError::InvalidMargins`].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct AxisMargins {
+    /// The share above the axis's range.
+    pub top: f64,
+    /// The share below it.
+    pub bottom: f64,
 }
 
 /// Where a y-axis draws its labels.
@@ -56,8 +75,8 @@ pub enum AxisSide {
 ///
 /// The panes share the x-axis, so one [`Viewport`] says which keys all of them show. Each pane
 /// gets a share of the chart's pixels in proportion to its [`height`](Pane::height), and each of
-/// its axes maps values onto the pane's pixels. A series is drawn with the chart's x scale and
-/// the y scale of its axis.
+/// its axes maps values onto the pane's pixels, inside the axis's margins. A series is drawn
+/// with the chart's x scale and the y scale of its axis.
 ///
 /// The edits return what they replaced or removed, so the app can take them back: a removed
 /// pane goes back with [`insert_pane`](Self::insert_pane) at the index it came from, a move with
@@ -95,6 +114,8 @@ pub enum LayoutError {
     /// The axis would be on a log scale with a fixed range whose end is zero or below, or not
     /// finite, which a log scale can't map.
     NotPositive(AxisId),
+    /// A margin of the axis is negative or not finite, or the two leave no room between them.
+    InvalidMargins(AxisId),
     /// Every id has been handed out. An id is below `u64::MAX`, so the layout always has a next
     /// one to give.
     OutOfIds,
@@ -113,6 +134,10 @@ impl fmt::Display for LayoutError {
             Self::NotPositive(AxisId(id)) => write!(
                 f,
                 "axis {id} can't be on a log scale with a fixed range that isn't above zero"
+            ),
+            Self::InvalidMargins(AxisId(id)) => write!(
+                f,
+                "axis {id}'s margins must be at least 0 and add up to less than 1"
             ),
             Self::OutOfIds => write!(f, "every id has been handed out"),
         }
@@ -148,6 +173,19 @@ impl YAxis {
         }
     }
 
+    /// The pixels the axis maps its values onto, inside its [`margins`](Self::margins).
+    ///
+    /// `pane` is the pane's pixels from top to bottom. The result runs the other way, from the
+    /// lowest value's pixel to the highest's, so the lowest value is at the bottom.
+    #[must_use]
+    pub fn pixels(&self, pane: Span) -> Span {
+        let height = pane.end - pane.start;
+        Span::new(
+            pane.end - height * self.margins.bottom,
+            pane.start + height * self.margins.top,
+        )
+    }
+
     /// The y scale that places the series on the axis: its [`y_span`](Self::y_span) mapped
     /// onto `pixels`, which [`PaneLayout::axis_pixels`] gives, on a [`LinearScale`] or a
     /// [`LogScale`] as the axis's [`scale`](Self::scale) says.
@@ -181,6 +219,7 @@ impl Default for PaneLayout {
                     side: AxisSide::Right,
                     y: YRange::Auto,
                     scale: AxisScale::Linear,
+                    margins: AxisMargins::default(),
                 }],
             }],
             next_id: 2,
@@ -254,6 +293,7 @@ impl PaneLayout {
             side: AxisSide::Right,
             y: YRange::Auto,
             scale: AxisScale::Linear,
+            margins: AxisMargins::default(),
         };
         let pane = Pane {
             id: pane_id,
@@ -272,7 +312,8 @@ impl PaneLayout {
     /// [`LayoutError::InvalidHeight`] if its height isn't finite and above zero or the heights
     /// would add up to infinity, [`LayoutError::NoAxes`] if it has no axis,
     /// [`LayoutError::DuplicatePane`] or [`LayoutError::DuplicateAxis`] if an id is already in
-    /// use, and [`LayoutError::OutOfIds`] if an id is `u64::MAX`.
+    /// use, [`LayoutError::OutOfIds`] if an id is `u64::MAX`, and
+    /// [`LayoutError::InvalidMargins`] if an axis's [`margins`](YAxis::margins) are invalid.
     pub fn insert_pane(&mut self, index: usize, pane: Pane) -> Result<(), LayoutError> {
         self.check_total(None, pane.height)?;
         check_id(pane.id.0)?;
@@ -288,6 +329,7 @@ impl PaneLayout {
                 return Err(LayoutError::DuplicateAxis(axis.id));
             }
             check_id(axis.id.0)?;
+            check_margins(axis)?;
         }
         self.use_id(pane.id.0);
         for axis in &pane.axes {
@@ -412,6 +454,7 @@ impl PaneLayout {
             side,
             y: YRange::Auto,
             scale: AxisScale::Linear,
+            margins: AxisMargins::default(),
         };
         self.insert_axis(pane, usize::MAX, axis)?;
         Ok(axis.id)
@@ -423,7 +466,9 @@ impl PaneLayout {
     /// # Errors
     ///
     /// [`LayoutError::NoSuchPane`] if no pane has the id, [`LayoutError::DuplicateAxis`] if the
-    /// axis's id is already in use, and [`LayoutError::OutOfIds`] if it is `u64::MAX`.
+    /// axis's id is already in use, [`LayoutError::InvalidMargins`] if its
+    /// [`margins`](YAxis::margins) are invalid, and [`LayoutError::OutOfIds`] if its id is
+    /// `u64::MAX`.
     pub fn insert_axis(
         &mut self,
         pane: PaneId,
@@ -434,6 +479,7 @@ impl PaneLayout {
         if self.axis(axis.id).is_some() {
             return Err(LayoutError::DuplicateAxis(axis.id));
         }
+        check_margins(&axis)?;
         let pane_index = self.pane_index(pane)?;
         self.use_id(axis.id.0);
         let target = &mut self
@@ -465,10 +511,12 @@ impl PaneLayout {
     ///
     /// # Errors
     ///
-    /// [`LayoutError::NoSuchAxis`] if no axis has the id, and [`LayoutError::NotPositive`] if
-    /// `axis` is on a log scale with a fixed range that isn't finite and above zero.
+    /// [`LayoutError::NoSuchAxis`] if no axis has the id, [`LayoutError::NotPositive`] if
+    /// `axis` is on a log scale with a fixed range that isn't finite and above zero, and
+    /// [`LayoutError::InvalidMargins`] if its [`margins`](YAxis::margins) are invalid.
     pub fn set_axis(&mut self, axis: YAxis) -> Result<YAxis, LayoutError> {
         check_log_range(&axis)?;
+        check_margins(&axis)?;
         let (pane, index) = self.axis_place(axis.id)?;
         let slot = pane
             .axes
@@ -533,14 +581,14 @@ impl PaneLayout {
         self.pane_spans(pixels).get(index).copied()
     }
 
-    /// The pixels the axis named `axis` maps its values onto, from its pane's end to its start:
-    /// with panes stacked from top to bottom, the lowest value goes at the bottom. The axis's
-    /// [`y_scale`](YAxis::y_scale) onto these pixels places the series on the axis, and its
-    /// `value_at` gives the value under the crosshair, on a linear or a log axis alike.
+    /// The pixels the axis named `axis` maps its values onto, as [`YAxis::pixels`] gives them for
+    /// its pane. The axis's [`y_scale`](YAxis::y_scale) onto these pixels places the series on the
+    /// axis, and its `value_at` gives the value under the crosshair, on a linear or a log axis
+    /// alike.
     #[must_use]
     pub fn axis_pixels(&self, axis: AxisId, pixels: Span) -> Option<Span> {
         let pane = self.pane_span(self.pane_of(axis)?, pixels)?;
-        Some(Span::new(pane.end, pane.start))
+        Some(self.axis(axis)?.pixels(pane))
     }
 
     /// The pane under pixel `y`, where the crosshair draws its horizontal line and reads a
@@ -624,6 +672,17 @@ fn check_log_range(axis: &YAxis) -> Result<(), LayoutError> {
     }
 }
 
+/// Refuses margins that are negative or not finite, or that leave the axis no room.
+fn check_margins(axis: &YAxis) -> Result<(), LayoutError> {
+    let AxisMargins { top, bottom } = axis.margins;
+    // NaN fails each comparison, and an infinite margin the last.
+    if top >= 0.0 && bottom >= 0.0 && top + bottom < 1.0 {
+        Ok(())
+    } else {
+        Err(LayoutError::InvalidMargins(axis.id))
+    }
+}
+
 /// `u64::MAX` is never an id, so that every id in a layout has a next one.
 fn check_id(id: u64) -> Result<(), LayoutError> {
     if id == u64::MAX {
@@ -636,7 +695,7 @@ fn check_id(id: u64) -> Result<(), LayoutError> {
 #[cfg(test)]
 #[expect(clippy::float_cmp, reason = "the expected values are exact")]
 mod tests {
-    use super::{AxisId, AxisSide, LayoutError, Pane, PaneId, PaneLayout, YAxis};
+    use super::{AxisId, AxisMargins, AxisSide, LayoutError, Pane, PaneId, PaneLayout, YAxis};
     use crate::fit::AxisScale;
     use crate::scale::{LinearScale, Span};
     use crate::viewport::{Viewport, YRange};
@@ -651,6 +710,7 @@ mod tests {
             side: AxisSide::Right,
             y: YRange::Auto,
             scale: AxisScale::Linear,
+            margins: AxisMargins::default(),
         }
     }
 
@@ -1189,6 +1249,7 @@ mod tests {
             side: AxisSide::Hidden,
             y: YRange::Auto,
             scale: AxisScale::Linear,
+            margins: AxisMargins::default(),
         };
         assert_eq!(
             layout.pane(PaneId(10)).map(|pane| pane.axes.clone()),
@@ -1277,6 +1338,7 @@ mod tests {
             side: AxisSide::Left,
             y: YRange::Fixed(Span::new(0.0, 100.0)),
             scale: AxisScale::Linear,
+            margins: AxisMargins::default(),
         };
         assert_eq!(layout.set_axis(fixed), Ok(axis(22)), "the old axis");
         assert_eq!(layout.axis(AxisId(22)), Some(&fixed), "the new one");
@@ -1387,6 +1449,7 @@ mod tests {
             side: AxisSide::Right,
             y: YRange::Fixed(Span::new(0.0, 100.0)),
             scale: AxisScale::Linear,
+            margins: AxisMargins::default(),
         };
         layout.set_axis(rsi_axis).unwrap();
         assert_eq!(
@@ -1421,6 +1484,76 @@ mod tests {
         );
     }
 
+    /// [`axis`] 22 with these margins.
+    fn with_margins(top: f64, bottom: f64) -> YAxis {
+        YAxis {
+            margins: AxisMargins { top, bottom },
+            ..axis(22)
+        }
+    }
+
+    #[test]
+    fn margins_leave_part_of_the_pane_free() {
+        let mut layout = three_panes();
+        // Axis 22's pane fills pixels 100 to 200, and its lowest value goes at the bottom.
+        for (top, bottom, expected, case) in [
+            (0.0, 0.0, Span::new(200.0, 100.0), "no margins"),
+            (0.75, 0.0, Span::new(200.0, 175.0), "at the top"),
+            (0.0, 0.25, Span::new(175.0, 100.0), "at the bottom"),
+            (0.5, 0.25, Span::new(175.0, 150.0), "both"),
+        ] {
+            layout.set_axis(with_margins(top, bottom)).unwrap();
+            assert_eq!(
+                layout.axis_pixels(AxisId(22), CHART),
+                Some(expected),
+                "{case}"
+            );
+            assert_eq!(
+                layout.axis_pixels(AxisId(21), CHART),
+                Some(Span::new(200.0, 100.0)),
+                "{case}: the pane's other axis"
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_margins_are_refused() {
+        let refused = Err(LayoutError::InvalidMargins(AxisId(22)));
+        for (top, bottom) in [
+            (-0.1, 0.0),
+            (0.0, -0.1),
+            (1.0, 0.0),
+            (0.5, 0.5),
+            (0.25, 1.0),
+            (f64::NAN, 0.0),
+            (0.0, f64::NAN),
+            (f64::INFINITY, 0.0),
+        ] {
+            let bad = with_margins(top, bottom);
+            let mut layout = three_panes();
+            assert_eq!(layout.set_axis(bad).map(drop), refused, "{top}, {bottom}");
+            // Free the id, or the inserts would be refused as duplicates.
+            layout.remove_axis(AxisId(22)).unwrap();
+            let before = layout.clone();
+            assert_eq!(
+                layout.insert_axis(PaneId(20), 0, bad),
+                refused,
+                "inserted with {top}, {bottom}"
+            );
+            let pane = Pane {
+                id: PaneId(40),
+                height: 1.0,
+                axes: vec![bad],
+            };
+            assert_eq!(
+                layout.insert_pane(0, pane),
+                refused,
+                "in a pane with {top}, {bottom}"
+            );
+            assert_eq!(layout, before, "the refused inserts changed nothing");
+        }
+    }
+
     #[test]
     fn errors_explain_themselves() {
         let cases = [
@@ -1443,6 +1576,10 @@ mod tests {
             (
                 LayoutError::NotPositive(AxisId(7)),
                 "axis 7 can't be on a log scale with a fixed range that isn't above zero",
+            ),
+            (
+                LayoutError::InvalidMargins(AxisId(8)),
+                "axis 8's margins must be at least 0 and add up to less than 1",
             ),
         ];
         for (error, message) in cases {

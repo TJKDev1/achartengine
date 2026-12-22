@@ -19,8 +19,8 @@ use achart_core::{
 };
 use achart_json::Json;
 use achart_view::{
-    AxisId, AxisScale, AxisSide, Chart, ChartId, ChartLayout, Direction, LayoutNode, LinkGroup,
-    Pane, PaneId, PaneLayout, Span, Split, SplitChild, SplitId, Viewport, YAxis, YRange,
+    AxisId, AxisMargins, AxisScale, AxisSide, Chart, ChartId, ChartLayout, Direction, LayoutNode,
+    LinkGroup, Pane, PaneId, PaneLayout, Span, Split, SplitChild, SplitId, Viewport, YAxis, YRange,
 };
 
 use crate::read::placement::{UNPLACED, place_drawings};
@@ -1163,6 +1163,19 @@ fn axis(json: &Json, path: String) -> Result<YAxis, ReadError> {
         scale: axis
             .optional("scale", "\"linear\" or \"log\"", axis_scale)?
             .unwrap_or(AxisScale::Linear),
+        margins: axis
+            .optional("margins", MARGINS, axis_margins)?
+            .unwrap_or_default(),
+    })
+}
+
+pub(crate) const MARGINS: &str = "an object with the numbers \"top\" and \"bottom\"";
+
+fn axis_margins(json: &Json) -> Option<AxisMargins> {
+    let fields = Object::new(json, String::new()).ok()?;
+    Some(AxisMargins {
+        top: fields.get("top").and_then(as_f64)?,
+        bottom: fields.get("bottom").and_then(as_f64)?,
     })
 }
 

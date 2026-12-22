@@ -139,11 +139,11 @@ pub enum ColorToken {
     VolumeUp,
     /// Volume bars of falling bars: [`Neutral`](Self::Neutral) in the base.
     VolumeDown,
-    /// The tag with the last price on the price axis.
+    /// The line and the tag at the last price.
     LastPrice,
-    /// The last-price tag when the last bar rose: [`LastPrice`](Self::LastPrice) in the base.
+    /// The same when the last bar closed at or above its open: [`LastPrice`](Self::LastPrice) in the base.
     LastPriceUp,
-    /// The last-price tag when the last bar fell: [`LastPrice`](Self::LastPrice) in the base.
+    /// The same when the last bar closed below its open: [`LastPrice`](Self::LastPrice) in the base.
     LastPriceDown,
     /// Warnings, amber.
     Warning,

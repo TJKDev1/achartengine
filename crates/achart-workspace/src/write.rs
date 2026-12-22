@@ -14,8 +14,8 @@ use achart_core::{
 };
 use achart_json::Json;
 use achart_view::{
-    AxisScale, AxisSide, Chart, ChartId, Direction, LayoutNode, Pane, PaneLayout, Span, Split,
-    Viewport, YAxis, YRange,
+    AxisMargins, AxisScale, AxisSide, Chart, ChartId, Direction, LayoutNode, Pane, PaneLayout,
+    Span, Split, Viewport, YAxis, YRange,
 };
 
 use crate::{FORMAT_VERSION, SavedWindow, WindowFrame, Workspace};
@@ -527,6 +527,12 @@ fn axis(axis: &YAxis) -> Json {
     match axis.scale {
         AxisScale::Linear => {}
         AxisScale::Log => members.push((String::from("scale"), Json::Str(String::from("log")))),
+    }
+    // An axis that fills its pane leaves out `margins`.
+    if axis.margins != AxisMargins::default() {
+        let AxisMargins { top, bottom } = axis.margins;
+        let margins = object([("top", float(top)), ("bottom", float(bottom))]);
+        members.push((String::from("margins"), margins));
     }
     Json::Object(members)
 }

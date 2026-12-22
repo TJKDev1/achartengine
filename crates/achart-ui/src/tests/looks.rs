@@ -341,8 +341,10 @@ fn a_tag_and_a_dot_round_their_corners_by_the_themes_large_radius() {
         width: 17.0,
         height: 13.0,
     };
-    let mut expected = shadow::rounded_outline(middle, 2.5);
-    expected.push(expected[0]);
+    let start = Point::new(1.5, 8.0);
+    let mut expected = vec![start];
+    expected.extend(shadow::rounded_outline(middle, 2.5));
+    expected.push(start);
     assert_eq!(*points, expected, "a closed line inside the tag's edge");
 
     let mut dotted = fixed(|| {
