@@ -169,7 +169,8 @@ pub struct PlotPoint {
     /// The pane under the point.
     pub pane: PaneId,
     /// The value at the point on the first axis of the pane that has a scale, which it gets
-    /// once a series on it has rows, or `None` in a pane without one.
+    /// once a series on it has rows. `None` in a pane without one, or where the value is past
+    /// the largest `f64`.
     pub value: Option<f64>,
 }
 
@@ -1149,7 +1150,7 @@ impl ChartView {
         self.axis_decimals.clear();
         for (pane, span) in panes.iter().zip(spans) {
             let scales = self.pane_y_scales(reading, (pane, span), viewport, &mut used);
-            let axis_ticks = self.pane_axis_ticks(reading, (pane, span), &scales, labels);
+            let axis_ticks = self.pane_axis_ticks(reading, pane, &scales, labels);
             for ticks in &axis_ticks {
                 self.axis_decimals
                     .push((pane.id, ticks.axis, ticks.decimals));
@@ -1175,7 +1176,6 @@ impl ChartView {
         viewport: &Viewport,
         used: &mut usize,
     ) -> Vec<(AxisId, YScale)> {
-        let pixels = Span::new(span.end, span.start);
         let mut scales = Vec::with_capacity(pane.axes.len());
         for axis in &pane.axes {
             let values = match axis.y {
@@ -1183,7 +1183,7 @@ impl ChartView {
                 YRange::Auto => self.auto_axis_span(reading, (pane.id, axis), viewport, used),
             };
             if let Some(scale) =
-                values.and_then(|values| scale_for_span(axis.scale, values, pixels))
+                values.and_then(|values| scale_for_span(axis.scale, values, axis.pixels(span)))
             {
                 scales.push((axis.id, scale));
             }
@@ -1249,11 +1249,13 @@ impl ChartView {
     }
 
     /// The y scale for `axis` in `pane`, reusing a cached auto-fit span when valid.
+    ///
+    /// `span` is the whole pane's pixels; the axis's margins are taken off here.
     fn axis_y_scale(
         &self,
         reading: Reading<'_>,
         (pane, axis): (PaneId, &YAxis),
-        (pixels, viewport): (Span, &Viewport),
+        (span, viewport): (Span, &Viewport),
     ) -> Option<YScale> {
         let values = match axis.y {
             YRange::Fixed(fixed) => Some(fixed),
@@ -1262,7 +1264,7 @@ impl ChartView {
                 None => KeptAxisFit::fit(reading, pane, axis, viewport).span,
             },
         }?;
-        scale_for_span(axis.scale, values, pixels)
+        scale_for_span(axis.scale, values, axis.pixels(span))
     }
 
     /// The decimals of the tick labels of `axis` in `pane` on the last draw, or 0 if the axis
@@ -1280,11 +1282,10 @@ impl ChartView {
     fn pane_axis_ticks(
         &self,
         reading: Reading<'_>,
-        (pane, span): (&Pane, Span),
+        pane: &Pane,
         scales: &[(AxisId, YScale)],
         labels: Option<LabelMeasure<'_>>,
     ) -> Vec<AxisTicks> {
-        let target = value_tick_target(span);
         let mut out = Vec::new();
         for axis in &pane.axes {
             if axis.side == AxisSide::Hidden {
@@ -1293,6 +1294,7 @@ impl ChartView {
             let Some(scale) = scale_of(scales, axis.id) else {
                 continue;
             };
+            let target = value_tick_target(scale.pixels());
             let format = Self::axis_format(reading, pane.id, axis.id);
             let raw = scale.ticks(target, &self.locale, &format);
             let mut ticks = Vec::with_capacity(raw.len());
@@ -1399,12 +1401,13 @@ impl ChartView {
             series,
             chart: id,
         };
-        let pixels = Span::new(span.end, span.start);
         let value = pane
             .axes
             .iter()
-            .find_map(|axis| self.axis_y_scale(reading, (pane.id, axis), (pixels, &plot.viewport)))
-            .map(|scale| scale.value_at(py));
+            .find_map(|axis| self.axis_y_scale(reading, (pane.id, axis), (span, &plot.viewport)))
+            .map(|scale| scale.value_at(py))
+            // Far into a margin, a wide log axis has values past the largest `f64`.
+            .filter(|value| value.is_finite());
         let under = plot.scale.time_at(px);
         let time = self
             .snapped(graph_chart, chart)
@@ -2343,7 +2346,7 @@ fn last_row(dataset: &Dataset) -> Crosshair {
     }
 }
 
-/// About how many value-axis ticks fit a pane across vertical pixel span `span`.
+/// About how many value-axis ticks fit an axis across vertical pixel span `span`.
 fn value_tick_target(span: Span) -> usize {
     ticks_for(span.max() - span.min(), VALUE_TICK_SPACING)
 }

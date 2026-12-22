@@ -12,9 +12,9 @@ use achart_draw::theme::{ColorToken, FontToken, Layer, LengthToken, Theme, Value
 use achart_draw::{Command, Paint, Point, Rect};
 use achart_series::{Bound, Drawn, LegendValue};
 use achart_view::{
-    Area, AxisFit, AxisScale, AxisSide, ChangeDirection, ChangeSince, Chart, FitColumn, Frame, Hit,
-    Locale, LogScale, Pane, PaneLayout, Readout, Session, Span, Target, Viewport, YAxis, YRange,
-    ZoneOffsets,
+    Area, AxisFit, AxisMargins, AxisScale, AxisSide, ChangeDirection, ChangeSince, Chart,
+    FitColumn, Frame, Hit, Locale, LogScale, Pane, PaneLayout, Readout, Session, Span, Target,
+    Viewport, YAxis, YRange, ZoneOffsets,
 };
 use alloc::boxed::Box;
 use alloc::string::{String, ToString};
@@ -972,6 +972,7 @@ fn a_saved_log_axis_with_a_fixed_range_from_zero_draws_nothing() {
             side: AxisSide::Right,
             y: YRange::Fixed(Span::new(0.0, 100.0)),
             scale: AxisScale::Log,
+            margins: AxisMargins::default(),
         }],
     }])
     .unwrap();
@@ -2360,6 +2361,87 @@ impl Measure for EmSquare {
             boundaries: Vec::new(),
         }
     }
+}
+
+#[test]
+fn an_axis_with_margins_draws_labels_and_hits_in_part_of_the_pane() {
+    let (mut graph, rows) = graph(10, true).unwrap();
+    let (chart_id, _) = chart(&mut graph, rows, &["close"]).unwrap();
+    let mut panes = PaneLayout::default();
+    let left = panes.add_axis(PANE, AxisSide::Left).unwrap();
+    let axis = *panes.axis(left).unwrap();
+    let margins = AxisMargins {
+        top: 0.8,
+        bottom: 0.0,
+    };
+    panes.set_axis(YAxis { margins, ..axis }).unwrap();
+    let mut half = line(rows, "half", chart_id);
+    half.placements[0].axis = left;
+    graph.add_series(half).unwrap();
+    let mut shown = ShownChart::with_panes(chart_id, panes);
+    // The plot is 400 pixels tall, from 24 to 424, and its lowest fifth starts at 344.
+    let size = Size::new(280, 448);
+    let commands = shown.draw(&mut graph, size).unwrap();
+    let ends: Vec<_> = lines(&commands)
+        .iter()
+        .map(|points| (points[0].y, points[9].y))
+        .collect();
+    assert_eq!(
+        ends,
+        [(424.0, 24.0), (424.0, 344.0)],
+        "`close` fills the pane and `half` keeps to its lowest fifth"
+    );
+    // Labels left of the plot, without the time axis's below it.
+    let labels: Vec<_> = placed_labels(&commands)
+        .into_iter()
+        .filter(|(_, origin)| origin.x < 24.0 && origin.y < 430.0)
+        .collect();
+    assert!(
+        (1..=3).contains(&labels.len()),
+        "as many labels as 80 pixels have room for: {labels:?}"
+    );
+    assert!(
+        labels.iter().all(|(_, origin)| origin.y >= 344.0),
+        "beside the lowest fifth: {labels:?}"
+    );
+
+    assert!(
+        shown.view.hit(Point::new(224.0, 344.0)).is_some(),
+        "the last row of `half` is hit where it is drawn"
+    );
+}
+
+#[test]
+fn a_point_reads_its_value_from_an_axis_with_margins() {
+    let (mut graph, chart_id) = one_chart();
+    let mut panes = PaneLayout::default();
+    let axis = *panes.axis(AXIS).unwrap();
+    let margins = AxisMargins {
+        top: 0.0,
+        bottom: 0.5,
+    };
+    panes.set_axis(YAxis { margins, ..axis }).unwrap();
+    let mut shown = ShownChart::with_panes(chart_id, panes);
+    shown.draw(&mut graph, SIZE).unwrap();
+    // The axis runs from 10 at pixel 24 to 1 at 74, the middle of the pane.
+    for (y, value) in [(24.0, 10.0), (74.0, 1.0)] {
+        let found = point_at(&graph, &shown, 100.0, y).unwrap();
+        assert_eq!(found.value, Some(value), "at pixel {y}");
+    }
+
+    let axis = *shown.chart.panes.axis(AXIS).unwrap();
+    let wide = YAxis {
+        y: YRange::Fixed(Span::new(1e-10, 1e10)),
+        scale: AxisScale::Log,
+        margins: AxisMargins {
+            top: 0.95,
+            bottom: 0.0,
+        },
+        ..axis
+    };
+    shown.chart.panes.set_axis(wide).unwrap();
+    let found = point_at(&graph, &shown, 100.0, 24.0).unwrap();
+    assert_eq!(found.value, None, "20 decades in 5 pixels, 95 pixels up");
 }
 
 /// A chart with `close` (`1.00..10.00`) on the right axis and `half` (`0.5..5`) on the left axis.
