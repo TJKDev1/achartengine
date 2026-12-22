@@ -144,6 +144,7 @@ impl Host {
     /// any of them draws, with [`SeriesInstances::before_frame`]: it starts and binds new
     /// series, checks their outputs, and feeds those on `charts` their changes.
     pub fn before_frame(&mut self, charts: &[ChartId]) {
+        self.series.set_legend_titles(self.legend_titles());
         let mut kinds = HostKinds {
             runtime: &self.runtime,
             kinds: &self.series_kinds,

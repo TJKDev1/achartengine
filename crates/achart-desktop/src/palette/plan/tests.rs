@@ -215,17 +215,13 @@ fn titles_come_from_the_host_and_label_the_undo_step() {
     let titles: Vec<_> = plan.steps.iter().map(|s| s.title.as_str()).collect();
     assert_eq!(
         titles,
-        [
-            "Add achart.sma (Period 5, new pane)",
-            "Mark",
-            "Run a command"
-        ]
+        ["Add SMA (Period 5, new pane)", "Mark", "Run a command"]
     );
     let ran = app.run(&plan).unwrap();
-    assert_eq!(ran.label, "Add achart.sma (Period 5, new pane) + 1 more");
+    assert_eq!(ran.label, "Add SMA (Period 5, new pane) + 1 more");
     assert_eq!(
         app.host.graph().undo_label(),
-        Some("Add achart.sma (Period 5, new pane) + 1 more")
+        Some("Add SMA (Period 5, new pane) + 1 more")
     );
 }
 
@@ -235,7 +231,7 @@ fn a_switched_off_step_doesnt_run() {
     let mut plan = app.check(&[add_sma(5, PanePlace::Price), add_sma(7, PanePlace::Price)]);
     assert!(plan.toggle_step(1));
     let ran = app.run(&plan).unwrap();
-    assert_eq!(ran.steps, ["Add achart.sma (Period 5, price pane)"]);
+    assert_eq!(ran.steps, ["Add SMA (Period 5, price pane)"]);
     let periods: Vec<_> = app.smas().into_iter().map(|(_, period)| period).collect();
     assert_eq!(periods, [5]);
 }

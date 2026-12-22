@@ -301,7 +301,7 @@ fn one_undo_takes_back_the_add_and_a_redo_puts_back_the_same_ids() {
     let Walked::Step { label, .. } = app.walk(true) else {
         panic!("the add is a step to undo");
     };
-    assert_eq!(label.as_deref(), Some("Add achart.sma"), "the step's label");
+    assert_eq!(label.as_deref(), Some("Add SMA"), "the step's label");
     assert!(app.smas().is_empty(), "the node is gone");
     assert!(app.added_series().is_empty(), "its series are gone");
     assert_eq!(app.layout(), before, "the new pane is gone");
