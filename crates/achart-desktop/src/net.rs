@@ -4,15 +4,18 @@
 //! [`Network`] is the desktop host's `NetBackend`. `HostServices` has checked each request
 //! against the plugin's `net` grant and put the user's secrets into it before the network sees
 //! it, and the network sends it as it is. Requests run on a pool of [`Tuning::http_workers`]
-//! threads, each plugin with its share of them, and each WebSocket and event stream on a thread of its own, since a blocking
-//! client holds its thread for as long as its connection is open. The threads report what
-//! happens through a channel and ring a [`Wake`], and the event loop's thread passes the
+//! threads, each plugin with its share of them. Each event stream has a thread of its own, since a
+//! blocking client holds its thread for as long as its connection is open, and each WebSocket
+//! has two: one only reads, so the other can wait for the server's bytes and the plugin's sends
+//! at once. The threads report what happens through a channel and ring a [`Wake`], and the event loop's thread passes the
 //! reports on to the plugins' calls in [`Network::deliver`]. `achart-host`'s completions and
 //! event sinks stay on that thread, which is the only one that may touch them.
 
 mod event_stream;
 mod flow;
 mod http;
+mod inbox;
+mod link;
 mod requests;
 mod sinks;
 mod socket;
@@ -33,6 +36,7 @@ use achart_host::{
 use flow::Flow;
 pub(crate) use http::HttpJob;
 use http::HttpPool;
+use inbox::Inbox;
 use requests::Requests;
 pub(crate) use sinks::{CallSink, EventSink, SocketSink};
 use socket::{Outgoing, SocketJob};
@@ -55,9 +59,8 @@ pub(crate) struct Tuning {
     /// How long a WebSocket may go without a frame from the server before the network pings
     /// it. Another as long without one fails the connection.
     pub(crate) ping_after: Duration,
-    /// How often a WebSocket's thread stops waiting for the server to send what the plugin
-    /// queued, since a blocking socket can't wait for both at once.
-    pub(crate) poll: Duration,
+    /// How long a WebSocket waits for the server's close frame after sending its own.
+    pub(crate) close_wait: Duration,
     /// How many bytes of messages a stream's thread hands the event loop before it waits for
     /// the loop to take them.
     pub(crate) unread_bytes: usize,
@@ -67,8 +70,8 @@ pub(crate) struct Tuning {
     /// How many bytes of a WebSocket's sends may wait to be written before the network fails
     /// the connection.
     pub(crate) queued_send_bytes: usize,
-    /// How many `WebSocket`s' and event streams' threads may run at once, over all plugins,
-    /// counting those still closing.
+    /// How many `WebSocket`s and event streams may have threads running at once, over all
+    /// plugins, counting those still closing.
     pub(crate) max_streams: usize,
     /// How many requests may be in flight at once; the rest wait in order.
     pub(crate) http_workers: usize,
@@ -90,7 +93,7 @@ impl Tuning {
         request: Duration::from_mins(2),
         event_stream_idle: Duration::from_mins(5),
         ping_after: Duration::from_secs(30),
-        poll: Duration::from_millis(50),
+        close_wait: Duration::from_millis(500),
         unread_bytes: MAX_UNREAD_SOCKET_BYTES,
         unread_events: MAX_UNREAD_SOCKET_EVENTS,
         queued_send_bytes: MAX_UNREAD_SOCKET_BYTES,
@@ -125,10 +128,11 @@ pub(crate) struct Network<C = Completion<HttpResponse>, S = SocketEvents, E = Se
     live: Arc<Live>,
 }
 
-/// A WebSocket whose thread is running.
+/// A WebSocket whose threads are running.
 struct OpenSocket<S> {
     sink: S,
-    control: Sender<socket::Control>,
+    /// Where its thread takes commands from.
+    inbox: Arc<Inbox>,
     flow: Arc<Flow>,
     /// The bytes of sends its thread hasn't written yet.
     queued: Arc<Mutex<usize>>,
@@ -270,7 +274,7 @@ impl<C: CallSink, S: SocketSink, E: EventSink> Network<C, S, E> {
         self.requests.start(pool, plugin, (call, job), done);
     }
 
-    /// Opens the WebSocket `job` asks for on a thread of its own, reports its events to
+    /// Opens the WebSocket `job` asks for on threads of its own, reports its events to
     /// `sink`, and returns the id [`send`](Self::send_message) and
     /// [`close`](Self::close_stream) name it by.
     pub(crate) fn start_socket(&mut self, job: SocketJob, sink: S) -> u64 {
@@ -288,7 +292,7 @@ impl<C: CallSink, S: SocketSink, E: EventSink> Network<C, S, E> {
         };
         let flow = Arc::new(Flow::new(self.tuning));
         let queued = Arc::new(Mutex::new(0));
-        let (control, commands) = mpsc::channel();
+        let inbox = Arc::new(Inbox::new(self.tuning.idle));
         let thread = socket::Thread {
             id,
             job,
@@ -297,7 +301,7 @@ impl<C: CallSink, S: SocketSink, E: EventSink> Network<C, S, E> {
             outbox: self.outbox.clone(),
             flow: Arc::clone(&flow),
             queued: Arc::clone(&queued),
-            commands,
+            inbox: Arc::clone(&inbox),
         };
         match thread.spawn(Live::enter(&self.live)) {
             Ok(()) => {
@@ -305,7 +309,7 @@ impl<C: CallSink, S: SocketSink, E: EventSink> Network<C, S, E> {
                     id,
                     OpenSocket {
                         sink,
-                        control,
+                        inbox,
                         flow,
                         queued,
                     },
@@ -374,7 +378,7 @@ impl<C: CallSink, S: SocketSink, E: EventSink> Network<C, S, E> {
             return;
         }
         // A thread that has ended reports its end itself, so a send it missed needs no report.
-        let _ended = open.control.send(socket::Control::Send(outgoing));
+        open.inbox.post(socket::Control::Send(outgoing));
     }
 
     /// Closes WebSocket or event stream `id`. A WebSocket sends a close frame with code 1000
@@ -382,7 +386,7 @@ impl<C: CallSink, S: SocketSink, E: EventSink> Network<C, S, E> {
     pub(crate) fn close_stream(&mut self, id: u64) {
         if let Some(open) = self.sockets.remove(&id) {
             open.flow.close();
-            let _ended = open.control.send(socket::Control::Close);
+            open.inbox.post(socket::Control::Close);
         }
         if let Some(open) = self.event_streams.remove(&id) {
             open.flow.close();
@@ -479,14 +483,14 @@ impl<C: CallSink, S: SocketSink, E: EventSink> Network<C, S, E> {
     fn fail_socket(&mut self, id: u64, error: HostError) {
         if let Some(open) = self.sockets.remove(&id) {
             open.flow.close();
-            let _ended = open.control.send(socket::Control::Close);
+            open.inbox.post(socket::Control::Close);
             open.sink.on_fail(error);
         }
     }
 
     /// Refuses a stream past [`max_streams`](Tuning::max_streams). A stream the host closed
-    /// still counts until its thread ends, since that thread may still wait to connect or
-    /// shake hands, so closing and opening again can't pile up threads.
+    /// still counts until its threads end, since one of them may still wait to connect
+    /// or shake hands, so closing and opening again can't pile up threads.
     fn check_stream_count(&self) -> Result<(), HostError> {
         let running = self.live.count();
         if running < self.tuning.max_streams {
@@ -540,7 +544,7 @@ impl<C, S, E> Drop for Network<C, S, E> {
     fn drop(&mut self) {
         for open in std::mem::take(&mut self.sockets).into_values() {
             open.flow.close();
-            let _ended = open.control.send(socket::Control::Close);
+            open.inbox.post(socket::Control::Close);
         }
         for open in std::mem::take(&mut self.event_streams).into_values() {
             open.flow.close();
@@ -565,29 +569,29 @@ impl<C, S, E> std::fmt::Debug for Network<C, S, E> {
     }
 }
 
-/// Counts the streams' threads that haven't ended.
+/// Counts the streams whose threads haven't ended.
 #[derive(Debug, Default)]
 struct Live {
     count: Mutex<usize>,
     ended: Condvar,
 }
 
-/// A stream's thread, counted in [`Live`] until it's dropped.
+/// One stream counted in [`Live`], until the last of its threads drops this.
 #[derive(Debug)]
-struct LiveThread(Arc<Live>);
+struct LiveStream(Arc<Live>);
 
 impl Live {
-    fn enter(live: &Arc<Self>) -> LiveThread {
+    fn enter(live: &Arc<Self>) -> LiveStream {
         *live.count.lock().unwrap_or_else(PoisonError::into_inner) += 1;
-        LiveThread(Arc::clone(live))
+        LiveStream(Arc::clone(live))
     }
 
-    /// How many threads are counted.
+    /// How many streams are counted.
     fn count(&self) -> usize {
         *self.count.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Waits until no thread is counted, or `timeout` has passed.
+    /// Waits until no stream is counted, or `timeout` has passed.
     fn wait_until_none(&self, timeout: Duration) {
         let count = self.count.lock().unwrap_or_else(PoisonError::into_inner);
         let _waited = self
@@ -597,7 +601,7 @@ impl Live {
     }
 }
 
-impl Drop for LiveThread {
+impl Drop for LiveStream {
     fn drop(&mut self) {
         let mut count = self.0.count.lock().unwrap_or_else(PoisonError::into_inner);
         *count = count.saturating_sub(1);
