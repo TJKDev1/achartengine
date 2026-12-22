@@ -380,7 +380,7 @@ impl Installed {
 pub struct PanelPlugin {
     /// The plugin's id.
     pub plugin: String,
-    /// The name the app shows for it.
+    /// The name the app shows for it: its manifest's display name, or its id without one.
     pub name: String,
 }
 

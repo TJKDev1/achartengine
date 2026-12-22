@@ -18,8 +18,9 @@ use super::failed;
 pub(super) struct Tls {
     provider: Arc<CryptoProvider>,
     /// Building it asks the system for its verifier, which may fail, so a failure is kept
-    /// and fails each secure WebSocket with its message.
-    websocket: OnceLock<Result<Arc<ClientConfig>, String>>,
+    /// and fails each secure WebSocket with its message. The network's tests set one that
+    /// trusts their server.
+    pub(super) websocket: OnceLock<Result<Arc<ClientConfig>, String>>,
 }
 
 impl Tls {
