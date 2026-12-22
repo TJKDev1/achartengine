@@ -1,0 +1,84 @@
+pub mod achart_indicator_maths
+pub struct achart_indicator_maths::Ema
+impl achart_indicator_maths::Ema
+pub fn achart_indicator_maths::Ema::new(u32) -> core::result::Result<Self, achart_indicator_maths::LengthError>
+impl achart_indicator_maths::Indicator for achart_indicator_maths::Ema
+pub type achart_indicator_maths::Ema::Input = core::option::Option<f64>
+pub type achart_indicator_maths::Ema::Output = core::option::Option<f64>
+pub fn achart_indicator_maths::Ema::peek(&self, core::option::Option<f64>) -> core::option::Option<f64>
+pub fn achart_indicator_maths::Ema::push(&mut self, core::option::Option<f64>) -> core::option::Option<f64>
+impl core::clone::Clone for achart_indicator_maths::Ema
+pub fn achart_indicator_maths::Ema::clone(&self) -> Self
+impl core::fmt::Debug for achart_indicator_maths::Ema
+pub fn achart_indicator_maths::Ema::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_indicator_maths::Ema
+impl core::marker::Freeze for achart_indicator_maths::Ema
+impl core::marker::Move for achart_indicator_maths::Ema
+impl core::marker::Send for achart_indicator_maths::Ema
+impl core::marker::Sync for achart_indicator_maths::Ema
+impl core::marker::Unpin for achart_indicator_maths::Ema
+impl core::marker::UnsafeUnpin for achart_indicator_maths::Ema
+impl core::panic::unwind_safe::RefUnwindSafe for achart_indicator_maths::Ema
+impl core::panic::unwind_safe::UnwindSafe for achart_indicator_maths::Ema
+pub struct achart_indicator_maths::LengthError
+pub achart_indicator_maths::LengthError::got: u32
+pub achart_indicator_maths::LengthError::max: u32
+pub achart_indicator_maths::LengthError::min: u32
+impl core::clone::Clone for achart_indicator_maths::LengthError
+pub fn achart_indicator_maths::LengthError::clone(&self) -> Self
+impl core::cmp::Eq for achart_indicator_maths::LengthError
+impl core::cmp::PartialEq for achart_indicator_maths::LengthError
+pub fn achart_indicator_maths::LengthError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_indicator_maths::LengthError
+impl core::fmt::Debug for achart_indicator_maths::LengthError
+pub fn achart_indicator_maths::LengthError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_indicator_maths::LengthError
+pub fn achart_indicator_maths::LengthError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_indicator_maths::LengthError
+impl core::marker::StructuralPartialEq for achart_indicator_maths::LengthError
+impl core::marker::Forget for achart_indicator_maths::LengthError
+impl core::marker::Freeze for achart_indicator_maths::LengthError
+impl core::marker::Move for achart_indicator_maths::LengthError
+impl core::marker::Send for achart_indicator_maths::LengthError
+impl core::marker::Sync for achart_indicator_maths::LengthError
+impl core::marker::Unpin for achart_indicator_maths::LengthError
+impl core::marker::UnsafeUnpin for achart_indicator_maths::LengthError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_indicator_maths::LengthError
+impl core::panic::unwind_safe::UnwindSafe for achart_indicator_maths::LengthError
+pub struct achart_indicator_maths::Sma
+impl achart_indicator_maths::Sma
+pub fn achart_indicator_maths::Sma::new(u32) -> core::result::Result<Self, achart_indicator_maths::LengthError>
+impl achart_indicator_maths::Indicator for achart_indicator_maths::Sma
+pub type achart_indicator_maths::Sma::Input = core::option::Option<f64>
+pub type achart_indicator_maths::Sma::Output = core::option::Option<f64>
+pub fn achart_indicator_maths::Sma::peek(&self, core::option::Option<f64>) -> core::option::Option<f64>
+pub fn achart_indicator_maths::Sma::push(&mut self, core::option::Option<f64>) -> core::option::Option<f64>
+impl core::clone::Clone for achart_indicator_maths::Sma
+pub fn achart_indicator_maths::Sma::clone(&self) -> Self
+impl core::fmt::Debug for achart_indicator_maths::Sma
+pub fn achart_indicator_maths::Sma::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_indicator_maths::Sma
+impl core::marker::Freeze for achart_indicator_maths::Sma
+impl core::marker::Move for achart_indicator_maths::Sma
+impl core::marker::Send for achart_indicator_maths::Sma
+impl core::marker::Sync for achart_indicator_maths::Sma
+impl core::marker::Unpin for achart_indicator_maths::Sma
+impl core::marker::UnsafeUnpin for achart_indicator_maths::Sma
+impl core::panic::unwind_safe::RefUnwindSafe for achart_indicator_maths::Sma
+impl core::panic::unwind_safe::UnwindSafe for achart_indicator_maths::Sma
+pub const achart_indicator_maths::MAX_LENGTH: u32
+pub trait achart_indicator_maths::Indicator: core::clone::Clone + core::fmt::Debug
+pub type achart_indicator_maths::Indicator::Input
+pub type achart_indicator_maths::Indicator::Output
+pub fn achart_indicator_maths::Indicator::peek(&self, Self::Input) -> Self::Output
+pub fn achart_indicator_maths::Indicator::push(&mut self, Self::Input) -> Self::Output
+impl achart_indicator_maths::Indicator for achart_indicator_maths::Ema
+pub type achart_indicator_maths::Ema::Input = core::option::Option<f64>
+pub type achart_indicator_maths::Ema::Output = core::option::Option<f64>
+pub fn achart_indicator_maths::Ema::peek(&self, core::option::Option<f64>) -> core::option::Option<f64>
+pub fn achart_indicator_maths::Ema::push(&mut self, core::option::Option<f64>) -> core::option::Option<f64>
+impl achart_indicator_maths::Indicator for achart_indicator_maths::Sma
+pub type achart_indicator_maths::Sma::Input = core::option::Option<f64>
+pub type achart_indicator_maths::Sma::Output = core::option::Option<f64>
+pub fn achart_indicator_maths::Sma::peek(&self, core::option::Option<f64>) -> core::option::Option<f64>
+pub fn achart_indicator_maths::Sma::push(&mut self, core::option::Option<f64>) -> core::option::Option<f64>
