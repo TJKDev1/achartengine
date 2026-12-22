@@ -124,7 +124,7 @@ fn open(path: &Path) -> Option<File> {
 mod tests {
     use std::fs;
 
-    use super::{Access, IN_USE_FILE, LOCK_FILE, StoresLock, lock_folder};
+    use super::{Access, FolderId, IN_USE_FILE, LOCK_FILE, StoresLock, lock_folder};
     use crate::tests::empty_folder;
 
     #[test]
@@ -172,6 +172,20 @@ mod tests {
             permissions.set_readonly(false);
             fs::set_permissions(&path, permissions).unwrap();
         }
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_file_or_nothing_in_the_folders_place_is_no_folder() {
+        let folder = empty_folder("locks-id");
+        fs::create_dir_all(&folder).unwrap();
+        let id = FolderId::of(&folder).unwrap().unwrap();
+        assert!(id.is_at(&folder).unwrap());
+        let file = folder.join("plugins");
+        assert!(FolderId::of(&file).unwrap().is_none(), "nothing");
+        fs::write(&file, b"not a folder").unwrap();
+        assert!(FolderId::of(&file).unwrap().is_none(), "a file");
+        assert!(!id.is_at(&file).unwrap());
         fs::remove_dir_all(folder).unwrap();
     }
 }

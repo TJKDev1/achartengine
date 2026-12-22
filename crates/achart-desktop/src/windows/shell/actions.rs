@@ -528,7 +528,7 @@ fn set_chart_type_call(
     existing_chart_window(windows, chart)?;
     host.set_chart_type(chart, kind)
         .map_err(|error| chart_type_error(&error))?;
-    host.show_chart_type(Some(chart));
+    host.set_command_chart(Some(chart));
     Ok(ShellCallAnswer::Done)
 }
 

@@ -63,12 +63,13 @@ sends more than 128 at once has a bug. The pool takes requests in order, so a pl
 hundreds of slow requests holds back another plugin's by at most 6, where one shared queue
 would have held it back by all of them for minutes.
 
-Each WebSocket and event stream gets a thread of its own for as long as it's open, because a
-blocking client holds its thread for the whole connection. The app allows 64 such threads at
-once, over all plugins: 8 nodes at their `MAX_SOCKETS_PER_NODE`. Past that a connect fails with
-Too large. A stream the host closed counts until its thread ends, since the thread may still be
-resolving a name, connecting or shaking hands, where a close can't reach it; otherwise a plugin
-that connects and closes in a loop would start threads without bound.
+Each event stream gets a thread of its own for as long as it's open, because a blocking client
+holds its thread for the whole connection, and each WebSocket gets two, as "Waiting for the
+server and for sends" below explains. The app allows 64 such streams at once, over all plugins:
+8 nodes at their `MAX_SOCKETS_PER_NODE`. Past that a connect fails with Too large. A stream the
+host closed counts until its threads end, since one of them may still be resolving a name,
+connecting or shaking hands, where a close can't reach it; otherwise a plugin that connects and
+closes in a loop would start threads without bound.
 
 **Waking the loop.** A worker sends its report down a channel and rings a wake, which sends an
 event through winit's `EventLoopProxy`. The loop then steps at once: `Host::step` first passes
@@ -102,12 +103,41 @@ with Too large, as ADR 0024 asks.
 | The next byte of an event stream | 5 min | Servers send a keep-alive comment every 15 to 60 s. |
 | A quiet WebSocket before a ping | 30 s | A dead connection is found within a minute. |
 | A pinged WebSocket before it fails | another 30 s | |
+| The server's close frame after the WebSocket's own | 0.5 s | A server that is there answers in one round trip. |
 | Dropping the network | 1 s | Each stream's thread sends its close frame. |
 
-A WebSocket's thread can't wait on the socket and on the plugin's sends at once, so it reads
-with a 50 ms timeout and writes what was queued between reads. A send then waits up to 50 ms
-while the server is quiet, and each open WebSocket costs 20 wake-ups of its thread a second.
 Name resolution for a WebSocket uses the system's resolver, whose own timeout applies.
+
+**Waiting for the server and for sends.** A blocking read can't also wait for the plugin's
+sends. At first a WebSocket's thread read with a 50 ms timeout and wrote what was queued
+between reads, so a send waited up to 50 ms while the server was quiet, which a broker paid on
+each order, and each open WebSocket woke its thread 20 times a second (#428).
+
+Now a second thread only reads the TCP connection and puts the bytes in an inbox, where the
+event loop puts the plugin's sends too. The WebSocket's own thread waits on the inbox with a
+condition variable, so either one wakes it, and an idle connection wakes it only to ping. TLS
+and tungstenite stay on that thread, above the inbox, so what rustls has decrypted is read
+before the thread waits again, and no lock is held during a write.
+
+The reader stops once 64 KiB wait in the inbox, so a server that outpaces the thread still
+backs up in its socket. The connection sets `TCP_NODELAY`, since the system could otherwise
+hold a small send until the server acknowledged the one before.
+
+When the WebSocket's own thread is done, it shuts the TCP connection down and ends the reader,
+which may be blocked on a server that keeps its side open and sends nothing. On macOS and Linux
+the shutdown ends that read. On Windows it only refuses later reads, so the thread also cancels
+the read with `CancelIoEx`, as the developer channel does for its pipe (ADR 0074). A cancel can
+come just before the read it is meant for, so the thread repeats it every 10 ms until the
+reader has ended, for half a second at most. If something between the app and Winsock, such as
+a VPN's socket layer, ignored every cancel, the reader would stay, and count against the 64
+streams, until the server sent something or closed. A read timeout would need no `unsafe` code,
+but Windows leaves a socket whose read timed out in an undefined state that should be closed,
+so an open connection can't read on after one.
+
+The alternative was a non-blocking socket with `poll` on the socket and a wake pipe, on one
+thread. It needs `unsafe` code to wait on Unix and again on Windows, where `WSAPoll` takes only
+sockets, so the pipe would be a loopback connection. The second thread costs its stack, and is
+the same code on every platform but for the one `CancelIoEx` call.
 
 **Redirects.** None are followed, for requests, event streams or WebSocket handshakes. A 3xx
 reaches the plugin as a response with its `location`, and the plugin's next request passes the
@@ -141,8 +171,10 @@ already reach only localhost, which the user named.
 
 **Shutdown.** Closing a stream, when a plugin forgets it or its node goes, sends a WebSocket's
 close frame with code 1000, or shuts its event stream's agent down, which breaks off the read
-wherever it waits. Dropping the network, when the host goes, closes every stream, breaks off
-the requests in flight, and waits up to a second for the streams' threads to end.
+wherever it waits. On Windows it doesn't break off a read that already waits, so a closed event
+stream's thread stays until its server sends something or closes, or 5 minutes pass (#859).
+Dropping the network, when the host goes, closes every stream, breaks off the requests in
+flight, and waits up to a second for the streams' threads to end.
 
 **Response headers.** ureq gives the headers grouped by name, so a name the server sent twice
 with another between them reaches the plugin with its two values side by side. Every value
@@ -155,19 +187,21 @@ itself.
 
 The host depends on ureq, tungstenite, rustls with ring and rustls-platform-verifier, which
 bring 32 crates into the lock file, some only for other platforms, and runs no async runtime.
-Each open stream costs a thread with its stack; 64 streams cost 64 threads.
+Each open stream costs a thread with its stack, and a WebSocket two; 64 WebSockets cost 128
+threads.
 
-A WebSocket's send waits up to 50 ms for its thread's next poll while the server is quiet,
-which a broker pays on each order, and each open WebSocket wakes its thread 20 times a second.
-#428 wakes the thread when a send is queued instead.
+A WebSocket's write still blocks its thread while the server takes no bytes, for up to 30 s. If
+both sides send a large message and the server won't read ours until its own is sent, neither
+finishes and the connection fails.
 
 A response reaches its node within a pass of the event loop instead of at the next tick, and
 the graph steps once more for each batch of reports.
 
 The network's own logic is tested against servers on `127.0.0.1` in the test's threads,
 reporting to sinks of the test's, because only `HostServices` can make a `Completion` or a
-`SocketEvents`. The TLS paths are tested at the level of their settings and against a server
-that doesn't speak TLS; no test reaches the internet. The event-stream format is parsed in
+`SocketEvents`. WebSockets over TLS are tested against a server whose certificate the test's
+settings trust; the platform verifier is tested only at the level of its settings, and no test
+reaches the internet. The event-stream format is parsed in
 `achart-host` and tested there (ADR 0025).
 
 ## Open questions

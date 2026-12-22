@@ -1,7 +1,8 @@
 # 0078: A toggle command reports its on state to the host
 
 - Status: accepted, amended by #698 (a plugin says whether a command is enabled, disabled or
-  hidden)
+  hidden) and by [ADR 0095](0095-series-commands.md) (the host keeps the state and availability of
+  the commands it derives for series)
 - Date: 2026-12-19
 - Issue: #509
 - Amends: [ADR 0052](0052-commands-and-shared-topics.md) (a command may be a toggle, and a plugin

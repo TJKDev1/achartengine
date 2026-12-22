@@ -462,6 +462,92 @@ fn a_save_removes_only_what_it_wrote() {
     }
 }
 
+/// The bytes of a store aren't enough to delete a file: it has to be in a plugin's own folder.
+#[test]
+fn a_save_deletes_stores_only_in_folders_of_plugins() {
+    let folder = empty_folder("atomic-plugin-folders");
+    let stores = empty_folder("atomic-plugin-folders-stores");
+    make_old(Before::Plugins, &folder);
+    let plugins = folder.join(PLUGINS_FOLDER);
+    // Someone's copy of a store, under a name that no plugin has, and an empty folder of theirs.
+    let copy = plugins.join("My Copy");
+    let empty = plugins.join("My Empty");
+    for theirs in [&copy, &empty] {
+        fs::create_dir(theirs).unwrap();
+    }
+    fs::copy(plugins.join("test.own1/store"), copy.join("store")).unwrap();
+    // A plugin's name on something that isn't a folder in this one.
+    let file = plugins.join("test.file");
+    fs::write(&file, b"ACHS\x01").unwrap();
+    let outside = empty_folder("atomic-plugin-folders-outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("store"), b"ACHS\x01").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, plugins.join("test.link")).unwrap();
+
+    let mut host = host_at(&stores);
+    fill(&mut host, 2);
+    host.save_workspace(&folder, &[]).unwrap();
+    assert!(!plugins.join("test.own1").exists(), "the old store goes");
+    assert!(copy.join("store").is_file(), "a copy in another folder");
+    assert!(empty.is_dir());
+    assert!(file.is_file());
+    assert!(outside.join("store").is_file(), "behind a link");
+    drop(host);
+    for folder in [folder, stores, outside] {
+        fs::remove_dir_all(folder).unwrap();
+    }
+}
+
+/// The save can't use what is there as a folder, so it copies what it had read to a new one and
+/// leaves the file.
+#[test]
+fn a_file_in_the_place_of_the_stores_stays_and_the_save_makes_a_new_folder() {
+    let folder = empty_folder("atomic-file");
+    let mut host = host_that_read_one(&folder);
+    let plugins = folder.join(PLUGINS_FOLDER);
+    fs::remove_dir_all(&plugins).unwrap();
+    fs::write(&plugins, b"not a folder").unwrap();
+    host.save_workspace(&folder, &[]).unwrap();
+    assert_eq!(names(&folder), ["plugins", "stores-1", WORKSPACE_FILE]);
+    assert_eq!(fs::read(&plugins).unwrap(), b"not a folder");
+    assert_eq!(opened(&folder).unwrap().shared, whole(1).shared);
+    drop(host);
+    fs::remove_dir_all(folder).unwrap();
+}
+
+/// Without permission to look, the host can't tell whether the stores are there. Taking them for
+/// gone would save the workspace without them.
+#[cfg(unix)]
+#[test]
+fn stores_that_cannot_be_looked_at_are_not_taken_for_gone() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let folder = empty_folder("atomic-no-permission");
+    let to = empty_folder("atomic-no-permission-to");
+    let mut host = host_that_read_one(&folder);
+    let allow = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+    allow(0o000);
+    let refused = host.save_workspace(&to, &[]);
+    let read = crate::storage::tests::value(&mut host.storage.borrow_mut(), "test.own1", "k");
+    allow(0o755);
+    let error = refused.unwrap_err();
+    assert!(
+        matches!(&error, WorkspaceError::Io { error, .. } if error.kind() == std::io::ErrorKind::PermissionDenied),
+        "{error}"
+    );
+    assert!(!to.join(WORKSPACE_FILE).exists(), "nothing was saved");
+    assert!(host.lost_stores().is_empty());
+    assert!(!read.unwrap_err().message.ends_with("is gone"));
+
+    host.save_workspace(&to, &[]).unwrap();
+    assert!(host.lost_stores().is_empty());
+    assert_eq!(opened(&to), Some(whole(1)), "with every store");
+    drop(host);
+    fs::remove_dir_all(folder).unwrap();
+    fs::remove_dir_all(to).unwrap();
+}
+
 #[test]
 fn a_rename_that_reports_a_failure_but_was_made_keeps_its_stores() {
     let folder = empty_folder("atomic-lying");

@@ -10,7 +10,7 @@ use ureq::http::header::CONTENT_TYPE;
 
 use super::flow::Flow;
 use super::http::{ACCEPT_EVENT_STREAM, HttpJob, READ_CHUNK, start_response, status_of};
-use super::{EventReport, LiveThread, Outbox, Report, failed};
+use super::{EventReport, LiveStream, Outbox, Report, failed};
 
 /// What an event stream's thread needs.
 pub(super) struct Thread {
@@ -23,7 +23,7 @@ pub(super) struct Thread {
 
 impl Thread {
     /// Starts the thread, which holds `live` until it ends.
-    pub(super) fn spawn(self, live: LiveThread) -> Result<(), HostError> {
+    pub(super) fn spawn(self, live: LiveStream) -> Result<(), HostError> {
         thread::Builder::new()
             .name("achart-event-stream".into())
             .spawn(move || {
