@@ -22,4 +22,6 @@ pub use sma::Sma;
 #[cfg(test)]
 mod chain_tests;
 #[cfg(test)]
+mod pinned_bits_tests;
+#[cfg(test)]
 mod test_support;

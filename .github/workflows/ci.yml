@@ -118,15 +118,15 @@ jobs:
         with:
           tool: wasmtime
       # The plugin host must build for wasm32 too, without its native runtime (ADR 0005).
-      - run: cargo check -p achart-core -p achart-abi -p achart-host -p achart-sources -p achart-indicators -p achart-transforms -p achart-draw -p achart-ui -p achart-palette -p achart-view -p achart-series -p achart-tools -p achart-market-series -p achart-json -p achart-workspace -p achart-chart --target wasm32-unknown-unknown --locked
+      - run: cargo check -p achart-core -p achart-abi -p achart-host -p achart-sources -p achart-indicator-maths -p achart-indicators -p achart-transforms -p achart-draw -p achart-ui -p achart-palette -p achart-view -p achart-series -p achart-tools -p achart-market-series -p achart-json -p achart-workspace -p achart-chart --target wasm32-unknown-unknown --locked
       # wasm32v1-none ships no `std`, so this fails if a crate or a dependency pulls it in (ADR 0002).
-      - run: cargo check -p achart-core -p achart-abi -p achart-host -p achart-sources -p achart-indicators -p achart-transforms -p achart-draw -p achart-ui -p achart-palette -p achart-view -p achart-series -p achart-tools -p achart-market-series -p achart-json -p achart-workspace -p achart-frontend-canvas -p achart-chart --target wasm32v1-none --locked
+      - run: cargo check -p achart-core -p achart-abi -p achart-host -p achart-sources -p achart-indicator-maths -p achart-indicators -p achart-transforms -p achart-draw -p achart-ui -p achart-palette -p achart-view -p achart-series -p achart-tools -p achart-market-series -p achart-json -p achart-workspace -p achart-frontend-canvas -p achart-chart --target wasm32v1-none --locked
       # The SDK's exports exist only on wasm32, so the native clippy job never sees them.
       - run: cargo clippy -p achart-sdk -p achart-plugin-sma -p achart-plugin-ema -p achart-plugin-trendline -p achart-plugin-candles -p achart-plugin-line -p achart-plugin-alert -p achart-test-plugin-histogram -p achart-test-plugin-histogram-next -p achart-test-plugin-panel -p achart-test-plugin-form -p achart-test-plugin-watchlist -p achart-test-plugin-sparkline -p achart-test-plugin-dock -p achart-test-plugin-bar-replay -p achart-test-plugin-counter -p achart-test-plugin-counter-next -p achart-test-plugin-fetcher -p achart-test-plugin-listener -p achart-test-plugin-logger -p achart-test-plugin-random-walk -p achart-example-sma --target wasm32-unknown-unknown --locked -- -D warnings
       # Keep the core small enough for a web build.
       - run: bash scripts/check-wasm-size.sh
       # Run their tests as WASM too (wasmtime is the runner, see .cargo/config.toml).
-      - run: cargo test -p achart-core -p achart-abi -p achart-host -p achart-sources -p achart-indicators -p achart-transforms -p achart-draw -p achart-ui -p achart-palette -p achart-view -p achart-series -p achart-tools -p achart-market-series -p achart-json -p achart-workspace -p achart-chart --target wasm32-wasip1 --locked
+      - run: cargo test -p achart-core -p achart-abi -p achart-host -p achart-sources -p achart-indicator-maths -p achart-indicators -p achart-transforms -p achart-draw -p achart-ui -p achart-palette -p achart-view -p achart-series -p achart-tools -p achart-market-series -p achart-json -p achart-workspace -p achart-chart --target wasm32-wasip1 --locked
 
   # Lite web build, size budgets (ADR 0068), TypeScript checks, unit tests and Playwright smoke
   # tests across Chromium, Firefox and WebKit at 2x DPR.
