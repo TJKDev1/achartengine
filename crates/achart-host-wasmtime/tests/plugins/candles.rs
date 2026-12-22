@@ -78,14 +78,15 @@ fn frames() -> Vec<Frame> {
     testing::frames(&[800.0, 40.0], &[YScale::Linear(linear), YScale::Log(log)]).unwrap()
 }
 
-/// The candles' settings: their defaults, bodies as wide as the space between bars, and thin
-/// bodies.
-fn settings() -> [Settings; 3] {
+/// The candles' settings: their defaults, bodies as wide as the space between bars, thin
+/// bodies, and hollow up candles.
+fn settings() -> [Settings; 4] {
     let defaults = Candles.settings().defaults();
     [
         defaults.clone(),
         defaults.clone().with("body_fraction", 1.0),
-        defaults.with("body_fraction", 0.25),
+        defaults.clone().with("body_fraction", 0.25),
+        defaults.with("hollow", true),
     ]
 }
 
