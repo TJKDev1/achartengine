@@ -547,6 +547,7 @@ fn check_plan_rejects_shell_role_in_add_and_any_encode_error_in_set() {
             roles: vec![Role::Shell],
             permissions: Vec::new(),
             name: None,
+            icon: None,
         },
         schema: indicator_schema(),
         commands: Vec::new(),

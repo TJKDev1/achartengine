@@ -58,6 +58,7 @@ fn plugin_on(
         roles: vec![Role::Compute],
         permissions: Vec::new(),
         name: None,
+        icon: None,
     };
     let mut host =
         HostServices::new(Logs::new(), Grants::new(&manifest, &[])).with_services(plugin, services);

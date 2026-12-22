@@ -978,6 +978,7 @@ impl core::marker::UnsafeUnpin for achart_abi::manifest::StaticPermission
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::manifest::StaticPermission
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::manifest::StaticPermission
 pub struct achart_abi::manifest::Manifest
+pub achart_abi::manifest::Manifest::icon: core::option::Option<alloc::string::String>
 pub achart_abi::manifest::Manifest::id: alloc::string::String
 pub achart_abi::manifest::Manifest::name: core::option::Option<alloc::string::String>
 pub achart_abi::manifest::Manifest::permissions: alloc::vec::Vec<achart_abi::manifest::Permission>
@@ -1004,6 +1005,7 @@ impl core::marker::UnsafeUnpin for achart_abi::manifest::Manifest
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::manifest::Manifest
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::manifest::Manifest
 pub struct achart_abi::manifest::StaticManifest
+pub achart_abi::manifest::StaticManifest::icon: core::option::Option<&'static str>
 pub achart_abi::manifest::StaticManifest::id: &'static str
 pub achart_abi::manifest::StaticManifest::name: core::option::Option<&'static str>
 pub achart_abi::manifest::StaticManifest::permissions: &'static [achart_abi::manifest::StaticPermission]
@@ -1013,6 +1015,7 @@ impl achart_abi::manifest::StaticManifest
 pub const fn achart_abi::manifest::StaticManifest::check(&self) -> core::result::Result<(), &'static str>
 pub const fn achart_abi::manifest::StaticManifest::encode<const N: usize>(&self) -> core::result::Result<[u8; N], &'static str>
 pub const fn achart_abi::manifest::StaticManifest::encoded_len(&self) -> usize
+pub const fn achart_abi::manifest::StaticManifest::with_icon(self, &'static str) -> Self
 pub const fn achart_abi::manifest::StaticManifest::with_name(self, &'static str) -> Self
 impl core::clone::Clone for achart_abi::manifest::StaticManifest
 pub fn achart_abi::manifest::StaticManifest::clone(&self) -> Self
@@ -2727,6 +2730,7 @@ impl core::marker::UnsafeUnpin for achart_abi::shell::ShellViewed
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::shell::ShellViewed
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::shell::ShellViewed
 pub struct achart_abi::shell::ToolPlugin
+pub achart_abi::shell::ToolPlugin::icon: core::option::Option<alloc::string::String>
 pub achart_abi::shell::ToolPlugin::name: alloc::string::String
 pub achart_abi::shell::ToolPlugin::plugin: alloc::string::String
 impl core::clone::Clone for achart_abi::shell::ToolPlugin
@@ -3514,6 +3518,7 @@ impl core::marker::UnsafeUnpin for achart_abi::settings_schema::InvalidSettings
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::settings_schema::InvalidSettings
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::settings_schema::InvalidSettings
 pub struct achart_abi::Manifest
+pub achart_abi::Manifest::icon: core::option::Option<alloc::string::String>
 pub achart_abi::Manifest::id: alloc::string::String
 pub achart_abi::Manifest::name: core::option::Option<alloc::string::String>
 pub achart_abi::Manifest::permissions: alloc::vec::Vec<achart_abi::manifest::Permission>
