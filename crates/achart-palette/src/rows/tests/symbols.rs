@@ -4,6 +4,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use achart_abi::catalog::EntryKind;
 use achart_abi::palette::{Row as ProviderRow, RowAction, Scope};
 
 use super::{qctx, sample_entry, search_provider};
@@ -355,5 +356,42 @@ fn on_a_tie_the_current_sources_symbol_comes_first() {
         row.rows.first().map(|row| String::from(row.id.as_str())),
         Some(String::from(RowId::catalog_entry("aa", "BTC").as_str())),
         "without a current source the tie goes by install order and id"
+    );
+}
+
+#[test]
+fn the_charts_symbol_leads_its_source_and_then_other_sources() {
+    // The current source and the chart's symbol sort last by row id, so only the context points
+    // can put them first.
+    let symbol_tabs = vec![source("zed", false, true), source("pin", true, false)];
+    let mut file = entry_from("pin", "BTC/USD.csv");
+    file.entry.title = String::from("BTC/USD");
+    file.entry.kind = EntryKind::File;
+    let entries = vec![
+        entry_from("zed", "BTC/AUD"),
+        entry_from("zed", "BTC/USD"),
+        entry_from("pin", "BTC/AUD"),
+        entry_from("pin", "BTC/USD"),
+        file,
+    ];
+    let sources = Sources {
+        catalog_entries: &entries,
+        symbol_tabs: &symbol_tabs,
+        chart_symbol: Some("BTC/USD"),
+        ..Sources::default()
+    };
+    let shown = ids(&sources, &SymbolSearch::CurrentAndPinned, "btc");
+    let expected = [
+        ("zed", "BTC/USD"),
+        ("zed", "BTC/AUD"),
+        ("pin", "BTC/USD"),
+        ("pin", "BTC/AUD"),
+        ("pin", "BTC/USD.csv"),
+    ]
+    .map(|(plugin, id)| String::from(RowId::catalog_entry(plugin, id).as_str()));
+    assert_eq!(
+        shown.get(..5),
+        Some(&expected[..]),
+        "the chart's symbol leads within each source, and a file with its title gets no point"
     );
 }

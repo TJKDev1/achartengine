@@ -604,6 +604,11 @@ impl Palette {
         {
             self.state.symbols = SymbolSearch::CurrentAndPinned;
         }
+        let moved_to = if self.state.user_moved_selection {
+            self.state.selected_row().map(|row| row.action.clone())
+        } else {
+            None
+        };
         self.state.rows = build_rows_with(
             self.state.scope,
             &self.state.symbols,
@@ -615,7 +620,14 @@ impl Palette {
             if let Some(id) = &self.state.selected_id
                 && self.state.rows.index_of(id).is_none()
             {
-                self.state.selected_id = None;
+                // An intent may have taken the place of the symbol row the user moved to.
+                self.state.selected_id = self
+                    .state
+                    .rows
+                    .rows
+                    .iter()
+                    .find(|row| moved_to.as_ref() == Some(&row.action))
+                    .map(|row| row.id.clone());
             }
         } else {
             self.state.selected_id = self

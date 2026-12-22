@@ -756,8 +756,11 @@ back to the Pinned tab, and the host reads which catalogs to run from `symbol_se
 
 **The current source first.** Rows that match equally well rank the symbol from the current
 chart's source first, before frecency, install order and row id, so `btc` on a Coinbase chart puts
-Coinbase's BTC first, in `@` and as Best match outside it. `RankKey` carries this as
-`in_context`, after the match and before frecency, as the mock's rank key has it.
+Coinbase's BTC first, in `@` and as Best match outside it. Within a source the chart's own symbol
+comes first, so BTC/USD leads BTC/AUD on a BTC/USD chart (#833). `RankKey` carries this as
+`context`, after the match and before frecency, as the mock's rank key has it: 2 points for the
+current source and 1 for the current symbol. The mock's point for the same market waits for
+catalog entries that name their market.
 
 **A change's colour.** `achart-ui`'s row grid has `RowEnd::Change`, drawn in `color.up-text` or
 `color.down-text`, and in `color.selected-row-up` or `color.selected-row-down` on the selected row,
@@ -794,6 +797,18 @@ with `Preferences::set_keys`, and returns the new keymap for dispatch and rebuil
 Undo on this level restores the previous overrides in one write if the key changes still match
 the edit. Key preferences belong to the user across workspaces, so this undo stays out of
 chart history.
+
+## Amendment: repeated symbols and saved times (#833)
+
+A symbol row is left out when an intent already opens the same entry at the same timeframe, so
+`btc/usd 4h` shows once, as Best match. The intent's row takes over the entry's price and source,
+and picking it counts as a pick of the entry in Recent. An intent for another timeframe leaves
+the symbol row in.
+
+`Workspace::saved` is an optional time on the clock of `QueryContext::now`, which the app fills
+from `WorkspaceSummary::saved`. The row's hint shows the time since, such as `2 h ago`. The mock
+writes `Yesterday` and dates, which need the user's time zone, so the palette shows elapsed time
+in every case.
 
 ## Amendment: defer a plugin symbol until its sources are known (#809)
 
