@@ -701,7 +701,7 @@ pub fn run_windows(
         drops: PendingDrops::default(),
         titled_dev: false,
     };
-    // Live use: a panel's or shell's View stops after 16 ms (ADR 0063, ADR 0064).
+    // Live use: a panel's or shell's hung View stops after 2 s (ADR 0063, ADR 0064).
     runner.host.watch_views();
     let event_loop = EventLoop::<Woke>::with_user_event().build()?;
     let proxy = event_loop.create_proxy();
