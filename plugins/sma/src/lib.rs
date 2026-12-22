@@ -3,7 +3,7 @@
 //! Settings:
 //!
 //! - `column`, a str: the `f64` column to average, such as `close`.
-//! - `period`, an integer from 1 to `u32::MAX`: how many rows each average covers.
+//! - `period`, an integer from 1 to 10,000: how many rows each average covers.
 
 use achart_indicators::Sma;
 use achart_sdk::Settings;

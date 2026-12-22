@@ -85,17 +85,22 @@ fn init_refuses_bad_settings() {
         (
             "period 0",
             encode_init(&settings(0, "close"), None).unwrap(),
-            "the period must be from 1 to u32::MAX",
+            "the period must be from 1 to 10000",
         ),
         (
             "period below 0",
             encode_init(&settings(-1, "close"), None).unwrap(),
-            "the period must be from 1 to u32::MAX",
+            "the period must be from 1 to 10000",
+        ),
+        (
+            "period past the cap",
+            encode_init(&settings(10_001, "close"), None).unwrap(),
+            "the period must be from 1 to 10000",
         ),
         (
             "period past u32::MAX",
             encode_init(&settings(1 << 32, "close"), None).unwrap(),
-            "the period must be from 1 to u32::MAX",
+            "the period must be from 1 to 10000",
         ),
     ];
     for (case, request, message) in cases {

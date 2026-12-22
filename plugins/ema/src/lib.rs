@@ -3,7 +3,7 @@
 //! Settings:
 //!
 //! - `column`, a str: the `f64` column to average, such as `close`.
-//! - `period`, an integer from 1 to `u32::MAX`: sets the weight of each new value,
+//! - `period`, an integer from 1 to 10,000: sets the weight of each new value,
 //!   `2 / (period + 1)`.
 
 use achart_indicators::Ema;

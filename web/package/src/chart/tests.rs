@@ -837,8 +837,7 @@ fn an_indicator_period_its_schema_refuses_is_refused() {
     assert_eq!(
         zero,
         Err(
-            "the settings don't fit `achart.sma`: the setting `period` must be from 1 to \
-             4294967295"
+            "the settings don't fit `achart.sma`: the setting `period` must be from 1 to 10000"
                 .to_owned()
         ),
         "a period of 0"
