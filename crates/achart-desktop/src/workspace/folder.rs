@@ -186,10 +186,11 @@ fn named_in(path: &Path) -> Option<StoresFolder> {
     Some(read.workspace.stores)
 }
 
-/// Removes the stores folders in `workspace` other than `keep` that no process uses: the one the
+/// Removes the stores folders in `workspace` that no process uses, except those `keep` is true
+/// for: the one the
 /// replaced `workspace.json` named, and those of saves that crashed. One it can't remove stays
 /// for the next save. The caller holds the workspace's folder for a save.
-pub(super) fn sweep(disk: &Disk, workspace: &Path, keep: StoresFolder) {
+pub(super) fn sweep(disk: &Disk, workspace: &Path, keep: impl Fn(StoresFolder, &Path) -> bool) {
     let Ok(entries) = entries_by_name(workspace) else {
         return;
     };
@@ -197,7 +198,7 @@ pub(super) fn sweep(disk: &Disk, workspace: &Path, keep: StoresFolder) {
         let name = entry.file_name().to_str().and_then(StoresFolder::from_name);
         // `file_type` doesn't follow links.
         let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
-        if is_folder && name.is_some_and(|name| name != keep) {
+        if is_folder && name.is_some_and(|name| !keep(name, &entry.path())) {
             let _ignored = remove_stores(disk, &entry.path());
         }
     }

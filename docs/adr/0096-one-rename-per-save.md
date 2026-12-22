@@ -93,7 +93,8 @@ can't be locked. The host remembers which plugins had a store, and on macOS and 
 folder's device and inode. Windows moves no folder that holds an open file. If a store is gone or
 another folder is in the place of its own, the save copies its stores to a new folder, as a save
 from elsewhere does, taking what it had read from memory. `Host::lost_stores` names the plugins
-whose stores were gone unread. If the copy fails, the save leaves the stores where they are and
+whose stores were gone unread. The folder they were in may still hold them, as when
+a disk is mounted again, so this run of the app never deletes it. If the copy fails, the save leaves the stores where they are and
 reports the ones that are gone. It never refuses because of them, since that would lose the graph
 too. Until the next save, a plugin's calls that need such a store or folder fail, so that an empty
 store doesn't replace one that comes back.

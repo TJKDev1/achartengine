@@ -711,7 +711,10 @@ impl Host {
         // Without the lock another process may be using the old stores, and until the rename is
         // on disk a power cut can bring back the file that names them.
         if self.disk.sync_dir(folder).is_ok() && lock.is_some() {
-            folder::sweep(&self.disk, folder, stores_name);
+            let storage = self.storage.borrow();
+            folder::sweep(&self.disk, folder, |name, path| {
+                name == stores_name || storage.spares(path)
+            });
         }
         Ok(())
     }

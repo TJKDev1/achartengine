@@ -47,6 +47,9 @@ const WINDOWS_NUMBERED_DEVICES: [&str; 2] = ["com", "lpt"];
 pub struct FileStorage {
     quota: usize,
     open: Stores,
+    /// Folders a copy left some stores in, which the sweep of a save must not delete: another
+    /// folder came in place of the one this process used, and it may still hold them.
+    spared: BTreeSet<PathBuf>,
 }
 
 /// A stores folder, and what this process knows of the stores in it.
@@ -161,6 +164,7 @@ impl FileStorage {
                 tracks: false,
                 ..Stores::new(folder.into(), None)
             },
+            spared: BTreeSet::new(),
         }
     }
 
@@ -188,7 +192,17 @@ impl FileStorage {
         self.open.read = old.read;
         // A listing of the new folder finds the ones that were copied.
         let _listed = self.open.kept();
+        if !old.lost.is_empty()
+            && let Ok(folder) = fs::canonicalize(&old.folder)
+        {
+            self.spared.insert(folder);
+        }
         self.open.lost = old.lost;
+    }
+
+    /// Whether the folder at `path` may hold stores a copy didn't take.
+    pub(crate) fn spares(&self, path: &Path) -> bool {
+        fs::canonicalize(path).is_ok_and(|path| self.spared.contains(&path))
     }
 
     /// The plugins whose stores the last copy didn't find anywhere, since the last call.

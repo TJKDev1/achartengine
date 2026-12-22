@@ -755,6 +755,28 @@ fn a_folder_put_in_the_place_of_a_live_ones_keeps_its_stores() {
     }
 }
 
+/// As after a disk was mounted again or a backup put back while the app ran.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_came_back_as_another_keeps_the_stores_nobody_read() {
+    let folder = empty_folder("atomic-came-back");
+    let mut host = host_that_read_one(&folder);
+    let stores = folder.join(PLUGINS_FOLDER);
+    let unread = stores.join("test.own1").join("store");
+    let bytes = fs::read(&unread).unwrap();
+    fs::remove_dir_all(&stores).unwrap();
+    fs::create_dir_all(unread.parent().unwrap()).unwrap();
+    fs::write(&unread, &bytes).unwrap();
+    for lost in [vec!["test.own1"], Vec::new()] {
+        host.save_workspace(&folder, &[]).unwrap();
+        assert_eq!(host.lost_stores(), lost);
+        assert_eq!(fs::read(&unread).unwrap(), bytes, "left to be found");
+    }
+    assert_eq!(opened(&folder).unwrap().shared, whole(1).shared);
+    drop(host);
+    fs::remove_dir_all(folder).unwrap();
+}
+
 #[test]
 fn a_cleared_store_is_not_lost() {
     use achart_host::StorageBackend as _;

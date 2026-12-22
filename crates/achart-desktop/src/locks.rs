@@ -64,12 +64,16 @@ impl StoresLock {
     }
 }
 
-/// A folder this process found, to tell it from another that takes its place. The open handle
-/// keeps the system from giving the folder's number to a new one.
+/// A folder this process found, to tell it from another that takes its place.
 #[derive(Debug)]
 pub(crate) struct FolderId {
+    /// The device and the number of the folder on it, or zeros on Windows. It moves no folder
+    /// that holds an open file, such as the lock on the stores, so any folder there counts.
+    number: (u64, u64),
+    /// Open, so the system doesn't give the number to a new folder. It isn't read again: after
+    /// its disk went away, that fails for good.
     #[cfg(unix)]
-    folder: File,
+    _folder: File,
 }
 
 impl FolderId {
@@ -81,36 +85,24 @@ impl FolderId {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
         }
-        Ok(Some(Self {
-            #[cfg(unix)]
-            folder: File::open(path)?,
-        }))
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt as _;
+            let folder = File::open(path)?;
+            let meta = folder.metadata()?;
+            Ok(Some(Self {
+                number: (meta.dev(), meta.ino()),
+                _folder: folder,
+            }))
+        }
+        #[cfg(not(unix))]
+        Ok(Some(Self { number: (0, 0) }))
     }
 
-    /// Whether the folder at `path` is this one. Windows moves no folder that holds an open
-    /// file, such as the lock on the stores, so there any folder at `path` counts.
+    /// Whether the folder at `path` is this one.
     pub(crate) fn is_at(&self, path: &Path) -> io::Result<bool> {
-        let Some(there) = Self::of(path)? else {
-            return Ok(false);
-        };
-        Ok(self.number()? == there.number()?)
-    }
-
-    #[cfg(unix)]
-    fn number(&self) -> io::Result<(u64, u64)> {
-        use std::os::unix::fs::MetadataExt as _;
-        let meta = self.folder.metadata()?;
-        Ok((meta.dev(), meta.ino()))
-    }
-
-    #[cfg(not(unix))]
-    #[expect(
-        clippy::unused_self,
-        clippy::unnecessary_wraps,
-        reason = "only Unix numbers folders"
-    )]
-    const fn number(&self) -> io::Result<(u64, u64)> {
-        Ok((0, 0))
+        let there = Self::of(path)?;
+        Ok(there.is_some_and(|there| there.number == self.number))
     }
 }
 
