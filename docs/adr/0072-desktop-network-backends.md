@@ -171,10 +171,22 @@ already reach only localhost, which the user named.
 
 **Shutdown.** Closing a stream, when a plugin forgets it or its node goes, sends a WebSocket's
 close frame with code 1000, or shuts its event stream's agent down, which breaks off the read
-wherever it waits. On Windows it doesn't break off a read that already waits, so a closed event
-stream's thread stays until its server sends something or closes, or 5 minutes pass (#859).
-Dropping the network, when the host goes, closes every stream, breaks off the requests in
-flight, and waits up to a second for the streams' threads to end.
+wherever it waits. Dropping the network, when the host goes, closes every stream, breaks off
+the requests in flight, and waits up to a second for the streams' threads to end.
+
+On Windows ureq's shutdown leaves a read that already waits, so a closed event stream kept its
+thread and its place among the 64 streams until its server sent something or 5 minutes passed
+(#859). ureq's maintainer decided against a fix in ureq (algesten/ureq issue 1249 and PR 1252),
+because Microsoft doesn't promise that `CancelIoEx` ends a blocking `recv`, above all through
+the socket layer of a VPN or a virus scanner. For the host it is worth trying: if every cancel
+fails, the stream only waits as it did before.
+
+So on Windows an event stream's agent opens its TCP connection through a `Connector` of ours,
+and the rest of the chain is ureq's. Shutting the agent down cancels the read with
+`CancelIoEx`, as for a WebSocket, on a thread of its own so the event loop doesn't wait.
+`Connector` is in ureq's `unversioned` module, which may change in any release, so updating
+ureq may mean changing ours. HTTP requests keep ureq's connection: only quitting breaks them
+off, and that doesn't wait for them.
 
 **Response headers.** ureq gives the headers grouped by name, so a name the server sent twice
 with another between them reaches the plugin with its two values side by side. Every value
