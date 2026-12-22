@@ -1,6 +1,7 @@
 //! Tests of a chart that shows the newest rows at a fixed bar width (#851).
 
-use achart_core::{Change, SeriesId, Timestamp};
+use achart_core::{Change, Timestamp};
+use achart_draw::Command;
 use achart_draw::input::{Button, Key, KeyState, NamedKey, PointerAction, TouchPhase};
 use achart_draw::theme::Theme;
 use achart_view::{ChartRange, Latest};
@@ -46,7 +47,6 @@ struct LiveChart {
     graph: Graph,
     chart: ShownChart,
     source: achart_core::NodeId,
-    line: SeriesId,
     queue: Rc<RefCell<Vec<Change>>>,
     now: i64,
 }
@@ -93,14 +93,13 @@ impl LiveChart {
             queue: Rc::clone(&queue),
         };
         let source = graph.add_node(Box::new(live), description);
-        let (id, series) = chart(&mut graph, source, &["close"]).unwrap();
+        let (id, _) = chart(&mut graph, source, &["close"]).unwrap();
         let mut chart = ShownChart::new(id);
         chart.chart.range = latest(20.0, 1.0);
         let mut live = Self {
             graph,
             chart,
             source,
-            line: series[0],
             queue,
             now: 0,
         };
@@ -117,6 +116,12 @@ impl LiveChart {
 
     fn append(&mut self, time: i64) {
         self.send(Change::Append(closes([time])));
+    }
+
+    fn draw_measured(&mut self) -> Vec<Command> {
+        self.chart
+            .draw_measured(&mut self.graph, SIZE, &Theme::default(), &TEN_PX)
+            .unwrap()
     }
 
     /// The range of times it shows, in nanoseconds.
@@ -164,16 +169,16 @@ fn a_new_bar_comes_into_view_and_the_range_stays_as_it_was() {
 #[test]
 fn a_forming_bar_draws_only_the_series_that_reads_it() {
     let mut live = LiveChart::new();
-    let still = crate::testing::rows(&mut live.graph, (0..10).map(|row| row * 10).collect());
-    let other = line(still.unwrap(), "half", live.chart.id);
-    live.graph.add_series(other).unwrap();
+    let quiet_times = (0..10).map(|row| row * 10).collect();
+    let quiet_rows = crate::testing::rows(&mut live.graph, quiet_times).unwrap();
+    let quiet_series = line(quiet_rows, "half", live.chart.id);
+    live.graph.add_series(quiet_series).unwrap();
     live.send(Change::UpdateLast(closes([90])));
     live.chart.draw(&mut live.graph, SIZE).unwrap();
     let before = live.chart.draws();
     live.chart.draw(&mut live.graph, SIZE).unwrap();
     assert_eq!(live.chart.draws(), before, "nothing changed");
 
-    live.chart.view.snap_to(Some(live.line));
     live.send(Change::UpdateLast(closes([90])));
     live.chart.draw(&mut live.graph, SIZE).unwrap();
     assert_eq!(live.chart.draws(), before + 1, "one series has a new row");
@@ -182,7 +187,7 @@ fn a_forming_bar_draws_only_the_series_that_reads_it() {
 #[test]
 fn panning_back_in_time_stops_following_until_the_newest_bar_is_back() {
     let mut live = LiveChart::new();
-    // 20 pixels are one bar, the room there is.
+    // Dragging 20 pixels moves the chart one bar, which uses up its one bar of room.
     live.drag(100.0, 120.0);
     assert_eq!(live.shown(), Some((-10, 90)));
     assert_eq!(live.chart.chart.range, latest(20.0, 0.0), "at the edge");
@@ -324,24 +329,39 @@ fn closed_time_takes_no_bars() {
 
 #[test]
 fn a_measured_draw_settles_the_range_and_the_gutter_in_one_frame() {
-    // The closes in view are 5 digits long and those before them 1, so what the gutter fits
-    // depends on the range, and the range on the gutter.
-    let times = (0..200).map(|row| if row < 190 { row } else { row * 1_000 });
-    let mut live = LiveChart::with_rows(times);
-    live.send(Change::Reset(closes((0..200).map(|row| row * 1_000))));
-    let theme = Theme::default();
-    let first = live
-        .chart
-        .draw_measured(&mut live.graph, SIZE, &theme, &TEN_PX)
-        .unwrap();
+    // The labels are wider than the gutter a new view starts with, so the first pass changes the
+    // plot's width, and with it the range.
+    let mut live = LiveChart::with_rows((0..200).map(|row| row * 1_000));
+    let first = live.draw_measured();
     let newest = lines(&first)[0].last().unwrap().x;
     assert!(
         (plot_right(&first) - newest - 20.0).abs() < 1e-3,
         "one bar of room beside the gutter it drew: {newest}"
     );
-    let second = live
-        .chart
-        .draw_measured(&mut live.graph, SIZE, &theme, &TEN_PX)
-        .unwrap();
-    assert_eq!(second, first, "the next frame has nothing to correct");
+    assert_eq!(live.draw_measured(), first, "nothing left to correct");
+}
+
+#[test]
+fn a_gutter_that_shrinks_and_grows_back_shows_the_same_every_frame() {
+    // The nine newest closes have one digit and those before them seven. Beside narrow labels the
+    // plot shows some of the wide ones, and beside wide labels it shows none.
+    let mut live = LiveChart::with_rows((0..20).map(|row| row * 10));
+    let rows = live.graph.output(live.source.output(0)).unwrap().clone();
+    let closes = (0..20)
+        .map(|row| {
+            if row < 11 {
+                1_000_000.0
+            } else {
+                f64::from(row - 10)
+            }
+        })
+        .collect();
+    let mut columns = rows.columns().to_vec();
+    columns[1].values = achart_core::ColumnValues::F64(closes);
+    live.send(Change::Reset(Dataset::new(columns, Some("time")).unwrap()));
+    let first = live.draw_measured();
+    // Past two waits of a gutter that wants to shrink.
+    for frame in 1..80 {
+        assert_eq!(live.draw_measured(), first, "frame {frame}");
+    }
 }

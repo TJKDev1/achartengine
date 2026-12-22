@@ -130,18 +130,32 @@ fn without_a_step_or_a_plot_there_is_no_range() {
     );
 }
 
+/// Rows with `gaps` between them, the first at 0.
+fn spaced(gaps: impl IntoIterator<Item = i64>) -> Vec<Timestamp> {
+    let mut time = 0;
+    let mut times = vec![Timestamp(0)];
+    for gap in gaps {
+        time += gap;
+        times.push(Timestamp(time));
+    }
+    times
+}
+
+#[test]
+fn rows_without_a_regular_step_arent_followed() {
+    // Trades: 60 gaps, no two alike.
+    let times = spaced((1..=60).map(|trade| 1_000 + trade * trade));
+    assert_eq!(shown(latest(5.0, 4.0), &times, 100.0), None);
+    let newest = times.last().unwrap().0;
+    assert_eq!(
+        Latest::showing(&viewport(0, newest), &times, 100.0, None),
+        None,
+        "so a chart the user moved stays on its times"
+    );
+}
+
 #[test]
 fn a_bar_is_the_usual_step_of_the_recent_rows() {
-    /// Rows with `gaps` between them.
-    fn spaced(gaps: impl IntoIterator<Item = i64>) -> Vec<Timestamp> {
-        let mut time = 0;
-        let mut times = vec![Timestamp(0)];
-        for gap in gaps {
-            time += gap;
-            times.push(Timestamp(time));
-        }
-        times
-    }
     // One bar of 1 pixel on a 1-pixel plot shows exactly one step.
     let step = |times: &[Timestamp]| {
         let (start, end) = shown(latest(1.0, 0.0), times, 1.0).unwrap();
@@ -175,6 +189,8 @@ fn a_bar_is_the_usual_step_of_the_recent_rows() {
         "and 5 aren't"
     );
     assert_eq!(step(&spaced([0, 0, 10, 0])), 10, "rows at one time");
+    let at_one_time = [10; 9].into_iter().chain([0; 200]);
+    assert_eq!(step(&spaced(at_one_time)), 10, "many rows at one time");
 }
 
 #[test]
@@ -243,20 +259,108 @@ fn closed_time_takes_no_room() {
     );
 }
 
+/// Sessions of `minutes` each day for `days` days, and bars of `bar` minutes from each open.
+fn trading_days(days: i64, minutes: i64, bar: i64) -> (Sessions, Vec<Timestamp>) {
+    const MINUTE: i64 = HOUR / 60;
+    let sessions = (0..days)
+        .map(|day| Session {
+            open: Timestamp(day * 24 * HOUR),
+            close: Timestamp(day * 24 * HOUR + minutes * MINUTE),
+        })
+        .collect();
+    let times = (0..days)
+        .flat_map(|day| {
+            (0..minutes)
+                .step_by(usize::try_from(bar).unwrap())
+                .map(move |minute| Timestamp(day * 24 * HOUR + minute * MINUTE))
+        })
+        .collect();
+    (Sessions::new(sessions).unwrap(), times)
+}
+
+#[test]
+fn a_short_last_bar_of_the_day_doesnt_change_the_scale() {
+    let cases = [
+        (390, 60, "hourly bars in 6.5 hours"),
+        (390, 240, "4-hour bars in 6.5 hours"),
+        (510, 60, "hourly bars in 8.5 hours"),
+        (390, 45, "45-minute bars in 6.5 hours"),
+        (390, 390, "daily bars"),
+    ];
+    for (minutes, bar, case) in cases {
+        let (sessions, times) = trading_days(12, minutes, bar);
+        // From the second row on, whichever bar of the day is the newest.
+        for count in 2..=times.len() {
+            let step = super::bar_step(&times[..count], Some(&sessions));
+            assert_eq!(
+                step,
+                Some(super::to_f64(bar * HOUR / 60)),
+                "{case}, {count} rows"
+            );
+        }
+    }
+}
+
+#[test]
+fn rows_in_closed_time_dont_hide_the_step() {
+    let (sessions, mut times) = trading_days(3, 390, 5);
+    let close = times.last().unwrap().0;
+    times.extend((1..=200).map(|row| Timestamp(close + row * HOUR / 12)));
+    // A session after them, so the time they are in is closed.
+    let sessions = Sessions::new(
+        sessions
+            .iter()
+            .chain([Session {
+                open: Timestamp(72 * HOUR),
+                close: Timestamp(78 * HOUR),
+            }])
+            .collect(),
+    )
+    .unwrap();
+    assert_eq!(
+        super::bar_step(&times, Some(&sessions)),
+        Some(super::to_f64(HOUR / 12))
+    );
+}
+
+#[test]
+fn a_newest_bar_at_the_open_is_in_the_range() {
+    let (sessions, times) = trading_days(3, 390, 30);
+    // Up to the first bar of the third day.
+    let times = &times[..27];
+    let view = latest(5.0, 0.0)
+        .viewport(times, 100.0, Some(&sessions))
+        .unwrap();
+    assert_eq!(view.end(), Timestamp(48 * HOUR));
+    assert_eq!(
+        view.visible_rows(times),
+        6..27,
+        "20 bars back and the newest"
+    );
+    assert_eq!(
+        Latest::showing(&view, times, 100.0, Some(&sessions)),
+        Some(latest(5.0, 0.0)),
+        "and it reads back"
+    );
+}
+
 #[test]
 fn a_range_stays_inside_the_times_there_are() {
     let end = i64::MAX;
     let times = [Timestamp(end - 10), Timestamp(end)];
     assert_eq!(
         shown(latest(1.0, 5.0), &times, 100.0),
-        Some((end - 950, end)),
+        Some((end - 1_000, end)),
         "no room past the latest time"
     );
-    let (start, _) = shown(latest(1e-300, 0.0), &times, 100.0).unwrap();
-    assert_eq!(start, i64::MIN, "bars too thin to count");
+    assert_eq!(
+        shown(latest(1e-300, 0.0), &rows(3, 10), 100.0),
+        Some((20 - i64::MAX, 20)),
+        "bars too thin to count"
+    );
     assert_eq!(
         shown(latest(1e300, 0.0), &rows(3, 10), 100.0),
-        Some((20, 21)),
+        Some((19, 20)),
         "a bar wider than any plot still shows 1 ns"
     );
 }

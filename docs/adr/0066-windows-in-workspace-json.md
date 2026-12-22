@@ -444,8 +444,8 @@ A chart showed every row or a fixed range of times. An app couldn't open one on 
 a readable width, and a chart the user zoomed stopped following: the next bars came in past its
 right edge.
 
-**The range.** `Chart::range` is a `ChartRange` in place of `Chart::viewport`: `All`, what `None`
-meant, `Fixed` with a viewport, what `Some` meant, or `Latest`. A `Latest` holds the pixels from
+**The range.** `Chart::range`, a `ChartRange`, replaces `Chart::viewport`. `All` is the old `None`,
+`Fixed` is the old `Some(viewport)`, and `Latest` is new. A `Latest` holds the pixels from
 one bar to the next and the room to the right of the newest bar, in bars. It says how to find the
 range and holds no times. The options above refused a follow flag beside a range because the two
 can disagree, and one enum can't.
@@ -458,10 +458,18 @@ draws the chart's series again, as it does on a chart that shows every row.
 
 **The bars.** The rows of the series the crosshair snaps to say which bar is the newest and how
 much time one takes, so an indicator drawn ahead of the price doesn't pull the chart along. The
-time is the smallest gap between the newest 51 rows that isn't among the shortest tenth. The
-smallest gap of all would let one odd row, such as a day of 23 hours when the clocks change, set
-the scale of the whole chart. A chart with sessions counts open time alone. With fewer than two
-rows there is no gap, and the chart shows every row until there is.
+time is the smallest gap that more than a tenth of the last 50 gaps between rows are exactly as
+long as. The smallest gap of all would let one odd row, such as a day of 23 hours when the clocks
+change, set the scale of the whole chart.
+
+A chart with sessions counts open time alone, and takes only gaps with no closed time in them if it
+has any: the last bar of a day is often short, as the half hour that ends a 6.5-hour day of hourly
+bars, and so is the open time to the next day's first bar.
+
+Trades, and bars made by volume or range, have no gap that so many share. Following them at a width
+measured from their gaps would rescale the chart as rows come in. So a chart of such rows shows
+every row under `Latest`, and one the user moves gets a `Fixed` range, as before this change. The
+same goes for a chart with fewer than two rows.
 
 With too few rows to fill the plot, the bars keep their width and the left side stays empty. On a
 plot too narrow for the room, as after a split, the newest bar is at the left edge rather than out
@@ -469,8 +477,8 @@ of view.
 
 **Moving it.** After a pan, a zoom or a pinch, the range is `Latest` if the newest bar is still
 inside it, with the width and room the gesture left, and `Fixed` otherwise. That holds for a chart
-that showed every row too. So panning back to the newest bar follows it again, and a drag that
-moves nothing changes nothing. The room is never negative, since the newest bar would then be out
+that showed every row too, and panning back to the newest bar follows it again. A drag that moves
+nothing leaves the range as it was. The room is never negative, since the newest bar would then be out
 of view. Home sets `All`, as before.
 
 A `Viewport` may have a fixed y range, which `Latest` has no place for, so a range with one stays
@@ -482,8 +490,9 @@ scale, so they move as one.
 
 **The label gutters.** How many bars fit depends on the plot's width, which depends on the widest
 value label, which depends on the bars in view. A measured draw lays its panes out again when the
-gutters change under a `Latest` range. A gutter grows at once and shrinks only after 30 narrower
-frames, so the second pass nearly always settles, and a third is the last.
+gutters change under a `Latest` range. A gutter grows at once, so the second pass settles
+most draws. A gutter that shrinks, which takes 30 narrower frames, can bring wider labels into view
+and grow back, and the third and last pass settles that.
 
 **The format.** A `Latest` is written in `viewport` as `{"bar_width": 7.5, "room": 4.0}`; `null`
 and `{"start", "end", "y"}` keep their meaning, so a saved chart opens as it was. The version stays

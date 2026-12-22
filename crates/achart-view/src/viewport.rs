@@ -228,24 +228,6 @@ impl Viewport {
         }
     }
 
-    /// The range from `start` to `end`, in nanoseconds, or in session time if there are
-    /// `sessions`, cut to the times a `Timestamp` holds and at least 1 ns wide. `start` must not
-    /// be after `end`.
-    pub(crate) fn from_nanos((start, end): (i128, i128), sessions: Option<&Sessions>) -> Self {
-        let (earliest, latest) = sessions.map_or(TIMESTAMP_LIMITS, session_limits);
-        let start = start.max(earliest).min(latest - 1);
-        let end = end.max(start + 1).min(latest);
-        let mut range = Self {
-            start: to_timestamp(start),
-            end: to_timestamp(end),
-            y: YRange::Auto,
-        };
-        if let Some(sessions) = sessions {
-            range.set_session_range((start, end), sessions);
-        }
-        range
-    }
-
     /// The session times of the range's ends.
     fn session_range(&self, sessions: &Sessions) -> (i128, i128) {
         (

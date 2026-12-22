@@ -17,7 +17,7 @@ pub enum ChartRange {
     All,
     /// This range of times, whatever rows come in.
     Fixed(Viewport),
-    /// The newest rows, each bar as wide as it was, so a new bar moves the older ones left.
+    /// The newest rows at a fixed bar width, so a new bar moves the older ones left.
     Latest(Latest),
 }
 
@@ -61,7 +61,7 @@ impl Latest {
     ///
     /// [`LatestError::InvalidBarWidth`] if `bar_width` isn't finite and above zero, and
     /// [`LatestError::InvalidRoom`] if `room` isn't finite and at least zero. A negative room
-    /// would put the newest bar out of view, which a fixed range shows.
+    /// would put the newest bar out of view; use [`ChartRange::Fixed`] for that.
     pub fn new(bar_width: f64, room: f64) -> Result<Self, LatestError> {
         if !(bar_width.is_finite() && bar_width > 0.0) {
             return Err(LatestError::InvalidBarWidth);
@@ -92,8 +92,8 @@ impl Latest {
     /// rows to fill the plot, the range starts before the first one. On a plot too narrow for the
     /// room, the newest bar is at the left edge.
     ///
-    /// `None` if `times` has no two rows to take a step from, or `width` isn't finite and above
-    /// zero.
+    /// `None` if `times` has no regular step, as with fewer than two rows, or `width` isn't finite
+    /// and above zero.
     #[must_use]
     pub fn viewport(
         &self,
@@ -105,15 +105,22 @@ impl Latest {
             return None;
         }
         let step = bar_step(times, sessions)?;
-        let newest = nanos(*times.last()?, sessions);
+        let &last = times.last()?;
         let bars = width / self.bar_width;
-        let end = newest.saturating_add(rounded(self.room.min(bars) * step));
-        let start = end.saturating_sub(rounded(bars * step));
-        Some(Viewport::from_nanos((start, end), sessions))
+        let end = open_nanos(last, sessions).saturating_add(rounded(self.room.min(bars) * step));
+        // At least 1 ns, for a bar far wider than the plot.
+        let start = end.saturating_sub(rounded(bars * step).max(1));
+        let (start, end) = match sessions {
+            Some(sessions) => (sessions.time_at(start), sessions.end_at(end)),
+            None => (Timestamp(start), Timestamp(end)),
+        };
+        // A session's open has the session time of the close before it, which is where a range
+        // that ends at that time stops. The newest bar may be at the open.
+        Viewport::new(start, end.max(last)).ok()
     }
 
     /// The `Latest` that shows what `viewport` does, or `None` if the newest of `times` is outside
-    /// it, there is no step to measure a bar by, or it has a fixed y range, which this can't hold.
+    /// it, the rows have no regular step to measure a bar by, or it has a fixed y range, which this can't hold.
     /// The arguments are as for [`viewport`](Self::viewport).
     #[must_use]
     pub fn showing(
@@ -126,17 +133,15 @@ impl Latest {
             return None;
         }
         let step = bar_step(times, sessions)?;
-        let newest = nanos(*times.last()?, sessions);
-        let (start, end) = (
-            nanos(viewport.start(), sessions),
-            nanos(viewport.end(), sessions),
-        );
+        let newest = open_nanos(*times.last()?, sessions);
+        let start = open_nanos(viewport.start(), sessions);
+        let end = open_nanos(viewport.end(), sessions);
         if newest < start || end < newest {
             return None;
         }
         Self::new(
-            width * step / to_f64(end - start),
-            to_f64(end - newest) / step,
+            width * step / to_f64(end.saturating_sub(start)),
+            to_f64(end.saturating_sub(newest)) / step,
         )
         .ok()
     }
@@ -146,54 +151,59 @@ impl Latest {
 const RECENT_GAPS: usize = 50;
 
 /// The nanoseconds from one bar to the next in the newest rows of `times`, in open time if there
-/// are `sessions`.
+/// are `sessions`, or `None` if the rows have no regular step, as trades don't.
 ///
-/// It is the smallest gap that isn't among the shortest tenth of the last [`RECENT_GAPS`]. Longer
-/// gaps are bars that are missing, and a tenth may be shorter without changing the chart's scale,
-/// such as a day of 23 hours when the clocks change. Rows at one time have no gap between them.
+/// Missing bars make some gaps longer than a bar, and a few odd rows, such as a day of 23 hours
+/// when the clocks change, make some shorter. So a bar is the smallest gap that more than a tenth
+/// of the last [`RECENT_GAPS`] are exactly as long as. Rows at one time, or in closed time, have no
+/// gap between them and don't count.
 fn bar_step(times: &[Timestamp], sessions: Option<&Sessions>) -> Option<f64> {
-    let recent = times.len().saturating_sub(RECENT_GAPS + 1);
-    let gaps: Vec<i128> = times
-        .get(recent..)?
-        .windows(2)
-        .filter_map(|pair| {
-            let &[earlier, later] = pair else { return None };
-            Some(nanos(later, sessions) - nanos(earlier, sessions))
-        })
-        .filter(|&gap| gap > 0)
-        .collect();
+    let mut whole = Vec::new();
+    let mut cut = Vec::new();
+    for pair in times.windows(2).rev() {
+        let &[earlier, later] = pair else { continue };
+        let gap = open_nanos(later, sessions).saturating_sub(open_nanos(earlier, sessions));
+        if gap <= 0 {
+            continue;
+        }
+        if gap == later.0.saturating_sub(earlier.0) {
+            whole.push(gap);
+        } else {
+            cut.push(gap);
+        }
+        if whole.len() + cut.len() == RECENT_GAPS {
+            break;
+        }
+    }
+    // The last bar of a session is often shorter than the rest, and so is the open time to the
+    // next one. Only bars of a session or more have closed time in every gap.
+    let gaps = if whole.is_empty() { cut } else { whole };
     // Counting takes at most 2,500 steps and keeps a sort out of the lite `.wasm` (ADR 0068).
-    let is_long_enough =
-        |gap: i128| gaps.iter().filter(|&&other| other <= gap).count() > gaps.len() / 10;
+    let is_usual = |gap: i64| gaps.iter().filter(|&&other| other == gap).count() > gaps.len() / 10;
     gaps.iter()
         .copied()
-        .filter(|&gap| is_long_enough(gap))
+        .filter(|&gap| is_usual(gap))
         .min()
         .map(to_f64)
 }
 
 /// `time` in nanoseconds, or its session time if there are `sessions`.
-fn nanos(time: Timestamp, sessions: Option<&Sessions>) -> i128 {
-    match sessions {
-        Some(sessions) => sessions.session_nanos(time),
-        None => i128::from(time.0),
-    }
+fn open_nanos(time: Timestamp, sessions: Option<&Sessions>) -> i64 {
+    sessions.map_or(time.0, |sessions| sessions.session_time(time))
 }
 
 #[expect(
     clippy::cast_precision_loss,
     reason = "past 2^53 ns, 104 days, an end lands a few nanoseconds off, far below a pixel"
 )]
-const fn to_f64(nanos: i128) -> f64 {
+const fn to_f64(nanos: i64) -> f64 {
     nanos as f64
 }
 
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "the cast saturates, and the range is then cut to the times a `Timestamp` holds"
-)]
-fn rounded(nanos: f64) -> i128 {
-    libm::round(nanos) as i128
+/// `nanos` as a whole number, or the nearest an `i64` holds.
+#[expect(clippy::cast_possible_truncation, reason = "the cast saturates")]
+fn rounded(nanos: f64) -> i64 {
+    libm::round(nanos) as i64
 }
 
 #[cfg(test)]

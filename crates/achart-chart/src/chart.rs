@@ -41,6 +41,10 @@ const GUTTER_STEP: f64 = 8.0;
 /// Consecutive narrower measured frames before a y-axis gutter shrinks: half a second at 60 Hz,
 /// so panning past shorter labels keeps the plot steady.
 const GUTTER_SHRINK_FRAMES: u32 = 30;
+/// How often a measured draw lays its panes out to settle the gutters. A gutter grows at once, so
+/// the second pass settles most draws. The third is for one that shrinks, which brings wider
+/// labels into view and makes it grow back.
+const MAX_LAYOUT_PASSES: usize = 3;
 /// Base pixel size of [`LABEL_SIZE`] (`size.text-xs`), used to scale [`AXIS_WIDTH`] when a
 /// measured draw has no positive label measurements yet.
 const BASE_LABEL_SIZE: f64 = 10.0;
@@ -94,8 +98,11 @@ const DIVIDER_STROKE: Stroke = Stroke {
 /// axis, each pane's axes fitted to what their series declared (ADR 0065).
 ///
 /// It shows the graph's chart it was made for, in the range of a layout's [`Chart`], which the
-/// methods take: every row, as a new chart shows, a fixed range of times, or the newest rows at a
-/// fixed bar width, worked out from the rows and the plot's width each time (ADR 0066). Dragging with the primary button or one
+/// methods take. A new chart shows every row. It can also show a fixed range of times, or the
+/// newest rows at a fixed bar width, whose times are worked out from the rows and the plot's width
+/// at each draw (ADR 0066).
+///
+/// Dragging with the primary button or one
 /// finger pans, the wheel zooms around the pointer, two fingers zoom around their midpoint,
 /// Left and Right pan, `+` (or `=`) and `-` zoom around the middle, and Home shows every row
 /// again. A chart the user moves follows new rows while the newest one is in view, and stays on
@@ -793,27 +800,29 @@ impl ChartView {
     ) -> Result<bool, ChartError> {
         let plot = self.plot_pixels(area, chart.panes.panes());
         let shown = self.shown(graph, (id, chart), plot.0);
-        let mut viewport = shown;
+        let mut moved = shown;
         let redraw = match input {
-            Input::Pointer(event) => self.pointer_event(&mut viewport, event, plot)?,
-            Input::Wheel(event) => self.wheel(&mut viewport, event, plot)?,
-            Input::Touch(event) => self.touch(&mut viewport, event, plot)?,
+            Input::Pointer(event) => self.pointer_event(&mut moved, event, plot)?,
+            Input::Wheel(event) => self.wheel(&mut moved, event, plot)?,
+            Input::Touch(event) => self.touch(&mut moved, event, plot)?,
             Input::Key(event) => match key_action(event) {
                 None => false,
                 Some(KeyAction::Reset) => {
                     let before = mem::take(&mut chart.range);
                     return Ok(before != ChartRange::All);
                 }
-                Some(KeyAction::Pan(direction)) => self.pan_by_step(&mut viewport, direction),
-                Some(KeyAction::Zoom(factor)) => self.zoom_centered(&mut viewport, factor),
+                Some(KeyAction::Pan(direction)) => self.pan_by_step(&mut moved, direction),
+                Some(KeyAction::Zoom(factor)) => self.zoom_centered(&mut moved, factor),
             },
         };
-        // A gesture that moves nothing leaves the range as it was, so a click doesn't stop a
-        // chart that shows every row from doing so.
-        if let Some(moved) = viewport.filter(|_| viewport != shown) {
-            chart.range = self
-                .following(graph, (id, chart), &moved, plot.0)
-                .map_or(ChartRange::Fixed(moved), ChartRange::Latest);
+        // A click moves nothing, so a chart that shows every row keeps doing so.
+        if moved != shown
+            && let Some(moved) = moved
+        {
+            chart.range = match self.following(graph, (id, chart), &moved, plot.0) {
+                Some(latest) => ChartRange::Latest(latest),
+                None => ChartRange::Fixed(moved),
+            };
         }
         Ok(redraw)
     }
@@ -833,7 +842,7 @@ impl ChartView {
     }
 
     /// The range of times `chart` shows on a plot across `x`. A chart of the newest rows shows
-    /// every row until the series it measures its bars by has two.
+    /// every row while the series it measures its bars by has no regular step, as with one row.
     fn shown(&self, graph: &Graph, (id, chart): (ChartId, &Chart), x: Span) -> Option<Viewport> {
         let graph_chart = GraphChart { graph, chart: id };
         let latest = match chart.range {
@@ -1111,10 +1120,9 @@ impl ChartView {
         self.axis_widths.sync_context(labels);
         let panes = chart.panes.panes();
         let mut prepared = None;
-        // A chart of the newest rows shows as many as its plot has room for, and the labels of the
-        // values it shows set how wide the plot is. So when the gutters change, it lays out again.
-        // They only grow within a draw, a step at a time, so the second pass nearly always settles.
-        for _ in 0..3 {
+        // Under `ChartRange::Latest` the plot's width sets which bars show, their labels set the
+        // gutters, and the gutters set the plot's width. So lay out again until the width holds.
+        for _ in 0..MAX_LAYOUT_PASSES {
             let (x, y) = self.plot_pixels(area, panes);
             let Some(viewport) = self.shown(reading.graph, (reading.chart, chart), x) else {
                 self.axis_widths.clear_gutters();
