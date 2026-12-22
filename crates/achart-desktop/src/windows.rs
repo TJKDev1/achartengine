@@ -34,7 +34,7 @@ use achart_draw::{Command, Dash, Length, Paint, Point, Stroke};
 use achart_host::{Bus, Chord, Listener, MAX_LAYER_BYTES};
 use achart_view::{
     Area, Beside, Chart, ChartId, ChartLayout, ChartLayoutError, ChartRange, Direction, Divider,
-    LayoutNode, LinkGroup, SplitId,
+    LayoutNode, LinkGroup, PaneId, PaneLayout, SplitId,
 };
 use achart_workspace::{
     MAX_WINDOW_KEY, SavedTheme, SavedWindow, ThemeScope, WindowFrame, WindowsError, check_windows,
@@ -233,6 +233,8 @@ pub struct Windows {
     symbols: Listener,
     /// The theme the windows' and charts' layers lie on, once the app gives one.
     stack: Option<ThemeStack>,
+    /// The panes of a chart the shell makes.
+    new_chart_panes: PaneLayout,
     /// Actions the shell asked the app to perform during host calls, until the app takes them.
     effects: Vec<ShellEffect>,
     /// Chords the host intercepts before any shell receives key input (ADR 0064).
@@ -628,6 +630,7 @@ impl Windows {
             crosshairs: bus.listen(Crosshair::TOPIC),
             symbols: bus.listen(SymbolChange::TOPIC),
             stack: None,
+            new_chart_panes: PaneLayout::default(),
             effects: Vec::new(),
             reserved_chords: ReservedChords::default(),
             primary: PrimaryModifier::of_this_platform(),
@@ -678,6 +681,7 @@ impl Windows {
             symbols: bus.listen(SymbolChange::TOPIC),
             bus,
             stack: None,
+            new_chart_panes: PaneLayout::default(),
             effects: Vec::new(),
             reserved_chords: ReservedChords::default(),
             primary: PrimaryModifier::of_this_platform(),
@@ -1509,6 +1513,84 @@ impl Windows {
         Ok(true)
     }
 
+    /// Replaces the panes of the chart `chart` in the window `key`, and returns whether they
+    /// changed.
+    ///
+    /// The change is one step of the graph's undo history. If the app has a group open, the change
+    /// joins it, so adding a pane and the series in it can be undone together.
+    ///
+    /// If `panes` leaves out a pane the chart had, the graph removes that pane's drawings and takes
+    /// the pane out of every series' placements ([`Graph::remove_pane`]). An undo restores both.
+    ///
+    /// A series placed on an axis the chart doesn't have isn't drawn. Before removing an axis from
+    /// a pane that stays, move its series to another axis.
+    ///
+    /// # Errors
+    ///
+    /// [`WindowError::NoSuchWindow`] if the window isn't open, and [`WindowError::Layout`] if the
+    /// window or the graph has no such chart. Nothing changes then.
+    pub fn set_panes(
+        &mut self,
+        host: &mut Host,
+        key: WindowKey,
+        chart: ChartId,
+        panes: PaneLayout,
+    ) -> Result<bool, WindowError> {
+        let window = self
+            .open
+            .get_mut(&key)
+            .ok_or(WindowError::NoSuchWindow(key))?;
+        let old = window
+            .layout
+            .as_ref()
+            .and_then(|layout| layout.chart(chart))
+            .filter(|_| host.graph().chart(chart).is_some())
+            .ok_or(ChartLayoutError::NoSuchChart(chart))?;
+        // The layouts themselves also differ in the ids they give out next.
+        if old.panes.panes() == panes.panes() {
+            return Ok(false);
+        }
+        let gone: Vec<PaneId> = old
+            .panes
+            .panes()
+            .iter()
+            .map(|pane| pane.id)
+            .filter(|&id| panes.pane(id).is_none())
+            .collect();
+        // A divider drag in progress gets its own undo step.
+        let _ended = end_divider_drag(window, key, host.graph_mut());
+        let before = window.layout.clone();
+        if let Some(state) = window
+            .layout
+            .as_mut()
+            .and_then(|layout| layout.chart_mut(chart))
+        {
+            state.panes = panes;
+        }
+        host.forget_drawing_panes(chart, &gone);
+        let relaid = [Relaid::new(key, before, window.layout.as_ref())];
+        let graph = host.graph_mut();
+        graph.begin_group();
+        for &pane in &gone {
+            // This can't fail: the graph has the chart. Every removal records the same edit of the
+            // whole layout, which is safe to apply more than once.
+            let _removed = graph.remove_pane(chart, pane, layout_edit(&relaid));
+        }
+        if gone.is_empty() {
+            record(graph, &relaid);
+        }
+        graph.end_group();
+        Ok(true)
+    }
+
+    /// Sets the panes that charts made by the shell start with, whether in a split or a new window.
+    ///
+    /// Until the app calls this, they start with the default single pane. Existing charts keep
+    /// theirs.
+    pub fn set_new_chart_panes(&mut self, panes: PaneLayout) {
+        self.new_chart_panes = panes;
+    }
+
     /// Acts on `input` in the window `key`, of `size`, and says whether the windows should draw
     /// again and whether a chart or a panel used it. Other windows may have changed too, once
     /// the bus delivers the crosshair this publishes and [`receive`](Self::receive) applies it.
@@ -2246,9 +2328,14 @@ impl Relaid {
     }
 }
 
-/// Records an app edit that gives each window of `relaid` its layout after, and takes it back
-/// to its layout before.
+/// Records the [`layout_edit`] of `relaid`.
 fn record(graph: &mut Graph, relaid: &[Relaid]) {
+    graph.app_edit(layout_edit(relaid));
+}
+
+/// The app edit that gives each window of `relaid` its layout after, and takes it back to its
+/// layout before.
+fn layout_edit(relaid: &[Relaid]) -> AppEdit {
     let side = |after: bool| {
         let layouts: Vec<(WindowKey, Option<ChartLayout>)> = relaid
             .iter()
@@ -2259,10 +2346,10 @@ fn record(graph: &mut Graph, relaid: &[Relaid]) {
             .collect();
         edit::encode(&layouts)
     };
-    graph.app_edit(AppEdit {
+    AppEdit {
         apply: side(true),
         take_back: side(false),
-    });
+    }
 }
 
 /// `layout` with every chart showing every row.

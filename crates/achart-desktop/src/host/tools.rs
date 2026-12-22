@@ -3,7 +3,7 @@
 
 use achart_abi::shell::ToolPlugin;
 use achart_chart::DrawingPane;
-use achart_core::{ChartId, Graph};
+use achart_core::{ChartId, Graph, PaneId};
 use achart_draw::Command;
 use achart_draw::input::{Input, Key, KeyState, NamedKey};
 use achart_host::manifest::Role;
@@ -207,6 +207,14 @@ impl Host {
         false
     }
 
+    /// Forgets the frames of the panes `gone`, which `id` no longer has, so that no drawing lands on
+    /// one before the next draw. A drawing in progress on one ends at its next input.
+    pub(crate) fn forget_drawing_panes(&mut self, id: ChartId, gone: &[PaneId]) {
+        if let Some(chart) = self.drawings.charts.get_mut(&id) {
+            chart.panes.retain(|pane| !gone.contains(&pane.pane));
+        }
+    }
+
     pub(crate) fn drawing_captured(&self, id: ChartId) -> bool {
         self.drawings
             .charts
@@ -273,9 +281,8 @@ impl Host {
 
 #[cfg(test)]
 mod tests {
-    use super::{ChartId, DrawingPane, Drawings, Graph};
+    use super::{ChartId, DrawingPane, Drawings, Graph, PaneId};
     use achart_chart::Size;
-    use achart_core::PaneId;
 
     #[test]
     fn export_does_not_replace_the_editors_hit_frames() {

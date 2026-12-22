@@ -12,7 +12,7 @@ use achart_draw::input::{Key, Modifiers, NamedKey};
 use achart_draw::theme::ColorToken;
 use achart_host::{Chord, ChordKey, Commands, Keybinding, read_manifest, with_section};
 use achart_ui::Icon;
-use achart_view::{OffsetChange, ZoneOffsets};
+use achart_view::{OffsetChange, PaneLayout, ZoneOffsets};
 
 use super::calls::{attach_price_series, show_close};
 use super::{App, SHELL, key_press, moved, press, release};
@@ -712,6 +712,40 @@ fn drawing_tool_creates_selects_moves_and_deletes_on_its_chart() {
     assert_ne!(app.host.graph().drawing(id).unwrap().state, original);
     assert!(app.input(key, &delete).used);
     assert_eq!(app.host.graph().drawings().count(), 0);
+}
+
+#[test]
+fn no_drawing_lands_on_a_pane_the_app_just_removed() {
+    let mut app = app_with_trendline("shell-draw-on-removed-pane");
+    let (key, chart) = app.chart_window();
+    let walk = attach_price_series(&mut app, chart);
+    let one = PaneLayout::default();
+    let mut two = one.clone();
+    let (pane, axis) = two.add_pane(1, 1.0).unwrap();
+    let set_panes = |app: &mut App, panes: &PaneLayout| {
+        app.windows
+            .set_panes(&mut app.host, key, chart, panes.clone())
+            .unwrap()
+    };
+    // Draws a line in the lower half, without a frame in between, and counts the drawings.
+    let draw_line = |app: &mut App| {
+        app.host.set_active_tool(Some(TRENDLINE)).unwrap();
+        app.input(key, &press(100.0, 300.0));
+        app.input(key, &moved(220.0, 310.0));
+        app.input(key, &release(220.0, 310.0));
+        app.host.graph().drawings().count()
+    };
+    assert!(set_panes(&mut app, &two));
+    show_close(&mut app, chart, walk);
+    let graph = app.host.graph_mut();
+    let (id, _, series) = graph.series_in_pane(chart, PaneId(0)).last().unwrap();
+    let mut lower = series.clone();
+    (lower.placements[0].pane, lower.placements[0].axis) = (pane, axis);
+    graph.set_series(id, lower).unwrap();
+    app.draw(key);
+    assert_eq!(draw_line(&mut app), 1, "the lower pane takes a line");
+    assert!(set_panes(&mut app, &one));
+    assert_eq!(draw_line(&mut app), 0, "the pane went with its line");
 }
 
 #[test]
