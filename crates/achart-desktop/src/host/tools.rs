@@ -43,10 +43,14 @@ impl Host {
             deadline_ticks: None,
         };
         let instance = self.runtime.instantiate(&module, limits, NoHostCalls)?;
-        let name = manifest.display_name().to_owned();
+        let listing = ToolPlugin {
+            name: manifest.display_name().to_owned(),
+            icon: manifest.icon,
+            plugin: manifest.id.clone(),
+        };
         let id = manifest.id;
         let tool = PluginTool::new(instance, &id, FUEL_PER_REQUEST);
-        self.drawings.plugins.insert(id.clone(), (name, tool));
+        self.drawings.plugins.insert(id.clone(), (listing, tool));
         self.forget_removal_if_back(&id);
         Ok(id)
     }
@@ -89,15 +93,12 @@ impl Host {
         self.active_tool.as_deref()
     }
 
-    /// Each loaded tool plugin, by id, with its display name, as Installed lists them.
+    /// Each loaded tool plugin, by id, with its display name and icon, as Installed lists them.
     pub(super) fn tool_list(&self) -> Vec<ToolPlugin> {
         self.drawings
             .plugins
-            .iter()
-            .map(|(id, (name, _))| ToolPlugin {
-                plugin: id.clone(),
-                name: name.clone(),
-            })
+            .values()
+            .map(|(listing, _)| listing.clone())
             .collect()
     }
 }
@@ -109,7 +110,8 @@ type LoadedTool = PluginTool<WasmtimePlugin<NoHostCalls>>;
 
 #[derive(Default)]
 pub(crate) struct Drawings {
-    pub(super) plugins: BTreeMap<String, (String, LoadedTool)>,
+    /// Each loaded tool plugin by id, with what Installed says of it.
+    pub(super) plugins: BTreeMap<String, (ToolPlugin, LoadedTool)>,
     pub(super) charts: BTreeMap<ChartId, ChartEditor>,
 }
 

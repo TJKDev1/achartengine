@@ -708,6 +708,7 @@ fn the_shell_selects_only_an_available_tool_while_acting_for_the_user() {
     list.tools.push(ToolPlugin {
         plugin: "line".into(),
         name: "Line".into(),
+        icon: None,
     });
     let mut fixture = Fixture::new(&[handled(), ShellResponse::Done, handled(), handled()]);
     fixture.calls(vec![
@@ -749,6 +750,7 @@ fn the_tool_call_respects_the_matching_app_commands_availability() {
         list.tools.push(ToolPlugin {
             plugin: "line".into(),
             name: "Line".into(),
+            icon: None,
         });
         let mut other = list.commands[1].clone();
         other.id = "tool.use.line".into();

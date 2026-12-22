@@ -456,8 +456,9 @@ impl<'a, T, M> !core::panic::unwind_safe::RefUnwindSafe for achart_ui::Handler<'
 impl<'a, T, M> !core::panic::unwind_safe::UnwindSafe for achart_ui::Handler<'a, T, M>
 pub struct achart_ui::Icon(_)
 impl achart_ui::Icon
-pub const achart_ui::Icon::ALL: [Self; 29]
+pub const achart_ui::Icon::ALL: [Self; 31]
 pub const achart_ui::Icon::BRUSH: Self
+pub const achart_ui::Icon::CANDLES: Self
 pub const achart_ui::Icon::CHAT: Self
 pub const achart_ui::Icon::CHEVRON_DOWN: Self
 pub const achart_ui::Icon::CHEVRON_RIGHT: Self
@@ -468,6 +469,7 @@ pub const achart_ui::Icon::FIBONACCI: Self
 pub const achart_ui::Icon::FILE: Self
 pub const achart_ui::Icon::HORIZONTAL_LINE: Self
 pub const achart_ui::Icon::LAYERS: Self
+pub const achart_ui::Icon::LINE: Self
 pub const achart_ui::Icon::MAGNET: Self
 pub const achart_ui::Icon::MOON: Self
 pub const achart_ui::Icon::MORE: Self
@@ -486,6 +488,7 @@ pub const achart_ui::Icon::SYMBOL: Self
 pub const achart_ui::Icon::TEXT: Self
 pub const achart_ui::Icon::TREND_LINE: Self
 pub const achart_ui::Icon::WARNING: Self
+pub fn achart_ui::Icon::from_name(&str) -> core::option::Option<Self>
 pub const fn achart_ui::Icon::name(self) -> &'static str
 impl core::clone::Clone for achart_ui::Icon
 pub fn achart_ui::Icon::clone(&self) -> Self

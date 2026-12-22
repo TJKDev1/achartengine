@@ -14,6 +14,7 @@ const SMA: StaticManifest = StaticManifest {
     roles: &[Role::Compute],
     permissions: &[],
     name: None,
+    icon: None,
 };
 
 const EVERY_PERMISSION: StaticManifest = StaticManifest {
@@ -36,6 +37,7 @@ const EVERY_PERMISSION: StaticManifest = StaticManifest {
         StaticPermission::UserHosts,
     ],
     name: None,
+    icon: None,
 };
 
 /// Encodes `manifest` at run time, without its check, so tests can encode bad manifests too.
@@ -78,6 +80,7 @@ fn a_manifest_survives_a_round_trip() {
                 Permission::UserHosts,
             ],
             name: None,
+            icon: None,
         })
     );
 }
@@ -416,10 +419,10 @@ fn decode_refuses_a_bad_id_or_version() {
 #[test]
 fn decode_refuses_other_shapes_and_trailing_bytes() {
     assert_eq!(malformed_at(&[0x94, 11]), 0, "an array of 4");
-    let mut seven_fields = encode(&SMA);
-    seven_fields[0] = 0x97;
-    seven_fields.extend_from_slice(&[0xa1, b'a', 0xc0]);
-    assert_eq!(malformed_at(&seven_fields), 0, "an array of 7");
+    let mut eight_fields = encode(&SMA);
+    eight_fields[0] = 0x98;
+    eight_fields.extend_from_slice(&[0xa1, b'a', 0xa1, b'i', 0xc0]);
+    assert_eq!(malformed_at(&eight_fields), 0, "an array of 8");
     let mut six_with_nil = encode(&SMA);
     let name_at = six_with_nil.len();
     six_with_nil[0] = 0x96;
@@ -568,6 +571,52 @@ fn a_named_manifest_uses_six_fields_and_round_trips() {
         "achart.sma",
         "display_name falls back to id"
     );
+}
+
+#[test]
+fn an_icon_is_the_seventh_field_after_the_name_or_nil() {
+    const NAMED: StaticManifest = SMA.with_name("SMA").with_icon("line");
+    const UNNAMED: StaticManifest = SMA.with_icon("line");
+    let cases: [(StaticManifest, Option<&str>, &[u8]); 2] = [
+        (NAMED, Some("SMA"), b"\xa3SMA\xa4line"),
+        (UNNAMED, None, b"\xc0\xa4line"),
+    ];
+    for (manifest, name, tail) in cases {
+        let mut expected = encode(&SMA);
+        expected[0] = 0x97;
+        expected.extend_from_slice(tail);
+        let bytes = encode(&manifest);
+        assert_eq!(bytes, expected, "{name:?}");
+        assert_eq!(manifest.check(), Ok(()), "{name:?}");
+        let decoded = Manifest::decode(&bytes).unwrap();
+        assert_eq!(decoded.name.as_deref(), name, "{name:?}");
+        assert_eq!(decoded.icon.as_deref(), Some("line"), "{name:?}");
+    }
+    let named = Manifest::decode(&encode(&SMA.with_name("SMA"))).unwrap();
+    assert_eq!(named.icon, None, "a 6-field manifest has no icon");
+}
+
+#[test]
+fn any_well_formed_icon_name_decodes_but_a_path_doesnt() {
+    let newer = SMA.with_icon("from-a-newer-set");
+    let decoded = Manifest::decode(&encode(&newer)).unwrap();
+    assert_eq!(decoded.icon.as_deref(), Some("from-a-newer-set"));
+
+    // The nil name is the byte after the 5 fields, and the icon follows it.
+    let icon_at = encode(&SMA).len() + 1;
+    for bad in ["", "icons/line.svg", "..\\line", "Line", "a b"] {
+        let manifest = SMA.with_icon(bad);
+        let message = manifest.check().unwrap_err();
+        assert!(
+            message.contains("the icon's name"),
+            "{message:?} for {bad:?}"
+        );
+        assert_eq!(malformed_at(&encode(&manifest)), icon_at, "{bad:?}");
+    }
+    let mut nil_icon = encode(&SMA.with_icon("a"));
+    nil_icon.truncate(icon_at);
+    nil_icon.push(0xc0);
+    assert_eq!(malformed_at(&nil_icon), icon_at, "a nil icon");
 }
 
 #[test]
