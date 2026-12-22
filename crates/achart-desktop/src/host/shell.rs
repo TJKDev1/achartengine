@@ -20,11 +20,11 @@ use achart_draw::theme::Theme;
 use achart_host::manifest::Role;
 use achart_host::{
     Commands, Grants, HostServices, Invocation, InvokeError, InvokedBy, Limits, Measure,
-    PluginShell, Runtime, ShellActions, ShellCallError, ShellFailure,
+    PluginError, PluginShell, Runtime, ShellActions, ShellCallError, ShellFailure,
 };
 use achart_host_wasmtime::WasmtimePlugin;
 
-use super::panel::{PanelTheme, ViewWatch};
+use super::panel::{HUNG_VIEW_TICKS, LateViews, PanelTheme, ViewWatch};
 use super::{CHART_TYPE_COMMAND, FUEL_PER_REQUEST, Host, MEMORY_BYTES};
 use crate::DesktopError;
 use crate::keymap::{CommandRef, Keymap, Owner, Platform, chord_label};
@@ -178,6 +178,7 @@ pub(crate) struct HostedShell {
     installed: Option<Installed>,
     /// Whether the shell's Views stop at the host's [`ViewWatch`].
     watched: bool,
+    late_views: LateViews,
     /// Each window's last View and its answer. A Theme, an Installed, a command and an Input
     /// answered with redraw empty it, since one instance arranges every window.
     views: BTreeMap<WindowId, CachedView>,
@@ -243,7 +244,7 @@ impl Host {
     /// each window forget the items and input of the one before. When `state` is `Some`, it is
     /// also stored in the session's shell-state map so restarting the shell uses it.
     ///
-    /// Each View stops after 16 ms, besides its fuel, once the app has called
+    /// Besides the fuel limit, a View's call is stopped after 2 s once the app has called
     /// [`watch_views`](Self::watch_views), as [`run_windows`](crate::run_windows) does.
     ///
     /// # Errors
@@ -530,6 +531,7 @@ impl Host {
             themed: None,
             installed: None,
             watched: false,
+            late_views: LateViews::default(),
             views: BTreeMap::new(),
             generation: self.shell_generation,
             #[cfg(test)]
@@ -1118,8 +1120,7 @@ impl Host {
         }
         let shell = hosted.shell.as_mut()?;
         if watch.is_some() && !hosted.watched {
-            // Every View then stops at the first tick of the watch after its call starts.
-            hosted.watched = shell.set_view_deadline(1).is_ok();
+            hosted.watched = shell.set_view_deadline(HUNG_VIEW_TICKS).is_ok();
         }
         let window = view.window;
         let fresh = hosted
@@ -1127,11 +1128,12 @@ impl Host {
             .get(&window)
             .is_some_and(|cached| cached.asked == view);
         if !fresh {
-            let answer = {
-                let _armed = watch.filter(|_| hosted.watched).map(ViewWatch::arm);
-                shell.view(view.clone())
-            };
+            let watch = watch.filter(|_| hosted.watched);
+            let (answer, ticks) = ViewWatch::run(watch, || shell.view(view.clone()));
             hosted.failed = shell.failed().cloned();
+            let hung = hosted.failed == Some(ShellFailure::Trapped(PluginError::DeadlineExceeded));
+            let logs = self.logs.written_by(&hosted.plugin);
+            hosted.late_views.note(ticks, hung, &logs);
             // An error answer to a View fails the shell, so there is no last list to keep.
             let viewed = answer.ok()?;
             self.shell_version = self.shell_version.wrapping_add(1);

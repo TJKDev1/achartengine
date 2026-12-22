@@ -44,13 +44,15 @@ use crate::{DesktopError, Preferences, PreferencesError};
 use factory::Linked;
 #[cfg(test)]
 pub(crate) use panel::Estimate;
+#[cfg(test)]
+pub(crate) use panel::HUNG_VIEW_TICKS;
 use panel::ViewWatch;
 pub(crate) use panel::{PanelFrame, PanelTheme};
 use series::SeriesKind;
 pub use settings_stack::{
     AddToChart, AddToChartError, AddedToChart, ChartReset, DefaultsError, EntryError,
-    FormWithoutNode, LayerTarget, Narrower, OpenEntry, OpenedEntry, PaneChoice, PluginForm,
-    PreferencesUndoError, StackError, Subject, TargetScope, Variant, YourDefaults,
+    FormWithoutNode, LayerTarget, LoadUpgrade, Narrower, OpenEntry, OpenedEntry, PaneChoice,
+    PluginForm, PreferencesUndoError, StackError, Subject, TargetScope, Variant, YourDefaults,
 };
 
 /// The fuel each request to a plugin gets: its budget of WebAssembly instructions. It is ten
@@ -107,6 +109,8 @@ pub struct Host {
     /// What the latest opened workspace couldn't load, which each save keeps.
     pub(crate) left_out: LeftOut,
     pub(crate) workspace_file: WorkspaceFile,
+    /// Outcomes of the settings upgrades that loads ran, until the app takes them.
+    pub(crate) load_upgrades: Vec<LoadUpgrade>,
     /// The plugins [`unload_plugin_keeping`](Self::unload_plugin_keeping) unloaded, by id, with
     /// their display names, until each loads again.
     removed: BTreeMap<String, String>,
@@ -130,7 +134,7 @@ pub struct Host {
     /// when panels' measure calls fail.
     measurer: Option<Rc<TextMeasurer>>,
     fonts: Registries,
-    /// Stops a panel's or the shell's View after 16 ms, once the app asks for it with
+    /// Stops a panel's or the shell's hung View and logs a late one, once the app asks for it with
     /// [`watch_views`](Self::watch_views).
     view_watch: Option<ViewWatch>,
     /// The folder or share dialog the app asked for, until it has the answer (#478, #599).
@@ -220,6 +224,7 @@ impl ReadPlugin {
 }
 
 /// A plugin's compiled module and what was read from it, with the user's approval.
+#[derive(Clone)]
 struct Loaded {
     module: <WasmtimeRuntime as Runtime>::Module,
     manifest: Manifest,
@@ -290,6 +295,7 @@ impl Host {
             links: BTreeMap::new(),
             left_out: LeftOut::default(),
             workspace_file: WorkspaceFile::default(),
+            load_upgrades: Vec::new(),
             removed: BTreeMap::new(),
             unreached: Vec::new(),
             series_kinds: BTreeMap::new(),
@@ -363,6 +369,11 @@ impl Host {
     /// needs that no plugin loaded so far provides. So do its commands (ADR 0052), which
     /// [`Bus::commands`] lists for a [`Keymap`](crate::Keymap).
     ///
+    /// Nodes the workspace kept without the plugin start again. If the workspace holds another
+    /// settings version of the plugin, the load first migrates it outside undo history, and
+    /// [`take_load_upgrades`](Self::take_load_upgrades) reports the changes or why the nodes
+    /// stayed unbuilt.
+    ///
     /// # Errors
     ///
     /// [`DesktopError::Plugin`] if the manifest, settings schema, services or commands don't
@@ -384,7 +395,7 @@ impl Host {
         let read = ReadPlugin::from_wasm(wasm)?;
         self.refuse_taken_id(&read.manifest.id)?;
         let module = self.runtime.load(wasm)?;
-        Ok(self.install_plugin(read, module, approved.to_vec()))
+        Ok(self.install_new_plugin(read, module, approved.to_vec()))
     }
 
     /// Refuses a load of plugin `id` while one is loaded or compiling under that id.
@@ -398,6 +409,35 @@ impl Host {
         Ok(())
     }
 
+    /// Installs a plugin that wasn't loaded, first migrating what the workspace kept from
+    /// another settings version of it. If the migration fails, the plugin loads for new nodes.
+    fn install_new_plugin(
+        &mut self,
+        read: ReadPlugin,
+        module: <WasmtimeRuntime as Runtime>::Module,
+        approved: Vec<Permission>,
+    ) -> String {
+        let id = read.manifest.id.clone();
+        let outdated = read
+            .schema
+            .as_ref()
+            .is_some_and(|schema| self.nodes_need_upgrade(&id, schema));
+        if !outdated {
+            return self.install_plugin(read, module, approved);
+        }
+        let candidate = read.compiled(module, approved);
+        let result = self.upgrade_nodes(candidate.clone());
+        let installed = result.is_ok();
+        self.load_upgrades.push(LoadUpgrade {
+            plugin: id.clone(),
+            result,
+        });
+        if installed {
+            return id;
+        }
+        self.install_compiled(candidate)
+    }
+
     /// Puts the plugin `read` describes, compiled to `module`, among the loaded ones, with its
     /// services and commands on the bus, and returns its id.
     fn install_plugin(
@@ -406,7 +446,10 @@ impl Host {
         module: <WasmtimeRuntime as Runtime>::Module,
         approved: Vec<Permission>,
     ) -> String {
-        let candidate = read.compiled(module, approved);
+        self.install_compiled(read.compiled(module, approved))
+    }
+
+    fn install_compiled(&mut self, candidate: Loaded) -> String {
         // Ordinary loads and same-version reloads make services and commands available
         // during Init. A migration must wait until the graph accepts the new nodes.
         self.register_plugin(&candidate);
@@ -645,6 +688,7 @@ impl Host {
             links: BTreeMap::new(),
             left_out: LeftOut::default(),
             workspace_file: WorkspaceFile::default(),
+            load_upgrades: Vec::new(),
             removed: BTreeMap::new(),
             unreached: Vec::new(),
             series_kinds: BTreeMap::new(),

@@ -30,6 +30,8 @@ const INSPECT_TOLERANCE: f32 = 2.0;
 pub enum Part {
     /// The fill behind the whole chart.
     Background,
+    /// The lines behind the series at the axes' ticks.
+    Grid,
     /// A series' list, clipped to its pane.
     Series(SeriesId),
     /// The value labels of a pane's axes.
@@ -48,7 +50,11 @@ impl Part {
     pub const fn series(self) -> Option<SeriesId> {
         match self {
             Self::Series(series) | Self::Legend(series) => Some(series),
-            Self::Background | Self::ValueLabels(_) | Self::PaneDividers | Self::TimeLabels => None,
+            Self::Background
+            | Self::Grid
+            | Self::ValueLabels(_)
+            | Self::PaneDividers
+            | Self::TimeLabels => None,
         }
     }
 }

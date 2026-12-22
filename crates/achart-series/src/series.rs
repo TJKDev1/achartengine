@@ -63,11 +63,28 @@ pub struct Bound {
     pub inputs: Vec<Schema>,
     /// The columns the series' axis fits, and values it must include.
     pub fit: AxisFit,
-    /// The values a legend shows at the crosshair, in order.
+    /// The values a legend shows at the crosshair, in order. [`main_value`](Self::main_value)
+    /// picks the one to show alone.
     pub legend: Vec<LegendValue>,
 }
 
 impl Bound {
+    /// The legend value to show where a chart has room for only one, such as the corner readout.
+    ///
+    /// It is the value of the column named `close`, or the first value if the legend has no
+    /// `close`: taking the first alone would give a candle's open. `None` if the legend is
+    /// empty.
+    ///
+    /// A series plugin sets its main value the same way: it shows a `close`, or lists its main
+    /// value first.
+    #[must_use]
+    pub fn main_value(&self) -> Option<&LegendValue> {
+        self.legend
+            .iter()
+            .find(|value| value.column == "close")
+            .or_else(|| self.legend.first())
+    }
+
     /// Checks that `outputs`, the schemas of the outputs bound to the series' inputs in order,
     /// give what the series reads, with the rule a connection follows (DESIGN §6.2). A host
     /// checks after each bind and after each edit that changes the outputs' schemas, and draws
