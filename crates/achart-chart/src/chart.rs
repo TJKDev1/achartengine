@@ -1441,12 +1441,14 @@ impl ChartView {
     /// What a shell's corner readout shows for `chart`: the first series' value and its change
     /// since a reference: the previous session's close, a day before or the row before.
     ///
-    /// The value is the first one the legend of the first series of the first pane shows, at
-    /// the crosshair or at the last row, written as the legend writes it, with the column's
-    /// decimals (ADR 0076) and at least the decimals its axis showed on the last draw; the
-    /// change's amount takes the same format. `chart` is the graph's chart's id with its state
-    /// in the layout, drawn in `area` (ADR 0064). `None` if no series of the first pane has a
-    /// legend.
+    /// The value is the [`Bound::main_value`] of the first series of the first pane that has a
+    /// legend, such as a candle's close. It is read at the crosshair, or at the last row without
+    /// one. It is written as the legend writes it, with the column's decimals (ADR 0076) and at
+    /// least the decimals its axis showed on the last draw; the change's amount takes the same
+    /// format.
+    ///
+    /// `chart` is the graph's chart's id with its state in the layout, drawn in `area`
+    /// (ADR 0064). `None` if no series of the first pane has a legend.
     ///
     /// # Errors
     ///
@@ -1469,7 +1471,7 @@ impl ChartView {
         let first = graph
             .series_in_pane(id, pane.id)
             .find_map(|(series_id, on, placed)| {
-                let value = series.bound(series_id)?.legend.first()?.clone();
+                let value = series.bound(series_id)?.main_value()?;
                 Some((value, on, placed))
             });
         let Some((value, on, placed)) = first else {
