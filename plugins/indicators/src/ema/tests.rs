@@ -7,6 +7,7 @@ use achart_core::{
     Change, ColumnMeta, ConnectError, Dataset, Graph, Licence, LicenceRule, NodeId, Precision,
     Timestamp, Unit,
 };
+use achart_indicator_maths::Indicator as _;
 use alloc::boxed::Box;
 use alloc::rc::Rc;
 use alloc::string::String;
@@ -67,9 +68,11 @@ fn sent_after_first_bars(batch: Vec<Change>) -> Vec<Change> {
 }
 
 #[test]
-fn the_period_must_be_positive() {
+fn the_period_runs_from_one_to_the_cap() {
     assert!(Ema::new("close", 0).is_none(), "period 0");
     assert!(Ema::new("close", 1).is_some(), "period 1");
+    assert!(Ema::new("close", 10_000).is_some(), "the cap");
+    assert!(Ema::new("close", 10_001).is_none(), "past the cap");
 }
 
 #[test]
@@ -209,28 +212,33 @@ fn it_needs_the_column_it_averages() {
 }
 
 #[test]
-fn a_nan_lasts_until_it_is_replaced() {
-    let mut graph = EmaGraph::new([
-        vec![Change::Reset(closes(&[2.0, f64::NAN]))],
-        vec![Change::Append(bars(&[(3, 8.0)]))],
-        vec![Change::Revise {
-            rows: 1..2,
-            with: bars(&[(2, 4.0)]),
-        }],
-    ]);
-    graph.step();
-    graph.step();
-    let ema = crate::test_support::values(graph.output().unwrap(), "ema");
-    assert!(
-        ema[1].is_nan() && ema[2].is_nan(),
-        "NaN from row 1 on: {ema:?}"
-    );
-    graph.step();
-    assert_eq!(
-        graph.output(),
-        Some(&line("ema", &[(1, 2.0), (2, 3.0), (3, 5.5)])),
-        "the revise replaces the NaN and the rows after it"
-    );
+fn a_nan_or_infinite_row_is_skipped_until_it_is_replaced() {
+    for value in [f64::NAN, f64::INFINITY] {
+        let mut graph = EmaGraph::new([
+            vec![Change::Reset(closes(&[2.0, value]))],
+            vec![Change::Append(bars(&[(3, 8.0)]))],
+            vec![Change::Revise {
+                rows: 1..2,
+                with: bars(&[(2, 4.0)]),
+            }],
+        ]);
+        graph.step();
+        graph.step();
+        assert_eq!(
+            graph.output(),
+            Some(&line_with_gaps(
+                "ema",
+                &[(1, Some(2.0)), (2, None), (3, Some(5.0))]
+            )),
+            "halfway from 2, the value before {value}, to 8"
+        );
+        graph.step();
+        assert_eq!(
+            graph.output(),
+            Some(&line("ema", &[(1, 2.0), (2, 3.0), (3, 5.5)])),
+            "a close of 4 in place of {value}"
+        );
+    }
 }
 
 #[test]
@@ -355,15 +363,17 @@ fn settings_build_the_ema_its_plugin_builds() {
     let ema = Ema::from_settings(&settings).unwrap();
     assert_eq!(ema.column, "open", "the column");
     assert_eq!(alloc::format!("{ema:?}"), "Ema(open)", "debug format");
-    assert!(
-        (ema.alpha - 0.5).abs() < 1e-12,
-        "2 / (3 + 1): {}",
-        ema.alpha
+    let mut kernel = ema.empty_kernel;
+    kernel.push(Some(2.0));
+    assert_eq!(
+        kernel.push(Some(4.0)),
+        Some(3.0),
+        "a period of 3 goes halfway"
     );
     let zero = Ema::SETTINGS.defaults().with("period", 0_i64);
     assert_eq!(
         Ema::from_settings(&zero).unwrap_err(),
-        "the period must be from 1 to u32::MAX",
+        "the period must be from 1 to 10000",
         "a period of 0"
     );
 }

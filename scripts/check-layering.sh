@@ -61,7 +61,7 @@ declare -A allowed=(
   [achart-sources]="achart-core"
   # Indicators one bar at a time, which ChartScript's VM links without the engine (ADR 0094).
   [achart-indicator-maths]=""
-  [achart-indicators]="achart-core"
+  [achart-indicators]="achart-core achart-indicator-maths"
   [achart-transforms]="achart-core"
   # Orders, fills and positions, with a strategy and a backtest broker (T8, ADR 0027).
   [achart-trading]="achart-core"

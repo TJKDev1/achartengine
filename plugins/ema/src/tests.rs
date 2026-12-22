@@ -81,12 +81,17 @@ fn init_refuses_bad_settings() {
         (
             "period 0",
             settings(0, "close"),
-            "the period must be from 1 to u32::MAX",
+            "the period must be from 1 to 10000",
+        ),
+        (
+            "period past the cap",
+            settings(10_001, "close"),
+            "the period must be from 1 to 10000",
         ),
         (
             "period past u32::MAX",
             settings(1 << 32, "close"),
-            "the period must be from 1 to u32::MAX",
+            "the period must be from 1 to 10000",
         ),
     ];
     for (case, settings, message) in cases {

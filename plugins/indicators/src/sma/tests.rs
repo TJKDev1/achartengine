@@ -1,4 +1,4 @@
-use super::Sma;
+use super::{Sma, carries_on};
 use crate::test_support::{
     Probe, bars, below, closes, closes_with_gaps, describe, line, line_with_gaps, meta_of,
     random_batches, script, values, with_meta,
@@ -13,6 +13,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::RefCell;
+use core::ops::Range;
 
 /// What an SMA of `close` over `period` makes of `input`.
 fn sma_of(input: Dataset, period: u32) -> Dataset {
@@ -28,9 +29,11 @@ fn sma_of(input: Dataset, period: u32) -> Dataset {
 }
 
 #[test]
-fn the_period_must_be_positive() {
+fn the_period_runs_from_one_to_the_cap() {
     assert!(Sma::new("close", 0).is_none(), "period 0");
     assert!(Sma::new("close", 1).is_some(), "period 1");
+    assert!(Sma::new("close", 10_000).is_some(), "the cap");
+    assert!(Sma::new("close", 10_001).is_none(), "past the cap");
 }
 
 #[test]
@@ -367,18 +370,87 @@ fn it_resets_when_it_starts_over() {
 }
 
 #[test]
-fn a_nan_spoils_only_the_windows_that_hold_it() {
-    let sma = sma_of(closes(&[1.0, f64::NAN, 3.0, 5.0]), 2);
-    let averages = values(&sma, "sma");
-    assert!(
-        averages.first().is_some_and(|a| a.is_nan()) && averages.get(1).is_some_and(|a| a.is_nan()),
-        "the windows ending at times 2 and 3 hold the NaN: {averages:?}"
+fn a_window_with_a_nan_or_an_infinity_has_no_average() {
+    for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let sma = sma_of(closes(&[1.0, value, 3.0, 5.0]), 2);
+        assert_eq!(
+            sma,
+            line_with_gaps("sma", &[(2, None), (3, None), (4, Some(4.0))]),
+            "the windows ending at times 2 and 3 hold {value}"
+        );
+    }
+}
+
+#[test]
+fn the_longest_period_streams() {
+    let mut graph = SmaGraph::new(
+        10_000,
+        [
+            vec![Change::Reset(closes(
+                &(1..=9_999).map(f64::from).collect::<Vec<_>>(),
+            ))],
+            vec![Change::Append(bars(&[(10_000, 10_000.0)]))],
+            vec![Change::UpdateLast(bars(&[(10_000, 30_000.0)]))],
+            vec![Change::Revise {
+                rows: 0..1,
+                with: bars(&[(1, 10_001.0)]),
+            }],
+        ],
     );
-    assert_eq!(averages.get(2), Some(&4.0), "the window ending at time 4");
+    let cases: [(&str, &[(i64, f64)]); 4] = [
+        ("one bar short", &[]),
+        ("the mean of 1 to 10,000", &[(10_000, 5000.5)]),
+        ("the last bar up by 20,000", &[(10_000, 5002.5)]),
+        ("the first bar up by 10,000", &[(10_000, 5003.5)]),
+    ];
+    for (case, expected) in cases {
+        graph.step();
+        assert_eq!(graph.output(), Some(&line("sma", expected)), "{case}");
+    }
+}
+
+#[test]
+fn a_new_bar_after_removed_ones_averages_the_bars_that_are_left() {
+    type Case<'a> = (Range<usize>, &'a [(i64, f64)]);
+    let cases: [Case<'_>; 3] = [
+        (3..4, &[(3, 5.0), (5, 32.0 / 3.0)]),
+        (2..4, &[(5, 7.0)]),
+        (0..4, &[]),
+    ];
+    for (removed, expected) in cases {
+        let mut graph = SmaGraph::new(
+            3,
+            [
+                vec![Change::Reset(closes(&[1.0, 2.0, 12.0, 30.0]))],
+                vec![Change::Revise {
+                    rows: removed.clone(),
+                    with: bars(&[]),
+                }],
+                vec![Change::Append(bars(&[(5, 18.0)]))],
+            ],
+        );
+        graph.step();
+        graph.step();
+        graph.step();
+        assert_eq!(
+            graph.output(),
+            Some(&line("sma", expected)),
+            "rows {removed:?} removed"
+        );
+    }
+}
+
+#[test]
+fn the_kept_kernel_carries_on_from_the_last_closed_bar() {
+    // After 10 rows it has taken 9, all but the last.
+    assert!(carries_on(9, 9, 9), "the last bar changed");
+    assert!(carries_on(9, 10, 12), "bars were added");
+    assert!(!carries_on(9, 8, 9), "a closed bar changed");
+    assert!(!carries_on(9, 9, 8), "the last bar was removed");
 }
 
 /// The averages the SMA gave before it updated incrementally: every window summed afresh from
-/// the whole input, `None` for a window with a missing row. Its rows are the output rows.
+/// the whole input, `None` for a window with a missing or NaN row. Its rows are the output rows.
 fn averages_of_whole(input: &Dataset, period: u32) -> Vec<Option<f64>> {
     let column = input.column("close").unwrap();
     let ColumnValues::F64(closes) = &column.values else {
@@ -387,7 +459,7 @@ fn averages_of_whole(input: &Dataset, period: u32) -> Vec<Option<f64>> {
     let closes: Vec<Option<f64>> = closes
         .iter()
         .enumerate()
-        .map(|(row, &close)| column.is_valid(row).then_some(close))
+        .map(|(row, &close)| (column.is_valid(row) && !close.is_nan()).then_some(close))
         .collect();
     closes
         .windows(usize::try_from(period).unwrap())
@@ -532,12 +604,12 @@ fn settings_build_the_sma_its_plugin_builds() {
         (
             "a period of 0",
             defaults.clone().with("period", 0_i64),
-            "the period must be from 1 to u32::MAX",
+            "the period must be from 1 to 10000",
         ),
         (
             "a period past u32",
             defaults.clone().with("period", 1_i64 << 32),
-            "the period must be from 1 to u32::MAX",
+            "the period must be from 1 to 10000",
         ),
         (
             "no column",

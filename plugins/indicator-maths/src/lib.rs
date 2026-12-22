@@ -29,7 +29,7 @@
 //!
 //! # Memory and work
 //!
-//! A kernel reserves its memory in `new`. Its docs say how many values its windows hold, at 16
+//! A kernel reserves its memory in `new`. Its docs say how many values its windows hold, at 8
 //! bytes each, and how many of them one `peek` or `push` reads. If they say neither, the kernel
 //! holds a few numbers and does a few operations, whatever its lengths.
 //!

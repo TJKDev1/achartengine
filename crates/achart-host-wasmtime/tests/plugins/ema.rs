@@ -2,6 +2,7 @@ use std::ops::Range;
 
 use achart_abi::SettingsCodec;
 use achart_abi::settings_schema::ToSchema;
+use achart_host::{Migration, migrate};
 use achart_host_wasmtime::testing::{compare, plugin_node, read_settings_schema};
 use achart_indicators::Ema;
 use achart_sdk::Settings;
@@ -78,4 +79,24 @@ fn the_host_reads_the_schema_and_refuses_settings_outside_it() {
         panic!("an empty column was accepted");
     };
     assert_eq!(refusal.message, "the setting `column` must name a column");
+}
+
+#[test]
+fn a_saved_period_past_the_cap_comes_down_to_it() {
+    let saved = |period: i64| {
+        Settings::new()
+            .with("column", "close")
+            .with("period", period)
+    };
+    let schema = Ema::SETTINGS.to_schema();
+    for (period, loaded) in [(20_000, 10_000), (10_000, 10_000), (14, 14)] {
+        assert_eq!(
+            migrate(&schema, 1, saved(period)),
+            Migration::Current {
+                values: saved(loaded),
+                dropped: Vec::new(),
+            },
+            "a period of {period} from version 1"
+        );
+    }
 }

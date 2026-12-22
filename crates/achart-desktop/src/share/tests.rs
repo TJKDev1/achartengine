@@ -559,13 +559,14 @@ fn preview_reports_schema_migration_resets_and_newer_settings_wait() {
         newer_preview.migrations.as_slice(),
         [MigrationNote::NewerSettings {
             file_version: 5,
-            installed_version: 1,
+            installed_version: 2,
             ..
         }]
     ));
 
+    // The plugin is at version 2 already, so swap its step for one with a rename and a reset.
     let mut v2 = host.schema_of(&sma_id).unwrap().clone();
-    v2.version = 2;
+    v2.steps.clear();
     v2.steps.push(Step {
         to: 2,
         renames: vec![Rename {
