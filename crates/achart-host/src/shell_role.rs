@@ -211,8 +211,7 @@ impl<P: Plugin> PluginShell<P> {
 
     /// Makes the shell's Views stop after `ticks` of the backend's clock, besides running out
     /// of fuel, counted from the start of each export call, as
-    /// [`PluginPanel::set_view_deadline`](crate::PluginPanel::set_view_deadline) does. The app
-    /// sets the ticks of 16 ms.
+    /// [`PluginPanel::set_view_deadline`](crate::PluginPanel::set_view_deadline) does.
     ///
     /// # Errors
     ///

@@ -232,7 +232,7 @@ fn rank_key_orders_by_match_then_frecency() {
     };
     let better_match = RankKey {
         match_score: exact,
-        in_context: false,
+        context: 0,
         frecency: 0,
         install_order: InstallOrder::Plugin {
             installed_at: Timestamp(999),
@@ -242,7 +242,7 @@ fn rank_key_orders_by_match_then_frecency() {
     };
     let higher_frec_worse_match = RankKey {
         match_score: prefix,
-        in_context: false,
+        context: 0,
         frecency: 1_000_000,
         install_order: InstallOrder::App,
         id: RowId::app_command("a"),
@@ -258,7 +258,7 @@ fn rank_key_orders_by_match_then_frecency() {
     };
     let low_frec_app = RankKey {
         match_score: exact,
-        in_context: false,
+        context: 0,
         frecency: 100,
         install_order: InstallOrder::App,
         id: RowId::app_command("a"),
@@ -267,22 +267,32 @@ fn rank_key_orders_by_match_then_frecency() {
         high_frec < low_frec_app,
         "higher frecency breaks equal match tie"
     );
-    let in_context = RankKey {
-        in_context: true,
-        ..low_frec_app.clone()
+}
+
+#[test]
+fn context_points_rank_after_the_match_and_before_frecency() {
+    let key = |tier: MatchTier, context: u8, frecency: u64| RankKey {
+        match_score: MatchScore { tier, sub_rank: 0 },
+        context,
+        frecency,
+        install_order: InstallOrder::App,
+        id: RowId::app_command("a"),
     };
-    assert!(
-        in_context < high_frec,
-        "the current source beats frecency on an equal match"
-    );
-    let worse_in_context = RankKey {
-        in_context: true,
-        ..higher_frec_worse_match
-    };
-    assert!(
-        better_match < worse_in_context,
-        "and loses to a better match"
-    );
+    let in_order = [
+        ("a better match", key(MatchTier::Exact, 0, 0)),
+        (
+            "the chart's source and symbol",
+            key(MatchTier::Prefix, 3, 0),
+        ),
+        ("its source", key(MatchTier::Prefix, 2, 0)),
+        ("its symbol elsewhere", key(MatchTier::Prefix, 1, 0)),
+        ("a row used often", key(MatchTier::Prefix, 0, 500)),
+    ];
+    for pair in in_order.windows(2) {
+        if let [(first, better), (second, worse)] = pair {
+            assert!(better < worse, "{first} ranks before {second}");
+        }
+    }
 }
 
 #[test]
@@ -293,7 +303,7 @@ fn rank_key_breaks_ties_by_origin_install_time_and_row_id() {
     };
     let app_a = RankKey {
         match_score: score,
-        in_context: false,
+        context: 0,
         frecency: 0,
         install_order: InstallOrder::App,
         id: RowId::app_command("a"),
@@ -304,7 +314,7 @@ fn rank_key_breaks_ties_by_origin_install_time_and_row_id() {
     };
     let older_plugin = RankKey {
         match_score: score,
-        in_context: false,
+        context: 0,
         frecency: 0,
         install_order: InstallOrder::Plugin {
             installed_at: Timestamp(10),
@@ -314,7 +324,7 @@ fn rank_key_breaks_ties_by_origin_install_time_and_row_id() {
     };
     let newer_plugin = RankKey {
         match_score: score,
-        in_context: false,
+        context: 0,
         frecency: 0,
         install_order: InstallOrder::Plugin {
             installed_at: Timestamp(20),
