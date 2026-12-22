@@ -63,6 +63,7 @@ mod grants_file;
 mod host;
 mod install;
 mod keymap;
+mod locks;
 mod net;
 mod palette;
 mod palette_history;

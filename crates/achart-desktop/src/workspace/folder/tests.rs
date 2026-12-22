@@ -2,10 +2,8 @@ use std::fs;
 
 use achart_workspace::StoresFolder;
 
-use super::{
-    Access, LOCK_FILE, WORKSPACE_FILE, find_after, lock_folder, own_stores, unused_number,
-};
-use crate::storage::IN_USE_FILE;
+use super::{WORKSPACE_FILE, find_after, own_stores, unused_number};
+use crate::locks::IN_USE_FILE;
 use crate::tests::empty_folder;
 
 fn file(stores: &str) -> String {
@@ -30,30 +28,34 @@ fn an_open_follows_a_save_made_after_its_first_read() {
     let found = find_after(&folder, || fs::write(&path, &new).unwrap()).unwrap();
     assert_eq!(found.text, new);
     assert_eq!(found.read.workspace.stores, StoresFolder::Numbered(1));
-    assert_eq!(found.stores, folder.join("stores-1"));
-    assert!(found.lock.is_some());
+    assert_eq!(found.stores.folder, folder.join("stores-1"));
+    assert!(found.stores.lock.is_some());
     assert!(folder.join("stores-1").join(IN_USE_FILE).is_file());
     assert!(!folder.join("plugins").join(IN_USE_FILE).exists());
     fs::remove_dir_all(folder).unwrap();
 }
 
 #[test]
-fn a_new_number_is_above_every_folder_and_the_file() {
+fn a_new_number_is_above_every_folder_and_every_file_that_names_one() {
     let folder = empty_folder("folder-numbers");
     fs::create_dir_all(&folder).unwrap();
-    assert_eq!(unused_number(&folder, None).unwrap(), 1);
-    assert_eq!(
-        unused_number(&folder, Some(StoresFolder::Plugins)).unwrap(),
-        1
-    );
-    fs::create_dir(folder.join("stores-4")).unwrap();
-    fs::create_dir(folder.join("stores-05")).unwrap();
-    assert_eq!(unused_number(&folder, None).unwrap(), 5);
-    // The folder the file names may be gone while a backup of the file still names it.
-    let named = Some(StoresFolder::Numbered(9));
-    assert_eq!(unused_number(&folder, named).unwrap(), 10);
+    let next = || unused_number(&folder).unwrap();
+    assert_eq!(next(), 1);
+    for name in ["plugins", "stores-4", "stores-05", "my-stores-9"] {
+        fs::create_dir(folder.join(name)).unwrap();
+    }
+    assert_eq!(next(), 5);
+    // The folder a file names may be gone.
+    fs::write(folder.join(WORKSPACE_FILE), file("stores-6")).unwrap();
+    assert_eq!(next(), 7);
+    let backup = folder.join("workspace.achart.sma-v1.json");
+    fs::write(backup, file("stores-8")).unwrap();
+    assert_eq!(next(), 9);
+    fs::write(folder.join("workspace.notes.json"), "mine").unwrap();
+    fs::write(folder.join("old.json"), file("stores-20")).unwrap();
+    assert_eq!(next(), 9, "other files don't count");
     fs::create_dir(folder.join(format!("stores-{}", u32::MAX))).unwrap();
-    assert!(unused_number(&folder, None).is_err());
+    assert!(unused_number(&folder).is_err());
     fs::remove_dir_all(folder).unwrap();
 }
 
@@ -75,26 +77,4 @@ fn only_a_stores_folder_directly_in_the_workspace_is_its_own() {
     assert_eq!(own(other.join("plugins")), None);
     fs::remove_dir_all(folder).unwrap();
     fs::remove_dir_all(other).unwrap();
-}
-
-#[test]
-fn one_save_locks_the_folder_alone_and_opens_share_it() {
-    let folder = empty_folder("folder-lock");
-    fs::create_dir_all(&folder).unwrap();
-    let open = lock_folder(&folder, Access::Open).unwrap();
-    let other = fs::File::open(folder.join(LOCK_FILE)).unwrap();
-    assert!(other.try_lock_shared().is_ok(), "a second open");
-    other.unlock().unwrap();
-    assert!(other.try_lock().is_err(), "no save during an open");
-    drop(open);
-    let save = lock_folder(&folder, Access::Save).unwrap();
-    assert!(other.try_lock_shared().is_err(), "no open during a save");
-    drop(save);
-    assert!(other.try_lock().is_ok(), "free again");
-    assert!(
-        lock_folder(&folder.join("missing"), Access::Open).is_none(),
-        "no lock file can be made"
-    );
-    drop(other);
-    fs::remove_dir_all(folder).unwrap();
 }

@@ -64,11 +64,14 @@ fn version_8_keeps_each_series_settings_version() {
     let read = read_clean(VERSION_8);
     assert_eq!(read.graph, expected.graph);
     assert_eq!(read.stores, StoresFolder::Plugins);
-    expected.stores = StoresFolder::Numbered(7);
-    assert_eq!(expected.to_json(), VERSION_9);
+}
+
+#[test]
+fn version_9_writes_and_reads_its_fixture() {
     let read = read_clean(VERSION_9);
-    assert_eq!(read.graph, expected.graph);
-    assert_eq!(read.stores, expected.stores);
+    assert_eq!(read.stores, StoresFolder::Numbered(7));
+    assert_eq!(read.graph, read_clean(VERSION_8).graph);
+    assert_eq!(read.to_json(), VERSION_9);
 }
 
 #[test]

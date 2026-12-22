@@ -1,6 +1,6 @@
 //! Tests of the graph's windows, charts, owners, series, settings layers and settings versions,
 //! which format version 6 added and version 7 keeps, the history's edits of them, and opening
-//! version 5 and 6 files (#296, #315, #317, #327). The seeded session saves as version 8, with a
+//! version 5 and 6 files (#296, #315, #317, #327). The seeded session saves as the current version, with a
 //! layout of the graph's charts for each of its windows (#357).
 
 use achart_abi::SettingsCodec;

@@ -22,10 +22,7 @@ impl Disk {
             .take_while(|path| !path.as_os_str().is_empty() && !path.exists())
             .collect();
         for path in missing.iter().rev() {
-            match self.create_dir(path) {
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-                created => created?,
-            }
+            self.create_dir(path)?;
             self.sync_dir(parent_of(path))?;
         }
         Ok(())
@@ -39,7 +36,7 @@ impl Disk {
     /// Writes `bytes` to the file at `path` and waits until they're on disk.
     pub(crate) fn write(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
         self.step("write", path).inspect_err(|_| {
-            // A crash can stop a write partway.
+            // Leaves half the file, as a crash partway through the write would.
             #[cfg(test)]
             fault::write_half(path, bytes);
         })?;
@@ -77,13 +74,10 @@ impl Disk {
         #[cfg(unix)]
         {
             let synced = fs::File::open(folder).and_then(|folder| folder.sync_all());
-            if let Err(error) = &synced
-                && !matches!(
-                    error.kind(),
-                    io::ErrorKind::InvalidInput | io::ErrorKind::Unsupported
-                )
+            if let Err(error) = synced
+                && !cannot_sync_folders(&error)
             {
-                return synced;
+                return Err(error);
             }
         }
         Ok(())
@@ -103,6 +97,15 @@ impl Disk {
     fn step(&self, operation: &str, path: &Path) -> io::Result<()> {
         self.fault.borrow_mut().step(operation, path)
     }
+}
+
+/// Whether `error`, from syncing a folder, says that its file system never can.
+#[cfg(unix)]
+fn cannot_sync_folders(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::InvalidInput | io::ErrorKind::Unsupported
+    )
 }
 
 /// The folder that holds `path`, which for a bare name is the current one.
@@ -155,5 +158,51 @@ pub(crate) mod fault {
     pub(super) fn write_half(path: &Path, bytes: &[u8]) {
         let half = bytes.get(..bytes.len() / 2).unwrap_or_default();
         let _ignored = fs::write(path, half);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::{fs, io};
+
+    use super::{Disk, parent_of};
+    use crate::tests::empty_folder;
+
+    #[test]
+    fn each_folder_made_is_synced_into_its_parent() {
+        let folder = empty_folder("disk-folders");
+        fs::create_dir_all(&folder).unwrap();
+        let disk = Disk::default();
+        disk.create_dir_all(&folder.join("a").join("b")).unwrap();
+        let own = folder.file_name().unwrap().display();
+        assert_eq!(
+            disk.fault.take().log,
+            ["create a", &format!("sync {own}"), "create b", "sync a"]
+        );
+        assert!(folder.join("a").join("b").is_dir());
+        disk.create_dir_all(&folder).unwrap();
+        assert!(disk.fault.take().log.is_empty(), "it is there");
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_bare_name_is_in_the_current_folder() {
+        assert_eq!(parent_of(Path::new("plugins")), Path::new("."));
+        assert_eq!(parent_of(Path::new("w/plugins")), Path::new("w"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_fails_to_sync_fails_unless_no_folder_can() {
+        for (kind, never) in [
+            (io::ErrorKind::InvalidInput, true),
+            (io::ErrorKind::Unsupported, true),
+            (io::ErrorKind::StorageFull, false),
+        ] {
+            assert_eq!(super::cannot_sync_folders(&kind.into()), never, "{kind}");
+        }
+        let missing = empty_folder("disk-missing");
+        assert!(Disk::default().sync_dir(&missing).is_err());
     }
 }

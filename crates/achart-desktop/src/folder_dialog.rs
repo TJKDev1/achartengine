@@ -23,12 +23,13 @@ use achart_workspace::{ReadError, Workspace};
 use rfd::FileHandle;
 use winit::window::Window;
 
+use crate::locks::LOCK_FILE;
 use crate::net::Wake;
 use crate::share_dialog::{
     SHARE_EXTENSION, ShareAnswer, SharePurpose, ShareRequest, check_share, suggested_file_name,
 };
 use crate::windows::WindowKey;
-use crate::workspace::{LOCK_FILE, newer_version};
+use crate::workspace::newer_version;
 use crate::{Host, WORKSPACE_FILE};
 
 /// What a folder dialog is for, which decides what [`FolderAnswer`] says about the folder.
@@ -571,15 +572,15 @@ fn check_save_into(folder: PathBuf) -> FolderAnswer {
     }
 }
 
-/// The files the system's file manager puts in a folder the user looks at, which don't make it
-/// a folder of the user's files.
-const SYSTEM_FILES: [&str; 4] = [".DS_Store", "desktop.ini", "Thumbs.db", LOCK_FILE];
+/// Files that don't make a folder one with the user's files: those the system's file manager
+/// adds, and the lock file that a save or an open leaves.
+const IGNORED_FILES: [&str; 4] = [".DS_Store", "desktop.ini", "Thumbs.db", LOCK_FILE];
 
-/// Whether `folder` holds anything other than [`SYSTEM_FILES`].
+/// Whether `folder` holds anything other than [`IGNORED_FILES`].
 fn holds_files(folder: &Path) -> io::Result<bool> {
     for entry in fs::read_dir(folder)? {
         let name = entry?.file_name();
-        if !SYSTEM_FILES.iter().any(|system| name == *system) {
+        if !IGNORED_FILES.iter().any(|ignored| name == *ignored) {
             return Ok(true);
         }
     }

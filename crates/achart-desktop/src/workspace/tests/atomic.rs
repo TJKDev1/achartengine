@@ -11,8 +11,7 @@ use achart_workspace::{StoresFolder, Workspace};
 use super::{PLUGINS_FOLDER, WORKSPACE_FILE, WorkspaceError, empty_folder, reopening_host};
 use crate::Host;
 use crate::disk::fault::Fault;
-use crate::storage::IN_USE_FILE;
-use crate::workspace::LOCK_FILE;
+use crate::locks::{IN_USE_FILE, LOCK_FILE};
 
 /// What tells the workspaces apart: the graph's windows, and a value in each of two stores.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -142,6 +141,7 @@ fn stop_at(before: Before, at: usize, crash: bool) -> bool {
     let stores = empty_folder(&format!("atomic-{before:?}-stores"));
     make_old(before, &folder);
     let old = opened(&folder);
+    let old_names = names(&folder);
 
     let mut host = host_at(&stores);
     fill(&mut host, 2);
@@ -167,13 +167,14 @@ fn stop_at(before: Before, at: usize, crash: bool) -> bool {
     } else if saved.is_err() {
         assert_eq!(opened(&folder), old, "{case}: a save that failed");
         assert_eq!(host.storage.borrow().folder(), stores, "{case}");
-        assert!(!folder.join("workspace.json.partial").exists(), "{case}");
+        assert_eq!(names(&folder), old_names, "{case}: nothing is left");
     }
     // The next save goes through and clears what the stopped one left.
     host.save_workspace(&folder, &[]).unwrap();
     assert_eq!(opened(&folder), Some(whole(2)), "{case}: the next save");
     host.save_workspace(&folder, &[]).unwrap();
-    assert_eq!(names(&folder).len(), 2, "{case}: {:?}", names(&folder));
+    let left = names(&folder);
+    assert_eq!(left.len(), 2, "{case}: a file and its stores: {left:?}");
     drop(host);
     for folder in [&folder, &stores] {
         fs::remove_dir_all(folder).unwrap();
@@ -410,6 +411,7 @@ fn a_save_removes_only_what_it_wrote() {
     let stores = empty_folder("atomic-foreign-stores");
     make_old(Before::Plugins, &folder);
     let outside = empty_folder("atomic-foreign-outside");
+    let linked = outside.join("test.a").join("store");
     let kept: Vec<PathBuf> = [
         "plugins/test.shared/notes.txt",
         "plugins/readme",
@@ -422,14 +424,14 @@ fn a_save_removes_only_what_it_wrote() {
     ]
     .iter()
     .map(|name| folder.join(name))
-    .chain([outside.join("test.a").join("store")])
+    .chain([linked.clone()])
     .collect();
     for path in &kept {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, "theirs").unwrap();
     }
-    // One with the bytes of a store, but behind a link.
-    fs::write(&kept[8], b"ACHS\x01").unwrap();
+    // It has the bytes of a store, but is behind a link.
+    fs::write(&linked, b"ACHS\x01").unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink(&outside, folder.join("stores-8")).unwrap();
     // What a crash can leave: a store cut short, a partial one and an empty folder.
@@ -468,6 +470,7 @@ fn a_rename_that_reports_a_failure_but_was_made_keeps_its_stores() {
     let mut host = host_at(&stores);
     fill(&mut host, 2);
     host.disk.fault.replace(Fault {
+        // The rename, as in `the_names_new_stores_need_are_on_disk_before_the_rename`.
         at: Some(10),
         renames_anyway: true,
         ..Fault::default()
@@ -481,6 +484,52 @@ fn a_rename_that_reports_a_failure_but_was_made_keeps_its_stores() {
     drop(host);
     fs::remove_dir_all(folder).unwrap();
     fs::remove_dir_all(stores).unwrap();
+}
+
+#[test]
+fn a_new_workspace_that_stored_nothing_yet_never_meets_another_ones_stores() {
+    let folder = empty_folder("atomic-meet");
+    let stores = empty_folder("atomic-meet-stores");
+    let mut unsaved = host_at(&folder.join(PLUGINS_FOLDER));
+    assert_eq!(get(&unsaved, "test.shared"), None, "reads before it writes");
+    let mut other = host_at(&stores);
+    fill(&mut other, 2);
+    other.save_workspace(&folder, &[]).unwrap();
+    drop(other);
+    fill(&mut unsaved, 1);
+    assert_eq!(opened(&folder), Some(whole(2)), "its stores are its own");
+    unsaved.save_workspace(&folder, &[]).unwrap();
+    assert_eq!(opened(&folder), Some(whole(1)));
+    drop(unsaved);
+    fs::remove_dir_all(folder).unwrap();
+    fs::remove_dir_all(stores).unwrap();
+}
+
+#[test]
+fn old_stores_stay_until_the_rename_is_on_disk_and_the_folder_is_locked() {
+    for blocked in ["sync", "lock"] {
+        let folder = empty_folder("atomic-keeps-old");
+        let stores = empty_folder("atomic-keeps-old-stores");
+        make_old(Before::Plugins, &folder);
+        let mut host = host_at(&stores);
+        fill(&mut host, 2);
+        if blocked == "sync" {
+            // The sync after the rename.
+            host.disk.fault.borrow_mut().at = Some(11);
+        } else {
+            fs::remove_file(folder.join(LOCK_FILE)).unwrap();
+            fs::create_dir(folder.join(LOCK_FILE)).unwrap();
+        }
+        host.save_workspace(&folder, &[]).unwrap();
+        assert_eq!(opened(&folder), Some(whole(2)), "{blocked}");
+        assert!(
+            folder.join("plugins/test.own1/store").is_file(),
+            "{blocked}"
+        );
+        drop(host);
+        fs::remove_dir_all(folder).unwrap();
+        fs::remove_dir_all(stores).unwrap();
+    }
 }
 
 #[test]

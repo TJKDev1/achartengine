@@ -1,5 +1,13 @@
 //! Opening and saving a workspace: a folder holding `workspace.json` and each plugin's store
 //! (ADR 0010, ADR 0035, ADR 0055).
+//!
+//! A save makes its stores ready, then switches to them with one rename (ADR 0096):
+//!
+//! 1. Lock the folder against other saves.
+//! 2. Sync the stores if they are in the folder already, or copy them to a new stores folder.
+//! 3. Write `workspace.json.partial`, which names the stores folder, and any migration backup.
+//! 4. Sync the folder, then rename the partial file over `workspace.json`. This is the switch.
+//! 5. Sync the folder again, then delete the stores folders nothing names or uses.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
@@ -18,20 +26,20 @@ use achart_workspace::{
 };
 
 use crate::host::factory::LoadReport;
+use crate::locks::{Access, Stores, lock_folder};
 use crate::settings::{backup_path, keep_original};
-use crate::storage::{STORE_FILE, StoresLock, names_a_plugin};
+use crate::storage::{STORE_FILE, names_a_plugin};
 use crate::{Host, LayerTarget, TargetScope, Variant};
 
 mod folder;
 
-pub(crate) use folder::LOCK_FILE;
-use folder::{Access, NewStores, at, own_stores};
+use folder::{NewStores, at, own_stores};
 
 /// The file in a workspace's folder that holds the graph and the windows.
 pub const WORKSPACE_FILE: &str = "workspace.json";
-/// The folder in a workspace's folder that holds each plugin's store in a new workspace, and in
-/// every one saved before format version 9. A save from elsewhere over a workspace makes another
-/// one, which `workspace.json` names ([`StoresFolder`](achart_workspace::StoresFolder)).
+/// The stores folder of a new workspace and of every one saved before format version 9. Others
+/// may keep their stores in a `stores-<number>` folder, so read the name from `workspace.json`
+/// ([`StoresFolder`]).
 pub const PLUGINS_FOLDER: &str = "plugins";
 
 /// One layer upgraded on open or reload, including implicit layers read from nodes and series.
@@ -375,12 +383,17 @@ impl Host {
         }
     }
 
+    /// Keeps the `workspace.json` the host last read or wrote, if a save into `folder` replaces
+    /// it and a migration dropped values from it. Returns the copies.
     fn keep_workspace(
         &self,
         folder: &Path,
         graph: &SavedGraph,
     ) -> Result<Vec<PathBuf>, WorkspaceError> {
         let source = &self.workspace_file;
+        if workspace_folder(folder)? != source.folder {
+            return Ok(Vec::new());
+        }
         let mut losses = BTreeMap::<_, Vec<_>>::new();
         for (key, group) in &source.lost {
             let layers = losses.entry(group.clone()).or_default();
@@ -423,7 +436,7 @@ impl Host {
                 &folder.join(WORKSPACE_FILE),
                 &format!("{plugin}-v{version}"),
             );
-            if let Err(error) = self.keep_copy(&path, &source.bytes)
+            if let Err(error) = self.write_backup(&path, &source.bytes)
                 && (error.kind() != io::ErrorKind::AlreadyExists
                     || !covers_layers(&path, &source.bytes, &layers))
             {
@@ -436,7 +449,7 @@ impl Host {
 
     /// Writes `bytes` to a backup at `path`, or accepts one that already holds them. A crash
     /// leaves the whole backup or none, since the next save refuses half of one.
-    fn keep_copy(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+    fn write_backup(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
         if path.symlink_metadata().is_ok() {
             return keep_original(path, bytes);
         }
@@ -482,8 +495,9 @@ impl Host {
     /// if `workspace.json` is damaged (including bad JSON, version 0, or a missing or malformed
     /// field), and [`WorkspaceError::Load`] if its node ids are out of order or too high.
     ///
-    /// On any error, the host keeps running the graph it ran before, with the stores it had, and
-    /// leaves `folder` untouched. When opening returns [`WorkspaceError::Newer`], leave the file
+    /// On any error, the host keeps running the graph it ran before, with the stores it had. None
+    /// changes the workspace or its stores, and a file that doesn't read leaves `folder` without
+    /// lock files too. When opening returns [`WorkspaceError::Newer`], leave the file
     /// and its folder as they are and don't save into it: saving would overwrite `workspace.json`
     /// with what this engine understands and drop stores of plugins this session doesn't run.
     ///
@@ -517,7 +531,7 @@ impl Host {
         } = workspace.drop_missing_panes();
         let unshown = workspace.unshown_charts();
         let source = workspace_folder(folder)?;
-        let report = self.load_with_stores((found.stores, found.lock), &workspace.graph)?;
+        let report = self.load_with_stores(found.stores, &workspace.graph)?;
         unplaced.extend(report.unplaced);
         dropped_drawings.extend(report.dropped_drawings);
         self.left_out = LeftOut {
@@ -553,12 +567,12 @@ impl Host {
 
     fn load_with_stores(
         &mut self,
-        (stores, lock): (PathBuf, Option<StoresLock>),
+        stores: Stores,
         graph: &SavedGraph,
     ) -> Result<LoadReport, WorkspaceError> {
-        let (old, old_lock) = self.storage.borrow_mut().switch_to(stores, lock);
+        let old = self.storage.borrow_mut().switch_to(stores);
         self.run_loaded(graph).map_err(|error| {
-            self.storage.borrow_mut().switch_to(old, old_lock);
+            self.storage.borrow_mut().switch_to(old);
             WorkspaceError::Load(error)
         })
     }
@@ -651,6 +665,7 @@ impl Host {
             graph,
             windows: windows.to_vec(),
             shells: self.shell_states().clone(),
+            // Set below, once the stores are ready.
             stores: StoresFolder::Plugins,
         };
         // `Windows` keeps the panels it was restored with, and the graph's edits since may
@@ -658,15 +673,15 @@ impl Host {
         workspace.take_panels_from_owners();
         check_workspace(&workspace).map_err(WorkspaceError::Windows)?;
         self.disk.create_dir_all(folder).map_err(at(folder))?;
-        // Before the rename, since nothing after it may fail: the host has to move on with the
-        // new file.
-        let destination = workspace_folder(folder)?;
+        // Resolved now because it can fail. After the rename the host must move on with the new
+        // file, so nothing there may return an error.
+        let canonical_folder = workspace_folder(folder)?;
         // Held until the end, so no other save picks the same name or deletes the new stores.
-        let lock = folder::lock_folder(folder, Access::Save);
-        let (name, new_stores) = self.settle_stores(folder)?;
-        workspace.stores = name;
+        let lock = lock_folder(folder, Access::Save);
+        let (stores_name, new_stores) = self.prepare_stores(folder)?;
+        workspace.stores = stores_name;
         let bytes = workspace.to_json().into_bytes();
-        let backups = match self.replace_workspace((folder, &destination), &workspace, &bytes) {
+        let backups = match self.replace_workspace(folder, &workspace, &bytes) {
             Ok(backups) => backups,
             Err(error) => {
                 if let Some(stores) = new_stores {
@@ -675,14 +690,14 @@ impl Host {
                 return Err(error);
             }
         };
-        self.note_saved(destination, workspace.graph, bytes, backups);
+        self.note_saved(canonical_folder, workspace.graph, bytes, backups);
         if let Some(new) = new_stores {
-            self.storage.borrow_mut().switch_to(new.path, new.lock);
+            self.storage.borrow_mut().switch_to(new.stores);
         }
         // Without the lock another process may be using the old stores, and until the rename is
         // on disk a power cut can bring back the file that names them.
         if self.disk.sync_dir(folder).is_ok() && lock.is_some() {
-            folder::sweep(&self.disk, folder, name);
+            folder::sweep(&self.disk, folder, stores_name);
         }
         Ok(())
     }
@@ -690,7 +705,7 @@ impl Host {
     /// Makes the stores ready for a `workspace.json` in `folder` to name. If the session keeps
     /// them there already, they only have to reach the disk. Otherwise this copies them to a new
     /// folder there, which it returns with the name.
-    fn settle_stores(
+    fn prepare_stores(
         &self,
         folder: &Path,
     ) -> Result<(StoresFolder, Option<NewStores>), WorkspaceError> {
@@ -708,7 +723,7 @@ impl Host {
     /// migration dropped values from it. Returns the copies.
     fn replace_workspace(
         &self,
-        (folder, destination): (&Path, &Path),
+        folder: &Path,
         workspace: &Workspace,
         bytes: &[u8],
     ) -> Result<Vec<PathBuf>, WorkspaceError> {
@@ -719,11 +734,7 @@ impl Host {
             .write(&partial, bytes)
             .map_err(at(&partial))
             .and_then(|()| {
-                let backups = if destination == self.workspace_file.folder {
-                    self.keep_workspace(folder, &workspace.graph)?
-                } else {
-                    Vec::new()
-                };
+                let backups = self.keep_workspace(folder, &workspace.graph)?;
                 // The names of new stores and backups reach the disk before the file that needs
                 // them.
                 self.disk.sync_dir(folder).map_err(at(folder))?;

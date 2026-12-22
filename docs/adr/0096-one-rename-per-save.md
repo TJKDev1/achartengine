@@ -48,17 +48,18 @@ my-workspace/
   .workspace.lock    held during a save
 ```
 
-**A save into the folder the stores are in** syncs the stores that changed, writes
+**A save into the folder the stores are in** syncs the folders of the stores that changed, writes
 `workspace.json.partial`, renames it and copies nothing. What a plugin stored since the last save
 stays even if the save fails: that is the promise of `set`, and it holds for either version of
 `workspace.json`, since both name the same live stores.
 
 **A save from elsewhere**, such as a save-as or the first save of a workspace that replaces a
-damaged one, copies the stores into a new folder, then renames. A folder without a
-`workspace.json` gets `plugins` if that name is free. Any other save takes a number above every
-`stores-` folder there and the one the current file names. It never fills in a missing `plugins`
-beside an old file, because a crash would leave that file with the new stores, and a backup of
-`workspace.json` doesn't come to name another workspace's stores.
+damaged one, copies the stores into a new `stores-<number>` folder, then renames. The number is
+above that of every such folder there and of every one that `workspace.json` or a migration backup
+names, so an old file never comes to name another workspace's stores. The save never uses
+`plugins`, even if that is missing. A file from before version 9 means that folder and would open
+with the new stores after a crash, and a process with a new, unsaved workspace there keeps its
+stores in it before the folder exists. If the save fails, it deletes its copy.
 
 **Older workspaces** open as they are. Their first save writes version 9 with `"plugins"` and
 leaves the stores in place, so nothing is copied or moved that a crash could lose.
@@ -82,9 +83,12 @@ workspace that `workspace.json` doesn't name: the replaced workspace's and those
 Locks keep it from deleting stores in use. A process holds a shared lock on the file `in use` in
 its stores folder from the open, or from the first use of a store in a new workspace. The save
 deletes a folder only if it can lock that file alone. `.workspace.lock` is held by one save at a
-time, and shared by an open while it reads `workspace.json` and locks the stores it names, so a
-save can't delete them in between. The system drops the locks of a process that ends. Where
-locking doesn't work, as on some network shares, nothing is deleted.
+time, and shared by a process while it finds or claims its stores, so no save deletes them in
+between. The system drops the locks of a process that ends. A process that may only read a lock
+file still locks it. Where the save can't lock, as on some network shares, it deletes nothing.
+
+If the sync after the rename fails, the save has succeeded, but a power cut could still bring the
+old file back, so its stores stay until the next save.
 
 A save deletes only files named `store` or `store.partial`, in a folder named after a plugin id,
 that begin as a store does. It follows no links. A folder goes only when it is empty, so a file
@@ -97,8 +101,8 @@ save brings its whole workspace back.
 **The rest of the folder.** Journals (#244) hold their own steps and will be appended to outside a
 save, so a save doesn't touch `journals/`. A migration backup
 ([ADR 0062](0062-layered-settings-presets-and-sharing.md)) is written beside its place and renamed,
-since half a backup made each later save fail. It names the stores folder of its day, which stays
-until another workspace replaces it. `Host::workspace_summary` reads `workspace.json` alone. Setup
+since half a backup made each later save fail. The backup names the stores folder in use when it was made, which
+stays until a save from elsewhere replaces the workspace. `Host::workspace_summary` reads `workspace.json` alone. Setup
 and share folders hold no stores.
 
 ## Consequences
@@ -107,8 +111,10 @@ and share folders hold no stores.
   elsewhere takes the size of all stores, twice on disk until the old ones are deleted.
 - `workspace.json` copied without its folder opens, and `Opened::missing_stores` names the
   stores folder that isn't there.
-- An app must not assume that stores are in `plugins`. The host's `FileStorage` starts there in a
-  folder without a `workspace.json`, as before.
+- An app must not assume that stores are in `plugins`. A new workspace's `FileStorage` starts
+  there, as before.
+- A `stores-<number>` folder without a `workspace.json` looks like a crashed first save. Someone
+  who deletes only `workspace.json` loses those stores at the next save into the folder.
 - Opening makes two empty lock files. A process of an older app holds none, so a newer app that
   saves another workspace over its folder deletes its stores, as every save did before.
 - An open or a save waits while another process saves into the folder.
