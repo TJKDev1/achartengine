@@ -13,10 +13,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use achart_draw::semantic::Sort;
-#[cfg(feature = "decorations")]
-use achart_draw::shadow;
 use achart_draw::theme::{ColorToken, FontToken, LengthToken, WeightToken};
-use achart_draw::{Command, Dash, Font, Length, Paint, Point, Rect, Stroke, Weight};
+use achart_draw::{Command, Font, Length, Paint, Point, Rect, Weight};
 
 use crate::Key;
 use crate::icon::Icon;
@@ -32,8 +30,13 @@ use crate::widget::{
     TextStyle, Widget,
 };
 
+use shapes::{
+    Corners, fill, focus_ring, outline, rounded_fill, rounded_outline, square_focus_ring, stroke,
+};
+
 #[cfg(feature = "row-parts")]
 mod rows;
+mod shapes;
 
 /// Without the `row-parts` feature, as a plugin links the crate, a list row is its text alone.
 #[cfg(not(feature = "row-parts"))]
@@ -501,14 +504,15 @@ impl Painter<'_, '_> {
             // Centre the dot on the first line's lowercase letters.
             let centre = top + ascent - self.ctx.length(size) * 0.3;
             self.push(rounded_fill(
+                self.ctx,
                 dot,
-                self.ctx.length(LengthToken::LargeRadius),
                 Rect {
                     x: rect.x,
                     y: centre - diameter / 2.0,
                     width: diameter,
                     height: diameter,
                 },
+                (LengthToken::LargeRadius, Corners::All),
             ));
         }
         for (content, _) in lines {
@@ -520,10 +524,15 @@ impl Painter<'_, '_> {
         #[cfg(feature = "decorations")]
         if text.style == TextStyle::Tag {
             let width = lines.iter().map(|(_, width)| *width).fold(0.0, f32::max);
-            self.push(self.rounded_border(Rect {
-                width: width + 2.0 * left,
-                ..rect
-            }));
+            self.push(rounded_outline(
+                self.ctx,
+                (ColorToken::Border, LengthToken::ThinLineWidth),
+                Rect {
+                    width: width + 2.0 * left,
+                    ..rect
+                },
+                (LengthToken::LargeRadius, Corners::All),
+            ));
         }
         let rule = self.ctx.length(LengthToken::HeadingRuleWidth);
         if text.style == TextStyle::Heading && rule > 0.0 {
@@ -534,29 +543,6 @@ impl Painter<'_, '_> {
                 height: rule,
             };
             self.push(fill(ColorToken::HeadingRule, bar));
-        }
-    }
-
-    /// A thin `color.border` line just inside `rect`'s edge, with corners of `radius.large`.
-    #[cfg(feature = "decorations")]
-    fn rounded_border(&self, rect: Rect) -> Command {
-        let radius = self.ctx.length(LengthToken::LargeRadius);
-        if radius <= 0.0 {
-            return outline(ColorToken::Border, LengthToken::ThinLineWidth, rect);
-        }
-        // A polyline is centred on its points, so move them in by half the line's width.
-        let inset = self.ctx.length(LengthToken::ThinLineWidth) / 2.0;
-        let middle = Rect {
-            x: rect.x + inset,
-            y: rect.y + inset,
-            width: rect.width - 2.0 * inset,
-            height: rect.height - 2.0 * inset,
-        };
-        let mut points = shadow::rounded_outline(middle, radius - inset);
-        points.extend(points.first().copied());
-        Command::Polyline {
-            stroke: stroke(ColorToken::Border, LengthToken::ThinLineWidth),
-            points,
         }
     }
 
@@ -627,7 +613,7 @@ impl Painter<'_, '_> {
                 self.icon(icon, rect, (rect.width - side) / 2.0, color);
             }
         }
-        self.ring(button.key, rect);
+        self.ring(button.key, rect, Corners::All);
         text
     }
 
@@ -664,7 +650,7 @@ impl Painter<'_, '_> {
         match (kind, enabled) {
             #[cfg(feature = "decorations")]
             (ButtonKind::Danger, true) => {
-                self.push(fill(ColorToken::Danger, rect));
+                self.control_fill(ColorToken::Danger, rect, Corners::All);
                 ColorToken::OnAccent
             }
             #[cfg(feature = "decorations")]
@@ -677,21 +663,17 @@ impl Painter<'_, '_> {
                 } else {
                     ColorToken::Accent
                 };
-                self.push(fill(color, rect));
+                self.control_fill(color, rect, Corners::All);
                 ColorToken::OnAccent
             }
             (ButtonKind::Secondary, true) => {
-                self.hover_fill(hovered, rect);
-                self.push(outline(
-                    ColorToken::Border,
-                    LengthToken::ThinLineWidth,
-                    rect,
-                ));
+                self.control_hover(hovered, rect, Corners::All);
+                self.control_edge(ColorToken::Border, rect, Corners::All);
                 self.look.roles.text
             }
             (ButtonKind::Destructive, true) => {
-                self.hover_fill(hovered, rect);
-                self.push(outline(ColorToken::Down, LengthToken::ThinLineWidth, rect));
+                self.control_hover(hovered, rect, Corners::All);
+                self.control_edge(ColorToken::Down, rect, Corners::All);
                 ColorToken::DownText
             }
             (ButtonKind::On, true) => {
@@ -702,18 +684,14 @@ impl Painter<'_, '_> {
                 self.quiet_button(rect, enabled, hovered)
             }
             (_, false) => {
-                self.push(outline(
-                    ColorToken::TextFaint,
-                    LengthToken::ThinLineWidth,
-                    rect,
-                ));
+                self.control_edge(ColorToken::TextFaint, rect, Corners::All);
                 ColorToken::TextFaint
             }
         }
     }
 
     fn quiet_button(&mut self, rect: Rect, enabled: bool, hovered: bool) -> ColorToken {
-        self.hover_fill(hovered && enabled, rect);
+        self.control_hover(hovered && enabled, rect, Corners::All);
         if enabled {
             self.look.roles.text
         } else {
@@ -733,7 +711,7 @@ impl Painter<'_, '_> {
             };
             self.push(fill(ColorToken::SelectedOptionUnderline, bar));
         } else {
-            self.selected_chrome(rect);
+            self.selected_chrome(rect, Corners::All);
         }
     }
 
@@ -759,7 +737,8 @@ impl Painter<'_, '_> {
             height: self.ctx.line_height(),
             ..rect
         };
-        self.hover_fill(enabled && self.look.hovered(checkbox.key).is_some(), mark);
+        let hovered = enabled && self.look.hovered(checkbox.key).is_some();
+        self.control_hover(hovered, mark, Corners::All);
         match checkbox.look {
             CheckLook::Box => self.tick_box(mark, checkbox.checked, enabled),
             CheckLook::Switch => self.switch(mark, checkbox.checked, enabled),
@@ -773,7 +752,7 @@ impl Painter<'_, '_> {
             self.push(text_command(content, origin, size, ink));
             top += line;
         }
-        self.ring(checkbox.key, mark);
+        self.ring(checkbox.key, mark, Corners::All);
     }
 
     fn tick_box(&mut self, mark: Rect, checked: bool, enabled: bool) {
@@ -783,7 +762,7 @@ impl Painter<'_, '_> {
             } else {
                 ColorToken::TextFaint
             };
-            self.push(outline(edge, LengthToken::ThinLineWidth, mark));
+            self.control_edge(edge, mark, Corners::All);
             return;
         }
         let body = if enabled {
@@ -791,7 +770,7 @@ impl Painter<'_, '_> {
         } else {
             ColorToken::TextFaint
         };
-        self.push(fill(body, mark));
+        self.control_fill(body, mark, Corners::All);
         let at = |fx: f32, fy: f32| Point::new(mark.x + fx * mark.width, mark.y + fy * mark.height);
         self.push(Command::Polyline {
             stroke: stroke(ColorToken::OnAccent, LengthToken::LineWidth),
@@ -818,16 +797,16 @@ impl Painter<'_, '_> {
             (false, true) => (ColorToken::Track, ColorToken::TextMuted),
             (true | false, false) => (ColorToken::Track, ColorToken::TextFaint),
         };
-        self.push(fill(body, track));
+        self.control_fill(body, track, Corners::All);
         if !on {
             let edge = if enabled {
                 ColorToken::Border
             } else {
                 ColorToken::TextFaint
             };
-            self.push(outline(edge, LengthToken::ThinLineWidth, track));
+            self.control_edge(edge, track, Corners::All);
         }
-        self.push(fill(knob_color, knob));
+        self.control_fill(knob_color, knob, Corners::All);
     }
 
     fn swatch<M>(&mut self, swatch: &Swatch<'_, M>, rect: Rect) {
@@ -838,13 +817,10 @@ impl Painter<'_, '_> {
             width: side,
             ..rect
         };
-        self.hover_fill(enabled && self.look.hovered(swatch.key).is_some(), rect);
-        self.push(fill(swatch.paint, square));
-        self.push(outline(
-            ColorToken::Border,
-            LengthToken::ThinLineWidth,
-            square,
-        ));
+        let hovered = enabled && self.look.hovered(swatch.key).is_some();
+        self.control_hover(hovered, rect, Corners::All);
+        self.control_fill(swatch.paint, square, Corners::All);
+        self.control_edge(ColorToken::Border, square, Corners::All);
         let indent = side + self.ctx.space(Gap::Small);
         self.label(
             &swatch.label,
@@ -852,23 +828,28 @@ impl Painter<'_, '_> {
             indent,
             (self.text_color(enabled), WeightToken::Text),
         );
-        self.ring(swatch.key, rect);
+        self.ring(swatch.key, rect, Corners::All);
     }
 
     fn segmented<M>(&mut self, choices: &Choices<'_, M>, rect: Rect, widths: &[f32]) {
         let enabled = choices.on_select.is_some();
-        self.push(fill(ColorToken::Track, rect));
+        self.control_fill(ColorToken::Track, rect, Corners::All);
         let pad = self.ctx.pad_x();
         let hovered = self.look.hovered(choices.key);
         let mut x = rect.x;
         for (i, (option, &width)) in choices.options.iter().zip(widths).enumerate() {
             let option_rect = Rect { x, width, ..rect };
+            let corners = Corners::of_part(i, widths.len());
             x += width;
             if i == choices.selected {
-                self.selected_option(option, option_rect, enabled);
+                self.selected_option(option, (option_rect, corners), enabled);
                 continue;
             }
-            self.hover_fill(enabled && hovered == Some(Spot::Option(i)), option_rect);
+            self.control_hover(
+                enabled && hovered == Some(Spot::Option(i)),
+                option_rect,
+                corners,
+            );
             self.label(
                 option,
                 option_rect,
@@ -876,20 +857,16 @@ impl Painter<'_, '_> {
                 (self.text_color(enabled), WeightToken::Text),
             );
         }
-        self.ring(choices.key, rect);
+        self.ring(choices.key, rect, Corners::All);
     }
 
-    fn selected_chrome(&mut self, rect: Rect) {
-        self.push(fill(ColorToken::SelectedOption, rect));
-        self.push(outline(
-            ColorToken::SelectedOptionEdge,
-            LengthToken::ThinLineWidth,
-            rect,
-        ));
+    fn selected_chrome(&mut self, rect: Rect, corners: Corners) {
+        self.control_fill(ColorToken::SelectedOption, rect, corners);
+        self.control_edge(ColorToken::SelectedOptionEdge, rect, corners);
     }
 
-    fn selected_option(&mut self, option: &str, rect: Rect, enabled: bool) {
-        self.selected_chrome(rect);
+    fn selected_option(&mut self, option: &str, (rect, corners): (Rect, Corners), enabled: bool) {
+        self.selected_chrome(rect, corners);
         let text = if enabled {
             ColorToken::SelectedOptionText
         } else {
@@ -912,13 +889,14 @@ impl Painter<'_, '_> {
 
     fn dropdown<M>(&mut self, choices: &Choices<'_, M>, rect: Rect) {
         let enabled = choices.on_select.is_some();
-        self.hover_fill(enabled && self.look.hovered(choices.key).is_some(), rect);
+        let hovered = enabled && self.look.hovered(choices.key).is_some();
+        self.control_hover(hovered, rect, Corners::All);
         let edge = if enabled {
             ColorToken::Border
         } else {
             ColorToken::TextFaint
         };
-        self.push(outline(edge, LengthToken::ThinLineWidth, rect));
+        self.control_edge(edge, rect, Corners::All);
         if let Some(chosen) = choices.options.get(choices.selected) {
             let pad = self.ctx.pad_x();
             self.label(
@@ -939,15 +917,15 @@ impl Painter<'_, '_> {
                 Point::new(right, middle - size / 4.0),
             ],
         });
-        self.ring(choices.key, rect);
+        self.ring(choices.key, rect, Corners::All);
     }
 
     fn text_field<M>(&mut self, field: &TextField<'_, M>, rect: Rect, part: &FieldPart) {
         let enabled = field.on_change.is_some();
         match field.look {
             FieldLook::Box => {
-                self.field_text(field.key, rect, part, enabled);
-                self.ring(field.key, rect);
+                self.field_text(field.key, (rect, Corners::All), part, enabled);
+                self.ring(field.key, rect, Corners::All);
             }
             FieldLook::Search => {
                 self.magnifier(rect);
@@ -987,7 +965,8 @@ impl Painter<'_, '_> {
     fn number_field<M>(&mut self, field: &NumberField<'_, M>, rect: Rect, part: &FieldPart) {
         let enabled = field.on_change.is_some();
         let text_box = field_box(rect, part);
-        self.field_text(field.key, text_box, part, enabled);
+        // One control in three parts: the text box, then minus and plus.
+        self.field_text(field.key, (text_box, Corners::Left), part, enabled);
         let hovered = self.look.hovered(field.key);
         let side = rect.height;
         for (i, spot) in [Spot::Down, Spot::Up].into_iter().enumerate() {
@@ -996,12 +975,9 @@ impl Painter<'_, '_> {
                 width: side,
                 ..rect
             };
-            self.hover_fill(enabled && hovered == Some(spot), button);
-            self.push(outline(
-                ColorToken::Border,
-                LengthToken::ThinLineWidth,
-                button,
-            ));
+            let corners = Corners::of_part(i + 1, 3);
+            self.control_hover(enabled && hovered == Some(spot), button, corners);
+            self.control_edge(ColorToken::Border, button, corners);
             self.sign(button, spot == Spot::Up, enabled);
         }
         if !field.unit.is_empty() {
@@ -1013,7 +989,7 @@ impl Painter<'_, '_> {
                 (ColorToken::TextMuted, WeightToken::Text),
             );
         }
-        self.ring(field.key, text_box);
+        self.ring(field.key, text_box, Corners::Left);
     }
 
     /// A minus, or a plus, in the middle of `button`.
@@ -1034,14 +1010,21 @@ impl Painter<'_, '_> {
     }
 
     /// A field's outline, and its text clipped inside it.
-    fn field_text(&mut self, key: Key, rect: Rect, part: &FieldPart, enabled: bool) {
+    fn field_text(
+        &mut self,
+        key: Key,
+        (rect, corners): (Rect, Corners),
+        part: &FieldPart,
+        enabled: bool,
+    ) {
         let edge = if enabled {
             ColorToken::Border
         } else {
             ColorToken::TextFaint
         };
-        self.hover_fill(enabled && self.look.hovered(key) == Some(Spot::Text), rect);
-        self.push(outline(edge, LengthToken::ThinLineWidth, rect));
+        let hovered = enabled && self.look.hovered(key) == Some(Spot::Text);
+        self.control_hover(hovered, rect, corners);
+        self.control_edge(edge, rect, corners);
         self.field_inside_clipped(key, rect, part, enabled);
     }
 
@@ -1140,7 +1123,7 @@ impl Painter<'_, '_> {
             rect,
             commands: inside,
         });
-        self.ring(list.key, rect);
+        self.square_ring(list.key, rect);
     }
 
     /// A list row's fill, the selected row's or the hover's, and the colours of its text and
@@ -1222,7 +1205,7 @@ impl Painter<'_, '_> {
             rect: body_rect,
             commands: inside,
         });
-        self.ring(table.key, rect);
+        self.square_ring(table.key, rect);
         for column in 0..widths.len() {
             let key = table.header_key(column);
             let Some(cell) = self
@@ -1235,7 +1218,7 @@ impl Painter<'_, '_> {
             };
             let right = (cell.x + cell.width).min(clip_rect.x + clip_rect.width);
             if right > cell.x {
-                self.ring(
+                self.square_ring(
                     key,
                     Rect {
                         width: right - cell.x,
@@ -1463,7 +1446,7 @@ impl Painter<'_, '_> {
                 Point::new(right, middle - size / 4.0),
             ],
         });
-        self.ring(menu.key, rect);
+        self.ring(menu.key, rect, Corners::All);
     }
 
     fn menu_action<M>(&mut self, action: &MenuAction<'_, M>, rect: Rect, highlighted: bool) {
@@ -1606,11 +1589,7 @@ impl Painter<'_, '_> {
                 width: self.ctx.key_cap_width(key),
                 height: side,
             };
-            self.push(outline(
-                ColorToken::Divider,
-                LengthToken::ThinLineWidth,
-                cap,
-            ));
+            self.control_edge(ColorToken::Divider, cap, Corners::All);
             let start = cap.x + (cap.width - self.key_label_advance(key)) / 2.0;
             let ink = (LengthToken::TextXs, (muted, WeightToken::Text));
             self.sized_label(key, cap, start, ink);
@@ -1641,19 +1620,40 @@ impl Painter<'_, '_> {
         }
     }
 
-    /// The focus ring just outside `rect`, if the widget with `key` has focus.
-    fn ring(&mut self, key: Key, rect: Rect) {
-        if !self.look.focused(key) {
-            return;
+    /// `rect`, a control or a part of one, filled with `color`, its `corners` rounded by
+    /// `radius.small`.
+    fn control_fill(&mut self, color: impl Into<Paint>, rect: Rect, corners: Corners) {
+        let rounding = (LengthToken::SmallRadius, corners);
+        self.push(rounded_fill(self.ctx, color, rect, rounding));
+    }
+
+    /// The thin outline of a control or a part of one, rounded as [`control_fill`] is.
+    ///
+    /// [`control_fill`]: Self::control_fill
+    fn control_edge(&mut self, color: ColorToken, rect: Rect, corners: Corners) {
+        let line = (color, LengthToken::ThinLineWidth);
+        let rounding = (LengthToken::SmallRadius, corners);
+        self.push(rounded_outline(self.ctx, line, rect, rounding));
+    }
+
+    fn control_hover(&mut self, hovered: bool, rect: Rect, corners: Corners) {
+        if hovered {
+            self.control_fill(ColorToken::Hover, rect, corners);
         }
-        let width = self.ctx.length(LengthToken::FocusWidth);
-        let around = Rect {
-            x: rect.x - width,
-            y: rect.y - width,
-            width: rect.width + 2.0 * width,
-            height: rect.height + 2.0 * width,
-        };
-        self.push(outline(ColorToken::Focus, LengthToken::FocusWidth, around));
+    }
+
+    /// The focus ring just outside a list, a table or one of its headings, which stay square.
+    fn square_ring(&mut self, key: Key, rect: Rect) {
+        if self.look.focused(key) {
+            self.push(square_focus_ring(self.ctx, rect));
+        }
+    }
+
+    /// The focus ring just outside a control in `rect`, if the widget with `key` has focus.
+    fn ring(&mut self, key: Key, rect: Rect, corners: Corners) {
+        if self.look.focused(key) {
+            self.push(focus_ring(self.ctx, rect, corners));
+        }
     }
 
     /// The colour of text, or an icon, in `style`.
@@ -1675,41 +1675,6 @@ impl Painter<'_, '_> {
         } else {
             ColorToken::TextFaint
         }
-    }
-}
-
-fn fill(color: impl Into<Paint>, rect: Rect) -> Command {
-    Command::FillRects {
-        color: color.into(),
-        rects: vec![rect],
-    }
-}
-
-/// `rect` filled with `color`, with corners of `radius`, which stops at half the shorter side.
-#[cfg(feature = "decorations")]
-fn rounded_fill(color: ColorToken, radius: f32, rect: Rect) -> Command {
-    if radius <= 0.0 {
-        return fill(color, rect);
-    }
-    let centre = Point::new(rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
-    Command::FillTriangles {
-        color: color.into(),
-        triangles: shadow::fan(centre, &shadow::rounded_outline(rect, radius)),
-    }
-}
-
-fn stroke(color: ColorToken, width: LengthToken) -> Stroke {
-    Stroke {
-        color: color.into(),
-        width: Length::Token(width),
-        dash: Dash::SOLID,
-    }
-}
-
-fn outline(color: ColorToken, width: LengthToken, rect: Rect) -> Command {
-    Command::StrokeRects {
-        stroke: stroke(color, width),
-        rects: vec![rect],
     }
 }
 
