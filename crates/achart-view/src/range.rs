@@ -157,11 +157,8 @@ const ENOUGH_GAPS: usize = 10;
 /// The nanoseconds from one bar to the next in the newest rows of `times`, in open time if there
 /// are `sessions`, or `None` if no two rows have open time between them.
 ///
-/// It must stay the same as rows come in, or the chart would change its scale. Most bars are one
-/// step apart, so that is the gap most of the last [`RECENT_GAPS`] have, whatever a few odd ones
-/// are, such as a day of 23 hours when the clocks change. Where most bars are missing, as in a
-/// market that seldom trades, the gaps are multiples of the step, and it is their greatest common
-/// divisor. For trades that is the unit of their times.
+/// It must stay the same as rows come in, or the chart would change its scale. [`usual_step`]
+/// works it out from the last [`RECENT_GAPS`] gaps.
 fn bar_step(times: &[Timestamp], sessions: Option<&Sessions>) -> Option<f64> {
     let mut whole = Vec::new();
     let mut cut = Vec::new();
@@ -183,18 +180,36 @@ fn bar_step(times: &[Timestamp], sessions: Option<&Sessions>) -> Option<f64> {
     // The last bar of a session is often shorter than the rest, and so is the open time to the
     // next one. Only bars of a session or more have closed time in every gap.
     let gaps = if whole.is_empty() { cut } else { whole };
+    usual_step(&gaps).map(to_f64)
+}
+
+/// The step that `gaps`, all above 0, are made of.
+///
+/// - Gaps of about one length, such as months or days around a clock change, are each one step,
+///   and it is the one there are most of.
+/// - Otherwise, if the lengths that more than a fifth have make up two thirds of the gaps, it is
+///   the shortest of those. The longer ones are nights and weekends, and the rest odd rows.
+/// - Otherwise bars are missing by chance, as in a market that seldom trades, which gives gaps of
+///   many lengths. They are multiples of the step, and it is their greatest common divisor. For
+///   trades that is the unit of their times.
+fn usual_step(gaps: &[i64]) -> Option<i64> {
     // Counting takes at most 2,500 steps and keeps a sort out of the lite `.wasm` (ADR 0068).
     let count = |gap: i64| gaps.iter().filter(|&&other| other == gap).count();
-    let usual = gaps
-        .iter()
-        .copied()
-        .max_by_key(|&gap| (count(gap), Reverse(gap)))?;
-    let step = if gaps.len() < ENOUGH_GAPS || count(usual) * 2 >= gaps.len() {
-        usual
-    } else {
-        gaps.iter().copied().fold(0, common_divisor)
-    };
-    Some(to_f64(step))
+    let shortest = gaps.iter().copied().min()?;
+    let longest = gaps.iter().copied().max()?;
+    let about_one_length = longest - shortest <= shortest / 2;
+    if about_one_length || gaps.len() < ENOUGH_GAPS {
+        return gaps
+            .iter()
+            .copied()
+            .max_by_key(|&gap| (count(gap), Reverse(gap)));
+    }
+    let is_common = |gap: i64| count(gap) * 5 > gaps.len();
+    let common = gaps.iter().copied().filter(|&gap| is_common(gap));
+    if common.clone().count() * 3 >= gaps.len() * 2 {
+        return common.min();
+    }
+    Some(gaps.iter().copied().fold(0, common_divisor))
 }
 
 /// The greatest common divisor of `a` and `b`, neither below 0.

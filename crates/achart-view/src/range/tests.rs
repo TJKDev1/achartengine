@@ -167,6 +167,19 @@ fn a_bar_is_the_step_most_rows_are_apart() {
             "months",
         ),
         ([3, 6].repeat(25), 3, "half the bars there"),
+        ([5, 19].repeat(25), 5, "two bars a day"),
+        (
+            [&[4, 20].repeat(20)[..], &[3, 21, 2, 22]].concat(),
+            4,
+            "two bars a day, and two odd ones",
+        ),
+        ([24, 24, 24, 24, 72].repeat(10), 24, "days and weekends"),
+        (
+            [&[2], &[24, 24, 24, 24, 72].repeat(5)[..]].concat(),
+            24,
+            "days, weekends and an odd row",
+        ),
+        ([90, 91, 92, 92].repeat(12), 92, "quarters"),
         (
             [6, 9, 12, 15, 21].repeat(10),
             3,
@@ -187,10 +200,32 @@ fn a_bar_is_the_step_most_rows_are_apart() {
     for (gaps, expected, case) in cases {
         assert_eq!(step(&spaced(gaps), None), Some(expected), "{case}");
     }
-    let nine = [2, 2, 2, 2, 3, 3, 3, 5, 5];
-    assert_eq!(step(&spaced(nine), None), Some(2), "nine gaps are too few");
-    let ten = [4, 4, 4, 4, 6, 6, 6, 10, 10, 10];
+    let nine = [4, 4, 6, 6, 10, 10, 14, 14, 22];
+    assert_eq!(step(&spaced(nine), None), Some(4), "nine gaps are too few");
+    let ten = nine.into_iter().chain([22]);
     assert_eq!(step(&spaced(ten), None), Some(2), "ten are enough");
+}
+
+#[test]
+fn the_step_of_bars_of_uneven_length_doesnt_change_much_as_they_come_in() {
+    let day = 24 * HOUR;
+    let quarters = [
+        90, 91, 92, 92, 90, 91, 92, 92, 90, 91, 92, 92, 91, 91, 92, 92,
+    ];
+    let months = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    let cases: [(Vec<i64>, i64, &str); 3] = [
+        (quarters.repeat(8), 92, "quarters"),
+        (months.repeat(16), 31, "months"),
+        ([5, 19].repeat(100), 5, "5-hour bars, two a day"),
+    ];
+    for (gaps, expected, case) in cases {
+        let unit = if expected == 5 { HOUR } else { day };
+        let times = spaced(gaps.into_iter().map(|gap| gap * unit));
+        for count in 51..=times.len() {
+            let step = step(&times[..count], None).unwrap();
+            assert_eq!(step, expected * unit, "{case}, {count} rows");
+        }
+    }
 }
 
 #[test]
@@ -200,12 +235,15 @@ fn the_step_of_sparse_rows_doesnt_change_as_they_come_in() {
         (60.0, HOUR / 60, "minute bars, 6 of 10 there"),
         (45.0, HOUR / 60, "minute bars, 45 of 100 there"),
         (30.0, HOUR / 60, "minute bars, 3 of 10 there"),
+        (20.0, HOUR / 60, "minute bars, 1 of 5 there"),
+        (15.0, HOUR / 60, "minute bars, 15 of 100 there"),
+        (10.0, HOUR / 60, "minute bars, 1 of 10 there"),
         (5.0, HOUR / 60, "minute bars, 1 of 20 there"),
         (0.5, 1_000_000, "trades to the millisecond"),
     ] {
         let mut times = Vec::new();
         let mut time = 0;
-        while times.len() < 1_000 {
+        while times.len() < 4_000 {
             time += unit;
             if rng.next_f64() * 100.0 < percent {
                 times.push(Timestamp(time));
