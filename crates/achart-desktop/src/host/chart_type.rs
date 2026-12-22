@@ -177,9 +177,10 @@ impl Host {
     }
 
     /// Runs the app command `command` on `chart` if it is a chart type's, from
-    /// [`chart_type_commands`](Self::chart_type_commands): makes `chart` the command chart and sets its type
-    /// with [`set_chart_type`](Self::set_chart_type). `None` for any other command, which the
-    /// app runs itself; `Some` holds what `set_chart_type` returned.
+    /// [`chart_type_commands`](Self::chart_type_commands): makes `chart` the
+    /// [command chart](Self::set_command_chart) and sets its type with
+    /// [`set_chart_type`](Self::set_chart_type). `None` for any other command, which the app
+    /// runs itself; `Some` holds what `set_chart_type` returned.
     pub fn run_chart_type_command(
         &mut self,
         chart: ChartId,
@@ -190,13 +191,13 @@ impl Host {
         Some(self.set_chart_type(chart, kind))
     }
 
-    /// Names the chart the user works in, or none with `None`. The chart-type commands mark its
-    /// type as on, and the [series commands](Self::series_commands) mark its series' settings
-    /// and are disabled without a series there. The app calls it when that chart changes, and
-    /// the shell's Set chart type call,
-    /// [`run_chart_type_command`](Self::run_chart_type_command) and
-    /// [`run_series_command`](Self::run_series_command) call it for their chart. It sends the
-    /// shell Installed again if that changed a mark.
+    /// Names the chart the user works in, or none with `None`.
+    ///
+    /// The chart-type commands mark this chart's type. The
+    /// [series commands](Self::series_commands) act on its series, and are disabled if it has
+    /// none of their kind. Call it when the user moves to another chart. Running a chart-type or
+    /// series command also calls it, as does the shell's Set chart type call. If a mark changed,
+    /// the shell gets Installed again.
     pub fn set_command_chart(&mut self, chart: Option<ChartId>) {
         self.command_chart = chart;
         self.refresh_installed_states();

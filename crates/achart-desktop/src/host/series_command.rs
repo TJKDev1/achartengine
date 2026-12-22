@@ -18,8 +18,8 @@ use super::series::SeriesKind;
 use super::{Host, LayerTarget, StackError, Subject, TargetScope, Variant};
 
 /// The prefix of every series command's id, which the kind and the setting's name follow, as in
-/// `series.chart.candles.hollow`. The host answers for every id under it, so an app names none
-/// of its own commands so.
+/// `series.chart.candles.hollow`. The host answers for every id with this prefix, so an app must
+/// not use it for its own commands.
 pub const SERIES_COMMAND: &str = "series.";
 
 /// Why [`Host::run_series_command`] made no edit.
@@ -60,7 +60,7 @@ impl std::error::Error for SeriesCommandError {}
 
 /// The setting a series command switches.
 #[derive(Clone, Copy)]
-struct SwitchedSetting<'a> {
+struct CommandTarget<'a> {
     kind: &'a str,
     field: &'a Field,
 }
@@ -79,17 +79,17 @@ impl Host {
         let mut commands = Vec::new();
         for (kind, loaded) in &self.series_kinds {
             let name = loaded.display_name().unwrap_or(kind);
-            for field in switched_fields(loaded) {
+            for field in steppable_fields(loaded) {
                 let id = format!("{SERIES_COMMAND}{kind}.{}", field.name);
                 let toggle = matches!(field.kind, FieldKind::Bool { .. });
                 let step = if toggle { "" } else { " (next)" };
                 let title = format!("{name}: {}{step}", field.label);
-                // Kinds and names may both hold dots, so two settings can spell one id. It
-                // belongs to the one that running it finds.
-                let is_ours = self
-                    .switched_setting(&id)
+                // Kinds and names may both hold dots, so two settings can spell one id. List only
+                // the one the command runs.
+                let runs_this_field = self
+                    .parse_series_command(&id)
                     .is_some_and(|found| found.kind == kind);
-                if !is_ours || !valid_id(&id) || title.len() > MAX_TITLE_BYTES {
+                if !runs_this_field || !valid_id(&id) || title.len() > MAX_TITLE_BYTES {
                     continue;
                 }
                 let flags = CommandFlags {
@@ -122,12 +122,12 @@ impl Host {
         chart: ChartId,
         command: &str,
     ) -> Option<Result<(), SeriesCommandError>> {
-        let SwitchedSetting { kind, field } = self.switched_setting(command)?;
+        let CommandTarget { kind, field } = self.parse_series_command(command)?;
         let (kind, field) = (kind.to_owned(), field.clone());
         self.set_command_chart(Some(chart));
-        let switched = self.switch_setting(chart, kind, &field);
+        let stepped = self.step_setting(chart, kind, &field);
         self.refresh_installed_states();
-        Some(switched)
+        Some(stepped)
     }
 
     /// Names the series the user selected or last clicked, which series commands of its kind
@@ -160,28 +160,29 @@ impl Host {
             Source::Layer(index) => self.settings_stack(subject)?.into_iter().nth(index),
             Source::Base => None,
         };
-        let target = match winning.filter(|layer| layer.scope == own) {
-            Some(layer) => layer,
-            None => LayerTarget {
-                plugin: self
-                    .graph
-                    .series(series)
-                    .ok_or(StackError::NoSuchSubject(subject))?
-                    .kind
-                    .clone(),
-                scope: own,
-                variant: Variant::All,
-            },
+        if let Some(layer) = winning.filter(|layer| layer.scope == own) {
+            return self.set_layer_value(&layer, field, Some(value));
+        }
+        let kind = self
+            .graph
+            .series(series)
+            .ok_or(StackError::NoSuchSubject(subject))?
+            .kind
+            .clone();
+        let every_variant = LayerTarget {
+            plugin: kind,
+            scope: own,
+            variant: Variant::All,
         };
-        self.set_layer_value(&target, field, Some(value))
+        self.set_layer_value(&every_variant, field, Some(value))
     }
 
     /// Whether the bool that series command `command` switches is on for the series it would
     /// act on, or `None` if it isn't a toggle or has no series to act on.
     pub(super) fn series_command_state(&self, command: &str) -> Option<bool> {
-        let setting = self.switched_setting(command)?;
+        let setting = self.parse_series_command(command)?;
         let (_, series) = self.commanded_series(self.command_chart?, setting.kind)?;
-        match self.switched_value(series, setting.field)?.current {
+        match self.shown_value(series, setting.field)?.current {
             Setting::Bool(on) => Some(on),
             Setting::Int(_) | Setting::F64(_) | Setting::Str(_) => None,
         }
@@ -190,13 +191,13 @@ impl Host {
     /// Whether the user can run series command `command` now: hidden if no loaded kind has the
     /// setting, and disabled if there is no series to act on or the setting doesn't apply to it.
     pub(super) fn series_command_availability(&self, command: &str) -> Availability {
-        let Some(setting) = self.switched_setting(command) else {
+        let Some(setting) = self.parse_series_command(command) else {
             return Availability::Hidden;
         };
         let applies = self
             .command_chart
             .and_then(|chart| self.commanded_series(chart, setting.kind))
-            .and_then(|(_, series)| self.switched_value(series, setting.field))
+            .and_then(|(_, series)| self.shown_value(series, setting.field))
             .is_some_and(|value| value.applies);
         if applies {
             Availability::Enabled
@@ -205,7 +206,7 @@ impl Host {
         }
     }
 
-    fn switch_setting(
+    fn step_setting(
         &mut self,
         chart: ChartId,
         kind: String,
@@ -215,7 +216,7 @@ impl Host {
             return Err(SeriesCommandError::NoSeries { chart, kind });
         };
         let next = self
-            .switched_value(series, field)
+            .shown_value(series, field)
             .filter(|value| value.applies)
             .and_then(|value| next_value(field, &value.current))
             .ok_or_else(|| SeriesCommandError::DoesNotApply {
@@ -228,12 +229,12 @@ impl Host {
 
     /// The setting the series command `command` switches, or `None` if it is another command or
     /// no loaded kind has the setting.
-    fn switched_setting(&self, command: &str) -> Option<SwitchedSetting<'_>> {
+    fn parse_series_command(&self, command: &str) -> Option<CommandTarget<'_>> {
         let name = command.strip_prefix(SERIES_COMMAND)?;
         self.series_kinds.iter().find_map(|(kind, loaded)| {
             let field_name = name.strip_prefix(kind.as_str())?.strip_prefix('.')?;
-            let field = switched_fields(loaded).find(|field| field.name == field_name)?;
-            Some(SwitchedSetting { kind, field })
+            let field = steppable_fields(loaded).find(|field| field.name == field_name)?;
+            Some(CommandTarget { kind, field })
         })
     }
 
@@ -255,7 +256,7 @@ impl Host {
 
     /// What `series` holds for `field`, from the settings its stack last resolved to. The host
     /// reads it for each command after every step, so it doesn't resolve the stack again.
-    fn switched_value(&self, series: &Series, field: &Field) -> Option<SwitchedValue> {
+    fn shown_value(&self, series: &Series, field: &Field) -> Option<ShownValue> {
         let schema = self.series_kinds.get(&series.kind)?.schema()?;
         let settings = Settings::decode(&series.settings).ok()?;
         SettingsForm::new(schema, &settings, None)
@@ -263,7 +264,7 @@ impl Host {
             .into_iter()
             .flat_map(|section| section.entries)
             .find(|entry| entry.field.name == field.name)
-            .map(|entry| SwitchedValue {
+            .map(|entry| ShownValue {
                 current: entry.value,
                 applies: entry.applies,
             })
@@ -271,14 +272,14 @@ impl Host {
 }
 
 /// What a series holds for a setting that a command switches.
-struct SwitchedValue {
+struct ShownValue {
     current: Setting,
     /// Whether the field's `when` holds.
     applies: bool,
 }
 
 /// The settings of `kind` that a command can switch: those with a next value.
-fn switched_fields(kind: &SeriesKind) -> impl Iterator<Item = &Field> {
+fn steppable_fields(kind: &SeriesKind) -> impl Iterator<Item = &Field> {
     kind.schema()
         .into_iter()
         .flat_map(|schema| &schema.groups)

@@ -96,9 +96,9 @@ pub fn candles(
 /// The candle series as a [`Series`]: [`candles()`] of its one input, in the theme's candle
 /// colours unless overridden by settings.
 ///
-/// Its settings are `body_fraction` (0.7 unless set), `hollow` (off unless set), which leaves up
-/// bodies unfilled whatever `up_body` is, `up_body`, `up_border`, `up_wick`,
-/// `down_body`, `down_border` and `down_wick` (the theme's candle colour tokens unless set). The
+/// Its settings are `body_fraction` (0.7 unless set), `hollow` (off unless set), `up_body`,
+/// `up_border`, `up_wick`, `down_body`, `down_border` and `down_wick` (the theme's candle colour
+/// tokens unless set). With `hollow` on, up bodies are unfilled whatever `up_body` is. The
 /// axis fits the highs and lows, and the legend shows the open, high, low and close. Each candle
 /// is a hit shape from its high to its low, as wide as its body, naming the last bar it merges.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

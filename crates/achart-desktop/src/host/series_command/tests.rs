@@ -14,7 +14,7 @@ use achart_draw::input::{Key, KeyEvent, KeyState, Modifiers};
 use achart_series::{Bound, Drawn, Series as NativeSeries, SeriesError};
 use achart_view::Frame;
 
-use super::{SERIES_COMMAND, SeriesCommandError};
+use super::SeriesCommandError;
 use crate::host::tests::{host as new_host, wasm};
 use crate::tests::empty_folder;
 use crate::{
@@ -25,6 +25,8 @@ use crate::{
 const BANDS: &str = "test.bands";
 const CANDLES: &str = "chart.candles";
 const LINE: &str = "chart.line";
+const BANDS_ON: &str = "series.test.bands.on";
+const BANDS_MODE: &str = "series.test.bands.mode";
 const HOLLOW: &str = "series.chart.candles.hollow";
 const LINE_STYLE: &str = "series.chart.line.line_style";
 
@@ -182,8 +184,8 @@ fn each_setting_with_a_next_value_is_a_command() {
         [
             (HOLLOW, "Candles: Hollow up candles", true),
             (LINE_STYLE, "Line: Line style (next)", false),
-            ("series.test.bands.on", "test.bands: Bands", true),
-            ("series.test.bands.mode", "test.bands: Mode (next)", false),
+            (BANDS_ON, "test.bands: Bands", true),
+            (BANDS_MODE, "test.bands: Mode (next)", false),
         ],
         "no command for a number, a colour, a column, a lone option or a title over 64 bytes"
     );
@@ -193,7 +195,7 @@ fn each_setting_with_a_next_value_is_a_command() {
     );
     let bands = commands
         .iter()
-        .find(|command| command.id == "series.test.bands.on")
+        .find(|command| command.id == BANDS_ON)
         .unwrap();
     assert_eq!(
         (&bands.aliases[..], &bands.keywords[..]),
@@ -238,13 +240,10 @@ fn a_users_chord_makes_the_candles_hollow_and_one_undo_fills_them() {
             .app_commands
             .into_iter()
             .find(|row| row.command.id == HOLLOW)
-            .map(|row| (row.shortcut.is_some(), row.toggled_on))
+            .unwrap()
     };
-    assert_eq!(
-        row(&host),
-        Some((true, Some(false))),
-        "a palette row with the user's chord, off"
-    );
+    assert!(row(&host).shortcut.is_some(), "the row shows the chord");
+    assert_eq!(row(&host).toggled_on, Some(false), "marked off");
 
     let key = KeyEvent {
         key: Key::Character("h".into()),
@@ -261,11 +260,11 @@ fn a_users_chord_makes_the_candles_hollow_and_one_undo_fills_them() {
     let ran = host.run_series_command(chart, &pressed.command);
     assert_eq!(ran, Some(Ok(())));
     assert_eq!(setting(&host, candles, "hollow"), Setting::Bool(true));
-    assert_eq!(row(&host), Some((true, Some(true))), "marked on");
+    assert_eq!(row(&host).toggled_on, Some(true), "marked on");
 
     undo(&mut host);
     assert_eq!(setting(&host, candles, "hollow"), Setting::Bool(false));
-    assert_eq!(row(&host), Some((true, Some(false))), "the mark follows");
+    assert_eq!(row(&host).toggled_on, Some(false), "the mark follows");
 }
 
 #[test]
@@ -341,12 +340,9 @@ fn an_edit_goes_to_the_own_layer_that_wins() {
         .unwrap();
     let held = |host: &Host, variant| {
         let key = own(CANDLES, candles, variant).key();
-        host.graph().layer(&key).map(|layer| {
-            Settings::decode(&layer.values)
-                .unwrap()
-                .get("hollow")
-                .cloned()
-        })
+        let layer = host.graph().layer(&key)?;
+        let values = Settings::decode(&layer.values).unwrap();
+        values.get("hollow").cloned()
     };
 
     assert_eq!(host.run_series_command(chart, HOLLOW), Some(Ok(())));
@@ -357,7 +353,7 @@ fn an_edit_goes_to_the_own_layer_that_wins() {
     );
     assert_eq!(
         held(&host, Variant::All),
-        Some(Some(Setting::Bool(false))),
+        Some(Setting::Bool(false)),
         "in the series' own layer"
     );
 
@@ -371,7 +367,7 @@ fn an_edit_goes_to_the_own_layer_that_wins() {
     assert_eq!(setting(&host, candles, "hollow"), Setting::Bool(false));
     assert_eq!(
         held(&host, for_symbol),
-        Some(Some(Setting::Bool(false))),
+        Some(Setting::Bool(false)),
         "in its layer for the symbol, which hides the other"
     );
     assert_eq!(
@@ -381,59 +377,144 @@ fn an_edit_goes_to_the_own_layer_that_wins() {
 }
 
 #[test]
-fn a_command_with_nothing_to_act_on_is_disabled() {
-    let (mut host, [chart, other_chart], port) = charted("series-command-availability");
-    let bands = add(&mut host, BANDS, port, chart);
-    let on = format!("{SERIES_COMMAND}{BANDS}.on");
-    let mode = format!("{SERIES_COMMAND}{BANDS}.mode");
-    let availability = |host: &Host, id: &str| host.command_availability(None, id);
-    assert_eq!(availability(&host, &on), Availability::Disabled, "no chart");
-    assert_eq!(host.command_state(None, &on), None, "no chart, no mark");
+fn a_command_without_a_series_is_disabled() {
+    let (mut host, [chart, _], port) = charted("series-command-disabled");
+    add(&mut host, BANDS, port, chart);
+    let available = |host: &Host, id: &str| host.command_availability(None, id);
+    assert_eq!(available(&host, BANDS_ON), Availability::Disabled);
+    assert_eq!(
+        host.command_state(None, BANDS_ON),
+        None,
+        "no chart, no mark"
+    );
 
     host.set_command_chart(Some(chart));
-    assert_eq!(availability(&host, &on), Availability::Enabled);
-    assert_eq!(host.command_state(None, &on), Some(false));
+    assert_eq!(available(&host, BANDS_ON), Availability::Enabled);
+    assert_eq!(host.command_state(None, BANDS_ON), Some(false));
     assert_eq!(
-        availability(&host, HOLLOW),
+        available(&host, HOLLOW),
         Availability::Disabled,
         "no candles on the chart"
     );
+}
+
+#[test]
+fn a_setting_that_doesnt_apply_is_refused_until_it_does() {
+    let (mut host, [chart, _], port) = charted("series-command-when");
+    let bands = add(&mut host, BANDS, port, chart);
+    host.set_command_chart(Some(chart));
     assert_eq!(
-        availability(&host, &mode),
+        host.command_availability(None, BANDS_MODE),
         Availability::Disabled,
         "the mode applies only with the bands on"
     );
     assert_eq!(
-        host.run_series_command(chart, &mode),
+        host.run_series_command(chart, BANDS_MODE),
         Some(Err(SeriesCommandError::DoesNotApply {
             series: bands,
             field: "mode".into()
         }))
     );
-    assert_eq!(host.run_series_command(chart, &on), Some(Ok(())));
-    assert_eq!(availability(&host, &mode), Availability::Enabled);
-    assert_eq!(host.run_series_command(chart, &mode), Some(Ok(())));
-    assert_eq!(setting(&host, bands, "mode"), Setting::from("edge"));
 
+    assert_eq!(host.run_series_command(chart, BANDS_ON), Some(Ok(())));
+    assert_eq!(
+        host.command_availability(None, BANDS_MODE),
+        Availability::Enabled
+    );
+    assert_eq!(host.run_series_command(chart, BANDS_MODE), Some(Ok(())));
+    assert_eq!(setting(&host, bands, "mode"), Setting::from("edge"));
+}
+
+#[test]
+fn a_refused_command_records_nothing_and_moves_the_command_chart() {
+    let (mut host, [chart, empty_chart], port) = charted("series-command-refused");
+    add(&mut host, BANDS, port, chart);
+    host.set_command_chart(Some(chart));
     let revision = host.graph().revision();
     assert_eq!(
-        host.run_series_command(other_chart, &on),
+        host.run_series_command(empty_chart, BANDS_ON),
         Some(Err(SeriesCommandError::NoSeries {
-            chart: other_chart,
+            chart: empty_chart,
             kind: BANDS.into()
         }))
     );
     assert_eq!(host.graph().revision(), revision, "nothing was recorded");
     assert_eq!(
-        availability(&host, &on),
+        host.command_availability(None, BANDS_ON),
         Availability::Disabled,
         "the marks follow the chart it ran on"
     );
+}
 
-    let missing = "series.chart.gone.on";
-    assert_eq!(availability(&host, missing), Availability::Hidden);
-    assert_eq!(host.run_series_command(chart, missing), None);
-    assert_eq!(host.run_series_command(chart, "app.quit"), None);
+#[test]
+fn the_shells_marks_change_at_once() {
+    let (mut host, [chart, _], port) = charted("series-command-installed");
+    let hollow = add(&mut host, CANDLES, port, chart);
+    let filled = add(&mut host, CANDLES, port, chart);
+    host.set_series_value(hollow, "hollow", Setting::Bool(true))
+        .unwrap();
+    let app = Commands {
+        commands: host.series_commands(),
+        ..Commands::default()
+    };
+    let keymap = Keymap::new(&app, &[], &KeyOverrides::new());
+    host.shell_installed(&app, &keymap, &[]);
+    // The Installed the host keeps for the shell, with no step in between to refresh it.
+    let sent = |host: &Host| {
+        let installed = host.last_shell_installed.as_ref().unwrap();
+        let command = installed
+            .commands
+            .iter()
+            .find(|command| command.id == HOLLOW)
+            .unwrap();
+        (command.availability, command.on)
+    };
+    assert_eq!(sent(&host), (Availability::Disabled, None), "no chart");
+
+    host.set_command_chart(Some(chart));
+    assert_eq!(sent(&host), (Availability::Enabled, Some(true)));
+    host.set_command_series(Some(filled));
+    assert_eq!(
+        sent(&host),
+        (Availability::Enabled, Some(false)),
+        "the named series' state"
+    );
+    assert_eq!(host.run_series_command(chart, HOLLOW), Some(Ok(())));
+    assert_eq!(
+        sent(&host),
+        (Availability::Enabled, Some(true)),
+        "the state after the command"
+    );
+}
+
+#[test]
+fn commands_go_and_come_back_with_their_plugin() {
+    let (mut host, [chart, _], port) = charted("series-command-unload");
+    add(&mut host, CANDLES, port, chart);
+    host.set_command_chart(Some(chart));
+    let is_listed = |host: &Host| {
+        host.series_commands()
+            .iter()
+            .any(|command| command.id == HOLLOW)
+    };
+    let available = |host: &Host| host.command_availability(None, HOLLOW);
+    assert!(is_listed(&host), "listed while loaded");
+    assert_eq!(available(&host), Availability::Enabled);
+
+    host.unload_plugin_keeping(CANDLES).unwrap();
+    assert!(!is_listed(&host), "gone with the plugin");
+    assert_eq!(available(&host), Availability::Hidden);
+    assert_eq!(host.run_series_command(chart, HOLLOW), None);
+
+    host.load_series_plugin(&wasm("achart-plugin-candles"))
+        .unwrap();
+    assert!(is_listed(&host), "back with the plugin");
+    assert_eq!(available(&host), Availability::Enabled);
+    assert_eq!(
+        host.run_series_command(chart, "app.quit"),
+        None,
+        "another command is the app's"
+    );
 }
 
 #[test]

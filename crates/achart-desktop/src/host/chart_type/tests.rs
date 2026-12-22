@@ -227,10 +227,10 @@ fn a_switch_moves_the_settings_both_kinds_have_and_undo_restores_exactly() {
 }
 
 #[test]
-fn the_chart_type_commands_mark_the_shown_charts_type() {
+fn the_chart_type_commands_mark_the_command_charts_type() {
     let (mut host, chart, _id) = charted("chart-type-state");
     let state = |host: &Host, kind| host.command_state(None, &command(kind));
-    assert_eq!(state(&host, LINE), None, "no chart shown, no mark");
+    assert_eq!(state(&host, LINE), None, "no command chart, no mark");
 
     host.set_command_chart(Some(chart));
     assert_eq!(

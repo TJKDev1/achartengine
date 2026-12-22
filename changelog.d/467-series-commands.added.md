@@ -6,3 +6,5 @@
   palette's series rows (#467, ADR 0095)
 - **market-series:** the candles have a `hollow` setting, which leaves the bodies of up candles
   unfilled (#467)
+- **plugins:** `chart.candles` and `chart.line` have the display names Candles and Line, which
+  their settings and chart-type commands show (#467)
