@@ -629,10 +629,12 @@ the next View, so the rail can mark the active tool.
 
 ## Amendment: a late View doesn't stop the shell (#843)
 
-A shell's View follows the same limits as a panel's, which [ADR 0063](0063-panel-role-and-achart-ui.md)'s
-amendment for #843 sets and explains. One that takes longer than 16 ms runs to its end, and the
-host logs a warning under the shell's id. One whose call is still running after 2 s fails the
-shell, so its windows become the plain window, and the log says that the deadline was the cause.
+A shell's View follows the same limits as a panel's, which [ADR
+0063](0063-panel-role-and-achart-ui.md)'s amendment for #843 sets and explains. One that takes
+longer than 16 ms runs to its end, and the host logs a warning under the shell's id. One whose
+call is still running after 2 s fails the shell, so its windows become the plain window, and
+the log says that the deadline was the cause.
 
-A shell that is late on every frame, but never by 2 s, stays the app's shell. The user can leave
-it with the chord the host reserves for the plain window, which the host handles between Views.
+A shell whose every View is late, but whose calls each end within 2 s, stays the app's shell.
+The user can leave it with the chord the host reserves for the plain window, which the host
+handles between Views.

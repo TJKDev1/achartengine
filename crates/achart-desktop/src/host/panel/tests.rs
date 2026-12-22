@@ -107,11 +107,10 @@ fn the_watch_ticks_while_a_view_is_armed() {
     )
     .unwrap();
     let armed = watch.arm();
-    assert!(
-        ticked.recv_timeout(Duration::from_secs(10)).is_ok()
-            && ticked.recv_timeout(Duration::from_secs(10)).is_ok(),
-        "it ticks again and again"
-    );
+    for which in ["first", "second"] {
+        let tick = ticked.recv_timeout(Duration::from_secs(10));
+        assert!(tick.is_ok(), "the {which} tick");
+    }
     assert!(armed.ticks() >= 2, "and counts them");
     drop(armed);
     // A tick in flight when the View was disarmed has landed by now, as it ticks under the
@@ -121,11 +120,19 @@ fn the_watch_ticks_while_a_view_is_armed() {
         ticked.recv_timeout(Duration::from_millis(50)).is_err(),
         "no tick once disarmed"
     );
-    assert_eq!(
-        ViewWatch::run(Some(&watch), || "answer"),
-        ("answer", 0),
-        "the next View counts from 0"
-    );
+}
+
+#[test]
+fn each_view_counts_its_own_ticks() {
+    // The thread doesn't tick within an hour, so only `tick_until` does.
+    let watch = ViewWatch::start(|| {}, Duration::from_hours(1)).unwrap();
+    let ticked = ViewWatch::run(Some(&watch), || {
+        watch.shared.tick_until(3);
+        "late"
+    });
+    assert_eq!(ticked, ("late", 3));
+    assert_eq!(ViewWatch::run(Some(&watch), || "next"), ("next", 0));
+    assert_eq!(ViewWatch::run(None, || "unwatched"), ("unwatched", 0));
 }
 
 #[test]
@@ -341,8 +348,8 @@ fn a_late_view_is_drawn_and_logged_and_the_panel_goes_on() {
     let theme = Theme::new(Mode::Dark);
     assert_eq!(frame(&mut host, node, &theme, 300.0).unwrap(), "Clicks");
     assert!(!host.panel_failed(node), "one tick short of its deadline");
-    let line = "a View took over 1984 ms and held up the window, because of the plugin or a \
-                busy machine (late Views so far: 1)";
+    let line = "a View took over 1984 ms and held up the window; the plugin may be slow or the \
+                machine busy (late Views so far: 1, not all logged)";
     assert_eq!(
         logged(&host),
         [(LogLevel::Warn, Some(node), line.to_owned())]
@@ -351,7 +358,10 @@ fn a_late_view_is_drawn_and_logged_and_the_panel_goes_on() {
     assert_eq!(frame(&mut host, node, &theme, 320.0).unwrap(), "Clicks");
     let lines = logged(&host);
     assert!(
-        lines.len() == 1 && lines[0].2.ends_with("(late Views so far: 2)"),
+        lines.len() == 1
+            && lines[0]
+                .2
+                .ends_with("(late Views so far: 2, not all logged)"),
         "the same instance answers again: {lines:?}"
     );
 }

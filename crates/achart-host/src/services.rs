@@ -1757,17 +1757,18 @@ pub struct LogLine {
     pub level: LogLevel,
     /// The line as it was written, with unsafe characters replaced (see [`Logs`]).
     pub message: String,
-    /// The time of the step the plugin wrote the line in, from [`Context::now`], or `None` when
-    /// written outside a step, such as during Init or a panel, shell or tool message (#263).
+    /// The time of the step the line was written in, from [`Context::now`], or `None` when
+    /// written outside a step, such as during Init, a panel, shell or tool message (#263), or by
+    /// the host.
     ///
     /// [`Context::now`]: achart_core::Context::now
     pub step: Option<Timestamp>,
-    /// The plugin and node that wrote the line, or `None` if it was written through a log made
+    /// The plugin and node the line is from or about, or `None` if it was written through a log made
     /// without [`Logs::written_by`].
     pub source: Option<LogSource>,
 }
 
-/// The plugin, and the node if the instance is one, that wrote a [`LogLine`].
+/// The plugin, and the node if the instance is one, that a [`LogLine`] is from or about.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LogSource {
     /// The plugin's id.

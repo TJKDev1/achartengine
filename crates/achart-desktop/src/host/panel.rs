@@ -1,5 +1,6 @@
 //! A panel's side between steps in the desktop host: the Theme it was sent, the draw list it
-//! last gave and when to ask for another, and the watch that notes a late View and stops a hung one (ADR 0063).
+//! last gave and when to ask for another, and the watch that notes a late View and stops a hung
+//! one (ADR 0063).
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -21,10 +22,9 @@ use achart_host::manifest::Role;
 /// at the first tick is late.
 const VIEW_TICK: Duration = Duration::from_millis(16);
 
-/// How many ticks after a View's call starts the host stops it as hung, besides its fuel: 2 s.
-/// A busy machine can hold a correct View up for many frames, and a trap leaves the instance
-/// unusable, so this is far past any wait for a processor that ADR 0063 expects, and as long as
-/// a user should look at a frozen window.
+/// How many ticks a View's call may run through before the host stops it as hung: 2 s. Stopping
+/// it leaves the instance unusable, so the limit is far past any wait for a busy processor, yet
+/// short enough for a frozen window (ADR 0063).
 pub(crate) const HUNG_VIEW_TICKS: u64 = 125;
 
 /// Measures text when the host has no measurer, which happens only if the renderer's built-in
@@ -66,7 +66,7 @@ pub(crate) struct HostedPanel {
     cache: ViewCache,
     /// Whether the panel's Views stop at the host's [`ViewWatch`].
     watched: bool,
-    late: LateViews,
+    late_views: LateViews,
 }
 
 impl HostedPanel {
@@ -83,7 +83,7 @@ impl HostedPanel {
             themed: None,
             cache: ViewCache::default(),
             watched: false,
-            late: LateViews::default(),
+            late_views: LateViews::default(),
         }
     }
 }
@@ -267,13 +267,15 @@ impl Host {
         self.add_started(description, Some(Owner::Window(window)), Vec::new())
     }
 
-    /// Stops a panel's View that has run for 2 s, besides its fuel, as ADR 0063 asks in live use,
-    /// and logs one that takes longer than 16 ms, which may be the machine's doing. A thread
-    /// wakes the plugin runtime while a View runs, and sleeps otherwise. It covers the shell's
-    /// Views too. [`run_windows`](crate::run_windows) calls it
-    /// as its loop starts; an app that runs its own loop opts in by calling it. Tests and
-    /// replays don't, so their results don't depend on the machine's speed. If the thread can't
-    /// start, Views run on fuel alone.
+    /// Logs a View that takes longer than 16 ms, and stops one whose call runs for 2 s.
+    ///
+    /// This is for live use (ADR 0063), on top of the fuel limit, and covers the panels and the
+    /// shell. A late View may be the machine's doing, so it runs to its end. A thread wakes the
+    /// plugin runtime while a View runs, and sleeps otherwise.
+    ///
+    /// [`run_windows`](crate::run_windows) calls it as its loop starts; an app that runs its own
+    /// loop opts in by calling it. Tests and replays don't, so their results don't depend on the
+    /// machine's speed. If the thread can't start, Views run on fuel alone.
     pub fn watch_views(&mut self) {
         if self.view_watch.is_none() {
             let ticker = self.runtime.ticker();
@@ -446,7 +448,7 @@ fn refresh(
     let watch = watch.filter(|_| hosted.watched);
     let (answer, ticks) = ViewWatch::run(watch, || hosted.panel.view(view));
     let hung = hosted.panel.failed() == Some(PluginError::DeadlineExceeded);
-    hosted.late.note(ticks, hung, logs);
+    hosted.late_views.note(ticks, hung, logs);
     hosted.cache.answered(view, updates, answer.ok());
 }
 
@@ -476,8 +478,8 @@ impl LateViews {
                 logs.write(
                     LogLevel::Warn,
                     &format!(
-                        "a View took over {took} ms and held up the window, because of the \
-                         plugin or a busy machine (late Views so far: {count})"
+                        "a View took over {took} ms and held up the window; the plugin may be \
+                         slow or the machine busy (late Views so far: {count}, not all logged)"
                     ),
                 );
             }
@@ -631,8 +633,10 @@ impl Watched {
     #[cfg(test)]
     fn tick_until(&self, ticks: u64) {
         let mut state = lock(&self.state);
-        while state.armed.is_some() && state.ticks < ticks {
-            self.tick(&mut state);
+        if state.armed.is_some() {
+            for _ in state.ticks..ticks {
+                self.tick(&mut state);
+            }
         }
     }
 }

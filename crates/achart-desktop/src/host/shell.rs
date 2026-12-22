@@ -178,7 +178,7 @@ pub(crate) struct HostedShell {
     installed: Option<Installed>,
     /// Whether the shell's Views stop at the host's [`ViewWatch`].
     watched: bool,
-    late: LateViews,
+    late_views: LateViews,
     /// Each window's last View and its answer. A Theme, an Installed, a command and an Input
     /// answered with redraw empty it, since one instance arranges every window.
     views: BTreeMap<WindowId, CachedView>,
@@ -244,7 +244,7 @@ impl Host {
     /// each window forget the items and input of the one before. When `state` is `Some`, it is
     /// also stored in the session's shell-state map so restarting the shell uses it.
     ///
-    /// A View that hangs stops after 2 s, besides its fuel, once the app has called
+    /// Besides the fuel limit, a View's call is stopped after 2 s once the app has called
     /// [`watch_views`](Self::watch_views), as [`run_windows`](crate::run_windows) does.
     ///
     /// # Errors
@@ -531,7 +531,7 @@ impl Host {
             themed: None,
             installed: None,
             watched: false,
-            late: LateViews::default(),
+            late_views: LateViews::default(),
             views: BTreeMap::new(),
             generation: self.shell_generation,
             #[cfg(test)]
@@ -1134,7 +1134,7 @@ impl Host {
             hosted.failed = shell.failed().cloned();
             let hung = hosted.failed == Some(ShellFailure::Trapped(PluginError::DeadlineExceeded));
             let logs = self.logs.written_by(&hosted.plugin);
-            hosted.late.note(ticks, hung, &logs);
+            hosted.late_views.note(ticks, hung, &logs);
             // An error answer to a View fails the shell, so there is no last list to keep.
             let viewed = answer.ok()?;
             self.shell_version = self.shell_version.wrapping_add(1);

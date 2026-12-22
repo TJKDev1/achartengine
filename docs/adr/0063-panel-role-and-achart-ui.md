@@ -358,8 +358,8 @@ runs it measured, by text, size and weight, works out each widget's width once p
 its children up, and measures the line height once. The first View of a tree measures each
 distinct run once; a later View, and any event over a tree whose text didn't change, measures
 nothing, so a pointer move costs layout arithmetic and no host call. That keeps a panel's work
-for a pointer move far below ADR 0070's 4 ms crosshair frame, and a View below the 16 ms deadline
-above.
+for a pointer move far below ADR 0070's 4 ms crosshair frame, and a View below 16 ms, past
+which it is late.
 
 The same run can measure differently with the same lengths, after the theme's fonts or weights or
 the display's scale changed, so `achart_draw::text::Measure` has a `generation` that changes when
@@ -449,7 +449,10 @@ chart, so the focused chart moves only while the charts have the target.
 so a drag on a chart that crosses a panel stays with the chart. A finger that touches captures
 what it lands on until it ends. A capture by a panel the placement no longer shows ends.
 
-**The 16 ms deadline is a watch on a thread** (2 s, or 125 ticks, since the amendment for #843). wasmtime stops a call when its epoch moves past the
+The amendment for #843 raised the deadline below from one tick to 125, or 2 s; the rest still
+holds.
+
+**The 16 ms deadline is a watch on a thread.** wasmtime stops a call when its epoch moves past the
 call's deadline, and the epoch moves only when something ticks it. A thread that ticked it every
 millisecond would wake an idle app a thousand times a second, so the host starts one thread that
 sleeps until a View starts, then ticks every 16 ms until the View ends. Each of the View's export
@@ -544,34 +547,37 @@ plugin. Three limits now do what the one deadline did:
 - **Fuel** bounds what a View computes, as before, and doesn't depend on the machine. A test
   shell that burns the whole tank of 100 million in a View ends in 9 ms on an M1 Max.
 - **A View still running after 16 ms is late.** It runs to its end, and the host draws its list.
-  The host logs a warning in the plugin's log with the time it took, for the 1st, 2nd, 4th, 8th
-  late View of the instance and so on, so a plugin that is late on every frame shows up without
-  filling the log. The app's log and the developer channel's `logs.read` show it. Any number of
-  late Views in a row leave the plugin running.
+  The host logs a warning in the plugin's log with the time it took, rounded down to a tick, for
+  the 1st, 2nd, 4th, 8th late View of the instance and so on, so a plugin that is late on every
+  frame shows up without filling the log. An app reads the log with `Host::logs`, and a developer
+  with the developer channel's `logs.read`, which gives the lines since the channel opened. Any
+  number of late Views in a row leave the plugin running.
 - **A View whose call is still running after 2 s is hung.** The host stops it, which fails the
   plugin as a trap does, and logs an error that names the deadline.
 
-**Why 2 s.** The window is frozen while a View runs, so the limit is how long a user should look
-at a frozen window: Windows marks a window as not responding after 5 s, and this stays well
-below that. It is also 125 times a frame, far past the time a correct View waits for a processor
-even at the load of about 150 where the shell was seen to stop. Fuel ends nearly every runaway
-View first. The deadline is for one that spends its time in host calls, which cost little fuel:
-a test View that only measures text took 1.1 s to run out of fuel in a debug build on a busy
-machine.
+**Why 2 s.** The window is frozen while a View runs, so the limit is how long a user should
+look at a frozen window: Windows marks a window as not responding after 5 s, and this stays
+well below that. It is also 125 frames, far past the time a correct View waits for a processor
+even at the load of about 150 where the shell was seen to stop.
+
+Fuel ends nearly every runaway View first. The deadline is for one that spends its time in host
+calls, which cost little fuel: a test View that only measures text took 1.1 s to run out of
+fuel in a debug build on a busy machine.
 
 **The host counts ticks.** The watch still ticks every 16 ms while a View runs, and a View's
 deadline is 125 ticks in place of one. When the whole app stands still, as while the computer
-sleeps, the watch's thread stands still too, and that time counts as one tick. Views are still
-the only calls with a deadline in ticks, so the ticks stop nothing else. As before, the deadline
-restarts with each of a View's export calls.
+sleeps, the watch's thread stands still too, and that time counts as one tick. Each tick comes
+at least 16 ms after the one before, so on a busy machine the limit is somewhat longer than 2
+s. Views are still the only calls with a deadline in ticks, so the ticks stop nothing else. As
+before, the deadline restarts with each of a View's export calls.
 
-**Why a late View isn't stopped and asked again later.** A trap leaves the instance as it was in
-the middle of the call: its stack pointer isn't put back, and what it had half changed or
-borrowed stays so. wasmtime would run the next call, on memory no Rust code expects, so a stopped
-instance can't be used again. Rebuilding it would lose what a panel keeps outside its settings
-and store, and a shell what it changed since its last Save, and on a machine that stays busy the
-next View would be late too. wasmtime's epoch callback can extend a deadline without a trap, but
-a deadline that is long from the start does the same with no callback.
+**Why a late View isn't stopped and asked again later.** A trap leaves the instance as it was
+in the middle of the call: its stack pointer isn't put back, and what it had half changed or
+borrowed stays so. wasmtime would run the next call, on memory no Rust code expects, so a
+stopped instance can't be used again. Rebuilding it would lose what a panel keeps outside its
+settings and store, and a shell what it changed since its last Save, and on a machine that
+stays busy the next View would be late too. wasmtime's epoch callback can extend a deadline
+without a trap, but a deadline that is long from the start does the same with no callback.
 
 **Why not processor time.** It would tell a slow plugin from a busy machine, but each platform
 has its own call for it, behind `unsafe` code, and a View that waits without computing would
