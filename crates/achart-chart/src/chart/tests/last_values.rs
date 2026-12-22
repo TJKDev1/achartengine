@@ -7,7 +7,7 @@ use achart_draw::theme::{BuiltIn, DashToken, Mode};
 use achart_draw::{Color, Dash, Length, Stroke};
 use core::time::Duration;
 
-use super::super::last_values::{TagLine, ValueTag, place_tags};
+use super::super::last_values::{TagLine, ValueTag, insert_if_fits, separate};
 use super::*;
 use crate::testing::Kinds;
 
@@ -385,7 +385,7 @@ fn tags_go_on_the_side_of_their_axis_and_a_hidden_one_has_none() {
         .iter()
         .map(|tag| (tag.rect.x, tag.rect.width, tag.texts[0].2.x))
         .collect();
-    assert_eq!(across, [(0.0, 56.0, 6.0), (224.0, 56.0, 230.0)]);
+    assert_eq!(across, [(224.0, 56.0, 230.0), (0.0, 56.0, 6.0)]);
 
     let axis = *chart.chart.panes.axis(AXIS).unwrap();
     let side = AxisSide::Hidden;
@@ -446,8 +446,8 @@ fn a_tag_leaves_out_the_axis_labels_under_it() {
 #[test]
 fn a_tag_covers_a_label_as_far_as_their_edges_overlap() {
     // The tag fills pixels 41 to 59, and a label is 14 pixels tall.
-    let tags = place_tags(vec![value_tag(0, 1, 50.0, false)], Span::new(0.0, 100.0));
-    let covers = |y| tags[0].covers(AxisSide::Right, y, None);
+    let tag = value_tag(0, 1, 50.0, false);
+    let covers = |y| tag.covers(AxisSide::Right, y, None);
     for (y, expected) in [
         (34.0, false),
         (34.5, true),
@@ -457,10 +457,7 @@ fn a_tag_covers_a_label_as_far_as_their_edges_overlap() {
     ] {
         assert_eq!(covers(y), expected, "a label at {y}");
     }
-    assert!(
-        !tags[0].covers(AxisSide::Left, 50.0, None),
-        "the other side"
-    );
+    assert!(!tag.covers(AxisSide::Left, 50.0, None), "the other side");
 }
 
 #[test]
@@ -638,8 +635,9 @@ fn value_tag(index: u64, lines: usize, y: f64, is_main: bool) -> ValueTag {
         side: AxisSide::Right,
         fill: ColorToken::Line.into(),
         is_main,
-        y,
-        lines: (0..lines).map(|_| line()).collect(),
+        value: line(),
+        time_left: (lines == 2).then(line),
+        top: y - 9.0,
     }
 }
 
@@ -648,18 +646,17 @@ fn value_tag(index: u64, lines: usize, y: f64, is_main: bool) -> ValueTag {
 /// first.
 fn placed(wanted: &[(usize, f64)], main: Option<u64>, room: f64) -> Vec<(u64, f64)> {
     let mut tags = Vec::new();
-    for (index, &(lines, y)) in (0..).zip(wanted) {
-        let is_main = main == Some(index);
-        // `place_tags` takes the main series' tag first.
-        let at = if is_main { 0 } else { tags.len() };
-        tags.insert(at, value_tag(index, lines, y, is_main));
+    // The main series is the first with a value.
+    for wants_main in [true, false] {
+        for (index, &(lines, y)) in (0..).zip(wanted) {
+            let is_main = main == Some(index);
+            if is_main == wants_main {
+                insert_if_fits(&mut tags, value_tag(index, lines, y, is_main), room);
+            }
+        }
     }
-    let mut placed: Vec<_> = place_tags(tags, Span::new(0.0, room))
-        .iter()
-        .map(|placed| (placed.tag.series.0, placed.top))
-        .collect();
-    placed.sort_by(|a, b| a.1.total_cmp(&b.1));
-    placed
+    separate(&mut tags, AxisSide::Right, Span::new(0.0, room));
+    tags.iter().map(|tag| (tag.series.0, tag.top)).collect()
 }
 
 #[test]

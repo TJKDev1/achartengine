@@ -30,7 +30,7 @@ use grid::KeptGrid;
 use inspect::DrawList;
 pub use inspect::{Inspected, Part, naming_settings};
 pub use last_values::LastValues;
-use last_values::{AxisColumns, PaneMarks, PlacedTag, place_tags};
+use last_values::{AxisColumns, PaneMarks, ValueTag};
 
 mod fingers;
 mod grid;
@@ -1123,7 +1123,7 @@ impl ChartView {
         let mut kept = Vec::new();
         let mut tags = Vec::new();
         let mut axis_ticks = Vec::new();
-        for pane in prepared {
+        for mut pane in prepared {
             let shown = PaneScales {
                 pane: pane.pane,
                 span: pane.span,
@@ -1138,7 +1138,7 @@ impl ChartView {
             if let Some(draw) = overlay.as_deref_mut() {
                 draw(self, &shown, out)?;
             }
-            tags.extend(place_tags(pane.marks.tags, pane.span));
+            tags.append(&mut pane.marks.tags);
             axis_ticks.push((pane.pane.id, pane.axis_ticks));
         }
         labels_and_tags((axis_ticks, tags), (plot, &columns), theme, out);
@@ -1193,7 +1193,7 @@ impl ChartView {
                 self.axis_decimals
                     .push((pane.id, ticks.axis, ticks.decimals));
             }
-            let marks = self.pane_marks((reading, main), pane, &scales, labels);
+            let marks = self.pane_marks((reading, main), (pane, span), &scales, labels);
             prepared.push(PreparedPane {
                 pane,
                 span,
@@ -2585,8 +2585,9 @@ fn side_measures(panes: &[Pane], prepared: &[PreparedPane<'_>]) -> (SideMeasure,
                 AxisSide::Right => &mut right,
                 AxisSide::Hidden => continue,
             };
-            for line in &tag.lines {
-                acc.observe(line.metrics.as_ref());
+            acc.observe(tag.value.metrics.as_ref());
+            if let Some(time_left) = &tag.time_left {
+                acc.observe(time_left.metrics.as_ref());
             }
         }
     }
@@ -2630,7 +2631,7 @@ fn round_up_step(width: f64) -> f64 {
 /// a pane's edge reaches into the next pane, so every tag has its place before any label is
 /// drawn.
 fn labels_and_tags(
-    (axis_ticks, tags): (Vec<(PaneId, Vec<AxisTicks>)>, Vec<PlacedTag>),
+    (axis_ticks, tags): (Vec<(PaneId, Vec<AxisTicks>)>, Vec<ValueTag>),
     (plot, columns): (&Plot, &AxisColumns),
     theme: Option<&Theme>,
     out: &mut DrawList,
@@ -2641,8 +2642,8 @@ fn labels_and_tags(
             .extend(value_labels_of(ticks, plot, columns.left, &tags));
     }
     for tag in tags {
-        out.mark(Part::ValueTag(tag.tag.series));
-        out.commands.extend(tag.commands(plot, columns, theme));
+        out.mark(Part::ValueTag(tag.series));
+        tag.draw(plot, columns, theme, &mut out.commands);
     }
 }
 
@@ -2656,7 +2657,7 @@ fn value_labels_of(
     axis_ticks: Vec<AxisTicks>,
     plot: &Plot,
     left_width: f64,
-    tags: &[PlacedTag],
+    tags: &[ValueTag],
 ) -> Vec<Command> {
     let mut labels = Vec::new();
     for axis in axis_ticks {

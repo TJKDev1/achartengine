@@ -52,7 +52,7 @@ impl Default for LastValues {
 pub(super) struct PaneMarks {
     /// On the first axis of the pane the main series is on.
     pub(super) price_line: Option<LastPriceLine>,
-    /// The main series' first, then in the order the series are drawn.
+    /// Those that fit, from the topmost down.
     pub(super) tags: Vec<ValueTag>,
 }
 
@@ -76,7 +76,7 @@ impl LastPriceLine {
     }
 }
 
-/// A tag before it has a place on its axis.
+/// A tag on a value axis.
 pub(super) struct ValueTag {
     pub(super) series: SeriesId,
     pub(super) side: AxisSide,
@@ -84,12 +84,14 @@ pub(super) struct ValueTag {
     /// Whether it is the main series' tag, which the others move away from. It moves only when
     /// they would leave the pane otherwise.
     pub(super) is_main: bool,
-    /// The pixel of the value, which the middle of the first line sits on.
-    pub(super) y: f64,
-    /// The value, then the time left in the bar if the app gave one.
-    pub(super) lines: Vec<TagLine>,
+    pub(super) value: TagLine,
+    /// The time left in the bar, under the value.
+    pub(super) time_left: Option<TagLine>,
+    /// The pixel its upper edge is on.
+    pub(super) top: f64,
 }
 
+/// A line of a tag's text.
 pub(super) struct TagLine {
     pub(super) content: String,
     pub(super) metrics: Option<Metrics>,
@@ -106,77 +108,66 @@ impl TagLine {
     }
 }
 
-impl ValueTag {
-    fn height(&self) -> f64 {
-        self.lines.iter().map(TagLine::height).sum::<f64>() + 2.0 * TAG_PADDING
-    }
-
-    /// The top that puts the middle of the first line on the value.
-    fn wanted_top(&self) -> f64 {
-        let first = self.lines.first().map_or(LINE_HEIGHT, TagLine::height);
-        self.y - first / 2.0 - TAG_PADDING
-    }
-}
-
 /// The widths in pixels of the value labels' columns left and right of the plot.
 pub(super) struct AxisColumns {
     pub(super) left: f64,
     pub(super) right: f64,
 }
 
-/// A tag and the pixels it fills down its axis.
-pub(super) struct PlacedTag {
-    pub(super) tag: ValueTag,
-    pub(super) top: f64,
-    height: f64,
-}
+impl ValueTag {
+    pub(super) fn height(&self) -> f64 {
+        let time_left = self.time_left.as_ref().map_or(0.0, TagLine::height);
+        self.value.height() + time_left + 2.0 * TAG_PADDING
+    }
 
-impl PlacedTag {
     /// Whether the tag lies over an axis label on `side` centred on pixel `y`.
     pub(super) fn covers(&self, side: AxisSide, y: f64, metrics: Option<&Metrics>) -> bool {
         let half = line_height(metrics) / 2.0;
-        self.tag.side == side && y + half > self.top && y - half < self.top + self.height
+        self.side == side && y + half > self.top && y - half < self.top + self.height()
     }
 
-    /// The filled tag beside the plot, with its text in a colour that reads on the fill.
-    pub(super) fn commands(
+    /// Adds the filled tag beside the plot to `commands`, with its text in a colour that reads
+    /// on the fill.
+    pub(super) fn draw(
         self,
         plot: &Plot,
         columns: &AxisColumns,
         theme: Option<&Theme>,
-    ) -> Vec<Command> {
-        let Self { tag, top, height } = self;
-        let (x, width) = match tag.side {
+        commands: &mut Vec<Command>,
+    ) {
+        let (x, width) = match self.side {
             AxisSide::Left => (plot.x.min() - columns.left, columns.left),
             AxisSide::Right | AxisSide::Hidden => (plot.x.max(), columns.right),
         };
-        // Without a theme there is no colour to measure, and the background is what the fill
-        // was picked to stand out from.
-        let ink = theme.map_or(Paint::Token(ColorToken::Background), |theme| {
-            theme.ink_on(tag.fill, Theme::BACKGROUND_STEP)
-        });
-        let corner = point(x, top);
-        let far = point(x + width, top + height);
-        let mut commands = vec![Command::FillRects {
-            color: tag.fill,
+        let corner = point(x, self.top);
+        let far = point(x + width, self.top + self.height());
+        commands.push(Command::FillRects {
+            color: self.fill,
             rects: vec![Rect {
                 x: corner.x,
                 y: corner.y,
                 width: far.x - corner.x,
                 height: far.y - corner.y,
             }],
-        }];
-        let mut line_top = top + TAG_PADDING;
-        for line in tag.lines {
+        });
+        // Without a theme there is no colour to measure, and the background is what the fill
+        // was picked to stand out from.
+        let ink = theme.map_or(Paint::Token(ColorToken::Background), |theme| {
+            theme.ink_on(self.fill, Theme::BACKGROUND_STEP)
+        });
+        let mut line_top = self.top + TAG_PADDING;
+        let mut next = Some(self.value);
+        let mut time_left = self.time_left;
+        while let Some(line) = next {
             let metrics = line.metrics.as_ref();
             let line_bottom = line_top + line.height();
             let middle = point(x, f64::midpoint(line_top, line_bottom)).y;
-            let text_x = value_label_x(tag.side, plot.x, columns.left, metrics);
+            let text_x = value_label_x(self.side, plot.x, columns.left, metrics);
             let origin = Point::new(text_x, middle + label_drop(metrics));
             commands.push(chart_text(origin, line.content, ink));
             line_top = line_bottom;
+            next = time_left.take();
         }
-        commands
     }
 }
 
@@ -209,12 +200,17 @@ impl ChartView {
         changed
     }
 
-    /// The marks of the last values of the series in `pane`, with `main` as the main series. A
-    /// series whose last value is missing, or outside what its axis shows, has none.
+    /// The marks of the last values of the series in `pane`, whose pixels are `span`, with `main`
+    /// as the main series. A series whose last value is missing, or outside what its axis shows,
+    /// has none.
+    ///
+    /// Tags that would overlap move apart. If they don't all fit, each that still does is kept,
+    /// in the order the series are drawn. The main series' comes first, since the series before
+    /// it have no value, and gives up its time left if that doesn't fit.
     pub(super) fn pane_marks(
         &self,
         (reading, main): (Reading<'_>, Option<SeriesId>),
-        pane: &Pane,
+        (pane, span): (&Pane, Span),
         scales: &[(AxisId, YScale)],
         labels: Option<LabelMeasure<'_>>,
     ) -> PaneMarks {
@@ -226,7 +222,8 @@ impl ChartView {
         if !shown.line && !shown.tags {
             return marks;
         }
-        let mut main_tags = 0;
+        // On the main series' second axis the value alone is enough.
+        let mut time_left = self.bar_time_left.as_ref();
         for (id, on, placed) in reading.graph.series_in_pane(reading.chart, pane.id) {
             let Some(last) =
                 scale_of(scales, on).and_then(|scale| LastPoint::of(reading, (id, placed), scale))
@@ -239,59 +236,40 @@ impl ChartView {
             } else {
                 last.legend.paint
             };
-            if is_main && shown.line {
-                marks.price_line.get_or_insert(LastPriceLine {
+            if is_main && shown.line && marks.price_line.is_none() {
+                marks.price_line = Some(LastPriceLine {
                     series: id,
                     y: last.y,
                     color,
                 });
             }
-            if !shown.tags {
+            let side = pane.axes.iter().find(|axis| axis.id == on);
+            let side = side.map_or(AxisSide::Hidden, |axis| axis.side);
+            if !shown.tags || side == AxisSide::Hidden {
                 continue;
             }
-            let Some(mut tag) = self.value_tag(&last, (id, on), (pane, color), labels) else {
-                continue;
-            };
-            if is_main {
-                tag.is_main = true;
-                // On a pane's second axis the value alone is enough.
-                if main_tags == 0
-                    && let Some(left) = &self.bar_time_left
-                {
-                    tag.lines.push(TagLine::new(left.clone(), labels));
-                }
-                marks.tags.insert(main_tags, tag);
-                main_tags += 1;
-            } else {
-                marks.tags.push(tag);
-            }
+            let decimals = self.axis_decimals(pane.id, on);
+            let text = self.value_text(last.dataset, &last.legend.column, (None, decimals));
+            let value = TagLine::new(text, labels);
+            let time_left = if is_main { time_left.take() } else { None };
+            insert_if_fits(
+                &mut marks.tags,
+                ValueTag {
+                    series: id,
+                    side,
+                    fill: color,
+                    is_main,
+                    // The middle of the value's text is on its pixel.
+                    top: last.y - value.height() / 2.0 - TAG_PADDING,
+                    value,
+                    time_left: time_left.map(|left| TagLine::new(left.clone(), labels)),
+                },
+                span.max() - span.min(),
+            );
         }
+        separate(&mut marks.tags, AxisSide::Left, span);
+        separate(&mut marks.tags, AxisSide::Right, span);
         marks
-    }
-
-    /// The tag of series `id` with the value of `last` on its axis `on` of `pane`, filled with
-    /// `fill`, or `None` if the axis is hidden.
-    fn value_tag(
-        &self,
-        last: &LastPoint<'_>,
-        (id, on): (SeriesId, AxisId),
-        (pane, fill): (&Pane, Paint),
-        labels: Option<LabelMeasure<'_>>,
-    ) -> Option<ValueTag> {
-        let side = pane.axes.iter().find(|axis| axis.id == on)?.side;
-        if side == AxisSide::Hidden {
-            return None;
-        }
-        let decimals = self.axis_decimals(pane.id, on);
-        let text = self.value_text(last.dataset, &last.legend.column, (None, decimals));
-        Some(ValueTag {
-            series: id,
-            side,
-            fill,
-            is_main: false,
-            y: last.y,
-            lines: vec![TagLine::new(text, labels)],
-        })
     }
 }
 
@@ -350,70 +328,62 @@ fn last_value(dataset: &Dataset, column: &str) -> Option<f64> {
         .flatten()
 }
 
-/// Places the tags of one pane on their axes within its pixels `span`, moving those that would
-/// overlap apart. `tags` starts with the main series' tag. If they don't all fit, that one is
-/// kept first, without the time left if need be, then each other tag that still fits, in order.
-pub(super) fn place_tags(tags: Vec<ValueTag>, span: Span) -> Vec<PlacedTag> {
-    let (mut left, mut right) = (Vec::new(), Vec::new());
-    let room = span.max() - span.min();
-    for tag in tags {
-        let side = if tag.side == AxisSide::Left {
-            &mut left
-        } else {
-            &mut right
-        };
-        insert_if_fits(side, tag, room);
-    }
-    separate(&mut left, span);
-    separate(&mut right, span);
-    left.extend(right);
-    left
-}
-
-/// Adds `tag` to `placed`, in the order of their tops, if `room` pixels hold them all.
-/// The time left in the bar gives way first.
-fn insert_if_fits(placed: &mut Vec<PlacedTag>, mut tag: ValueTag, room: f64) {
+/// Adds `tag` to `tags`, in the order of their tops, if `room` pixels hold it with the others on
+/// its side.
+pub(super) fn insert_if_fits(tags: &mut Vec<ValueTag>, mut tag: ValueTag, room: f64) {
     if tag.height() > room {
-        tag.lines.truncate(1);
+        tag.time_left = None;
     }
-    let height = tag.height();
-    let used: f64 = placed.iter().map(|placed| placed.height).sum();
-    if used + height > room {
-        return;
-    }
-    let top = tag.wanted_top();
-    let at = placed.partition_point(|placed| placed.top <= top);
-    placed.insert(at, PlacedTag { tag, top, height });
-}
-
-/// Moves tags on one side, in the order of their tops, until none overlap and all are inside
-/// `span`. They move up or down away from the main series' tag. Without one, they move down
-/// from the topmost.
-fn separate(placed: &mut [PlacedTag], span: Span) {
-    if let Some(main) = placed.iter().position(|placed| placed.tag.is_main) {
-        let (above, rest) = placed.split_at_mut(main);
-        if let Some((main, below)) = rest.split_first_mut() {
-            push_up(above, main.top);
-            push_down(below, main.top + main.height);
+    let mut used = tag.height();
+    let mut at = 0;
+    for other in &*tags {
+        if other.side == tag.side {
+            used += other.height();
+        }
+        if other.top <= tag.top {
+            at += 1;
         }
     }
-    push_down(placed, span.min());
-    push_up(placed, span.max());
-}
-
-/// Moves each tag down as far as it takes to start under `edge` and under the tag above it.
-fn push_down(placed: &mut [PlacedTag], mut edge: f64) {
-    for placed in placed {
-        placed.top = placed.top.max(edge);
-        edge = placed.top + placed.height;
+    if used <= room {
+        tags.insert(at, tag);
     }
 }
 
-/// Moves each tag up as far as it takes to end above `edge` and above the tag below it.
-fn push_up(placed: &mut [PlacedTag], mut edge: f64) {
-    for placed in placed.iter_mut().rev() {
-        placed.top = placed.top.min(edge - placed.height);
-        edge = placed.top;
+/// Moves the tags on `side`, which are in the order of their tops, until none overlap and all
+/// are inside `span`. They move up or down away from the main series' tag. Without one, they move
+/// down from the topmost.
+pub(super) fn separate(tags: &mut [ValueTag], side: AxisSide, span: Span) {
+    let is_main = |tag: &ValueTag| tag.is_main && tag.side == side;
+    if let Some(main) = tags.iter().position(is_main) {
+        let (above, rest) = tags.split_at_mut(main);
+        if let Some((main, below)) = rest.split_first_mut() {
+            push_up(above, side, main.top);
+            push_down(below, side, main.top + main.height());
+        }
+    }
+    push_down(tags, side, span.min());
+    push_up(tags, side, span.max());
+}
+
+/// Moves each tag on `side` down as far as it takes to start under `edge` and under the tag
+/// above it.
+fn push_down(tags: &mut [ValueTag], side: AxisSide, mut edge: f64) {
+    for tag in tags {
+        if tag.side == side {
+            tag.top = tag.top.max(edge);
+            edge = tag.top + tag.height();
+        }
+    }
+}
+
+/// Moves each tag on `side` up as far as it takes to end above `edge` and above the tag below
+/// it.
+fn push_up(tags: &mut [ValueTag], side: AxisSide, mut edge: f64) {
+    for tag in tags.iter_mut().rev() {
+        if tag.side == side {
+            tag.top = tag.top.min(edge - tag.height());
+            edge = tag.top;
+        }
     }
 }
 

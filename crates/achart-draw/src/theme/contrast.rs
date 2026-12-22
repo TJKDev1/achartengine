@@ -204,15 +204,22 @@ pub(super) fn check(color: impl Fn(ColorToken, u8) -> Color) -> Vec<Warning> {
 /// see [`Theme::ink_on`](super::Theme::ink_on).
 pub(super) fn ink(fill: Color, surface: Color, color: impl Fn(ColorToken) -> Color) -> Paint {
     let fill = over(fill, surface);
-    let themed = [ColorToken::Text, ColorToken::Background]
-        .into_iter()
-        .filter(|&token| color(token).a == u8::MAX)
-        .map(|token| (token, contrast(color(token), fill)))
-        .max_by(|(_, a), (_, b)| a.total_cmp(b));
-    if let Some((token, ratio)) = themed
-        && !below_minimum(ratio, MIN_TEXT_CONTRAST)
-    {
-        return Paint::Token(token);
+    let readable = |token| {
+        let ink = color(token);
+        // A see-through ink counts as unreadable, since what lies under it shows.
+        if ink.a == u8::MAX {
+            contrast(ink, fill)
+        } else {
+            0.0
+        }
+    };
+    let (text, background) = (readable(ColorToken::Text), readable(ColorToken::Background));
+    if !below_minimum(text.max(background), MIN_TEXT_CONTRAST) {
+        return Paint::Token(if text > background {
+            ColorToken::Text
+        } else {
+            ColorToken::Background
+        });
     }
     // Every opaque colour has at least sqrt(21), about 4.58 to 1, against one of the two.
     let black = Color::rgb(0, 0, 0);
