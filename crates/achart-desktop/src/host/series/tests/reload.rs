@@ -162,6 +162,7 @@ const MIXED: StaticManifest = StaticManifest {
     ..COMPUTE
 };
 
+mod late;
 mod upgrade;
 
 #[test]
