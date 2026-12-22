@@ -19,6 +19,29 @@ fn read(inbox: &Inbox) -> Result<Vec<u8>, IoKind> {
         .map_err(|error| error.kind())
 }
 
+/// Delivers `bytes` on a thread of its own, since a full inbox holds it back, and returns where
+/// its outcome arrives.
+fn start_delivery(inbox: &Arc<Inbox>, bytes: &[u8]) -> mpsc::Receiver<Result<(), IoKind>> {
+    let inbox = Arc::clone(inbox);
+    let bytes = bytes.to_vec();
+    let (sent, delivered) = mpsc::channel();
+    thread::spawn(move || {
+        let outcome = inbox.deliver(&bytes).map_err(|error| error.kind());
+        let _gone = sent.send(outcome);
+    });
+    delivered
+}
+
+/// Delivers `bytes`, which the inbox has room for.
+fn deliver(inbox: &Arc<Inbox>, bytes: &[u8]) {
+    assert_eq!(
+        start_delivery(inbox, bytes).recv_timeout(PATIENCE),
+        Ok(Ok(())),
+        "the inbox takes {} bytes",
+        bytes.len()
+    );
+}
+
 #[test]
 fn a_command_breaks_off_a_read_only_once_the_connection_is_open() {
     let inbox = Inbox::new(SHORT);
@@ -45,7 +68,7 @@ fn a_command_breaks_off_a_read_only_once_the_connection_is_open() {
 
 #[test]
 fn a_silence_is_pinged_once_and_then_goes_unanswered() {
-    let inbox = Inbox::new(PATIENCE);
+    let inbox = Arc::new(Inbox::new(PATIENCE));
     assert_eq!(
         inbox.next_keep_alive(),
         KeepAlive::Wait,
@@ -58,7 +81,7 @@ fn a_silence_is_pinged_once_and_then_goes_unanswered() {
     inbox.start_open(Duration::ZERO);
     assert_eq!(inbox.next_keep_alive(), KeepAlive::Ping, "quiet");
     assert_eq!(inbox.next_keep_alive(), KeepAlive::GiveUp, "still quiet");
-    inbox.deliver(b"pong").unwrap();
+    deliver(&inbox, b"pong");
     assert_eq!(inbox.next_keep_alive(), KeepAlive::Wait, "an answer waits");
     assert_eq!(read(&inbox), Ok(b"pong".to_vec()), "the answer");
     assert_eq!(inbox.next_keep_alive(), KeepAlive::Ping, "quiet again");
@@ -67,7 +90,7 @@ fn a_silence_is_pinged_once_and_then_goes_unanswered() {
 #[test]
 fn a_ping_and_an_answer_each_start_the_wait_over() {
     let wait = Duration::from_secs(1);
-    let inbox = Inbox::new(PATIENCE);
+    let inbox = Arc::new(Inbox::new(PATIENCE));
     inbox.start_open(wait);
     assert_eq!(read(&inbox), Err(IoKind::WouldBlock), "a quiet server");
     assert_eq!(inbox.next_keep_alive(), KeepAlive::Ping, "after the wait");
@@ -76,15 +99,15 @@ fn a_ping_and_an_answer_each_start_the_wait_over() {
         KeepAlive::Wait,
         "the server has time to answer"
     );
-    inbox.deliver(b"pong").unwrap();
+    deliver(&inbox, b"pong");
     assert_eq!(read(&inbox), Ok(b"pong".to_vec()), "the answer");
     assert_eq!(inbox.next_keep_alive(), KeepAlive::Wait, "after the answer");
 }
 
 #[test]
 fn what_came_before_the_end_is_read_first() {
-    let inbox = Inbox::new(PATIENCE);
-    inbox.deliver(b"last words").unwrap();
+    let inbox = Arc::new(Inbox::new(PATIENCE));
+    deliver(&inbox, b"last words");
     inbox.end_received(Some(Error::from(IoKind::ConnectionReset)));
     assert_eq!(read(&inbox), Ok(b"last wor".to_vec()), "a full buffer");
     assert_eq!(read(&inbox), Ok(b"ds".to_vec()), "the rest");
@@ -92,27 +115,12 @@ fn what_came_before_the_end_is_read_first() {
     assert_eq!(read(&inbox), Ok(Vec::new()), "and the end");
 }
 
-/// Delivers a byte on a thread of its own, and returns where its outcome arrives.
-fn deliver_byte(inbox: &Arc<Inbox>) -> mpsc::Receiver<Result<(), IoKind>> {
-    let delivering = Arc::clone(inbox);
-    let (sent, delivered) = mpsc::channel();
-    thread::spawn(move || {
-        let outcome = delivering.deliver(&[1]).map_err(|error| error.kind());
-        let _gone = sent.send(outcome);
-    });
-    delivered
-}
-
 #[test]
 fn a_full_inbox_holds_the_reader_back() {
     let inbox = Arc::new(Inbox::new(PATIENCE));
-    inbox.deliver(&vec![0; READ_AHEAD - 1]).unwrap();
-    assert_eq!(
-        deliver_byte(&inbox).recv_timeout(PATIENCE),
-        Ok(Ok(())),
-        "the byte that fills it"
-    );
-    let delivered = deliver_byte(&inbox);
+    deliver(&inbox, &vec![0; READ_AHEAD - 1]);
+    deliver(&inbox, &[1]);
+    let delivered = start_delivery(&inbox, &[1]);
     assert!(delivered.recv_timeout(SHORT).is_err(), "one more waits");
     assert_eq!(read(&inbox).unwrap().len(), 8, "a read makes room");
     assert_eq!(
@@ -122,8 +130,8 @@ fn a_full_inbox_holds_the_reader_back() {
     );
 
     // The read took 8 bytes and the waiting byte took one place, so 7 fill it again.
-    inbox.deliver(&[0; 7]).unwrap();
-    let delivered = deliver_byte(&inbox);
+    deliver(&inbox, &[0; 7]);
+    let delivered = start_delivery(&inbox, &[1]);
     inbox.stop_reader();
     assert_eq!(
         delivered.recv_timeout(PATIENCE),
