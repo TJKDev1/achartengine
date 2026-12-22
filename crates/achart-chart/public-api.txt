@@ -96,6 +96,7 @@ pub fn achart_chart::ChartView::hit(&self, achart_draw::Point) -> core::option::
 pub const fn achart_chart::ChartView::hovered(&self) -> core::option::Option<achart_view::hit::Hit>
 pub fn achart_chart::ChartView::input(&mut self, &achart_core::graph::Graph, (achart_core::chart::ChartId, &mut achart_view::layout::Chart), &achart_draw::input::Input, achart_chart::Size) -> core::result::Result<bool, achart_chart::ChartError>
 pub fn achart_chart::ChartView::input_in(&mut self, &achart_core::graph::Graph, (achart_core::chart::ChartId, &mut achart_view::layout::Chart), &achart_draw::input::Input, achart_view::layout::Area) -> core::result::Result<bool, achart_chart::ChartError>
+pub const fn achart_chart::ChartView::last_area(&self) -> core::option::Option<achart_view::layout::Area>
 pub const fn achart_chart::ChartView::legend_origin(&self) -> core::option::Option<achart_draw::Point>
 pub fn achart_chart::ChartView::new() -> Self
 pub fn achart_chart::ChartView::point_at(&self, (&achart_core::graph::Graph, &achart_chart::SeriesInstances), (achart_core::chart::ChartId, &achart_view::layout::Chart), achart_view::layout::Area, achart_draw::Point) -> core::result::Result<core::option::Option<achart_chart::PlotPoint>, achart_chart::ChartError>

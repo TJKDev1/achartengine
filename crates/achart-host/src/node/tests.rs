@@ -1755,3 +1755,25 @@ fn a_broken_node_forgets_its_toggle_states() {
     let _outputs = broken.outputs_for(&[schema("close")]);
     assert_eq!(toggle_state(&bus), None, "a broken node's state is unknown");
 }
+
+#[test]
+fn a_link_awaits_results_until_the_node_takes_them() {
+    let link = NodeLink::default();
+    assert!(!link.awaits_results(), "no call was made");
+    let inbox = link.inbox();
+    inbox.expect(0);
+    assert!(link.awaits_results(), "the call has no result yet");
+    assert!(!link.has_results(), "so there is nothing to wake for");
+    inbox.push(CallResult {
+        id: 0,
+        outcome: Ok(vec![0xc0]),
+    });
+    assert!(link.awaits_results(), "the node hasn't taken the result");
+    link.take_results();
+    assert!(!link.awaits_results(), "the node took it");
+    inbox.expect(1);
+    inbox.forget(1);
+    assert!(!link.awaits_results(), "the plugin forgot the call");
+    inbox.open_stream(2);
+    assert!(!link.awaits_results(), "a stream stays open");
+}

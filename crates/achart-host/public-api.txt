@@ -1716,6 +1716,7 @@ pub struct achart_host::NodeLink
 impl achart_host::NodeLink
 pub fn achart_host::NodeLink::arm(&self) -> bool
 pub fn achart_host::NodeLink::arm_state(&self) -> core::option::Option<achart_host::ArmState>
+pub fn achart_host::NodeLink::awaits_results(&self) -> bool
 pub fn achart_host::NodeLink::connection(&self) -> core::option::Option<achart_abi::host_call::ConnectionState>
 pub fn achart_host::NodeLink::disarm(&self)
 pub fn achart_host::NodeLink::has_results(&self) -> bool

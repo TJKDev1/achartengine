@@ -19,6 +19,7 @@ use achart_host::{
 };
 use achart_host_wasmtime::{WasmtimePlugin, WasmtimeRuntime};
 
+use super::older::OlderRows;
 use super::panel::HostedPanel;
 use super::{FUEL_PER_REQUEST, Host, LeftOut, Loaded, MEMORY_BYTES, StackError, settings_version};
 use crate::DesktopError;
@@ -218,6 +219,7 @@ impl Host {
         // A preview was in the old graph.
         self.previewing = false;
         self.graphs_opened += 1;
+        self.older = OlderRows::default();
         self.drawings.charts.clear();
         // The old graph's nodes are gone, and a new node may have an old one's id.
         self.links.clear();

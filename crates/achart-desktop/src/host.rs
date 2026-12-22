@@ -46,6 +46,8 @@ use crate::trust::TrustMark;
 use crate::workspace::{LeftOut, WorkspaceFile};
 use crate::{DesktopError, Preferences, PreferencesError};
 use factory::Linked;
+pub use older::MAX_LOADED_ROWS;
+pub(crate) use older::Shown;
 #[cfg(test)]
 pub(crate) use panel::Estimate;
 #[cfg(test)]
@@ -173,6 +175,8 @@ pub struct Host {
     last_shell_installed: Option<achart_abi::shell::Installed>,
     /// Custom `ShellActions` of the latest started shell, or `None` for the desktop bridge.
     last_shell_actions: Option<Rc<RefCell<dyn achart_host::ShellActions>>>,
+    /// What was asked of the sources for older rows, and what their rows cost (ADR 0100).
+    older: older::OlderRows,
     /// Whether each of the app's toggle commands is on, as the app set it (ADR 0078).
     app_command_states: BTreeMap<String, bool>,
     /// The developer channel's requests and histories while it is open (ADR 0074), and `None`
@@ -340,6 +344,7 @@ impl Host {
             last_shell_installed: None,
             last_shell_actions: None,
             app_command_states: BTreeMap::new(),
+            older: older::OlderRows::default(),
             dev: None,
             dev_wake: Wake::default(),
             loads: Loads::default(),
@@ -545,6 +550,9 @@ impl Host {
             linked.is_alive() && (!linked.link.has_results() || graph.wake(node))
         });
         let stepped = graph.step(now);
+        let failed = older::failed_nodes(stepped.as_ref().err().map_or(&[], Vec::as_slice));
+        self.note_answers(now, &failed);
+        self.note_fuel(now, &failed);
         self.stepped_at = Some(now);
         self.record_dev_usage(now);
         self.deliver();
@@ -752,6 +760,7 @@ impl Host {
             last_shell_installed: None,
             last_shell_actions: None,
             app_command_states: BTreeMap::new(),
+            older: older::OlderRows::default(),
             dev: None,
             dev_wake: Wake::default(),
             loads: Loads::default(),
@@ -876,6 +885,7 @@ pub(crate) mod factory;
 mod fonts;
 mod legend_title;
 pub(crate) mod loading;
+mod older;
 mod palette;
 mod panel;
 mod reload;
