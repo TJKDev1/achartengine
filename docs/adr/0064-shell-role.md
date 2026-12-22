@@ -166,8 +166,9 @@ changes, so a shell can offer "add panel" and a list of commands. The command pa
 host's, which a shell opens with call 33 ([ADR 0075](0075-command-palette.md)).
 
 **View** lists the window's charts in the layout's order, each with its id, symbol, timeframe,
-link group and the readout: the first series' value at the crosshair or at the last row, written
-with the locale and the column's precision (DESIGN §4.1). That is the number the corner readout
+link group and the readout: the first series' main value, such as a candle's close
+([ADR 0065](0065-series-plugins.md#amendment-a-series-main-value-831)). It is read at the crosshair
+or at the last row, and written with the locale and the column's precision (DESIGN §4.1). That is the number the corner readout
 shows, and the host computes it the way the legend does, so the shell needs no data. It lists the
 window's panels, each with its node, plugin and the title from the panel's last View. The answer
 is the window's items in the order they're drawn, later on top:

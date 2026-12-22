@@ -628,6 +628,26 @@ fn the_readout_is_the_first_series_value_at_the_crosshair_or_the_last_row() {
 }
 
 #[test]
+fn the_readout_of_bars_shows_the_close_and_the_change_between_closes() {
+    // The first bar opens at 10 and closes at 11, the second opens at 100 and closes at 103.
+    let mut bars = ohlc_harness();
+    bars.draw(SIZE);
+    let readout = bars
+        .view
+        .readout(
+            (&bars.graph, &bars.series),
+            (bars.id, &bars.chart),
+            SIZE.area(),
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(readout.value, "103", "the last close");
+    let change = readout.change.unwrap();
+    assert_eq!(change.amount, "+92", "from the close before");
+    assert_eq!(change.percent.as_deref(), Some("+836.36%"), "92 of 11");
+}
+
+#[test]
 fn the_readout_changes_since_the_row_before_the_one_it_shows() {
     let (mut lines, mut shown_chart, _) = shown(10, &["close", "half"]);
     shown_chart.draw(&mut lines, SIZE).unwrap();
