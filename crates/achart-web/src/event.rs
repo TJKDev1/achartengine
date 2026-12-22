@@ -32,8 +32,9 @@ pub enum Event {
 pub struct CrosshairAt {
     /// The row's time.
     pub time: f64,
-    /// Each series on the chart, in the order the panes draw them, with the last of the values
-    /// its legend shows, such as a bar's close, as of the row's time. `None` if the series has
+    /// Each series on the chart, in the order the panes draw them, with its
+    /// [`main_value`](achart_series::Bound::main_value), such as a bar's close, as of the row's
+    /// time. `None` if the series has
     /// no value then, or isn't bound yet.
     pub values: Vec<(SeriesId, Option<f64>)>,
 }
