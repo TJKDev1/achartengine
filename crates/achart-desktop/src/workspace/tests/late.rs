@@ -278,6 +278,19 @@ fn the_same_version_and_other_plugins_start_without_an_upgrade() {
 }
 
 #[test]
+fn an_undo_step_at_the_same_version_survives_a_load() {
+    let folder = empty_folder("late-same-version-undo");
+    let (mut host, _, sma) = saved(&folder);
+    assert!(host.graph_mut().remove(sma));
+    host.unload_plugin(SMA).unwrap();
+    host.load_plugin(&wasm(PLUGINS[1]), &[]).unwrap();
+    assert!(host.take_load_upgrades().is_empty());
+    assert!(matches!(host.undo().unwrap(), Walked::Step { .. }));
+    assert_eq!(period_and_version(&host, sma), (Some(Setting::Int(3)), 1));
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
 fn a_version_that_cannot_start_loads_and_keeps_the_saved_settings() {
     let folder = empty_folder("late-upgrade-fails");
     let (mut host, _, sma) = saved(&folder);
