@@ -148,7 +148,7 @@ impl Host {
     /// One undoable toggle app command per chart type, for the app to add to its own commands.
     ///
     /// The id is [`CHART_TYPE_COMMAND`] followed by the kind, and the title is the kind's
-    /// display name. The host keeps their states: the [shown](Self::show_chart_type) chart's
+    /// display name. The host keeps their states: the [command chart](Self::set_command_chart)'s
     /// type is on and the others are off. A kind whose command id would be longer than an id
     /// may be is left out.
     #[must_use]
@@ -177,7 +177,7 @@ impl Host {
     }
 
     /// Runs the app command `command` on `chart` if it is a chart type's, from
-    /// [`chart_type_commands`](Self::chart_type_commands): shows `chart`'s type and sets it
+    /// [`chart_type_commands`](Self::chart_type_commands): makes `chart` the command chart and sets its type
     /// with [`set_chart_type`](Self::set_chart_type). `None` for any other command, which the
     /// app runs itself; `Some` holds what `set_chart_type` returned.
     pub fn run_chart_type_command(
@@ -186,24 +186,27 @@ impl Host {
         command: &str,
     ) -> Option<Result<bool, ChartTypeError>> {
         let kind = command.strip_prefix(CHART_TYPE_COMMAND)?;
-        self.show_chart_type(Some(chart));
+        self.set_command_chart(Some(chart));
         Some(self.set_chart_type(chart, kind))
     }
 
-    /// Makes the chart-type commands mark `chart`'s type as on, or none with `None`. The app
-    /// calls it when the chart the user works in changes, and the shell's Set chart type call
-    /// and [`run_chart_type_command`](Self::run_chart_type_command) call it for their chart. It
-    /// sends the shell Installed again if that changed a mark.
-    pub fn show_chart_type(&mut self, chart: Option<ChartId>) {
-        self.chart_type_shown = chart;
+    /// Names the chart the user works in, or none with `None`. The chart-type commands mark its
+    /// type as on, and the [series commands](Self::series_commands) mark its series' settings
+    /// and are disabled without a series there. The app calls it when that chart changes, and
+    /// the shell's Set chart type call,
+    /// [`run_chart_type_command`](Self::run_chart_type_command) and
+    /// [`run_series_command`](Self::run_series_command) call it for their chart. It sends the
+    /// shell Installed again if that changed a mark.
+    pub fn set_command_chart(&mut self, chart: Option<ChartId>) {
+        self.command_chart = chart;
         self.refresh_installed_states();
     }
 
-    /// The state of the chart-type command of `kind`: whether `kind` draws the shown chart's
-    /// prices, or `None` when it isn't a chart type, no chart is shown or nothing draws its
-    /// prices.
+    /// The state of the chart-type command of `kind`: whether `kind` draws the command
+    /// chart's prices, or `None` when it isn't a chart type, there is no command chart or nothing
+    /// draws its prices.
     pub(super) fn chart_type_state(&self, kind: &str) -> Option<bool> {
-        self.chart_type_shown
+        self.command_chart
             .filter(|_| self.chart_types.contains(kind))
             .and_then(|chart| self.price_series(chart))
             .map(|(_, series)| series.kind == kind)

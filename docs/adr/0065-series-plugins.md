@@ -3,7 +3,8 @@
 - Status: accepted, amended by [ADR 0066](0066-windows-in-workspace-json.md) (a chart-layout app
   edit carries no viewports), by [ADR 0070](0070-performance-budgets.md) (the frame budget), by
   [ADR 0073](0073-settings-types-in-core.md) (series take `achart-core`'s `Settings`), by #688
-  (a chart's type: switching the series that draws its prices to another kind) and by its own
+  (a chart's type: switching the series that draws its prices to another kind), by
+  [ADR 0095](0095-series-commands.md) (the host derives commands from a series' settings) and by its own
   [amendment](#amendment-a-removed-series-plugin-keeps-its-series-693) (a removed series plugin
   keeps its series)
 - Date: 2026-12-12
@@ -430,7 +431,7 @@ gathers layout changes before the ABI is published (DESIGN §6.5).
 lists an app command for each chart type, `chart.type.` and the kind, titled with its display
 name, undoable and a toggle, which the app adds to its own commands and runs on the chart the
 user works in with `Host::run_chart_type_command`. The host keeps their states rather than the
-app: the app names the chart whose type the menus mark with `Host::show_chart_type`, and the
+app: the app names the chart whose type the menus mark with `Host::set_command_chart`, and the
 command of that chart's type is on and the others off. The host works the state out from the
 graph each time it lists commands, so the mark follows an undo as well as the switch.
 

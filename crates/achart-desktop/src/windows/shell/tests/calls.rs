@@ -2113,7 +2113,7 @@ fn set_chart_type_switches_the_price_series_and_marks_it() {
         Some(true),
         "the call shows the chart's type"
     );
-    app.host.show_chart_type(None);
+    app.host.set_command_chart(None);
     for refused in ["test.volume", "test.missing"] {
         let call = ShellCall::SetChartType {
             chart,
