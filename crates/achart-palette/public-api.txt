@@ -772,9 +772,9 @@ impl core::marker::UnsafeUnpin for achart_palette::rank::MatchScore
 impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::rank::MatchScore
 impl core::panic::unwind_safe::UnwindSafe for achart_palette::rank::MatchScore
 pub struct achart_palette::rank::RankKey
+pub achart_palette::rank::RankKey::context: u8
 pub achart_palette::rank::RankKey::frecency: u64
 pub achart_palette::rank::RankKey::id: achart_palette::history::RowId
-pub achart_palette::rank::RankKey::in_context: bool
 pub achart_palette::rank::RankKey::install_order: achart_palette::rank::InstallOrder
 pub achart_palette::rank::RankKey::match_score: achart_palette::rank::MatchScore
 impl core::clone::Clone for achart_palette::rank::RankKey
@@ -1685,6 +1685,7 @@ pub achart_palette::rows::Workspace::charts: core::option::Option<usize>
 pub achart_palette::rows::Workspace::current: bool
 pub achart_palette::rows::Workspace::folder: alloc::string::String
 pub achart_palette::rows::Workspace::name: alloc::string::String
+pub achart_palette::rows::Workspace::saved: core::option::Option<achart_core::column::Timestamp>
 impl core::clone::Clone for achart_palette::rows::Workspace
 pub fn achart_palette::rows::Workspace::clone(&self) -> Self
 impl core::cmp::Eq for achart_palette::rows::Workspace
@@ -4221,9 +4222,9 @@ impl<'a> core::marker::UnsafeUnpin for achart_palette::rows::QueryContext<'a>
 impl<'a> !core::panic::unwind_safe::RefUnwindSafe for achart_palette::rows::QueryContext<'a>
 impl<'a> !core::panic::unwind_safe::UnwindSafe for achart_palette::rows::QueryContext<'a>
 pub struct achart_palette::RankKey
+pub achart_palette::RankKey::context: u8
 pub achart_palette::RankKey::frecency: u64
 pub achart_palette::RankKey::id: achart_palette::history::RowId
-pub achart_palette::RankKey::in_context: bool
 pub achart_palette::RankKey::install_order: achart_palette::rank::InstallOrder
 pub achart_palette::RankKey::match_score: achart_palette::rank::MatchScore
 impl core::clone::Clone for achart_palette::rank::RankKey
@@ -4477,6 +4478,7 @@ pub achart_palette::Workspace::charts: core::option::Option<usize>
 pub achart_palette::Workspace::current: bool
 pub achart_palette::Workspace::folder: alloc::string::String
 pub achart_palette::Workspace::name: alloc::string::String
+pub achart_palette::Workspace::saved: core::option::Option<achart_core::column::Timestamp>
 impl core::clone::Clone for achart_palette::rows::Workspace
 pub fn achart_palette::rows::Workspace::clone(&self) -> Self
 impl core::cmp::Eq for achart_palette::rows::Workspace

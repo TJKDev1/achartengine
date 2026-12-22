@@ -1720,7 +1720,8 @@ fn refuse(kind: ErrorKind, message: String) -> HostResponse {
     HostResponse::Error(HostError { kind, message })
 }
 
-/// A node's log: the lines its plugin wrote with the log host call, oldest first.
+/// A node's log: the lines its plugin wrote with the log host call, and those the host wrote
+/// about it with [`write`](Self::write), oldest first.
 ///
 /// Clones share the same lines, so the app keeps one clone and gives another to the node's
 /// [`HostServices`]. They share them through an `Rc<RefCell<_>>`, so a node and its log stay
@@ -1754,19 +1755,20 @@ pub struct Logs {
 pub struct LogLine {
     /// How much the line matters.
     pub level: LogLevel,
-    /// The line as the plugin wrote it, with unsafe characters replaced (see [`Logs`]).
+    /// The line as it was written, with unsafe characters replaced (see [`Logs`]).
     pub message: String,
-    /// The time of the step the plugin wrote the line in, from [`Context::now`], or `None` when
-    /// written outside a step, such as during Init or a panel, shell or tool message (#263).
+    /// The time of the step the line was written in, from [`Context::now`], or `None` when
+    /// written outside a step, such as during Init, a panel, shell or tool message (#263), or by
+    /// the host.
     ///
     /// [`Context::now`]: achart_core::Context::now
     pub step: Option<Timestamp>,
-    /// The plugin and node that wrote the line, or `None` if it was written through a log made
+    /// The plugin and node the line is from or about, or `None` if it was written through a log made
     /// without [`Logs::written_by`].
     pub source: Option<LogSource>,
 }
 
-/// The plugin, and the node if the instance is one, that wrote a [`LogLine`].
+/// The plugin, and the node if the instance is one, that a [`LogLine`] is from or about.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LogSource {
     /// The plugin's id.
@@ -1899,6 +1901,12 @@ impl Logs {
             dropped: oldest.saturating_sub(after.saturating_add(1)),
             newest: history.next - 1,
         })
+    }
+
+    /// Adds a line the host itself writes about the plugin this log names, such as why it
+    /// stopped the plugin. The line has no step.
+    pub fn write(&self, level: LogLevel, message: &str) {
+        self.push(level, message, None);
     }
 
     fn push(&self, level: LogLevel, message: &str, step: Option<Timestamp>) {
