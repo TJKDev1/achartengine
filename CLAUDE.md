@@ -9,6 +9,8 @@ changing architecture, and update it (or add an ADR in `docs/adr/`) when a decis
 - Lint: `cargo clippy --workspace --all-targets --all-features -- -D warnings`
 - Test: `cargo test --workspace --all-features`
 - wasm32: `cargo check -p achart-core --target wasm32-unknown-unknown` (and `--target wasm32v1-none`, which has no `std`)
+- Windows lint from this machine: `bash scripts/check-windows.sh [crate...]` when code or tests
+  differ by platform; it runs no tests
 - Docs: `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`
 - Dependencies: `cargo deny check` and `cargo shear`
 - Hygiene: `typos`, `taplo fmt --check`, `zizmor .github/workflows` (actions are pinned to SHAs)

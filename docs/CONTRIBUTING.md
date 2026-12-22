@@ -23,6 +23,7 @@ cargo install --locked mdbook@0.5.4 lychee@0.24.2   # the docs site, at the vers
 | Test | `cargo test --workspace --all-features` |
 | `wasm32` check | `cargo check -p achart-core --target wasm32-unknown-unknown` |
 | `no_std` check | `cargo check -p achart-core --target wasm32v1-none` |
+| Lint for Windows from macOS or Linux | `bash scripts/check-windows.sh [crate...]` (runs no tests; see below) |
 | Tests on WASM | `cargo test -p achart-core --target wasm32-wasip1` (needs `wasmtime` on `PATH`) |
 | Docs | `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps` |
 | Dependencies | `cargo deny check` |
@@ -101,6 +102,18 @@ reason = "...")]`.
   they all do. A failed shard uploads its `mutants.out-<shard>` artifact, whose `missed.txt`
   lists the mutants that survived. To test a range by hand, run the CI workflow manually with
   `base` set to the commit to diff against.
+
+### Check Windows code from macOS or Linux
+
+Before you push code that differs by platform, or tests that use it, run
+`bash scripts/check-windows.sh <crate>`. It lints the crate, its tests and all its features for
+`x86_64-pc-windows-msvc`, so an import that only `#[cfg(unix)]` code uses fails in minutes instead
+of in CI. The first run compiles the dependencies into `target/windows-lint`, about 1 GB. If the
+Rust target is missing, the script adds it with rustup. It needs no Windows SDK: a stand-in for
+the C compiler writes empty files, since a lint never links.
+
+It runs nothing. How Windows treats renames, open files, locks and paths shows only in CI's
+`test (windows-latest)` job, and so do errors from the linker or a dependency's C code.
 
 ### Capture a Windows access violation
 
