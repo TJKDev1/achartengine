@@ -6,4 +6,4 @@
 
 use achart_tools::Trendline;
 
-achart_sdk::tool_plugin!(Trendline, id = "achart.trendline");
+achart_sdk::tool_plugin!(Trendline, id = "achart.trendline", icon = "trend-line");

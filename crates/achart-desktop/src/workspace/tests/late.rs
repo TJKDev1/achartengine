@@ -53,6 +53,7 @@ fn version_2_that_cannot_start() -> Vec<u8> {
         roles: &[Role::Compute],
         permissions: &[],
         name: None,
+        icon: None,
     };
     let module = with_section(b"\0asm\x01\0\0\0", manifest::SECTION, &encoded!(MANIFEST));
     version_2(&module.unwrap())
@@ -208,7 +209,11 @@ fn an_undo_step_with_an_old_node_or_rule_alone_needs_an_upgrade() {
     for step in ["node", "rule"] {
         let (mut host, _, sma) = saved(&folder);
         if step == "node" {
-            assert!(host.graph_mut().remove_layer(&eth_rule().key()).is_some());
+            // The node's own layer would need the upgrade too, so no layer may be left.
+            let layers: Vec<_> = host.graph().layers().map(|(key, _)| key.to_vec()).collect();
+            for key in layers {
+                host.graph_mut().remove_layer(&key);
+            }
             // The removal below is then the only step.
             clear_history(&mut host);
             assert!(host.graph_mut().remove(sma));

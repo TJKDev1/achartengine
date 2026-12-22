@@ -834,6 +834,7 @@ const SPRAWLING: StaticManifest = StaticManifest {
         StaticPermission::Orders(Orders::Live),
     ],
     name: None,
+    icon: None,
 };
 
 #[test]

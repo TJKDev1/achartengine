@@ -69,11 +69,11 @@ pub(super) enum Load {
     /// [`Host::begin_load`]: the plugin `read` describes isn't loaded yet, and runs with the
     /// permissions `approved` once it is.
     New {
-        read: ReadPlugin,
+        read: Box<ReadPlugin>,
         approved: Vec<Permission>,
     },
     /// [`Host::begin_reload`]: the module replaces the loaded plugin's.
-    Reload(Reload),
+    Reload(Box<Reload>),
 }
 
 impl Load {
@@ -225,7 +225,10 @@ impl Host {
         let read = ReadPlugin::from_wasm(&wasm)?;
         let id = read.manifest.id.clone();
         self.refuse_taken_id(&id)?;
-        let load = Load::New { read, approved };
+        let load = Load::New {
+            read: Box::new(read),
+            approved,
+        };
         self.loads
             .begin(&self.runtime.compiler(), id.clone(), wasm, load);
         Ok(id)
@@ -265,10 +268,10 @@ impl Host {
                 Err(error) => Err(DesktopError::Plugin(error)),
                 Ok(module) => match compiling.load {
                     Load::New { read, approved } => {
-                        self.install_new_plugin(read, module, approved);
+                        self.install_new_plugin(*read, module, approved);
                         Ok(None)
                     }
-                    Load::Reload(reload) => self.swap_module(&plugin, reload, module).map(Some),
+                    Load::Reload(reload) => self.swap_module(&plugin, *reload, module).map(Some),
                 },
             };
             finished.push(PluginLoaded { plugin, result });

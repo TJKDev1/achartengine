@@ -153,7 +153,7 @@ version 11 with the others (#314).
 | Theme | 9 | as a panel's (ADR 0063) | done | 10 |
 | Input | 11 | `[11, window, event]`, as a panel's with the window set | `[12, handled, redraw, wake, cursor]`, wake always false | 12 |
 | Start | 12 | its saved state or nil | done | 10 |
-| Installed | 13 | the installed panel and tool plugins with their names, the active tool, and every command with its title, chords and their labels | done | 10 |
+| Installed | 13 | the installed panel and tool plugins with their names, each tool's icon, the active tool, and every command with its title, chords and their labels | done | 10 |
 | View | 14 | a window: its size, the content area, the title-bar area or nil, its charts, its panels and the keyboard target | the window's items, a text area or nil | 13 |
 | Command | 15 | one of the shell's own commands, with its window | done | 10 |
 | Save | 16 | nothing | its state as bytes | 14 |
@@ -509,15 +509,16 @@ the SDK format chords. That would put a copy of the desktop's `chord_label` into
 and a shell built against an older SDK would label new keys wrongly. A label from the host
 always matches the palette's. The SDK's `InstalledCommand::shortcut` gives the first label, which a button shows.
 
-**Tool plugins and the active tool (#689).** Installed gains `tools: [[plugin: str, name: str]]`
-and `active tool: str or nil`, so a rail lists the drawing tools without guessing them from a
-`tool.` id prefix and marks the one that is active. The name is the manifest's display name or
-the id. An active tool that `tools` doesn't list doesn't decode. The desktop host lists the tool
-plugins the app loads with `Host::load_tool_plugin`, and the app sets the active tool with
-`Host::set_active_tool`, which refuses a tool it didn't load; a change sends Installed again, as
-a toggle's state does (ADR 0078), so a rail that is open marks it on its next View. A tool's
-icon joins its entry once achart-ui has icons (#690). The desktop doesn't draw with tool
-plugins yet (#696).
+**Tool plugins and the active tool (#689).** Installed gains `tools: [[plugin: str, name: str,
+icon: str or nil]]` and `active tool: str or nil`, so a rail lists the drawing tools without
+guessing them from a `tool.` id prefix and marks the one that is active. The name is the
+manifest's display name or the id. An active tool that `tools` doesn't list doesn't decode. The
+desktop host lists the tool plugins the app loads with `Host::load_tool_plugin`, and the app
+sets the active tool with `Host::set_active_tool`, which refuses a tool it didn't load; a
+change sends Installed again, as a toggle's state does (ADR 0078), so a rail that is open marks
+it on its next View. The icon is the one the manifest names (ADR 0012, #738), which the shell
+looks up with `Icon::from_name`. It shows the name for a tool without an icon, or with one its
+set doesn't have. The desktop doesn't draw with tool plugins yet (#696).
 
 **The time zone (#686).** View gains `zone: [name: str, offset: str]` as its last field: the
 IANA name, such as `Europe/Berlin`, and the UTC offset at the host's last step, written

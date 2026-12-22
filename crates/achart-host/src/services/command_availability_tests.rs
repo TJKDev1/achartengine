@@ -30,6 +30,7 @@ fn services() -> HostServices {
         roles: vec![Role::Compute],
         permissions: vec![],
         name: None,
+        icon: None,
     };
     HostServices::new(Logs::new(), Grants::new(&manifest, &[]))
 }

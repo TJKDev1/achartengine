@@ -233,6 +233,7 @@ fn requests() -> Result<Seeds, Box<dyn std::error::Error>> {
                 tools: vec![ToolPlugin {
                     plugin: "achart.trendline".into(),
                     name: "Trend line".into(),
+                    icon: Some("trend-line".into()),
                 }],
                 active_tool: Some("achart.trendline".into()),
             })
@@ -1535,8 +1536,10 @@ fn manifests() -> Seeds {
         roles: &[Role::Compute],
         permissions: &[],
         name: None,
+        icon: None,
     };
     const NAMED: StaticManifest = SMA.with_name("Simple Moving Average");
+    const ICON: StaticManifest = SMA.with_icon("trend-line");
     const EVERY_PERMISSION: StaticManifest = StaticManifest {
         permissions: &[
             StaticPermission::Net(&["api.example.com", "ws.example.com"]),
@@ -1564,6 +1567,10 @@ fn manifests() -> Seeds {
         Ok(bytes) => bytes,
         Err(message) => panic!("{}", message),
     };
+    const ICON_BYTES: [u8; ICON.encoded_len()] = match ICON.encode() {
+        Ok(bytes) => bytes,
+        Err(message) => panic!("{}", message),
+    };
     const EVERY_PERMISSION_BYTES: [u8; EVERY_PERMISSION.encoded_len()] =
         match EVERY_PERMISSION.encode() {
             Ok(bytes) => bytes,
@@ -1572,6 +1579,7 @@ fn manifests() -> Seeds {
     vec![
         ("sma", SMA_BYTES.to_vec()),
         ("named", NAMED_BYTES.to_vec()),
+        ("icon", ICON_BYTES.to_vec()),
         ("every_permission", EVERY_PERMISSION_BYTES.to_vec()),
     ]
 }

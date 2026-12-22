@@ -25,6 +25,7 @@ pub(super) fn shell_b_wasm() -> Vec<u8> {
     const MANIFEST_B: StaticManifest = StaticManifest {
         id: SHELL_B,
         name: None,
+        icon: None,
         version: "0.1.0",
         roles: &[Role::Shell],
         permissions: &[],

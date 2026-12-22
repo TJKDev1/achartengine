@@ -34,6 +34,7 @@ fn grants() -> Grants {
         roles: vec![Role::Compute],
         permissions: permissions.clone(),
         name: None,
+        icon: None,
     };
     Grants::new(&manifest, &permissions)
 }

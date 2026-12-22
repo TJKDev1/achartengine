@@ -13,6 +13,7 @@ fn manifest(permissions: Vec<Permission>) -> Manifest {
         roles: vec![Role::Compute],
         permissions,
         name: None,
+        icon: None,
     }
 }
 

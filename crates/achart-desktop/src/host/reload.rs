@@ -195,7 +195,7 @@ impl Host {
             }
             None => None,
         };
-        let load = Load::Reload(Reload { node, series });
+        let load = Load::Reload(Box::new(Reload { node, series }));
         self.loads
             .begin(&self.runtime.compiler(), plugin.to_owned(), wasm, load);
         Ok(())
