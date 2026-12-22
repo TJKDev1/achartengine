@@ -704,10 +704,10 @@ impl Host {
                 return Err(error);
             }
         };
-        self.note_saved(canonical_folder, workspace.graph, bytes, backups);
         if let Some(new) = new_stores {
             self.storage.borrow_mut().move_to(new.stores);
         }
+        self.note_saved(canonical_folder, workspace.graph, bytes, backups);
         // Without the lock another process may be using the old stores, and until the rename is
         // on disk a power cut can bring back the file that names them.
         if self.disk.sync_dir(folder).is_ok() && lock.is_some() {
@@ -725,13 +725,26 @@ impl Host {
         folder: &Path,
     ) -> Result<(StoresFolder, Option<NewStores>), WorkspaceError> {
         let stores = self.storage.borrow().folder().to_path_buf();
-        let whole = self.storage.borrow_mut().is_whole().map_err(at(&stores))?;
-        if whole && let Some(name) = own_stores(folder, &stores) {
-            let synced = self.storage.borrow_mut().sync(&self.disk);
-            return synced.map(|()| (name, None)).map_err(at(&stores));
+        let own = own_stores(folder, &stores);
+        let mut storage = self.storage.borrow_mut();
+        if let Some(name) = own
+            && storage.is_whole().map_err(at(&stores))?
+        {
+            storage.sync(&self.disk).map_err(at(&stores))?;
+            return Ok((name, None));
         }
-        let new = NewStores::copy(&self.disk, folder, &mut self.storage.borrow_mut())?;
-        Ok((new.name, Some(new)))
+        let error = match NewStores::copy(&self.disk, folder, &mut storage) {
+            Ok(new) => return Ok((new.name, Some(new))),
+            Err(error) => error,
+        };
+        // The stores there may be all but one, and the graph shouldn't wait for that one.
+        if let Some(name) = own
+            && storage.can_stay().map_err(at(&stores))?
+        {
+            storage.sync(&self.disk).map_err(at(&stores))?;
+            return Ok((name, None));
+        }
+        Err(error)
     }
 
     /// Replaces `workspace.json` in `folder` with `bytes`, first keeping a copy of it if a

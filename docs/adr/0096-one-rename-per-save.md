@@ -89,12 +89,14 @@ file still locks it, but it can't make one, so its stores can go from a folder t
 save has written to. Where the save can't lock, as on some network shares, it deletes nothing.
 
 **Stores that go anyway.** Someone can still delete or move a folder in use, by hand or where it
-can't be locked. The host remembers which plugins had a store and checks that the folder is still
-the one it locked. If a store is gone or the folder is another, the save copies its stores to a
-new folder, as a save from elsewhere does, taking what it had read from memory.
-`Host::lost_stores` names the plugins whose stores were gone unread. The save doesn't refuse: that
-would lose the graph too, and bring no store back. Until then a plugin's calls on such a store
-fail, so an empty one doesn't replace it if it comes back.
+can't be locked. The host remembers which plugins had a store, and on macOS and Linux the
+folder's device and inode. Windows moves no folder that holds an open file. If a store is gone or
+another folder is in the place of its own, the save copies its stores to a new folder, as a save
+from elsewhere does, taking what it had read from memory. `Host::lost_stores` names the plugins
+whose stores were gone unread. If the copy fails, the save leaves the stores where they are and
+reports the ones that are gone. It never refuses because of them, since that would lose the graph
+too. Until the next save, a plugin's calls that need such a store or folder fail, so that an empty
+store doesn't replace one that comes back.
 
 If the sync after the rename fails, the save has succeeded, but a power cut could still bring the
 old file back, so its stores stay until the next save.

@@ -578,13 +578,21 @@ fn a_loss_is_reported_whatever_the_host_does_before_it_saves() {
         // An empty answer would let the plugin write over the store if it comes back.
         assert!(read.unwrap_err().message.ends_with("is gone"));
         assert!(storage.set("test.own1", "k".into(), vec![1]).is_err());
+        // One it read answers from memory, and can't be written until a save settles it.
+        assert!(crate::storage::tests::value(&mut storage, "test.shared", "k").is_ok());
+        assert!(storage.set("test.shared", "k".into(), vec![1]).is_err());
     };
-    for step in ["write another", "use it", "fail to open"] {
+    for step in ["use it", "fail to save", "fail to open"] {
         let folder = empty_folder("atomic-loss");
         let mut host = host_with_deleted_stores(&folder, false);
         match step {
-            "write another" => set(&host, "test.new", vec![1]),
             "use it" => refused(&host),
+            "fail to save" => {
+                host.disk.fault.borrow_mut().at = Some(4);
+                assert!(host.save_workspace(&to, &[]).is_err());
+                host.disk.fault.take();
+                refused(&host);
+            }
             _ => {
                 let bad = empty_folder("atomic-loss-bad");
                 make_old(Before::Nothing, &bad);
@@ -616,6 +624,7 @@ fn a_loss_is_reported_whatever_the_host_does_before_it_saves() {
         assert_eq!(host.lost_stores(), ["test.own1"], "{step}");
         assert_eq!(opened(&to).unwrap().shared, whole(1).shared, "{step}");
         assert_eq!(get(&host, "test.own1"), None, "{step}: given up");
+        set(&host, "test.own1", vec![1]);
         drop(host);
         fs::remove_dir_all(folder).unwrap();
         fs::remove_dir_all(&to).unwrap();
@@ -667,9 +676,39 @@ fn a_store_that_cannot_be_read_fails_the_save() {
         "{error}"
     );
     assert!(host.lost_stores().is_empty(), "it is there");
+
+    // In place the graph is saved all the same, and the stores there stay.
+    fs::remove_file(folder.join("plugins/test.shared/store")).unwrap();
+    for _ in 0..2 {
+        host.save_workspace(&folder, &[]).unwrap();
+        assert_eq!(host.lost_stores(), ["test.shared"], "until it is copied");
+        assert_eq!(names(&folder), ["plugins", WORKSPACE_FILE]);
+    }
+    fs::remove_dir(&store).unwrap();
+    host.save_workspace(&folder, &[]).unwrap();
+    assert_eq!(host.lost_stores(), ["test.own1"]);
+    assert_eq!(opened(&folder).unwrap().shared, whole(1).shared);
     drop(host);
     fs::remove_dir_all(folder).unwrap();
     fs::remove_dir_all(to).unwrap();
+}
+
+#[test]
+fn a_lock_file_that_someone_deletes_costs_no_store() {
+    let folder = empty_folder("atomic-no-lock-file");
+    let stores = empty_folder("atomic-no-lock-file-stores");
+    let mut live = host_that_read_one(&folder);
+    fs::remove_file(folder.join(PLUGINS_FOLDER).join(IN_USE_FILE)).unwrap();
+    live.save_workspace(&folder, &[]).unwrap();
+    assert!(live.lost_stores().is_empty());
+    assert_eq!(opened(&folder), Some(whole(1)));
+    let mut other = host_at(&stores);
+    fill(&mut other, 2);
+    other.save_workspace(&folder, &[]).unwrap();
+    assert_eq!(get(&live, "test.own1"), whole(1).own, "locked again");
+    drop((live, other));
+    fs::remove_dir_all(folder).unwrap();
+    fs::remove_dir_all(stores).unwrap();
 }
 
 /// Windows moves no folder that holds an open file.
@@ -682,9 +721,7 @@ fn a_folder_put_in_the_place_of_a_live_ones_keeps_its_stores() {
     make_old(Before::Numbered, &folder);
     let mut live = host_at(&folder.with_extension("live"));
     live.open_workspace(&folder).unwrap();
-    for plugin in ["test.shared", "test.own1"] {
-        assert_eq!(get(&live, plugin), whole(1).own);
-    }
+    assert_eq!(get(&live, "test.shared"), whole(1).shared);
     // As an app does with a workspace whose file is damaged.
     fs::rename(&folder, &aside).unwrap();
     let mut other = host_at(&stores);
@@ -695,9 +732,17 @@ fn a_folder_put_in_the_place_of_a_live_ones_keeps_its_stores() {
         ["stores-1", WORKSPACE_FILE],
         "the same name"
     );
+    let mut storage = live.storage.borrow_mut();
+    let write = storage.set("test.shared", "k".into(), vec![9]);
+    assert!(write.is_err(), "not in the other's stores");
+    let read = crate::storage::tests::value(&mut storage, "test.own1", "k");
+    assert!(read.is_err(), "nor from them");
+    drop(storage);
 
     live.save_workspace(&folder, &[]).unwrap();
-    assert_eq!(opened(&folder), Some(whole(1)));
+    assert_eq!(live.lost_stores(), ["test.own1"], "it is in the one aside");
+    let found = opened(&folder).unwrap();
+    assert_eq!((found.window, found.shared), (1, whole(1).shared));
     other.save_workspace(&folder, &[]).unwrap();
     assert_eq!(
         opened(&folder),

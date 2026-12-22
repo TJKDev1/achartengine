@@ -360,3 +360,16 @@ fn only_a_workspaces_stores_folder_gets_lock_files() {
     }
     fs::remove_dir_all(folder).unwrap();
 }
+
+#[test]
+fn a_store_no_save_keeps_whole_starts_again_when_its_folder_goes() {
+    let folder = empty_folder("untracked");
+    let mut storage = FileStorage::new(&folder, 1000);
+    storage.set("test.a", "k".into(), vec![1]).unwrap();
+    fs::remove_dir_all(&folder).unwrap();
+    assert_eq!(storage.get("test.b", "k").unwrap(), None);
+    storage.set("test.a", "l".into(), vec![2]).unwrap();
+    let mut restarted = FileStorage::new(&folder, 1000);
+    assert_eq!(restarted.keys("test.a").unwrap(), ["k", "l"]);
+    fs::remove_dir_all(&folder).unwrap();
+}

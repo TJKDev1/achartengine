@@ -274,6 +274,8 @@ impl Host {
         runtime: WasmtimeRuntime,
     ) -> Self {
         let measurer = TextMeasurer::new().map(Rc::new);
+        let mut storage = storage;
+        storage.track();
         Self {
             graph: Graph::with_seed(seed),
             runtime,

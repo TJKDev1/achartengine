@@ -4,6 +4,7 @@
 //! read, so a process that may not write in a workspace still keeps its stores.
 
 use std::fs::{File, OpenOptions};
+use std::io;
 use std::path::Path;
 
 /// Locked while a save changes a workspace's folder, and while a process finds or claims its
@@ -42,7 +43,7 @@ pub(crate) fn lock_folder(folder: &Path, access: Access) -> Option<File> {
 /// deletes the lock file in between.
 #[derive(Debug)]
 pub(crate) struct StoresLock {
-    file: File,
+    _file: File,
 }
 
 impl StoresLock {
@@ -51,27 +52,7 @@ impl StoresLock {
     pub(crate) fn shared(folder: &Path) -> Option<Self> {
         let file = open(&folder.join(IN_USE_FILE))?;
         file.lock_shared().ok()?;
-        Some(Self { file })
-    }
-
-    /// Whether `folder` is still the one this locked. Another may be in its place, if someone
-    /// moved or deleted the folder.
-    pub(crate) fn is_of(&self, folder: &Path) -> bool {
-        let Ok(there) = folder.join(IN_USE_FILE).metadata() else {
-            return false;
-        };
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt as _;
-            self.file
-                .metadata()
-                .is_ok_and(|own| (own.dev(), own.ino()) == (there.dev(), there.ino()))
-        }
-        // Windows moves no folder that holds an open file, so a lock file there is this one.
-        #[cfg(not(unix))]
-        {
-            there.is_file() && self.file.metadata().is_ok()
-        }
+        Some(Self { _file: file })
     }
 
     /// Locks `folder` for deleting it, or gives `None` if a process uses it or it can't be
@@ -79,7 +60,57 @@ impl StoresLock {
     pub(crate) fn try_exclusive(folder: &Path) -> Option<Self> {
         let file = open(&folder.join(IN_USE_FILE))?;
         file.try_lock().ok()?;
-        Some(Self { file })
+        Some(Self { _file: file })
+    }
+}
+
+/// A folder this process found, to tell it from another that takes its place. The open handle
+/// keeps the system from giving the folder's number to a new one.
+#[derive(Debug)]
+pub(crate) struct FolderId {
+    #[cfg(unix)]
+    folder: File,
+}
+
+impl FolderId {
+    /// The folder at `path`, or `None` if there is none.
+    pub(crate) fn of(path: &Path) -> io::Result<Option<Self>> {
+        match path.metadata() {
+            Ok(meta) if meta.is_dir() => {}
+            Ok(_) => return Ok(None),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        }
+        Ok(Some(Self {
+            #[cfg(unix)]
+            folder: File::open(path)?,
+        }))
+    }
+
+    /// Whether the folder at `path` is this one. Windows moves no folder that holds an open
+    /// file, such as the lock on the stores, so there any folder at `path` counts.
+    pub(crate) fn is_at(&self, path: &Path) -> io::Result<bool> {
+        let Some(there) = Self::of(path)? else {
+            return Ok(false);
+        };
+        Ok(self.number()? == there.number()?)
+    }
+
+    #[cfg(unix)]
+    fn number(&self) -> io::Result<(u64, u64)> {
+        use std::os::unix::fs::MetadataExt as _;
+        let meta = self.folder.metadata()?;
+        Ok((meta.dev(), meta.ino()))
+    }
+
+    #[cfg(not(unix))]
+    #[expect(
+        clippy::unused_self,
+        clippy::unnecessary_wraps,
+        reason = "only Unix numbers folders"
+    )]
+    const fn number(&self) -> io::Result<(u64, u64)> {
+        Ok((0, 0))
     }
 }
 
