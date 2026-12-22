@@ -438,3 +438,45 @@ fn setting_a_trust_mark_never_triggers_or_changes_panel_theme_or_view_messages()
         "changing the trust mark sends no Theme or View to panels"
     );
 }
+
+#[test]
+fn installed_names_a_panel_as_its_manifest_does() {
+    use achart_abi::commands::Commands;
+    use achart_abi::manifest::{Role, SECTION, StaticManifest};
+
+    const NAMED: StaticManifest = StaticManifest {
+        id: "panel.watchlist",
+        version: "0.1.0",
+        roles: &[Role::Panel],
+        permissions: &[],
+        name: Some("Watchlist"),
+        icon: None,
+    };
+    const UNNAMED: StaticManifest = StaticManifest {
+        id: "test.unnamed",
+        name: None,
+        ..NAMED
+    };
+    let mut host = host(&empty_folder("panel-installed-names"));
+    let module = wasm("achart-test-plugin-panel");
+    for manifest in [
+        crate::install::fixtures::encoded!(NAMED),
+        crate::install::fixtures::encoded!(UNNAMED),
+    ] {
+        let bytes = achart_host::with_section(&module, SECTION, &manifest).unwrap();
+        host.load_plugin(&bytes, &[]).unwrap();
+    }
+    let installed = host.installed(&Commands::default(), &crate::Keymap::default(), &[]);
+    let names: Vec<_> = installed
+        .panels
+        .iter()
+        .map(|panel| (panel.plugin.as_str(), panel.name.as_str()))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("panel.watchlist", "Watchlist"),
+            ("test.unnamed", "test.unnamed")
+        ]
+    );
+}
