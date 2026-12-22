@@ -3,7 +3,7 @@ use std::error::Error as _;
 
 use achart_abi::bus::{Crosshair, CrosshairAt, SymbolChange, TopicMessage};
 use achart_chart::testing::{self, Kinds, key, pointer, touch, wheel};
-use achart_chart::{ChartView, SeriesInstances};
+use achart_chart::{ChartView, GridLines, SeriesInstances};
 use achart_core::{AppEdit, ChartError, NodeId, Owner, Timestamp, Walked, WindowId};
 use achart_draw::input::{Button, Input, Key, KeyState, NamedKey, PointerAction, TouchPhase};
 use achart_draw::theme::ColorToken;
@@ -247,6 +247,36 @@ fn crosshair_lines(commands: &[Command]) -> usize {
 
 fn divider_lines(commands: &[Command]) -> usize {
     lines_in(commands, ColorToken::Border)
+}
+
+#[test]
+fn a_chart_s_grid_turns_off_alone_and_stays_off_in_an_export() {
+    let mut app = App::new("windows-grid", true);
+    let key = app.two_charts(None);
+    let [left, right] = app.charts(key)[..] else {
+        panic!("two charts");
+    };
+    let both = lines_in(&app.draw(key, ONE), ColorToken::Grid);
+    let view = app.windows.view_mut(key, left).unwrap();
+    let off = GridLines {
+        horizontal: false,
+        vertical: false,
+    };
+    assert!(view.set_grid_lines(off), "a change");
+    let one = lines_in(&app.draw(key, ONE), ColorToken::Grid);
+    assert!(0 < one && one < both, "{one} of {both} lines are left");
+
+    let lines_of = |chart| {
+        let (view, ..) = app.windows.export_view(key, chart).unwrap();
+        view.grid_lines()
+    };
+    assert_eq!(lines_of(left), off, "the export of the left chart");
+    assert_eq!(lines_of(right), GridLines::default(), "and of the right");
+
+    let missing = ChartId(u64::MAX);
+    assert!(app.windows.view_mut(key, missing).is_none(), "no chart");
+    app.windows.close(&mut app.host, key);
+    assert!(app.windows.view_mut(key, left).is_none(), "a closed window");
 }
 
 #[test]

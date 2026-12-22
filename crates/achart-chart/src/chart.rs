@@ -25,10 +25,13 @@ use core::mem;
 use crate::series::{SeriesInstances, SeriesVersion};
 use crate::{ChartError, Size};
 use fingers::{Fingers, Gesture};
+pub use grid::GridLines;
+use grid::KeptGrid;
 use inspect::DrawList;
 pub use inspect::{Inspected, Part, naming_settings};
 
 mod fingers;
+mod grid;
 mod inspect;
 
 /// Pixels left free above and below the plot, and beside it on a side without axis labels.
@@ -108,9 +111,10 @@ const DIVIDER_STROKE: Stroke = Stroke {
 /// again. A chart the user moves follows new rows while the newest one is in view, and stays on
 /// its range of times otherwise.
 ///
-/// Each pane draws its series in the graph's order, each in a clip to the pane, then the axes'
-/// labels, the crosshair and each pane's legend. A series is drawn again only when its frame,
-/// rows or settings changed; otherwise the chart draws its last list, kept for each placement.
+/// The [grid](GridLines) lies behind the series. Each pane draws its series in the graph's
+/// order, each in a clip to the pane, then the axes' labels, the crosshair and each pane's
+/// legend. A series is drawn again only when its frame, rows or settings changed; otherwise
+/// the chart draws its last list, kept for each placement.
 /// Auto-scaled axes also keep their fitted value spans across frames while the viewport, axis
 /// scale, placed series and input datasets stay unchanged. So the crosshair, a locale or a zone
 /// change redraws the labels and calls no series or axis refit, and the pointer hit-tests the
@@ -139,6 +143,12 @@ pub struct ChartView {
     show_legend: bool,
     /// Where the legend starts, if the app moved it from [`LEGEND_INSET`].
     legend_origin: Option<Point>,
+    grid_lines: GridLines,
+    /// The grid of the last draw.
+    kept_grid: Option<KeptGrid>,
+    /// How often this view built its grid, for cache hit tests.
+    #[cfg(test)]
+    grids_built: usize,
     /// Where the pointer is, while it's over the window.
     pointer: Option<Point>,
     /// Where the latest drag event was, while the primary button is down.
@@ -605,6 +615,10 @@ impl ChartView {
             zone: ZoneOffsets::UTC,
             show_legend: true,
             legend_origin: None,
+            grid_lines: GridLines::default(),
+            kept_grid: None,
+            #[cfg(test)]
+            grids_built: 0,
             pointer: None,
             dragged_to: None,
             fingers: Fingers::default(),
@@ -876,9 +890,9 @@ impl ChartView {
     }
 
     /// The draw list for `chart`, the graph's chart's id with its state in the layout, in a
-    /// window of `size` that it fills: the background, each
-    /// pane's series in a clip to the pane, the lines between panes, the axes' labels, the
-    /// crosshair and each pane's legend. The background lets a host draw a chart in a theme of
+    /// window of `size` that it fills: the background, the grid, each pane's series in a clip to
+    /// the pane, the lines between panes, the axes' labels, the crosshair and each pane's
+    /// legend. The background lets a host draw a chart in a theme of
     /// its own, whose background differs from the window's (ADR 0060).
     ///
     /// `series` runs the graph's series; the host calls its
@@ -1144,7 +1158,7 @@ impl ChartView {
         prepared
     }
 
-    /// Draws the panes, value labels, dividers, time labels and crosshair inside `draw.plot`.
+    /// Draws the grid, panes, value labels, dividers, time labels and crosshair inside `draw.plot`.
     fn draw_plot(
         &mut self,
         (graph, series): (&Graph, &mut SeriesInstances),
@@ -1168,6 +1182,9 @@ impl ChartView {
             self.prepare_panes(reading, chart, (plot.y, &plot.viewport), None)
         });
         let left_width = self.axis_side_width(panes, AxisSide::Left);
+        let time_ticks = self.time_ticks(plot);
+        out.mark(Part::Grid);
+        out.commands.extend(self.grid(plot, &time_ticks, &prepared));
         let mut kept = Vec::new();
         for pane in prepared {
             let shown = PaneScales {
@@ -1188,7 +1205,7 @@ impl ChartView {
         out.commands
             .extend(pane_dividers(plot, &chart.panes.pane_spans(plot.y)));
         out.mark(Part::TimeLabels);
-        out.commands.extend(self.time_labels(plot, labels));
+        out.commands.extend(time_labels(time_ticks, plot, labels));
         let crosshair = self.crosshair(graph_chart, chart, plot);
         // The crosshair follows the pointer, so it lies under every point a user inspects and
         // would hide what they point at. An inspect draw leaves it out.
@@ -1504,12 +1521,14 @@ impl ChartView {
     /// What a shell's corner readout shows for `chart`: the first series' value and its change
     /// since a reference: the previous session's close, a day before or the row before.
     ///
-    /// The value is the first one the legend of the first series of the first pane shows, at
-    /// the crosshair or at the last row, written as the legend writes it, with the column's
-    /// decimals (ADR 0076) and at least the decimals its axis showed on the last draw; the
-    /// change's amount takes the same format. `chart` is the graph's chart's id with its state
-    /// in the layout, drawn in `area` (ADR 0064). `None` if no series of the first pane has a
-    /// legend.
+    /// The value is the [`Bound::main_value`] of the first series of the first pane that has a
+    /// legend, such as a candle's close. It is read at the crosshair, or at the last row without
+    /// one. It is written as the legend writes it, with the column's decimals (ADR 0076) and at
+    /// least the decimals its axis showed on the last draw; the change's amount takes the same
+    /// format.
+    ///
+    /// `chart` is the graph's chart's id with its state in the layout, drawn in `area`
+    /// (ADR 0064). `None` if no series of the first pane has a legend.
     ///
     /// # Errors
     ///
@@ -1532,7 +1551,7 @@ impl ChartView {
         let first = graph
             .series_in_pane(id, pane.id)
             .find_map(|(series_id, on, placed)| {
-                let value = series.bound(series_id)?.legend.first()?.clone();
+                let value = series.bound(series_id)?.main_value()?;
                 Some((value, on, placed))
             });
         let Some((value, on, placed)) = first else {
@@ -1743,49 +1762,13 @@ impl ChartView {
         NumberFormat::default()
     }
 
-    /// The labels of the time axis, under the plot.
-    ///
-    /// On a measured draw each label is centred on its tick, spaced down by its ascent, and
-    /// skipped if it would overlap the previous label.
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "pixel positions fit an f32 to well under a pixel"
-    )]
-    fn time_labels(&self, plot: &Plot, measure: Option<LabelMeasure<'_>>) -> Vec<Command> {
+    /// The ticks of the time axis, which the labels and the grid's vertical lines share.
+    fn time_ticks(&self, plot: &Plot) -> Vec<Tick<Timestamp>> {
         let target = ticks_for(plot.x.max() - plot.x.min(), TIME_TICK_SPACING);
-        let ticks = match &plot.scale {
+        match &plot.scale {
             XScale::Time(scale) => scale.ticks(target, &self.zone, &self.locale),
             XScale::Session(scale) => scale.ticks(target, &self.zone, &self.locale),
-        };
-        let Some(measure) = measure else {
-            let y = plot.y.max() as f32 + TIME_LABEL_DROP;
-            let mut labels = Vec::with_capacity(ticks.len());
-            for tick in ticks {
-                let x = plot.scale.pixel_of(tick.value) as f32;
-                labels.push(label(Point::new(x, y), tick.label));
-            }
-            return labels;
-        };
-        let mut labels = Vec::new();
-        let mut last_right: Option<f32> = None;
-        for tick in ticks {
-            let metrics = measure.measure(&tick.label);
-            let tick_x = plot.scale.pixel_of(tick.value) as f32;
-            let y = plot.y.max() as f32 + time_label_drop(&metrics);
-            let Some(width) = positive_finite(metrics.advance) else {
-                labels.push(label(Point::new(tick_x, y), tick.label));
-                continue;
-            };
-            let x = tick_x - width / 2.0;
-            if let Some(previous) = last_right
-                && x < previous + LABEL_GAP
-            {
-                continue;
-            }
-            last_right = Some(x + width);
-            labels.push(label(Point::new(x, y), tick.label));
         }
-        labels
     }
 
     /// One line of legend for each series in the pane, the first with its top-left corner at
@@ -2235,6 +2218,50 @@ fn every_row(graph_chart: GraphChart<'_>) -> Option<Viewport> {
         Timestamp(start.0.saturating_add(1))
     };
     Viewport::new(start, end).ok()
+}
+
+/// The labels of the time axis' `ticks`, under the plot.
+///
+/// On a measured draw each label is centred on its tick, spaced down by its ascent, and
+/// skipped if it would overlap the previous label.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "pixel positions fit an f32 to well under a pixel"
+)]
+fn time_labels(
+    ticks: Vec<Tick<Timestamp>>,
+    plot: &Plot,
+    measure: Option<LabelMeasure<'_>>,
+) -> Vec<Command> {
+    let Some(measure) = measure else {
+        let y = plot.y.max() as f32 + TIME_LABEL_DROP;
+        let mut labels = Vec::with_capacity(ticks.len());
+        for tick in ticks {
+            let x = plot.scale.pixel_of(tick.value) as f32;
+            labels.push(label(Point::new(x, y), tick.label));
+        }
+        return labels;
+    };
+    let mut labels = Vec::new();
+    let mut last_right: Option<f32> = None;
+    for tick in ticks {
+        let metrics = measure.measure(&tick.label);
+        let tick_x = plot.scale.pixel_of(tick.value) as f32;
+        let y = plot.y.max() as f32 + time_label_drop(&metrics);
+        let Some(width) = positive_finite(metrics.advance) else {
+            labels.push(label(Point::new(tick_x, y), tick.label));
+            continue;
+        };
+        let x = tick_x - width / 2.0;
+        if let Some(previous) = last_right
+            && x < previous + LABEL_GAP
+        {
+            continue;
+        }
+        last_right = Some(x + width);
+        labels.push(label(Point::new(x, y), tick.label));
+    }
+    labels
 }
 
 /// Draws `placement` on `frame`, or takes what it drew last out of `last` if its version and

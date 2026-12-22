@@ -253,6 +253,7 @@ pub achart_series::Bound::inputs: alloc::vec::Vec<achart_core::schema::Schema>
 pub achart_series::Bound::legend: alloc::vec::Vec<achart_series::LegendValue>
 impl achart_series::Bound
 pub fn achart_series::Bound::check(&self, &[achart_core::schema::Schema]) -> core::result::Result<(), achart_series::Unfit>
+pub fn achart_series::Bound::main_value(&self) -> core::option::Option<&achart_series::LegendValue>
 impl core::clone::Clone for achart_series::Bound
 pub fn achart_series::Bound::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_series::Bound

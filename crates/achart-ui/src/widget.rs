@@ -122,10 +122,12 @@ pub enum TextStyle {
     /// Body text in `weight.strong`, without a heading rule.
     #[cfg(feature = "decorations")]
     Strong,
-    /// Muted text with a thin border and padding. Rows and grids keep it on one line.
+    /// Muted text with a thin border and padding, its corners `radius.large`. Rows and grids keep
+    /// it on one line.
     #[cfg(feature = "decorations")]
     Tag,
-    /// Body text with a square in the given colour beside its first line.
+    /// Body text with a dot in the given colour beside its first line: round, or square in a
+    /// theme whose `radius.large` is 0.
     #[cfg(feature = "decorations")]
     Bullet(achart_draw::theme::ColorToken),
     /// Secondary text, in `color.text-muted`.

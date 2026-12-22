@@ -29,6 +29,7 @@ use crate::testing::{
 };
 use crate::{ChartError, SeriesInstance, SeriesInstances, SeriesKinds, Size};
 
+mod grid;
 mod latest;
 
 /// A window 280 pixels wide, so the plot spans pixels 24 to 224, with the right axis' labels
@@ -651,6 +652,26 @@ fn the_readout_is_the_first_series_value_at_the_crosshair_or_the_last_row() {
         }),
         "no value yet, and no change"
     );
+}
+
+#[test]
+fn the_readout_of_bars_shows_the_close_and_the_change_between_closes() {
+    // The first bar opens at 10 and closes at 11, the second opens at 100 and closes at 103.
+    let mut bars = ohlc_harness();
+    bars.draw(SIZE);
+    let readout = bars
+        .view
+        .readout(
+            (&bars.graph, &bars.series),
+            (bars.id, &bars.chart),
+            SIZE.area(),
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(readout.value, "103", "the last close");
+    let change = readout.change.unwrap();
+    assert_eq!(change.amount, "+92", "from the close before");
+    assert_eq!(change.percent.as_deref(), Some("+836.36%"), "92 of 11");
 }
 
 #[test]
@@ -4094,8 +4115,8 @@ fn short_vertical_area_skips_measuring_ticks() {
     );
 }
 
-/// Draws `chart` with a clone whose `kept` and `axis_fits` caches are emptied, asserting exact
-/// equality against `actual`.
+/// Draws `chart` with a clone whose `kept`, `axis_fits` and `kept_grid` caches are emptied,
+/// asserting exact equality against `actual`.
 fn assert_matches_fresh(
     graph: &Graph,
     chart: &mut ShownChart,
@@ -4106,6 +4127,7 @@ fn assert_matches_fresh(
     let mut fresh = chart.view.clone();
     fresh.kept.clear();
     fresh.axis_fits.clear();
+    fresh.kept_grid = None;
     let expected = fresh
         .draw(graph, &mut chart.series, (chart.id, &chart.chart), size)
         .unwrap();

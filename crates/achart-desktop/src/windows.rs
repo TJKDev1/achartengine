@@ -1200,6 +1200,17 @@ impl Windows {
         self.open.get(&key)
     }
 
+    /// The view of `chart` in the window `key`, for changing what it shows, such as its grid
+    /// lines. `None` if the window isn't open or doesn't hold the chart.
+    ///
+    /// The app draws the window again after a change. No workspace keeps the settings of a view:
+    /// the app gives them again to each view it makes for [`restore`](Self::restore) and
+    /// [`walked`](Self::walked). Each draw sets the view's zone and legend origin. Input goes
+    /// through [`input`](Self::input), which also tells the linked charts.
+    pub fn view_mut(&mut self, key: WindowKey, chart: ChartId) -> Option<&mut ChartView> {
+        self.open.get_mut(&key)?.views.get_mut(&chart)
+    }
+
     /// The window with the keyboard, or `None` while another app has it.
     #[must_use]
     pub fn focused(&self) -> Option<WindowKey> {

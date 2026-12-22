@@ -204,8 +204,8 @@ impl Session {
         Some(Event::Crosshair(at))
     }
 
-    /// Each series on the chart, in the order the panes draw them, with the last value of its
-    /// legend as of `time`.
+    /// Each series on the chart, in the order the panes draw them, with its main value as
+    /// of `time`.
     fn values_as_of(&self, time: Timestamp) -> Vec<(SeriesId, Option<f64>)> {
         let mut values = Vec::new();
         for (id, series) in self.graph.series_in_order() {
@@ -214,15 +214,15 @@ impl Session {
                 .iter()
                 .any(|placement| placement.chart == self.chart_id)
             {
-                values.push((id, self.legend_value(id, series, time)));
+                values.push((id, self.main_value(id, series, time)));
             }
         }
         values
     }
 
-    /// The last value series `id`'s legend shows, as of `time`.
-    fn legend_value(&self, id: SeriesId, series: &Series, time: Timestamp) -> Option<f64> {
-        let value = self.series.bound(id)?.legend.last()?;
+    /// Series `id`'s main value (`achart_series::Bound::main_value`) as of `time`.
+    fn main_value(&self, id: SeriesId, series: &Series, time: Timestamp) -> Option<f64> {
+        let value = self.series.bound(id)?.main_value()?;
         let dataset = self.graph.output(*series.inputs.get(value.input)?)?;
         value_as_of(dataset, &value.column, time)
     }

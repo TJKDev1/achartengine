@@ -26,6 +26,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_chart::ChartError
 impl core::panic::unwind_safe::UnwindSafe for achart_chart::ChartError
 pub enum achart_chart::Part
 pub achart_chart::Part::Background
+pub achart_chart::Part::Grid
 pub achart_chart::Part::Legend(achart_core::series::SeriesId)
 pub achart_chart::Part::PaneDividers
 pub achart_chart::Part::Series(achart_core::series::SeriesId)
@@ -109,6 +110,9 @@ pub fn achart_chart::ChartView::snapshot(&self) -> (Self, core::option::Option<a
 pub fn achart_chart::ChartView::touched(&self) -> bool
 pub fn achart_chart::ChartView::viewport(&self, &achart_core::graph::Graph, (achart_core::chart::ChartId, &achart_view::layout::Chart), achart_view::layout::Area) -> core::option::Option<achart_view::viewport::Viewport>
 impl achart_chart::ChartView
+pub const fn achart_chart::ChartView::grid_lines(&self) -> achart_chart::GridLines
+pub fn achart_chart::ChartView::set_grid_lines(&mut self, achart_chart::GridLines) -> bool
+impl achart_chart::ChartView
 pub fn achart_chart::ChartView::inspect(&mut self, (&achart_core::graph::Graph, &mut achart_chart::SeriesInstances), (achart_core::chart::ChartId, &achart_view::layout::Chart), (achart_view::layout::Area, achart_draw::Point), (&achart_draw::theme::Theme, &dyn achart_draw::text::Measure)) -> core::result::Result<core::option::Option<achart_chart::Inspected>, achart_chart::ChartError>
 impl core::clone::Clone for achart_chart::ChartView
 pub fn achart_chart::ChartView::clone(&self) -> Self
@@ -142,6 +146,29 @@ impl core::marker::Unpin for achart_chart::DrawingPane
 impl core::marker::UnsafeUnpin for achart_chart::DrawingPane
 impl core::panic::unwind_safe::RefUnwindSafe for achart_chart::DrawingPane
 impl core::panic::unwind_safe::UnwindSafe for achart_chart::DrawingPane
+pub struct achart_chart::GridLines
+pub achart_chart::GridLines::horizontal: bool
+pub achart_chart::GridLines::vertical: bool
+impl core::clone::Clone for achart_chart::GridLines
+pub fn achart_chart::GridLines::clone(&self) -> Self
+impl core::cmp::Eq for achart_chart::GridLines
+impl core::cmp::PartialEq for achart_chart::GridLines
+pub fn achart_chart::GridLines::eq(&self, &Self) -> bool
+impl core::default::Default for achart_chart::GridLines
+pub fn achart_chart::GridLines::default() -> Self
+impl core::fmt::Debug for achart_chart::GridLines
+pub fn achart_chart::GridLines::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_chart::GridLines
+impl core::marker::StructuralPartialEq for achart_chart::GridLines
+impl core::marker::Forget for achart_chart::GridLines
+impl core::marker::Freeze for achart_chart::GridLines
+impl core::marker::Move for achart_chart::GridLines
+impl core::marker::Send for achart_chart::GridLines
+impl core::marker::Sync for achart_chart::GridLines
+impl core::marker::Unpin for achart_chart::GridLines
+impl core::marker::UnsafeUnpin for achart_chart::GridLines
+impl core::panic::unwind_safe::RefUnwindSafe for achart_chart::GridLines
+impl core::panic::unwind_safe::UnwindSafe for achart_chart::GridLines
 pub struct achart_chart::Inspected
 pub achart_chart::Inspected::command: achart_draw::Command
 pub achart_chart::Inspected::part: achart_chart::Part

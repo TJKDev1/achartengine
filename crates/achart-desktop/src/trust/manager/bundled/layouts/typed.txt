@@ -13,11 +13,11 @@ text "Built in" (54.00 71.00) Text Token(Strong)
 text "Candles" (54.00 101.00) Text Token(Text)
 text "Series · 4 charts" (126.00 101.00) TextMuted Token(Text)
 text "Required" (612.00 101.00) TextMuted Token(Text)
-outline Border [606.00 89.00 60.00 18.00]
+polyline Border (606.50 97.00) (607.07 94.13) (608.70 91.70) (611.13 90.07) (614.00 89.50) (658.00 89.50) (660.87 90.07) (663.30 91.70) (664.93 94.13) (665.50 97.00) (665.50 99.00) (664.93 101.87) (663.30 104.30) (660.87 105.93) (658.00 106.50) (614.00 106.50) (611.13 105.93) (608.70 104.30) (607.07 101.87) (606.50 99.00) (606.50 97.00)
 text "Remove Candles?" (54.00 121.00) Text Token(Strong)
-fill Danger [54.00 126.90 5.00 5.00]
+triangles Danger 20
 text "Bars leave all 4 charts" (71.00 133.00) Text Token(Text)
-fill Danger [54.00 138.90 5.00 5.00]
+triangles Danger 20
 text "New charts draw no bars" (71.00 145.00) Text Token(Text)
 text "Type" (54.00 165.00) TextMuted Token(Text)
 text "Candles" (88.00 165.00) Text Token(Strong)
@@ -32,7 +32,7 @@ text "Remove" (620.00 165.00) TextFaint Token(Text)
 text "Kraken" (54.00 203.00) Text Token(Text)
 text "Series · 2 charts" (120.00 203.00) TextMuted Token(Text)
 text "Network" (552.00 203.00) TextMuted Token(Text)
-outline Border [546.00 191.00 54.00 18.00]
+polyline Border (546.50 199.00) (547.07 196.13) (548.70 193.70) (551.13 192.07) (554.00 191.50) (592.00 191.50) (594.87 192.07) (597.30 193.70) (598.93 196.13) (599.50 199.00) (599.50 201.00) (598.93 203.87) (597.30 206.30) (594.87 207.93) (592.00 208.50) (554.00 208.50) (551.13 207.93) (548.70 206.30) (547.07 203.87) (546.50 201.00) (546.50 199.00)
 outline Border [610.00 186.00 56.00 28.00]
 text "Remove" (620.00 203.00) Text Token(Text)
 text "Line" (54.00 241.00) Text Token(Text)
