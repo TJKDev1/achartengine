@@ -506,6 +506,7 @@ impl Host {
             lost: losses_on_open(&migrated_layers),
             ..WorkspaceFile::default()
         };
+        self.load_upgrades.clear();
         self.set_shell_states(workspace.shells);
         let _restarted = self.restart_shell_in_place();
         Ok(Opened {
