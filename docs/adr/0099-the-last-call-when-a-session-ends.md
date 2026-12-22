@@ -77,7 +77,3 @@ gone.
 An app saves in one place, `exiting`, for a quit, a failure, a logoff, a shutdown and a SIGTERM.
 The call must not ask the user anything, since nobody may be there to answer, and it should take
 well under 5 s.
-
-The Windows half needs three features of `windows-sys` that `achart-desktop` doesn't turn on yet:
-`Win32_System_Shutdown`, `Win32_UI_Shell` and `Win32_UI_WindowsAndMessaging`. Until it lands,
-logging off Windows still ends the app without its last call.

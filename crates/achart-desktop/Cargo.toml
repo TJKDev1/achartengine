@@ -87,7 +87,8 @@ ureq = { version = "3.6", default-features = false, features = [
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
-# The developer control channel's named pipe, its access list and each client's user (ADR 0074).
+# The developer control channel's named pipe, its access list and each client's user (ADR 0074),
+# cancelling a WebSocket's blocked read (ADR 0072), and hearing that the session ends (ADR 0099).
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation",
@@ -96,7 +97,10 @@ windows-sys = { version = "0.61", features = [
   "Win32_Storage_FileSystem",
   "Win32_System_IO",
   "Win32_System_Pipes",
+  "Win32_System_Shutdown",
   "Win32_System_Threading",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
 ] }
 
 [dev-dependencies]
