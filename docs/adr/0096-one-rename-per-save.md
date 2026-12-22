@@ -85,7 +85,8 @@ its stores folder from the open, or from the first use of a store in a new works
 deletes a folder only if it can lock that file alone. `.workspace.lock` is held by one save at a
 time, and shared by a process while it finds or claims its stores, so no save deletes them in
 between. The system drops the locks of a process that ends. A process that may only read a lock
-file still locks it. Where the save can't lock, as on some network shares, it deletes nothing.
+file still locks it, but it can't make one, so its stores can go from a folder that no version 9
+save has written to. Its own save then fails instead of writing a workspace without them. Where the save can't lock, as on some network shares, it deletes nothing.
 
 If the sync after the rename fails, the save has succeeded, but a power cut could still bring the
 old file back, so its stores stay until the next save.
@@ -95,7 +96,7 @@ that begin as a store does. It follows no links. A folder goes only when it is e
 someone else put there stays, and so does its folder.
 
 **Two processes on one workspace** still overwrite each other's `workspace.json`, and each other's
-stores if both opened it. A process whose workspace was replaced keeps its stores, and its next
+stores if both use the same stores folder. A process whose workspace was replaced keeps its stores, and its next
 save brings its whole workspace back.
 
 **The rest of the folder.** Journals (#244) hold their own steps and will be appended to outside a
@@ -117,5 +118,6 @@ and share folders hold no stores.
   who deletes only `workspace.json` loses those stores at the next save into the folder.
 - Opening makes two empty lock files. A process of an older app holds none, so a newer app that
   saves another workspace over its folder deletes its stores, as every save did before.
-- An open or a save waits while another process saves into the folder.
+- An open, a save or the first use of a store in a new workspace waits while another process
+  saves into the folder.
 - Each file operation of a save goes through `Disk`, where tests stop it before every step.

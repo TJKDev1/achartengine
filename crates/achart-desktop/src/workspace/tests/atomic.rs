@@ -506,6 +506,45 @@ fn a_new_workspace_that_stored_nothing_yet_never_meets_another_ones_stores() {
 }
 
 #[test]
+fn stores_a_new_workspace_only_read_are_in_use() {
+    let folder = empty_folder("atomic-read");
+    let stores = empty_folder("atomic-read-stores");
+    fill(&mut host_at(&folder.join(PLUGINS_FOLDER)), 1);
+    let reader = host_at(&folder.join(PLUGINS_FOLDER));
+    assert_eq!(get(&reader, "test.shared"), whole(1).shared);
+    let mut other = host_at(&stores);
+    fill(&mut other, 2);
+    other.save_workspace(&folder, &[]).unwrap();
+    assert_eq!(get(&reader, "test.own1"), whole(1).own, "read only now");
+    drop((reader, other));
+    fs::remove_dir_all(folder).unwrap();
+    fs::remove_dir_all(stores).unwrap();
+}
+
+#[test]
+fn a_save_refuses_to_copy_stores_that_are_gone() {
+    let folder = empty_folder("atomic-lost");
+    let to = empty_folder("atomic-lost-to");
+    make_old(Before::Plugins, &folder);
+    let mut host = host_at(&folder.with_extension("lost"));
+    host.open_workspace(&folder).unwrap();
+    let stores = folder.join(PLUGINS_FOLDER);
+    fs::remove_dir_all(&stores).unwrap();
+    let error = host.save_workspace(&to, &[]).unwrap_err();
+    assert!(
+        matches!(&error, WorkspaceError::Io { path, .. } if *path == stores),
+        "{error}"
+    );
+    assert!(!to.join(WORKSPACE_FILE).exists());
+    set(&host, "test.shared", vec![7]);
+    host.save_workspace(&to, &[]).unwrap();
+    assert_eq!(opened(&to).unwrap().shared, Some(vec![7]));
+    drop(host);
+    fs::remove_dir_all(folder).unwrap();
+    fs::remove_dir_all(to).unwrap();
+}
+
+#[test]
 fn old_stores_stay_until_the_rename_is_on_disk_and_the_folder_is_locked() {
     for blocked in ["sync", "lock"] {
         let folder = empty_folder("atomic-keeps-old");

@@ -346,3 +346,17 @@ fn a_failed_clear_blocks_reads_until_cleared_cleanly() {
     assert!(!other.exists(), "reading an empty folder writes nothing");
     fs::remove_dir_all(&folder).unwrap();
 }
+
+#[test]
+fn only_a_workspaces_stores_folder_gets_lock_files() {
+    let folder = empty_folder("lock-files");
+    for (name, locked) in [("catalogs", false), ("plugins", true), ("stores-2", true)] {
+        let mut storage = FileStorage::new(folder.join(name), 1000);
+        storage.set("test.a", "k".into(), vec![1]).unwrap();
+        let in_use = folder.join(name).join(crate::locks::IN_USE_FILE);
+        assert_eq!(in_use.exists(), locked, "{name}");
+        let workspace = folder.join(crate::locks::LOCK_FILE);
+        assert_eq!(workspace.exists(), locked, "{name}");
+    }
+    fs::remove_dir_all(folder).unwrap();
+}

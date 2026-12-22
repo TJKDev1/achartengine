@@ -714,6 +714,9 @@ impl Host {
             let synced = self.storage.borrow_mut().sync(&self.disk);
             return synced.map(|()| (name, None)).map_err(at(&stores));
         }
+        if self.storage.borrow().is_lost() {
+            return Err(at(&stores)(io::ErrorKind::NotFound.into()));
+        }
         let plugins = plugins_with_stores(&stores)?;
         let new = NewStores::copy(&self.disk, folder, &stores, &plugins)?;
         Ok((new.name, Some(new)))

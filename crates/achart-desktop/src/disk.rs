@@ -22,7 +22,11 @@ impl Disk {
             .take_while(|path| !path.as_os_str().is_empty() && !path.exists())
             .collect();
         for path in missing.iter().rev() {
-            self.create_dir(path)?;
+            match self.create_dir(path) {
+                // Another process made it, or it ends in `..` below a folder made just now.
+                Err(_) if path.is_dir() => {}
+                created => created?,
+            }
             self.sync_dir(parent_of(path))?;
         }
         Ok(())
@@ -183,6 +187,11 @@ mod tests {
         assert!(folder.join("a").join("b").is_dir());
         disk.create_dir_all(&folder).unwrap();
         assert!(disk.fault.take().log.is_empty(), "it is there");
+        disk.create_dir_all(&folder.join("new").join("..").join("w"))
+            .unwrap();
+        assert!(folder.join("w").is_dir(), "past a `..`");
+        fs::write(folder.join("file"), b"").unwrap();
+        assert!(disk.create_dir_all(&folder.join("file").join("w")).is_err());
         fs::remove_dir_all(folder).unwrap();
     }
 

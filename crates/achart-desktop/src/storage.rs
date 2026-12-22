@@ -54,6 +54,8 @@ pub struct FileStorage {
     failed_clear: BTreeMap<String, HostError>,
     /// Keeps a save in another process from deleting `folder`, once this one uses it.
     lock: Option<StoresLock>,
+    /// Whether `folder` was there when this process opened it or wrote to it.
+    existed: bool,
     /// What a save has to sync besides `workspace.json`.
     unsynced: Unsynced,
 }
@@ -88,6 +90,7 @@ impl FileStorage {
             stores: BTreeMap::new(),
             failed_clear: BTreeMap::new(),
             lock: None,
+            existed: false,
             unsynced: Unsynced::Unknown,
         }
     }
@@ -104,6 +107,7 @@ impl FileStorage {
         self.stores.clear();
         self.failed_clear.clear();
         self.unsynced = Unsynced::Unknown;
+        self.existed = stores.folder.is_dir();
         Stores {
             folder: std::mem::replace(&mut self.folder, stores.folder),
             lock: std::mem::replace(&mut self.lock, stores.lock),
@@ -134,6 +138,12 @@ impl FileStorage {
         Ok(())
     }
 
+    /// Whether the folder with this process's stores is gone. Without a lock, a save in another
+    /// process can delete it, and a copy of it would then hold no stores.
+    pub(crate) fn is_lost(&self) -> bool {
+        self.existed && !self.folder.is_dir()
+    }
+
     /// Whether a save could delete the folder: it has the name of a workspace's stores folder.
     /// Then this process has to mark it as in use.
     fn needs_lock(&self) -> bool {
@@ -153,6 +163,7 @@ impl FileStorage {
     /// written there.
     fn lock_for_writing(&mut self) -> io::Result<()> {
         fs::create_dir_all(&self.folder)?;
+        self.existed = true;
         if self.needs_lock() {
             let _no_save = lock_folder(parent_of(&self.folder), Access::Stores);
             // A save that held the lock until now may have deleted it.
