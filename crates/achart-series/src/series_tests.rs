@@ -62,6 +62,26 @@ fn legend(column: &str, paint: Paint) -> Vec<LegendValue> {
     }]
 }
 
+#[test]
+fn the_main_value_is_the_close_or_else_the_first() {
+    let bound_showing = |columns: &[&str]| Bound {
+        legend: columns
+            .iter()
+            .flat_map(|column| legend(column, ColorToken::Neutral.into()))
+            .collect(),
+        ..Bound::default()
+    };
+    for (columns, expected, case) in [
+        (&["open", "high", "low", "close"][..], Some("close"), "bars"),
+        (&["macd", "signal"], Some("macd"), "no close"),
+        (&[], None, "an empty legend"),
+    ] {
+        let bound = bound_showing(columns);
+        let main = bound.main_value().map(|value| value.column.as_str());
+        assert_eq!(main, expected, "{case}");
+    }
+}
+
 fn segment(row: usize, from: (f32, f32), to: (f32, f32)) -> RowShape {
     RowShape {
         row,

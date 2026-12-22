@@ -5007,6 +5007,7 @@ pub fn achart_desktop::Windows::shown_charts(&self, achart_desktop::WindowKey) -
 pub fn achart_desktop::Windows::split(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, achart_view::layout::Beside, achart_desktop::NewChart) -> core::result::Result<achart_core::chart::ChartId, achart_desktop::WindowError>
 pub fn achart_desktop::Windows::take_shell_effects(&mut self) -> alloc::vec::Vec<achart_desktop::ShellEffect>
 pub fn achart_desktop::Windows::theme(&self, achart_desktop::WindowKey) -> core::option::Option<&achart_draw::theme::Theme>
+pub fn achart_desktop::Windows::view_mut(&mut self, achart_desktop::WindowKey, achart_core::chart::ChartId) -> core::option::Option<&mut achart_chart::chart::ChartView>
 pub fn achart_desktop::Windows::walked(&mut self, &achart_core::graph::Graph, &[alloc::vec::Vec<u8>], impl core::ops::function::FnMut(achart_desktop::WindowKey, achart_core::chart::ChartId, &achart_view::layout::Chart) -> achart_chart::chart::ChartView) -> alloc::vec::Vec<alloc::vec::Vec<u8>>
 pub fn achart_desktop::Windows::window(&self, achart_desktop::WindowKey) -> core::option::Option<&achart_desktop::ChartWindow>
 impl achart_desktop::Windows
