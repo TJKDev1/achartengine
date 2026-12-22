@@ -490,6 +490,7 @@ mod tests {
             roles: vec![Role::Compute],
             permissions,
             name: None,
+            icon: None,
         }
     }
 

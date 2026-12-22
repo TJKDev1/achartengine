@@ -85,6 +85,7 @@ fn rsi() -> AddPlugin {
             roles: vec![achart_abi::manifest::Role::Compute],
             permissions: vec![Permission::Storage],
             name: None,
+            icon: None,
         },
         bundled: false,
         installed_at: Timestamp(1),

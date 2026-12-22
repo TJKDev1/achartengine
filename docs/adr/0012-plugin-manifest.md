@@ -29,6 +29,7 @@ Option 1. The section holds one MessagePack value:
 ```
 [abi_version, id: str, version: str, roles: [role, ...], permissions: [permission, ...]]
 [abi_version, id: str, version: str, roles: [role, ...], permissions: [permission, ...], name: str]
+[abi_version, id: str, version: str, roles: [role, ...], permissions: [permission, ...], name: str or nil, icon: str]
 ```
 
 - `abi_version` is the [`ABI_VERSION`] the plugin was built for. The host refuses a plugin built
@@ -63,11 +64,23 @@ Option 1. The section holds one MessagePack value:
   variation selectors (`U+FE00..=U+FE0F`) standing alone, leading the name, or following
   whitespace. When a plugin leaves `name` out, the encoder writes the 5-field form and
   `Manifest::display_name` falls back to `id`.
+- `icon` (optional 7th field, #738) names the `achart-ui` `Icon` that stands for the plugin, such
+  as `trend-line`, which a toolbar shows for a drawing tool. It follows the rule of `id`, so it
+  can't be a path: a plugin picks from the set, whose drawings follow the theme, and ships no
+  image for the host to decode. `name` is nil in this form when the plugin leaves it out. A
+  plugin without an icon keeps the 5-field or 6-field form.
+
+  A name the host's set doesn't have isn't an error. `achart-ui` gains icons between versions of
+  the ABI, so a plugin built with a newer set must still load in an older host. The manifest
+  decodes, the host passes the name on as it is, and whoever draws it looks it up with
+  `Icon::from_name` and shows the plugin's display name when that finds nothing. The SDK can't
+  catch a misspelt name, because it doesn't depend on `achart-ui`.
 
 A module with no `achart.manifest` section, or with two, isn't a plugin, and `read_manifest`
 refuses it. The SDK's plugin macros (`compute_plugin!`, `sink_plugin!`, `tool_plugin!`,
 `series_plugin!`, `panel_plugin!` and `shell_plugin!`) take the id, an optional `name` and any
-permissions, and fill in the rest.
+permissions, and fill in the rest. Only `tool_plugin!` takes an `icon`, since nothing shows
+another role's yet.
 
 ## Consequences
 
@@ -83,6 +96,8 @@ checks the manifest against the rules above, so a plugin that breaks them doesn'
 
 The manifest's layout is part of the ABI: changing it changes `ABI_VERSION` once the ABI is
 published. While pre-1.0 layout changes gather under ABI version 11 (DESIGN §6.5), the optional
-6th `name` field is additive and unnamed manifests keep their 5-field encoding.
+`name` and `icon` fields are additive and a manifest without them keeps its 5-field encoding. A
+host built before a field existed refuses a manifest that has it, as it does any other layout
+change under version 11.
 
 [`ABI_VERSION`]: https://github.com/TJKDev1/achartengine/blob/main/crates/achart-abi/src/message.rs
