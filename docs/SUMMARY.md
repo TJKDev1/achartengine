@@ -89,4 +89,5 @@
   - [0079: Changing a loaded plugin's grants](adr/0079-changing-a-loaded-plugins-grants.md)
   - [0093: Inspect finds what drew a pixel in a second draw that records parts](adr/0093-inspect-a-pixel.md)
   - [0094: Indicator maths in a crate of kernels that ChartScript shares](adr/0094-indicator-maths-crate.md)
+  - [0095: The host derives a series' commands from its settings schema](adr/0095-series-commands.md)
   - [Template](adr/0000-template.md)

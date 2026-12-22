@@ -23,7 +23,8 @@ use achart_abi::Settings;
 use achart_core::Timestamp;
 use achart_host::settings_schema::{StaticField, StaticGroup};
 use achart_palette::{
-    DecodedHistory, History, HistoryError, HistoryWarning, PaletteRow, RowId, RowKind, Sensitivity,
+    DecodedHistory, History, HistoryError, HistoryWarning, PaletteAction, PaletteRow, RowId,
+    RowKind, Sensitivity,
 };
 
 mod symbols;
@@ -288,8 +289,9 @@ impl PaletteHistoryFile {
     /// Records a pick of `row` at `now` and saves atomically, returning whether the history
     /// changed.
     ///
-    /// Skips sensitive rows and non-storable row kinds (intents, `palette.search` provider rows,
-    /// Ask rows and trust rows) without touching disk.
+    /// An intent that opens a catalog entry counts as a pick of that entry, whose own row it
+    /// replaces in the list. Skips sensitive rows and non-storable row kinds (other intents,
+    /// `palette.search` provider rows, Ask rows and trust rows) without touching disk.
     ///
     /// # Errors
     ///
@@ -299,15 +301,23 @@ impl PaletteHistoryFile {
         row: &PaletteRow,
         now: Timestamp,
     ) -> Result<bool, PaletteHistoryError> {
-        if !row_kind_storable(row.kind) {
+        let id = if let PaletteAction::OpenCatalogEntry {
+            plugin, entry_id, ..
+        } = &row.action
+            && row.kind == RowKind::Intent
+        {
+            &RowId::catalog_entry(plugin, entry_id)
+        } else if row_kind_storable(row.kind) {
+            &row.id
+        } else {
             return Ok(false);
-        }
+        };
         let sensitivity = if row.sensitive {
             Sensitivity::Sensitive
         } else {
             Sensitivity::Normal
         };
-        self.record(&row.id, sensitivity, now)
+        self.record(id, sensitivity, now)
     }
 
     /// Removes one entry by `id` and saves atomically, returning whether it was present.

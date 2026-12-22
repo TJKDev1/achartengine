@@ -7,4 +7,9 @@
 
 use achart_market_series::Candles;
 
-achart_sdk::series_plugin!(Candles, id = "chart.candles", settings = Candles::SETTINGS);
+achart_sdk::series_plugin!(
+    Candles,
+    id = "chart.candles",
+    name = "Candles",
+    settings = Candles::SETTINGS,
+);
