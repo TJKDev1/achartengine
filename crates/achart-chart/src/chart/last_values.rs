@@ -121,7 +121,7 @@ pub(super) struct AxisColumns {
 impl ValueTag {
     pub(super) fn height(&self) -> f64 {
         let time_left = self.time_left.as_ref().map_or(0.0, TagLine::height);
-        self.value.height() + time_left + 2.0 * TAG_PADDING
+        TAG_PADDING + self.value.height() + time_left + TAG_PADDING
     }
 
     /// Whether the tag lies over an axis label on `side` centred on pixel `y`.
@@ -360,11 +360,11 @@ pub(super) fn separate(tags: &mut [ValueTag], side: AxisSide, span: Span) {
     let is_main = |tag: &ValueTag| tag.is_main && tag.side == side;
     if let Some(main) = tags.iter().position(is_main) {
         let (above, rest) = tags.split_at_mut(main);
-        if let Some((main, below)) = rest.split_first_mut() {
+        if let Some(main) = rest.first() {
             push_up(above, side, main.top);
-            push_down(below, side, main.top + main.height());
         }
     }
+    // Those under the main series' tag move down from it here.
     push_down(tags, side, span.min());
     push_up(tags, side, span.max());
 }
