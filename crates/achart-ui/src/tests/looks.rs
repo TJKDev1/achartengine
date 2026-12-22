@@ -326,20 +326,22 @@ fn a_bullet_wraps_after_the_dot_and_clips_only_if_a_glyph_cannot_fit() {
 fn a_tag_and_a_dot_round_their_corners_by_the_themes_large_radius() {
     let mut tag = fixed(|| Widget::row(vec![Widget::styled("AB", TextStyle::Tag)]));
     tag.lengths.set_length(LengthToken::LargeRadius, 4.0);
-    tag.lengths.set_length(LengthToken::ThinLineWidth, 2.0);
+    // Not 2: half of it would be 1, which hides a wrong inset.
+    tag.lengths.set_length(LengthToken::ThinLineWidth, 3.0);
     let commands = tag.view().commands;
     let [_, Command::Polyline { stroke: s, points }] = commands.as_slice() else {
         panic!("the text and its border: {commands:?}");
     };
     assert_eq!(stroke(s), "Border/ThinLineWidth");
-    // The tag is 20 by 16. Its line is 2 wide, so its middle runs 1 inside with corners of 3.
+    // The tag is 20 by 16. Its line is 3 wide, so its middle runs 1.5 inside with corners of
+    // 2.5.
     let middle = Rect {
-        x: 1.0,
-        y: 1.0,
-        width: 18.0,
-        height: 14.0,
+        x: 1.5,
+        y: 1.5,
+        width: 17.0,
+        height: 13.0,
     };
-    let mut expected = shadow::rounded_outline(middle, 3.0);
+    let mut expected = shadow::rounded_outline(middle, 2.5);
     expected.push(expected[0]);
     assert_eq!(*points, expected, "a closed line inside the tag's edge");
 
