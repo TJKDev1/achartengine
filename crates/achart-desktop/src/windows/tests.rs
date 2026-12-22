@@ -1971,6 +1971,7 @@ fn the_windows_follow_the_graph_without_their_app_edits() {
         graph: app.host.graph().save(),
         windows: app.windows.saved(),
         shells: BTreeMap::new(),
+        stores: achart_workspace::StoresFolder::Plugins,
     };
     workspace.take_panels_from_owners();
     assert_eq!(

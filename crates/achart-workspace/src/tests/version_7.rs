@@ -17,8 +17,8 @@ use achart_view::{AxisId, ChartId, ChartLayout, ChartLayoutError, LayoutNode, Pa
 
 use super::{clean, read_clean, written_layout, written_workspace};
 use crate::{
-    MissingPanes, ReadError, SavedTheme, ThemeScope, WindowsError, Workspace, check_workspace,
-    layout_from_json, layout_to_json,
+    MissingPanes, ReadError, SavedTheme, StoresFolder, ThemeScope, WindowsError, Workspace,
+    check_workspace, layout_from_json, layout_to_json,
 };
 
 mod fixture;
@@ -35,6 +35,7 @@ const THEME_LAYERS: &str = include_str!("../../fixtures/version-7-theme-layers.j
 const THEME_MEMBERS: &str = include_str!("../../fixtures/version-7.json");
 
 const VERSION_8: &str = include_str!("../../fixtures/version-8.json");
+const VERSION_9: &str = include_str!("../../fixtures/version-9.json");
 
 #[test]
 fn version_8_keeps_each_series_settings_version() {
@@ -60,8 +61,56 @@ fn version_8_keeps_each_series_settings_version() {
             series.settings_version = Some(42);
         }
     }
-    assert_eq!(expected.to_json(), VERSION_8);
-    assert_eq!(read_clean(VERSION_8).graph, expected.graph);
+    let read = read_clean(VERSION_8);
+    assert_eq!(read.graph, expected.graph);
+    assert_eq!(read.stores, StoresFolder::Plugins);
+    expected.stores = StoresFolder::Numbered(7);
+    assert_eq!(expected.to_json(), VERSION_9);
+    let read = read_clean(VERSION_9);
+    assert_eq!(read.graph, expected.graph);
+    assert_eq!(read.stores, expected.stores);
+}
+
+#[test]
+fn version_9_names_a_stores_folder_and_older_versions_ignore_one() {
+    let member = r#""stores": "stores-7""#;
+    let with = |stores: &str| VERSION_9.replacen(member, &format!(r#""stores": {stores}"#), 1);
+    assert_eq!(
+        read_clean(&with(r#""plugins""#)).stores,
+        StoresFolder::Plugins
+    );
+    for bad in [
+        r#""stores-""#,
+        r#""stores-07""#,
+        r#""stores-+7""#,
+        r#""stores-4294967296""#,
+        r#""stores-7/..""#,
+        r#""../plugins""#,
+        r#""Plugins""#,
+        "7",
+        "null",
+    ] {
+        assert!(
+            matches!(Workspace::from_json(&with(bad)), Err(ReadError::Field { path, .. }) if path == "stores"),
+            "{bad}"
+        );
+    }
+    let missing = VERSION_9.replacen(&format!("  {member},\n"), "", 1);
+    assert!(Workspace::from_json(&missing).is_err(), "missing");
+    let older = VERSION_9.replacen(r#""version": 9"#, r#""version": 8"#, 1);
+    assert_eq!(read_clean(&older).stores, StoresFolder::Plugins);
+}
+
+#[test]
+fn a_stores_folder_reads_back_from_its_name() {
+    for folder in [
+        StoresFolder::Plugins,
+        StoresFolder::Numbered(0),
+        StoresFolder::Numbered(10),
+        StoresFolder::Numbered(u32::MAX),
+    ] {
+        assert_eq!(StoresFolder::from_name(&folder.to_string()), Some(folder));
+    }
 }
 
 #[test]
@@ -188,7 +237,7 @@ fn a_version_6_layout_becomes_its_graph_window_s() {
     );
     assert_eq!(check_workspace(&read), Ok(()));
     let again = read.to_json();
-    assert!(again.starts_with("{\n  \"version\": 8,"), "{again}");
+    assert!(again.starts_with("{\n  \"version\": 9,"), "{again}");
     let layouts = again.split("\"layouts\"").nth(1).unwrap();
     assert!(
         !layouts.contains("symbol"),
@@ -197,7 +246,7 @@ fn a_version_6_layout_becomes_its_graph_window_s() {
     assert_eq!(
         Workspace::from_json(&again),
         Ok(clean(read)),
-        "saved again, it is version 8 and reads back the same"
+        "saved again, it is version 9 and reads back the same"
     );
 }
 

@@ -3409,6 +3409,7 @@ pub struct achart_desktop::Opened
 pub achart_desktop::Opened::dropped_drawings: alloc::vec::Vec<achart_core::graph::saved::DroppedDrawing>
 pub achart_desktop::Opened::history_dropped: core::option::Option<achart_core::graph::saved::HistoryDropped>
 pub achart_desktop::Opened::migrated_layers: alloc::vec::Vec<achart_desktop::LayerMigration>
+pub achart_desktop::Opened::missing_stores: core::option::Option<std::path::PathBuf>
 pub achart_desktop::Opened::rewritten_nodes: alloc::vec::Vec<achart_core::graph::NodeId>
 pub achart_desktop::Opened::rewritten_series: alloc::vec::Vec<achart_core::series::SeriesId>
 pub achart_desktop::Opened::seeded_layers: alloc::vec::Vec<achart_core::graph::NodeId>

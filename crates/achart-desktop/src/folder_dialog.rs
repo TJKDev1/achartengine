@@ -28,7 +28,7 @@ use crate::share_dialog::{
     SHARE_EXTENSION, ShareAnswer, SharePurpose, ShareRequest, check_share, suggested_file_name,
 };
 use crate::windows::WindowKey;
-use crate::workspace::newer_version;
+use crate::workspace::{LOCK_FILE, newer_version};
 use crate::{Host, WORKSPACE_FILE};
 
 /// What a folder dialog is for, which decides what [`FolderAnswer`] says about the folder.
@@ -573,7 +573,7 @@ fn check_save_into(folder: PathBuf) -> FolderAnswer {
 
 /// The files the system's file manager puts in a folder the user looks at, which don't make it
 /// a folder of the user's files.
-const SYSTEM_FILES: [&str; 3] = [".DS_Store", "desktop.ini", "Thumbs.db"];
+const SYSTEM_FILES: [&str; 4] = [".DS_Store", "desktop.ini", "Thumbs.db", LOCK_FILE];
 
 /// Whether `folder` holds anything other than [`SYSTEM_FILES`].
 fn holds_files(folder: &Path) -> io::Result<bool> {

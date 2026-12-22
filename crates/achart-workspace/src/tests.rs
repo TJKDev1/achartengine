@@ -192,6 +192,7 @@ fn saved_chart() -> (Graph, Workspace) {
         graph: graph.save(),
         windows,
         shells: BTreeMap::from([(String::from("a \"b\""), vec![0x00, 0xff])]),
+        stores: crate::StoresFolder::Plugins,
     };
     (graph, workspace)
 }
@@ -599,6 +600,7 @@ fn version_3_still_opens() {
             link: None,
         })],
         shells: BTreeMap::new(),
+        stores: crate::StoresFolder::Plugins,
     };
     assert_eq!(Workspace::from_json(text), Ok(clean(expected)));
 }
@@ -803,6 +805,12 @@ fn version_1_has_only_forward_edges() {
     );
 }
 
+fn sma_of(period: i64) -> Settings {
+    Settings::new()
+        .with("column", "close")
+        .with("period", period)
+}
+
 #[test]
 fn version_1_still_opens() {
     // This file is frozen: a later format version must still read it to the same workspace.
@@ -813,9 +821,7 @@ fn version_1_still_opens() {
         .with("missing", f64::NAN)
         .with("start", 100.0)
         .with("symbol", "BTC-USD");
-    let sma_settings = Settings::new()
-        .with("column", "close")
-        .with("period", 20_i64);
+    let sma_settings = sma_of(20);
     let mut viewport = Viewport::new(Timestamp(-5), Timestamp(86_400_000_000_000)).unwrap();
     viewport.y = YRange::Fixed(Span::new(0.5, f64::INFINITY));
     let expected = Workspace {
@@ -865,6 +871,7 @@ fn version_1_still_opens() {
             link: None,
         })],
         shells: BTreeMap::new(),
+        stores: crate::StoresFolder::Plugins,
     };
     assert_eq!(Workspace::from_json(text), Ok(clean(expected)));
 }
@@ -1136,6 +1143,7 @@ fn written_workspace() -> Workspace {
             (String::from("grid"), Vec::new()),
             (String::from("desk"), vec![0x81, 0xa1]),
         ]),
+        stores: crate::StoresFolder::Plugins,
     }
 }
 
@@ -1285,7 +1293,7 @@ fn written_series() -> Vec<SavedSeries> {
 #[test]
 fn the_writer_writes_no_theme_member() {
     let written = written_workspace().to_json();
-    assert!(written.starts_with("{\n  \"version\": 8,"), "{written}");
+    assert!(written.starts_with("{\n  \"version\": 9,"), "{written}");
     assert!(!written.contains("\"theme\""), "{written}");
     assert!(
         written.contains("\"key\": \"12:achart.theme,6:window,1:4,3:all,\""),
@@ -1324,6 +1332,7 @@ fn settings_keep_their_types_and_bits() {
         },
         windows: Vec::new(),
         shells: BTreeMap::new(),
+        stores: crate::StoresFolder::Plugins,
     };
     let read = read_clean(&workspace.to_json());
     assert_eq!(read, workspace, "the same bytes come back");
@@ -1367,6 +1376,7 @@ fn settings_that_arent_canonical_are_kept_as_bytes() {
             },
             windows: Vec::new(),
             shells: BTreeMap::new(),
+            stores: crate::StoresFolder::Plugins,
         };
         let text = workspace.to_json();
         assert!(text.contains("settings_msgpack"), "{case}: {text}");
@@ -2035,8 +2045,8 @@ fn read_errors_say_what_is_wrong() {
             "workspace.json isn't JSON: expected a value at byte 4",
         ),
         (
-            ReadError::UnknownVersion { version: 9 },
-            "workspace.json has format version 9, and this engine reads format versions 1 up to 8",
+            ReadError::UnknownVersion { version: 10 },
+            "workspace.json has format version 10, and this engine reads format versions 1 up to 9",
         ),
         (
             ReadError::Field {
@@ -2436,6 +2446,7 @@ fn the_deepest_layout_opens_again() {
         graph,
         windows: vec![SavedWindow::new(0, Some(layout), Vec::new())],
         shells: BTreeMap::new(),
+        stores: crate::StoresFolder::Plugins,
     };
     assert_eq!(
         Workspace::from_json(&workspace.to_json()),

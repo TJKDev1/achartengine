@@ -79,6 +79,7 @@ fn older_file() -> (Graph, String, [ThemeScope; 3]) {
         graph: graph.save(),
         windows,
         shells: BTreeMap::new(),
+        stores: crate::StoresFolder::Plugins,
     }
     .to_json();
     let scopes = [
@@ -192,6 +193,7 @@ fn read_history(undo: Vec<Vec<SavedEdit>>, redo: Vec<Vec<SavedEdit>>) -> SavedHi
         graph: saved,
         windows: vec![SavedWindow::new(0, Some(layout(&[chart])), Vec::new())],
         shells: BTreeMap::new(),
+        stores: crate::StoresFolder::Plugins,
     };
     let text = with_members(&workspace.to_json(), &[ThemeScope::Chart(chart)]);
     read_clean(&text).graph.history

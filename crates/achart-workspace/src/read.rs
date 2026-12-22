@@ -26,8 +26,8 @@ use achart_view::{
 use crate::read::placement::{UNPLACED, place_drawings};
 use crate::{
     FramePosition, FrameSize, MAX_THEME_LAYER_BYTES, ReadError, ReadWarning, ReadWorkspace,
-    SavedTheme, SavedWindow, ThemeScope, ViewportProblem, WindowFrame, Workspace, check_windows,
-    check_workspace,
+    SavedTheme, SavedWindow, StoresFolder, ThemeScope, ViewportProblem, WindowFrame, Workspace,
+    check_windows, check_workspace,
 };
 
 mod placement;
@@ -48,9 +48,20 @@ pub(crate) fn workspace(json: &Json) -> Result<(u64, ReadWorkspace), ReadError> 
         6 => version_6(&root),
         7 => version_7_on(&root, Format::Seven),
         8 => version_7_on(&root, Format::Eight),
+        9 => version_9(&root),
         version => Err(ReadError::UnknownVersion { version }),
     }?;
     Ok((version, read))
+}
+
+/// Version 9 is version 8 with the name of the folder that holds the plugins' stores (ADR 0096).
+fn version_9(root: &Object<'_>) -> Result<ReadWorkspace, ReadError> {
+    let mut read = version_7_on(root, Format::Eight)?;
+    read.workspace.stores =
+        root.field("stores", "`plugins` or `stores-` and a number", |json| {
+            as_str(json).and_then(StoresFolder::from_name)
+        })?;
+    Ok(read)
 }
 
 /// Version 7 is version 6 with each layout's key a window of the graph and each of its charts'
@@ -86,6 +97,7 @@ fn version_7_on(root: &Object<'_>, format: Format) -> Result<ReadWorkspace, Read
         graph,
         windows,
         shells: optional_shells(root)?,
+        stores: StoresFolder::Plugins,
     };
     check_workspace(&workspace).map_err(ReadError::Windows)?;
     Ok(ReadWorkspace {
@@ -115,6 +127,7 @@ fn version_6(root: &Object<'_>) -> Result<ReadWorkspace, ReadError> {
         graph,
         windows,
         shells: optional_shells(root)?,
+        stores: StoresFolder::Plugins,
     };
     check_workspace(&workspace).map_err(ReadError::Windows)?;
     Ok(ReadWorkspace {
@@ -656,6 +669,7 @@ fn version_5(root: &Object<'_>) -> Result<ReadWorkspace, ReadError> {
         graph,
         windows,
         shells: optional_shells(root)?,
+        stores: StoresFolder::Plugins,
     };
     workspace.take_panels_from_owners();
     Ok(ReadWorkspace {
@@ -891,6 +905,7 @@ fn version_4(root: &Object<'_>) -> Result<ReadWorkspace, ReadError> {
             windows,
             graph,
             shells: BTreeMap::new(),
+            stores: StoresFolder::Plugins,
         },
         warnings,
     })
@@ -950,6 +965,7 @@ fn old_chart(
             windows,
             graph,
             shells: BTreeMap::new(),
+            stores: StoresFolder::Plugins,
         },
         warnings,
     })

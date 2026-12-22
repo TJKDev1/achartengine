@@ -435,8 +435,12 @@ An older reader would discard that version on save, so the format version goes u
 Versions 6 and 7 give every series an unknown version, even if a file has a member of that
 name. Versions 1 to 5 have no series. Saving and reopening keeps the settings bytes and the
 unknown version, including in the history. The version of a node or a settings layer says
-nothing about which schema resolved those bytes. The writer writes `fixtures/version-8.json`;
-the version 7 fixtures stay frozen.
+nothing about which schema resolved those bytes. `fixtures/version-8.json` and the version 7
+fixtures stay frozen.
+
+**Version 9 (#246).** A `stores` member names the folder with the plugins' stores
+([ADR 0096](0096-one-rename-per-save.md)). An older engine would open the workspace with other
+stores or none, so the format version goes up. The writer writes `fixtures/version-9.json`.
 
 ## Consequences
 

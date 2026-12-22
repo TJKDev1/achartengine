@@ -1,6 +1,6 @@
 # 0010: A workspace is a folder
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0096](0096-one-rename-per-save.md) (the folder of the stores)
 - Date: 2026-11-30
 - Issue: #9
 

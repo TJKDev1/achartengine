@@ -56,6 +56,7 @@
 mod clipboard;
 mod dev_channel;
 mod dialog;
+mod disk;
 mod folder_dialog;
 mod form;
 mod grants_file;

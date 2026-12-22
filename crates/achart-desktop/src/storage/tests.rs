@@ -7,6 +7,11 @@ use crate::tests::empty_folder;
 
 use super::{FileStorage, PARTIAL_FILE, STORE_FILE, Store, decode, encode};
 
+/// `plugin`'s value under `key`, for the tests of what keeps stores.
+pub(crate) fn value(storage: &mut FileStorage, plugin: &str, key: &str) -> Option<Vec<u8>> {
+    storage.get(plugin, key).unwrap()
+}
+
 #[test]
 fn a_store_reads_back_what_it_kept_after_the_app_restarts() {
     let folder = empty_folder("restart");
@@ -328,7 +333,7 @@ fn a_failed_clear_blocks_reads_until_cleared_cleanly() {
     assert!(storage.clear("test.a").is_err(), "clear fails again");
     assert!(storage.get("test.a", "k").is_err(), "blocked again");
     let other = empty_folder("clear-switch");
-    storage.switch_to(other.clone());
+    storage.switch_to(other.clone(), None);
     assert_eq!(
         storage.get("test.a", "k").unwrap(),
         None,

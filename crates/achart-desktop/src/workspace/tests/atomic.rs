@@ -1,0 +1,520 @@
+//! A save stopped at each of its steps leaves the whole old workspace or the whole new one
+//! (#246, ADR 0096).
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use achart_core::WindowId;
+use achart_workspace::{StoresFolder, Workspace};
+
+use super::{PLUGINS_FOLDER, WORKSPACE_FILE, WorkspaceError, empty_folder, reopening_host};
+use crate::Host;
+use crate::disk::fault::Fault;
+use crate::storage::IN_USE_FILE;
+use crate::workspace::LOCK_FILE;
+
+/// What tells the workspaces apart: the graph's windows, and a value in each of two stores.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Contents {
+    window: u64,
+    shared: Option<Vec<u8>>,
+    /// In the store of a plugin the other workspace has none of.
+    own: Option<Vec<u8>>,
+}
+
+/// A host with no plugin and stores in `stores`. The stores take any plugin's id.
+fn host_at(stores: &Path) -> Host {
+    reopening_host(stores, &[])
+}
+
+/// Puts window `window` in the graph, and a value made of it in the stores of `test.shared` and
+/// `test.own<window>`.
+fn fill(host: &mut Host, window: u64) {
+    assert!(host.graph_mut().add_window(WindowId(window)));
+    let value = vec![u8::try_from(window).unwrap(); 50];
+    for plugin in ["test.shared", &format!("test.own{window}")] {
+        set(host, plugin, value.clone());
+    }
+}
+
+fn set(host: &Host, plugin: &str, value: Vec<u8>) {
+    host.storage
+        .borrow_mut()
+        .set(plugin, "k".into(), value)
+        .unwrap();
+}
+
+fn get(host: &Host, plugin: &str) -> Option<Vec<u8>> {
+    crate::storage::tests::value(&mut host.storage.borrow_mut(), plugin, "k")
+}
+
+fn whole(window: u64) -> Contents {
+    let value = Some(vec![u8::try_from(window).unwrap(); 50]);
+    Contents {
+        window,
+        shared: value.clone(),
+        own: value,
+    }
+}
+
+/// What a fresh process finds in `folder`, or `None` if there is no workspace.
+fn opened(folder: &Path) -> Option<Contents> {
+    if !folder.join(WORKSPACE_FILE).exists() {
+        return None;
+    }
+    let mut host = host_at(&folder.with_extension("reader"));
+    let opened = host.open_workspace(folder).unwrap();
+    assert_eq!(opened.missing_stores, None);
+    let windows: BTreeSet<WindowId> = host.graph().save().windows;
+    let window = windows.iter().next().unwrap().0;
+    Some(Contents {
+        window,
+        shared: get(&host, "test.shared"),
+        own: get(&host, &format!("test.own{window}")),
+    })
+}
+
+/// The names in `folder` that belong to a workspace, without the lock file.
+fn names(folder: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name != LOCK_FILE)
+        .collect();
+    names.sort();
+    names
+}
+
+/// Rewrites the file in `folder` as an engine from before version 9 wrote it.
+fn as_version_8(folder: &Path) {
+    let path = folder.join(WORKSPACE_FILE);
+    let text = fs::read_to_string(&path).unwrap();
+    let old = text
+        .replacen("\"version\": 9", "\"version\": 8", 1)
+        .replacen("  \"stores\": \"plugins\",\n", "", 1);
+    assert!(!old.contains("\"stores\""), "{old}");
+    fs::write(path, old).unwrap();
+}
+
+/// What is in the folder a save replaces.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Before {
+    Nothing,
+    Version8,
+    /// Version 8 without a store, so `plugins` is free but belongs to the old file.
+    Version8NoStores,
+    Plugins,
+    Numbered,
+}
+
+/// Makes `folder` hold workspace 1, or nothing.
+fn make_old(before: Before, folder: &Path) {
+    fs::create_dir_all(folder).unwrap();
+    if before == Before::Nothing {
+        return;
+    }
+    let mut host = host_at(&folder.join(PLUGINS_FOLDER));
+    if before == Before::Version8NoStores {
+        assert!(host.graph_mut().add_window(WindowId(1)));
+    } else {
+        fill(&mut host, 1);
+    }
+    host.save_workspace(folder, &[]).unwrap();
+    match before {
+        Before::Version8 | Before::Version8NoStores => as_version_8(folder),
+        Before::Numbered => {
+            let mut other = host_at(&folder.with_extension("first"));
+            drop(host);
+            fill(&mut other, 1);
+            other.save_workspace(folder, &[]).unwrap();
+            assert_eq!(names(folder), ["stores-1", WORKSPACE_FILE]);
+            fs::remove_dir_all(folder.with_extension("first")).unwrap();
+        }
+        Before::Nothing | Before::Plugins => {}
+    }
+}
+
+/// Stops a save of workspace 2 over `before` at step `at`, and says whether it had that many.
+fn stop_at(before: Before, at: usize, crash: bool) -> bool {
+    let case = format!("{before:?}, step {at}, crash: {crash}");
+    let folder = empty_folder(&format!("atomic-{before:?}"));
+    let stores = empty_folder(&format!("atomic-{before:?}-stores"));
+    make_old(before, &folder);
+    let old = opened(&folder);
+
+    let mut host = host_at(&stores);
+    fill(&mut host, 2);
+    host.disk.fault.replace(Fault {
+        at: Some(at),
+        crash,
+        ..Fault::default()
+    });
+    let saved = host.save_workspace(&folder, &[]);
+    let log = host.disk.fault.take().log;
+    let reached = at < log.len();
+    let case = format!("{case}, {:?}", log.get(at));
+
+    if crash {
+        drop(host);
+        let now = opened(&folder);
+        assert!(now == old || now == Some(whole(2)), "{case}: {now:?}");
+        if saved.is_ok() {
+            assert_eq!(now, Some(whole(2)), "{case}: a save that returned stays");
+        }
+        host = host_at(&stores);
+        assert!(host.graph_mut().add_window(WindowId(2)));
+    } else if saved.is_err() {
+        assert_eq!(opened(&folder), old, "{case}: a save that failed");
+        assert_eq!(host.storage.borrow().folder(), stores, "{case}");
+        assert!(!folder.join("workspace.json.partial").exists(), "{case}");
+    }
+    // The next save goes through and clears what the stopped one left.
+    host.save_workspace(&folder, &[]).unwrap();
+    assert_eq!(opened(&folder), Some(whole(2)), "{case}: the next save");
+    host.save_workspace(&folder, &[]).unwrap();
+    assert_eq!(names(&folder).len(), 2, "{case}: {:?}", names(&folder));
+    drop(host);
+    for folder in [&folder, &stores] {
+        fs::remove_dir_all(folder).unwrap();
+    }
+    reached
+}
+
+fn stop_everywhere(before: Before) {
+    for crash in [true, false] {
+        let steps = (0..100)
+            .take_while(|&at| stop_at(before, at, crash))
+            .count();
+        assert!((10..100).contains(&steps), "{before:?}: {steps} steps");
+    }
+}
+
+#[test]
+fn a_first_save_is_whole_or_absent() {
+    stop_everywhere(Before::Nothing);
+}
+
+#[test]
+fn a_save_over_an_older_version_is_all_or_nothing() {
+    stop_everywhere(Before::Version8);
+}
+
+#[test]
+fn a_save_never_fills_the_folder_an_older_file_would_read() {
+    stop_everywhere(Before::Version8NoStores);
+}
+
+#[test]
+fn a_save_over_a_workspace_is_all_or_nothing() {
+    stop_everywhere(Before::Plugins);
+}
+
+#[test]
+fn a_save_over_numbered_stores_is_all_or_nothing() {
+    stop_everywhere(Before::Numbered);
+}
+
+#[test]
+fn the_names_new_stores_need_are_on_disk_before_the_rename() {
+    let folder = empty_folder("atomic-order");
+    let stores = empty_folder("atomic-order-stores");
+    make_old(Before::Plugins, &folder);
+    let mut host = host_at(&stores);
+    fill(&mut host, 2);
+    host.disk.fault.take();
+    host.save_workspace(&folder, &[]).unwrap();
+    let own = folder.file_name().unwrap().to_str().unwrap();
+    let sync_own = format!("sync {own}");
+    assert_eq!(
+        host.disk.fault.take().log,
+        [
+            "create stores-1",
+            "create test.own2",
+            "write store",
+            "sync test.own2",
+            "create test.shared",
+            "write store",
+            "sync test.shared",
+            "sync stores-1",
+            "write workspace.json.partial",
+            &sync_own,
+            "rename workspace.json",
+            &sync_own,
+            "remove store",
+            "remove test.own1",
+            "remove store",
+            "remove test.shared",
+            "remove in use",
+            "remove plugins",
+        ]
+    );
+    drop(host);
+    fs::remove_dir_all(folder).unwrap();
+    fs::remove_dir_all(stores).unwrap();
+}
+
+#[test]
+fn a_save_in_place_copies_no_store_and_syncs_those_that_changed() {
+    let folder = empty_folder("atomic-in-place");
+    let stores = empty_folder("atomic-in-place-stores");
+    make_old(Before::Plugins, &folder);
+    let mut host = host_at(&stores);
+    fill(&mut host, 2);
+    host.save_workspace(&folder, &[]).unwrap();
+    host.disk.fault.take();
+    let sync_own = format!("sync {}", folder.file_name().unwrap().display());
+    set(&host, "test.shared", vec![3]);
+    let in_place = [&sync_own, "rename workspace.json", &sync_own];
+    host.save_workspace(&folder, &[]).unwrap();
+    let first = host.disk.fault.take().log;
+    assert_eq!(
+        first[..4],
+        [
+            "sync test.own2",
+            "sync test.shared",
+            "sync stores-1",
+            "write workspace.json.partial"
+        ],
+        "an open or a move doesn't know which names are on disk"
+    );
+    assert_eq!(first[4..], in_place);
+    set(&host, "test.shared", vec![4]);
+    host.save_workspace(&folder, &[]).unwrap();
+    assert_eq!(
+        host.disk.fault.take().log[..3],
+        [
+            "sync test.shared",
+            "sync stores-1",
+            "write workspace.json.partial"
+        ],
+        "only the store that changed"
+    );
+    host.save_workspace(&folder, &[]).unwrap();
+    let unchanged = host.disk.fault.take().log;
+    assert_eq!(unchanged[0], "write workspace.json.partial");
+    assert_eq!(unchanged[1..], in_place);
+    drop(host);
+    fs::remove_dir_all(folder).unwrap();
+    fs::remove_dir_all(stores).unwrap();
+}
+
+#[test]
+fn an_older_workspace_moves_to_the_new_version_in_place() {
+    let folder = empty_folder("atomic-upgrade");
+    make_old(Before::Version8, &folder);
+    let path = folder.join(WORKSPACE_FILE);
+    let old = fs::read(&path).unwrap();
+    let save = |at| {
+        let mut host = host_at(&folder.with_extension("upgrade"));
+        host.open_workspace(&folder).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), old, "an open changes nothing");
+        host.disk.fault.replace(Fault {
+            at,
+            crash: true,
+            ..Fault::default()
+        });
+        let saved = host.save_workspace(&folder, &[]).is_ok();
+        (saved, host.disk.fault.take().log.len())
+    };
+    for at in 0.. {
+        let (saved, steps) = save(Some(at));
+        assert_eq!(opened(&folder), Some(whole(1)), "step {at}");
+        if fs::read(&path).unwrap() != old {
+            as_version_8(&folder);
+        }
+        if saved && at >= steps {
+            break;
+        }
+    }
+    save(None);
+    let text = fs::read_to_string(&path).unwrap();
+    let read = Workspace::from_json(&text).unwrap().workspace;
+    assert_eq!(read.stores, StoresFolder::Plugins, "the stores stay");
+    assert!(
+        text.contains("\"version\": 9"),
+        "so an older app refuses it"
+    );
+    assert_eq!(opened(&folder), Some(whole(1)));
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn stores_in_use_stay_until_their_process_ends() {
+    let folder = empty_folder("atomic-live");
+    let stores = empty_folder("atomic-live-stores");
+    make_old(Before::Plugins, &folder);
+    let mut live = host_at(&folder.with_extension("live"));
+    live.open_workspace(&folder).unwrap();
+
+    let mut other = host_at(&stores);
+    fill(&mut other, 2);
+    other.save_workspace(&folder, &[]).unwrap();
+    assert_eq!(opened(&folder), Some(whole(2)));
+    assert_eq!(names(&folder), ["plugins", "stores-1", WORKSPACE_FILE]);
+    assert_eq!(get(&live, "test.shared"), whole(1).shared, "first read now");
+
+    // The process whose workspace was replaced saves its own again, whole.
+    live.save_workspace(&folder, &[]).unwrap();
+    assert_eq!(opened(&folder), Some(whole(1)));
+    assert_eq!(names(&folder), ["plugins", "stores-1", WORKSPACE_FILE]);
+
+    drop(live);
+    other.save_workspace(&folder, &[]).unwrap();
+    assert_eq!(opened(&folder), Some(whole(2)));
+    assert_eq!(names(&folder), ["stores-1", WORKSPACE_FILE]);
+    drop(other);
+    fs::remove_dir_all(folder).unwrap();
+    fs::remove_dir_all(stores).unwrap();
+}
+
+#[test]
+fn a_new_workspaces_stores_are_in_use_before_its_first_save() {
+    let folder = empty_folder("atomic-unsaved");
+    let stores = empty_folder("atomic-unsaved-stores");
+    let mut unsaved = host_at(&folder.join(PLUGINS_FOLDER));
+    fill(&mut unsaved, 1);
+    let mut other = host_at(&stores);
+    fill(&mut other, 2);
+    other.save_workspace(&folder, &[]).unwrap();
+    assert_eq!(opened(&folder), Some(whole(2)));
+    unsaved.save_workspace(&folder, &[]).unwrap();
+    assert_eq!(opened(&folder), Some(whole(1)));
+    drop((unsaved, other));
+    fs::remove_dir_all(folder).unwrap();
+    fs::remove_dir_all(stores).unwrap();
+}
+
+#[test]
+fn stores_a_save_kept_unread_are_in_use() {
+    let folder = empty_folder("atomic-unread");
+    let stores = empty_folder("atomic-unread-stores");
+    // What a crash before the first `workspace.json` leaves, which the next run takes over.
+    fill(&mut host_at(&folder.join(PLUGINS_FOLDER)), 1);
+    let mut live = host_at(&folder.join(PLUGINS_FOLDER));
+    assert!(live.graph_mut().add_window(WindowId(1)));
+    live.save_workspace(&folder, &[]).unwrap();
+    let mut other = host_at(&stores);
+    fill(&mut other, 2);
+    other.save_workspace(&folder, &[]).unwrap();
+    live.save_workspace(&folder, &[]).unwrap();
+    assert_eq!(opened(&folder), Some(whole(1)));
+    drop((live, other));
+    fs::remove_dir_all(folder).unwrap();
+    fs::remove_dir_all(stores).unwrap();
+}
+
+#[test]
+fn a_save_removes_only_what_it_wrote() {
+    let folder = empty_folder("atomic-foreign");
+    let stores = empty_folder("atomic-foreign-stores");
+    make_old(Before::Plugins, &folder);
+    let outside = empty_folder("atomic-foreign-outside");
+    let kept: Vec<PathBuf> = [
+        "plugins/test.shared/notes.txt",
+        "plugins/readme",
+        "plugins/My Files/store",
+        "plugins/test.theirs/store",
+        "stores-7/photo",
+        "stores-007/test.a/store",
+        "stores-old/test.a/store",
+        "journals/1",
+    ]
+    .iter()
+    .map(|name| folder.join(name))
+    .chain([outside.join("test.a").join("store")])
+    .collect();
+    for path in &kept {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "theirs").unwrap();
+    }
+    // One with the bytes of a store, but behind a link.
+    fs::write(&kept[8], b"ACHS\x01").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, folder.join("stores-8")).unwrap();
+    // What a crash can leave: a store cut short, a partial one and an empty folder.
+    let left = folder.join("stores-6");
+    for (plugin, file, bytes) in [
+        ("test.a", "store", &b"AC"[..]),
+        ("test.b", "store.partial", b"ACHS\x01\x02"),
+    ] {
+        fs::create_dir_all(left.join(plugin)).unwrap();
+        fs::write(left.join(plugin).join(file), bytes).unwrap();
+    }
+    fs::create_dir(left.join("test.c")).unwrap();
+
+    let mut host = host_at(&stores);
+    fill(&mut host, 2);
+    host.save_workspace(&folder, &[]).unwrap();
+    for path in &kept {
+        assert!(path.is_file(), "{}", path.display());
+    }
+    assert!(!left.exists(), "the leftovers of a crash go");
+    assert!(!folder.join("plugins/test.own1").exists(), "the old stores");
+    assert!(!folder.join("plugins/test.shared/store").exists());
+    assert!(!folder.join("plugins").join(IN_USE_FILE).exists());
+    assert_eq!(opened(&folder), Some(whole(2)));
+    drop(host);
+    for folder in [folder, stores, outside] {
+        fs::remove_dir_all(folder).unwrap();
+    }
+}
+
+#[test]
+fn a_rename_that_reports_a_failure_but_was_made_keeps_its_stores() {
+    let folder = empty_folder("atomic-lying");
+    let stores = empty_folder("atomic-lying-stores");
+    make_old(Before::Plugins, &folder);
+    let mut host = host_at(&stores);
+    fill(&mut host, 2);
+    host.disk.fault.replace(Fault {
+        at: Some(10),
+        renames_anyway: true,
+        ..Fault::default()
+    });
+    let error = host.save_workspace(&folder, &[]).unwrap_err();
+    assert!(
+        matches!(&error, WorkspaceError::Io { path, .. } if path.ends_with(WORKSPACE_FILE)),
+        "{error}"
+    );
+    assert_eq!(opened(&folder), Some(whole(2)));
+    drop(host);
+    fs::remove_dir_all(folder).unwrap();
+    fs::remove_dir_all(stores).unwrap();
+}
+
+#[test]
+fn a_named_stores_folder_that_is_gone_is_reported() {
+    let folder = empty_folder("atomic-missing");
+    make_old(Before::Numbered, &folder);
+    fs::remove_dir_all(folder.join("stores-1")).unwrap();
+    let mut host = host_at(&folder.with_extension("missing"));
+    let opened = host.open_workspace(&folder).unwrap();
+    assert_eq!(opened.missing_stores, Some(folder.join("stores-1")));
+    assert_eq!(get(&host, "test.shared"), None);
+    drop(host);
+
+    // Without a store yet, `plugins` is missing and nothing is wrong.
+    fs::remove_dir_all(&folder).unwrap();
+    make_old(Before::Version8NoStores, &folder);
+    let mut host = host_at(&folder.with_extension("missing"));
+    assert_eq!(host.open_workspace(&folder).unwrap().missing_stores, None);
+    drop(host);
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn an_open_that_fails_touches_nothing_and_keeps_the_stores() {
+    let folder = empty_folder("atomic-newer");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join(WORKSPACE_FILE), r#"{"version": 99}"#).unwrap();
+    let stores = empty_folder("atomic-newer-stores");
+    let mut host = host_at(&stores);
+    set(&host, "test.shared", vec![5]);
+    assert!(host.open_workspace(&folder).is_err());
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 1, "no lock file");
+    assert_eq!(get(&host, "test.shared"), Some(vec![5]));
+    drop(host);
+    fs::remove_dir_all(folder).unwrap();
+    fs::remove_dir_all(stores).unwrap();
+}
