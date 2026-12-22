@@ -1180,7 +1180,8 @@ impl ChartView {
     ) -> Vec<PreparedPane<'a>> {
         let panes = chart.panes.panes();
         let spans = chart.panes.pane_spans(plot_y);
-        let main = main_series(reading, panes).map(|main| main.id);
+        // The main series is main in the top pane alone, which the loop starts with.
+        let mut main = main_series(reading, panes).map(|main| main.id);
         let mut used = 0;
         let mut prepared = Vec::with_capacity(panes.len());
         self.axis_decimals.clear();
@@ -1191,7 +1192,7 @@ impl ChartView {
                 self.axis_decimals
                     .push((pane.id, ticks.axis, ticks.decimals));
             }
-            let marks = self.pane_marks((reading, main), (pane, span), &scales, labels);
+            let marks = self.pane_marks((reading, main.take()), (pane, span), &scales, labels);
             prepared.push(PreparedPane {
                 pane,
                 span,

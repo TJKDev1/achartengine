@@ -49,6 +49,15 @@ fn ink_is_a_theme_colour_or_else_black_or_white() {
 }
 
 #[test]
+fn ink_is_the_background_when_the_text_reads_as_well() {
+    let mut layer = Layer::new("one colour");
+    layer.set(ColorToken::Text, Color::rgb(255, 255, 255));
+    layer.set(ColorToken::Background, Color::rgb(255, 255, 255));
+    let theme = Theme::new(Mode::Light).with(layer);
+    assert_eq!(ink(&theme, NAVY), ColorToken::Background.into());
+}
+
+#[test]
 fn ink_skips_see_through_theme_colours() {
     let glass = |r, g, b| Color { r, g, b, a: 128 };
     let mut layer = Layer::new("see-through");

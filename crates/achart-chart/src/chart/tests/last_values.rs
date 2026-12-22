@@ -180,6 +180,29 @@ fn the_main_series_is_the_one_the_readout_shows() {
 }
 
 #[test]
+fn the_main_series_is_one_of_the_others_in_a_lower_pane() {
+    let (mut graph, mut chart) = two_pane_chart();
+    chart.view.set_last_values(LastValues::default());
+    let (main, ..) = graph.series_in_pane(chart.id, PANE).next().unwrap();
+    let lower = &chart.chart.panes.panes()[1];
+    let mut both = graph.series(main).unwrap().clone();
+    both.placements.push(Placement {
+        chart: chart.id,
+        pane: lower.id,
+        axis: lower.axes[0].id,
+    });
+    graph.set_series(main, both).unwrap();
+    let commands = chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(price_lines(&commands, [24.0, 224.0]).len(), 1);
+    let main_tags: Vec<_> = tags(&commands)
+        .iter()
+        .filter(|tag| tag.fill == ColorToken::LastPrice.into())
+        .map(|tag| tag.rect.y)
+        .collect();
+    assert_eq!(main_tags, [24.0], "in the top pane alone");
+}
+
+#[test]
 fn a_value_that_isnt_a_close_has_no_direction() {
     let mut harness = LegendHarness::new(rising_bars(), Vec::new(), &[("line", b"high")]);
     harness.view.set_last_values(LastValues::default());
@@ -383,7 +406,13 @@ fn tags_go_on_the_side_of_their_axis_and_a_hidden_one_has_none() {
     let commands = chart.draw(&mut graph, SIZE).unwrap();
     let across: Vec<_> = tags(&commands)
         .iter()
-        .map(|tag| (tag.rect.x, tag.rect.width, tag.texts[0].2.x))
+        .map(|tag| {
+            assert_eq!(
+                tag.rect.y, 24.0,
+                "at the top of its axis, whatever the other side has"
+            );
+            (tag.rect.x, tag.rect.width, tag.texts[0].2.x)
+        })
         .collect();
     assert_eq!(across, [(224.0, 56.0, 230.0), (0.0, 56.0, 6.0)]);
 
@@ -458,6 +487,19 @@ fn a_tag_covers_a_label_as_far_as_their_edges_overlap() {
         assert_eq!(covers(y), expected, "a label at {y}");
     }
     assert!(!tag.covers(AxisSide::Left, 50.0, None), "the other side");
+    for ascent in [0.0, f32::INFINITY, f32::NAN] {
+        let metrics = Metrics {
+            advance: 10.0,
+            ascent,
+            descent: 0.0,
+            boundaries: Vec::new(),
+        };
+        let covers = |y| tag.covers(AxisSide::Right, y, Some(&metrics));
+        assert!(
+            covers(34.5) && !covers(34.0),
+            "an ascent of {ascent} counts as an unmeasured line"
+        );
+    }
 }
 
 #[test]
