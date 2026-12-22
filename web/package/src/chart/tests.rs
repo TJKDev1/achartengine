@@ -735,10 +735,11 @@ fn clear_measure_cache_triggers_fresh_measurement_and_updates_label_layout() {
     let mut narrow = recorder_of(8.0, 9.0, 3.0);
     chart.draw(&mut narrow, 1.0);
     assert!(measure_calls(&narrow) > 0, "first draw measures labels");
-    // "40" at 8px/char = 16px -> 28 -> stepped 32 -> plot.x.max = 368 -> x = 374.
-    let narrow_x = fill_text_x(&narrow, "40");
+    // The candles' tag "38.5" is the widest: 32px at 8px/char -> 44 -> stepped 48 ->
+    // plot.x.max = 352 -> x = 358.
+    let narrow_x = fill_text_x(&narrow, "30");
     assert!(
-        (narrow_x - 374.0).abs() < 1e-3,
+        (narrow_x - 358.0).abs() < 1e-3,
         "label x reflects narrow canvas font: {narrow_x}"
     );
 
@@ -746,7 +747,7 @@ fn clear_measure_cache_triggers_fresh_measurement_and_updates_label_layout() {
     chart.draw(&mut cached_wide, 1.0);
     assert_eq!(measure_calls(&cached_wide), 0, "cache avoids repeat calls");
     assert!(
-        (fill_text_x(&cached_wide, "40") - narrow_x).abs() < 1e-3,
+        (fill_text_x(&cached_wide, "30") - narrow_x).abs() < 1e-3,
         "layout stays cached until cleared"
     );
 
@@ -757,10 +758,10 @@ fn clear_measure_cache_triggers_fresh_measurement_and_updates_label_layout() {
         measure_calls(&wide) > 0,
         "clearing cache forces fresh measurement"
     );
-    // "40" at 25px/char = 50px -> 62 -> stepped 64 -> plot.x.max = 336 -> x = 342.
-    let wide_x = fill_text_x(&wide, "40");
+    // "38.5" at 25px/char = 100px -> 112 -> plot.x.max = 288 -> x = 294.
+    let wide_x = fill_text_x(&wide, "30");
     assert!(
-        (wide_x - 342.0).abs() < 1e-3,
+        (wide_x - 294.0).abs() < 1e-3,
         "label shifts left for wider loaded font: {wide_x}"
     );
 }
@@ -890,7 +891,8 @@ fn set_legend_hides_and_restores_pane_legends() {
             .filter(|command| {
                 matches!(
                     command,
-                    Command::Text { color, .. } if *color != ColorToken::AxisText.into()
+                    Command::Text { color, .. }
+                        if *color == ColorToken::Neutral.into() || *color == ColorToken::Line.into()
                 )
             })
             .count()

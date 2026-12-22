@@ -3,11 +3,8 @@
 
 use core::fmt;
 
-use achart_draw::theme::{ColorToken, Theme};
+use achart_draw::theme::Theme;
 use achart_draw::{Color, Oklch};
-
-/// The WCAG AA contrast ratio normal text needs against its background (WCAG 1.4.3).
-const MIN_TEXT_CONTRAST: f64 = 4.5;
 
 /// Rounding headroom above 1.0 for OKLCH lightness: `Color::rgb(255, 255, 255).to_oklch()`
 /// lands within `1e-15` of 1.0, so round-tripping white stays valid.
@@ -108,11 +105,12 @@ impl TrustMark {
     /// An opaque ink colour for drawing [`symbol`](Self::symbol) over [`color`](Self::color)
     /// that reaches at least 4.5:1 WCAG AA contrast.
     ///
-    /// Prefers `theme`'s `color.text` or `color.background` when opaque and contrasting enough,
-    /// and falls back to black or white otherwise.
+    /// It is `theme`'s `color.text` or `color.background`, or else black or white, as
+    /// [`Theme::ink_on`] picks it.
     #[must_use]
     pub fn ink(&self, theme: &Theme) -> Color {
-        badge_ink(self.color, theme)
+        let step = Theme::BACKGROUND_STEP;
+        theme.paint(theme.ink_on(self.color.into(), step), step)
     }
 }
 
@@ -228,54 +226,6 @@ fn check_oklch(color: Oklch) -> Result<(), TrustMarkError> {
         return Err(TrustMarkError::NotOpaque);
     }
     Ok(())
-}
-
-/// Picks an opaque ink colour for `fill` reaching at least [`MIN_TEXT_CONTRAST`] (4.5:1).
-///
-/// Every opaque sRGB colour has at least `sqrt(21) ≈ 4.58:1` against either black or white, so
-/// the fallback always meets WCAG AA even when the theme's text and background don't.
-fn badge_ink(fill: Color, theme: &Theme) -> Color {
-    let themed = [
-        theme.color(ColorToken::Text),
-        theme.color(ColorToken::Background),
-    ];
-    let best_themed = themed
-        .into_iter()
-        .filter(|color| color.a == u8::MAX)
-        .map(|color| (color, contrast_ratio(color, fill)))
-        .max_by(|(_, a), (_, b)| a.total_cmp(b));
-    if let Some((color, ratio)) = best_themed
-        && ratio >= MIN_TEXT_CONTRAST
-    {
-        return color;
-    }
-    let black = Color::rgb(0, 0, 0);
-    let white = Color::rgb(255, 255, 255);
-    if contrast_ratio(black, fill) >= contrast_ratio(white, fill) {
-        black
-    } else {
-        white
-    }
-}
-
-/// WCAG 2 contrast ratio between two opaque colours, from 1 to 21.
-pub(crate) fn contrast_ratio(a: Color, b: Color) -> f64 {
-    let (a, b) = (luminance(a), luminance(b));
-    (a.max(b) + 0.05) / (a.min(b) + 0.05)
-}
-
-/// WCAG 2 relative luminance of an opaque sRGB colour, from 0 (black) to 1 (white).
-fn luminance(color: Color) -> f64 {
-    0.2126 * linear_channel(color.r)
-        + 0.7152 * linear_channel(color.g)
-        + 0.0722 * linear_channel(color.b)
-}
-
-/// Linear sRGB light of one byte channel, recovered from OKLab's cube-root lightness on grey so
-/// this crate stays free of `powf` and keeps `achart-draw`'s exact transfer curve.
-fn linear_channel(byte: u8) -> f64 {
-    let lightness = Color::rgb(byte, byte, byte).to_oklab().lightness;
-    (lightness * lightness * lightness).max(0.0).min(1.0)
 }
 
 #[cfg(test)]
