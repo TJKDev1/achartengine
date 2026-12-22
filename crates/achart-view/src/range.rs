@@ -90,7 +90,7 @@ impl Latest {
     /// closed time left out if the chart has `sessions`. `times` must be ascending, as a
     /// dataset's key always is.
     ///
-    /// A bar takes the time of [`bar_step`], so bars missing in between leave a gap. With too few
+    /// A bar takes the time between two neighbouring ones, so bars that are missing leave a gap. With too few
     /// rows to fill the plot, the range starts before the first one. On a plot too narrow for the
     /// room, the newest bar is at the left edge.
     ///
