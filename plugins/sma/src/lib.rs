@@ -18,7 +18,7 @@ fn sma(settings: &Settings) -> Result<Sma, String> {
 /// `achart-indicators` declares them, so the lite web build checks the same ones.
 const SETTINGS: SettingsSchema = Sma::SETTINGS;
 
-achart_sdk::compute_plugin!(sma, id = "achart.sma", settings = SETTINGS);
+achart_sdk::compute_plugin!(sma, id = "achart.sma", name = "SMA", settings = SETTINGS);
 
 #[cfg(test)]
 mod tests;

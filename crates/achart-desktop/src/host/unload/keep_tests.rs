@@ -45,8 +45,8 @@ fn keeping_unload_leaves_nodes_unbuilt_outside_history_and_save_keeps_them() {
     assert!(host.node_link(sma1).is_none(), "link dropped");
     assert_eq!(
         host.removed_plugins().get(SMA).map(String::as_str),
-        Some(SMA),
-        "removed, named by its id since it has no display name"
+        Some("SMA"),
+        "removed, with its display name"
     );
     let unbuilt: Vec<NodeId> = host.unbuilt_nodes().iter().map(|e| e.node.id).collect();
     assert_eq!(unbuilt, vec![sma1, sma2], "both nodes kept unbuilt");
@@ -219,7 +219,7 @@ fn a_chart_lacks_the_removed_source_its_series_read_from() {
         host.missing_plugin(chart),
         Some(MissingPlugin {
             plugin: SMA.into(),
-            name: SMA.into(),
+            name: "SMA".into(),
             removed: true,
         }),
         "the series reads from a removed node"

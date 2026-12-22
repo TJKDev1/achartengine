@@ -839,6 +839,7 @@ mod dev_channel;
 pub(crate) use dev_channel::AppView;
 pub(crate) mod factory;
 mod fonts;
+mod legend_title;
 pub(crate) mod loading;
 mod palette;
 mod panel;

@@ -217,6 +217,28 @@ impl core::marker::Unpin for achart_chart::LastValues
 impl core::marker::UnsafeUnpin for achart_chart::LastValues
 impl core::panic::unwind_safe::RefUnwindSafe for achart_chart::LastValues
 impl core::panic::unwind_safe::UnwindSafe for achart_chart::LastValues
+pub struct achart_chart::LegendTitle
+pub achart_chart::LegendTitle::detail: alloc::string::String
+pub achart_chart::LegendTitle::name: alloc::string::String
+impl core::clone::Clone for achart_chart::LegendTitle
+pub fn achart_chart::LegendTitle::clone(&self) -> Self
+impl core::cmp::Eq for achart_chart::LegendTitle
+impl core::cmp::PartialEq for achart_chart::LegendTitle
+pub fn achart_chart::LegendTitle::eq(&self, &Self) -> bool
+impl core::default::Default for achart_chart::LegendTitle
+pub fn achart_chart::LegendTitle::default() -> Self
+impl core::fmt::Debug for achart_chart::LegendTitle
+pub fn achart_chart::LegendTitle::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_chart::LegendTitle
+impl core::marker::Forget for achart_chart::LegendTitle
+impl core::marker::Freeze for achart_chart::LegendTitle
+impl core::marker::Move for achart_chart::LegendTitle
+impl core::marker::Send for achart_chart::LegendTitle
+impl core::marker::Sync for achart_chart::LegendTitle
+impl core::marker::Unpin for achart_chart::LegendTitle
+impl core::marker::UnsafeUnpin for achart_chart::LegendTitle
+impl core::panic::unwind_safe::RefUnwindSafe for achart_chart::LegendTitle
+impl core::panic::unwind_safe::UnwindSafe for achart_chart::LegendTitle
 pub struct achart_chart::NativeSeries
 impl achart_chart::NativeSeries
 pub fn achart_chart::NativeSeries::new(alloc::boxed::Box<dyn achart_series::series::Series>, achart_chart::DecodeSettings) -> Self
@@ -281,10 +303,12 @@ pub fn achart_chart::SeriesInstances::cancel_drag(&mut self, achart_core::series
 pub fn achart_chart::SeriesInstances::drag(&mut self, achart_core::series::SeriesId, alloc::vec::Vec<u8>)
 pub fn achart_chart::SeriesInstances::drop_kind(&mut self, &str)
 pub fn achart_chart::SeriesInstances::end_frame(&mut self)
+pub fn achart_chart::SeriesInstances::legend_title(&self, achart_core::series::SeriesId) -> core::option::Option<&achart_chart::LegendTitle>
 pub fn achart_chart::SeriesInstances::new() -> Self
 pub fn achart_chart::SeriesInstances::release(&mut self, &mut achart_core::graph::Graph, achart_core::series::SeriesId) -> core::result::Result<bool, achart_core::series::SeriesError>
 pub fn achart_chart::SeriesInstances::release_with_version(&mut self, &mut achart_core::graph::Graph, achart_core::series::SeriesId, core::option::Option<u32>) -> core::result::Result<bool, achart_core::series::SeriesError>
 pub fn achart_chart::SeriesInstances::set_clock(&mut self, achart_chart::Clock, u64)
+pub fn achart_chart::SeriesInstances::set_legend_titles(&mut self, alloc::vec::Vec<(achart_core::series::SeriesId, achart_chart::LegendTitle)>)
 pub fn achart_chart::SeriesInstances::take_problems(&mut self) -> alloc::vec::Vec<achart_chart::SeriesProblem>
 impl core::default::Default for achart_chart::SeriesInstances
 pub fn achart_chart::SeriesInstances::default() -> Self

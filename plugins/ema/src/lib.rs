@@ -19,7 +19,7 @@ fn ema(settings: &Settings) -> Result<Ema, String> {
 /// `achart-indicators` declares them, so the lite web build checks the same ones.
 const SETTINGS: SettingsSchema = Ema::SETTINGS;
 
-achart_sdk::compute_plugin!(ema, id = "achart.ema", settings = SETTINGS);
+achart_sdk::compute_plugin!(ema, id = "achart.ema", name = "EMA", settings = SETTINGS);
 
 #[cfg(test)]
 mod tests;
