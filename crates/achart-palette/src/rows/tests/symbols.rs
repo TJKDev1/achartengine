@@ -361,14 +361,15 @@ fn on_a_tie_the_current_sources_symbol_comes_first() {
 
 #[test]
 fn the_charts_symbol_leads_its_source_and_then_other_sources() {
-    let symbol_tabs = three_sources();
-    // In row id order, so without the context points BTC/AUD would come first.
+    // The current source and the chart's symbol sort last by row id, so only the context points
+    // can put them first.
+    let symbol_tabs = vec![source("zed", false, true), source("pin", true, false)];
     let mut file = entry_from("pin", "BTC/USD.csv");
     file.entry.title = String::from("BTC/USD");
     file.entry.kind = EntryKind::File;
     let entries = vec![
-        entry_from("cur", "BTC/AUD"),
-        entry_from("cur", "BTC/USD"),
+        entry_from("zed", "BTC/AUD"),
+        entry_from("zed", "BTC/USD"),
         entry_from("pin", "BTC/AUD"),
         entry_from("pin", "BTC/USD"),
         file,
@@ -381,8 +382,8 @@ fn the_charts_symbol_leads_its_source_and_then_other_sources() {
     };
     let shown = ids(&sources, &SymbolSearch::CurrentAndPinned, "btc");
     let expected = [
-        ("cur", "BTC/USD"),
-        ("cur", "BTC/AUD"),
+        ("zed", "BTC/USD"),
+        ("zed", "BTC/AUD"),
         ("pin", "BTC/USD"),
         ("pin", "BTC/AUD"),
         ("pin", "BTC/USD.csv"),
