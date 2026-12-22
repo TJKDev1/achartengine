@@ -3,6 +3,7 @@
 
 use achart_core::Timestamp;
 use alloc::vec::Vec;
+use core::cmp::Reverse;
 use core::fmt;
 
 use crate::session::Sessions;
@@ -72,7 +73,8 @@ impl Latest {
         Ok(Self { bar_width, room })
     }
 
-    /// Pixels from one bar to the next.
+    /// Pixels from one bar to the next. On trades, which have no bars, it is the pixels of one
+    /// unit of their times, such as a millisecond.
     #[must_use]
     pub const fn bar_width(&self) -> f64 {
         self.bar_width
@@ -92,8 +94,8 @@ impl Latest {
     /// rows to fill the plot, the range starts before the first one. On a plot too narrow for the
     /// room, the newest bar is at the left edge.
     ///
-    /// `None` if `times` has no regular step, as with fewer than two rows, or `width` isn't finite
-    /// and above zero.
+    /// `None` if no two of `times` have open time between them, or `width` isn't finite and above
+    /// zero.
     #[must_use]
     pub fn viewport(
         &self,
@@ -120,7 +122,7 @@ impl Latest {
     }
 
     /// The `Latest` that shows what `viewport` does, or `None` if the newest of `times` is outside
-    /// it, the rows have no regular step to measure a bar by, or it has a fixed y range, which this can't hold.
+    /// it, no two rows have open time between them to measure a bar by, or it has a fixed y range, which this can't hold.
     /// The arguments are as for [`viewport`](Self::viewport).
     #[must_use]
     pub fn showing(
@@ -149,14 +151,17 @@ impl Latest {
 
 /// How many of the newest gaps between rows [`bar_step`] looks at.
 const RECENT_GAPS: usize = 50;
+/// The fewest gaps whose common divisor says something about the step.
+const ENOUGH_GAPS: usize = 10;
 
 /// The nanoseconds from one bar to the next in the newest rows of `times`, in open time if there
-/// are `sessions`, or `None` if the rows have no regular step, as trades don't.
+/// are `sessions`, or `None` if no two rows have open time between them.
 ///
-/// Missing bars make some gaps longer than a bar, and a few odd rows, such as a day of 23 hours
-/// when the clocks change, make some shorter. So a bar is the smallest gap that more than a tenth
-/// of the last [`RECENT_GAPS`] are exactly as long as. Rows at one time, or in closed time, have no
-/// gap between them and don't count.
+/// It must stay the same as rows come in, or the chart would change its scale. Most bars are one
+/// step apart, so that is the gap most of the last [`RECENT_GAPS`] have, whatever a few odd ones
+/// are, such as a day of 23 hours when the clocks change. Where most bars are missing, as in a
+/// market that seldom trades, the gaps are multiples of the step, and it is their greatest common
+/// divisor. For trades that is the unit of their times.
 fn bar_step(times: &[Timestamp], sessions: Option<&Sessions>) -> Option<f64> {
     let mut whole = Vec::new();
     let mut cut = Vec::new();
@@ -179,12 +184,26 @@ fn bar_step(times: &[Timestamp], sessions: Option<&Sessions>) -> Option<f64> {
     // next one. Only bars of a session or more have closed time in every gap.
     let gaps = if whole.is_empty() { cut } else { whole };
     // Counting takes at most 2,500 steps and keeps a sort out of the lite `.wasm` (ADR 0068).
-    let is_usual = |gap: i64| gaps.iter().filter(|&&other| other == gap).count() > gaps.len() / 10;
-    gaps.iter()
+    let count = |gap: i64| gaps.iter().filter(|&&other| other == gap).count();
+    let usual = gaps
+        .iter()
         .copied()
-        .filter(|&gap| is_usual(gap))
-        .min()
-        .map(to_f64)
+        .max_by_key(|&gap| (count(gap), Reverse(gap)))?;
+    let step = if gaps.len() < ENOUGH_GAPS || count(usual) * 2 >= gaps.len() {
+        usual
+    } else {
+        gaps.iter().copied().fold(0, common_divisor)
+    };
+    Some(to_f64(step))
+}
+
+/// The greatest common divisor of `a` and `b`, neither below 0.
+fn common_divisor(a: i64, b: i64) -> i64 {
+    let (mut a, mut b) = (a, b);
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
 }
 
 /// `time` in nanoseconds, or its session time if there are `sessions`.

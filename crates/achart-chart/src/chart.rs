@@ -842,7 +842,7 @@ impl ChartView {
     }
 
     /// The range of times `chart` shows on a plot across `x`. A chart of the newest rows shows
-    /// every row while the series it measures its bars by has no regular step, as with one row.
+    /// every row until the series it measures its bars by has two rows.
     fn shown(&self, graph: &Graph, (id, chart): (ChartId, &Chart), x: Span) -> Option<Viewport> {
         let graph_chart = GraphChart { graph, chart: id };
         let latest = match chart.range {

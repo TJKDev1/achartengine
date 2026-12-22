@@ -415,7 +415,7 @@ fn undoing_a_move_puts_the_chart_and_its_window_back() {
     app.move_chart(moving, a, to).unwrap();
     app.input(a, &wheel(1.0, 124.0), TWO);
     let kept = app.range(a, app.first(a));
-    assert!(kept.is_some(), "a's own chart zoomed after the move");
+    assert_ne!(kept, ChartRange::All, "a's own chart zoomed after the move");
 
     app.undo();
     assert_eq!(app.windows.keys(), [a, c], "c opens again");
@@ -645,7 +645,7 @@ fn closing_a_window_is_one_undo_step() {
     assert_eq!(app.charts(key), ids, "with its charts");
     assert_eq!(
         app.range(key, ids[0]),
-        None,
+        ChartRange::All,
         "a chart that comes back shows every row"
     );
     assert_eq!(divider_lines(&app.draw(key, TWO)), 1, "it draws both");
@@ -804,7 +804,7 @@ fn keys_go_to_the_chart_last_clicked_in_each_window() {
     assert!(app.input(left, &home, TWO), "Home");
     assert_eq!(
         app.range(left, ids[1]),
-        None,
+        ChartRange::All,
         "Home reset the focused chart"
     );
     assert_ne!(

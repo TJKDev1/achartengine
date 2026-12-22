@@ -1,6 +1,6 @@
 //! Tests of the newest rows at a fixed bar width (#851).
 
-use achart_core::Timestamp;
+use achart_core::{Rng, Timestamp};
 use alloc::string::ToString;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -141,56 +141,85 @@ fn spaced(gaps: impl IntoIterator<Item = i64>) -> Vec<Timestamp> {
     times
 }
 
-#[test]
-fn rows_without_a_regular_step_arent_followed() {
-    // Trades: 60 gaps, no two alike.
-    let times = spaced((1..=60).map(|trade| 1_000 + trade * trade));
-    assert_eq!(shown(latest(5.0, 4.0), &times, 100.0), None);
-    let newest = times.last().unwrap().0;
-    assert_eq!(
-        Latest::showing(&viewport(0, newest), &times, 100.0, None),
-        None,
-        "so a chart the user moved stays on its times"
-    );
+/// The nanoseconds [`bar_step`](super::bar_step) measures.
+fn step(times: &[Timestamp], sessions: Option<&Sessions>) -> Option<i64> {
+    super::bar_step(times, sessions).map(super::rounded)
 }
 
 #[test]
-fn a_bar_is_the_usual_step_of_the_recent_rows() {
-    // One bar of 1 pixel on a 1-pixel plot shows exactly one step.
-    let step = |times: &[Timestamp]| {
-        let (start, end) = shown(latest(1.0, 0.0), times, 1.0).unwrap();
-        end - start
-    };
-    assert_eq!(step(&spaced([30, 10, 20])), 10, "the smallest of a few");
-    assert_eq!(
-        step(&spaced([24; 40].into_iter().chain([23]).chain([24; 9]))),
-        24,
-        "one short day among 50"
-    );
-    let mostly_missing = (0..50).map(|row| if row % 5 == 0 { 10 } else { 30 });
-    assert_eq!(
-        step(&spaced(mostly_missing)),
-        10,
-        "one gap in five is whole"
-    );
-    assert_eq!(
-        step(&spaced([5; 200].into_iter().chain([60; 50]))),
-        60,
-        "only the newest 50 gaps count"
-    );
-    assert_eq!(
-        step(&spaced([5; 200].into_iter().chain([60; 44]))),
-        5,
-        "6 of the newest 50 are enough"
-    );
-    assert_eq!(
-        step(&spaced([5; 200].into_iter().chain([60; 45]))),
-        60,
-        "and 5 aren't"
-    );
-    assert_eq!(step(&spaced([0, 0, 10, 0])), 10, "rows at one time");
-    let at_one_time = [10; 9].into_iter().chain([0; 200]);
-    assert_eq!(step(&spaced(at_one_time)), 10, "many rows at one time");
+fn a_bar_is_the_step_most_rows_are_apart() {
+    let day = 24 * HOUR;
+    let cases = [
+        (vec![30, 10, 20], 10, "of a few gaps, the smallest"),
+        (vec![24, 24, 23], 24, "or the one there are most of"),
+        (
+            [day; 40]
+                .into_iter()
+                .chain([day - HOUR])
+                .chain([day; 9])
+                .collect(),
+            day,
+            "a day of 23 hours",
+        ),
+        (
+            [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31].repeat(5),
+            31,
+            "months",
+        ),
+        ([3, 6].repeat(25), 3, "half the bars there"),
+        (
+            [6, 9, 12, 15, 21].repeat(10),
+            3,
+            "no two rows one bar apart",
+        ),
+        (
+            [5; 200].into_iter().chain([60; 50]).collect(),
+            60,
+            "only the newest 50 gaps count",
+        ),
+        (vec![0, 0, 10, 0], 10, "rows at one time"),
+        (
+            [10; 9].into_iter().chain([0; 200]).collect(),
+            10,
+            "many rows at one time",
+        ),
+    ];
+    for (gaps, expected, case) in cases {
+        assert_eq!(step(&spaced(gaps), None), Some(expected), "{case}");
+    }
+    let nine = [2, 2, 2, 2, 3, 3, 3, 5, 5];
+    assert_eq!(step(&spaced(nine), None), Some(2), "nine gaps are too few");
+    let ten = [4, 4, 4, 4, 6, 6, 6, 10, 10, 10];
+    assert_eq!(step(&spaced(ten), None), Some(2), "ten are enough");
+}
+
+#[test]
+fn the_step_of_sparse_rows_doesnt_change_as_they_come_in() {
+    let mut rng = Rng::new(7);
+    for (percent, unit, case) in [
+        (60.0, HOUR / 60, "minute bars, 6 of 10 there"),
+        (45.0, HOUR / 60, "minute bars, 45 of 100 there"),
+        (30.0, HOUR / 60, "minute bars, 3 of 10 there"),
+        (5.0, HOUR / 60, "minute bars, 1 of 20 there"),
+        (0.5, 1_000_000, "trades to the millisecond"),
+    ] {
+        let mut times = Vec::new();
+        let mut time = 0;
+        while times.len() < 1_000 {
+            time += unit;
+            if rng.next_f64() * 100.0 < percent {
+                times.push(Timestamp(time));
+            }
+        }
+        // Once there are 50 gaps.
+        for count in 51..=times.len() {
+            assert_eq!(
+                step(&times[..count], None),
+                Some(unit),
+                "{case}, {count} rows"
+            );
+        }
+    }
 }
 
 #[test]
@@ -291,10 +320,9 @@ fn a_short_last_bar_of_the_day_doesnt_change_the_scale() {
         let (sessions, times) = trading_days(12, minutes, bar);
         // From the second row on, whichever bar of the day is the newest.
         for count in 2..=times.len() {
-            let step = super::bar_step(&times[..count], Some(&sessions));
             assert_eq!(
-                step,
-                Some(super::to_f64(bar * HOUR / 60)),
+                step(&times[..count], Some(&sessions)),
+                Some(bar * HOUR / 60),
                 "{case}, {count} rows"
             );
         }
@@ -317,10 +345,7 @@ fn rows_in_closed_time_dont_hide_the_step() {
             .collect(),
     )
     .unwrap();
-    assert_eq!(
-        super::bar_step(&times, Some(&sessions)),
-        Some(super::to_f64(HOUR / 12))
-    );
+    assert_eq!(step(&times, Some(&sessions)), Some(HOUR / 12));
 }
 
 #[test]

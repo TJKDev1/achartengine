@@ -458,18 +458,24 @@ draws the chart's series again, as it does on a chart that shows every row.
 
 **The bars.** The rows of the series the crosshair snaps to say which bar is the newest and how
 much time one takes, so an indicator drawn ahead of the price doesn't pull the chart along. The
-time is the smallest gap that more than a tenth of the last 50 gaps between rows are exactly as
-long as. The smallest gap of all would let one odd row, such as a day of 23 hours when the clocks
-change, set the scale of the whole chart.
+time per bar is worked out from the last 50 gaps between rows, and must stay the same as rows come
+in, or the chart would change its scale by itself. Most bars are one step apart, so it is the gap
+at least half of them have. The smallest gap would let one odd row, such as a day of 23 hours when
+the clocks change, set the scale. In a market that seldom trades most bars are missing, and no gap
+has half: there the gaps are multiples of the step, and it is their greatest common divisor. That
+needs ten gaps to mean something, so a shorter history takes its most common gap.
 
 A chart with sessions counts open time alone, and takes only gaps with no closed time in them if it
 has any: the last bar of a day is often short, as the half hour that ends a 6.5-hour day of hourly
 bars, and so is the open time to the next day's first bar.
 
-Trades, and bars made by volume or range, have no gap that so many share. Following them at a width
-measured from their gaps would rescale the chart as rows come in. So a chart of such rows shows
-every row under `Latest`, and one the user moves gets a `Fixed` range, as before this change. The
-same goes for a chart with fewer than two rows.
+The common divisor of trades is the unit of their times, such as a millisecond. A chart of them the
+user moves follows at the scale the user left, but an app that opens one at a width meant for bars
+shows a few milliseconds, so it opens trades with every row. With fewer than two rows there is no
+gap, and the chart shows every row until there is.
+
+A `Latest` could hold the time per bar, or the app could pass it. The first would go stale when the
+chart's timeframe changes, and the second asks every host for what the rows already say.
 
 With too few rows to fill the plot, the bars keep their width and the left side stays empty. On a
 plot too narrow for the room, as after a split, the newest bar is at the left edge rather than out
