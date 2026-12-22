@@ -193,6 +193,7 @@ fn start_and_theme_errors_switch_every_window_to_plain_window() {
     const BAD_THEME_MANIFEST: StaticManifest = StaticManifest {
         id: "test.bad_theme",
         name: None,
+        icon: None,
         version: "0.1.0",
         roles: &[Role::Shell],
         permissions: &[],
@@ -249,6 +250,7 @@ fn installed_view_and_decode_errors_switch_windows_to_plain_window() {
     const BAD_DECODE_MANIFEST: StaticManifest = StaticManifest {
         id: "test.bad_decode",
         name: None,
+        icon: None,
         version: "0.1.0",
         roles: &[Role::Shell],
         permissions: &[],
@@ -978,6 +980,7 @@ fn public_restart_and_reset_layout_relaunch_active_shell_and_record_theme() {
     const THEME_CHECK_MANIFEST: StaticManifest = StaticManifest {
         id: "test.theme_check",
         name: None,
+        icon: None,
         version: "0.1.0",
         roles: &[Role::Shell],
         permissions: &[],
@@ -1441,6 +1444,7 @@ fn long_shell_wasm() -> Vec<u8> {
     const LONG_MANIFEST: StaticManifest = StaticManifest {
         id: LONG_SHELL,
         name: None,
+        icon: None,
         version: "0.1.0",
         roles: &[Role::Shell],
         permissions: &[],

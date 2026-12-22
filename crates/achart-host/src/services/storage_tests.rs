@@ -22,6 +22,7 @@ fn grants(permissions: &[Permission]) -> Grants {
         roles: vec![Role::Compute],
         permissions: permissions.to_vec(),
         name: None,
+        icon: None,
     };
     Grants::new(&manifest, permissions)
 }

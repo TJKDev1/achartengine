@@ -16,6 +16,7 @@ fn grants(hosts: &[&str]) -> Grants {
         roles: vec![Role::Compute],
         permissions: vec![net.clone()],
         name: None,
+        icon: None,
     };
     Grants::new(&manifest, &[net])
 }

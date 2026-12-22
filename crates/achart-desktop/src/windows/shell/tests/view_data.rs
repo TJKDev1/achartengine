@@ -3,13 +3,15 @@
 //! source with its connection state (ADR 0064's amendment for #684 to #689).
 
 use achart_abi::commands::{Availability, Command as AppCommand};
+use achart_abi::manifest::{Role, SECTION, StaticManifest};
 use achart_abi::shell::{ChartSource, Installed, ToolPlugin, ZoneLabel};
 use achart_abi::{ConnectionState, SettingsCodec as _};
 use achart_core::{NodeId, PaneId, Timestamp, WindowId};
 use achart_draw::Command;
 use achart_draw::input::{Key, Modifiers, NamedKey};
 use achart_draw::theme::ColorToken;
-use achart_host::{Chord, ChordKey, Commands, Keybinding, read_manifest};
+use achart_host::{Chord, ChordKey, Commands, Keybinding, read_manifest, with_section};
+use achart_ui::Icon;
 use achart_view::{OffsetChange, ZoneOffsets};
 
 use super::calls::{attach_price_series, show_close};
@@ -100,17 +102,50 @@ fn installed_lists_the_tool_plugins_and_the_active_tool() {
         [ToolPlugin {
             plugin: TRENDLINE.into(),
             name: TRENDLINE.into(),
+            icon: Some("trend-line".into()),
         }]
     );
+    let icon = sent.tools[0].icon.as_deref().and_then(Icon::from_name);
+    assert_eq!(icon, Some(Icon::TREND_LINE), "the set has the icon");
     assert_eq!(sent.active_tool, None, "no tool is active yet");
     assert_eq!(
         reported(&mut app),
-        format!("tools: {TRENDLINE}={TRENDLINE}; active: -; shortcuts: ")
+        format!("tools: {TRENDLINE}={TRENDLINE} trend-line; active: -; shortcuts: ")
     );
 
     app.host.set_active_tool(Some(TRENDLINE)).unwrap();
     assert_eq!(app.host.active_tool(), Some(TRENDLINE));
     assert!(reported(&mut app).contains(&format!("active: {TRENDLINE};")));
+}
+
+#[test]
+fn a_tool_with_an_icon_this_host_lacks_loads_and_keeps_its_name() {
+    const NEWER: StaticManifest = StaticManifest {
+        id: "test.newer-tool",
+        version: "1.0.0",
+        roles: &[Role::Tool],
+        permissions: &[],
+        name: Some("Newer"),
+        icon: Some("from-a-newer-set"),
+    };
+    const BYTES: Result<[u8; NEWER.encoded_len()], &str> = NEWER.encode();
+    let trendline = wasm("achart-plugin-trendline");
+    let newer = with_section(&trendline, SECTION, &BYTES.unwrap()).unwrap();
+
+    let mut app = app_with_trendline("shell-newer-icon");
+    app.host.load_tool_plugin(&newer).unwrap();
+    app.host
+        .shell_installed(&Commands::default(), &Keymap::default(), &[]);
+    let sent = app.host.shell_installed_sent().unwrap();
+    assert_eq!(
+        sent.tools[1],
+        ToolPlugin {
+            plugin: "test.newer-tool".into(),
+            name: "Newer".into(),
+            icon: Some("from-a-newer-set".into()),
+        }
+    );
+    assert_eq!(Icon::from_name("from-a-newer-set"), None);
 }
 
 #[test]

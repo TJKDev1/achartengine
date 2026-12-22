@@ -391,6 +391,10 @@ pub struct ToolPlugin {
     pub plugin: String,
     /// The name the app shows for it: its manifest's display name, or its id without one.
     pub name: String,
+    /// Its manifest's icon, the name of an `achart-ui` `Icon` such as `trend-line`, if it
+    /// declares one. The shell looks it up with `Icon::from_name`, and shows
+    /// [`name`](Self::name) for an icon it doesn't have.
+    pub icon: Option<String>,
 }
 
 /// A command the user can run, with what the keymap binds it to and the context menus it is in.
@@ -723,9 +727,13 @@ fn write_installed(writer: &mut Writer, installed: &Installed) {
     }
     writer.array(installed.tools.len());
     for tool in &installed.tools {
-        writer.array(2);
+        writer.array(3);
         writer.str(&tool.plugin);
         writer.str(&tool.name);
+        match &tool.icon {
+            Some(icon) => writer.str(icon),
+            None => writer.nil(),
+        }
     }
     match &installed.active_tool {
         Some(tool) => writer.str(tool),
@@ -744,10 +752,18 @@ fn read_installed(reader: &mut Reader<'_>) -> Result<Installed, DecodeError> {
     })?;
     let commands = read_list(reader, "commands: an array", read_installed_command)?;
     let tools = read_list(reader, "tool plugins: an array", |reader| {
-        reader.fields(2, "a tool plugin: [plugin: str, name: str]")?;
+        reader.fields(
+            3,
+            "a tool plugin: [plugin: str, name: str, icon: str or nil]",
+        )?;
         Ok(ToolPlugin {
             plugin: read_plugin_id(reader)?.into(),
             name: reader.str("a plugin's name: a str")?.into(),
+            icon: if reader.nil() {
+                None
+            } else {
+                Some(reader.str("an icon's name: a str or nil")?.into())
+            },
         })
     })?;
     let active_tool = read_active_tool(reader, &tools)?;
