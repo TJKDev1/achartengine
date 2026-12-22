@@ -12,6 +12,7 @@ use achart_abi::palette::{
 use achart_abi::settings_schema::{FieldKind, Group, GroupRole};
 use achart_core::{Licence, LicenceRule, NodeId, Setting, Settings, Timestamp};
 
+mod input_aliases;
 mod intents;
 mod symbol_level;
 mod symbols;

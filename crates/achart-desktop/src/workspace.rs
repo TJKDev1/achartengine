@@ -144,6 +144,10 @@ pub enum WorkspaceError {
     /// The windows to save break a rule of [`check_workspace`], so `workspace.json` wouldn't
     /// read back.
     Windows(WindowsError),
+    /// The palette previews a plugin on a chart, which a save would write as if it were added.
+    /// Nothing was written. Take the preview back with
+    /// [`PaletteLayer::before_outside_edit`](crate::PaletteLayer::before_outside_edit) first.
+    Previewing,
 }
 
 impl fmt::Display for WorkspaceError {
@@ -158,6 +162,7 @@ impl fmt::Display for WorkspaceError {
             Self::Read(error) => write!(f, "{error}"),
             Self::Load(error) => write!(f, "can't load the graph: {error}"),
             Self::Windows(error) => write!(f, "can't save the windows: {error}"),
+            Self::Previewing => f.write_str("can't save while the palette previews a plugin"),
         }
     }
 }
@@ -166,7 +171,7 @@ impl error::Error for WorkspaceError {
     fn source(&self) -> Option<&(dyn error::Error + 'static)> {
         match self {
             Self::Io { error, .. } => Some(error),
-            Self::Newer { .. } => None,
+            Self::Newer { .. } | Self::Previewing => None,
             Self::Read(error) => Some(error),
             Self::Load(error) => Some(error),
             Self::Windows(error) => Some(error),
@@ -612,6 +617,7 @@ impl Host {
     ///
     /// # Errors
     ///
+    /// [`WorkspaceError::Previewing`] while the palette previews a plugin,
     /// [`WorkspaceError::Windows`] if `windows` break a rule of [`check_workspace`], such as a key
     /// at the bound, before anything is written, and [`WorkspaceError::Io`] if a file or folder
     /// can't be read, written, renamed or deleted. The host keeps its stores where they were unless
@@ -621,6 +627,9 @@ impl Host {
         folder: &Path,
         windows: &[SavedWindow],
     ) -> Result<(), WorkspaceError> {
+        if self.previewing {
+            return Err(WorkspaceError::Previewing);
+        }
         let _saved = self.save_shell_state();
         let mut graph = self.graph().save();
         graph.keep_unbuilt(&self.left_out.unbuilt, &self.left_out.unconnected);

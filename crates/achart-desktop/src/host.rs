@@ -17,6 +17,7 @@ use achart_host::{
     read_commands, read_manifest, read_services, read_settings_schema,
 };
 use achart_host_wasmtime::{ModuleCompiler, WasmtimeRuntime};
+use achart_palette::previews_before_a_pick;
 use fonts::Fonts;
 use fonts::{Registries, TextMeasurer};
 
@@ -116,6 +117,11 @@ pub struct Host {
     removed: BTreeMap<String, String>,
     /// The invocations the deliveries took to no node since the app last took them.
     unreached: Vec<Unreached>,
+    /// Whether a palette preview's undo group is open, so that a save would write the preview.
+    pub(crate) previewing: bool,
+    /// How many graphs replaced the host's first. Each counts its revisions from 0, so what the
+    /// palette noted about one says nothing about the next.
+    pub(crate) graphs_opened: u64,
     /// The kinds of series the host runs, native or plugin, by kind.
     series_kinds: BTreeMap<String, SeriesKind>,
     /// The kinds of `series_kinds` that can draw a chart's prices, its chart types (#688).
@@ -298,6 +304,8 @@ impl Host {
             load_upgrades: Vec::new(),
             removed: BTreeMap::new(),
             unreached: Vec::new(),
+            previewing: false,
+            graphs_opened: 0,
             series_kinds: BTreeMap::new(),
             chart_types: BTreeSet::new(),
             chart_type_shown: None,
@@ -609,6 +617,22 @@ impl Host {
         self.plugins.get(plugin).map(|loaded| &loaded.commands)
     }
 
+    /// Whether a node of `plugin` may run on a chart before the user picks it, for the preview
+    /// of a palette row (#849). It can do nothing outside the graph: its manifest passes
+    /// [`previews_before_a_pick`], the user granted all it asks for, and it has no service or
+    /// command. A service could make another plugin act for it, and a node reports its commands'
+    /// state for every node of the plugin.
+    pub(crate) fn may_preview_unpicked(&self, plugin: &str) -> bool {
+        self.plugins.get(plugin).is_some_and(|loaded| {
+            let grants = Grants::new(&loaded.manifest, &loaded.approved);
+            let asked = &loaded.manifest.permissions;
+            previews_before_a_pick(&loaded.manifest)
+                && asked.iter().all(|permission| grants.allows(permission))
+                && loaded.services.is_empty()
+                && loaded.commands.is_empty()
+        })
+    }
+
     /// The permissions the loaded plugin `plugin` runs with: those its manifest asks for and the
     /// user approved. A series plugin runs with none (ADR 0065). `None` if no plugin with that
     /// id is loaded.
@@ -691,6 +715,8 @@ impl Host {
             load_upgrades: Vec::new(),
             removed: BTreeMap::new(),
             unreached: Vec::new(),
+            previewing: false,
+            graphs_opened: 0,
             series_kinds: BTreeMap::new(),
             chart_types: BTreeSet::new(),
             chart_type_shown: None,

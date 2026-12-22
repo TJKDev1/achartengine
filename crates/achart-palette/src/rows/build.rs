@@ -15,8 +15,8 @@ use crate::history::{History, RowId};
 use crate::policy::is_sensitive_command;
 use crate::query::{
     IntentAction, IntentContext, IntentRow, ParsedAdd, check_add_inputs, format_setting_value,
-    parse_add_inputs_for, parse_command_arguments, parse_setting_query_scored,
-    parse_symbol_timeframe, split_words,
+    parse_add_inputs_for, parse_add_inputs_over, parse_command_arguments,
+    parse_setting_query_scored, parse_symbol_timeframe, split_words,
 };
 use crate::rank::{
     AliasContext, InstallOrder, MatchCandidate, MatchScore, MatchTier, RankKey, better_score,
@@ -27,9 +27,9 @@ use crate::scope::scope_label;
 
 use super::tail::append_tail;
 use super::{
-    AddPlugin, AppCommand, BuiltRows, CatalogEntry, CommandOwner, PaletteAction, PaletteRow,
-    PaletteSetting, PluginCommand, QueryContext, RowGroup, RowIcon, RowKind, RowOrigin, RowValue,
-    SettingTarget, Sources, SymbolQuote, SymbolSearch, SymbolSource, Workspace,
+    AddPlugin, AppCommand, BuiltRows, CatalogEntry, CommandOwner, InputAlias, PaletteAction,
+    PaletteRow, PaletteSetting, PluginCommand, QueryContext, RowGroup, RowIcon, RowKind, RowOrigin,
+    RowValue, SettingTarget, Sources, SymbolQuote, SymbolSearch, SymbolSource, Workspace,
 };
 
 /// Builds the full ordered row list, default Enter target and `"Sent to"` disclosures for `scope`
@@ -974,9 +974,23 @@ fn match_add_plugins(
         };
         let bare = match_candidate(body, &candidate, aliases);
         let parsed = match_add_with_args(&words, plugin, &candidate, aliases);
-        if let Some((score, parsed)) = pick_better_match(bare, parsed) {
-            let mut row = add_plugin_row(plugin, parsed);
-            row.why = why_for(body, &candidate, aliases, &row);
+        let by_name = pick_better_match(bare, parsed)
+            .map(|(score, parsed)| (score, add_plugin_row(plugin, parsed)));
+        let by_alias = plugin
+            .input_aliases
+            .iter()
+            .filter_map(|alias| match_input_alias((body, &words), plugin, alias, aliases))
+            .min_by_key(|(score, _)| *score);
+        // The plugin's own name wins a tie, since the row then says what the user typed.
+        let found = match (by_name, by_alias) {
+            (Some(name), Some(alias)) if alias.0 < name.0 => Some(alias),
+            (Some(name), _) => Some(name),
+            (None, alias) => alias,
+        };
+        if let Some((score, mut row)) = found {
+            if row.why.is_none() {
+                row.why = why_for(body, &candidate, aliases, &row);
+            }
             let frecency = ctx.history.frecency(&row.id, ctx.now);
             let order = plugin_order(plugin.installed_at, &plugin.plugin_id);
             out.push((rank_key(score, frecency, order, &row.id), row));
@@ -1010,6 +1024,71 @@ fn match_add_with_args(
         }
     }
     best
+}
+
+/// `plugin`'s row with the inputs `alias` sets, if the query names the alias alone or before
+/// values.
+fn match_input_alias(
+    (body, words): (&str, &[String]),
+    plugin: &AddPlugin,
+    alias: &InputAlias,
+    aliases: &AliasContext,
+) -> Option<(MatchScore, PaletteRow)> {
+    let (score, mut row) = if let Some(score) = score_input_alias(body, alias, aliases) {
+        (score, input_alias_form_row(plugin, alias)?)
+    } else {
+        (1..words.len()).rev().find_map(|split| {
+            let (name, values) = words.split_at_checked(split)?;
+            let score = score_input_alias(&name.join(" "), alias, aliases)?;
+            let parsed = parse_with_alias(plugin, alias, values)?;
+            Some((score, add_plugin_row(plugin, Some(parsed))))
+        })?
+    };
+    row.why = Some(alias.alias.clone());
+    Some((score, row))
+}
+
+/// How well `name` matches `alias`, which it must equal or start.
+fn score_input_alias(name: &str, alias: &InputAlias, aliases: &AliasContext) -> Option<MatchScore> {
+    let candidate = MatchCandidate {
+        title: "",
+        id: "",
+        aliases: core::slice::from_ref(&alias.alias),
+        keywords: &[],
+        is_app: false,
+        sensitive: false,
+    };
+    // A later word of the alias isn't enough: `average 50` must not set the type that an alias
+    // such as `simple average` stands for.
+    match_name_before_value(name, &candidate, aliases)
+        .filter(|score| score.tier != MatchTier::WordStart)
+}
+
+/// The row of an alias alone, which opens `plugin`'s form on the inputs `alias` sets.
+fn input_alias_form_row(plugin: &AddPlugin, alias: &InputAlias) -> Option<PaletteRow> {
+    let ParsedAdd { inputs, place, .. } = parse_with_alias(plugin, alias, &[])?;
+    let mut row = add_plugin_row(plugin, None);
+    row.hint = format_args_hint(Some(&alias.inputs));
+    row.action = PaletteAction::OpenAddForm {
+        plugin: plugin.plugin_id.clone(),
+        inputs,
+        place,
+    };
+    Some(row)
+}
+
+fn parse_with_alias(
+    plugin: &AddPlugin,
+    alias: &InputAlias,
+    values: &[String],
+) -> Option<ParsedAdd> {
+    parse_add_inputs_over(
+        &plugin.schema,
+        values,
+        plugin.default_place,
+        Some(&plugin.plugin_id),
+        &alias.inputs,
+    )
 }
 
 fn match_settings(

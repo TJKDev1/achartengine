@@ -213,8 +213,11 @@ pub struct PaletteLayer {
     window: Option<WindowKey>,
     /// The window the box last opened in, whose chart an Add picked as it closed goes to.
     over: Option<WindowKey>,
-    /// The node the chart shows while the form's values change, in an open undo group.
+    /// The node the chart shows while its row is selected or the form's values change, in an
+    /// open undo group.
     preview: Option<preview::Preview>,
+    /// The latest revision of the graph that differs only by a preview.
+    same_content: Option<preview::SameContent>,
     /// The rectangle the box opens below, from the shell.
     anchor: Option<Rect>,
     /// What went down while the layer took input and hasn't come up.
@@ -754,6 +757,7 @@ fn add_plugins(host: &Host) -> Vec<AddPlugin> {
             plugin_id: id.to_owned(),
             name: manifest.display_name().to_owned(),
             aliases: Vec::new(),
+            input_aliases: Vec::new(),
             keywords: Vec::new(),
             manifest: manifest.clone(),
             bundled: false,
