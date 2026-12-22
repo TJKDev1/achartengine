@@ -17,8 +17,8 @@ use achart_core::{
     Placement, Rng, SavedEdit, SavedGraph, Series, SeriesId, SettingsLayer, Timestamp, WindowId,
 };
 use achart_view::{
-    AxisId, AxisScale, AxisSide, Chart, ChartId, ChartLayout, Direction, LayoutNode, Pane, PaneId,
-    PaneLayout, Split, SplitChild, SplitId, YAxis, YRange,
+    AxisId, AxisMargins, AxisScale, AxisSide, Chart, ChartId, ChartLayout, Direction, LayoutNode,
+    Pane, PaneId, PaneLayout, Split, SplitChild, SplitId, YAxis, YRange,
 };
 
 use super::{BASE, clean, describe, factory, read_clean, with, written_workspace};
@@ -833,6 +833,7 @@ fn three_panes() -> PaneLayout {
             side: AxisSide::Right,
             y: YRange::Auto,
             scale: AxisScale::Linear,
+            margins: AxisMargins::default(),
         }],
     };
     PaneLayout::new(vec![pane(0), pane(1), pane(2)]).unwrap()

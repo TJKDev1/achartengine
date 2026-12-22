@@ -238,6 +238,7 @@ pub enum achart_view::LayoutError
 pub achart_view::LayoutError::DuplicateAxis(achart_core::series::AxisId)
 pub achart_view::LayoutError::DuplicatePane(achart_core::series::PaneId)
 pub achart_view::LayoutError::InvalidHeight
+pub achart_view::LayoutError::InvalidMargins(achart_core::series::AxisId)
 pub achart_view::LayoutError::NoAxes
 pub achart_view::LayoutError::NoPanes
 pub achart_view::LayoutError::NoSuchAxis(achart_core::series::AxisId)
@@ -649,6 +650,28 @@ impl core::marker::Unpin for achart_view::AxisFit
 impl core::marker::UnsafeUnpin for achart_view::AxisFit
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::AxisFit
 impl core::panic::unwind_safe::UnwindSafe for achart_view::AxisFit
+pub struct achart_view::AxisMargins
+pub achart_view::AxisMargins::bottom: f64
+pub achart_view::AxisMargins::top: f64
+impl core::clone::Clone for achart_view::AxisMargins
+pub fn achart_view::AxisMargins::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_view::AxisMargins
+pub fn achart_view::AxisMargins::eq(&self, &Self) -> bool
+impl core::default::Default for achart_view::AxisMargins
+pub fn achart_view::AxisMargins::default() -> Self
+impl core::fmt::Debug for achart_view::AxisMargins
+pub fn achart_view::AxisMargins::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_view::AxisMargins
+impl core::marker::StructuralPartialEq for achart_view::AxisMargins
+impl core::marker::Forget for achart_view::AxisMargins
+impl core::marker::Freeze for achart_view::AxisMargins
+impl core::marker::Move for achart_view::AxisMargins
+impl core::marker::Send for achart_view::AxisMargins
+impl core::marker::Sync for achart_view::AxisMargins
+impl core::marker::Unpin for achart_view::AxisMargins
+impl core::marker::UnsafeUnpin for achart_view::AxisMargins
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::AxisMargins
+impl core::panic::unwind_safe::UnwindSafe for achart_view::AxisMargins
 pub struct achart_view::BandScale
 impl achart_view::BandScale
 pub fn achart_view::BandScale::band(&self, usize) -> core::option::Option<achart_view::Span>
@@ -1507,10 +1530,12 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_view::Viewport
 impl core::panic::unwind_safe::UnwindSafe for achart_view::Viewport
 pub struct achart_view::YAxis
 pub achart_view::YAxis::id: achart_core::series::AxisId
+pub achart_view::YAxis::margins: achart_view::AxisMargins
 pub achart_view::YAxis::scale: achart_view::AxisScale
 pub achart_view::YAxis::side: achart_view::AxisSide
 pub achart_view::YAxis::y: achart_view::YRange
 impl achart_view::YAxis
+pub fn achart_view::YAxis::pixels(&self, achart_view::Span) -> achart_view::Span
 pub fn achart_view::YAxis::y_scale(&self, &achart_view::Viewport, &[achart_view::SeriesFit<'_>], achart_view::Span) -> core::option::Option<achart_view::YScale>
 pub fn achart_view::YAxis::y_span(&self, &achart_view::Viewport, &[achart_view::SeriesFit<'_>]) -> core::option::Option<achart_view::Span>
 impl core::clone::Clone for achart_view::YAxis

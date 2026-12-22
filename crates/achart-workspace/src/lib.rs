@@ -155,6 +155,11 @@
 //!   `{"fixed": {"start": 0.0, "end": 1.0}}`. An axis on a log scale has `"scale": "log"`; a
 //!   linear axis leaves `scale` out, and a read takes a missing `scale` or `"linear"` as linear.
 //!   Only version 6 files have it, though every version's reader accepts it.
+//! - An axis with margins has `"margins": {"top": 0.8, "bottom": 0.0}`, shares of its pane's height
+//!   ([`AxisMargins`](achart_view::AxisMargins), #838), with both members. An axis without
+//!   margins omits it. It joined version 8 without a bump, as ADR 0066 allows an optional member
+//!   before the first release: an older engine reads past it and spreads the axis over its whole
+//!   pane.
 //! - `layouts` are the app's windows (ADR 0066), each with its key in `window` and its
 //!   [`ChartLayout`] in `layout` (ADR 0051): a chart, with `chart` its id, or a split, with
 //!   `split` its id, its `direction` (`"left-to-right"` or `"top-to-bottom"`) and its

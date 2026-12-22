@@ -17,9 +17,9 @@ use achart_core::{
     SavedStep, Schema, Series, SeriesId, SettingsLayer, Timestamp, WindowId,
 };
 use achart_view::{
-    AxisId, AxisScale, AxisSide, Chart, ChartId, ChartLayout, ChartLayoutError, Direction,
-    LayoutError, LayoutNode, LinkGroup, Pane, PaneId, PaneLayout, Place, Span, Split, SplitChild,
-    SplitId, Viewport, YAxis, YRange,
+    AxisId, AxisMargins, AxisScale, AxisSide, Chart, ChartId, ChartLayout, ChartLayoutError,
+    Direction, LayoutError, LayoutNode, LinkGroup, Pane, PaneId, PaneLayout, Place, Span, Split,
+    SplitChild, SplitId, Viewport, YAxis, YRange,
 };
 
 use crate::{
@@ -126,12 +126,14 @@ fn layout() -> PaneLayout {
                     side: AxisSide::Right,
                     y: YRange::Auto,
                     scale: AxisScale::Linear,
+                    margins: AxisMargins::default(),
                 },
                 YAxis {
                     id: AxisId(8),
                     side: AxisSide::Hidden,
                     y: YRange::Fixed(Span::new(0.0, 1000.0)),
                     scale: AxisScale::Linear,
+                    margins: AxisMargins::default(),
                 },
             ],
         },
@@ -143,6 +145,7 @@ fn layout() -> PaneLayout {
                 side: AxisSide::Left,
                 y: YRange::Auto,
                 scale: AxisScale::Linear,
+                margins: AxisMargins::default(),
             }],
         },
     ])
@@ -322,6 +325,34 @@ fn only_a_log_axis_writes_its_scale() {
         Workspace::from_json(&spelled_out),
         Workspace::from_json(&text),
         "\"linear\" reads as a missing scale"
+    );
+}
+
+#[test]
+fn only_an_axis_with_margins_writes_them() {
+    let (_, mut workspace) = saved_chart();
+    assert!(
+        !workspace.to_json().contains("margins"),
+        "no axis has margins yet"
+    );
+    let layout = workspace.windows[1].layout.as_mut().unwrap();
+    let (id, _) = layout.charts()[0];
+    let panes = &mut layout.chart_mut(id).unwrap().panes;
+    let axis = panes.panes()[0].axes[0];
+    let margins = AxisMargins {
+        top: 0.8,
+        bottom: 0.05,
+    };
+    panes.set_axis(YAxis { margins, ..axis }).unwrap();
+    let text = workspace.to_json();
+    assert_eq!(text.matches("margins").count(), 1, "{text}");
+    assert_eq!(Workspace::from_json(&text), Ok(clean(workspace)), "{text}");
+
+    let no_room = text.replace(r#""top": 0.8"#, r#""top": 0.95"#);
+    assert_ne!(no_room, text, "the saved top margin was replaced");
+    assert_eq!(
+        Workspace::from_json(&no_room),
+        Err(ReadError::Panes(LayoutError::InvalidMargins(axis.id)))
     );
 }
 
@@ -1017,6 +1048,7 @@ fn written_layout() -> ChartLayout {
                 side: AxisSide::Right,
                 y: YRange::Fixed(Span::new(f64::NAN, f64::NEG_INFINITY)),
                 scale: AxisScale::Linear,
+                margins: AxisMargins::default(),
             }],
         }])
         .unwrap(),
@@ -1079,12 +1111,14 @@ fn left_axis() -> Chart {
                     side: AxisSide::Left,
                     y: YRange::Auto,
                     scale: AxisScale::Log,
+                    margins: AxisMargins::default(),
                 },
                 YAxis {
                     id: AxisId(3),
                     side: AxisSide::Hidden,
                     y: YRange::Auto,
                     scale: AxisScale::Linear,
+                    margins: AxisMargins::default(),
                 },
             ],
         }])
@@ -1627,6 +1661,18 @@ const BAD_VALUES: &[BadValue] = &[
         by: r#""side": "left", "y": "auto", "scale": "ln""#,
         path: "windows[0].layout.children[0].node.panes[0].axes[0].scale",
         expected: "\"linear\" or \"log\"",
+    },
+    BadValue {
+        part: r#""side": "left", "y": "auto""#,
+        by: r#""side": "left", "y": "auto", "margins": {"top": 0.8}"#,
+        path: "windows[0].layout.children[0].node.panes[0].axes[0].margins",
+        expected: super::read::MARGINS,
+    },
+    BadValue {
+        part: r#""side": "left", "y": "auto""#,
+        by: r#""side": "left", "y": "auto", "margins": {"top": "a lot", "bottom": 0}"#,
+        path: "windows[0].layout.children[0].node.panes[0].axes[0].margins",
+        expected: super::read::MARGINS,
     },
     BadValue {
         part: r#""viewport": {"start": 0, "end": 1, "y": "auto"},"#,
@@ -2222,6 +2268,7 @@ fn version_3_opens_as_one_chart() {
             side: AxisSide::Left,
             y: YRange::Auto,
             scale: AxisScale::Linear,
+            margins: AxisMargins::default(),
         }],
     }])
     .unwrap();
@@ -2466,6 +2513,7 @@ fn chart_with_fixed_y() -> Chart {
                 side: AxisSide::Right,
                 y: YRange::Fixed(Span::new(0.0, 1.0)),
                 scale: AxisScale::Linear,
+                margins: AxisMargins::default(),
             }],
         }])
         .unwrap(),

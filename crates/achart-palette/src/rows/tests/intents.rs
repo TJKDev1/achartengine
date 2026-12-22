@@ -13,7 +13,8 @@ use crate::QueryContext;
 use crate::history::{History, RowId};
 use crate::query::{IntentAction, IntentRow};
 use crate::rows::{
-    PaletteAction, PaletteSetting, RowGroup, RowKind, SettingTarget, Sources, Workspace, build_rows,
+    PaletteAction, PaletteSetting, QuoteTrend, RowGroup, RowIcon, RowKind, RowOrigin,
+    SettingTarget, Sources, SymbolQuote, Workspace, build_rows,
 };
 use crate::test_support::{add_plugin, app_cmd, field, note_schema, plugin_token_schema};
 
@@ -104,6 +105,7 @@ fn an_open_workspace_intent_names_a_known_folder() {
         name: String::from("Swing"),
         current: false,
         charts: Some(1),
+        saved: None,
     }];
     let sources = Sources {
         workspaces: &workspaces,
@@ -370,5 +372,83 @@ fn a_command_intent_shows_the_commands_shortcut() {
         built.rows.first().and_then(|row| row.shortcut.as_deref()),
         Some("Alt A"),
         "the intent's row shows the command's keys"
+    );
+}
+
+#[test]
+fn a_symbol_row_an_intent_repeats_is_left_out() {
+    let entries = vec![sample_entry("BTC/USD", "BTC/USD")];
+    let app_commands = vec![app_cmd("btc", "BTC/USD 4h")];
+    let sources = Sources {
+        catalog_entries: &entries,
+        app_commands: &app_commands,
+        ..Sources::default()
+    };
+    let kinds = |intent: IntentRow| -> Vec<RowKind> {
+        let history = History::new();
+        let intents = TestIntents(vec![intent]);
+        let ctx = QueryContext {
+            intents: &intents,
+            ..qctx(&sources, &history, 100)
+        };
+        let built = build_rows(None, "btc/usd 4h", &ctx);
+        built.rows.iter().map(|row| row.kind).collect()
+    };
+    let same = kinds(open_symbol("open", "BTC/USD", Some("4h")));
+    assert_eq!(
+        same,
+        [RowKind::Intent, RowKind::Command],
+        "the symbol row is left out, because the intent also opens BTC/USD on 4h"
+    );
+    let default_timeframe = kinds(open_symbol("open", "BTC/USD", None));
+    assert!(
+        default_timeframe.contains(&RowKind::Symbol),
+        "the symbol row stays, because it opens another timeframe than the intent: \
+         {default_timeframe:?}"
+    );
+    let command = kinds(intent(
+        "run",
+        IntentAction::RunAppCommand {
+            command: String::from("btc"),
+            arguments: None,
+        },
+    ));
+    assert!(
+        command.contains(&RowKind::Command),
+        "only symbol rows are left out: {command:?}"
+    );
+}
+
+#[test]
+fn an_intent_that_opens_a_symbol_shows_its_price_and_source() {
+    let entries = vec![sample_entry("BTC/USD", "BTC/USD")];
+    let quotes = vec![SymbolQuote {
+        plugin_id: String::from("ex.bin"),
+        entry_id: String::from("BTC/USD"),
+        price: String::from("97 512.40"),
+        change: String::from("+1.92%"),
+        trend: QuoteTrend::Up,
+    }];
+    let sources = Sources {
+        catalog_entries: &entries,
+        quotes: &quotes,
+        ..Sources::default()
+    };
+    let history = History::new();
+    let intents = TestIntents(vec![open_symbol("open", "BTC/USD", Some("4h"))]);
+    let ctx = QueryContext {
+        intents: &intents,
+        ..qctx(&sources, &history, 100)
+    };
+    let built = build_rows(None, "btc/usd 4h", &ctx);
+    let [row] = built.rows.as_slice() else {
+        panic!("the intent's row alone: {:?}", built.rows);
+    };
+    assert_eq!(row.quote.as_ref(), quotes.first(), "the entry's price");
+    assert_eq!(row.icon, RowIcon::Symbol, "a symbol's icon");
+    assert!(
+        matches!(&row.origin, RowOrigin::Plugin { id, .. } if id == "ex.bin"),
+        "the entry's source: {:?}",
+        row.origin
     );
 }

@@ -624,6 +624,9 @@ pub struct Workspace {
     /// summary failed or hasn't loaded. A row that isn't current shows this count, and nothing
     /// when it's `None`.
     pub charts: Option<usize>,
+    /// When the workspace was last saved, on the clock of [`QueryContext::now`], or `None` if the
+    /// app doesn't know. The row's hint says how long ago that was, such as `2 h ago`.
+    pub saved: Option<Timestamp>,
 }
 
 /// Current status of a `palette.search` provider for the active query.

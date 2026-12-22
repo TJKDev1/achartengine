@@ -7,4 +7,9 @@
 
 use achart_sdk::series::Line;
 
-achart_sdk::series_plugin!(Line, id = "chart.line", settings = Line::SETTINGS);
+achart_sdk::series_plugin!(
+    Line,
+    id = "chart.line",
+    name = "Line",
+    settings = Line::SETTINGS,
+);

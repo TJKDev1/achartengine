@@ -64,7 +64,7 @@ pub enum InstallOrder {
 ///
 /// Smaller `RankKey` values sort earlier in the result list:
 /// 1. Better [`MatchScore`] (lower tier, then lower sub-rank).
-/// 2. In context before out of it: a symbol from the current chart's source first.
+/// 2. More [`context`](Self::context) points, for a symbol row close to the current chart.
 /// 3. Higher frecency score.
 /// 4. Earlier [`InstallOrder`] (app first, then oldest installed plugin).
 /// 5. Smaller [`RowId`] in byte order.
@@ -72,9 +72,10 @@ pub enum InstallOrder {
 pub struct RankKey {
     /// Quality of the text match.
     pub match_score: MatchScore,
-    /// Whether the row is a symbol from the current chart's source, so `btc` on a Coinbase chart
-    /// puts Coinbase's BTC first.
-    pub in_context: bool,
+    /// How close a symbol row is to the current chart: 2 points if it comes from the chart's
+    /// source and 1 if it is the chart's symbol, so `btc` on a Coinbase BTC/USD chart puts
+    /// Coinbase's BTC/USD first, then its other BTC markets. Other rows have 0.
+    pub context: u8,
     /// Frecency boost from [`History::frecency`](crate::History::frecency), or `0` for unused or
     /// sensitive entries.
     pub frecency: u64,
@@ -88,7 +89,7 @@ impl Ord for RankKey {
     fn cmp(&self, other: &Self) -> Ordering {
         self.match_score
             .cmp(&other.match_score)
-            .then_with(|| other.in_context.cmp(&self.in_context))
+            .then_with(|| other.context.cmp(&self.context))
             .then_with(|| other.frecency.cmp(&self.frecency))
             .then_with(|| self.install_order.cmp(&other.install_order))
             .then_with(|| self.id.cmp(&other.id))
