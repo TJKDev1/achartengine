@@ -32,4 +32,7 @@ fuzz_target!(|bytes: &[u8]| {
             "display_name falls back to the id"
         );
     }
+    if let Some(icon) = &manifest.icon {
+        assert!(valid_id(icon), "a decoded icon's name is valid");
+    }
 });

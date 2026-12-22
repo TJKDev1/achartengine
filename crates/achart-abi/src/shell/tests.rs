@@ -78,10 +78,12 @@ fn installed() -> Installed {
             ToolPlugin {
                 plugin: "achart.trendline".into(),
                 name: "Trend line".into(),
+                icon: Some("trend-line".into()),
             },
             ToolPlugin {
                 plugin: "achart.ray".into(),
                 name: "achart.ray".into(),
+                icon: None,
             },
         ],
         active_tool: Some("achart.ray".into()),
@@ -363,6 +365,7 @@ fn the_request_layouts_are_fixed() {
         tools: vec![ToolPlugin {
             plugin: "t".into(),
             name: "T".into(),
+            icon: Some("i".into()),
         }],
         active_tool: Some("t".into()),
     });
@@ -377,7 +380,7 @@ fn the_request_layouts_are_fixed() {
             0x91, 1,    // [node],
             0xc2, // off,
             2,    // hidden]]
-            0x91, 0x92, 0xa1, b't', 0xa1, b'T', // [["t", "T"]]
+            0x91, 0x93, 0xa1, b't', 0xa1, b'T', 0xa1, b'i', // [["t", "T", "i"]]
             0xa1, b't', // "t"
         ]
     );
@@ -1036,9 +1039,11 @@ fn a_command_without_chords_has_no_shortcut() {
 #[test]
 fn the_active_tool_is_one_of_the_tools() {
     const EXPECTED: &str = "the active tool: nil or the id of a listed tool plugin";
-    // [13, [], [], [["t", "T"]], active], whose active tool starts at offset 10.
+    // [13, [], [], [["t", "T", nil]], active], whose active tool starts at offset 11.
     let with_active = |active: &[u8]| {
-        let mut bytes = vec![0x95, 13, 0x90, 0x90, 0x91, 0x92, 0xa1, b't', 0xa1, b'T'];
+        let mut bytes = vec![
+            0x95, 13, 0x90, 0x90, 0x91, 0x93, 0xa1, b't', 0xa1, b'T', 0xc0,
+        ];
         bytes.extend(active);
         bytes
     };
@@ -1056,7 +1061,7 @@ fn the_active_tool_is_one_of_the_tools() {
             ShellRequest::decode(&with_active(active)),
             Err(DecodeError::Malformed {
                 expected: EXPECTED,
-                at: 10
+                at: 11
             }),
             "{case}"
         );
@@ -1066,12 +1071,28 @@ fn the_active_tool_is_one_of_the_tools() {
         "no tool is active without one"
     );
     assert_eq!(
-        ShellRequest::decode(&[0x95, 13, 0x90, 0x90, 0x91, 0x92, 0xa1, b'T', 0xa0, 0xc0]),
+        ShellRequest::decode(&[
+            0x95, 13, 0x90, 0x90, 0x91, 0x93, 0xa1, b'T', 0xa0, 0xc0, 0xc0
+        ]),
         Err(DecodeError::Malformed {
             expected: "a plugin's id: 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'",
             at: 6
         }),
         "a tool plugin whose id has a capital"
+    );
+}
+
+#[test]
+fn a_tool_plugin_needs_its_icon_field() {
+    // [13, [], [], [["t", "T"]], nil], whose tool starts at offset 5.
+    assert_eq!(
+        ShellRequest::decode(&[
+            0x95, 13, 0x90, 0x90, 0x91, 0x92, 0xa1, b't', 0xa1, b'T', 0xc0
+        ]),
+        Err(DecodeError::Malformed {
+            expected: "a tool plugin: [plugin: str, name: str, icon: str or nil]",
+            at: 5
+        })
     );
 }
 

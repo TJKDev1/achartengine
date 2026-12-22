@@ -34,6 +34,7 @@ fn panel_services(requested: &[Permission], granted: &[Permission]) -> HostServi
         roles: vec![Role::Panel],
         permissions: requested.to_vec(),
         name: None,
+        icon: None,
     };
     HostServices::new(Logs::new(), Grants::new(&manifest, granted))
 }
