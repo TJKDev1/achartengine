@@ -92,6 +92,8 @@ exclude_re = [
   # a test must not touch. Its only logic is connecting on first use and again after a failed
   # call. The host's tests use `MemoryClipboard`, behind the same `Clipboard` trait.
   'achart-desktop/src/clipboard\.rs:.* SystemClipboard',
+  # `SA_RESETHAND` and `SA_RESTART` are different bits, so `^` joins them as `|` does.
+  'achart-desktop/src/window/terminate\.rs:.* replace \| with \^ in sigaction',
   # `Network`'s `NetBackend` methods pass each call on to the methods that take any sink, which
   # the network's tests run against local servers. They need `achart-host`'s `Completion`,
   # `SocketEvents` and `ServerEvents`, which only `HostServices` makes.

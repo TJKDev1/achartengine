@@ -89,4 +89,5 @@
   - [0079: Changing a loaded plugin's grants](adr/0079-changing-a-loaded-plugins-grants.md)
   - [0093: Inspect finds what drew a pixel in a second draw that records parts](adr/0093-inspect-a-pixel.md)
   - [0094: Indicator maths in a crate of kernels that ChartScript shares](adr/0094-indicator-maths-crate.md)
+  - [0099: The app's last call when the session ends](adr/0099-the-last-call-when-a-session-ends.md)
   - [Template](adr/0000-template.md)
