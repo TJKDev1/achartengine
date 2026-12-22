@@ -743,11 +743,13 @@ fn a_panel_lays_out_rows_and_buttons_by_the_themes_lengths() {
     // padding, 8 px gaps, 12 px text on 12 px lines, so 6 px a character, and controls 20 px
     // tall with their label's baseline 13 px down. The column starts at (32, 32) and is 336
     // px wide, and the footer's buttons sit at y = 248. A wider focus ring, which the screens
-    // don't draw, moves nothing.
+    // don't draw, moves nothing. Square corners make each control one plain rectangle.
     for ring in ["2", "5"] {
         let mut layer = achart_draw::theme::Layer::new("ring");
         let value = achart_draw::theme::Value::parse(ring).expect("a length");
         layer.set(LengthToken::FocusWidth, value);
+        let square = achart_draw::theme::Value::parse("0").expect("a length");
+        layer.set(LengthToken::SmallRadius, square);
         lays_out_by_the_lengths(&Theme::default().with(layer));
     }
 }

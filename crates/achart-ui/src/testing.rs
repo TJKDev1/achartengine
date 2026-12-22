@@ -238,11 +238,13 @@ pub(crate) fn rows(prefix: &str, count: usize) -> &'static Vec<String> {
 
 /// The base lengths with no room for the focus ring, so a tree starts at the panel's corner,
 /// and with controls only as tall as a line and its padding, so the coordinates in the tests
-/// stay round. The tests of the ring and of `size.control` set them.
+/// stay round. Corners are square, so controls draw plain rectangles. The tests of the ring, of
+/// `size.control` and of rounded corners set them.
 pub(crate) fn lengths() -> Lengths {
     let mut lengths = Lengths::base();
     lengths.set_length(achart_draw::theme::LengthToken::FocusWidth, 0.0);
     lengths.set_length(achart_draw::theme::LengthToken::ControlHeight, 0.0);
+    lengths.set_length(achart_draw::theme::LengthToken::SmallRadius, 0.0);
     lengths
 }
 

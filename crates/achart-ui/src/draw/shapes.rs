@@ -1,0 +1,295 @@
+//! Fills and outlines, square or with rounded corners.
+//!
+//! Frontends move the edges of plain rectangles onto device pixels, but not those of the triangles
+//! a rounded fill is made of. So when the theme rounds corners, every shape here is first moved
+//! onto whole layout pixels. Otherwise a soft edge would show between a fill and the ring or the
+//! part beside it, even on a screen whose scale is a whole number. At a scale such as 1.25 whole
+//! layout pixels aren't device pixels, and parts can lie up to one device pixel apart, since a
+//! frontend can't snap triangles and lines as one shape.
+
+use alloc::vec;
+use alloc::vec::Vec;
+
+use achart_draw::shadow;
+use achart_draw::theme::{ColorToken, LengthToken};
+use achart_draw::{Command, Dash, Length, Paint, Point, Rect, Stroke};
+
+use crate::layout::Ctx;
+
+/// Which corners of a shape the theme rounds. Where two parts of a control meet, their corners
+/// stay square, so no gap shows between them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Corners {
+    /// All four: a control of its own.
+    All,
+    /// The left two: the first part of a control.
+    Left,
+    /// The right two: the last part of a control.
+    Right,
+    /// None: a part between two others.
+    Square,
+}
+
+impl Corners {
+    /// The corners of part `index` of the `count` side by side that make up one control.
+    pub(super) const fn of_part(index: usize, count: usize) -> Self {
+        match (index == 0, index + 1 == count) {
+            (true, true) => Self::All,
+            (true, false) => Self::Left,
+            (false, true) => Self::Right,
+            (false, false) => Self::Square,
+        }
+    }
+}
+
+/// `rect` filled with `color`, `corners` rounded by the length `radius`. A radius of 0 gives a
+/// plain rectangle.
+pub(super) fn rounded_fill(
+    ctx: Ctx<'_>,
+    color: impl Into<Paint>,
+    rect: Rect,
+    (radius, corners): (LengthToken, Corners),
+) -> Command {
+    let Some(shape) = Rounded::new(ctx, rect, radius, corners) else {
+        return fill(color, rect);
+    };
+    let Rect {
+        x,
+        y,
+        width,
+        height,
+    } = shape.rect;
+    let centre = Point::new(x + width / 2.0, y + height / 2.0);
+    Command::FillTriangles {
+        color: color.into(),
+        triangles: shadow::fan(centre, &shape.points(0.0)),
+    }
+}
+
+/// A line of `width` just inside `rect`'s edge, rounded as [`rounded_fill`] rounds a fill, so the
+/// two cover the same shape.
+pub(super) fn rounded_outline(
+    ctx: Ctx<'_>,
+    (color, width): (ColorToken, LengthToken),
+    rect: Rect,
+    (radius, corners): (LengthToken, Corners),
+) -> Command {
+    let line = ctx.length(width);
+    // A line as wide as the shape is a filled rectangle, or nothing if the shape has no area,
+    // which the plain outline handles.
+    match Rounded::new(ctx, rect, radius, corners) {
+        Some(shape) if shape.rect.width > line && shape.rect.height > line => {
+            shape.outline(stroke(color, width), line)
+        }
+        Some(_) | None => outline(color, width, rect),
+    }
+}
+
+/// The focus ring round a control in `rect` whose `corners` are rounded by `radius.small`. The
+/// ring's own radius is larger by its width, so its inner edge follows the control's corners.
+pub(super) fn focus_ring(ctx: Ctx<'_>, rect: Rect, corners: Corners) -> Command {
+    let width = ctx.length(LengthToken::FocusWidth);
+    match Rounded::new(ctx, rect, LengthToken::SmallRadius, corners) {
+        Some(control) => control
+            .inset(-width)
+            .outline(stroke(ColorToken::Focus, LengthToken::FocusWidth), width),
+        None => square_focus_ring(ctx, rect),
+    }
+}
+
+/// The focus ring round `rect`, with square corners.
+pub(super) fn square_focus_ring(ctx: Ctx<'_>, rect: Rect) -> Command {
+    let around = inset(rect, -ctx.length(LengthToken::FocusWidth));
+    outline(ColorToken::Focus, LengthToken::FocusWidth, around)
+}
+
+/// A shape in a theme that rounds corners, on whole pixels.
+struct Rounded {
+    rect: Rect,
+    /// How far the round ones of `corners` reach, at most half the shape's shorter side.
+    radius: f32,
+    corners: Corners,
+}
+
+impl Rounded {
+    /// `rect` with `corners` rounded by the length `radius`, or `None` if that is 0.
+    fn new(ctx: Ctx<'_>, rect: Rect, radius: LengthToken, corners: Corners) -> Option<Self> {
+        let radius = ctx.length(radius);
+        if radius <= 0.0 {
+            return None;
+        }
+        let rect = on_whole_pixels(rect, corners);
+        // A part's square corners need no room, so a narrow part takes the same radius as the
+        // whole control behind it.
+        let room = match corners {
+            Corners::All => rect.width / 2.0,
+            Corners::Left | Corners::Right | Corners::Square => rect.width,
+        };
+        Some(Self {
+            rect,
+            radius: radius.min(room).min(rect.height / 2.0).max(0.0),
+            corners,
+        })
+    }
+
+    /// The shape with each edge moved in by `by`, or out when it's negative.
+    fn inset(self, by: f32) -> Self {
+        Self {
+            rect: inset(self.rect, by),
+            radius: (self.radius - by).max(0.0),
+            corners: self.corners,
+        }
+    }
+
+    /// A line `width` pixels wide just inside the edge.
+    fn outline(self, stroke: Stroke, width: f32) -> Command {
+        // A polyline is centred on its points.
+        let middle = self.inset(width / 2.0);
+        // Frontends don't join a polyline's end to its start, which would show as a notch in a
+        // corner, so both lie halfway down the left edge.
+        let rect = middle.rect;
+        let start = Point::new(rect.x, rect.y + rect.height / 2.0);
+        let mut points = vec![start];
+        points.extend(middle.points(width / 2.0));
+        points.push(start);
+        Command::Polyline { stroke, points }
+    }
+
+    /// The shape's edge, clockwise from its top left corner.
+    ///
+    /// The wgpu frontend draws a polyline's lines without joining them, which would leave a notch
+    /// in a square corner. So the edge runs `overshoot` past each square corner before it turns.
+    fn points(&self, overshoot: f32) -> Vec<Point> {
+        let rect = self.rect;
+        let (right, bottom) = (rect.x + rect.width, rect.y + rect.height);
+        let (round_left, round_right) = match self.corners {
+            Corners::All => (true, true),
+            Corners::Left => (true, false),
+            Corners::Right => (false, true),
+            Corners::Square => (false, false),
+        };
+        // Each corner, whether it is round, and which way the edge runs into it.
+        let turns = [
+            (Point::new(rect.x, rect.y), round_left, (0.0, -1.0)),
+            (Point::new(right, rect.y), round_right, (1.0, 0.0)),
+            (Point::new(right, bottom), round_right, (0.0, 1.0)),
+            (Point::new(rect.x, bottom), round_left, (-1.0, 0.0)),
+        ];
+        let arcs = shadow::rounded_outline(self.arcs_rect(), self.radius);
+        let mut points = Vec::with_capacity(arcs.len());
+        for ((corner, round, (dx, dy)), arc) in turns.into_iter().zip(arcs.chunks(arcs.len() / 4)) {
+            if round && self.radius > 0.0 {
+                points.extend_from_slice(arc);
+                continue;
+            }
+            if overshoot > 0.0 {
+                points.push(Point::new(
+                    corner.x + dx * overshoot,
+                    corner.y + dy * overshoot,
+                ));
+            }
+            points.push(corner);
+        }
+        points
+    }
+
+    /// The rectangle whose rounded corners are the shape's round ones. It reaches past a part's
+    /// square side, so that `rounded_outline` doesn't limit the radius to half the part's width.
+    fn arcs_rect(&self) -> Rect {
+        let rect = self.rect;
+        match self.corners {
+            Corners::All | Corners::Square => rect,
+            Corners::Left => Rect {
+                width: 2.0 * rect.width,
+                ..rect
+            },
+            Corners::Right => Rect {
+                x: rect.x - rect.width,
+                width: 2.0 * rect.width,
+                ..rect
+            },
+        }
+    }
+}
+
+/// `rect`, a control or a part of one, moved onto whole pixels.
+///
+/// The height rounds on its own, so a control keeps it while it scrolls. The sides round where they
+/// lie, so parts side by side still meet, except that a square control, such as a checkbox, stays
+/// square.
+fn on_whole_pixels(rect: Rect, corners: Corners) -> Rect {
+    let (x, height) = (whole(rect.x), whole(rect.height));
+    let is_square = corners == Corners::All && (rect.width - rect.height).abs() < 1e-3;
+    let width = if is_square {
+        height
+    } else {
+        whole(rect.x + rect.width) - x
+    };
+    Rect {
+        x,
+        y: whole(rect.y),
+        width,
+        height,
+    }
+}
+
+/// `value` rounded to a whole number, halves up. `core` has no `f32::round`.
+fn whole(value: f32) -> f32 {
+    let raised = value + 0.5;
+    let part = raised % 1.0;
+    let floor = raised - part;
+    if part < 0.0 { floor - 1.0 } else { floor }
+}
+
+/// `rect` with each edge moved in by `by`, or out when it's negative.
+fn inset(rect: Rect, by: f32) -> Rect {
+    Rect {
+        x: rect.x + by,
+        y: rect.y + by,
+        width: rect.width - 2.0 * by,
+        height: rect.height - 2.0 * by,
+    }
+}
+
+pub(super) fn fill(color: impl Into<Paint>, rect: Rect) -> Command {
+    Command::FillRects {
+        color: color.into(),
+        rects: vec![rect],
+    }
+}
+
+pub(super) fn outline(color: ColorToken, width: LengthToken, rect: Rect) -> Command {
+    Command::StrokeRects {
+        stroke: stroke(color, width),
+        rects: vec![rect],
+    }
+}
+
+pub(super) fn stroke(color: ColorToken, width: LengthToken) -> Stroke {
+    Stroke {
+        color: color.into(),
+        width: Length::Token(width),
+        dash: Dash::SOLID,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whole_rounds_to_the_nearest_with_halves_up() {
+        for (value, expected) in [
+            (0.0, 0.0),
+            (2.4, 2.0),
+            (2.5, 3.0),
+            (2.6, 3.0),
+            (-0.4, 0.0),
+            (-0.5, 0.0),
+            (-2.4, -2.0),
+            (-2.6, -3.0),
+        ] {
+            assert!((whole(value) - expected).abs() < 1e-6, "{value}");
+        }
+    }
+}
