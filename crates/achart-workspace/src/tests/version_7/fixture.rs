@@ -21,8 +21,8 @@ use achart_core::{
     SavedSeries, SavedStep, Series, SeriesId, SettingsLayer, Timestamp, WindowId,
 };
 use achart_view::{
-    AxisId, AxisScale, AxisSide, Chart, ChartId, ChartLayout, Direction, LayoutNode, LinkGroup,
-    Pane, PaneId, PaneLayout, Span, Split, SplitChild, SplitId, Viewport, YAxis, YRange,
+    AxisId, AxisMargins, AxisScale, AxisSide, Chart, ChartId, ChartLayout, Direction, LayoutNode,
+    LinkGroup, Pane, PaneId, PaneLayout, Span, Split, SplitChild, SplitId, Viewport, YAxis, YRange,
 };
 
 use crate::{SavedWindow, Workspace};
@@ -379,6 +379,7 @@ fn layout() -> ChartLayout {
         side: AxisSide::Right,
         y,
         scale: AxisScale::Linear,
+        margins: AxisMargins::default(),
     };
     let panes = |y| {
         PaneLayout::new(vec![Pane {
@@ -435,12 +436,14 @@ fn left_and_hidden() -> Chart {
                     side: AxisSide::Left,
                     y: YRange::Auto,
                     scale: AxisScale::Log,
+                    margins: AxisMargins::default(),
                 },
                 YAxis {
                     id: AxisId(3),
                     side: AxisSide::Hidden,
                     y: YRange::Auto,
                     scale: AxisScale::Linear,
+                    margins: AxisMargins::default(),
                 },
             ],
         }])
