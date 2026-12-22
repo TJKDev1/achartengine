@@ -487,7 +487,8 @@ Each of the node's inputs is wired to the first output, in the order the graph l
 series and then each series' inputs, whose schema satisfies the input's. So a moving average that
 reads `close` takes the source the candles read, and an input that no output fits refuses the
 add. Each `f64` column of the node's outputs gets a series of the kind the caller names, such as
-`chart.line`, with the column in its `column` setting. A manifest has no hint for overlay or
+`chart.line`, with the column in its `column` setting and the series settings the caller gives as
+its own layer. A manifest has no hint for overlay or
 oscillator, so the step's `place` decides: `0` puts the series on the pane and axis of the first
 series on the chart that reads what the node's first input reads, `1` on a new pane at the bottom, a quarter of the chart's height.
 
@@ -495,6 +496,13 @@ The copy of your defaults, the node, its own layer, its wires, its series and th
 layout edit are one group, labelled `Add` and the plugin's name, so one undo takes them all back
 and a redo puts back the same ids. A refusal after the first edit abandons the group, and the
 layout edit comes last, so no pane is left behind.
+
+A series whose colour nobody chose takes the series colour the fewest series on the chart use, the
+first of those, with the dash the theme pairs with it, so two averages look apart (#847). A colour
+counts as chosen if the caller's settings or any layer sets it. The pick is part of the series the
+add makes, so undo, redo and a replay repeat it without picking again, and a preview shows what the
+add will use. From then on it is the series' own value: a colour set later for every line on the
+chart leaves it alone, and resetting the series gives it the default again.
 
 ### Recent and frecency
 

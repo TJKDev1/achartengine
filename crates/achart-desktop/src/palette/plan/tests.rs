@@ -109,7 +109,10 @@ impl App {
         let app_commands = plan_commands();
         let mut run = run_app_command;
         let mut plan = PalettePlan {
-            add: PaletteAdd { series: LINE },
+            add: PaletteAdd {
+                series: LINE,
+                series_settings: &Settings::new(),
+            },
             app: &app_commands,
             run_app_command: &mut run,
         };
@@ -137,6 +140,7 @@ impl App {
             chart: self.chart,
             pane: PaneChoice::New,
             series: LINE,
+            series_settings: &Settings::new(),
             your_defaults: defaults.as_your_defaults(),
         };
         self.windows.add_to_chart(&mut self.host, &add).unwrap();
@@ -350,7 +354,10 @@ fn a_plan_shows_what_it_adds_with_and_the_apps_commands() {
     let app_commands = plan_commands();
     let mut run = run_app_command;
     let plan = PalettePlan {
-        add: PaletteAdd { series: LINE },
+        add: PaletteAdd {
+            series: LINE,
+            series_settings: &Settings::new(),
+        },
         app: &app_commands,
         run_app_command: &mut run,
     };

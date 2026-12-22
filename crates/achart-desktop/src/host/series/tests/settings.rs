@@ -399,6 +399,7 @@ fn a_chart_add_binds_the_column_without_copying_defaults_for_a_schemaless_series
         chart,
         pane: crate::PaneChoice::Price,
         series: &kind,
+        series_settings: &Settings::new(),
         your_defaults: YourDefaults::none(),
     };
     let defaults = YourDefaults {

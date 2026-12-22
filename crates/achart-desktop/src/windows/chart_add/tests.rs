@@ -1,7 +1,9 @@
 use achart_abi::{Settings, SettingsCodec as _};
 use achart_chart::ChartView;
 use achart_chart::testing::{self, AXIS, PANE};
-use achart_core::{ChartId, Connection, NodeId, Placement, SeriesId, Timestamp, Walked};
+use achart_core::{
+    ChartId, Connection, HostEdit, NodeId, Placement, Series, SeriesId, Timestamp, Walked,
+};
 use achart_series::Line;
 use achart_view::{Chart, ChartLayout, PaneLayout};
 
@@ -71,6 +73,7 @@ impl App {
             chart: self.chart,
             pane,
             series: LINE,
+            series_settings: &Settings::new(),
             your_defaults: YourDefaults::none(),
         };
         self.windows.add_to_chart(&mut self.host, &add)
@@ -250,6 +253,7 @@ fn an_add_is_refused_without_a_series_kind_a_chart_or_a_fitting_output() {
         chart: app.chart,
         pane: PaneChoice::New,
         series: "missing",
+        series_settings: &Settings::new(),
         your_defaults: YourDefaults::none(),
     };
     let error = app.windows.add_to_chart(&mut app.host, &add).unwrap_err();
@@ -345,6 +349,7 @@ fn the_output_lines_share_defaults_and_keep_their_own_columns() {
         chart: app.chart,
         pane: PaneChoice::Price,
         series: kind,
+        series_settings: &Settings::new(),
         your_defaults: YourDefaults::none(),
     };
     let defaults = YourDefaults {
@@ -403,6 +408,7 @@ fn an_add_whose_node_has_nothing_to_draw_is_taken_back() {
         chart: app.chart,
         pane: PaneChoice::New,
         series: kind,
+        series_settings: &Settings::new(),
         your_defaults: YourDefaults::none(),
     };
     let defaults = YourDefaults {
@@ -462,6 +468,7 @@ fn a_plugin_that_isnt_compute_is_refused() {
         chart: app.chart,
         pane: PaneChoice::Price,
         series: LINE,
+        series_settings: &Settings::new(),
         your_defaults: YourDefaults::none(),
     };
     let error = app.windows.add_to_chart(&mut app.host, &add).unwrap_err();
@@ -506,6 +513,7 @@ fn sma_with_defaults<'a>(app: &App, yours: &'a Settings, none: &'a Settings) -> 
         chart: app.chart,
         pane: PaneChoice::Price,
         series: LINE,
+        series_settings: none,
         your_defaults: YourDefaults {
             version,
             values: yours,
@@ -679,7 +687,7 @@ fn an_overlay_goes_where_this_chart_shows_the_data_it_reads() {
     let (_, other) = app.windows.open(&mut app.host, other).unwrap();
     let graph = app.host.graph_mut();
     // This chart names the source on a pane its layout no longer has: the right chart, no axis.
-    let stale = achart_core::Series {
+    let stale = Series {
         placements: vec![Placement {
             chart: app.chart,
             pane: achart_core::PaneId(90),
@@ -693,7 +701,7 @@ fn an_overlay_goes_where_this_chart_shows_the_data_it_reads() {
         .add_series(testing::line(app.source, "close", other))
         .unwrap();
     // This chart shows the source on the oscillator's pane, below the top one.
-    let lower = achart_core::Series {
+    let lower = Series {
         placements: vec![oscillator.placement],
         ..testing::line(app.source, "close", app.chart)
     };
@@ -711,5 +719,293 @@ fn an_overlay_goes_where_this_chart_shows_the_data_it_reads() {
         overlay.placement, oscillator.placement,
         "the pane where this chart shows the source, not the top pane, a pane it lost, or the \
          other chart's"
+    );
+}
+
+impl App {
+    /// Adds an SMA over the price of `chart`, its line with `series_settings`.
+    fn add_line_to(
+        &mut self,
+        chart: ChartId,
+        sma_period: i64,
+        series_settings: &Settings,
+    ) -> SeriesId {
+        let inputs = period(sma_period);
+        let add = AddToChart {
+            plugin: SMA,
+            inputs: &inputs,
+            chart,
+            pane: PaneChoice::Price,
+            series: LINE,
+            series_settings,
+            your_defaults: YourDefaults::none(),
+        };
+        let added = self.windows.add_to_chart(&mut self.host, &add).unwrap();
+        added.series[0]
+    }
+
+    fn add_line(&mut self, sma_period: i64, series_settings: &Settings) -> SeriesId {
+        self.add_line_to(self.chart, sma_period, series_settings)
+    }
+
+    /// The colour and the line style of `series`.
+    fn look(&self, series: SeriesId) -> (String, String) {
+        let settings = &self.host.graph().series(series).unwrap().settings;
+        let settings = Settings::decode(settings).unwrap();
+        let text = |name| settings.str(name).unwrap().to_owned();
+        (text("color"), text("line_style"))
+    }
+
+    /// Sets `name` for every line in `scope`.
+    fn set_for_lines(&mut self, scope: TargetScope, name: &str, value: &str) {
+        let target = LayerTarget {
+            plugin: LINE.into(),
+            scope,
+            variant: Variant::All,
+        };
+        self.host
+            .set_layer_value(&target, name, Some(value.into()))
+            .unwrap();
+    }
+}
+
+fn look(colour: &str, dash: &str) -> (String, String) {
+    (colour.to_owned(), dash.to_owned())
+}
+
+/// The look of series colour `number` and its dash.
+fn series_look(number: usize) -> (String, String) {
+    if number == 1 {
+        return look("{color.line}", "{dash.series-1}");
+    }
+    look(
+        &format!("{{color.series-{number}}}"),
+        &format!("{{dash.series-{number}}}"),
+    )
+}
+
+#[test]
+fn each_added_line_takes_the_least_used_series_colour_and_its_dash() {
+    let mut app = App::new("chart-add-colours");
+    let none = Settings::new();
+    let mut added = Vec::new();
+    for number in 1..=8 {
+        let line = app.add_line(10, &none);
+        assert_eq!(app.look(line), series_look(number), "line {number}");
+        added.push(line);
+    }
+    let ninth = app.add_line(10, &none);
+    assert_eq!(app.look(ninth), series_look(1), "each is used once");
+    let tenth = app.add_line(10, &none);
+    assert_eq!(app.look(tenth), series_look(2), "the first is used twice");
+    app.host.graph_mut().remove_series(added[4]).unwrap();
+    let freed = app.add_line(10, &none);
+    assert_eq!(app.look(freed), series_look(5), "no line uses it now");
+}
+
+#[test]
+fn a_line_that_names_no_colour_counts_as_its_default() {
+    let mut app = App::new("chart-add-unnamed-colour");
+    let (id, line) = app.host.graph().series_in_order().next().unwrap();
+    let named = Series {
+        settings: Settings::new().with("column", "close").encode().unwrap(),
+        ..line.clone()
+    };
+    app.host.graph_mut().set_series(id, named).unwrap();
+    let added = app.add_line(10, &Settings::new());
+    assert_eq!(app.look(added), series_look(2));
+}
+
+#[test]
+fn only_the_charts_own_series_count() {
+    let mut app = App::new("chart-add-other-chart");
+    let none = Settings::new();
+    for _ in 0..3 {
+        app.add_line(10, &none);
+    }
+    let new = NewChart {
+        view: ChartView::new(),
+        chart: Chart {
+            viewport: None,
+            panes: PaneLayout::default(),
+            link: None,
+        },
+        symbol: String::new(),
+        timeframe: String::new(),
+    };
+    let (_, other) = app.windows.open(&mut app.host, new).unwrap();
+    let price = testing::line(app.source, "close", other);
+    app.host.graph_mut().add_series(price).unwrap();
+    let first = app.add_line_to(other, 10, &none);
+    assert_eq!(app.look(first), series_look(1), "the other chart has none");
+    let fourth = app.add_line(10, &none);
+    assert_eq!(app.look(fourth), series_look(4), "nor does it count here");
+}
+
+#[test]
+fn a_colour_from_a_layer_is_kept() {
+    let mut app = App::new("chart-add-layer-colour");
+    let none = Settings::new();
+    app.add_line(10, &none);
+    // The user's line style stays while the colour, which nobody chose, is picked.
+    app.set_for_lines(TargetScope::Workspace, "line_style", "dotted");
+    let line = app.add_line(10, &none);
+    assert_eq!(
+        app.look(line),
+        look("{color.series-2}", "dotted"),
+        "the user's line style with a picked colour"
+    );
+    let chart = TargetScope::Chart(app.chart);
+    app.set_for_lines(chart, "color", "{color.series-1}");
+    let line = app.add_line(10, &none);
+    assert_eq!(
+        app.look(line),
+        look("{color.series-1}", "dotted"),
+        "the user's colour for every line on the chart, though others use it less"
+    );
+}
+
+#[test]
+fn a_colour_the_caller_chose_stays_through_later_defaults() {
+    let mut app = App::new("chart-add-chosen-colour");
+    let none = Settings::new();
+    app.add_line(10, &none);
+    let chosen = Settings::new().with("color", "{color.line}");
+    let line = app.add_line(10, &chosen);
+    assert_eq!(
+        app.look(line),
+        series_look(1),
+        "though it is the default and in use"
+    );
+    app.set_for_lines(TargetScope::Workspace, "color", "#112233");
+    assert_eq!(app.look(line), series_look(1), "a later default");
+    let settings = &app.host.graph().series(line).unwrap().settings;
+    let settings = Settings::decode(settings).unwrap();
+    assert_eq!(settings.str("column"), Ok("sma"), "it still draws the SMA");
+}
+
+#[test]
+fn a_picked_colour_is_the_series_own_from_then_on() {
+    let mut app = App::new("chart-add-picked-colour");
+    let none = Settings::new();
+    app.add_line(10, &none);
+    let picked = app.add_line(10, &none);
+    let with_style = app.add_line(10, &Settings::new().with("line_style", "dotted"));
+    app.set_for_lines(TargetScope::Workspace, "color", "#112233");
+    assert_eq!(app.look(picked), series_look(2), "a later default");
+    assert_eq!(
+        app.look(with_style),
+        look("{color.series-3}", "dotted"),
+        "beside settings the caller chose"
+    );
+}
+
+#[test]
+fn your_default_colour_for_the_line_is_kept() {
+    let mut app = App::new("chart-add-default-colour");
+    let kind = "unused.line";
+    app.host.add_native_series(kind, || Box::new(Line)).unwrap();
+    let (inputs, none) = (period(5), Settings::new());
+    app.add_line(10, &none);
+    let add = AddToChart {
+        plugin: SMA,
+        inputs: &inputs,
+        chart: app.chart,
+        pane: PaneChoice::Price,
+        series: kind,
+        series_settings: &none,
+        your_defaults: YourDefaults::none(),
+    };
+    let yours = Settings::new().with("color", "#112233");
+    let defaults = YourDefaults {
+        values: &yours,
+        ..YourDefaults::none()
+    };
+    let added = app
+        .windows
+        .add_to_chart_with_series_defaults(&mut app.host, &add, defaults)
+        .unwrap();
+    let shown = app.look(added.series[0]);
+    assert_eq!(shown.0, "#112233", "your colour for a kind first used here");
+}
+
+#[test]
+fn series_settings_are_one_step_with_the_add() {
+    let mut app = App::new("chart-add-series-settings");
+    let settings = Settings::new()
+        .with("line_style", "dotted")
+        .with("column", "elsewhere");
+    let line = app.add_line(6, &settings);
+    let made = &app.host.graph().series(line).unwrap().settings;
+    let resolved = Settings::decode(made).unwrap();
+    assert_eq!(resolved.str("line_style"), Ok("dotted"));
+    assert_eq!(resolved.str("column"), Ok("sma"), "the add sets the column");
+    let layers = app.host.graph().layers().count();
+    assert!(
+        layers > 0,
+        "the caller's settings are the series' own layer"
+    );
+    assert!(matches!(app.walk(true), Walked::Step { .. }));
+    assert!(app.smas().is_empty(), "one undo removes the node");
+    assert!(app.added_series().is_empty(), "and its line");
+    assert_eq!(app.host.graph().layers().count(), 0, "and their layers");
+}
+
+#[test]
+fn undo_redo_and_the_journal_keep_the_picked_colour() {
+    let mut app = App::new("chart-add-colour-redo");
+    let none = Settings::new();
+    app.add_line(10, &none);
+    let line = app.add_line(10, &none);
+    let made = app.host.graph().series(line).unwrap().clone();
+    assert!(matches!(app.walk(true), Walked::Step { .. }));
+    assert!(matches!(app.walk(false), Walked::Step { .. }));
+    assert_eq!(app.host.graph().series(line), Some(&made), "after a redo");
+    assert_eq!(app.look(line), series_look(2));
+
+    app.host.graph_mut().step(Timestamp(1)).unwrap();
+    let journal = app.host.take_journal();
+    let journaled = journal
+        .steps
+        .iter()
+        .flat_map(|step| &step.edits)
+        .any(|edit| matches!(edit, HostEdit::AddSeries { series, .. } if **series == made));
+    assert!(journaled, "a replay adds the line with the colour it got");
+}
+
+#[test]
+fn series_settings_that_do_not_fit_are_refused_before_an_edit() {
+    let mut app = App::new("chart-add-series-invalid");
+    let before = app.host.graph().save();
+    let inputs = period(6);
+    for (name, settings) in [
+        ("color", Settings::new().with("color", 7)),
+        ("colour", Settings::new().with("colour", "#112233")),
+    ] {
+        let add = AddToChart {
+            plugin: SMA,
+            inputs: &inputs,
+            chart: app.chart,
+            pane: PaneChoice::Price,
+            series: LINE,
+            series_settings: &settings,
+            your_defaults: YourDefaults::none(),
+        };
+        let error = app.windows.add_to_chart(&mut app.host, &add).unwrap_err();
+        let AddToChartError::InvalidSeries(invalid) = &error else {
+            panic!("{name} is refused: {error:?}");
+        };
+        let names: Vec<&str> = invalid.iter().map(|value| value.name.as_str()).collect();
+        assert_eq!(names, [name], "the setting that doesn't fit");
+        let shown = error.to_string();
+        assert!(
+            shown.starts_with("the series: ") && shown.contains(name),
+            "{shown}"
+        );
+    }
+    assert_eq!(
+        app.host.graph().save(),
+        before,
+        "a refused add leaves the graph as it was"
     );
 }

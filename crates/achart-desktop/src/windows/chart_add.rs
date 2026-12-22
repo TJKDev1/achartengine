@@ -40,6 +40,7 @@ impl Windows {
     /// chart, [`AddToChartError::Invalid`] if an input value doesn't fit an input field of the
     /// plugin's schema, [`AddToChartError::NotStarted`] if the node doesn't start,
     /// [`AddToChartError::NoInputFits`] if no series on the chart can feed one of its inputs,
+    /// [`AddToChartError::InvalidSeries`] if a series setting doesn't fit the series kind's,
     /// [`AddToChartError::NothingToDraw`] if its outputs have no `f64` column, and the graph's
     /// or the layout's refusals. Nothing changes then: the checks run before the first edit, and
     /// a refusal after it abandons the group, except with [`AddToChartError::NotTakenBack`].

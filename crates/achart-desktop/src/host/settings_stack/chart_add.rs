@@ -6,14 +6,16 @@
 
 use std::fmt;
 
+mod series_colour;
+
 use achart_abi::Settings;
 use achart_core::{
     AbandonError, ChartId, ColumnType, ConnectError, Graph, LayerScope, Node, NodeDescription,
     NodeError, NodeId, OutputPort, Owner, Placement, Series, SeriesId, SettingsLayer,
 };
 use achart_host::manifest::{Manifest, Role};
-use achart_host::settings_schema::SettingsSchema;
-use achart_host::{InvalidValue, check_input_values};
+use achart_host::settings_schema::{Problem, SettingsSchema};
+use achart_host::{InvalidValue, ValueProblem, check_input_values};
 use achart_view::LayoutError;
 
 use super::{Pending, StackError, Subject, YourDefaults, encoded, layer_bytes, own_target};
@@ -39,6 +41,14 @@ pub struct AddToChart<'a> {
     /// `chart.line`. It must be loaded, and take the column in a `column` setting, as the line
     /// does.
     pub series: &'a str,
+    /// Values for the settings of each new series, such as `line_style = "dotted"`, over what its
+    /// stack resolves to. They become its own settings layer, as `inputs` do the node's. The add
+    /// sets `column` itself.
+    ///
+    /// A series whose colour neither these nor any layer sets takes the series colour the fewest
+    /// series on the chart use, with the dash the theme pairs with it, so two averages look
+    /// apart. That needs a `color` setting whose default is a series colour, as the line has.
+    pub series_settings: &'a Settings,
     /// Your defaults for the plugin, from the preferences file. A workspace with no node of the
     /// plugin copies them when this add makes its first, as opening a catalog's entry does
     /// (ADR 0062), and the node resolves its settings over the copy.
@@ -80,6 +90,9 @@ pub enum AddToChartError {
     UnknownSeries(String),
     /// Input values that don't fit the plugin's settings schema, each with its problem.
     Invalid(Vec<InvalidValue>),
+    /// Series settings that don't fit the settings schema of the series kind, each with its
+    /// problem.
+    InvalidSeries(Vec<InvalidValue>),
     /// The chart isn't in the graph or in an open window.
     NoSuchChart(ChartId),
     /// No output of the chart's series fits the node's input at this index, counting from 0 in
@@ -111,13 +124,10 @@ impl fmt::Display for AddToChartError {
         match self {
             Self::UnknownPlugin(plugin) => write!(f, "no compute plugin `{plugin}` is loaded"),
             Self::UnknownSeries(kind) => write!(f, "no series of kind `{kind}` is loaded"),
-            Self::Invalid(invalid) => {
-                let mut separator = "";
-                for value in invalid {
-                    write!(f, "{separator}{value}")?;
-                    separator = "; ";
-                }
-                Ok(())
+            Self::Invalid(invalid) => write_invalid(f, invalid),
+            Self::InvalidSeries(invalid) => {
+                f.write_str("the series: ")?;
+                write_invalid(f, invalid)
             }
             Self::NoSuchChart(chart) => write!(f, "no open window shows {chart}"),
             Self::NoInputFits(input) => {
@@ -133,6 +143,15 @@ impl fmt::Display for AddToChartError {
             }
         }
     }
+}
+
+fn write_invalid(f: &mut fmt::Formatter<'_>, invalid: &[InvalidValue]) -> fmt::Result {
+    let mut separator = "";
+    for value in invalid {
+        write!(f, "{separator}{value}")?;
+        separator = "; ";
+    }
+    Ok(())
 }
 
 impl std::error::Error for AddToChartError {}
@@ -219,6 +238,13 @@ impl Host {
             .ok_or_else(|| AddToChartError::UnknownSeries(add.series.to_owned()))?;
         if self.graph.chart(add.chart).is_none() {
             return Err(AddToChartError::NoSuchChart(add.chart));
+        }
+        if let Some(schema) = kind.schema() {
+            let invalid = invalid_values(schema, add.series_settings, add.series);
+            if !invalid.is_empty() {
+                return Err(AddToChartError::InvalidSeries(invalid));
+            }
+            let _fits = layer_bytes(add.series_settings)?;
         }
         let mut settings = self.chart_add_settings(add)?;
         // Every column reads the same copy. A plugin with both roles shares one stack.
@@ -355,42 +381,94 @@ impl Host {
         let owner = Owner::Chart(add.chart);
         let mut added = Vec::with_capacity(columns.len());
         for (output, column) in columns {
-            let (settings, settings_version) =
-                self.column_series_settings(add.series, owner, &column)?;
+            let made = self.column_series_settings(add, &column)?;
             let series = Series {
                 kind: add.series.to_owned(),
-                settings,
-                settings_version,
+                settings: made.settings,
+                settings_version: made.version,
                 inputs: vec![output],
                 owner: Some(owner),
                 placements: vec![placement],
             };
             let id = self.graph.add_series(series).map_err(StackError::Series)?;
+            if let (Some(values), Some(version)) = (made.own, made.version) {
+                let layer = SettingsLayer {
+                    scope: LayerScope::Series(id),
+                    version,
+                    values,
+                };
+                let key = own_target(add.series.to_owned(), Subject::Series(id)).key();
+                self.graph
+                    .set_layer(key, layer)
+                    .map_err(StackError::Layer)?;
+            }
             added.push(id);
         }
         Ok(added)
     }
 
-    /// The settings of a series of `kind` owned by `owner` that draws `column`: what its stack
-    /// resolves to with the column on top for a kind with a settings schema, native or plugin,
-    /// or the column alone.
+    /// The settings of the series that `add` draws `column` with: the series settings `add` gives
+    /// and the column, over what the stack resolves to for a kind with a settings schema, native
+    /// or plugin. A colour nobody chose is the chart's least used.
     fn column_series_settings(
         &self,
-        kind: &str,
-        owner: Owner,
+        add: &AddToChart<'_>,
         column: &str,
-    ) -> Result<(Vec<u8>, Option<u32>), StackError> {
-        let top = Settings::new().with("column", column);
-        match self.series_kinds.get(kind).and_then(SeriesKind::schema) {
-            Some(schema) => {
-                let pending = Pending::default();
-                let stack = self.stack_of(kind, Some(owner), None, &pending);
-                let resolved = self.resolve_over(schema, &stack, &pending, &encoded(&top)?)?;
-                Ok((encoded(&resolved.settings)?, Some(schema.version)))
-            }
-            None => Ok((encoded(&top)?, None)),
+    ) -> Result<ColumnSettings, StackError> {
+        let mut own = add.series_settings.clone().with("column", column);
+        let kind = self.series_kinds.get(add.series);
+        let Some(schema) = kind.and_then(SeriesKind::schema) else {
+            return Ok(ColumnSettings {
+                settings: encoded(&own)?,
+                version: None,
+                own: None,
+            });
+        };
+        let pending = Pending::default();
+        let stack = self.stack_of(add.series, Some(Owner::Chart(add.chart)), None, &pending);
+        let resolved = self.resolve_over(schema, &stack, &pending, &encoded(&own)?)?;
+        let mut settings = resolved.settings.clone();
+        for (name, value) in self.least_used_look(add.chart, schema, &resolved).iter() {
+            settings = settings.with(name, value.clone());
+            own = own.with(name, value.clone());
         }
+        // Settings the caller chose are the series' own even where they equal the default, so a
+        // later default doesn't replace them. Without any, the series needs no layer until an
+        // edit reaches it.
+        let chosen = add.series_settings.iter().next().is_some();
+        let own = if chosen { layer_bytes(&own)? } else { None };
+        Ok(ColumnSettings {
+            settings: encoded(&settings)?,
+            version: Some(schema.version),
+            own,
+        })
     }
+}
+
+/// The settings of a series an add makes.
+struct ColumnSettings {
+    settings: Vec<u8>,
+    /// The version of the kind's settings schema, if it has one.
+    version: Option<u32>,
+    /// The series' own layer, if the caller chose any of its settings.
+    own: Option<Vec<u8>>,
+}
+
+/// The values of `settings` that a series of `kind` with `schema` refuses, or has no field for.
+fn invalid_values(schema: &SettingsSchema, settings: &Settings, kind: &str) -> Vec<InvalidValue> {
+    settings
+        .iter()
+        .filter_map(|(name, value)| {
+            let problem = match schema.field(name) {
+                None => Problem::Unknown,
+                Some(field) => field.check_for(Some(value), Some(kind)).err()?,
+            };
+            Some(InvalidValue {
+                name: name.into(),
+                problem: ValueProblem::Invalid(problem),
+            })
+        })
+        .collect()
 }
 
 /// The output that feeds each of `inputs`, a new node's inputs on `chart`: the first output, in

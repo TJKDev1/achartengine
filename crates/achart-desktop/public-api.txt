@@ -44,6 +44,7 @@ pub use achart_desktop::check_windows
 pub enum achart_desktop::AddToChartError
 pub achart_desktop::AddToChartError::Connect(achart_core::graph::error::ConnectError)
 pub achart_desktop::AddToChartError::Invalid(alloc::vec::Vec<achart_host::plugin_catalog::InvalidValue>)
+pub achart_desktop::AddToChartError::InvalidSeries(alloc::vec::Vec<achart_host::plugin_catalog::InvalidValue>)
 pub achart_desktop::AddToChartError::NoInputFits(usize)
 pub achart_desktop::AddToChartError::NoSuchChart(achart_core::chart::ChartId)
 pub achart_desktop::AddToChartError::NotStarted(achart_core::graph::NodeError)
@@ -1995,6 +1996,7 @@ pub achart_desktop::AddToChart::inputs: &'a achart_core::settings::Settings
 pub achart_desktop::AddToChart::pane: achart_desktop::PaneChoice
 pub achart_desktop::AddToChart::plugin: &'a str
 pub achart_desktop::AddToChart::series: &'a str
+pub achart_desktop::AddToChart::series_settings: &'a achart_core::settings::Settings
 pub achart_desktop::AddToChart::your_defaults: achart_desktop::YourDefaults<'a>
 impl<'a> core::clone::Clone for achart_desktop::AddToChart<'a>
 pub fn achart_desktop::AddToChart<'a>::clone(&self) -> Self
@@ -3473,6 +3475,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::OpenedEntry
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::OpenedEntry
 pub struct achart_desktop::PaletteAdd<'a>
 pub achart_desktop::PaletteAdd::series: &'a str
+pub achart_desktop::PaletteAdd::series_settings: &'a achart_core::settings::Settings
 impl<'a> core::clone::Clone for achart_desktop::PaletteAdd<'a>
 pub fn achart_desktop::PaletteAdd<'a>::clone(&self) -> Self
 impl<'a> core::fmt::Debug for achart_desktop::PaletteAdd<'a>

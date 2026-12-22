@@ -30,6 +30,9 @@ pub struct PaletteAdd<'a> {
     /// The kind of series that draws each `f64` column of the node's outputs, such as
     /// `chart.line`, as [`AddToChart::series`] takes it.
     pub series: &'a str,
+    /// Values for the settings of each of those series, as [`AddToChart::series_settings`] takes
+    /// them.
+    pub series_settings: &'a Settings,
 }
 
 /// What [`PaletteLayer::apply_add`] did.
@@ -102,11 +105,23 @@ pub(super) struct Preview {
     plugin: String,
     inputs: Settings,
     place: PanePlace,
+    /// The series kind and series settings it was added with.
+    series: String,
+    series_settings: Settings,
 }
 
 impl Preview {
-    fn shows(&self, plugin: &str, inputs: &Settings, place: PanePlace) -> bool {
-        self.plugin == plugin && self.inputs == *inputs && self.place == place
+    /// Whether the preview is what an add of these would make.
+    fn shows(
+        &self,
+        (plugin, inputs, place): (&str, &Settings, PanePlace),
+        add: &PaletteAdd<'_>,
+    ) -> bool {
+        self.plugin == plugin
+            && self.inputs == *inputs
+            && self.place == place
+            && self.series == add.series
+            && self.series_settings == *add.series_settings
     }
 }
 
@@ -260,7 +275,7 @@ impl PaletteLayer {
         if let Some(preview) = self
             .preview
             .as_ref()
-            .filter(|p| p.shows(plugin, inputs, place))
+            .filter(|p| p.shows((plugin, inputs, place), add))
         {
             return Ok(PaletteAdded::Previewed(preview.added.clone()));
         }
@@ -291,6 +306,8 @@ impl PaletteLayer {
             plugin: plugin.to_owned(),
             inputs: inputs.clone(),
             place,
+            series: add.series.to_owned(),
+            series_settings: add.series_settings.clone(),
         });
         Ok(PaletteAdded::Previewed(added))
     }
@@ -332,7 +349,10 @@ impl PaletteLayer {
         add: &PaletteAdd<'_>,
     ) -> Result<PaletteAdded, PaletteAddError> {
         self.forget_another_graphs_preview(host);
-        if let Some(preview) = self.preview.take_if(|p| p.shows(plugin, inputs, place)) {
+        if let Some(preview) = self
+            .preview
+            .take_if(|p| p.shows((plugin, inputs, place), add))
+        {
             host.graph_mut().end_group();
             host.previewing = false;
             self.same_content = None;
@@ -413,6 +433,7 @@ pub(super) fn to_chart<'a>(
             PanePlace::New => PaneChoice::New,
         },
         series: add.series,
+        series_settings: add.series_settings,
         your_defaults: defaults.as_your_defaults(),
     }
 }

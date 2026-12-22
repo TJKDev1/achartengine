@@ -238,7 +238,10 @@ impl App {
     }
 
     fn apply(&mut self, effect: &PaletteEffect) -> Option<Result<PaletteAdded, PaletteAddError>> {
-        let add = PaletteAdd { series: LINE };
+        let add = PaletteAdd {
+            series: LINE,
+            series_settings: &Settings::new(),
+        };
         self.layer
             .apply_add(&mut self.windows, &mut self.host, effect, &add)
     }
@@ -594,16 +597,22 @@ fn a_parsed_add_row_adds_without_a_preview() {
     assert!(app.smas().is_empty(), "one step");
 }
 
+/// Saves your defaults for `id`: its schema's defaults as `change` leaves them.
+fn set_your_defaults(app: &mut App, id: &str, change: impl FnOnce(Settings) -> Settings) {
+    let schema = app.host.schema_of(id).unwrap().clone();
+    let defaults = change(schema.defaults());
+    app.host
+        .preferences_mut()
+        .unwrap()
+        .set_plugin(id, &schema, defaults)
+        .unwrap();
+}
+
 #[test]
 fn an_add_takes_your_defaults() {
     let mut app = App::new("palette-add-defaults");
     app.open_and_type("");
-    let schema = app.host.schema_of(SMA).unwrap().clone();
-    app.host
-        .preferences_mut()
-        .unwrap()
-        .set_plugin(SMA, &schema, schema.defaults().with("period", 30))
-        .unwrap();
+    set_your_defaults(&mut app, SMA, |defaults| defaults.with("period", 30));
     let add = PaletteEffect::Activate(PaletteAction::AddPlugin {
         plugin: SMA.into(),
         inputs: Settings::new(),
@@ -611,25 +620,18 @@ fn an_add_takes_your_defaults() {
     });
     let kind = "indicator.line";
     app.host.add_native_series(kind, || Box::new(Line)).unwrap();
-    let schema = app.host.schema_of(kind).unwrap().clone();
-    app.host
-        .preferences_mut()
-        .unwrap()
-        .set_plugin(
-            kind,
-            &schema,
-            schema
-                .defaults()
-                .with("color", "#112233")
-                .with("column", "half"),
-        )
-        .unwrap();
+    set_your_defaults(&mut app, kind, |defaults| {
+        defaults.with("color", "#112233").with("column", "half")
+    });
     let before = app.state();
     let Some(Ok(PaletteAdded::Added(added))) = app.layer.apply_add(
         &mut app.windows,
         &mut app.host,
         &add,
-        &PaletteAdd { series: kind },
+        &PaletteAdd {
+            series: kind,
+            series_settings: &Settings::new(),
+        },
     ) else {
         panic!("an add");
     };
@@ -1129,4 +1131,69 @@ fn a_new_graph_forgets_the_old_ones_preview() {
         "there is none to take back"
     );
     assert!(!app.layer.is_previewing());
+}
+
+#[test]
+fn the_preview_shows_the_colour_the_add_uses() {
+    let mut app = App::new("palette-row-colour");
+    app.open_and_type("");
+    let colour = |app: &App| {
+        let line = app.host.graph().series_in_order().last().unwrap().1;
+        let settings = Settings::decode(&line.settings).unwrap();
+        settings.str("color").unwrap().to_owned()
+    };
+    let inputs = Settings::new().with("period", 7);
+    let picked = PaletteEffect::Activate(PaletteAction::AddPlugin {
+        plugin: SMA.into(),
+        inputs: inputs.clone(),
+        place: PanePlace::New,
+    });
+    for (expected, preview_ends_first) in [
+        ("{color.line}", false),
+        ("{color.series-2}", false),
+        ("{color.series-3}", true),
+    ] {
+        let _previewed = app
+            .apply(&preview_row(SMA, inputs.clone()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(colour(&app), expected, "the preview");
+        if preview_ends_first {
+            app.layer
+                .before_outside_edit(&mut app.windows, &mut app.host)
+                .unwrap();
+        }
+        let _added = app.apply(&picked).unwrap().unwrap();
+        assert_eq!(colour(&app), expected, "the add");
+    }
+}
+
+#[test]
+fn a_preview_with_other_series_settings_is_not_the_add() {
+    let mut app = App::new("palette-row-series-settings");
+    app.open_and_type("");
+    let inputs = Settings::new().with("period", 7);
+    let _previewed = app
+        .apply(&preview_row(SMA, inputs.clone()))
+        .unwrap()
+        .unwrap();
+    let picked = PaletteEffect::Activate(PaletteAction::AddPlugin {
+        plugin: SMA.into(),
+        inputs,
+        place: PanePlace::New,
+    });
+    let dotted = PaletteAdd {
+        series: LINE,
+        series_settings: &Settings::new().with("line_style", "dotted"),
+    };
+    let Some(Ok(PaletteAdded::Added(added))) =
+        app.layer
+            .apply_add(&mut app.windows, &mut app.host, &picked, &dotted)
+    else {
+        panic!("an add");
+    };
+    let line = app.host.graph().series(added.series[0]).unwrap();
+    let settings = Settings::decode(&line.settings).unwrap();
+    assert_eq!(settings.str("line_style"), Ok("dotted"));
+    assert_eq!(app.smas().len(), 1, "in place of the preview");
 }
