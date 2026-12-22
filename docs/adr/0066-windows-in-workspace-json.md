@@ -506,6 +506,24 @@ A `Viewport` may have a fixed y range, which `Latest` has no place for, so a ran
 linked charts each follow their own newest bar at their own width. A chart's panes share its x
 scale, so they move as one.
 
+**Starting.** An app sets an open chart's range with `Windows::set_range`, which is no undo step.
+`Windows::set_starting_range` says which range a chart gets when nobody gives it one: a chart the
+shell opens or splits off, and one an undo brings back, whose range the history doesn't hold. It is
+`All` until the app sets it.
+
+A chart whose symbol or timeframe changes goes to the starting range if it was on a `Fixed` one,
+since the new rows may not reach those times, or may fill them with thousands of bars. So a new
+symbol or timeframe opens on its recent bars, as achart-app asks, and a user who compares symbols at
+one date pans back in each. A `Latest` chart keeps its width, which the user may have picked, and
+shows the new rows at it. A new timeframe on bars less than a pixel apart is the exception, and that
+chart starts over too: bars that close can't be told apart, so nobody picked the width to read them
+at.
+
+`Windows` keeps the symbol and timeframe each chart's range belongs to and compares them with the
+graph's, in every window, when one draws or takes input. That covers every way they change: its own
+calls, `Host::open_entry`, a linked chart, an undo and a redo. An edit that is taken back before the
+next frame, as when a source refuses the symbol, moves nothing.
+
 **The label gutters.** How many bars fit depends on the plot's width, which depends on the widest
 value label, which depends on the bars in view. A measured draw lays its panes out again when the
 gutters change under a `Latest` range. A gutter grows at once, so the second pass settles
