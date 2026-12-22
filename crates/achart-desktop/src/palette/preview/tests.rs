@@ -1130,3 +1130,19 @@ fn a_new_graph_forgets_the_old_ones_preview() {
     );
     assert!(!app.layer.is_previewing());
 }
+
+#[test]
+fn a_new_graph_does_not_count_as_showing_the_old_ones_preview() {
+    let mut app = App::new("palette-row-again-in-new-graph");
+    app.open_and_type("");
+    let saved = app.host.graph().save();
+    let row = preview_row(SMA, Settings::new());
+    let first = app.apply(&row).unwrap().unwrap();
+    assert!(matches!(first, PaletteAdded::Previewed(_)), "{first:?}");
+    let _loaded = app.host.run_loaded(&saved).unwrap();
+    // The tests' source doesn't load from a save, so the new graph's chart can't take the row.
+    let again = app.apply(&row).unwrap().unwrap();
+    assert!(matches!(again, PaletteAdded::NotPreviewed), "{again:?}");
+    assert!(app.smas().is_empty());
+    assert!(!app.layer.is_previewing());
+}

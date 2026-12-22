@@ -243,3 +243,41 @@ fn a_plugin_that_could_reach_outside_the_graph_waits_for_a_pick() {
         assert_eq!(!shown.is_empty(), previewed, "{permission:?}");
     }
 }
+
+#[test]
+fn an_open_form_starts_no_row_preview() {
+    let adds = plugins();
+    let sources = Sources {
+        add_plugins: &adds,
+        ..Sources::default()
+    };
+    let (history, theme) = (History::new(), dark_theme());
+    let (ctx, draw) = (qctx(&sources, &history, NOW), draw_ctx(&theme));
+    let mut palette = searching(&ctx, &draw);
+    // Before the row has rested.
+    drop(palette.input(&named_key(NamedKey::Enter), &ctx, &draw));
+    assert!(matches!(palette.level(), PaletteLevel::Form { .. }));
+    drop(palette.input(&named_key(NamedKey::Tab), &ctx, &draw));
+    let later = palette.tick(&at(&ctx, RESTED + PREVIEW_REST_NANOS));
+    assert!(previews(&later).is_empty(), "the form previews: {later:?}");
+}
+
+#[test]
+fn another_action_ends_the_preview_of_a_row_that_stays_selected() {
+    with_preview(|mut palette, ctx, _| {
+        let before = palette.state.row_preview.clone();
+        let other = PaletteEffect::Activate(PaletteAction::AddPlugin {
+            plugin: String::from("achart.rsx"),
+            inputs: achart_core::Settings::new(),
+            place: PanePlace::New,
+        });
+        let effects = palette.follow_selection(before, vec![other.clone()], ctx);
+        assert_eq!(effects, [PaletteEffect::AbandonPreview, other]);
+        assert!(palette.undo_pressed().is_empty(), "it is over");
+        assert!(
+            palette
+                .tick(&at(ctx, RESTED + PREVIEW_REST_NANOS))
+                .is_empty()
+        );
+    });
+}

@@ -70,6 +70,8 @@ fn an_alias_sets_its_input_and_values_fill_the_others() {
         ("SMA 50 new pane", Some((false, "sma", 50))),
         ("sma period=50", Some((false, "sma", 50))),
         ("sma 50 type=ema", Some((false, "ema", 50))),
+        // `period` already has its value, so no field is left for the 20.
+        ("sma period=50 20", None),
         ("sma", Some((true, "sma", 14))),
         ("sm", Some((true, "sma", 14))),
         ("ema 50", Some((false, "ema", 50))),
@@ -142,4 +144,24 @@ fn an_input_alias_that_names_a_symbol_ranks_below_it() {
     let rows = build_rows(None, "sma", &qctx(&sources, &history, 100)).rows;
     let titles: Vec<&str> = rows.iter().map(|row| row.title.as_str()).collect();
     assert_eq!(titles, ["SMA/USD", "Moving average"]);
+}
+
+#[test]
+fn the_better_match_of_a_name_and_an_input_alias_sets_the_inputs() {
+    // The alias sets type `sma`; the plugin's own name leaves the default, `ema`.
+    // In the last case both are exact matches of an alias, and the plugin's own wins the tie.
+    for (own, alias, kind) in [
+        ("smart", "sma", "sma"),
+        ("sma", "smart", "ema"),
+        ("sma", "sma", "ema"),
+    ] {
+        let mut plugin = moving_average();
+        plugin.aliases = vec![String::from(own)];
+        plugin.input_aliases[0].alias = String::from(alias);
+        let row = rows_of(plugin, "sma").remove(0);
+        let PaletteAction::OpenAddForm { inputs, .. } = row.action else {
+            panic!("a form for {own} and {alias}");
+        };
+        assert_eq!(inputs.str("type"), Ok(kind), "own {own}, input {alias}");
+    }
 }
