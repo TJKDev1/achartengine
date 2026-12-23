@@ -16,7 +16,7 @@ use crate::testing::Kinds;
 const PLAIN_INK: Paint = Paint::Token(ColorToken::Background);
 
 /// The y and the colour of each last-price line, checking that it is dashed and spans `x`.
-fn price_lines(commands: &[Command], x: [f32; 2]) -> Vec<(f32, Paint)> {
+pub(super) fn price_lines(commands: &[Command], x: [f32; 2]) -> Vec<(f32, Paint)> {
     let mut lines = Vec::new();
     for command in commands {
         let Command::Segments { stroke, segments } = command else {
@@ -84,13 +84,6 @@ fn with_last_values(columns: &[&str]) -> (Graph, ShownChart, Vec<SeriesId>) {
     let (graph, mut chart, series) = shown(10, columns);
     chart.view.set_last_values(LastValues::default());
     (graph, chart, series)
-}
-
-/// Puts the chart's one axis on the fixed range from `low` to `high`.
-fn fix_axis(chart: &mut Chart, low: f64, high: f64) {
-    let axis = *chart.panes.axis(AXIS).unwrap();
-    let y = YRange::Fixed(Span::new(low, high));
-    chart.panes.set_axis(YAxis { y, ..axis }).unwrap();
 }
 
 /// A chart of one line of `closes`, drawing the last values. `None` is a missing close.
@@ -504,19 +497,21 @@ fn a_tag_covers_a_label_as_far_as_their_edges_overlap() {
 }
 
 #[test]
-fn a_tag_leaves_out_a_label_of_the_next_pane() {
-    let (mut graph, mut chart) = two_pane_chart();
-    // The panes meet at pixel 74, where the lower one labels the top of its range.
-    let lower = chart.chart.panes.panes()[1].axes[0];
-    let y = YRange::Fixed(Span::new(0.0, 100.0));
-    chart.chart.panes.set_axis(YAxis { y, ..lower }).unwrap();
-    fix_axis(&mut chart.chart, 10.0, 20.0);
-    let commands = chart.draw(&mut graph, SIZE).unwrap();
-    assert!(labels(&commands).contains(&"100"), "without tags");
-    chart.view.set_last_values(LastValues::default());
-    let commands = chart.draw(&mut graph, SIZE).unwrap();
-    assert_eq!(tags(&commands)[0].rect.y, 56.0, "at the top pane's bottom");
-    assert!(!labels(&commands).contains(&"100"), "{commands:?}");
+fn a_label_the_line_between_panes_would_strike_is_left_out() {
+    // The panes meet at pixel 74, and the lower one shows 50 over its 50 pixels. A label is 14
+    // pixels tall, so 100 is struck when it is less than 7 pixels under the line.
+    for (top, is_struck) in [(100.0, true), (106.5, true), (107.0, false)] {
+        let (mut graph, mut chart) = two_pane_chart();
+        let lower = chart.chart.panes.panes()[1].axes[0];
+        let y = YRange::Fixed(Span::new(top - 50.0, top));
+        chart.chart.panes.set_axis(YAxis { y, ..lower }).unwrap();
+        fix_axis(&mut chart.chart, 1000.0, 2000.0);
+        let commands = chart.draw(&mut graph, SIZE).unwrap();
+        let shown = labels(&commands);
+        assert_eq!(shown.contains(&"100"), !is_struck, "up to {top}: {shown:?}");
+        assert!(!shown.contains(&"1,000"), "the upper pane's lowest");
+        assert!(shown.contains(&"2,000"), "at the top of the chart");
+    }
 }
 
 #[test]

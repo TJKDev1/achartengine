@@ -12,6 +12,11 @@ use super::flow::Flow;
 use super::http::{ACCEPT_EVENT_STREAM, HttpJob, READ_CHUNK, start_response, status_of};
 use super::{EventReport, LiveStream, Outbox, Report, failed};
 
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub(super) use windows::interruptible_agent;
+
 /// What an event stream's thread needs.
 pub(super) struct Thread {
     pub(super) id: u64,
@@ -84,4 +89,11 @@ impl Thread {
             event,
         });
     }
+}
+
+/// An agent with `config` whose shutdown ends a read that already waits. Outside Windows ureq's
+/// own agent does that.
+#[cfg(not(windows))]
+pub(super) fn interruptible_agent(config: &ureq::config::Config) -> ureq::Agent {
+    config.new_agent()
 }

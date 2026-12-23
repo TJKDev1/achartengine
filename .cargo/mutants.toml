@@ -147,13 +147,15 @@ exclude_re = [
 # pass untested. The test jobs run them: `client/windows/tests.rs` on Windows, and the client's
 # tests against a real socket on macOS. The same holds for the desktop host's channel server
 # (`dev_channel/windows.rs` and `dev_channel/unix/getpeereid.rs`): its Windows code is checked by
-# the Windows build, and its tests run against real sockets on macOS. `net/link/windows.rs`, which
-# ends a WebSocket's blocked read, is tested by the network's tests on Windows.
+# the Windows build, and its tests run against real sockets on macOS. On Windows the network's
+# tests run `net/interrupt/windows.rs`, which ends a blocked read, and
+# `net/event_stream/windows.rs`, which opens an event stream's connection.
 exclude_globs = [
   "crates/achart-dev-channel/src/client/windows.rs",
   "crates/achart-dev-channel/src/client/unix/getpeereid.rs",
   "crates/achart-desktop/src/dev_channel/windows.rs",
-  "crates/achart-desktop/src/net/link/windows.rs",
+  "crates/achart-desktop/src/net/event_stream/windows.rs",
+  "crates/achart-desktop/src/net/interrupt/windows.rs",
   "crates/achart-desktop/src/dev_channel/unix/getpeereid.rs",
   # Builds only on Windows too, where its tests send real windows the session's messages.
   "crates/achart-desktop/src/window/session_end.rs",
