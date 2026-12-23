@@ -25,7 +25,7 @@ use crate::net::Wake;
 mod connection;
 mod inbox;
 #[cfg(unix)]
-mod unix;
+pub(crate) mod unix;
 #[cfg(unix)]
 use unix as platform;
 #[cfg(windows)]

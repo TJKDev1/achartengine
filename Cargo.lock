@@ -89,6 +89,7 @@ dependencies = [
  "rfd",
  "rustls",
  "rustls-platform-verifier",
+ "security-framework",
  "tungstenite",
  "ureq",
  "windows-sys 0.61.2",

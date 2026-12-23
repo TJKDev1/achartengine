@@ -53,6 +53,7 @@
 //!
 //! Like the frontend, the crate is native only and stays out of the `wasm32` checks (D1).
 
+mod cache_key;
 mod clipboard;
 mod dev_channel;
 mod dialog;
@@ -62,6 +63,8 @@ mod form;
 mod grants_file;
 mod host;
 mod install;
+#[cfg(any(target_os = "macos", test))]
+mod keychain;
 mod keymap;
 mod locks;
 mod net;
@@ -101,6 +104,7 @@ pub use achart_workspace::{
     FramePosition, FrameSize, MAX_WINDOW_KEY, ReadWarning, SavedTheme, SavedWindow, THEME_PLUGIN,
     ThemeScope, ViewportProblem, WindowFrame, WindowsError, check_windows,
 };
+pub use cache_key::{CacheKeyError, ModuleCacheKey, module_cache_key};
 pub use dev_channel::{DevChannel, DevChannelError, HELLO_WITHIN, MAX_CONNECTIONS, OUT_FOLDER};
 pub use dialog::{
     Answer, Answered, Confirm, ConfirmId, ConfirmStyle, DialogError, DialogPart, DialogResponse,
