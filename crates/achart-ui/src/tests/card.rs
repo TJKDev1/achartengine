@@ -138,6 +138,10 @@ fn a_card_acts_on_events_where_it_is_drawn() {
     assert_eq!(card.ui().hovered(), Some(Key(1)));
     input(&mut card, &moved(113.0, 118.0));
     assert_eq!(card.ui().hovered(), Some(Key(2)), "28 further down");
+    for (x, y) in [(110.0, 87.0), (113.0, 84.0)] {
+        input(&mut card, &moved(x, y));
+        assert_eq!(card.ui().hovered(), None, "the card's padding at {x}, {y}");
+    }
     for phase in [TouchPhase::Started, TouchPhase::Ended] {
         let did = input(&mut card, &touch(phase, 1, 113.0, 87.0));
         let sent = usize::from(phase == TouchPhase::Ended);
