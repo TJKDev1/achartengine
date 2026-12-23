@@ -835,6 +835,7 @@ fn a_failed_node_starts_over_with_a_reset() {
             message: "probe failed".to_owned(),
         },
     };
+    assert_eq!(error.node(), flaky_id);
     assert_eq!(graph.step(NOW), Err(vec![error]), "the failure is reported");
     assert_eq!(after.seen().len(), 1, "nothing reached the node after it");
     assert_eq!(other_probe.seen().len(), 2, "the other branch kept going");
@@ -907,6 +908,7 @@ fn bad_changes_are_reported_and_the_good_ones_before_them_kept() {
         graph.connect(node.output(0), after.input(0)).unwrap();
 
         assert_eq!(graph.step(NOW), Err(vec![error.clone()]), "{error}");
+        assert_eq!(error.node(), id, "{error}: which node");
         assert_eq!(graph.output(node.output(0)), kept.as_ref(), "{error}: kept");
         let reached: Vec<Vec<Change>> = kept.into_iter().map(|d| vec![Change::Reset(d)]).collect();
         assert_eq!(probe.seen(), reached, "{error}: what reached the next node");

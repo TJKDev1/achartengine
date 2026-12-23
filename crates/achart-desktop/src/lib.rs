@@ -56,12 +56,14 @@
 mod clipboard;
 mod dev_channel;
 mod dialog;
+mod disk;
 mod folder_dialog;
 mod form;
 mod grants_file;
 mod host;
 mod install;
 mod keymap;
+mod locks;
 mod net;
 mod palette;
 mod palette_history;

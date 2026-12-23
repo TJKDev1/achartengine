@@ -1,5 +1,5 @@
-//! Adding a plugin's node from the palette, and previewing it while its form's values change
-//! (ADR 0075).
+//! Adding a plugin's node from the palette, and previewing it while its row is selected or its
+//! form's values change (ADR 0075).
 //!
 //! A contained plugin's form adds its node in an undo group the host leaves open, and adds it
 //! again as the values change: [`PaletteEffect::UpdatePreview`]. Add closes the group, so the
@@ -7,15 +7,22 @@
 //! [`PaletteEffect::AbandonPreview`]. An edit from outside the palette abandons it first, which
 //! the app asks for with [`PaletteLayer::before_outside_edit`]. Any other plugin's form adds its
 //! node once, on Add, without a preview: [`PaletteAction::AddPlugin`] with no group open.
+//!
+//! The selected Add row previews the same way, with [`PaletteEffect::PreviewRow`], but the user
+//! hasn't picked the plugin yet. So a row's preview needs more than a contained plugin: one that
+//! can't reach anything outside the graph, with every permission it asks for granted.
 
 use core::fmt;
 
 use achart_abi::palette::PanePlace;
-use achart_core::{AbandonError, ChartId, Settings};
+use achart_core::{AbandonError, ChartId, NodeId, SavedGraph, Settings};
 use achart_palette::{PaletteAction, PaletteEffect, is_contained};
 
 use super::PaletteLayer;
-use crate::{AddToChart, AddToChartError, AddedToChart, Host, PaneChoice, SavedDefaults, Windows};
+use crate::{
+    AddToChart, AddToChartError, AddedToChart, DesktopError, Host, PaneChoice, SavedDefaults,
+    Windows,
+};
 
 /// What the app gives the layer to add a plugin's node from the palette.
 #[derive(Clone, Copy, Debug)]
@@ -28,8 +35,12 @@ pub struct PaletteAdd<'a> {
 /// What [`PaletteLayer::apply_add`] did.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PaletteAdded {
-    /// The chart shows the node in an undo group that stays open while the form does.
+    /// The chart shows the node in an undo group that stays open while the row is selected or
+    /// the form is open.
     Previewed(AddedToChart),
+    /// The selected row isn't previewed: its plugin may not run before the user picks it, or the
+    /// chart can't take the add. The user asked for nothing yet, so the app says nothing.
+    NotPreviewed,
     /// The node is added, as one undo step.
     Added(AddedToChart),
     /// The preview was abandoned, or no preview was open.
@@ -62,9 +73,31 @@ impl fmt::Display for PaletteAddError {
 
 impl std::error::Error for PaletteAddError {}
 
+/// The graph before a preview, to tell whether taking the preview back left anything changed.
+#[derive(Clone, Debug, PartialEq)]
+struct Before {
+    graph: SavedGraph,
+    /// The layer's [`content_revision`](PaletteLayer::content_revision) then.
+    content: u64,
+}
+
+/// A revision of the graph at which the user has what they had before a preview, because it is
+/// open or was taken back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct SameContent {
+    revision: u64,
+    /// The layer's [`content_revision`](PaletteLayer::content_revision) before the preview.
+    content: u64,
+    /// [`Host::graphs_opened`] then.
+    graph: u64,
+}
+
 /// The preview a layer holds: what it added and the values it added it with.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Preview {
+    before: Box<Before>,
+    /// [`Host::graphs_opened`] when it was added.
+    graph: u64,
     added: AddedToChart,
     plugin: String,
     inputs: Settings,
@@ -83,6 +116,8 @@ impl PaletteLayer {
     ///
     /// - [`PaletteEffect::UpdatePreview`] adds the node to the chart the palette opened over,
     ///   in an undo group it leaves open, after taking back the preview it replaces.
+    /// - [`PaletteEffect::PreviewRow`] does the same for the selected row, if its plugin can do
+    ///   nothing outside the graph, and otherwise answers [`PaletteAdded::NotPreviewed`].
     /// - [`PaletteAction::AddPlugin`] closes the preview's group if it shows the same values,
     ///   and otherwise adds the node as one undo step.
     /// - [`PaletteEffect::AbandonPreview`] takes the preview back.
@@ -113,6 +148,11 @@ impl PaletteLayer {
                 inputs,
                 place,
             } => self.preview(windows, host, (plugin, inputs, *place), add),
+            PaletteEffect::PreviewRow {
+                plugin,
+                inputs,
+                place,
+            } => self.preview_row(windows, host, (plugin, inputs, *place), add),
             PaletteEffect::Activate(PaletteAction::AddPlugin {
                 plugin,
                 inputs,
@@ -139,6 +179,9 @@ impl PaletteLayer {
     /// edit doesn't join the preview's group (ADR 0075). The form stays open, and adds the
     /// node on Add. Returns whether there was a preview.
     ///
+    /// Call it before a save too, autosave or the user's own: [`Host::save_workspace`] refuses
+    /// to write a workspace while a preview is open.
+    ///
     /// For a symbol from the bus, call it from the `before_edit` hook you pass to
     /// [`Windows::receive`]. `receive` runs the hook only when a symbol is about to change a chart.
     ///
@@ -157,7 +200,49 @@ impl PaletteLayer {
         Ok(had)
     }
 
-    /// Whether the chart shows a preview of the palette's form.
+    /// Takes the preview back if its node is among those that failed in `stepped`, the result
+    /// of [`Host::step`], and returns whether it did. The app calls it after each step. The box
+    /// stays open, and its row or form stays without a preview.
+    ///
+    /// # Errors
+    ///
+    /// [`PaletteAddError::NotTakenBack`] if the preview couldn't be taken back.
+    pub fn after_step(
+        &mut self,
+        windows: &mut Windows,
+        host: &mut Host,
+        stepped: &Result<(), DesktopError>,
+    ) -> Result<bool, PaletteAddError> {
+        let failed = |node: NodeId| match stepped {
+            Err(DesktopError::Step(errors)) => errors.iter().any(|error| error.node() == node),
+            Ok(()) | Err(_) => false,
+        };
+        if self.preview.as_ref().is_some_and(|p| failed(p.added.node)) {
+            self.before_outside_edit(windows, host)
+        } else {
+            Ok(false)
+        }
+    }
+
+    /// [`Graph::revision`](achart_core::Graph::revision), except that a preview doesn't change
+    /// it: neither while it is open nor once it is taken back, if the graph then saves the same
+    /// as before it.
+    ///
+    /// An app that saves when the workspace changed compares this one, so that selecting Add
+    /// rows causes no save. Any other edit, before or after the preview ends, gives a number this
+    /// hasn't given before for the graph.
+    #[must_use]
+    pub fn content_revision(&self, host: &Host) -> u64 {
+        let revision = host.graph().revision();
+        match self.same_content {
+            Some(same) if same.revision == revision && same.graph == host.graphs_opened => {
+                same.content
+            }
+            Some(_) | None => revision,
+        }
+    }
+
+    /// Whether the chart shows a preview of the palette's selected row or form.
     #[must_use]
     pub const fn is_previewing(&self) -> bool {
         self.preview.is_some()
@@ -171,6 +256,7 @@ impl PaletteLayer {
         (plugin, inputs, place): (&str, &Settings, PanePlace),
         add: &PaletteAdd<'_>,
     ) -> Result<PaletteAdded, PaletteAddError> {
+        self.forget_another_graphs_preview(host);
         if let Some(preview) = self
             .preview
             .as_ref()
@@ -185,16 +271,54 @@ impl PaletteLayer {
         let chart = self.chart(windows)?;
         let defaults = host.saved_defaults(plugin);
         let to_chart = to_chart(add, chart, (plugin, inputs, place), &defaults);
-        let added = windows
-            .begin_add(host, &to_chart)
-            .map_err(PaletteAddError::Add)?;
+        let before = Box::new(Before {
+            graph: host.graph().save(),
+            content: self.content_revision(host),
+        });
+        let added = match windows.begin_add(host, &to_chart) {
+            Ok(added) => added,
+            Err(error) => {
+                self.note_if_unchanged(host, &before);
+                return Err(PaletteAddError::Add(error));
+            }
+        };
+        host.previewing = true;
+        self.same_content = Some(SameContent::now(host, &before));
         self.preview = Some(Preview {
+            before,
+            graph: host.graphs_opened,
             added: added.clone(),
             plugin: plugin.to_owned(),
             inputs: inputs.clone(),
             place,
         });
         Ok(PaletteAdded::Previewed(added))
+    }
+
+    /// Shows what the selected row would add, if its plugin may run before the user picks it.
+    fn preview_row(
+        &mut self,
+        windows: &mut Windows,
+        host: &mut Host,
+        row: (&str, &Settings, PanePlace),
+        add: &PaletteAdd<'_>,
+    ) -> Result<PaletteAdded, PaletteAddError> {
+        if !host.may_preview_unpicked(row.0) {
+            self.abandon(windows, host)?;
+            return Ok(PaletteAdded::NotPreviewed);
+        }
+        match self.preview(windows, host, row, add) {
+            Err(
+                error @ (PaletteAddError::NotTakenBack(_)
+                | PaletteAddError::Add(AddToChartError::NotTakenBack { .. })),
+            ) => Err(error),
+            Err(
+                PaletteAddError::NoChart
+                | PaletteAddError::NotContained(_)
+                | PaletteAddError::Add(_),
+            ) => Ok(PaletteAdded::NotPreviewed),
+            Ok(previewed) => Ok(previewed),
+        }
     }
 
     /// Adds the node with `inputs` at `place`: closes the preview's group if it shows them, and
@@ -207,8 +331,11 @@ impl PaletteLayer {
         (plugin, inputs, place): (&str, &Settings, PanePlace),
         add: &PaletteAdd<'_>,
     ) -> Result<PaletteAdded, PaletteAddError> {
+        self.forget_another_graphs_preview(host);
         if let Some(preview) = self.preview.take_if(|p| p.shows(plugin, inputs, place)) {
             host.graph_mut().end_group();
+            host.previewing = false;
+            self.same_content = None;
             return Ok(PaletteAdded::Added(preview.added));
         }
         self.abandon(windows, host)?;
@@ -227,12 +354,27 @@ impl PaletteLayer {
         windows: &mut Windows,
         host: &mut Host,
     ) -> Result<(), PaletteAddError> {
-        if self.preview.take().is_none() {
+        self.forget_another_graphs_preview(host);
+        let Some(preview) = self.preview.take() else {
             return Ok(());
-        }
+        };
+        host.previewing = false;
         windows
             .abandon_add(host)
-            .map_err(PaletteAddError::NotTakenBack)
+            .map_err(PaletteAddError::NotTakenBack)?;
+        self.note_if_unchanged(host, &preview.before);
+        Ok(())
+    }
+
+    /// Notes that the user has what they had `before` a preview, if the graph saves the same.
+    fn note_if_unchanged(&mut self, host: &Host, before: &Before) {
+        let unchanged = host.graph().save() == before.graph;
+        self.same_content = unchanged.then(|| SameContent::now(host, before));
+    }
+
+    /// Forgets a preview whose graph the host replaced, as opening a workspace does.
+    fn forget_another_graphs_preview(&mut self, host: &Host) {
+        self.preview.take_if(|p| p.graph != host.graphs_opened);
     }
 
     /// The chart the palette opened over: the one its window focuses.
@@ -241,6 +383,17 @@ impl PaletteLayer {
             .and_then(|key| windows.window(key))
             .and_then(crate::ChartWindow::focus)
             .ok_or(PaletteAddError::NoChart)
+    }
+}
+
+impl SameContent {
+    /// The graph as `host` has it, which holds what it held `before`.
+    fn now(host: &Host, before: &Before) -> Self {
+        Self {
+            revision: host.graph().revision(),
+            content: before.content,
+            graph: host.graphs_opened,
+        }
     }
 }
 

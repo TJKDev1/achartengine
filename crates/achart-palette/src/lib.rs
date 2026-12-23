@@ -48,7 +48,7 @@ pub use plan::{
 };
 pub use policy::{
     ContainmentReason, containment_rejection, has_network, is_contained, is_sensitive_command,
-    is_sensitive_plugin,
+    is_sensitive_plugin, previews_before_a_pick,
 };
 pub use query::{
     FieldScope, IntentAction, IntentContext, IntentRow, Intents, NoIntents, ParsedAdd,
@@ -69,11 +69,11 @@ pub use routing::{
     shows_sent_to_banner, truncate_utf8,
 };
 pub use rows::{
-    AddPlugin, AppCommand, AskProvider, BuiltRows, CatalogEntry, CommandOwner, PaletteAction,
-    PaletteRow, PaletteSetting, PluginCommand, ProviderStatus, QueryContext, QuoteTrend, RowGroup,
-    RowIcon, RowKind, RowOrigin, RowValue, SOURCE_ARGUMENT, SYMBOL_ARGUMENT, SearchProvider,
-    SeriesPlugin, SettingTarget, Sources, SymbolQuote, SymbolSearch, SymbolSource, TrustNotice,
-    Workspace, build_rows, build_rows_with, symbol_level_rows,
+    AddPlugin, AppCommand, AskProvider, BuiltRows, CatalogEntry, CommandOwner, InputAlias,
+    PaletteAction, PaletteRow, PaletteSetting, PluginCommand, ProviderStatus, QueryContext,
+    QuoteTrend, RowGroup, RowIcon, RowKind, RowOrigin, RowValue, SOURCE_ARGUMENT, SYMBOL_ARGUMENT,
+    SearchProvider, SeriesPlugin, SettingTarget, Sources, SymbolQuote, SymbolSearch, SymbolSource,
+    TrustNotice, Workspace, build_rows, build_rows_with, symbol_level_rows,
 };
 pub use scope::{
     ParsedQuery, Scope, parse_scope, scope_label, scope_placeholder, strip_scope_prefix,
@@ -82,8 +82,9 @@ pub use symbol_index::{
     MAX_INDEXED_SYMBOLS, MAX_SYMBOL_INDEX_BYTES, SymbolIndex, SymbolIndexError,
 };
 pub use view::{
-    AskSession, CommandLevel, DrawContext, KeyEdit, KeyFeedback, Palette, PaletteEffect,
-    PaletteFrame, PaletteLevel, PaletteResponse, PaletteStyle, Placement, PrimaryKey, palette_rect,
+    AskSession, CommandLevel, DrawContext, KeyEdit, KeyFeedback, PREVIEW_REST_NANOS, Palette,
+    PaletteEffect, PaletteFrame, PaletteLevel, PaletteResponse, PaletteStyle, Placement,
+    PrimaryKey, palette_rect,
 };
 pub use wait::{
     CatalogWait, EnterDecision, EnterWait, QueryState, SelectionState, WaitResolution,

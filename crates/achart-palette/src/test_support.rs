@@ -218,6 +218,7 @@ pub(crate) fn add_plugin(
         plugin_id: String::from(id),
         name: String::from(name),
         aliases: Vec::new(),
+        input_aliases: Vec::new(),
         keywords: Vec::new(),
         manifest: manifest_with(id, perms),
         bundled: false,

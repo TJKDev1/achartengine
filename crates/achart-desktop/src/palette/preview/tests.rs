@@ -1,12 +1,18 @@
 use achart_abi::SettingsCodec as _;
 use achart_abi::bus::{SymbolChange, TopicMessage as _};
+use achart_abi::commands::{self, StaticCommand, StaticCommands};
+use achart_abi::manifest::{self, Permission, Role, StaticManifest, StaticPermission};
 use achart_abi::palette::{PanePlace, Scope};
+use achart_abi::services::{self, StaticNeeded, StaticServices};
 use achart_chart::ChartView;
 use achart_chart::testing;
-use achart_core::{ChartId, NodeId, Series, SeriesId, Settings, SettingsLayer, Timestamp, Walked};
+use achart_core::{
+    ChartId, HostEdit, NodeError, NodeId, RunError, Series, SeriesId, Settings, SettingsLayer,
+    Timestamp, Walked,
+};
 use achart_draw::input::{Input, Key, KeyEvent, KeyState, Modifiers, NamedKey, TextEvent};
 use achart_draw::theme::{Mode, Theme};
-use achart_host::{Command as AbiCommand, Commands, Keybinding};
+use achart_host::{Command as AbiCommand, Commands, Keybinding, with_section};
 use achart_palette::{History, NoIntents, PaletteAction, PaletteEffect, QueryContext};
 use achart_series::Line;
 use achart_view::{Chart, ChartLayout, LinkGroup, PaneLayout};
@@ -17,8 +23,8 @@ use crate::keymap::{KeyOverrides, Keymap, PrimaryModifier, chord_from_text};
 use crate::tests::{deliver_all, empty_folder};
 use crate::trust::tests::Halves;
 use crate::{
-    Host, LogicalSize, NewChart, PaletteContext, PaletteLayer, PaletteSources, Platform,
-    Preferences, WindowKey, Windows,
+    DesktopError, Host, LogicalSize, NewChart, PaletteContext, PaletteLayer, PaletteSources,
+    Platform, Preferences, UnloadError, WORKSPACE_FILE, WindowKey, Windows, WorkspaceError,
 };
 
 pub(in crate::palette) const SMA: &str = "achart.sma";
@@ -174,6 +180,11 @@ impl App {
         &self,
         body: impl FnOnce(&PaletteContext<'_>) -> R,
     ) -> R {
+        self.with_context_at(100, body)
+    }
+
+    /// As [`with_context`](Self::with_context), at the time `now`.
+    fn with_context_at<R>(&self, now: i64, body: impl FnOnce(&PaletteContext<'_>) -> R) -> R {
         let built =
             PaletteSources::commands(&self.host, &app_commands(), &self.keymap, Platform::Windows);
         let sources = built.sources();
@@ -182,7 +193,7 @@ impl App {
                 sources: &sources,
                 intents: &NoIntents,
                 history: &self.history,
-                now: Timestamp(100),
+                now: Timestamp(now),
             },
             keymap: &self.keymap,
             theme: &self.theme,
@@ -247,6 +258,15 @@ impl App {
             panic!("one SMA previewed, got {:?}", self.smas());
         };
         node
+    }
+
+    /// Lets the selection rest, as an app's ticks do, and applies the add effects it leads to.
+    fn rest(&mut self) -> Vec<PaletteAdded> {
+        let mut layer = core::mem::take(&mut self.layer);
+        let now = 100 + achart_palette::PREVIEW_REST_NANOS;
+        let response = self.with_context_at(now, |context| layer.tick(&context.rows));
+        self.layer = layer;
+        self.apply_all(&response.effects)
     }
 
     /// Undoes the latest step, and lays the windows out as the walk says.
@@ -704,4 +724,425 @@ fn each_error_says_what_failed() {
     for (error, text) in cases {
         assert_eq!(error.to_string(), text);
     }
+}
+
+/// The preview of a selected row that adds `plugin` with `inputs` on a new pane.
+fn preview_row(plugin: &str, inputs: Settings) -> PaletteEffect {
+    PaletteEffect::PreviewRow {
+        plugin: plugin.into(),
+        inputs,
+        place: PanePlace::New,
+    }
+}
+
+#[test]
+fn a_rested_row_is_previewed_and_leaves_no_trace_when_the_selection_moves() {
+    let mut app = App::new("palette-row-preview");
+    app.host.graph_mut().step(Timestamp(1)).unwrap();
+    let (before, saved) = (app.state(), app.host.graph().save());
+    let revision = app.layer.content_revision(&app.host);
+    app.open_and_type("sma close 7");
+    assert!(app.smas().is_empty(), "not before the selection rests");
+    let [PaletteAdded::Previewed(added)] = &app.rest()[..] else {
+        panic!("a preview");
+    };
+    assert_eq!(app.smas(), [(added.node, 7)]);
+    app.host.graph_mut().step(Timestamp(2)).unwrap();
+    assert_eq!(
+        app.layer.content_revision(&app.host),
+        revision,
+        "an open preview is nothing to save"
+    );
+
+    let effects = app.input(&key(NamedKey::Escape, Modifiers::NONE));
+    assert!(
+        effects.contains(&PaletteEffect::AbandonPreview),
+        "{effects:?}"
+    );
+    assert!(!app.layer.is_previewing());
+    assert_eq!(app.state(), before);
+    assert_eq!(app.host.graph().save(), saved);
+    assert_ne!(
+        app.host.graph().revision(),
+        revision,
+        "the graph did change"
+    );
+    assert_eq!(
+        app.layer.content_revision(&app.host),
+        revision,
+        "but holds what it held, so there is nothing to save"
+    );
+}
+
+#[test]
+fn a_real_change_still_counts_as_unsaved_after_a_preview() {
+    let mut app = App::new("palette-row-unsaved");
+    app.open_and_type("");
+    let saved_at = app.layer.content_revision(&app.host);
+    let row = preview_row(SMA, Settings::new().with("period", 7));
+    let mut seen = vec![saved_at];
+    for symbol in ["ETHUSD", "BTCUSD"] {
+        assert!(matches!(
+            app.apply(&row),
+            Some(Ok(PaletteAdded::Previewed(_)))
+        ));
+        // Another window or a plugin changes the chart while the preview is open.
+        app.layer
+            .before_outside_edit(&mut app.windows, &mut app.host)
+            .unwrap();
+        assert_eq!(
+            app.layer.content_revision(&app.host),
+            seen[seen.len() - 1],
+            "the preview alone changed nothing"
+        );
+        let _changed = app
+            .windows
+            .set_symbol(&mut app.host, app.key, app.chart, symbol)
+            .unwrap();
+        let revision = app.layer.content_revision(&app.host);
+        assert!(!seen.contains(&revision), "{symbol} is unsaved: {seen:?}");
+        seen.push(revision);
+    }
+
+    // The change stays unsaved through a later preview, too.
+    let _previewed = app.apply(&row).unwrap().unwrap();
+    let _abandoned = app.apply(&PaletteEffect::AbandonPreview).unwrap().unwrap();
+    assert_eq!(app.layer.content_revision(&app.host), seen[2]);
+    assert_eq!(app.host.graph().chart(app.chart).unwrap().symbol, "BTCUSD");
+}
+
+#[test]
+fn a_change_the_preview_does_not_take_back_counts_as_unsaved() {
+    let mut app = App::new("palette-row-limit");
+    app.open_and_type("");
+    let _changed = app
+        .windows
+        .set_symbol(&mut app.host, app.key, app.chart, "ETHUSD")
+        .unwrap();
+    let before = app.layer.content_revision(&app.host);
+    let saved = app.host.graph().save();
+    let row = preview_row(SMA, Settings::new());
+    let _previewed = app.apply(&row).unwrap().unwrap();
+    // A lower limit drops undo steps, which are saved, and no group takes that back.
+    app.host.graph_mut().set_undo_limit(1);
+    let _abandoned = app.apply(&PaletteEffect::AbandonPreview).unwrap().unwrap();
+    assert_ne!(app.host.graph().save(), saved, "the save changed");
+    assert_ne!(app.layer.content_revision(&app.host), before);
+}
+
+#[test]
+fn a_save_never_writes_a_preview() {
+    let mut app = App::new("palette-row-save");
+    app.open_and_type("");
+    let folder = empty_folder("palette-row-save-workspace");
+    let _changed = app
+        .windows
+        .set_symbol(&mut app.host, app.key, app.chart, "ETHUSD")
+        .unwrap();
+    let row = preview_row(SMA, Settings::new());
+    let _previewed = app.apply(&row).unwrap().unwrap();
+    let windows = app.windows.saved();
+    assert!(matches!(
+        app.host.save_workspace(&folder, &windows),
+        Err(WorkspaceError::Previewing)
+    ));
+    assert!(!folder.join(WORKSPACE_FILE).exists(), "nothing is written");
+
+    assert!(
+        app.layer
+            .before_outside_edit(&mut app.windows, &mut app.host)
+            .unwrap()
+    );
+    let windows = app.windows.saved();
+    app.host.save_workspace(&folder, &windows).unwrap();
+    let text = std::fs::read_to_string(folder.join(WORKSPACE_FILE)).unwrap();
+    assert!(!text.contains(SMA), "without the preview: {text}");
+    assert!(text.contains("ETHUSD"), "with the change: {text}");
+
+    // A picked row is an add like any other, which a save writes.
+    let inputs = Settings::new().with("period", 9);
+    let _previewed = app.apply(&preview_row(SMA, inputs.clone())).unwrap();
+    let picked = PaletteEffect::Activate(PaletteAction::AddPlugin {
+        plugin: SMA.into(),
+        inputs,
+        place: PanePlace::New,
+    });
+    assert!(matches!(
+        app.apply(&picked),
+        Some(Ok(PaletteAdded::Added(_)))
+    ));
+    let windows = app.windows.saved();
+    app.host.save_workspace(&folder, &windows).unwrap();
+    let text = std::fs::read_to_string(folder.join(WORKSPACE_FILE)).unwrap();
+    assert!(text.contains(SMA), "{text}");
+}
+
+const PLAIN: StaticManifest = StaticManifest {
+    id: "test.plain",
+    version: "1.0.0",
+    roles: &[Role::Compute],
+    permissions: &[],
+    name: None,
+    icon: None,
+};
+const GRANTED: StaticManifest = StaticManifest {
+    id: "test.granted",
+    permissions: &[SUBSCRIBE],
+    ..PLAIN
+};
+const NOT_GRANTED: StaticManifest = StaticManifest {
+    id: "test.not-granted",
+    ..GRANTED
+};
+const KEEPER: StaticManifest = StaticManifest {
+    id: "test.keeper",
+    permissions: &[StaticPermission::Storage],
+    ..PLAIN
+};
+const CALLER: StaticManifest = StaticManifest {
+    id: "test.caller",
+    ..PLAIN
+};
+const COMMANDER: StaticManifest = StaticManifest {
+    id: "test.commander",
+    ..PLAIN
+};
+const MARK: StaticCommands = StaticCommands {
+    commands: &[StaticCommand::new("mark", "Mark")],
+    keybindings: &[],
+    menu: &[],
+};
+const SUBSCRIBE: StaticPermission = StaticPermission::Bus {
+    publish: &[],
+    subscribe: &["symbol.1"],
+};
+const NEEDS: StaticServices = StaticServices {
+    provides: &[],
+    needs: &[StaticNeeded {
+        name: "greeting",
+        range: "^1",
+    }],
+};
+
+/// The SMA's module under another manifest, `N` bytes long.
+fn sma_as<const N: usize>(described: &StaticManifest) -> Vec<u8> {
+    let bytes = described.encode::<N>().unwrap();
+    with_section(&wasm("achart-plugin-sma"), manifest::SECTION, &bytes).unwrap()
+}
+
+#[test]
+fn only_a_plugin_that_can_reach_nothing_outside_the_graph_is_previewed_unpicked() {
+    let subscribed = [Permission::Bus {
+        publish: vec![],
+        subscribe: vec!["symbol.1".into()],
+    }];
+    let storage = [Permission::Storage];
+    let mut app = App::new("palette-row-permissions");
+    app.open_and_type("");
+    let services = NEEDS.encode::<{ NEEDS.encoded_len() }>().unwrap();
+    let caller = sma_as::<{ CALLER.encoded_len() }>(&CALLER);
+    let caller = with_section(&caller, services::SECTION, &services).unwrap();
+    let commander = sma_as::<{ COMMANDER.encoded_len() }>(&COMMANDER);
+    let offered = MARK.encode::<{ MARK.encoded_len() }>().unwrap();
+    let commander = with_section(&commander, commands::SECTION, &offered).unwrap();
+    let cases: [(&str, Vec<u8>, &[Permission], bool); 5] = [
+        (
+            "a granted subscription",
+            sma_as::<{ GRANTED.encoded_len() }>(&GRANTED),
+            subscribed.as_slice(),
+            true,
+        ),
+        (
+            "one not granted",
+            sma_as::<{ NOT_GRANTED.encoded_len() }>(&NOT_GRANTED),
+            &[],
+            false,
+        ),
+        (
+            "storage",
+            sma_as::<{ KEEPER.encoded_len() }>(&KEEPER),
+            storage.as_slice(),
+            false,
+        ),
+        ("a service it calls", caller, &[], false),
+        ("a command", commander, &[], false),
+    ];
+    for (case, module, approved, previewed) in cases {
+        let id = app.host.load_plugin(&module, approved).unwrap();
+        let before = app.state();
+        let outcome = app
+            .apply(&preview_row(&id, Settings::new()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            matches!(outcome, PaletteAdded::Previewed(_)),
+            previewed,
+            "{case}: {outcome:?}"
+        );
+        if !previewed {
+            assert_eq!(outcome, PaletteAdded::NotPreviewed, "{case}");
+            assert!(!app.layer.is_previewing(), "{case}");
+        }
+        let _abandoned = app.apply(&PaletteEffect::AbandonPreview).unwrap().unwrap();
+        assert_eq!(app.state(), before, "{case}");
+    }
+}
+
+#[test]
+fn a_row_the_chart_cannot_take_is_not_an_error() {
+    let mut app = App::new("palette-row-refused");
+    app.open_and_type("");
+    let before = app.state();
+    let revision = app.layer.content_revision(&app.host);
+    let wrong = preview_row(SMA, Settings::new().with("period", "long"));
+    assert_eq!(
+        app.apply(&wrong).unwrap().unwrap(),
+        PaletteAdded::NotPreviewed
+    );
+    assert!(!app.layer.is_previewing());
+    assert_eq!(app.state(), before);
+    assert_eq!(app.layer.content_revision(&app.host), revision);
+}
+
+#[test]
+fn a_preview_whose_node_fails_goes_away() {
+    let mut app = App::new("palette-row-fails");
+    app.open_and_type("");
+    let before = app.state();
+    let row = preview_row(SMA, Settings::new());
+    let Some(Ok(PaletteAdded::Previewed(added))) = app.apply(&row) else {
+        panic!("a preview");
+    };
+    let failed = |node| {
+        Err(DesktopError::Step(vec![RunError::Node {
+            node,
+            error: NodeError {
+                message: "out of fuel".into(),
+            },
+        }]))
+    };
+    let source = app.host.graph().descriptions().map(|(id, _)| id).next();
+    let source = source.expect("the chart's source");
+    let after = |app: &mut App, stepped: Result<(), DesktopError>| {
+        app.layer
+            .after_step(&mut app.windows, &mut app.host, &stepped)
+            .unwrap()
+    };
+    assert!(!after(&mut app, Ok(())), "all went well");
+    assert!(!after(&mut app, failed(source)), "another node failed");
+    assert!(app.layer.is_previewing());
+    assert!(after(&mut app, failed(added.node)));
+    assert!(!app.layer.is_previewing());
+    assert_eq!(app.state(), before);
+    assert!(!after(&mut app, failed(added.node)), "it is gone already");
+}
+
+#[test]
+fn an_abandoned_preview_adds_one_small_group_to_the_journal() {
+    let mut app = App::new("palette-row-journal");
+    app.open_and_type("");
+    app.host.graph_mut().step(Timestamp(1)).unwrap();
+    drop(app.host.take_journal());
+    let previewed = app.apply(&preview_row(SMA, Settings::new())).unwrap();
+    assert!(
+        matches!(previewed, Ok(PaletteAdded::Previewed(_))),
+        "{previewed:?}"
+    );
+    let _abandoned = app.apply(&PaletteEffect::AbandonPreview).unwrap();
+    app.host.graph_mut().step(Timestamp(2)).unwrap();
+    let journal = app.host.take_journal();
+    let [step] = journal.steps.as_slice() else {
+        panic!("one step: {journal:?}");
+    };
+    let taken_back = step.edits.iter().find_map(|edit| {
+        if let HostEdit::AbandonGroup { edits } = edit {
+            Some(edits.len())
+        } else {
+            None
+        }
+    });
+    // The groups, the node with its owner and wire, its line and the new pane, and one abandon
+    // with the edits that take those back.
+    assert_eq!(
+        (step.edits.len(), taken_back),
+        (11, Some(5)),
+        "the journal keeps the abandoned group: {:#?}",
+        step.edits
+    );
+}
+
+#[test]
+fn a_plugin_is_not_unloaded_from_under_a_preview() {
+    let mut app = App::new("palette-row-unload");
+    app.open_and_type("");
+    let before = app.state();
+    let row = preview_row(SMA, Settings::new());
+    let _previewed = app.apply(&row).unwrap().unwrap();
+    let previewed = app.state();
+    assert!(matches!(
+        app.host.unload_plugin(SMA),
+        Err(UnloadError::Previewing)
+    ));
+    assert!(matches!(
+        app.host.unload_plugin_keeping(SMA),
+        Err(UnloadError::Previewing)
+    ));
+    assert_eq!(app.state(), previewed, "nothing changed");
+    app.layer
+        .before_outside_edit(&mut app.windows, &mut app.host)
+        .unwrap();
+    let _unloaded = app.host.unload_plugin(SMA).unwrap();
+    assert_eq!(app.state(), before);
+}
+
+#[test]
+fn a_new_graph_forgets_the_old_ones_preview() {
+    let mut app = App::new("palette-row-new-graph");
+    app.open_and_type("");
+    let saved = app.host.graph().save();
+    let row = preview_row(SMA, Settings::new());
+    let _previewed = app.apply(&row).unwrap().unwrap();
+    let previewed_at = app.host.graph().revision();
+    let _loaded = app.host.run_loaded(&saved).unwrap();
+    // The new graph counts from 0 and reaches the number the old one had with its preview.
+    for edit in 0..1000 {
+        if app.host.graph().revision() == previewed_at {
+            break;
+        }
+        let symbol = format!("S{edit}");
+        app.host
+            .graph_mut()
+            .set_chart_symbol(app.chart, symbol)
+            .unwrap();
+    }
+    assert_eq!(app.host.graph().revision(), previewed_at);
+    assert_eq!(
+        app.layer.content_revision(&app.host),
+        previewed_at,
+        "these edits are the new graph's own"
+    );
+    let before = app.host.graph().save();
+    let _abandoned = app.apply(&PaletteEffect::AbandonPreview).unwrap().unwrap();
+    assert_eq!(
+        app.host.graph().save(),
+        before,
+        "there is none to take back"
+    );
+    assert!(!app.layer.is_previewing());
+}
+
+#[test]
+fn a_new_graph_does_not_count_as_showing_the_old_ones_preview() {
+    let mut app = App::new("palette-row-again-in-new-graph");
+    app.open_and_type("");
+    let saved = app.host.graph().save();
+    let row = preview_row(SMA, Settings::new());
+    let first = app.apply(&row).unwrap().unwrap();
+    assert!(matches!(first, PaletteAdded::Previewed(_)), "{first:?}");
+    let _loaded = app.host.run_loaded(&saved).unwrap();
+    // The tests' source doesn't load from a save, so the new graph's chart can't take the row.
+    let again = app.apply(&row).unwrap().unwrap();
+    assert!(matches!(again, PaletteAdded::NotPreviewed), "{again:?}");
+    assert!(app.smas().is_empty());
+    assert!(!app.layer.is_previewing());
 }

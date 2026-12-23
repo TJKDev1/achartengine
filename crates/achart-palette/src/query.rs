@@ -275,7 +275,26 @@ pub fn parse_schema_inputs_for(
     scope: FieldScope,
     plugin: Option<&str>,
 ) -> Option<Settings> {
+    parse_schema_inputs_over(schema, arg_tokens, scope, plugin, &Settings::new())
+}
+
+/// As [`parse_schema_inputs_for`], with `preset` in place of the defaults of the fields it names.
+/// A bare value goes to a field `preset` leaves open, and `name=value` may still change a preset
+/// one. Returns `None` if `preset` names a field the schema doesn't have.
+fn parse_schema_inputs_over(
+    schema: &SettingsSchema,
+    arg_tokens: &[String],
+    scope: FieldScope,
+    plugin: Option<&str>,
+    preset: &Settings,
+) -> Option<Settings> {
     let fields = eligible_fields(schema, scope);
+    if preset
+        .iter()
+        .any(|(name, _)| !fields.iter().any(|field| field.name == name))
+    {
+        return None;
+    }
     let mut values = Settings::new();
     let mut assigned = BTreeSet::new();
     let mut positional = Vec::new();
@@ -294,7 +313,9 @@ pub fn parse_schema_inputs_for(
     let mut remaining: Vec<&Field> = fields
         .iter()
         .copied()
-        .filter(|field| !assigned.contains(field.name.as_str()))
+        .filter(|field| {
+            !assigned.contains(field.name.as_str()) && preset.get(&field.name).is_none()
+        })
         .collect();
     for raw in positional {
         let (field, parsed) = fit_bare_value(&remaining, raw, plugin)?;
@@ -303,7 +324,9 @@ pub fn parse_schema_inputs_for(
     }
     for field in &fields {
         if values.get(&field.name).is_none() {
-            values = values.with(field.name.as_str(), field.default_value());
+            let value = preset.get(&field.name).cloned();
+            let value = value.unwrap_or_else(|| field.default_value());
+            values = values.with(field.name.as_str(), value);
         }
         field.check_for(values.get(&field.name), plugin).ok()?;
     }
@@ -332,8 +355,19 @@ pub fn parse_add_inputs_for(
     default_place: PanePlace,
     plugin: Option<&str>,
 ) -> Option<ParsedAdd> {
+    parse_add_inputs_over(schema, arg_tokens, default_place, plugin, &Settings::new())
+}
+
+/// As [`parse_add_inputs_for`], with the inputs an [`InputAlias`](crate::InputAlias) presets.
+pub(crate) fn parse_add_inputs_over(
+    schema: &SettingsSchema,
+    arg_tokens: &[String],
+    default_place: PanePlace,
+    plugin: Option<&str>,
+    preset: &Settings,
+) -> Option<ParsedAdd> {
     let (rest, place, place_explicit) = strip_pane_suffix(arg_tokens, default_place);
-    let inputs = parse_schema_inputs_for(schema, rest, FieldScope::InputsOnly, plugin)?;
+    let inputs = parse_schema_inputs_over(schema, rest, FieldScope::InputsOnly, plugin, preset)?;
     let encoded = inputs.encode().ok()?;
     if encoded.len() > MAX_ARGUMENTS_BYTES {
         return None;

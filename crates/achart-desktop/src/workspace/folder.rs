@@ -1,0 +1,248 @@
+//! A workspace's folder on disk: which stores belong to its `workspace.json`, the folder a save
+//! copies stores to, and which ones it deletes afterwards (ADR 0096).
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use achart_workspace::{ReadWorkspace, StoresFolder, Workspace};
+
+use super::{WORKSPACE_FILE, WorkspaceError, read_error};
+use crate::disk::{Disk, parent_of};
+use crate::locks::{Access, IN_USE_FILE, StoresLock, lock_folder};
+use crate::storage::{
+    FileStorage, PARTIAL_FILE, STORE_FILE, Stores, is_store_file, names_a_plugin,
+};
+
+/// What an open read, and the stores it goes with.
+pub(super) struct Found {
+    pub(super) text: String,
+    pub(super) version: u64,
+    pub(super) read: ReadWorkspace,
+    pub(super) stores: Stores,
+}
+
+impl Found {
+    /// The stores folder the file names, if it is gone. A missing `plugins` is normal, since it
+    /// appears when a plugin first stores something. A save always makes a numbered folder.
+    pub(super) fn missing_stores(&self) -> Option<PathBuf> {
+        let numbered = self.read.workspace.stores != StoresFolder::Plugins;
+        let folder = &self.stores.folder;
+        (numbered && !folder.is_dir()).then(|| folder.clone())
+    }
+}
+
+/// Reads the workspace in `folder` and marks its stores as in use.
+pub(super) fn find(folder: &Path) -> Result<Found, WorkspaceError> {
+    find_after(folder, || {})
+}
+
+/// [`find`], calling `before_lock` between the first read and the lock, where a test saves.
+fn find_after(folder: &Path, before_lock: impl FnOnce()) -> Result<Found, WorkspaceError> {
+    let path = folder.join(WORKSPACE_FILE);
+    let read_text = || fs::read_to_string(&path).map_err(at(&path));
+    let parse = |text: &str| Workspace::from_json_with_version(text).map_err(read_error);
+    // Read first without the lock, so a folder whose file doesn't read isn't touched.
+    let mut text = read_text()?;
+    let (mut version, mut read) = parse(&text)?;
+    before_lock();
+    // A save may be replacing the file and deleting the stores it named.
+    let _no_save = lock_folder(folder, Access::Stores);
+    let now = read_text()?;
+    if now != text {
+        (version, read) = parse(&now)?;
+        text = now;
+    }
+    let folder = folder.join(read.workspace.stores.to_string());
+    let lock = StoresLock::shared(&folder);
+    let mut stores = Stores::new(folder, lock);
+    // Look now, so a store that another process deletes later is missed. If it can't be listed,
+    // the first read of a store tries again.
+    let _listed = stores.kept();
+    Ok(Found {
+        text,
+        version,
+        read,
+        stores,
+    })
+}
+
+/// Which of `workspace`'s stores folders `stores` is, if it is one of them.
+pub(super) fn own_stores(workspace: &Path, stores: &Path) -> Option<StoresFolder> {
+    let name = StoresFolder::from_name(stores.file_name()?.to_str()?)?;
+    let parent = fs::canonicalize(parent_of(stores)).ok()?;
+    (parent == fs::canonicalize(workspace).ok()?).then_some(name)
+}
+
+/// A stores folder a save made and `workspace.json` doesn't name yet. The caller holds the
+/// workspace's folder for a save.
+pub(super) struct NewStores {
+    pub(super) name: StoresFolder,
+    pub(super) stores: Stores,
+}
+
+impl NewStores {
+    /// Makes a new stores folder in `workspace` and copies the stores of `storage` to it. On an
+    /// error, removes what it made.
+    pub(super) fn copy(
+        disk: &Disk,
+        workspace: &Path,
+        storage: &mut FileStorage,
+    ) -> Result<Self, WorkspaceError> {
+        let plugins = storage.plugins().map_err(at(storage.folder()))?;
+        // Never `plugins`, even if it is missing. A `workspace.json` from before version 9 means
+        // that folder and would open with the new stores after a crash, and a process with a
+        // new workspace here keeps its stores there without having made the folder yet.
+        let number = unused_number(workspace).map_err(at(workspace))?;
+        let name = StoresFolder::Numbered(number);
+        let folder = workspace.join(name.to_string());
+        disk.create_dir(&folder).map_err(at(&folder))?;
+        let lock = StoresLock::shared(&folder);
+        let new = Self {
+            name,
+            stores: Stores::new(folder, lock),
+        };
+        let to = &new.stores.folder;
+        let copied = plugins
+            .iter()
+            .try_for_each(|plugin| copy_store(disk, storage, plugin, to))
+            .and_then(|()| disk.sync_dir(to).map_err(at(to)));
+        match copied {
+            Ok(()) => Ok(new),
+            Err(error) => {
+                new.discard(disk);
+                Err(error)
+            }
+        }
+    }
+
+    fn discard(self, disk: &Disk) {
+        // Its own lock would count as a process that uses the stores.
+        drop(self.stores.lock);
+        // The next save removes what this one can't.
+        let _ignored = remove_stores(disk, &self.stores.folder);
+    }
+
+    /// Removes the folder after a save failed, unless the `workspace.json` in `workspace` is the
+    /// one of `bytes` all the same: a network share can report a failure for a rename it made.
+    pub(super) fn discard_unless_saved(self, disk: &Disk, workspace: &Path, bytes: &[u8]) {
+        let unsaved = match fs::read(workspace.join(WORKSPACE_FILE)) {
+            Ok(now) => now != bytes,
+            Err(error) => error.kind() == io::ErrorKind::NotFound,
+        };
+        if unsaved {
+            self.discard(disk);
+        }
+    }
+}
+
+/// Copies the store of `plugin` in `storage` to the stores folder `to`, which has none of it.
+fn copy_store(
+    disk: &Disk,
+    storage: &mut FileStorage,
+    plugin: &str,
+    to: &Path,
+) -> Result<(), WorkspaceError> {
+    let source = storage.folder().join(plugin).join(STORE_FILE);
+    let Some(bytes) = storage.bytes_of(plugin).map_err(at(&source))? else {
+        return Ok(());
+    };
+    let folder = to.join(plugin);
+    disk.create_dir(&folder).map_err(at(&folder))?;
+    let copy = folder.join(STORE_FILE);
+    disk.write(&copy, &bytes).map_err(at(&copy))?;
+    disk.sync_dir(&folder).map_err(at(&folder))
+}
+
+/// A number above that of every numbered stores folder in `workspace`, and of every one that
+/// `workspace.json` or a migration backup of it names, so none of them comes to name the new
+/// folder.
+fn unused_number(workspace: &Path) -> io::Result<u32> {
+    let mut last = 0;
+    for entry in fs::read_dir(workspace)? {
+        let entry = entry?;
+        let file_name = entry.file_name();
+        let Some(name) = file_name.to_str() else {
+            continue;
+        };
+        // `workspace.json`, its partial file and its backups, such as `workspace.a-v1.json`.
+        let found = if name.starts_with("workspace.") {
+            named_in(&entry.path())
+        } else {
+            StoresFolder::from_name(name)
+        };
+        if let Some(StoresFolder::Numbered(number)) = found {
+            last = last.max(number);
+        }
+    }
+    last.checked_add(1)
+        .ok_or_else(|| io::Error::other("no number is left for a stores folder"))
+}
+
+/// The stores folder the workspace file at `path` names, or `None` if it doesn't read.
+fn named_in(path: &Path) -> Option<StoresFolder> {
+    let text = fs::read_to_string(path).ok()?;
+    let read = Workspace::from_json(&text).ok()?;
+    Some(read.workspace.stores)
+}
+
+/// Removes the stores folders in `workspace` that no process uses, except those `keep` is true
+/// for: the one the
+/// replaced `workspace.json` named, and those of saves that crashed. One it can't remove stays
+/// for the next save. The caller holds the workspace's folder for a save.
+pub(super) fn sweep(disk: &Disk, workspace: &Path, keep: impl Fn(StoresFolder, &Path) -> bool) {
+    let Ok(entries) = entries_by_name(workspace) else {
+        return;
+    };
+    for entry in entries {
+        let name = entry.file_name().to_str().and_then(StoresFolder::from_name);
+        // `file_type` doesn't follow links.
+        let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
+        if is_folder && name.is_some_and(|name| !keep(name, &entry.path())) {
+            let _ignored = remove_stores(disk, &entry.path());
+        }
+    }
+}
+
+/// Removes the stores in `folder` unless a process uses them, then the folder if nothing else is
+/// in it.
+fn remove_stores(disk: &Disk, folder: &Path) -> io::Result<()> {
+    let Some(lock) = StoresLock::try_exclusive(folder) else {
+        return Ok(());
+    };
+    for entry in entries_by_name(folder)? {
+        let is_plugin = entry.file_name().to_str().is_some_and(names_a_plugin);
+        if !is_plugin || !entry.file_type()?.is_dir() {
+            continue;
+        }
+        for file in [STORE_FILE, PARTIAL_FILE] {
+            let path = entry.path().join(file);
+            if is_store_file(&path) {
+                disk.remove_file(&path)?;
+            }
+        }
+        // Fails if someone else's file is in it, which then keeps the folder too.
+        let _ignored = disk.remove_dir(&entry.path());
+    }
+    disk.remove_file(&folder.join(IN_USE_FILE))?;
+    drop(lock);
+    let _ignored = disk.remove_dir(folder);
+    Ok(())
+}
+
+/// What is in `folder`, in order of name. A file system lists it in an order of its own, and a
+/// save takes the same steps on each, so that a crash at one of them can be repeated.
+fn entries_by_name(folder: &Path) -> io::Result<Vec<fs::DirEntry>> {
+    let mut entries = fs::read_dir(folder)?.collect::<io::Result<Vec<_>>>()?;
+    entries.sort_by_key(fs::DirEntry::file_name);
+    Ok(entries)
+}
+
+/// Makes the [`WorkspaceError`] of an operation on `path`.
+pub(super) fn at(path: &Path) -> impl FnOnce(io::Error) -> WorkspaceError {
+    let path = path.to_path_buf();
+    move |error| WorkspaceError::Io { path, error }
+}
+
+#[cfg(test)]
+mod tests;

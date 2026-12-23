@@ -68,6 +68,30 @@ pub fn is_contained(manifest: &Manifest) -> bool {
     containment_rejection(manifest).is_none()
 }
 
+/// Whether a plugin with `manifest` may run as the preview of a row the user has only selected
+/// (#849): it asks for nothing but bus subscriptions.
+///
+/// This is stricter than [`is_contained`], which a form's preview needs: a plugin with `storage`
+/// could write to its store, which taking the preview back doesn't undo.
+#[must_use]
+pub fn previews_before_a_pick(manifest: &Manifest) -> bool {
+    manifest
+        .permissions
+        .iter()
+        .all(|permission| match permission {
+            Permission::Bus { publish, .. } => publish.is_empty(),
+            Permission::Net(_)
+            | Permission::Storage
+            | Permission::Secrets(_)
+            | Permission::Orders(_)
+            | Permission::ReadGraph
+            | Permission::Notify
+            | Permission::Clipboard
+            | Permission::FilesPick
+            | Permission::UserHosts => false,
+        })
+}
+
 /// Why `manifest` fails the containment allow-list, or `None` if it is contained.
 ///
 /// When a manifest asks for several disallowed permissions, orders take precedence over secrets,

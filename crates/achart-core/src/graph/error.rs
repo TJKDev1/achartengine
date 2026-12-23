@@ -136,6 +136,20 @@ pub enum RunError {
     },
 }
 
+impl RunError {
+    /// The node that failed.
+    #[must_use]
+    pub const fn node(&self) -> NodeId {
+        match self {
+            Self::Node { node, .. } | Self::WrongOutputCount { node, .. } => *node,
+            Self::OutputMismatch { output, .. }
+            | Self::MissingReset { output }
+            | Self::UnansweredReset { output }
+            | Self::Edit { output, .. } => output.node,
+        }
+    }
+}
+
 impl fmt::Display for RunError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
