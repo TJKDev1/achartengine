@@ -947,6 +947,36 @@ fn an_abandoned_group_takes_back_its_edits_and_replays_alike() {
 }
 
 #[test]
+fn a_journal_cut_off_in_a_group_recovers_without_the_groups_edits() {
+    let mut graph = Graph::with_seed(5);
+    let mut nodes = factory(RandomWalk::new(100.0));
+    let walk = graph.add_described(describe("walk"), &mut nodes).unwrap();
+    graph.step(Timestamp(10)).unwrap();
+    let before = graph.save();
+    // As the palette previews a plugin: a group in a group, still open when the app dies.
+    graph.begin_group();
+    graph.begin_group();
+    let jitter = graph.add_described(describe("jitter"), &mut nodes).unwrap();
+    graph.connect(walk.output(0), jitter.input(0)).unwrap();
+    graph.end_group();
+    graph.step(Timestamp(20)).unwrap();
+
+    let (mut recovered, results) = replay_all(&graph, RandomWalk::new(100.0));
+    assert!(results.iter().all(Result::is_ok), "{results:?}");
+    assert!(
+        recovered.description(jitter).is_some(),
+        "the replay ends inside the group"
+    );
+    assert!(recovered.abandon_group(&mut nodes).unwrap().is_step());
+    assert_eq!(recovered.save(), before, "nothing of the group is left");
+    assert_eq!(
+        recovered.abandon_group(&mut nodes),
+        Ok(Walked::Nothing),
+        "no group is left open"
+    );
+}
+
+#[test]
 fn a_nested_abandon_leaves_the_outer_groups_edits() {
     let mut graph = Graph::with_seed(5);
     let mut nodes = factory(RandomWalk::new(100.0));

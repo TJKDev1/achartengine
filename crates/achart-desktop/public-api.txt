@@ -894,6 +894,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PaletteAddError
 pub enum achart_desktop::PaletteAdded
 pub achart_desktop::PaletteAdded::Abandoned
 pub achart_desktop::PaletteAdded::Added(achart_desktop::AddedToChart)
+pub achart_desktop::PaletteAdded::NotPreviewed
 pub achart_desktop::PaletteAdded::Previewed(achart_desktop::AddedToChart)
 impl core::clone::Clone for achart_desktop::PaletteAdded
 pub fn achart_desktop::PaletteAdded::clone(&self) -> Self
@@ -1910,6 +1911,7 @@ pub enum achart_desktop::UnloadError
 pub achart_desktop::UnloadError::InRepair
 pub achart_desktop::UnloadError::Needed(alloc::vec::Vec<achart_host::service_registry::Dependent>)
 pub achart_desktop::UnloadError::NotLoaded(alloc::string::String)
+pub achart_desktop::UnloadError::Previewing
 pub achart_desktop::UnloadError::RunningShell(alloc::string::String)
 impl core::clone::Clone for achart_desktop::UnloadError
 pub fn achart_desktop::UnloadError::clone(&self) -> Self
@@ -1996,6 +1998,7 @@ pub achart_desktop::WorkspaceError::Io::path: std::path::PathBuf
 pub achart_desktop::WorkspaceError::Load(achart_core::graph::saved::LoadError)
 pub achart_desktop::WorkspaceError::Newer
 pub achart_desktop::WorkspaceError::Newer::version: u64
+pub achart_desktop::WorkspaceError::Previewing
 pub achart_desktop::WorkspaceError::Read(achart_workspace::ReadError)
 pub achart_desktop::WorkspaceError::Windows(achart_workspace::WindowsError)
 impl core::error::Error for achart_desktop::WorkspaceError
@@ -3639,8 +3642,10 @@ impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PaletteKeys
 impl<'a> core::panic::unwind_safe::UnwindSafe for achart_desktop::PaletteKeys<'a>
 pub struct achart_desktop::PaletteLayer
 impl achart_desktop::PaletteLayer
+pub fn achart_desktop::PaletteLayer::after_step(&mut self, &mut achart_desktop::Windows, &mut achart_desktop::Host, &core::result::Result<(), achart_desktop::DesktopError>) -> core::result::Result<bool, achart_desktop::PaletteAddError>
 pub fn achart_desktop::PaletteLayer::apply_add(&mut self, &mut achart_desktop::Windows, &mut achart_desktop::Host, &achart_palette::view::PaletteEffect, &achart_desktop::PaletteAdd<'_>) -> core::option::Option<core::result::Result<achart_desktop::PaletteAdded, achart_desktop::PaletteAddError>>
 pub fn achart_desktop::PaletteLayer::before_outside_edit(&mut self, &mut achart_desktop::Windows, &mut achart_desktop::Host) -> core::result::Result<bool, achart_desktop::PaletteAddError>
+pub fn achart_desktop::PaletteLayer::content_revision(&self, &achart_desktop::Host) -> u64
 pub const fn achart_desktop::PaletteLayer::is_previewing(&self) -> bool
 impl achart_desktop::PaletteLayer
 pub fn achart_desktop::PaletteLayer::apply_plan(&mut self, &mut achart_desktop::Windows, &mut achart_desktop::Host, &achart_palette::view::PaletteEffect, &mut achart_desktop::PalettePlan<'_, '_>) -> core::option::Option<core::result::Result<achart_desktop::PlanRan, achart_desktop::PlanError>>

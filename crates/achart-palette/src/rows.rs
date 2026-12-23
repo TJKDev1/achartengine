@@ -570,6 +570,8 @@ pub struct AddPlugin {
     pub name: String,
     /// Search aliases (e.g. `ma` for Moving Average).
     pub aliases: Vec<String>,
+    /// Aliases that also set inputs, such as `sma` for a Moving Average of type SMA.
+    pub input_aliases: Vec<InputAlias>,
     /// Search keywords.
     pub keywords: Vec<String>,
     /// Plugin manifest (determines containment for live previews and plans).
@@ -582,6 +584,20 @@ pub struct AddPlugin {
     pub schema: SettingsSchema,
     /// Default pane placement when the query does not name one.
     pub default_place: PanePlace,
+}
+
+/// An alias of an [`AddPlugin`] that also sets some of its inputs.
+///
+/// A query matches it in full or from its start. If the alias is also another entry's name or a
+/// symbol, it ranks below that entry, as a keyword does. Its values take the place of the schema's defaults: `sma 50` gives
+/// `50` to the first input the alias leaves open, and `sma 50 type=ema` still sets the type.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InputAlias {
+    /// The alias, such as `sma`.
+    pub alias: String,
+    /// The inputs it sets, such as `type` to `sma`. The alias finds nothing if the plugin's
+    /// schema has no such input or refuses the value.
+    pub inputs: Settings,
 }
 
 /// A loaded series plugin whose settings can appear in the palette.

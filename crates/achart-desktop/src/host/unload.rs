@@ -63,6 +63,10 @@ pub enum UnloadError {
     /// An open [repair](achart_core::Graph::begin_repair) is on the graph, which keeps edits out
     /// of the undo history; end the repair first.
     InRepair,
+    /// The palette previews a plugin on a chart, in an undo group the unload would join. Take
+    /// the preview back with
+    /// [`PaletteLayer::before_outside_edit`](crate::PaletteLayer::before_outside_edit) first.
+    Previewing,
 }
 
 impl fmt::Display for UnloadError {
@@ -78,6 +82,7 @@ impl fmt::Display for UnloadError {
             }
             Self::RunningShell(id) => write!(f, "`{id}` is the running shell"),
             Self::InRepair => f.write_str("can't unload a plugin while a repair is open"),
+            Self::Previewing => f.write_str("can't unload a plugin while the palette previews one"),
         }
     }
 }
@@ -117,7 +122,8 @@ impl Host {
     /// - [`UnloadError::RunningShell`] if `id` is the active shell (running or failed),
     /// - [`UnloadError::Needed`] if any loaded plugin needs a service only `id` provides,
     /// - [`UnloadError::InRepair`] if a [repair](achart_core::Graph::begin_repair) is open on
-    ///   the graph.
+    ///   the graph,
+    /// - [`UnloadError::Previewing`] while the palette previews a plugin.
     pub fn unload_plugin(&mut self, id: &str) -> Result<Unloaded, UnloadError> {
         // A plugin with node and series roles may be a loaded series plugin while its node
         // load compiles; the series plugin then unloads below.
@@ -327,6 +333,9 @@ impl Host {
     }
 
     fn check_unloadable(&self, id: &str) -> Result<(bool, bool, Vec<Dependent>), UnloadError> {
+        if self.previewing {
+            return Err(UnloadError::Previewing);
+        }
         let has_plugin = self.plugins.contains_key(id);
         let has_series_plugin = self.series_kinds.get(id).is_some_and(SeriesKind::is_plugin);
         if !has_plugin && !has_series_plugin && !self.drawings.plugins.contains_key(id) {

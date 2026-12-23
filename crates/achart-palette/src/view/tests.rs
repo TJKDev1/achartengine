@@ -2,6 +2,7 @@ mod fit;
 mod footer;
 mod grid;
 mod groups;
+mod row_preview;
 mod symbol_level;
 mod symbols;
 

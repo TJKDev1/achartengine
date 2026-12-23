@@ -7,6 +7,9 @@
 mod input;
 mod keys;
 pub use keys::{CommandLevel, KeyEdit, KeyFeedback};
+mod row_preview;
+pub use row_preview::PREVIEW_REST_NANOS;
+pub(crate) use row_preview::RowPreview;
 #[cfg(test)]
 mod tests;
 mod tree;
@@ -208,6 +211,17 @@ pub enum PaletteEffect {
         /// Target pane placement.
         place: PanePlace,
     },
+    /// Show what the selected Add row would add in an open undo group, as
+    /// [`UpdatePreview`](Self::UpdatePreview) does for a form. The user hasn't picked the plugin,
+    /// so the host shows it only if that can have no effect outside the graph.
+    PreviewRow {
+        /// Plugin id.
+        plugin: String,
+        /// Validated input values.
+        inputs: Settings,
+        /// Pane placement.
+        place: PanePlace,
+    },
     /// Abandon any open preview undo group.
     AbandonPreview,
     /// The user pinned or unpinned the source `plugin` with the pin control or the app's
@@ -362,6 +376,8 @@ pub(crate) struct PaletteState {
     pub(crate) ime: ImeState,
     pub(crate) next_thread: u64,
     pub(crate) primary: PrimaryKey,
+    /// The preview of the selected Add row.
+    pub(crate) row_preview: Option<RowPreview>,
 }
 
 impl PaletteState {
@@ -441,6 +457,7 @@ impl Palette {
                 ime: ImeState::Idle,
                 next_thread: 1,
                 primary: PrimaryKey::default(),
+                row_preview: None,
             },
             ui,
         }
@@ -471,9 +488,10 @@ impl Palette {
     /// Closes the palette, abandoning any active preview and ending Ask conversations.
     pub fn close(&mut self) -> Vec<PaletteEffect> {
         let mut effects = Vec::new();
-        if self.has_active_preview() {
+        if self.end_row_preview() || self.has_active_preview() {
             effects.push(PaletteEffect::AbandonPreview);
         }
+        self.state.row_preview = None;
         self.state.open = false;
         self.state.scope = None;
         self.state.symbols = SymbolSearch::CurrentAndPinned;
@@ -646,20 +664,27 @@ impl Palette {
         plugin_id: &str,
         ctx: &QueryContext<'_>,
     ) -> Vec<PaletteEffect> {
+        let preview = self.state.row_preview.take();
         self.refresh(ctx);
-        match self.state.wait.on_catalog_answered(plugin_id) {
+        let effects = match self.state.wait.on_catalog_answered(plugin_id) {
             WaitResolution::RunFirst => self.run_first_eligible(ctx),
             WaitResolution::Idle | WaitResolution::StillWaiting => Vec::new(),
-        }
+        };
+        self.follow_selection(preview, effects, ctx)
     }
 
-    /// Advances the palette's logical clock to `now`, firing an active 1.5 s Enter wait if its
-    /// deadline has elapsed.
+    /// Advances the palette's logical clock to `now`: fires an active 1.5 s Enter wait if its
+    /// deadline has elapsed, and previews the Add row the selection has rested on for
+    /// [`PREVIEW_REST_NANOS`].
     pub fn tick(&mut self, ctx: &QueryContext<'_>) -> Vec<PaletteEffect> {
-        match self.state.wait.on_tick(ctx.now) {
+        let preview = self.state.row_preview.take();
+        let effects = match self.state.wait.on_tick(ctx.now) {
             WaitResolution::RunFirst => self.run_first_eligible(ctx),
             WaitResolution::Idle | WaitResolution::StillWaiting => Vec::new(),
-        }
+        };
+        let mut effects = self.follow_selection(preview, effects, ctx);
+        effects.extend(self.start_rested_preview(ctx.now));
+        effects
     }
 
     /// Delivers an [`AskAnswer`] to the active Ask session, checking any proposed plan against
@@ -698,8 +723,8 @@ impl Palette {
 
     /// Handles the host's undo chord while the palette is open (ADR 0075).
     ///
-    /// If a form preview is active, abandons the preview and returns `[AbandonPreview]` so the
-    /// undo chord does nothing else. On a command level it requests undo of the last key edit.
+    /// If a form or the selected row has a preview, returns `[AbandonPreview]`, and the undo chord
+    /// does nothing else. On a command level it requests undo of the last key edit.
     pub fn undo_pressed(&mut self) -> Vec<PaletteEffect> {
         if let PaletteLevel::Command(level) = &self.state.level
             && level.undo
@@ -710,6 +735,9 @@ impl Palette {
     }
 
     fn abandon_preview(&mut self) -> Vec<PaletteEffect> {
+        if self.end_row_preview() {
+            return vec![PaletteEffect::AbandonPreview];
+        }
         if let PaletteLevel::Form { state, .. } = &mut self.state.level
             && state.preview_active
         {
