@@ -5,7 +5,7 @@
 //! edit in its `apply` and the one before in its `take_back`. A whole window's layout takes a few
 //! hundred bytes, and splitting a chart and removing it again doesn't always give back the shares
 //! it had (ADR 0051), so a layout is cheaper to keep than a list of edits that undo exactly. The
-//! layouts carry no viewports, which stay view state outside the history.
+//! layouts carry no ranges, which stay view state outside the history.
 //!
 //! The bytes are netstrings, `<length>:<bytes>,` as settings-layer keys are (ADR 0062): first
 //! [`TAG`], which says the bytes are these and in which version, then for each window its key in

@@ -165,8 +165,9 @@
 //!   `split` its id, its `direction` (`"left-to-right"` or `"top-to-bottom"`) and its
 //!   `children`, each a `share` and a `node`. A chart has its viewport and panes and its `link`
 //!   group, `null` when it has none. A `null` viewport shows every row, with new rows coming
-//!   into view. A viewport object whose range is empty or whose fields don't fit reads as `None`
-//!   and is listed in [`ReadWorkspace::warnings`] instead of failing the file (#369). `layouts`
+//!   into view. `{"bar_width", "room"}` shows the newest rows at that width, and
+//!   `{"start", "end", "y"}` shows that range. An object that fits neither shows every row and is
+//!   listed in [`ReadWorkspace::warnings`] instead of failing the file (#369). `layouts`
 //!   is empty in a workspace without a chart, such as a headless run. They
 //!   are written in the order of their keys and read in any order. Each key is below 2^53,
 //!   names one window and is the id of the graph's window, and each chart id is the graph's chart
@@ -725,9 +726,8 @@ impl Workspace {
     /// becomes the graph's, and each of its layouts' charts gets a new id in the graph
     /// (ADR 0066).
     ///
-    /// A chart's viewport object whose range is empty or whose fields don't fit reads as `None`
-    /// (showing every row) and is listed in [`ReadWorkspace::warnings`] instead of failing the
-    /// file (#369).
+    /// A chart whose viewport object doesn't fit shows every row and is listed in
+    /// [`ReadWorkspace::warnings`] instead of failing the file (#369).
     ///
     /// # Errors
     ///

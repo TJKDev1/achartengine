@@ -92,6 +92,33 @@ impl core::marker::Unpin for achart_desktop::Answer
 impl core::marker::UnsafeUnpin for achart_desktop::Answer
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Answer
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Answer
+pub enum achart_desktop::AppStateError
+pub achart_desktop::AppStateError::Name(alloc::string::String)
+pub achart_desktop::AppStateError::Newer
+pub achart_desktop::AppStateError::Newer::name: alloc::string::String
+pub achart_desktop::AppStateError::Newer::version: u32
+pub achart_desktop::AppStateError::TooLarge
+pub achart_desktop::AppStateError::TooLarge::len: usize
+impl core::clone::Clone for achart_desktop::AppStateError
+pub fn achart_desktop::AppStateError::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::AppStateError
+impl core::cmp::PartialEq for achart_desktop::AppStateError
+pub fn achart_desktop::AppStateError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_desktop::AppStateError
+impl core::fmt::Debug for achart_desktop::AppStateError
+pub fn achart_desktop::AppStateError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_desktop::AppStateError
+pub fn achart_desktop::AppStateError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::AppStateError
+impl core::marker::Forget for achart_desktop::AppStateError
+impl core::marker::Freeze for achart_desktop::AppStateError
+impl core::marker::Move for achart_desktop::AppStateError
+impl core::marker::Send for achart_desktop::AppStateError
+impl core::marker::Sync for achart_desktop::AppStateError
+impl core::marker::Unpin for achart_desktop::AppStateError
+impl core::marker::UnsafeUnpin for achart_desktop::AppStateError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::AppStateError
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::AppStateError
 pub enum achart_desktop::BoundBy
 pub achart_desktop::BoundBy::Declared
 pub achart_desktop::BoundBy::User
@@ -2079,6 +2106,27 @@ impl core::marker::Unpin for achart_desktop::Answered
 impl core::marker::UnsafeUnpin for achart_desktop::Answered
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Answered
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Answered
+pub struct achart_desktop::AppState<'a>
+pub achart_desktop::AppState::value: &'a [u8]
+pub achart_desktop::AppState::version: u32
+impl<'a> core::clone::Clone for achart_desktop::AppState<'a>
+pub fn achart_desktop::AppState<'a>::clone(&self) -> Self
+impl<'a> core::cmp::Eq for achart_desktop::AppState<'a>
+impl<'a> core::cmp::PartialEq for achart_desktop::AppState<'a>
+pub fn achart_desktop::AppState<'a>::eq(&self, &Self) -> bool
+impl<'a> core::fmt::Debug for achart_desktop::AppState<'a>
+pub fn achart_desktop::AppState<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for achart_desktop::AppState<'a>
+impl<'a> core::marker::StructuralPartialEq for achart_desktop::AppState<'a>
+impl<'a> core::marker::Forget for achart_desktop::AppState<'a>
+impl<'a> core::marker::Freeze for achart_desktop::AppState<'a>
+impl<'a> core::marker::Move for achart_desktop::AppState<'a>
+impl<'a> core::marker::Send for achart_desktop::AppState<'a>
+impl<'a> core::marker::Sync for achart_desktop::AppState<'a>
+impl<'a> core::marker::Unpin for achart_desktop::AppState<'a>
+impl<'a> core::marker::UnsafeUnpin for achart_desktop::AppState<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_desktop::AppState<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for achart_desktop::AppState<'a>
 pub struct achart_desktop::Appearance
 pub achart_desktop::Appearance::mode: achart_desktop::ModeSetting
 pub achart_desktop::Appearance::overlays: alloc::vec::Vec<alloc::string::String>
@@ -2637,6 +2685,7 @@ impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_desktop::FormContext
 impl<'a> core::panic::unwind_safe::UnwindSafe for achart_desktop::FormContext<'a>
 pub struct achart_desktop::FormFrame
 pub achart_desktop::FormFrame::commands: alloc::vec::Vec<achart_draw::Command>
+pub achart_desktop::FormFrame::height: f32
 pub achart_desktop::FormFrame::text_area: core::option::Option<achart_abi::panel::TextArea>
 impl core::clone::Clone for achart_desktop::FormFrame
 pub fn achart_desktop::FormFrame::clone(&self) -> Self
@@ -2790,6 +2839,10 @@ impl achart_desktop::Host
 pub fn achart_desktop::Host::answer_share_dialog(&mut self, achart_desktop::DialogId, core::option::Option<std::path::PathBuf>) -> core::option::Option<achart_desktop::ShareAnswer>
 pub fn achart_desktop::Host::choose_share(&mut self, core::option::Option<achart_desktop::WindowKey>, achart_desktop::ShareRequest) -> core::result::Result<achart_desktop::DialogId, achart_desktop::DialogBusy>
 pub fn achart_desktop::Host::take_share_dialog(&mut self) -> core::option::Option<achart_desktop::ShareDialog>
+impl achart_desktop::Host
+pub fn achart_desktop::Host::app_state(&self, &str) -> core::option::Option<achart_desktop::AppState<'_>>
+pub fn achart_desktop::Host::remove_app_state(&mut self, &str, u32) -> core::result::Result<bool, achart_desktop::AppStateError>
+pub fn achart_desktop::Host::set_app_state(&mut self, &str, u32, alloc::vec::Vec<u8>) -> core::result::Result<(), achart_desktop::AppStateError>
 impl achart_desktop::Host
 pub fn achart_desktop::Host::begin_load(&mut self, alloc::vec::Vec<u8>, alloc::vec::Vec<achart_abi::manifest::Permission>) -> core::result::Result<alloc::string::String, achart_desktop::DesktopError>
 pub fn achart_desktop::Host::cancel_load(&mut self, &str) -> bool
@@ -4522,8 +4575,10 @@ pub struct achart_desktop::SettingsScreen
 impl achart_desktop::SettingsScreen
 pub fn achart_desktop::SettingsScreen::advanced(&self) -> bool
 pub fn achart_desktop::SettingsScreen::draw(&mut self, &achart_desktop::FormContext<'_>, &achart_draw::theme::Theme, dpi::LogicalSize<u32>, &dyn achart_draw::text::Measure) -> achart_desktop::FormFrame
+pub fn achart_desktop::SettingsScreen::draw_in(&mut self, &achart_desktop::FormContext<'_>, &achart_draw::theme::Theme, achart_draw::Rect, &dyn achart_draw::text::Measure) -> achart_desktop::FormFrame
 pub fn achart_desktop::SettingsScreen::input(&mut self, &achart_desktop::FormContext<'_>, &achart_draw::input::Input, &achart_draw::theme::Theme, &dyn achart_draw::text::Measure) -> achart_desktop::FormResponse
 pub fn achart_desktop::SettingsScreen::new() -> Self
+pub fn achart_desktop::SettingsScreen::set_advanced(&mut self, bool)
 pub fn achart_desktop::SettingsScreen::text(&mut self, &achart_desktop::FormContext<'_>, &achart_draw::input::TextEvent, &achart_draw::theme::Theme, &dyn achart_draw::text::Measure) -> achart_desktop::FormResponse
 impl core::clone::Clone for achart_desktop::SettingsScreen
 pub fn achart_desktop::SettingsScreen::clone(&self) -> Self

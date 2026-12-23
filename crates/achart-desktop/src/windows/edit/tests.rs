@@ -1,4 +1,4 @@
-use achart_view::{Chart, ChartId, ChartLayout, PaneLayout};
+use achart_view::{Chart, ChartId, ChartLayout, ChartRange, PaneLayout};
 
 use super::{TAG, decode, encode, is_windows};
 use crate::WindowKey;
@@ -11,7 +11,7 @@ fn single(id: u64) -> ChartLayout {
     ChartLayout::single(
         ChartId(id),
         Chart {
-            viewport: None,
+            range: ChartRange::All,
             panes: PaneLayout::default(),
             link: None,
         },
@@ -79,7 +79,7 @@ fn bytes_that_arent_an_edit_of_the_windows_are_not_read() {
 #[test]
 fn a_frozen_edit_still_reads() {
     let chart = Chart {
-        viewport: None,
+        range: ChartRange::All,
         panes: PaneLayout::default(),
         link: Some(achart_view::LinkGroup(2)),
     };

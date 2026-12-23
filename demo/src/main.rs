@@ -62,7 +62,7 @@ use achart_host::View;
 use achart_host::settings_schema::{SettingsSchema, StaticSettingsSchema};
 use achart_host::{Commands, Keybinding, SettingsCodec, read_manifest, read_settings_schema};
 use achart_series::{Histogram, Line};
-use achart_view::{Chart, ChartId, Direction, LinkGroup, PaneLayout, Place};
+use achart_view::{Chart, ChartId, ChartRange, Direction, LinkGroup, PaneLayout, Place};
 
 /// The random numbers the walk draws from. Any seed works.
 const SEED: u64 = 7;
@@ -548,7 +548,7 @@ impl Charts {
         let new = NewChart {
             view: ChartView::new(),
             chart: Chart {
-                viewport: None,
+                range: ChartRange::All,
                 panes: self.panes.clone(),
                 link: Some(LinkGroup(1)),
             },
