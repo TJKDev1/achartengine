@@ -3,13 +3,14 @@
 
 use achart_abi::shell::ToolPlugin;
 use achart_chart::DrawingPane;
-use achart_core::{ChartId, Graph, PaneId};
+use achart_core::{ChartId, Graph};
 use achart_draw::Command;
 use achart_draw::input::{Input, Key, KeyState, NamedKey};
 use achart_host::manifest::Role;
 use achart_host::tools::{Editor, Plot, Response, Tool};
 use achart_host::{Limits, NoHostCalls, PluginTool, Runtime as _, read_manifest};
 use achart_host_wasmtime::WasmtimePlugin;
+use achart_view::PaneLayout;
 use std::collections::BTreeMap;
 
 use super::{FUEL_PER_REQUEST, Host, MEMORY_BYTES};
@@ -207,14 +208,6 @@ impl Host {
         false
     }
 
-    /// Forgets the frames of the panes `gone`, which `id` no longer has, so that no drawing lands on
-    /// one before the next draw. A drawing in progress on one ends at its next input.
-    pub(crate) fn forget_drawing_panes(&mut self, id: ChartId, gone: &[PaneId]) {
-        if let Some(chart) = self.drawings.charts.get_mut(&id) {
-            chart.panes.retain(|pane| !gone.contains(&pane.pane));
-        }
-    }
-
     pub(crate) fn drawing_captured(&self, id: ChartId) -> bool {
         self.drawings
             .charts
@@ -222,7 +215,12 @@ impl Host {
             .is_some_and(|chart| chart.editor.captured().is_some())
     }
 
-    pub(crate) fn drawing_input(&mut self, id: ChartId, input: &Input) -> bool {
+    /// Gives `input` to the drawings of the chart `id`, which has the panes `panes`, and returns
+    /// whether they used it.
+    ///
+    /// The frames are those of the last draw. A pane that has gone since, as when an undo removes
+    /// it, takes no drawing, and a drawing in progress on it ends.
+    pub(crate) fn drawing_input(&mut self, id: ChartId, panes: &PaneLayout, input: &Input) -> bool {
         if let Input::Key(event) = input
             && event.state == KeyState::Pressed
             && event.key == Key::Named(NamedKey::Escape)
@@ -235,7 +233,11 @@ impl Host {
             return false;
         };
         let captured = chart.editor.captured();
-        let pane = chart.panes.iter().find(|pane| {
+        let mut shown = chart
+            .panes
+            .iter()
+            .filter(|frame| panes.pane(frame.pane).is_some());
+        let pane = shown.find(|pane| {
             if let Some((_, start)) = captured {
                 return pane.pane == start;
             }
@@ -281,8 +283,9 @@ impl Host {
 
 #[cfg(test)]
 mod tests {
-    use super::{ChartId, DrawingPane, Drawings, Graph, PaneId};
+    use super::{ChartId, DrawingPane, Drawings, Graph};
     use achart_chart::Size;
+    use achart_core::PaneId;
 
     #[test]
     fn export_does_not_replace_the_editors_hit_frames() {

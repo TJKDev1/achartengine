@@ -14,7 +14,7 @@ use achart_host::{Chord, ChordKey, Commands, Keybinding, read_manifest, with_sec
 use achart_ui::Icon;
 use achart_view::{OffsetChange, PaneLayout, ZoneOffsets};
 
-use super::calls::{attach_price_series, show_close};
+use super::calls::{attach_price_series, redo, show_close, undo};
 use super::{App, SHELL, key_press, moved, press, release};
 use crate::host::tests::{no_settings, wake_and_step, wasm};
 use crate::keymap::{Platform, chord_label};
@@ -715,7 +715,7 @@ fn drawing_tool_creates_selects_moves_and_deletes_on_its_chart() {
 }
 
 #[test]
-fn no_drawing_lands_on_a_pane_the_app_just_removed() {
+fn no_drawing_lands_on_a_pane_that_just_went() {
     let mut app = app_with_trendline("shell-draw-on-removed-pane");
     let (key, chart) = app.chart_window();
     let walk = attach_price_series(&mut app, chart);
@@ -746,6 +746,24 @@ fn no_drawing_lands_on_a_pane_the_app_just_removed() {
     assert_eq!(draw_line(&mut app), 1, "the lower pane takes a line");
     assert!(set_panes(&mut app, &one));
     assert_eq!(draw_line(&mut app), 0, "the pane went with its line");
+
+    let lines = |app: &App| app.host.graph().drawings().count();
+    undo(&mut app);
+    app.draw(key);
+    assert_eq!(lines(&app), 1, "an undo brings the pane and its line back");
+    redo(&mut app);
+    assert_eq!(draw_line(&mut app), 0, "a redo removes them again");
+
+    undo(&mut app);
+    app.draw(key);
+    app.host.set_active_tool(Some(TRENDLINE)).unwrap();
+    app.input(key, &press(100.0, 300.0));
+    assert!(app.host.drawing_captured(chart), "a line is being drawn");
+    redo(&mut app);
+    app.input(key, &moved(220.0, 310.0));
+    assert!(!app.host.drawing_captured(chart), "it ends with its pane");
+    app.input(key, &release(220.0, 310.0));
+    assert_eq!(lines(&app), 0);
 }
 
 #[test]

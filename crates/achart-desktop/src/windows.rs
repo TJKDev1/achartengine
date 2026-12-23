@@ -1567,7 +1567,6 @@ impl Windows {
         {
             state.panes = panes;
         }
-        host.forget_drawing_panes(chart, &gone);
         let relaid = [Relaid::new(key, before, window.layout.as_ref())];
         let graph = host.graph_mut();
         graph.begin_group();
@@ -1689,7 +1688,7 @@ impl Windows {
                 .copied()
                 .find(|&id| host.drawing_captured(id))
         {
-            return host.drawing_input(id, input);
+            return chart_drawing_input(window, host, id, input);
         }
         false
     }
@@ -2457,7 +2456,7 @@ fn drawing_input(
     match input {
         Input::Pointer(event) if event.action == PointerAction::Pressed(Button::Primary) => {
             if let Some((id, _)) = window.chart_at(event.point, size)
-                && host.drawing_input(id, input)
+                && chart_drawing_input(window, host, id, input)
             {
                 // The editor routes the gesture itself, including its release. Don't leave
                 // the panel router waiting for a release it will never see.
@@ -2467,9 +2466,20 @@ fn drawing_input(
             }
             false
         }
-        Input::Key(_) => window.focus.is_some_and(|id| host.drawing_input(id, input)),
+        Input::Key(_) => window
+            .focus
+            .is_some_and(|id| chart_drawing_input(window, host, id, input)),
         Input::Pointer(_) | Input::Wheel(_) | Input::Touch(_) => false,
     }
+}
+
+/// Gives `input` to the drawings of the chart `id` in `window`, and returns whether they used it.
+fn chart_drawing_input(window: &ChartWindow, host: &mut Host, id: ChartId, input: &Input) -> bool {
+    window
+        .layout
+        .as_ref()
+        .and_then(|layout| layout.chart(id))
+        .is_some_and(|chart| host.drawing_input(id, &chart.panes, input))
 }
 
 /// Hands a pointer event to the chart under it. The chart it left gets
