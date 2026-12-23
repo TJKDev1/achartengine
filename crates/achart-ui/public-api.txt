@@ -424,7 +424,7 @@ pub fn achart_ui::Card::new() -> Self
 pub fn achart_ui::Card::text<M: core::clone::Clone>(&mut self, &achart_ui::Widget<'_, M>, &achart_draw::input::TextEvent, &achart_draw::theme::lengths::Lengths, &dyn achart_draw::text::Measure) -> achart_ui::Response<M>
 pub const fn achart_ui::Card::ui(&self) -> &achart_ui::Ui
 pub const fn achart_ui::Card::ui_mut(&mut self) -> &mut achart_ui::Ui
-pub fn achart_ui::Card::view<M>(&mut self, &achart_ui::Widget<'_, M>, (achart_draw::Rect, achart_draw::Rect), &achart_draw::theme::lengths::Lengths, &dyn achart_draw::text::Measure) -> achart_ui::CardFrame
+pub fn achart_ui::Card::view<M>(&mut self, &achart_ui::Widget<'_, M>, achart_ui::CardPlace, &achart_draw::theme::lengths::Lengths, &dyn achart_draw::text::Measure) -> achart_ui::CardFrame
 impl core::clone::Clone for achart_ui::Card
 pub fn achart_ui::Card::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_ui::Card
@@ -463,6 +463,26 @@ impl core::marker::Unpin for achart_ui::CardFrame
 impl core::marker::UnsafeUnpin for achart_ui::CardFrame
 impl core::panic::unwind_safe::RefUnwindSafe for achart_ui::CardFrame
 impl core::panic::unwind_safe::UnwindSafe for achart_ui::CardFrame
+pub struct achart_ui::CardPlace
+pub achart_ui::CardPlace::anchor: achart_draw::Rect
+pub achart_ui::CardPlace::room: achart_draw::Rect
+impl core::clone::Clone for achart_ui::CardPlace
+pub fn achart_ui::CardPlace::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_ui::CardPlace
+pub fn achart_ui::CardPlace::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_ui::CardPlace
+pub fn achart_ui::CardPlace::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_ui::CardPlace
+impl core::marker::StructuralPartialEq for achart_ui::CardPlace
+impl core::marker::Forget for achart_ui::CardPlace
+impl core::marker::Freeze for achart_ui::CardPlace
+impl core::marker::Move for achart_ui::CardPlace
+impl core::marker::Send for achart_ui::CardPlace
+impl core::marker::Sync for achart_ui::CardPlace
+impl core::marker::Unpin for achart_ui::CardPlace
+impl core::marker::UnsafeUnpin for achart_ui::CardPlace
+impl core::panic::unwind_safe::RefUnwindSafe for achart_ui::CardPlace
+impl core::panic::unwind_safe::UnwindSafe for achart_ui::CardPlace
 pub struct achart_ui::CardResponse<M>
 pub achart_ui::CardResponse::closed: core::option::Option<achart_ui::CardClosed>
 pub achart_ui::CardResponse::response: achart_ui::Response<M>

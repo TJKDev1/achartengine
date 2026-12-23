@@ -12,7 +12,7 @@ use crate::testing::{
     HalfEm, Message, commit, key, lengths, moved, pointer, press, release, right_press, touch,
     wheel,
 };
-use crate::{Card, CardClosed, CardFrame, CardResponse, Key, Widget};
+use crate::{Card, CardClosed, CardFrame, CardPlace, CardResponse, Key, Widget};
 
 const ROOM: Rect = Rect {
     x: 0.0,
@@ -32,7 +32,8 @@ fn content() -> Widget<'static, Message> {
 }
 
 fn view(card: &mut Card, anchor: Rect, room: Rect) -> CardFrame {
-    card.view(&content(), (anchor, room), &lengths(), &HalfEm::default())
+    let place = CardPlace { anchor, room };
+    card.view(&content(), place, &lengths(), &HalfEm::default())
 }
 
 fn input(card: &mut Card, event: &Input) -> CardResponse<Message> {
@@ -81,7 +82,12 @@ fn a_cards_focus_ring_lies_in_its_padding() {
     let mut lengths = lengths();
     lengths.set_length(LengthToken::FocusWidth, 2.0);
     let anchor = rect(100.0, 50.0, 40.0, 20.0);
-    let frame = Card::new().view(&content(), (anchor, ROOM), &lengths, &HalfEm::default());
+    let frame = Card::new().view(
+        &content(),
+        CardPlace { anchor, room: ROOM },
+        &lengths,
+        &HalfEm::default(),
+    );
     assert_eq!(frame.rect, rect(100.0, 74.0, 82.0, 72.0), "as without one");
     let Some(Command::Clip { offset, rect, .. }) = frame.commands.last() else {
         panic!("the widgets: {:?}", frame.commands);
@@ -186,10 +192,13 @@ fn a_list_in_a_low_card_opens_upwards() {
 fn a_field_in_a_card_takes_text_and_says_where_its_caret_is() {
     let field = || Widget::text_field(Key(1), "Hex", "ab", Message::Typed);
     let (lengths, measure) = (lengths(), HalfEm::default());
-    let places = (rect(100.0, 50.0, 40.0, 20.0), ROOM);
+    let place = CardPlace {
+        anchor: rect(100.0, 50.0, 40.0, 20.0),
+        room: ROOM,
+    };
     let mut card = Card::new();
     card.ui_mut().set_focus(Some(Key(1)));
-    let frame = card.view(&field(), places, &lengths, &measure);
+    let frame = card.view(&field(), place, &lengths, &measure);
     let area = frame.text_area.expect("the field has focus");
     assert_eq!(area.field, rect(112.0, 86.0, 144.0, 20.0));
     assert_eq!((area.caret.x, area.caret.y), (120.0, 90.0));

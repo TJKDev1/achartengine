@@ -4,10 +4,10 @@
 use achart_draw::input::{Input, Key as KeyName, KeyState, Modifiers, NamedKey, TextEvent};
 use achart_draw::text::Measure;
 use achart_draw::theme::{ColorToken, Lengths, Theme};
-use achart_draw::{Color, Paint, Rect};
+use achart_draw::{Color, Paint};
 use achart_ui::{
-    Axis, Card, CardClosed, CardFrame, Cursor, FieldLook, Gap, Grid, Handler, Key, Response,
-    RowHeight, SwatchTile, TextField, TextStyle, Widget,
+    Axis, Card, CardClosed, CardFrame, CardPlace, Cursor, FieldLook, Gap, Grid, Handler, Key,
+    Response, RowHeight, SwatchTile, TextField, TextStyle, Widget,
 };
 
 use super::{colour_label, hex, stack};
@@ -121,12 +121,12 @@ impl Picker {
         &mut self,
         colours: Colours<'_>,
         theme: &Theme,
-        (field, room): (Rect, Rect),
+        place: CardPlace,
         measure: &dyn Measure,
     ) -> CardFrame {
         let tree = self.tree(colours, theme);
         let lengths = Lengths::from_theme(theme);
-        self.card.view(&tree, (field, room), &lengths, measure)
+        self.card.view(&tree, place, &lengths, measure)
     }
 
     pub(super) fn input(

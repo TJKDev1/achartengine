@@ -32,6 +32,15 @@ pub struct Card {
     origin: (f32, f32),
 }
 
+/// Where a [`Card`] opens, in the view's pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CardPlace {
+    /// What the user pressed, which the card opens beside.
+    pub anchor: Rect,
+    /// The room the card stays in, such as the window.
+    pub room: Rect,
+}
+
 /// What a [`Card`] draws.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CardFrame {
@@ -80,16 +89,17 @@ impl Card {
         &mut self.ui
     }
 
-    /// Draws the card with `content` in it, as wide as that asks to be: below `anchor`, or above
-    /// it when it doesn't fit below, and inside `room`. A card taller than `room` starts at its top
-    /// and runs past its bottom, so put a long content in a [`Scroll`](crate::Scroll).
+    /// Draws the card with `content` in it, as wide as that asks to be: below the anchor, or above
+    /// it when it doesn't fit below, and inside the room. A card taller than the room starts at its
+    /// top and runs past its bottom, so put a long content in a [`Scroll`](crate::Scroll).
     pub fn view<M>(
         &mut self,
         content: &Widget<'_, M>,
-        (anchor, room): (Rect, Rect),
+        place: CardPlace,
         lengths: &Lengths,
         measure: &dyn Measure,
     ) -> CardFrame {
+        let CardPlace { anchor, room } = place;
         let (asked, gap, edge) = self.sizes(content, lengths, measure);
         let inner = asked.min(room.width - 2.0 * edge).max(0.0);
         let area = Area {

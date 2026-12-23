@@ -20,8 +20,8 @@ use achart_draw::theme::{ColorToken, LengthToken, Lengths, Theme};
 use achart_draw::{Color, Command, Paint, Point, Rect};
 use achart_host::{FormEntry, SettingsForm, Source, TargetState};
 use achart_ui::{
-    Area, Axis, CheckLook, Checkbox, Choices, Dot, FieldLook, Gap, Grid, Handler, Key, NumberField,
-    RowHeight, Scroll, Stack, SwatchField, TextField, TextStyle, Track, Ui, Widget,
+    Area, Axis, CardPlace, CheckLook, Checkbox, Choices, Dot, FieldLook, Gap, Grid, Handler, Key,
+    NumberField, RowHeight, Scroll, Stack, SwatchField, TextField, TextStyle, Track, Ui, Widget,
 };
 
 use crate::LogicalSize;
@@ -329,8 +329,9 @@ impl SettingsScreen {
             let place = self.ui.rect_of(&tree, field, &lengths, measure);
             // The picker goes with its field, as when the app hides it.
             if let Some((place, colours)) = place.zip(colours_of(context.form, &picker.field)) {
-                let places = (self.in_window(place), room);
-                let card = picker.view(colours, theme, places, measure);
+                let anchor = self.in_window(place);
+                let place = CardPlace { anchor, room };
+                let card = picker.view(colours, theme, place, measure);
                 commands.extend(card.commands);
                 text_area = card.text_area.map(|area| TextArea {
                     field: area.field,

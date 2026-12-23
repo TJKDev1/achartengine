@@ -77,7 +77,7 @@ mod ui;
 mod widget;
 
 #[cfg(feature = "decorations")]
-pub use card::{Card, CardClosed, CardFrame, CardResponse};
+pub use card::{Card, CardClosed, CardFrame, CardPlace, CardResponse};
 pub use icon::Icon;
 pub use key::Key;
 pub use ui::{Area, Cursor, Frame, Popover, Response, Roles, TextArea, Ui};
