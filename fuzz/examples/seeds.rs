@@ -8,6 +8,7 @@ use achart_abi::catalog::{CatalogAnswer, Entry, EntryKind, Page, Problem, TimeUn
 use achart_abi::commands::{Availability, Chord, ChordKey, MenuContext};
 use achart_abi::manifest::{Orders, Role, SECTION, StaticManifest, StaticPermission};
 use achart_abi::palette::{AskAnswer, PanePlace, PlanStep, Row, RowAction, Scope, SearchAnswer};
+use achart_abi::quotes::{EntryAnswer, Quote, QuoteAnswer, QuoteChange, QuoteSince, Report};
 use achart_abi::panel::{
     Cursor, Event, Handled, PanelRequest, PanelResponse, Popover, TextArea, ThemeValues, View,
     Viewed,
@@ -51,12 +52,13 @@ type Seeds = Vec<(&'static str, Vec<u8>)>;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("corpus");
     let manifests = manifests();
-    let targets: [(&str, Seeds); 11] = [
+    let targets: [(&str, Seeds); 12] = [
         ("request", requests()?),
         ("response", responses()?),
         ("host_call", host_calls()?),
         ("settings", settings()?),
         ("catalog_answer", catalog_answers()?),
+        ("quotes_report", quotes_reports()?),
         ("palette_search_answer", palette_search_answers()?),
         ("palette_ask_answer", palette_ask_answers()?),
         ("settings_schema", settings_schemas()),
@@ -133,6 +135,10 @@ fn requests() -> Result<Seeds, Box<dyn std::error::Error>> {
         (
             "init_palette",
             achart_abi::encode_init_palette(&sma_settings().encode()?)?,
+        ),
+        (
+            "init_quotes",
+            achart_abi::encode_init_quotes(&sma_settings().encode()?)?,
         ),
         (
             "create",
@@ -941,6 +947,11 @@ fn bus_service_and_text_host_calls() -> Vec<(&'static str, HostRequest<'static>)
             "connection_state",
             HostRequest::ConnectionState(ConnectionState::Reconnecting),
         ),
+        ("quoted_entries", HostRequest::QuotedEntries),
+        (
+            "report_quotes",
+            HostRequest::ReportQuotes { report: b"report" },
+        ),
         (
             "measure_text_mono",
             HostRequest::MeasureText(Run {
@@ -1145,6 +1156,30 @@ fn settings() -> Result<Seeds, Box<dyn std::error::Error>> {
         ("sma", sma_settings().encode()?),
         ("every_type", every_type.encode()?),
     ])
+}
+
+fn quotes_reports() -> Result<Seeds, Box<dyn std::error::Error>> {
+    let quote = Quote {
+        price: 64_000.5,
+        decimals: 1,
+        change: Some(QuoteChange {
+            amount: -120.5,
+            since: QuoteSince::DayBefore,
+        }),
+        traded_at: Some(Timestamp(1_700_000_000_000_000_000)),
+    };
+    let refused = QuoteAnswer::Refused {
+        message: "needs a key".into(),
+    };
+    let report = Report {
+        licence: Licence::default(),
+        answers: vec![
+            EntryAnswer::new("BTC/USD", QuoteAnswer::Quote(quote)),
+            EntryAnswer::new("GONE/USD", QuoteAnswer::Unknown),
+            EntryAnswer::new("AAPLx/USD", refused),
+        ],
+    };
+    Ok(vec![("report", report.encode()?)])
 }
 
 fn catalog_answers() -> Result<Seeds, Box<dyn std::error::Error>> {

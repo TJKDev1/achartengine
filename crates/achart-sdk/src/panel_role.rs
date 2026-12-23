@@ -179,7 +179,8 @@ impl PanelPlugin {
             | Request::Update { .. }
             | Request::OutputsFor { .. }
             | Request::InitCatalog { .. }
-            | Request::InitPalette { .. }) => self.state.answer_request(compute),
+            | Request::InitPalette { .. }
+            | Request::InitQuotes { .. }) => self.state.answer_request(compute),
         }
     }
 }

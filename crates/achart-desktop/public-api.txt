@@ -1211,6 +1211,51 @@ impl core::marker::Unpin for achart_desktop::Purpose
 impl core::marker::UnsafeUnpin for achart_desktop::Purpose
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Purpose
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Purpose
+pub enum achart_desktop::QuoteState
+pub achart_desktop::QuoteState::Answered(achart_host::quote_board::Quoted)
+pub achart_desktop::QuoteState::PastLimit
+pub achart_desktop::QuoteState::Unsupported
+pub achart_desktop::QuoteState::Waiting
+impl core::clone::Clone for achart_desktop::QuoteState
+pub fn achart_desktop::QuoteState::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_desktop::QuoteState
+pub fn achart_desktop::QuoteState::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::QuoteState
+pub fn achart_desktop::QuoteState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::QuoteState
+impl core::marker::Forget for achart_desktop::QuoteState
+impl core::marker::Freeze for achart_desktop::QuoteState
+impl core::marker::Move for achart_desktop::QuoteState
+impl core::marker::Send for achart_desktop::QuoteState
+impl core::marker::Sync for achart_desktop::QuoteState
+impl core::marker::Unpin for achart_desktop::QuoteState
+impl core::marker::UnsafeUnpin for achart_desktop::QuoteState
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::QuoteState
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::QuoteState
+pub enum achart_desktop::QuotesStatus
+pub achart_desktop::QuotesStatus::Failed
+pub achart_desktop::QuotesStatus::Failed::error: achart_core::graph::NodeError
+pub achart_desktop::QuotesStatus::Failed::retry_at: achart_core::column::Timestamp
+pub achart_desktop::QuotesStatus::Idle
+pub achart_desktop::QuotesStatus::Running(core::option::Option<achart_abi::host_call::ConnectionState>)
+pub achart_desktop::QuotesStatus::Unsupported
+impl core::clone::Clone for achart_desktop::QuotesStatus
+pub fn achart_desktop::QuotesStatus::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::QuotesStatus
+impl core::cmp::PartialEq for achart_desktop::QuotesStatus
+pub fn achart_desktop::QuotesStatus::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::QuotesStatus
+pub fn achart_desktop::QuotesStatus::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::QuotesStatus
+impl core::marker::Forget for achart_desktop::QuotesStatus
+impl core::marker::Freeze for achart_desktop::QuotesStatus
+impl core::marker::Move for achart_desktop::QuotesStatus
+impl core::marker::Send for achart_desktop::QuotesStatus
+impl core::marker::Sync for achart_desktop::QuotesStatus
+impl core::marker::Unpin for achart_desktop::QuotesStatus
+impl core::marker::UnsafeUnpin for achart_desktop::QuotesStatus
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::QuotesStatus
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::QuotesStatus
 pub enum achart_desktop::ReloadRefused
 pub achart_desktop::ReloadRefused::NewlyAsked(alloc::vec::Vec<achart_abi::manifest::Permission>)
 pub achart_desktop::ReloadRefused::OpenInstances
@@ -2603,6 +2648,27 @@ impl core::marker::Unpin for achart_desktop::Dialogs
 impl core::marker::UnsafeUnpin for achart_desktop::Dialogs
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Dialogs
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Dialogs
+pub struct achart_desktop::EntryRef<'a>
+pub achart_desktop::EntryRef::id: &'a str
+pub achart_desktop::EntryRef::plugin: &'a str
+impl<'a> core::clone::Clone for achart_desktop::EntryRef<'a>
+pub fn achart_desktop::EntryRef<'a>::clone(&self) -> Self
+impl<'a> core::cmp::Eq for achart_desktop::EntryRef<'a>
+impl<'a> core::cmp::PartialEq for achart_desktop::EntryRef<'a>
+pub fn achart_desktop::EntryRef<'a>::eq(&self, &Self) -> bool
+impl<'a> core::fmt::Debug for achart_desktop::EntryRef<'a>
+pub fn achart_desktop::EntryRef<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for achart_desktop::EntryRef<'a>
+impl<'a> core::marker::StructuralPartialEq for achart_desktop::EntryRef<'a>
+impl<'a> core::marker::Forget for achart_desktop::EntryRef<'a>
+impl<'a> core::marker::Freeze for achart_desktop::EntryRef<'a>
+impl<'a> core::marker::Move for achart_desktop::EntryRef<'a>
+impl<'a> core::marker::Send for achart_desktop::EntryRef<'a>
+impl<'a> core::marker::Sync for achart_desktop::EntryRef<'a>
+impl<'a> core::marker::Unpin for achart_desktop::EntryRef<'a>
+impl<'a> core::marker::UnsafeUnpin for achart_desktop::EntryRef<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_desktop::EntryRef<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for achart_desktop::EntryRef<'a>
 pub struct achart_desktop::FileStorage
 impl achart_desktop::FileStorage
 pub fn achart_desktop::FileStorage::folder(&self) -> &std::path::Path
@@ -2975,6 +3041,11 @@ pub fn achart_desktop::Host::preview_kept_setup(&self, &achart_desktop::ReadSetu
 pub fn achart_desktop::Host::preview_kept_share(&self, &achart_workspace::share::ShareFile, &achart_desktop::Keep, &achart_desktop::ImportTarget) -> core::result::Result<achart_desktop::ImportPreview, alloc::boxed::Box<achart_desktop::LineNeed>>
 pub fn achart_desktop::Host::preview_setup(&self, &achart_desktop::ReadSetup, &achart_desktop::SetupImportTarget) -> achart_desktop::SetupImportPreview
 pub fn achart_desktop::Host::preview_share(&self, &achart_workspace::share::ShareFile, &achart_desktop::ImportTarget) -> achart_desktop::ImportPreview
+impl achart_desktop::Host
+pub fn achart_desktop::Host::quote(&self, achart_desktop::EntryRef<'_>) -> achart_desktop::QuoteState
+pub fn achart_desktop::Host::quotes_status(&self, &str) -> achart_desktop::QuotesStatus
+pub fn achart_desktop::Host::set_quoted_entries<'a>(&mut self, impl core::iter::traits::collect::IntoIterator<Item = achart_desktop::EntryRef<'a>>)
+pub fn achart_desktop::Host::take_quotes_changed(&mut self) -> bool
 impl achart_desktop::Host
 pub fn achart_desktop::Host::redo(&mut self) -> core::result::Result<achart_core::graph::history::Walked, achart_core::graph::error::UndoError>
 pub fn achart_desktop::Host::replace(&mut self, achart_core::graph::NodeId, achart_core::description::NodeDescription) -> core::result::Result<(), achart_desktop::StackError>

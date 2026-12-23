@@ -359,9 +359,13 @@ fn write_meta(writer: &mut Writer, meta: &ColumnMeta) {
             writer.str(label);
         }
     }
+    write_licence(writer, meta.licence);
+}
+
+pub(crate) fn write_licence(writer: &mut Writer, licence: Licence) {
     writer.array(2);
-    write_rule(writer, meta.licence.export);
-    write_rule(writer, meta.licence.redistribute);
+    write_rule(writer, licence.export);
+    write_rule(writer, licence.redistribute);
 }
 
 fn write_rule(writer: &mut Writer, rule: LicenceRule) {
@@ -439,7 +443,7 @@ fn read_unit(reader: &mut Reader<'_>) -> Result<Unit, DecodeError> {
     }
 }
 
-fn read_licence(reader: &mut Reader<'_>) -> Result<Licence, DecodeError> {
+pub(crate) fn read_licence(reader: &mut Reader<'_>) -> Result<Licence, DecodeError> {
     reader.fields(2, "a licence: [export, redistribute]")?;
     Ok(Licence {
         export: read_rule(reader)?,

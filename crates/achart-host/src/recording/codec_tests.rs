@@ -112,6 +112,11 @@ fn all_host_call_kinds() -> Vec<RecordedHostCall> {
         (HostCallKind::CommandAvailability, HostResponse::Done),
         (HostCallKind::ConnectionState, HostResponse::Done),
         (
+            HostCallKind::QuotedEntries,
+            HostResponse::Pending { id: 12 },
+        ),
+        (HostCallKind::ReportQuotes, HostResponse::Done),
+        (
             HostCallKind::Invalid,
             HostResponse::Error(HostError {
                 kind: ErrorKind::Malformed,
@@ -655,6 +660,25 @@ fn a_connection_state_call_is_recorded_by_its_kind() {
         achart_abi::ConnectionState::Offline,
     ));
     assert_eq!(kind, Some(HostCallKind::ConnectionState));
+}
+
+#[test]
+fn the_quotes_calls_are_recorded_by_their_kinds() {
+    for (request, kind, name) in [
+        (
+            achart_abi::HostRequest::QuotedEntries,
+            HostCallKind::QuotedEntries,
+            "quoted_entries",
+        ),
+        (
+            achart_abi::HostRequest::ReportQuotes { report: b"" },
+            HostCallKind::ReportQuotes,
+            "report_quotes",
+        ),
+    ] {
+        assert_eq!(host_call_kind(&request), Some(kind));
+        assert_eq!(kind.to_string(), name);
+    }
 }
 
 #[test]

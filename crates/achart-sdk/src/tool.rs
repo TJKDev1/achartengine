@@ -44,6 +44,7 @@ fn answer(tool: &dyn Tool, request: Request) -> Result<Response, String> {
         | Request::OutputsFor { .. }
         | Request::InitCatalog { .. }
         | Request::InitPalette { .. }
+        | Request::InitQuotes { .. }
         | Request::Bind { .. }
         | Request::Feed { .. }
         | Request::DrawSeries { .. } => {

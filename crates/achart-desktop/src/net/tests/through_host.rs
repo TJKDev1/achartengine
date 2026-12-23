@@ -129,6 +129,7 @@ impl StandIn {
             | Request::Draw { .. }
             | Request::InitCatalog { .. }
             | Request::InitPalette { .. }
+            | Request::InitQuotes { .. }
             | Request::Bind { .. }
             | Request::Feed { .. }
             | Request::DrawSeries { .. }) => panic!("the node sent {other:?}"),

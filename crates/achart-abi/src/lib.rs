@@ -80,6 +80,10 @@
 //! A plugin that provides the [`palette`] contracts (`palette.search` or `palette.ask`) answers
 //! **`InitPalette`** in the same way, outside the graph (ADR 0075).
 //!
+//! A source plugin that provides the [`quotes`] contract, `source.quotes`, answers
+//! **`InitQuotes`** in the same way too. The instance gives the last price and the daily change
+//! of the entries the app shows (ADR 0102).
+//!
 //! Only changes cross the boundary. A plugin keeps its own copy of each input by applying them,
 //! the way the graph keeps its copy of each output.
 //!
@@ -133,6 +137,7 @@
 //! | Keyboard target | `[0]` the shell, `[1, chart]` or `[2, node]` |
 //! | `InitCatalog` request | `[17, abi_version, settings: bin]` |
 //! | `InitPalette` request | `[18, abi_version, settings: bin]` |
+//! | `InitQuotes` request | `[19, abi_version, settings: bin]` |
 //! | Call result, in Update | `[id, 0, value: bin]`, or `[id, 1, kind, message: str]` if the call failed |
 //! | Ports response | `[0, inputs: [schema, ...], outputs: [schema, ...]]` |
 //! | Changes response | `[1, outputs: [changes, ...], rng]`, or `[1, outputs: [changes, ...], rng, update_again: bool]` when the node asks to update again |
@@ -216,6 +221,8 @@
 //! | Command state host call | `[34, command: str, on: bool]`, whether one of the plugin's toggle commands is on (ADR 0078) |
 //! | Write clipboard host call | `[35, text: str]`, a panel's copy or cut (ADR 0009) |
 //! | Connection state host call | `[38, state]`, how a source's connection stands: `0` connected, `1` connecting, `2` reconnecting, `3` offline or `4` error ([ADR 0064](https://github.com/TJKDev1/achartengine/blob/main/docs/adr/0064-shell-role.md)) |
+//! | Quoted entries host call | `[40]`; each result is the set of entries to quote ([ADR 0102](https://github.com/TJKDev1/achartengine/blob/main/docs/adr/0102-quotes-from-a-source.md)) |
+//! | Report quotes host call | `[41, report: bin]`, the report as the [`quotes`] module describes it |
 //! | Secret uses | `[use, ...]`; use `[0, secret: str, place]` or `[1, key: str, key form, algorithm, message: [part, ...], encoding, place]` (ADR 0026) |
 //! | Secret place | `[0, header: str]`, `[1, query parameter: str]` or `[2, marker: str]` |
 //! | Message part | `[0, bytes: bin]` or `[1, token: str]` |
@@ -237,8 +244,8 @@
 //!
 //! A panel's Input is `[11, nil, event]` and the shell's `[11, window, event, chart or nil]`,
 //! and both answer `[12, handled, redraw, wake, cursor]`, where wake is always false for a
-//! shell. `InitCatalog` keeps request tag 17 and `InitPalette` keeps request tag 18, after
-//! these.
+//! shell. `InitCatalog` keeps request tag 17, `InitPalette` tag 18 and `InitQuotes` tag 19,
+//! after these.
 //!
 //! Column values are raw little-endian arrays in a `bin`, so a column crosses as one copy:
 //! 8 bytes a row for `f64`, `i64` and timestamps, and a byte of 0 or 1 a row for `bool`. A `str`
@@ -278,6 +285,7 @@ pub mod manifest;
 mod message;
 pub mod palette;
 pub mod panel;
+pub mod quotes;
 mod read;
 mod series;
 pub mod services;
@@ -299,7 +307,7 @@ pub use manifest::{Manifest, ManifestError};
 pub use message::{
     ABI_VERSION, Request, Response, encode_bind, encode_create, encode_drag, encode_draw,
     encode_draw_series, encode_feed, encode_init, encode_init_catalog, encode_init_palette,
-    encode_outputs_for, encode_update,
+    encode_init_quotes, encode_outputs_for, encode_update,
 };
 pub use services::Services;
 pub use settings::{Setting, SettingError, Settings, SettingsCodec};

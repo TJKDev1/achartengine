@@ -22,7 +22,8 @@ use achart_abi::HostRequest;
 
 use super::{HostError, finish};
 
-/// Tells the host how the node's connection to where its data comes from stands.
+/// Tells the host how the connection of a node, or of a source's
+/// [quotes instance](crate::quotes), to where its data comes from stands.
 ///
 /// # Errors
 ///

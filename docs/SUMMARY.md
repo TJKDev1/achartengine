@@ -95,4 +95,5 @@
   - [0099: The app's last call when the session ends](adr/0099-the-last-call-when-a-session-ends.md)
   - [0100: When the desktop asks a source for older rows](adr/0100-when-the-desktop-asks-for-older-rows.md)
   - [0101: The wgpu frontend smooths edges with coverage in the mesh](adr/0101-smooth-edges.md)
+  - [0102: One source gives many symbols' prices, outside the graph](adr/0102-quotes-from-a-source.md)
   - [Template](adr/0000-template.md)

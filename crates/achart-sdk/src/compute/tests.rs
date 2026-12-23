@@ -1,7 +1,8 @@
 use achart_abi::manifest::Orders;
 use achart_abi::{
     ABI_VERSION, CallResult, Request, Response, Settings, SettingsCodec, encode_init,
-    encode_init_catalog, encode_init_palette, encode_outputs_for, encode_update,
+    encode_init_catalog, encode_init_palette, encode_init_quotes, encode_outputs_for,
+    encode_update,
 };
 use achart_core::{
     Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Input, Node, NodeError,
@@ -909,5 +910,89 @@ fn compute_plugin_carries_update_again_in_changes_response() {
             "step {}",
             step + 1
         );
+    }
+}
+
+/// Quotes that say what they were built for in their update's error.
+#[derive(Debug)]
+struct Prices {
+    market: String,
+}
+
+impl Node for Prices {
+    fn inputs(&self) -> Vec<Schema> {
+        Vec::new()
+    }
+
+    fn outputs(&self) -> Vec<Schema> {
+        Vec::new()
+    }
+
+    fn update(
+        &mut self,
+        _context: &mut Context<'_>,
+        _inputs: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        Err(NodeError {
+            message: format!("quoting {}", self.market),
+        })
+    }
+}
+
+fn make_prices(settings: &Settings) -> Result<Prices, String> {
+    Ok(Prices {
+        market: settings.str("market")?.into(),
+    })
+}
+
+#[test]
+fn init_quotes_builds_the_quotes_beside_the_catalog() {
+    let settings = Settings::new().with("market", "spot");
+    let quotes = encode_init_quotes(&settings.encode().unwrap()).unwrap();
+    let full = || {
+        ComputePlugin::new(make)
+            .with_catalog(make_catalog)
+            .with_quotes(make_prices)
+    };
+    let mut plugin = full();
+    let no_ports = Response::Ports {
+        inputs: Vec::new(),
+        outputs: Vec::new(),
+    };
+    assert_eq!(answer(&mut plugin, &quotes), no_ports);
+    assert_eq!(
+        update(&mut plugin, &Rng::new(1), &[]),
+        error("quoting spot")
+    );
+    let mut catalog = full();
+    assert_eq!(answer(&mut catalog, &init_catalog(&settings)), no_ports);
+    assert_eq!(
+        update(&mut catalog, &Rng::new(1), &[]),
+        error("listing spot"),
+        "InitCatalog still builds the catalog"
+    );
+}
+
+#[test]
+fn init_quotes_refuses_a_plugin_without_them_and_quotes_with_ports() {
+    let quotes = encode_init_quotes(&Settings::new().encode().unwrap()).unwrap();
+    for (case, mut plugin, message) in [
+        (
+            "no quotes",
+            ComputePlugin::new(make).with_catalog(make_catalog),
+            "the plugin has no quotes",
+        ),
+        (
+            "quotes with ports",
+            ComputePlugin::new(make).with_quotes(make),
+            "a quotes instance has no ports",
+        ),
+        (
+            "the quotes' own error",
+            ComputePlugin::new(make).with_quotes(make_prices),
+            "the setting `market` is missing",
+        ),
+    ] {
+        assert_eq!(answer(&mut plugin, &quotes), error(message), "{case}");
     }
 }

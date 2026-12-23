@@ -669,19 +669,15 @@ fn check_node_role(role: Role) -> Result<(), NodeError> {
     }
 }
 
-/// Refuses a link whose services aren't for a node: catalogs and palette instances run outside
-/// the graph.
+/// Refuses a link whose services aren't for a node, but for an instance outside the graph.
 fn check_node_link(kind: InstanceKind) -> Result<(), NodeError> {
-    match kind {
-        InstanceKind::Node => Ok(()),
-        InstanceKind::Catalog => Err(NodeError {
-            message: "a catalog's services can't run a node; run it as a catalog".into(),
-        }),
-        InstanceKind::Palette => Err(NodeError {
-            message: "a palette instance's services can't run a node; run it as a palette instance"
-                .into(),
-        }),
+    if kind == InstanceKind::Node {
+        return Ok(());
     }
+    let kind = kind.name();
+    Err(NodeError {
+        message: format!("a {kind}'s services can't run a node; run it as a {kind}"),
+    })
 }
 
 /// The error for a plugin of a role that isn't a node, such as `tool`.
