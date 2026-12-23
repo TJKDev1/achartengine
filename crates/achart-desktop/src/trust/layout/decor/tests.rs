@@ -641,9 +641,7 @@ fn a_long_footer_label_wraps_before_the_buttons() {
         .controls
         .iter()
         .find_map(|shape| match (shape.target, shape.shape) {
-            (achart_view::Target::Control(id), achart_view::Shape::Rect(rect)) if id == ID => {
-                Some(rect)
-            }
+            (achart_view::Target::Control(id), Shape::Rect(rect)) if id == ID => Some(rect),
             _other => None,
         })
         .unwrap();
