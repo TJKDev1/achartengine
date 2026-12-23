@@ -6,7 +6,7 @@ use achart_abi::commands::{Availability, Command as AppCommand};
 use achart_abi::manifest::{Role, SECTION, StaticManifest};
 use achart_abi::shell::{ChartSource, Installed, ToolPlugin, ZoneLabel};
 use achart_abi::{ConnectionState, SettingsCodec as _};
-use achart_core::{NodeId, PaneId, Timestamp, WindowId};
+use achart_core::{ChartId, NodeId, PaneId, Timestamp, WindowId};
 use achart_draw::Command;
 use achart_draw::input::{Key, Modifiers, NamedKey};
 use achart_draw::theme::ColorToken;
@@ -18,7 +18,7 @@ use super::calls::{attach_price_series, redo, show_close, undo};
 use super::{App, SHELL, key_press, moved, press, release};
 use crate::host::tests::{no_settings, wake_and_step, wasm};
 use crate::keymap::{Platform, chord_label};
-use crate::{CommandRef, CommandRun, Owner, PaletteSources, YourDefaults};
+use crate::{CommandRef, CommandRun, Owner, PaletteSources, WindowKey, YourDefaults};
 use crate::{DesktopError, KeyOverrides, Keymap, TimeZone};
 
 /// The trendline tool plugin's id, and its name: it declares no display name.
@@ -714,67 +714,104 @@ fn drawing_tool_creates_selects_moves_and_deletes_on_its_chart() {
     assert_eq!(app.host.graph().drawings().count(), 0);
 }
 
+/// A chart that starts with one pane and gets a second one below it, with a series in each.
+struct SecondPane {
+    app: App,
+    key: WindowKey,
+    chart: ChartId,
+}
+
+impl SecondPane {
+    fn new(name: &str) -> Self {
+        let mut app = app_with_trendline(name);
+        let (key, chart) = app.chart_window();
+        let walk = attach_price_series(&mut app, chart);
+        let mut shown = Self { app, key, chart };
+        let mut two = PaneLayout::default();
+        let (pane, axis) = two.add_pane(1, 1.0).unwrap();
+        shown.set_panes(two);
+        show_close(&mut shown.app, chart, walk);
+        let graph = shown.app.host.graph_mut();
+        let (id, _, series) = graph.series_in_pane(chart, PaneId(0)).last().unwrap();
+        let mut lower = series.clone();
+        (lower.placements[0].pane, lower.placements[0].axis) = (pane, axis);
+        graph.set_series(id, lower).unwrap();
+        shown.app.draw(key);
+        shown
+    }
+
+    fn set_panes(&mut self, panes: PaneLayout) {
+        let host = &mut self.app.host;
+        let changed = self
+            .app
+            .windows
+            .set_panes(host, self.key, self.chart, panes);
+        assert!(changed.unwrap());
+    }
+
+    fn remove_second(&mut self) {
+        self.set_panes(PaneLayout::default());
+    }
+
+    /// Presses in the lower half with the trendline tool.
+    fn start_drawing(&mut self) {
+        self.app.host.set_active_tool(Some(TRENDLINE)).unwrap();
+        self.app.input(self.key, &press(100.0, 300.0));
+    }
+
+    fn finish_drawing(&mut self) {
+        self.app.input(self.key, &moved(220.0, 310.0));
+        self.app.input(self.key, &release(220.0, 310.0));
+    }
+
+    fn is_drawing(&self) -> bool {
+        self.app.host.drawing_captured(self.chart)
+    }
+
+    fn drawings(&self) -> usize {
+        self.app.host.graph().drawings().count()
+    }
+}
+
 #[test]
-fn no_drawing_lands_on_a_pane_that_just_went() {
-    let mut app = app_with_trendline("shell-draw-on-removed-pane");
-    let (key, chart) = app.chart_window();
-    let walk = attach_price_series(&mut app, chart);
-    let one = PaneLayout::default();
-    let mut two = one.clone();
-    let (pane, axis) = two.add_pane(1, 1.0).unwrap();
-    let set_panes = |app: &mut App, panes: &PaneLayout| {
-        app.windows
-            .set_panes(&mut app.host, key, chart, panes.clone())
-            .unwrap()
-    };
-    // Draws a line in the lower half, without a frame in between, and counts the drawings.
-    let draw_line = |app: &mut App| {
-        app.host.set_active_tool(Some(TRENDLINE)).unwrap();
-        app.input(key, &press(100.0, 300.0));
-        app.input(key, &moved(220.0, 310.0));
-        app.input(key, &release(220.0, 310.0));
-        app.host.graph().drawings().count()
-    };
-    assert!(set_panes(&mut app, &two));
-    show_close(&mut app, chart, walk);
-    let graph = app.host.graph_mut();
-    let (id, _, series) = graph.series_in_pane(chart, PaneId(0)).last().unwrap();
-    let mut lower = series.clone();
-    (lower.placements[0].pane, lower.placements[0].axis) = (pane, axis);
-    graph.set_series(id, lower).unwrap();
-    app.draw(key);
-    assert_eq!(draw_line(&mut app), 1, "the lower pane takes a line");
-    assert!(set_panes(&mut app, &one));
-    assert_eq!(draw_line(&mut app), 0, "the pane went with its line");
+fn no_drawing_lands_on_a_removed_pane() {
+    let mut shown = SecondPane::new("shell-draw-on-removed-pane");
+    shown.start_drawing();
+    shown.finish_drawing();
+    assert_eq!(shown.drawings(), 1, "the lower pane takes a line");
+    // No frame is drawn between a removal and the next line.
+    shown.remove_second();
+    shown.start_drawing();
+    shown.finish_drawing();
+    assert_eq!(shown.drawings(), 0, "the pane went with its line");
 
-    let lines = |app: &App| app.host.graph().drawings().count();
-    undo(&mut app);
-    app.draw(key);
-    assert_eq!(lines(&app), 1, "an undo brings the pane and its line back");
-    redo(&mut app);
-    assert_eq!(draw_line(&mut app), 0, "a redo removes them again");
+    undo(&mut shown.app);
+    shown.app.draw(shown.key);
+    assert_eq!(shown.drawings(), 1, "an undo brings back both");
+    redo(&mut shown.app);
+    shown.start_drawing();
+    shown.finish_drawing();
+    assert_eq!(shown.drawings(), 0, "a redo removes both again");
+}
 
-    undo(&mut app);
-    app.draw(key);
-    app.host.set_active_tool(Some(TRENDLINE)).unwrap();
-    app.input(key, &press(100.0, 300.0));
-    assert!(app.host.drawing_captured(chart), "a line is being drawn");
-    redo(&mut app);
-    assert!(!app.host.drawing_captured(chart), "it ends with its pane");
-    undo(&mut app);
-    app.input(key, &moved(220.0, 310.0));
-    app.input(key, &release(220.0, 310.0));
-    assert_eq!(lines(&app), 1, "and not when the pane is back");
-
-    app.host.set_active_tool(Some(TRENDLINE)).unwrap();
-    app.input(key, &press(100.0, 300.0));
-    assert!(app.host.drawing_captured(chart), "another line");
-    assert!(set_panes(&mut app, &one));
-    assert!(!app.host.drawing_captured(chart), "it ends too");
-    undo(&mut app);
-    app.input(key, &moved(220.0, 310.0));
-    app.input(key, &release(220.0, 310.0));
-    assert_eq!(lines(&app), 1);
+#[test]
+fn a_drawing_in_progress_ends_when_its_pane_goes() {
+    let mut shown = SecondPane::new("shell-draft-on-removed-pane");
+    let removals: [(&str, fn(&mut SecondPane)); 2] = [
+        ("set_panes", SecondPane::remove_second),
+        ("a redo", |shown| redo(&mut shown.app)),
+    ];
+    for (removal, remove) in removals {
+        shown.start_drawing();
+        assert!(shown.is_drawing(), "{removal}: a line is being drawn");
+        remove(&mut shown);
+        assert!(!shown.is_drawing(), "{removal} ends the line");
+        // The pane comes back, and the line must not.
+        undo(&mut shown.app);
+        shown.finish_drawing();
+        assert_eq!(shown.drawings(), 0, "{removal}: the line stays gone");
+        shown.app.draw(shown.key);
+    }
 }
 
 #[test]

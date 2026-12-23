@@ -196,8 +196,11 @@ impl Host {
         }
     }
 
-    /// A window that lost focus may never receive the release. Drop its draft but leave
-    /// the tool available for a fresh press.
+    /// Drops the drawing in progress on the chart `id`, and returns whether there was one. The tool
+    /// stays active for a fresh press.
+    ///
+    /// This is for when the release may never come, as when the window loses focus, and for when the
+    /// drawing's pane may be gone.
     pub(crate) fn cancel_drawing_drag(&mut self, id: ChartId) -> bool {
         if let Some(chart) = self.drawings.charts.get_mut(&id)
             && chart.editor.captured().is_some()

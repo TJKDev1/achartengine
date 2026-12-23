@@ -1519,9 +1519,9 @@ impl Windows {
     /// The change is one step of the graph's undo history. If the app has a group open, the change
     /// joins it, so adding a pane and the series in it can be undone together.
     ///
-    /// If `panes` leaves out a pane the chart had, the graph removes that pane's drawings and takes
-    /// the pane out of every series' placements ([`Graph::remove_pane`]). An undo restores both. A
-    /// drawing in progress on the chart ends without a trace.
+    /// If `panes` leaves out a pane the chart had, a drawing in progress on the chart is dropped,
+    /// and the graph removes that pane's drawings and takes the pane out of every series'
+    /// placements ([`Graph::remove_pane`]). An undo restores the drawings and the placements.
     ///
     /// A drag of a divider between the window's charts ends where it is. It keeps an undo step of its
     /// own, unless the app has a group open, which it then joins.
@@ -1545,9 +1545,7 @@ impl Windows {
             .get_mut(&key)
             .ok_or(WindowError::NoSuchWindow(key))?;
         let old = window
-            .layout
-            .as_ref()
-            .and_then(|layout| layout.chart(chart))
+            .chart(chart)
             .filter(|_| host.graph().chart(chart).is_some())
             .ok_or(ChartLayoutError::NoSuchChart(chart))?;
         // The layouts themselves also differ in the ids they give out next.
@@ -1576,13 +1574,14 @@ impl Windows {
         let relaid = [Relaid::new(key, before, window.layout.as_ref())];
         let graph = host.graph_mut();
         graph.begin_group();
-        for &pane in &gone {
-            // This can't fail: the graph has the chart. Every removal records the same edit of the
-            // whole layout, which is safe to apply more than once.
-            let _removed = graph.remove_pane(chart, pane, layout_edit(&relaid));
-        }
+        // `remove_pane` records the layout edit itself, so only a change that removes no pane records
+        // it here. Several removals record the same edit, which is safe to apply more than once.
         if gone.is_empty() {
             record(graph, &relaid);
+        }
+        for &pane in &gone {
+            // This can't fail: the graph has the chart.
+            let _removed = graph.remove_pane(chart, pane, layout_edit(&relaid));
         }
         graph.end_group();
         Ok(true)
@@ -2482,9 +2481,7 @@ fn drawing_input(
 /// Gives `input` to the drawings of the chart `id` in `window`, and returns whether they used it.
 fn chart_drawing_input(window: &ChartWindow, host: &mut Host, id: ChartId, input: &Input) -> bool {
     window
-        .layout
-        .as_ref()
-        .and_then(|layout| layout.chart(id))
+        .chart(id)
         .is_some_and(|chart| host.drawing_input(id, &chart.panes, input))
 }
 
