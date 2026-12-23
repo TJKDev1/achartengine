@@ -795,3 +795,6 @@ fn open_entry_accepts_own_plugin_tokens_and_refuses_foreign_tokens() {
     );
     assert_eq!(host.graph().revision(), revision, "no graph edit");
 }
+
+/// Opening an entry on a chart whose source another chart draws too (#958).
+mod shared;

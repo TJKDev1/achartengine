@@ -1,7 +1,8 @@
 # 0067: Sources list and search what they can load
 
 - Status: accepted, amended by #481 (the app offers to review a plugin's grants only after the
-  host refused a call, not after any `Denied`) and by [ADR 0102](0102-quotes-from-a-source.md)
+  host refused a call, not after any `Denied`), by #958 (an entry opened on a chart that shares its
+  source gets a copy) and by [ADR 0102](0102-quotes-from-a-source.md)
   (a source's quotes name entries by their ids and share the catalog's store)
 - Date: 2026-12-12
 - Issue: #273
@@ -181,6 +182,13 @@ other sources stay. A chart with no source gets one added. An entry of the same 
 source it replaces sets that node's own layer. An entry of another plugin removes that source's
 node and adds a node of the entry's plugin, and each wire from the old node moves to the new
 node's output port of the same kind; a wire with no port to match is dropped.
+
+(Amended by #958.) Two charts can draw one source, as after a split. An entry changes the chart it
+opens on and the charts linked to it, and nobody asked the others to change. So if another chart
+still draws the source, the entry opens on a copy of it, and the source passes to that chart. What
+only the opened and linked charts draw reads the copy. An indicator that the others draw as well gets
+a copy too, with its own layers, and a series placed on both sides becomes two. It is all in the
+entry's undo group.
 
 `Entry::node_settings` gives the values for the node's own layer: the entry's settings, with
 the chosen timeframe's over them, or the first timeframe's if the user chose none. The resolver

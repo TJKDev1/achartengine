@@ -43,8 +43,9 @@ impl Graph {
     ///
     /// A window with charts, nodes, series or layers is removed in a group: the journal records
     /// the removes of the window's series in the graph's order and then of each chart's, so a
-    /// node owned by another goes with it once no series reads it (ADR 0098). Then come the
-    /// remove of each chart in order of id, as [`remove_chart`](Self::remove_chart) does it, the
+    /// node goes with its owner once no series reads it (ADR 0098), then a
+    /// [`set_series`](Self::set_series) of each other series placed on one of the charts. Then
+    /// come the remove of each chart in order of id, as [`remove_chart`](Self::remove_chart) does it, the
     /// removes of the window's nodes in order of id, then of its layers in order of key, then
     /// the remove of the window. An undo puts each window, chart and node back before its
     /// layers, the window before its charts, and each chart before its nodes and series.
@@ -75,6 +76,8 @@ impl Graph {
         for series in series {
             self.remove_series(series);
         }
+        // Before the first chart goes, so none of its nodes passes to one that goes next.
+        self.clear_placements(|placement| charts.contains(&placement.chart));
         for chart in charts {
             self.remove_chart(chart);
         }
@@ -175,11 +178,14 @@ impl Graph {
     /// other series, as one undo step. Returns what the graph kept of the chart, or `None` if
     /// there is no such chart.
     ///
+    /// A node it owns that another chart still [draws](Self::charts_drawing), such as the source
+    /// of a split chart, stays with its layers and passes to the first of those charts (#958).
+    ///
     /// A chart that has drawings, owns nodes or series, has series placed on it or has layers
     /// is removed in a group: the journal records the remove of each drawing on it in drawing
     /// order, then of each series it owns, then a [`set_series`](Self::set_series) of each
-    /// other series placed on it, both in the graph's order, then the remove of each node it
-    /// owns in order of id, then of each of the chart's layers in order of key, then the remove
+    /// other series placed on it, both in the graph's order, then the remove or the new owner
+    /// of each node it owns in order of id, then the remove of each of the chart's layers in order of key, then the remove
     /// of the chart. An undo puts the chart back first, then its layers and nodes, the
     /// placements on it, the series it owned and its drawings.
     pub fn remove_chart(&mut self, id: ChartId) -> Option<ChartState> {
@@ -197,12 +203,48 @@ impl Graph {
         self.remove_drawings_where(|drawing| drawing.placement.chart == id);
         self.clear_chart_from_series(id);
         for node in nodes {
-            self.remove(node);
+            match self.charts_drawing(node).first() {
+                Some(&chart) => {
+                    self.put_owner(node, Some(Owner::Chart(chart)));
+                }
+                None => {
+                    self.remove(node);
+                }
+            }
         }
         self.remove_layers_scoped(scope);
         let chart = self.remove_unowning_chart(id);
         self.end_group();
         chart
+    }
+
+    /// The charts that draw `node`: those with a series placed on them that reads one of its
+    /// outputs, directly or through other nodes. They are in order of their window's id and then
+    /// of their own.
+    #[must_use]
+    pub fn charts_drawing(&self, node: NodeId) -> Vec<ChartId> {
+        let mut fed = vec![node];
+        let mut waiting = vec![node];
+        while let Some(next) = waiting.pop() {
+            for wire in self.connections(next) {
+                if !fed.contains(&wire.to.node) {
+                    fed.push(wire.to.node);
+                    waiting.push(wire.to.node);
+                }
+            }
+        }
+        let mut charts: Vec<(WindowId, ChartId)> = self
+            .series_in_order()
+            .filter(|(_, series)| series.inputs.iter().any(|port| fed.contains(&port.node)))
+            .flat_map(|(_, series)| &series.placements)
+            .filter_map(|placement| {
+                let chart = self.charts.get(&placement.chart)?;
+                Some((chart.window, placement.chart))
+            })
+            .collect();
+        charts.sort_unstable();
+        charts.dedup();
+        charts.into_iter().map(|(_, chart)| chart).collect()
     }
 
     /// Adds `node`, which the host built from `description`, as
@@ -314,15 +356,16 @@ impl Graph {
     }
 
     /// Those of `owned` that something still reads once `node`, which owns them, is removed,
-    /// each with its next owner: the first node that reads it, or the node that owns that one,
-    /// or none if only series read it.
+    /// each with its next owner: the first node that reads it, or the node that owns that one, or
+    /// else the first chart that draws it, or none if only series on no chart read it.
     fn kept_sources(&self, node: NodeId, owned: &[NodeId]) -> SortedMap<NodeId, Option<Owner>> {
         let mut kept = SortedMap::default();
         self.keep_for_readers(node, owned, &mut kept);
         // Only now, since a source that a node reads as well gets an owner.
         for &source in owned {
             if !kept.contains_key(&source) && self.has_series_reading(source) {
-                kept.insert(source, None);
+                let chart = self.charts_drawing(source).first().copied();
+                kept.insert(source, chart.map(Owner::Chart));
             }
         }
         self.keep_for_readers(node, owned, &mut kept);

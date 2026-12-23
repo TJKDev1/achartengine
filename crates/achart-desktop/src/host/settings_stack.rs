@@ -1702,6 +1702,7 @@ mod legacy;
 mod opening;
 mod preset;
 mod reset;
+mod shared;
 mod without_node;
 
 pub use chart_add::{AddToChart, AddToChartError, AddedToChart, PaneChoice};

@@ -324,7 +324,7 @@ impl Graph {
 
     /// Drops the placements `cleared` picks from every series with
     /// [`set_series`](Self::set_series), in the graph's order.
-    fn clear_placements(&mut self, cleared: impl Fn(&Placement) -> bool) {
+    pub(super) fn clear_placements(&mut self, cleared: impl Fn(&Placement) -> bool) {
         let mut placed: Vec<(SeriesId, Series)> = Vec::new();
         for kept in &self.series {
             if kept.series.placements.iter().any(&cleared) {

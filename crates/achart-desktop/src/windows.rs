@@ -929,8 +929,9 @@ impl Windows {
     }
 
     /// Closes the chart `chart` of the window `key`: the graph removes it, with the nodes and
-    /// series it owns and its layers, in one undo group with the window's new layout. The chart
-    /// beside it takes its place. If it was the window's last chart and the window holds no
+    /// series it owns and its layers, in one undo group with the window's new layout. A node that
+    /// another chart still draws passes to that chart with the settings it has
+    /// ([`Graph::remove_chart`]). The chart beside it takes its place. If it was the window's last chart and the window holds no
     /// panel, the window closes in the same group, and its key is returned.
     ///
     /// # Errors
@@ -948,10 +949,10 @@ impl Windows {
         let mut window = window.clone();
         let left = window.let_go(chart);
         window.take(chart)?;
-        let graph = host.graph_mut();
         let id = WindowId(key.0);
-        graph.begin_group();
-        let _removed = graph.remove_chart(chart);
+        host.graph_mut().begin_group();
+        let _removed = host.passing_on(|graph| graph.remove_chart(chart));
+        let graph = host.graph_mut();
         if holds_nothing(graph, id) {
             graph.remove_window(id);
         }
@@ -1208,10 +1209,10 @@ impl Windows {
             return false;
         };
         let id = WindowId(key.0);
-        let graph = host.graph_mut();
-        if graph.has_window(id) {
-            graph.begin_group();
-            graph.remove_window(id);
+        if host.graph().has_window(id) {
+            host.graph_mut().begin_group();
+            host.passing_on(|graph| graph.remove_window(id));
+            let graph = host.graph_mut();
             record(graph, &[Relaid::new(key, window.layout.clone(), None)]);
             graph.end_group();
         }

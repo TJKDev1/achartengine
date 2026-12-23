@@ -1,0 +1,1 @@
+- **core:** `Graph::charts_drawing` lists the charts that draw a node (#958).

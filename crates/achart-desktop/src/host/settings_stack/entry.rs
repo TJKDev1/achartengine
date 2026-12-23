@@ -136,6 +136,31 @@ impl fmt::Display for EntryError {
 
 impl std::error::Error for EntryError {}
 
+impl EntryError {
+    /// The error once the edits before it couldn't be taken back, for `undo`. `source` is the
+    /// node that didn't start, if this says that one didn't.
+    fn not_taken_back(self, source: NodeId, undo: AbandonError) -> Self {
+        let edit = match self {
+            Self::Stack(edit) => edit,
+            Self::NotStarted(error) => StackError::Build {
+                node: source,
+                error,
+            },
+            // None of these comes after an edit but the last, which says it already.
+            Self::Invalid(_)
+            | Self::NoSuchTimeframe(_)
+            | Self::NoCatalog(_)
+            | Self::NotASource(_)
+            | Self::NotOnChart { .. }
+            | Self::NotTakenBack { .. } => return self,
+        };
+        Self::NotTakenBack {
+            edit: Box::new(edit),
+            undo: Box::new(undo),
+        }
+    }
+}
+
 impl From<StackError> for EntryError {
     fn from(error: StackError) -> Self {
         Self::Stack(error)
@@ -184,6 +209,11 @@ impl Host {
     /// - each node and series those charts own that this changes is replaced or set, and the
     ///   app's pane edit is recorded.
     ///
+    /// If a chart that isn't among `open.linked` still draws the source, directly or through other
+    /// nodes, it keeps drawing it: the entry opens on a copy of the source for the other charts,
+    /// and the source passes to the first chart that keeps it (#958). `OpenedEntry::node` is then
+    /// a new node.
+    ///
     /// The chart's viewport is view state, and stays out of it (ADR 0066). If the graph refuses
     /// an edit partway, the host abandons the group, taking back the edits it made
     /// ([`Graph::abandon_group`]).
@@ -201,6 +231,20 @@ impl Host {
     /// [`EntryError::NotTakenBack`]: the graph refused an edit partway and the edits before it
     /// couldn't be taken back.
     pub fn open_entry(&mut self, open: &OpenEntry<'_>) -> Result<OpenedEntry, EntryError> {
+        let (values, charts) = self.check_entry(open)?;
+        let mut moving = vec![open.chart];
+        moving.extend(open.linked);
+        match open.source {
+            Some(source) if self.is_drawn_elsewhere(source, &moving) => {
+                self.open_apart(open, source, &moving)
+            }
+            Some(_) | None => self.open_on_source(open, values, charts),
+        }
+    }
+
+    /// Checks everything of `open` that can be checked before an edit, and returns the values of
+    /// the entry and the chart edits it makes.
+    fn check_entry(&self, open: &OpenEntry<'_>) -> Result<(Settings, ChartEdits), EntryError> {
         self.check_source(open)?;
         let schema = self.schema_of(open.plugin)?;
         check_entry_for(schema, open.entry, Some(open.plugin)).map_err(EntryError::Invalid)?;
@@ -208,7 +252,50 @@ impl Host {
             .entry
             .node_settings(open.timeframe)
             .ok_or(EntryError::NoSuchTimeframe(open.timeframe.unwrap_or(0)))?;
-        let charts = self.chart_edits(open)?;
+        Ok((values, self.chart_edits(open)?))
+    }
+
+    /// Opens the entry on a copy of `source` for the charts in `moving`, since another chart draws
+    /// the source too, all in one undo group.
+    fn open_apart(
+        &mut self,
+        open: &OpenEntry<'_>,
+        source: NodeId,
+        moving: &[ChartId],
+    ) -> Result<OpenedEntry, EntryError> {
+        self.graph.begin_group();
+        let opened = self
+            .split_source(source, open.chart, moving)
+            .map_err(EntryError::Stack)
+            .and_then(|(own, dropped)| {
+                let open = OpenEntry {
+                    source: Some(own),
+                    ..open.clone()
+                };
+                let (values, charts) = self.check_entry(&open)?;
+                let mut opened = self.open_on_source(&open, values, charts)?;
+                opened.dropped.splice(0..0, dropped);
+                Ok(opened)
+            });
+        match opened {
+            Ok(opened) => {
+                self.graph.end_group();
+                Ok(opened)
+            }
+            Err(error) => match self.with_factory(|graph, factory| graph.abandon_group(factory)) {
+                Ok(_walked) => Err(error),
+                Err(undo) => Err(error.not_taken_back(source, undo)),
+            },
+        }
+    }
+
+    /// Opens the entry on `open.source`, which no other chart draws, or on a new source.
+    fn open_on_source(
+        &mut self,
+        open: &OpenEntry<'_>,
+        values: Settings,
+        charts: ChartEdits,
+    ) -> Result<OpenedEntry, EntryError> {
         let mut pending = Pending::default();
         for (chart, _, after) in &charts {
             pending.charts.insert(*chart, after.clone());

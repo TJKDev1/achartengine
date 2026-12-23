@@ -1,6 +1,6 @@
 # 0062: Plugin settings resolve from a stack of layers, and presets and setups are shared as data
 
-- Status: accepted, amended by [ADR 0098](0098-nodes-own-nodes.md) (a node may own nodes), #331 (a series carries its settings version), #296 and #381 (a settings layer's scope and settings version are typed fields the graph keeps), #600 (an import applies only the preview lines the user keeps), #615 (an undo of an edit of your defaults restores the preferences file), #616 (a form for a plugin with no node, in a chart's context), #617 (resetting a chart is one undo step across the workspace and the preferences file) and #329 (the layout of the preferences file's version 2, and the copy of your defaults on every add)
+- Status: accepted, amended by [ADR 0098](0098-nodes-own-nodes.md) (a node may own nodes), #958 (a node passes to a chart that still draws it), #331 (a series carries its settings version), #296 and #381 (a settings layer's scope and settings version are typed fields the graph keeps), #600 (an import applies only the preview lines the user keeps), #615 (an undo of an edit of your defaults restores the preferences file), #616 (a form for a plugin with no node, in a chart's context), #617 (resetting a chart is one undo step across the workspace and the preferences file) and #329 (the layout of the preferences file's version 2, and the copy of your defaults on every add)
 - Date: 2026-12-12
 - Issue: #267
 - Amends: [ADR 0034](0034-node-usage-and-hot-reload.md), [ADR 0035](0035-workspace-json.md),
@@ -390,7 +390,11 @@ reach every chart (#329).
 
 A chart that closes takes its layers and the nodes and series it owns with it, and leaves the
 placements of every other series, in the same group as the edit that removes it; so does a
-window, and a node that is removed takes its own layers. `workspace.json` version 6 saves the
+window, and a node that is removed takes its own layers. (Amended by #958.) A node that a series on
+another chart still draws, directly or through other nodes, passes to that chart instead, with its
+own layers. If several charts draw it, the one whose window has the lowest id gets it, then the one
+with the lowest id of its own. A node that passes runs on with the settings it has: the host changes
+the own layer it holds, so that the node resolves to the same values on its new chart. `workspace.json` version 6 saves the
 windows, the charts, the owners and the settings layers, in one bump with the series (#315) and
 the app edits (#317), each layer as its key, settings version and values, the values
 written as JSON as node settings are (ADR 0035). A layer's key is a run of netstrings
