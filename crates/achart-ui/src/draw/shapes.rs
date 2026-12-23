@@ -62,7 +62,7 @@ pub(super) fn rounded_fill(
     let centre = Point::new(x + width / 2.0, y + height / 2.0);
     Command::FillTriangles {
         color: color.into(),
-        triangles: shadow::fan(centre, &shape.points(0.0)),
+        triangles: shadow::fan(centre, &shape.points()),
     }
 }
 
@@ -145,21 +145,18 @@ impl Rounded {
     fn outline(self, stroke: Stroke, width: f32) -> Command {
         // A polyline is centred on its points.
         let middle = self.inset(width / 2.0);
-        // Frontends don't join a polyline's end to its start, which would show as a notch in a
+        // Canvas2D doesn't join a polyline's end to its start, which would show as a notch in a
         // corner, so both lie halfway down the left edge.
         let rect = middle.rect;
         let start = Point::new(rect.x, rect.y + rect.height / 2.0);
         let mut points = vec![start];
-        points.extend(middle.points(width / 2.0));
+        points.extend(middle.points());
         points.push(start);
         Command::Polyline { stroke, points }
     }
 
     /// The shape's edge, clockwise from its top left corner.
-    ///
-    /// The wgpu frontend draws a polyline's lines without joining them, which would leave a notch
-    /// in a square corner. So the edge runs `overshoot` past each square corner before it turns.
-    fn points(&self, overshoot: f32) -> Vec<Point> {
+    fn points(&self) -> Vec<Point> {
         let rect = self.rect;
         let (right, bottom) = (rect.x + rect.width, rect.y + rect.height);
         let (round_left, round_right) = match self.corners {
@@ -168,25 +165,19 @@ impl Rounded {
             Corners::Right => (false, true),
             Corners::Square => (false, false),
         };
-        // Each corner, whether it is round, and which way the edge runs into it.
+        // Each corner, and whether it is round.
         let turns = [
-            (Point::new(rect.x, rect.y), round_left, (0.0, -1.0)),
-            (Point::new(right, rect.y), round_right, (1.0, 0.0)),
-            (Point::new(right, bottom), round_right, (0.0, 1.0)),
-            (Point::new(rect.x, bottom), round_left, (-1.0, 0.0)),
+            (Point::new(rect.x, rect.y), round_left),
+            (Point::new(right, rect.y), round_right),
+            (Point::new(right, bottom), round_right),
+            (Point::new(rect.x, bottom), round_left),
         ];
         let arcs = shadow::rounded_outline(self.arcs_rect(), self.radius);
         let mut points = Vec::with_capacity(arcs.len());
-        for ((corner, round, (dx, dy)), arc) in turns.into_iter().zip(arcs.chunks(arcs.len() / 4)) {
+        for ((corner, round), arc) in turns.into_iter().zip(arcs.chunks(arcs.len() / 4)) {
             if round && self.radius > 0.0 {
                 points.extend_from_slice(arc);
                 continue;
-            }
-            if overshoot > 0.0 {
-                points.push(Point::new(
-                    corner.x + dx * overshoot,
-                    corner.y + dy * overshoot,
-                ));
             }
             points.push(corner);
         }
@@ -234,7 +225,7 @@ fn on_whole_pixels(rect: Rect, corners: Corners) -> Rect {
 }
 
 /// `value` rounded to a whole number, halves up. `core` has no `f32::round`.
-fn whole(value: f32) -> f32 {
+pub(crate) fn whole(value: f32) -> f32 {
     let raised = value + 0.5;
     let part = raised % 1.0;
     let floor = raised - part;
@@ -296,10 +287,10 @@ mod tests {
             radius: 18.0,
             corners,
         };
-        let whole = shape(0.0, 100.0, Corners::All).points(0.0);
+        let whole = shape(0.0, 100.0, Corners::All).points();
         // Parts narrower than the corners' height, so each takes the same arcs as the whole.
-        let first = shape(0.0, 30.0, Corners::Left).points(0.0);
-        let last = shape(70.0, 30.0, Corners::Right).points(0.0);
+        let first = shape(0.0, 30.0, Corners::Left).points();
+        let last = shape(70.0, 30.0, Corners::Right).points();
         let arcs = |points: &[Point], left: bool| -> Vec<Point> {
             let round = |p: &&Point| if left { p.x <= 18.0 } else { p.x >= 82.0 };
             points.iter().filter(round).copied().collect()

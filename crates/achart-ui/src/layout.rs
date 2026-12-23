@@ -19,6 +19,7 @@ use achart_draw::Rect;
 use achart_draw::text::{Measure, Metrics};
 use achart_draw::theme::{LengthToken, Lengths, WeightToken};
 
+use crate::draw::shapes::whole;
 use crate::edit::{Caret, stops};
 use crate::measures::Measures;
 use crate::state::{Field, State};
@@ -26,7 +27,7 @@ use crate::state::{Field, State};
 use crate::widget::KeyHint;
 use crate::widget::{
     Axis, ButtonIcon, CheckLook, Checkbox, Choices, FieldLook, Gap, Grid, List, Menu, MenuTrigger,
-    NumberField, Scroll, Stack, Table, Text, TextField, TextStyle, Widget,
+    NumberField, RowHeight, Scroll, Stack, Table, Text, TextField, TextStyle, Track, Widget,
 };
 
 /// How many text sizes wide a text field asks to be.
@@ -482,7 +483,7 @@ fn grid_wants<M>(ctx: Ctx<'_>, grid: &Grid<'_, M>) -> Wants {
         .iter()
         .map(|child| wants(ctx, child))
         .collect();
-    let widths = column_widths(grid.columns, &children);
+    let widths = column_widths(ctx, grid, &children);
     Wants {
         width: widths.iter().sum::<f32>() + gaps(ctx.space(grid.gap), widths.len()),
         children,
@@ -594,16 +595,121 @@ fn gaps(gap: f32, count: usize) -> f32 {
     gap * float(count.saturating_sub(1))
 }
 
-/// Each of `columns` columns' width: as wide as its widest widget.
-fn column_widths(columns: usize, children: &[Wants]) -> Vec<f32> {
-    let columns = columns.max(1);
-    let mut widths = alloc::vec![0.0_f32; columns.min(children.len())];
-    for (i, child) in children.iter().enumerate() {
-        if let Some(width) = widths.get_mut(i % columns) {
-            *width = width.max(child.width);
+/// How wide each column of `grid` asks to be, given what its `children` ask. A column with a set
+/// width grows only for a widget that doesn't wrap. A column without one is as wide as its widest
+/// widget.
+fn column_widths<M>(ctx: Ctx<'_>, grid: &Grid<'_, M>, children: &[Wants]) -> Vec<f32> {
+    (0..grid.columns.max(1).min(children.len()))
+        .map(|column| match set_width(ctx, track(grid, column)) {
+            Some(width) => widest(grid, children, column, |child| !bends(child)).max(width),
+            None => widest(grid, children, column, |_| true),
+        })
+        .collect()
+}
+
+/// The largest width asked for by the widgets of `column` that `counts` accepts, or 0 if it
+/// accepts none.
+fn widest<'a, M>(
+    grid: &Grid<'a, M>,
+    children: &[Wants],
+    column: usize,
+    counts: impl Fn(&Widget<'a, M>) -> bool,
+) -> f32 {
+    grid.children
+        .iter()
+        .zip(children)
+        .skip(column)
+        .step_by(grid.columns.max(1))
+        .filter(|(child, _)| counts(child))
+        .map(|(_, wants)| wants.width)
+        .fold(0.0, f32::max)
+}
+
+/// How wide each column of `grid` is in `room`, with `spacing` between them.
+///
+/// When the columns ask for more than `room`, a column with a control in it first gives up any set
+/// width its controls don't need, so the controls stay in place. If that isn't enough, the columns
+/// of only wrapping text get narrower, the widest first. Room left over goes to [`stretch`].
+fn fit_columns<M>(
+    ctx: Ctx<'_>,
+    grid: &Grid<'_, M>,
+    children: &[Wants],
+    (room, spacing): (f32, f32),
+) -> Vec<f32> {
+    let mut widths = column_widths(ctx, grid, children);
+    // Summed as `grid_wants` does, so a grid as wide as it asked to be lacks exactly nothing.
+    let mut lack = widths.iter().sum::<f32>() + spacing - room;
+    let wrapping: Vec<bool> = (0..widths.len())
+        .map(|column| {
+            let is_set = set_width(ctx, track(grid, column)).is_some();
+            grid.children
+                .iter()
+                .skip(column)
+                .step_by(grid.columns.max(1))
+                .all(|child| if is_set { bends(child) } else { wraps(child) })
+        })
+        .collect();
+    for (column, (width, &only_wraps)) in widths.iter_mut().zip(&wrapping).enumerate() {
+        if !only_wraps && set_width(ctx, track(grid, column)).is_some() {
+            let spare = *width - widest(grid, children, column, |child| !bends(child));
+            let cut = spare.min(lack).max(0.0);
+            *width -= cut;
+            lack -= cut;
         }
     }
+    let shrinkable: Vec<f32> = widths
+        .iter()
+        .zip(&wrapping)
+        .filter_map(|(&width, &only_wraps)| only_wraps.then_some(width))
+        .collect();
+    let cap = shrink_to(&shrinkable, lack);
+    for (width, &only_wraps) in widths.iter_mut().zip(&wrapping) {
+        if only_wraps {
+            *width = width.min(cap);
+        }
+    }
+    let left_over = room - widths.iter().sum::<f32>() - spacing;
+    stretch(grid, &mut widths, left_over.max(0.0));
     widths
+}
+
+/// Shares `left_over` among the columns that fill, or gives it to the last if none does.
+fn stretch<M>(grid: &Grid<'_, M>, widths: &mut [f32], left_over: f32) {
+    let last = widths.len().saturating_sub(1);
+    let fills = |column: usize| track(grid, column) == Track::Fill;
+    let filling = (0..widths.len()).filter(|&column| fills(column)).count();
+    for (column, width) in widths.iter_mut().enumerate() {
+        if fills(column) {
+            *width += left_over / float(filling);
+        } else if filling == 0 && column == last {
+            *width += left_over;
+        }
+    }
+}
+
+fn track<M>(grid: &Grid<'_, M>, column: usize) -> Track {
+    grid.widths.get(column).copied().unwrap_or_default()
+}
+
+/// The width a `Length` or `Ems` track sets, or `None` for one sized by its content. A width that
+/// is negative or not a number counts as 0.
+fn set_width(ctx: Ctx<'_>, track: Track) -> Option<f32> {
+    let width = match track {
+        Track::Fit | Track::Fill => return None,
+        Track::Length(token) => ctx.length(token),
+        Track::Ems(ems) => whole(ems * ctx.length(LengthToken::TextMd)),
+    };
+    Some(width.max(0.0))
+}
+
+/// The least height of `row` in a grid whose rows are `rows` tall. A row of only texts has none,
+/// so a note stays close to the field above it.
+fn least_height<M>(ctx: Ctx<'_>, rows: RowHeight, row: &[Widget<'_, M>]) -> f32 {
+    let only_texts = row.iter().all(|child| matches!(child, Widget::Text(_)));
+    match rows {
+        RowHeight::Control(space) if !only_texts => ctx.control_height() + 2.0 * ctx.space(space),
+        RowHeight::Control(_) | RowHeight::Fit => 0.0,
+    }
 }
 
 /// `n` as pixels or a count of them.
@@ -1015,7 +1121,7 @@ impl Placer<'_, '_> {
             placed.push(self.place(child, wants, Slot { x, width, ..slot }));
             x += width + gap;
         }
-        let height = centre(&mut placed, slot.y);
+        let height = centre(&mut placed, slot.y, 0.0);
         self.stand_dividers(&mut placed, slot.y, height);
         (placed, height)
     }
@@ -1043,36 +1149,8 @@ impl Placer<'_, '_> {
     ) -> Laid<'w, M> {
         let gap = self.ctx.space(grid.gap);
         let columns = grid.columns.max(1);
-        let mut widths = column_widths(columns, &wants.children);
-        let spacing = gaps(gap, widths.len());
-        // A grid too narrow for its columns takes what it lacks from those that only wrap.
-        let wrapping: Vec<bool> = (0..widths.len())
-            .map(|column| {
-                grid.children
-                    .iter()
-                    .skip(column)
-                    .step_by(columns)
-                    .all(|child| wraps(child))
-            })
-            .collect();
-        let shrinkable: Vec<f32> = widths
-            .iter()
-            .zip(&wrapping)
-            .filter_map(|(&width, &wraps)| wraps.then_some(width))
-            .collect();
-        let cap = shrink_to(
-            &shrinkable,
-            widths.iter().sum::<f32>() + spacing - slot.width,
-        );
-        for (width, &wraps) in widths.iter_mut().zip(&wrapping) {
-            if wraps {
-                *width = width.min(cap);
-            }
-        }
-        let used: f32 = widths.iter().sum::<f32>() + spacing;
-        if let Some(last) = widths.last_mut() {
-            *last = (*last + slot.width - used).max(*last);
-        }
+        let spacing = gaps(gap, columns.min(grid.children.len()));
+        let widths = fit_columns(self.ctx, grid, &wants.children, (slot.width, spacing));
         let mut placed = Vec::with_capacity(grid.children.len());
         let mut y = slot.y;
         let rows = grid
@@ -1086,7 +1164,8 @@ impl Placer<'_, '_> {
                 cells.push(self.place(child, wants, Slot { x, y, width }));
                 x += width + gap;
             }
-            y += centre(&mut cells, y) + gap;
+            let least = least_height(self.ctx, grid.rows, row);
+            y += centre(&mut cells, y, least) + gap;
             placed.append(&mut cells);
         }
         let height = if placed.is_empty() {
@@ -1186,6 +1265,13 @@ fn wraps<M>(widget: &Widget<'_, M>) -> bool {
     }
 }
 
+/// Whether `widget` may get less width than it asks for in a column of a set width. A checkbox
+/// without a label has nothing to wrap, and keeps its place as the column's other controls do.
+fn bends<M>(widget: &Widget<'_, M>) -> bool {
+    let is_bare = matches!(widget, Widget::Checkbox(checkbox) if checkbox.label.is_empty());
+    !is_bare && wraps(widget)
+}
+
 /// The widest any of `widths` may be so that together they give up `lack` pixels, taking from
 /// the widest first: no limit when nothing lacks, and 0 when they can't give up enough.
 pub(crate) fn shrink_to(widths: &[f32], lack: f32) -> f32 {
@@ -1207,12 +1293,13 @@ pub(crate) fn shrink_to(widths: &[f32], lack: f32) -> f32 {
     0.0
 }
 
-/// Centres each of `placed` vertically in the height of the tallest, and returns that height.
-fn centre<M>(placed: &mut [Laid<'_, M>], top: f32) -> f32 {
+/// Centres each of `placed` vertically in the height of the tallest, or in `least` if that is
+/// more, and returns that height.
+fn centre<M>(placed: &mut [Laid<'_, M>], top: f32, least: f32) -> f32 {
     let height = placed
         .iter()
         .map(|child| child.rect.height)
-        .fold(0.0, f32::max);
+        .fold(least, f32::max);
     for child in placed {
         let dy = top + (height - child.rect.height) / 2.0 - child.rect.y;
         child.shift(dy);
