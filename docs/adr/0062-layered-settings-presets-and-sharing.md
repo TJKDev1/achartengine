@@ -390,11 +390,7 @@ reach every chart (#329).
 
 A chart that closes takes its layers and the nodes and series it owns with it, and leaves the
 placements of every other series, in the same group as the edit that removes it; so does a
-window, and a node that is removed takes its own layers. (Amended by #958.) A node that a series on
-another chart still draws, directly or through other nodes, passes to that chart instead, with its
-own layers. If several charts draw it, the one whose window has the lowest id gets it, then the one
-with the lowest id of its own. A node that passes runs on with the settings it has: the host changes
-the own layer it holds, so that the node resolves to the same values on its new chart. `workspace.json` version 6 saves the
+window, and a node that is removed takes its own layers. `workspace.json` version 6 saves the
 windows, the charts, the owners and the settings layers, in one bump with the series (#315) and
 the app edits (#317), each layer as its key, settings version and values, the values
 written as JSON as node settings are (ADR 0035). A layer's key is a run of netstrings
@@ -405,6 +401,20 @@ layers share one: the plugin id; the scope's kind, `defaults`, `workspace`, `win
 timeframe. A chart's 1h layer for `achart.sma` is `10:achart.sma,5:chart,1:3,9:timeframe,2:1h,`. Each node's description is saved with the
 settings version it was resolved for, and so is each description in the undo history. Version 5
 (#243) saves each window's panels as an optional list, which reading converts to owners.
+
+(Amended by #958.) A node of a closed chart or window that a series on another chart still draws,
+directly or through other nodes, passes to that chart with its own layers. If several charts draw
+it, the one whose window has the lowest id gets it, then the one with the lowest id of its own. A
+node that passes runs on with the settings it has: the host changes the own layer it holds, so that
+the node resolves to the same values on its new chart. Four things stay as they were:
+
+- A node's own values for a symbol or timeframe go with it, and apply when its new chart shows that
+  symbol or timeframe.
+- A series that a closed chart owns goes with it, even if it is placed on another chart too.
+- A chart that moves to another window keeps the nodes it owns, and they follow that window's
+  layers, whoever draws them.
+- The host keeps the wires of a node whose plugin is missing, so the graph doesn't see what such a
+  node reads. A source that another chart draws only through one goes with its chart.
 
 ### Presets
 

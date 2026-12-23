@@ -41,14 +41,17 @@ impl Graph {
     /// it or its charts own and every settings layer scoped to any of them, as one undo step.
     /// Returns `false` if there is no such window.
     ///
-    /// A window with charts, nodes, series or layers is removed in a group: the journal records
-    /// the removes of the window's series in the graph's order and then of each chart's, so a
-    /// node goes with its owner once no series reads it (ADR 0098), then a
-    /// [`set_series`](Self::set_series) of each other series placed on one of the charts. Then
-    /// come the remove of each chart in order of id, as [`remove_chart`](Self::remove_chart) does it, the
-    /// removes of the window's nodes in order of id, then of its layers in order of key, then
-    /// the remove of the window. An undo puts each window, chart and node back before its
-    /// layers, the window before its charts, and each chart before its nodes and series.
+    /// A node that a chart in another window still [draws](Self::charts_drawing) passes to that
+    /// chart, as in [`remove_chart`](Self::remove_chart).
+    ///
+    /// A window with charts, nodes, series or layers is removed in a group: the journal records the
+    /// removes of the window's series in the graph's order and then of each chart's, so a node goes
+    /// with its owner once no series reads it (ADR 0098), then a [`set_series`](Self::set_series)
+    /// of each other series placed on one of the charts. Then come the remove of each chart in
+    /// order of id, as [`remove_chart`](Self::remove_chart) does it, the removes of the window's
+    /// nodes in order of id, then of its layers in order of key, then the remove of the window. An
+    /// undo puts each window, chart and node back before its layers, the window before its charts,
+    /// and each chart before its nodes and series.
     pub fn remove_window(&mut self, id: WindowId) -> bool {
         if !self.windows.contains(&id) {
             return false;
@@ -82,7 +85,7 @@ impl Graph {
             self.remove_chart(chart);
         }
         for node in nodes {
-            self.remove(node);
+            self.pass_on_or_remove(node);
         }
         self.remove_layers_scoped(scope);
         self.remove_empty_window(id);
@@ -181,12 +184,12 @@ impl Graph {
     /// A node it owns that another chart still [draws](Self::charts_drawing), such as the source
     /// of a split chart, stays with its layers and passes to the first of those charts (#958).
     ///
-    /// A chart that has drawings, owns nodes or series, has series placed on it or has layers
-    /// is removed in a group: the journal records the remove of each drawing on it in drawing
-    /// order, then of each series it owns, then a [`set_series`](Self::set_series) of each
-    /// other series placed on it, both in the graph's order, then the remove or the new owner
-    /// of each node it owns in order of id, then the remove of each of the chart's layers in order of key, then the remove
-    /// of the chart. An undo puts the chart back first, then its layers and nodes, the
+    /// A chart that has drawings, owns nodes or series, has series placed on it or has layers is
+    /// removed in a group: the journal records the remove of each drawing on it in drawing order,
+    /// then of each series it owns, then a [`set_series`](Self::set_series) of each other series
+    /// placed on it, both in the graph's order, then the remove or the new owner of each node it
+    /// owns in order of id, then the remove of each of the chart's layers in order of key, then the
+    /// remove of the chart. An undo puts the chart back first, then its layers and nodes, the
     /// placements on it, the series it owned and its drawings.
     pub fn remove_chart(&mut self, id: ChartId) -> Option<ChartState> {
         let nodes = self.owned_by(Owner::Chart(id));
@@ -203,14 +206,7 @@ impl Graph {
         self.remove_drawings_where(|drawing| drawing.placement.chart == id);
         self.clear_chart_from_series(id);
         for node in nodes {
-            match self.charts_drawing(node).first() {
-                Some(&chart) => {
-                    self.put_owner(node, Some(Owner::Chart(chart)));
-                }
-                None => {
-                    self.remove(node);
-                }
-            }
+            self.pass_on_or_remove(node);
         }
         self.remove_layers_scoped(scope);
         let chart = self.remove_unowning_chart(id);
@@ -223,16 +219,51 @@ impl Graph {
     /// of their own.
     #[must_use]
     pub fn charts_drawing(&self, node: NodeId) -> Vec<ChartId> {
-        let mut fed = vec![node];
+        self.charts_drawing_without(node, None)
+    }
+
+    /// The nodes that `node` feeds, directly or through other nodes, by forward and feedback
+    /// connections alike.
+    #[must_use]
+    pub fn fed_by(&self, node: NodeId) -> Vec<NodeId> {
+        self.fed_without(node, None)
+    }
+
+    /// The nodes that `node` feeds other than through `without`.
+    fn fed_without(&self, node: NodeId, without: Option<NodeId>) -> Vec<NodeId> {
+        let mut fed = Vec::new();
         let mut waiting = vec![node];
         while let Some(next) = waiting.pop() {
-            for wire in self.connections(next) {
-                if !fed.contains(&wire.to.node) {
-                    fed.push(wire.to.node);
-                    waiting.push(wire.to.node);
+            let wires = self.connections(next).into_iter();
+            for wire in wires.filter(|wire| wire.from.node == next) {
+                let reader = wire.to.node;
+                if !fed.contains(&reader) && Some(reader) != without {
+                    fed.push(reader);
+                    waiting.push(reader);
                 }
             }
         }
+        fed
+    }
+
+    /// Gives `node` to the first chart that draws it, or removes it if none does, once what owned
+    /// it draws nothing any more.
+    fn pass_on_or_remove(&mut self, node: NodeId) {
+        match self.charts_drawing(node).first() {
+            Some(&chart) => {
+                self.put_owner(node, Some(Owner::Chart(chart)));
+            }
+            None => {
+                self.remove(node);
+            }
+        }
+    }
+
+    /// The charts that draw `node` other than through `without`, as
+    /// [`charts_drawing`](Self::charts_drawing) lists them.
+    fn charts_drawing_without(&self, node: NodeId, without: Option<NodeId>) -> Vec<ChartId> {
+        let mut fed = self.fed_without(node, without);
+        fed.push(node);
         let mut charts: Vec<(WindowId, ChartId)> = self
             .series_in_order()
             .filter(|(_, series)| series.inputs.iter().any(|port| fed.contains(&port.node)))
@@ -364,7 +395,8 @@ impl Graph {
         // Only now, since a source that a node reads as well gets an owner.
         for &source in owned {
             if !kept.contains_key(&source) && self.has_series_reading(source) {
-                let chart = self.charts_drawing(source).first().copied();
+                let chart = self.charts_drawing_without(source, Some(node));
+                let chart = chart.first().copied();
                 kept.insert(source, chart.map(Owner::Chart));
             }
         }

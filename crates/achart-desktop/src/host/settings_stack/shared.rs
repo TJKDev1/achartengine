@@ -7,17 +7,17 @@ use achart_core::{
     ChartId, Connection, Edge, Graph, LayerScope, NodeId, OutputPort, Owner, Series, SeriesId,
     SettingsLayer,
 };
-use achart_host::PresetId;
+use achart_host::{LayerValues, PresetId};
 
-use super::{LayerTarget, Own, StackError, Subject, TargetScope, own_target};
+use super::{LayerTarget, Own, Pending, StackError, Subject, own_target};
 use crate::Host;
 use crate::host::factory::node_error;
 
 impl Host {
-    /// Makes `edit`, in one undo group with what keeps the settings of each node that got another
-    /// owner by it. For removing a chart, a window or a panel whose nodes pass to a chart that
+    /// Makes `edit` and, in the same undo group, keeps the settings of every node whose owner it
+    /// changed. Use it to remove a chart, a window or a panel, whose nodes may pass to a chart that
     /// still draws them.
-    pub(crate) fn passing_on<T>(&mut self, edit: impl FnOnce(&mut Graph) -> T) -> T {
+    pub(crate) fn edit_keeping_settings<T>(&mut self, edit: impl FnOnce(&mut Graph) -> T) -> T {
         let owners: Vec<(NodeId, Option<Owner>)> = self
             .graph
             .descriptions()
@@ -27,37 +27,41 @@ impl Host {
         let made = edit(&mut self.graph);
         for (node, owner) in owners {
             if self.graph.owner(node) != owner {
-                // Only values too large for a layer fail, and then the node keeps its old layer.
-                let _kept = self.keep_values(node);
+                // Fails only if the values are too large for a layer. The node then keeps its old
+                // layer, so its settings may change when it next resolves.
+                let _kept = self.keep_values(Subject::Node(node));
             }
         }
         self.graph.end_group();
         made
     }
 
-    /// Changes the own layer the graph holds for `node`, if it holds one, so that the node still
-    /// resolves to the settings it runs with after its owner changed. A node without one reads its
-    /// own layer from its description, which keeps them already.
-    fn keep_values(&mut self, node: NodeId) -> Result<(), StackError> {
-        let subject = Subject::Node(node);
-        let Some(description) = self.graph.description(node) else {
+    /// Changes the own layer the graph holds for `subject`, if it holds one, so that the subject
+    /// still resolves to the settings it has after its owner changed. One without a layer reads
+    /// it from its description, which keeps them already. A layer that a newer version wrote, or
+    /// that doesn't read, stays as it is.
+    fn keep_values(&mut self, subject: Subject) -> Result<(), StackError> {
+        let Ok((kind, owner)) = self.subject_of(subject, &Pending::default()) else {
             return Ok(());
         };
-        let key = own_target(description.kind.clone(), subject).key();
-        if self.graph.layer(&key).is_none() {
+        let target = own_target(kind.clone(), subject);
+        let key = target.key();
+        let (Some(settings), Ok(schema)) = (self.settings_of(subject), self.schema_of(&kind))
+        else {
+            return Ok(());
+        };
+        if self.graph.layer(&key).is_none()
+            || !matches!(
+                self.layer_values(schema, &target),
+                Some(LayerValues::Applied(_))
+            )
+        {
             return Ok(());
         }
-        let owner = self.graph.owner(node);
-        let own = self.own_layer(
-            &description.kind,
-            owner,
-            Some(subject),
-            &description.settings,
-        )?;
-        match own {
+        match self.own_layer(&kind, owner, Some(subject), settings)? {
             Own::Values { version, values } => {
                 let layer = SettingsLayer {
-                    scope: LayerScope::Node(node),
+                    scope: target.graph_scope(),
                     version,
                     values,
                 };
@@ -82,36 +86,126 @@ impl Host {
         drawing.find(|chart| !charts.contains(chart))
     }
 
-    /// Gives `charts`, of which `chart` is the first, a copy of `source`, which another chart
-    /// draws too, and returns the copy with the wires that no longer fit. The caller holds an
-    /// undo group open.
+    /// Gives `charts`, of which `chart` is the first, a copy of `source`, which another chart owns
+    /// or draws too. Returns the copy and the wires that no longer fit. The caller holds an undo
+    /// group open.
     ///
-    /// What only `charts` draw or own reads the copy from then on. A node between the source and
-    /// a series that another chart draws as well gets a copy too, and a series on both charts is
-    /// split in two. Everything else stays with `source`, and what `charts` owned of it passes to
-    /// the first other chart that draws it.
+    /// A node that the source feeds reads the copy from then on if only `charts` draw it, or if one
+    /// of them owns it and no chart draws it. The others stay with `source`. One of those that
+    /// `charts` read too gets a copy of its own, and one that `charts` own passes to the first other
+    /// chart that draws it. A series on both sides is split in two.
     pub(super) fn split_source(
         &mut self,
         source: NodeId,
         chart: ChartId,
         charts: &[ChartId],
     ) -> Result<(NodeId, Vec<Connection>), StackError> {
-        // Those from before are the app's to hear of, and mustn't be wired again below.
+        // The app hears of the wires dropped before the split. `rewire_to_copies` mustn't take
+        // them for its own and connect them again.
         let mut dropped = self.graph.take_dropped();
-        let shared = self.shared_nodes(source, charts);
+        let plan = self.plan_split(source, charts);
         let mut copies = BTreeMap::new();
-        for node in shared.copied.iter().copied() {
-            copies.insert(node, self.copy_node(node, chart, charts)?);
+        for &node in &plan.copied {
+            let owner = self.owner_for_copy(node, charts, &copies);
+            let copy = self.copy_node(node, owner.unwrap_or(Owner::Chart(chart)))?;
+            copies.insert(node, copy);
         }
+        dropped.extend(self.rewire_to_copies(&copies, &plan.reads_copy));
+        self.split_series(&copies, chart, charts)?;
+        for node in plan.passed {
+            let Some(next) = self.chart_elsewhere(node, charts) else {
+                // The source of a linked chart, which reads the copy now.
+                self.graph.remove(node);
+                continue;
+            };
+            self.graph
+                .set_owner(node, Some(Owner::Chart(next)))
+                .map_err(StackError::Owner)?;
+            self.keep_values(Subject::Node(node))?;
+        }
+        // `copied` always holds the source, so this never fails.
+        let source_copy = copies
+            .get(&source)
+            .copied()
+            .ok_or(StackError::NoSuchSubject(Subject::Node(source)))?;
+        Ok((source_copy, dropped))
+    }
+
+    /// Sorts `source` and the nodes it feeds by what a split for `charts` does with each.
+    fn plan_split(&self, source: NodeId, charts: &[ChartId]) -> SplitPlan {
+        let moves = |&node: &NodeId| {
+            !self.is_drawn_elsewhere(node, charts)
+                && (self.belongs_to(node, charts) || !self.graph.charts_drawing(node).is_empty())
+        };
+        let (reads_copy, mut staying): (Vec<NodeId>, Vec<NodeId>) =
+            self.graph.fed_by(source).into_iter().partition(moves);
+        staying.push(source);
+        let mut read: Vec<NodeId> = self
+            .graph
+            .series_in_order()
+            .filter(|(_, series)| is_on(series, charts))
+            .flat_map(|(_, series)| series.inputs.iter().map(|port| port.node))
+            .collect();
+        read.extend(reads_copy.iter().flat_map(|&node| self.sources_into(node)));
+        let mut copied = BTreeSet::from([source]);
+        while let Some(node) = read.pop() {
+            if staying.contains(&node) && copied.insert(node) {
+                read.extend(self.sources_into(node));
+            }
+        }
+        let owned_by_node = |node| matches!(self.graph.owner(node), Some(Owner::Node(_)));
+        let mut copied: Vec<NodeId> = copied.into_iter().collect();
+        // Owners first, so that the copy of an owner is there to own the copies of its nodes.
+        copied.sort_by_key(|&node| owned_by_node(node));
+        let passed = staying
+            .into_iter()
+            .filter(|&node| match self.graph.owner(node) {
+                Some(Owner::Chart(chart)) => charts.contains(&chart),
+                // It goes on with its owner, unless that moves away from it.
+                Some(Owner::Node(owner)) => reads_copy.contains(&owner),
+                Some(Owner::Window(_)) | None => false,
+            })
+            .collect();
+        SplitPlan {
+            reads_copy,
+            copied,
+            passed,
+        }
+    }
+
+    /// The owner for a copy of `node`: `node`'s own if that belongs to `charts`, or the copy of it
+    /// if it has one in `copies`. `None` if neither does.
+    fn owner_for_copy(
+        &self,
+        node: NodeId,
+        charts: &[ChartId],
+        copies: &BTreeMap<NodeId, NodeId>,
+    ) -> Option<Owner> {
+        let owner = self.graph.owner(node)?;
+        if let Owner::Node(owner) = owner
+            && let Some(&copy) = copies.get(&owner)
+        {
+            return Some(Owner::Node(copy));
+        }
+        self.belongs_to(node, charts).then_some(owner)
+    }
+
+    /// Wires each copy as its original is, and the nodes in `reads_copy` to the copies in place of
+    /// the originals. Returns the wires that no longer fit.
+    fn rewire_to_copies(
+        &mut self,
+        copies: &BTreeMap<NodeId, NodeId>,
+        reads_copy: &[NodeId],
+    ) -> Vec<Connection> {
         let mut wires: Vec<Connection> = Vec::new();
-        for (&node, &copy) in &copies {
+        for (&node, &copy) in copies {
             wires.extend(self.input_wires(node).map(|wire| Connection {
-                from: copied(&copies, wire.from),
+                from: copied(copies, wire.from),
                 to: copy.input(wire.to.port),
                 ..wire
             }));
         }
-        for &node in &shared.moving {
+        for &node in reads_copy {
             let read: Vec<Connection> = self
                 .input_wires(node)
                 .filter(|wire| copies.contains_key(&wire.from.node))
@@ -119,66 +213,13 @@ impl Host {
             for wire in read {
                 self.graph.disconnect(wire.to);
                 wires.push(Connection {
-                    from: copied(&copies, wire.from),
+                    from: copied(copies, wire.from),
                     ..wire
                 });
             }
         }
         wires.extend(self.graph.take_dropped());
-        dropped.extend(connect_all(&mut self.graph, wires));
-        self.split_series(&copies, chart, charts)?;
-        for node in shared.passed {
-            let next = self.chart_elsewhere(node, charts).map(Owner::Chart);
-            self.graph
-                .set_owner(node, next)
-                .map_err(StackError::Owner)?;
-            self.keep_values(node)?;
-        }
-        let own = copies.get(&source).copied();
-        let own = own.ok_or(StackError::NoSuchSubject(Subject::Node(source)))?;
-        Ok((own, dropped))
-    }
-
-    /// What of `source` and the nodes it feeds moves to a copy for `charts`, and what stays.
-    fn shared_nodes(&self, source: NodeId, charts: &[ChartId]) -> SharedNodes {
-        let mut fed = vec![source];
-        let mut at = 0;
-        while let Some(&node) = fed.get(at) {
-            for wire in self.graph.connections(node) {
-                if !fed.contains(&wire.to.node) {
-                    fed.push(wire.to.node);
-                }
-            }
-            at += 1;
-        }
-        let moves = |&node: &NodeId| {
-            node != source
-                && !self.is_drawn_elsewhere(node, charts)
-                && (self.belongs_to(node, charts) || !self.graph.charts_drawing(node).is_empty())
-        };
-        let (moving, staying): (Vec<NodeId>, Vec<NodeId>) = fed.into_iter().partition(moves);
-        let mut read: Vec<NodeId> = self
-            .graph
-            .series_in_order()
-            .filter(|(_, series)| is_on(series, charts))
-            .flat_map(|(_, series)| series.inputs.iter().map(|port| port.node))
-            .collect();
-        read.extend(moving.iter().flat_map(|&node| self.sources_into(node)));
-        let mut copied = BTreeSet::from([source]);
-        while let Some(node) = read.pop() {
-            if staying.contains(&node) && copied.insert(node) {
-                read.extend(self.sources_into(node));
-            }
-        }
-        let passed = staying
-            .into_iter()
-            .filter(|&node| self.belongs_to(node, charts) && self.is_drawn_elsewhere(node, charts))
-            .collect();
-        SharedNodes {
-            moving,
-            copied,
-            passed,
-        }
+        connect_all(&mut self.graph, wires)
     }
 
     /// Whether one of `charts` owns `node`, or the node that owns it.
@@ -199,36 +240,34 @@ impl Host {
         self.input_wires(node).map(|wire| wire.from.node)
     }
 
-    /// Adds a node with the settings and the own layers of `node`. Its owner is `node`'s if that
-    /// belongs to `charts`, and otherwise `chart`.
-    fn copy_node(
-        &mut self,
-        node: NodeId,
-        chart: ChartId,
-        charts: &[ChartId],
-    ) -> Result<NodeId, StackError> {
+    /// Adds a node with the settings and the own layers of `node`, owned by `owner`.
+    fn copy_node(&mut self, node: NodeId, owner: Owner) -> Result<NodeId, StackError> {
         let missing = StackError::NoSuchSubject(Subject::Node(node));
         let description = self.graph.description(node).ok_or(missing)?.clone();
-        let kind = description.kind.clone();
-        let kept = self.graph.owner(node);
-        let kept = kept.filter(|_| self.belongs_to(node, charts));
-        let owner = kept.unwrap_or(Owner::Chart(chart));
         let copy = self
             .add_started(description, Some(owner), Vec::new())
             .map_err(|error| StackError::Build {
                 node,
                 error: node_error(error),
             })?;
+        self.copy_own_layers(Subject::Node(node), Subject::Node(copy))?;
+        Ok(copy)
+    }
+
+    /// Gives `copy` the own layers of `original`, and keeps the settings it has.
+    fn copy_own_layers(&mut self, original: Subject, copy: Subject) -> Result<(), StackError> {
+        let (plugin, _) = self.subject_of(original, &Pending::default())?;
+        let [from, to] = [original, copy].map(|subject| own_target(plugin.clone(), subject));
         let layers: Vec<(Vec<u8>, SettingsLayer)> = self
             .graph
             .layers()
-            .filter(|(_, layer)| layer.scope == LayerScope::Node(node))
+            .filter(|(_, layer)| layer.scope == from.graph_scope())
             .filter_map(|(key, layer)| {
                 let layer = SettingsLayer {
-                    scope: LayerScope::Node(copy),
+                    scope: to.graph_scope(),
                     ..layer.clone()
                 };
-                Some((copied_key(key, &kind, node, copy)?, layer))
+                Some((copied_key(key, &from, &to)?, layer))
             })
             .collect();
         for (key, layer) in layers {
@@ -236,8 +275,7 @@ impl Host {
                 .set_layer(key, layer)
                 .map_err(StackError::Layer)?;
         }
-        self.keep_values(copy)?;
-        Ok(copy)
+        self.keep_values(copy)
     }
 
     /// Makes the series of `charts` read the nodes in `copies` in place of the ones copied. One
@@ -273,6 +311,8 @@ impl Host {
                 .set_series(id, theirs)
                 .map_err(StackError::Series)?;
             let new = self.graph.add_series(ours).map_err(StackError::Series)?;
+            self.copy_own_layers(Subject::Series(id), Subject::Series(new))?;
+            self.keep_values(Subject::Series(id))?;
             let at = self
                 .graph
                 .series_in_order()
@@ -296,32 +336,29 @@ fn divided(
     chart: ChartId,
     charts: &[ChartId],
 ) -> (Series, Option<Series>) {
-    let inputs = series
-        .inputs
-        .iter()
-        .map(|&port| copied(copies, port))
-        .collect();
-    let ours = Series {
-        inputs,
-        ..series.clone()
-    };
-    let (moving, staying): (Vec<_>, Vec<_>) = series
+    let (on_ours, on_theirs): (Vec<_>, Vec<_>) = series
         .placements
         .iter()
         .copied()
         .partition(|placement| charts.contains(&placement.chart));
-    let Some(other) = staying.first().map(|placement| placement.chart) else {
-        return (ours, None);
-    };
-    let is_ours = matches!(series.owner, Some(Owner::Chart(owner)) if charts.contains(&owner));
-    let mut theirs = Series {
-        placements: staying,
+    let other = on_theirs.first().map(|placement| placement.chart);
+    let mut ours = Series {
+        inputs: series
+            .inputs
+            .iter()
+            .map(|&port| copied(copies, port))
+            .collect(),
+        placements: on_ours,
         ..series.clone()
     };
-    let mut ours = Series {
-        placements: moving,
-        ..ours
+    let Some(other) = other else {
+        return (ours, None);
     };
+    let mut theirs = Series {
+        placements: on_theirs,
+        ..series.clone()
+    };
+    let is_ours = matches!(series.owner, Some(Owner::Chart(owner)) if charts.contains(&owner));
     if is_ours {
         theirs.owner = Some(Owner::Chart(other));
     } else {
@@ -331,13 +368,12 @@ fn divided(
 }
 
 /// What a split does with a source and the nodes it feeds.
-struct SharedNodes {
-    /// Those that read a copy from now on: only the charts that move draw them, or they belong to
-    /// one of them and no chart draws them.
-    moving: Vec<NodeId>,
-    /// Those that stay with the source and that the charts that move read too. The source is one.
-    copied: BTreeSet<NodeId>,
-    /// Those that belong to a chart that moves and pass to one that stays.
+struct SplitPlan {
+    /// Those that read a copy from now on in place of the original.
+    reads_copy: Vec<NodeId>,
+    /// Those that get a copy, the source among them, with owners before the nodes they own.
+    copied: Vec<NodeId>,
+    /// Those that a chart of the split owns and that pass to another one.
     passed: Vec<NodeId>,
 }
 
@@ -357,14 +393,16 @@ fn copied(copies: &BTreeMap<NodeId, NodeId>, port: OutputPort) -> OutputPort {
         .map_or(port, |copy| copy.output(port.port))
 }
 
-/// The key of `node`'s layer under `key`, for its copy.
-fn copied_key(key: &[u8], plugin: &str, node: NodeId, copy: NodeId) -> Option<Vec<u8>> {
-    if let Some(preset) = PresetId::from_key(key, plugin, node) {
-        return Some(preset.key(plugin, copy));
+/// The key for the layer that the subject of `from` holds under `key`, on the subject of `to`.
+fn copied_key(key: &[u8], from: &LayerTarget, to: &LayerTarget) -> Option<Vec<u8>> {
+    if let (LayerScope::Node(node), LayerScope::Node(copy)) = (from.graph_scope(), to.graph_scope())
+        && let Some(preset) = PresetId::from_key(key, &from.plugin, node)
+    {
+        return Some(preset.key(&from.plugin, copy));
     }
-    let target = LayerTarget::from_key(key, LayerScope::Node(node))?;
+    let target = LayerTarget::from_key(key, from.graph_scope())?;
     let target = LayerTarget {
-        scope: TargetScope::Node(copy),
+        scope: to.scope.clone(),
         ..target
     };
     Some(target.key())

@@ -594,11 +594,12 @@ impl Graph {
     /// further downstream that relied on a schema it passed on are dropped
     /// ([`take_dropped`](Self::take_dropped)). The other nodes keep their ids.
     ///
-    /// The nodes it [owns](Owner::Node) go first, in order of id, except those something else
-    /// still reads (ADR 0098): such a node goes to the owner of the reader, or to the
-    /// chart that draws it if only series read it. Then the [settings layers](Self::set_layer) scoped to the
-    /// node go, in order of key, and its [owner](Self::owner). All of it is in a group with the
-    /// remove, so one undo puts back the node, its owner, its layers and the nodes it owned.
+    /// The nodes it [owns](Owner::Node) go first, in order of id, except those something else still
+    /// reads (ADR 0098). Such a node goes to the first node that reads it, or to the node that owns
+    /// that one. If only series read it, it goes to the first chart that draws it, or stays with no
+    /// owner if none does. Then the [settings layers](Self::set_layer) scoped to the node go, in
+    /// order of key, and its [owner](Self::owner). All of it is in a group with the remove, so one
+    /// undo puts back the node, its owner, its layers and the nodes it owned.
     pub fn remove(&mut self, node: NodeId) -> bool {
         match self.remove_in_group {
             Some(remove) => remove(self, node),

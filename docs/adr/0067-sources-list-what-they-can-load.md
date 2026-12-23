@@ -185,10 +185,10 @@ node's output port of the same kind; a wire with no port to match is dropped.
 
 (Amended by #958.) Two charts can draw one source, as after a split. An entry changes the chart it
 opens on and the charts linked to it, and nobody asked the others to change. So if another chart
-still draws the source, the entry opens on a copy of it, and the source passes to that chart. What
-only the opened and linked charts draw reads the copy. An indicator that the others draw as well gets
-a copy too, with its own layers, and a series placed on both sides becomes two. It is all in the
-entry's undo group.
+owns or still draws the source, the entry opens on a copy of it. The source stays with that chart,
+or passes to it. What only the opened and linked charts draw reads the copy. An indicator that the
+others draw as well gets a copy too, with its own layers, and a series placed on both sides becomes
+two. It is all in the entry's undo group.
 
 `Entry::node_settings` gives the values for the node's own layer: the entry's settings, with
 the chosen timeframe's over them, or the first timeframe's if the user chose none. The resolver

@@ -76,11 +76,13 @@ impl YourDefaults<'static> {
 /// What opening an entry made.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OpenedEntry {
-    /// The node that loads the entry: the source it replaced, or a new one.
+    /// The node that loads the entry: the source it replaced, a copy of that source if another
+    /// chart still draws it, or a new one.
     pub node: NodeId,
-    /// The wires the open dropped: those from the replaced source that no output of the new
-    /// node could take, then those downstream that no longer fit the schemas they're fed. The
-    /// host takes the second kind from [`Graph::take_dropped`] for the app.
+    /// The wires the open dropped: those that no longer fit once a shared source was split, then
+    /// those from the replaced source that no output of the new node could take, then those
+    /// downstream that no longer fit the schemas they're fed. The host takes the second kind from
+    /// [`Graph::take_dropped`] for the app.
     pub dropped: Vec<Connection>,
 }
 
@@ -106,7 +108,7 @@ pub enum EntryError {
         /// Why the edits before it stay.
         undo: Box<AbandonError>,
     },
-    /// The node the entry would replace isn't one the chart owns.
+    /// The node the entry would replace isn't one the chart owns or draws.
     NotOnChart {
         /// The node.
         node: NodeId,
@@ -125,7 +127,7 @@ impl fmt::Display for EntryError {
             Self::NotStarted(error) => write!(f, "the source didn't start: {error}"),
             Self::NoCatalog(plugin) => write!(f, "`{plugin}` doesn't provide {SERVICE}"),
             Self::NotASource(node) => write!(f, "{node} has inputs, so it isn't a source"),
-            Self::NotOnChart { node, chart } => write!(f, "{chart} doesn't own {node}"),
+            Self::NotOnChart { node, chart } => write!(f, "{chart} doesn't own or draw {node}"),
             Self::NotTakenBack { edit, undo } => {
                 write!(f, "{edit}, and the edits before it stay made: {undo}")
             }
@@ -170,6 +172,9 @@ impl From<StackError> for EntryError {
 /// What the chart edits of opening an entry change: each chart's state before and after.
 type ChartEdits = Vec<(ChartId, ChartState, ChartState)>;
 
+/// The layers of the workspace's copy of your defaults for a plugin, with their keys.
+type DefaultsCopy = Vec<(Vec<u8>, SettingsLayer)>;
+
 impl Host {
     /// The settings a catalog of `plugin` runs with: layers 1 to 3 of the workspace's stack,
     /// the plugin's defaults, the workspace's copy of your defaults and the workspace's values,
@@ -209,10 +214,11 @@ impl Host {
     /// - each node and series those charts own that this changes is replaced or set, and the
     ///   app's pane edit is recorded.
     ///
-    /// If a chart that isn't among `open.linked` still draws the source, directly or through other
-    /// nodes, it keeps drawing it: the entry opens on a copy of the source for the other charts,
-    /// and the source passes to the first chart that keeps it (#958). `OpenedEntry::node` is then
-    /// a new node.
+    /// If a chart that is neither `open.chart` nor in `open.linked` still draws the source,
+    /// directly or through other nodes, the source passes to the first such chart (#958). The entry
+    /// then opens on a copy of the source, which `open.chart` and `open.linked` draw from then on,
+    /// and `OpenedEntry::node` is the copy, or the node that replaced it. So does an entry that
+    /// opens on a source of another chart, which keeps it.
     ///
     /// The chart's viewport is view state, and stays out of it (ADR 0066). If the graph refuses
     /// an edit partway, the host abandons the group, taking back the edits it made
@@ -221,22 +227,24 @@ impl Host {
     /// # Errors
     ///
     /// [`EntryError::NoCatalog`] if the plugin doesn't provide `source.catalog`,
-    /// [`EntryError::NotASource`] if `open.source` has inputs, [`EntryError::NotOnChart`] if
-    /// the chart doesn't own it, [`EntryError::Invalid`] if the entry's values don't fit the
+    /// [`EntryError::NotASource`] if `open.source` has inputs, [`EntryError::NotOnChart`] if the
+    /// chart neither owns nor draws it, [`EntryError::Invalid`] if the entry's values don't fit the
     /// plugin's schema ([`check_entry_for`]), [`EntryError::NoSuchTimeframe`] if `open.timeframe`
     /// is past them, [`EntryError::NotStarted`] if a new node of the plugin doesn't start, and
     /// [`EntryError::Stack`] as for [`set_settings_layer`](Self::set_settings_layer), or with
     /// [`StackError::Overridden`] if one of the source's own symbol or timeframe layers sets a
-    /// value of the entry. The host then makes no edit, except with
-    /// [`EntryError::NotTakenBack`]: the graph refused an edit partway and the edits before it
-    /// couldn't be taken back.
+    /// value of the entry. The host then makes no edit, except with [`EntryError::NotTakenBack`]:
+    /// the graph refused an edit partway and the edits before it couldn't be taken back.
     pub fn open_entry(&mut self, open: &OpenEntry<'_>) -> Result<OpenedEntry, EntryError> {
         let (values, charts) = self.check_entry(open)?;
         let mut moving = vec![open.chart];
         moving.extend(open.linked);
         match open.source {
-            Some(source) if self.is_drawn_elsewhere(source, &moving) => {
-                self.open_apart(open, source, &moving)
+            Some(source)
+                if self.graph.owner(source) != Some(Owner::Chart(open.chart))
+                    || self.is_drawn_elsewhere(source, &moving) =>
+            {
+                self.open_apart((open, source), &moving, values, charts)
             }
             Some(_) | None => self.open_on_source(open, values, charts),
         }
@@ -255,24 +263,31 @@ impl Host {
         Ok((values, self.chart_edits(open)?))
     }
 
-    /// Opens the entry on a copy of `source` for the charts in `moving`, since another chart draws
-    /// the source too, all in one undo group.
+    /// Opens the entry on a copy of `source`, `open`'s source, for the charts in `moving`, since
+    /// another chart owns or draws the source too, all in one undo group.
     fn open_apart(
         &mut self,
-        open: &OpenEntry<'_>,
-        source: NodeId,
+        (open, source): (&OpenEntry<'_>, NodeId),
         moving: &[ChartId],
+        values: Settings,
+        charts: ChartEdits,
     ) -> Result<OpenedEntry, EntryError> {
+        if self.is_of(source, open.plugin) {
+            // The copy gets the source's own layers, so an entry they override is refused here,
+            // before any edit.
+            let (mut pending, _) = self.pending_for(open, &charts)?;
+            let owner = Some(Owner::Chart(open.chart));
+            self.layer_in_place(source, owner, &values, &mut pending)?;
+        }
         self.graph.begin_group();
         let opened = self
             .split_source(source, open.chart, moving)
             .map_err(EntryError::Stack)
-            .and_then(|(own, dropped)| {
+            .and_then(|(copy, dropped)| {
                 let open = OpenEntry {
-                    source: Some(own),
+                    source: Some(copy),
                     ..open.clone()
                 };
-                let (values, charts) = self.check_entry(&open)?;
                 let mut opened = self.open_on_source(&open, values, charts)?;
                 opened.dropped.splice(0..0, dropped);
                 Ok(opened)
@@ -289,31 +304,41 @@ impl Host {
         }
     }
 
-    /// Opens the entry on `open.source`, which no other chart draws, or on a new source.
+    fn is_of(&self, node: NodeId, plugin: &str) -> bool {
+        let description = self.graph.description(node);
+        description.is_some_and(|description| description.kind == plugin)
+    }
+
+    /// The charts and the copy of your defaults as opening the entry leaves them, and that copy.
+    fn pending_for(
+        &self,
+        open: &OpenEntry<'_>,
+        charts: &ChartEdits,
+    ) -> Result<(Pending, DefaultsCopy), StackError> {
+        let copy = self.defaults_copy(open.plugin, open.your_defaults)?;
+        let mut pending = Pending::with_copy(&copy);
+        for (chart, _, after) in charts {
+            pending.charts.insert(*chart, after.clone());
+        }
+        Ok((pending, copy))
+    }
+
+    /// Opens the entry on `open.source`, which only `open.chart` and its linked charts draw, or on
+    /// a new source.
     fn open_on_source(
         &mut self,
         open: &OpenEntry<'_>,
         values: Settings,
         charts: ChartEdits,
     ) -> Result<OpenedEntry, EntryError> {
-        let mut pending = Pending::default();
-        for (chart, _, after) in &charts {
-            pending.charts.insert(*chart, after.clone());
-        }
-        let copy = self.defaults_copy(open.plugin, open.your_defaults)?;
-        for (key, layer) in &copy {
-            pending.layers.insert(key.clone(), Some(layer.clone()));
-        }
+        let (pending, copy) = self.pending_for(open, &charts)?;
         let mut subjects: Vec<Subject> = charts
             .iter()
             .flat_map(|(chart, _, _)| self.owned_by_chart(*chart))
             .collect();
         subjects.sort_unstable();
         subjects.dedup();
-        let same_plugin = open.source.and_then(|node| {
-            let kind = &self.graph.description(node)?.kind;
-            (kind == open.plugin).then_some(node)
-        });
+        let same_plugin = open.source.filter(|&node| self.is_of(node, open.plugin));
         let prepared = Prepared {
             values,
             pending,
@@ -334,7 +359,7 @@ impl Host {
     }
 
     /// Refuses an entry of a plugin with no catalog, and a source that isn't one: a node the
-    /// graph doesn't have, one with inputs, or one the chart doesn't own.
+    /// graph doesn't have, one with inputs, or one the chart neither owns nor draws.
     fn check_source(&self, open: &OpenEntry<'_>) -> Result<(), EntryError> {
         let lists = self
             .plugins
@@ -353,7 +378,9 @@ impl Host {
         if !inputs.is_empty() {
             return Err(EntryError::NotASource(node));
         }
-        if self.graph.owner(node) != Some(Owner::Chart(open.chart)) {
+        if self.graph.owner(node) != Some(Owner::Chart(open.chart))
+            && !self.graph.charts_drawing(node).contains(&open.chart)
+        {
             return Err(EntryError::NotOnChart {
                 node,
                 chart: open.chart,
@@ -462,25 +489,9 @@ impl Host {
             subjects,
             edits,
         } = prepared;
-        let subject = Subject::Node(node);
-        let kind = self
-            .graph
-            .description(node)
-            .map(|description| description.kind.clone())
-            .ok_or(StackError::NoSuchSubject(subject))?;
-        let schema = self.schema_of(&kind)?;
-        let own = own_target(kind.clone(), subject);
-        let key = own.key();
-        let layer = layer_bytes(&values)?.map(|values| SettingsLayer {
-            scope: LayerScope::Node(node),
-            version: schema.version,
-            values,
-        });
-        pending.layers.insert(key.clone(), layer.clone());
-        let stack = self.stack_of(&kind, self.graph.owner(node), Some(subject), &pending);
-        let resolved = self.resolve_stack(schema, &stack, &pending, false)?;
-        check_holds(&resolved, &stack, &values)?;
-        // The chart owns the source (`check_source`), so `subjects` holds it already.
+        let owner = self.graph.owner(node);
+        let (key, layer) = self.layer_in_place(node, owner, &values, &mut pending)?;
+        // The chart owns the source (`open_entry`), so `subjects` holds it already.
         let plan = self.plan(pending, subjects)?;
         self.grouped(|host| {
             host.apply(plan, |graph| {
@@ -493,6 +504,31 @@ impl Host {
             })?;
             Ok(host.graph.take_dropped())
         })
+    }
+
+    /// The own layer that opens an entry of `values` in `node`, once `owner` owns it, with its key.
+    /// Puts it in `pending` too, and refuses values that a layer above it overrides.
+    fn layer_in_place(
+        &self,
+        node: NodeId,
+        owner: Option<Owner>,
+        values: &Settings,
+        pending: &mut Pending,
+    ) -> Result<(Vec<u8>, Option<SettingsLayer>), StackError> {
+        let subject = Subject::Node(node);
+        let (kind, _) = self.subject_of(subject, pending)?;
+        let schema = self.schema_of(&kind)?;
+        let key = own_target(kind.clone(), subject).key();
+        let layer = layer_bytes(values)?.map(|values| SettingsLayer {
+            scope: LayerScope::Node(node),
+            version: schema.version,
+            values,
+        });
+        pending.layers.insert(key.clone(), layer.clone());
+        let stack = self.stack_of(&kind, owner, Some(subject), pending);
+        let resolved = self.resolve_stack(schema, &stack, pending, false)?;
+        check_holds(&resolved, &stack, values)?;
+        Ok((key, layer))
     }
 
     /// Opens the entry in a new node of its plugin, in place of the source the picker was
@@ -673,7 +709,7 @@ struct Prepared {
 /// and the pane edit.
 struct Edits {
     charts: ChartEdits,
-    copy: Vec<(Vec<u8>, SettingsLayer)>,
+    copy: DefaultsCopy,
     pane: Option<AppEdit>,
 }
 

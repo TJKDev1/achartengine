@@ -1,4 +1,5 @@
-//! Tests of a chart that closes while another one still draws a node it owns (#958).
+//! Tests of a chart, window or panel that goes while another chart still draws one of its nodes
+//! (#958).
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -77,6 +78,10 @@ fn a_closed_charts_source_and_indicator_pass_to_the_chart_that_draws_them() {
     }
     assert_eq!(graph.charts_drawing(source), [first, second]);
     assert_eq!(graph.charts_drawing(study), [second]);
+    let mut fed = graph.fed_by(source);
+    fed.sort_unstable();
+    assert_eq!(fed, [study, alone]);
+    assert_eq!(graph.fed_by(study), []);
     let before = graph.save();
 
     assert!(graph.remove_chart(first).is_some());
@@ -111,7 +116,7 @@ fn the_first_chart_in_the_windows_order_gets_the_node() {
 }
 
 #[test]
-fn a_node_that_is_only_read_goes_with_its_chart() {
+fn a_node_that_feeds_another_charts_node_but_is_drawn_nowhere_goes_with_its_chart() {
     let (mut graph, [first, second]) = charts([LEFT, LEFT]);
     let source = add(&mut graph, "walk", Owner::Chart(first));
     let reader = add(&mut graph, "jitter", Owner::Chart(second));
@@ -157,4 +162,27 @@ fn a_panels_source_that_a_chart_draws_passes_to_the_chart() {
     draw(&mut graph, source, &[chart]);
     assert!(graph.remove(panel));
     assert_eq!(graph.owner(source), Some(Owner::Chart(chart)));
+}
+
+#[test]
+fn a_source_doesnt_pass_to_a_chart_that_drew_it_through_the_removed_node() {
+    let (mut graph, [first, second]) = charts([LEFT, RIGHT]);
+    let owner = add(&mut graph, "jitter", Owner::Chart(first));
+    let source = add(&mut graph, "walk", Owner::Node(owner));
+    graph.connect(source.output(0), owner.input(0)).unwrap();
+    draw(&mut graph, owner, &[first]);
+    draw(&mut graph, source, &[second]);
+    assert_eq!(graph.charts_drawing(source), [first, second]);
+    assert!(graph.remove(owner));
+    assert_eq!(graph.owner(source), Some(Owner::Chart(second)));
+}
+
+#[test]
+fn a_windows_own_node_passes_to_a_chart_in_another_window() {
+    let (mut graph, [other]) = charts([RIGHT]);
+    let [drawn, alone] = [(); 2].map(|()| add(&mut graph, "walk", Owner::Window(LEFT)));
+    draw(&mut graph, drawn, &[other]);
+    assert!(graph.remove_window(LEFT));
+    assert_eq!(graph.owner(drawn), Some(Owner::Chart(other)));
+    assert!(!graph.exists(alone));
 }

@@ -931,8 +931,9 @@ impl Windows {
     /// Closes the chart `chart` of the window `key`: the graph removes it, with the nodes and
     /// series it owns and its layers, in one undo group with the window's new layout. A node that
     /// another chart still draws passes to that chart with the settings it has
-    /// ([`Graph::remove_chart`]). The chart beside it takes its place. If it was the window's last chart and the window holds no
-    /// panel, the window closes in the same group, and its key is returned.
+    /// ([`Graph::remove_chart`]). The chart beside it takes its place. If it was the window's last
+    /// chart and the window holds no panel, the window closes in the same group, and its key is
+    /// returned.
     ///
     /// # Errors
     ///
@@ -951,7 +952,7 @@ impl Windows {
         window.take(chart)?;
         let id = WindowId(key.0);
         host.graph_mut().begin_group();
-        let _removed = host.passing_on(|graph| graph.remove_chart(chart));
+        let _removed = host.edit_keeping_settings(|graph| graph.remove_chart(chart));
         let graph = host.graph_mut();
         if holds_nothing(graph, id) {
             graph.remove_window(id);
@@ -1201,9 +1202,11 @@ impl Windows {
     }
 
     /// Closes the window `key`, with its charts, and says whether it was open. The graph removes
-    /// the window, its charts and the nodes and series they own, in one undo group with an app
-    /// edit that takes its layout, so an undo opens it again (ADR 0062). If the pointer was on a
-    /// linked chart, the charts linked to it in other windows stop following it.
+    /// the window, its charts and the nodes and series they own, in one undo group with an app edit
+    /// that takes its layout, so an undo opens it again (ADR 0062). A node that a chart in another
+    /// window still draws passes to that chart with the settings it has ([`Graph::remove_window`]).
+    /// If the pointer was on a linked chart, the charts linked to it in other windows stop
+    /// following it.
     pub fn close(&mut self, host: &mut Host, key: WindowKey) -> bool {
         let Some(window) = self.open.get(&key) else {
             return false;
@@ -1211,7 +1214,7 @@ impl Windows {
         let id = WindowId(key.0);
         if host.graph().has_window(id) {
             host.graph_mut().begin_group();
-            host.passing_on(|graph| graph.remove_window(id));
+            host.edit_keeping_settings(|graph| graph.remove_window(id));
             let graph = host.graph_mut();
             record(graph, &[Relaid::new(key, window.layout.clone(), None)]);
             graph.end_group();
