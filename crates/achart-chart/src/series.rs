@@ -213,6 +213,18 @@ pub struct SeriesInstances {
     /// How many ticks of the clock a Draw may take.
     budget: u64,
     problems: Vec<SeriesProblem>,
+    legend_titles: Vec<(SeriesId, LegendTitle)>,
+}
+
+/// What a legend row calls its series, such as an indicator's name with its length: `EMA` and
+/// `20`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LegendTitle {
+    /// The name, in `color.text`.
+    pub name: String,
+    /// What tells apart series with the same name, such as an average's length, in
+    /// `color.text-muted`. It may be empty.
+    pub detail: String,
 }
 
 /// A replacement instance bound against the graph without touching the running series
@@ -356,6 +368,26 @@ impl SeriesInstances {
             self.sync(graph, kinds, id);
             self.feed(graph, charts, id);
         }
+    }
+
+    /// Sets the legend titles, replacing all earlier ones. A series that isn't in `titles` has
+    /// none. Call it again when a setting that a title is made from changes; the desktop host
+    /// does so before each frame.
+    ///
+    /// A titled row starts with a mark in the series' colour, the name and the detail, and leaves
+    /// out the label of a single value unless another series on the chart has the same title. An
+    /// untitled row has only the labels and values its Bind gave.
+    pub fn set_legend_titles(&mut self, titles: Vec<(SeriesId, LegendTitle)>) {
+        self.legend_titles = titles;
+    }
+
+    /// The title of series `id`'s legend row, if the host gave one.
+    #[must_use]
+    pub fn legend_title(&self, id: SeriesId) -> Option<&LegendTitle> {
+        self.legend_titles
+            .iter()
+            .find(|(titled, _)| *titled == id)
+            .map(|(_, title)| title)
     }
 
     /// Draws series `id` with `settings` while the user drags a setting, until

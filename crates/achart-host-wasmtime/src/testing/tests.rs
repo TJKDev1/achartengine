@@ -485,7 +485,7 @@ fn the_plugin_carries_the_manifest_its_macro_wrote() {
             version: env!("CARGO_PKG_VERSION").into(),
             roles: vec![Role::Compute],
             permissions: Vec::new(),
-            name: None,
+            name: Some("SMA".into()),
             icon: None,
         }),
         "every crate in the workspace shares its version"

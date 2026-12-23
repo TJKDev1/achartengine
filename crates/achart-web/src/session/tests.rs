@@ -1,4 +1,4 @@
-use achart_chart::{NativeSeries, SeriesInstance, SeriesKinds};
+use achart_chart::{LastValues, NativeSeries, SeriesInstance, SeriesKinds};
 use achart_core::{
     Change, Context, Input as NodeInput, Node, NodeDescription, NodeError, NodeFactory, NodeId,
     PaneId, Schema, Settings, Timestamp,
@@ -199,6 +199,15 @@ fn candles_and_sma() -> (Session, NodeId, NodeId) {
     (session, feed, sma)
 }
 
+/// Turns the last-price line and the tags off, for a test that counts the axes' and the legends'
+/// texts.
+fn draw_no_last_values(session: &mut Session) {
+    session.view.set_last_values(LastValues {
+        line: false,
+        tags: false,
+    });
+}
+
 /// The commands in `commands`, with the commands inside each clip in place of the clip.
 fn leaves(commands: &[Command]) -> Vec<&Command> {
     commands
@@ -257,9 +266,11 @@ fn rows_reach_a_draw_list_of_candles_and_an_sma() {
         bodies,
         [
             (ColorToken::CandleUpBody.into(), 15),
-            (ColorToken::CandleDownBody.into(), 15)
+            (ColorToken::CandleDownBody.into(), 15),
+            (ColorToken::LastPriceDown.into(), 1),
+            (ColorToken::Line.into(), 1),
         ],
-        "a body for each bar, fifteen up and fifteen down"
+        "a body for each bar, fifteen up and fifteen down, and a tag for each series"
     );
     let lines: Vec<usize> = leaves
         .iter()
@@ -385,6 +396,7 @@ fn measure_count(recorder: &Recorder) -> usize {
 #[test]
 fn paint_measures_labels_on_the_canvas_caches_them_and_remeasures_after_clear() {
     let (mut session, _, _) = candles_and_sma();
+    draw_no_last_values(&mut session);
 
     // Frame 1: 10px/char. Right axis widest label "40" = 20px -> gutter max(24, 32) = 32 ->
     // plot.x.max = 368 -> label x = 374, baseline drop = (9 - 3) / 2 = 3.
@@ -445,6 +457,7 @@ fn draw_measured_uses_the_given_measure() {
         }
     }
     let (mut session, _, _) = candles_and_sma();
+    draw_no_last_values(&mut session);
     let redraw = session.draw_measured(&Wide);
     assert_eq!(redraw.events, [], "no errors");
     // "40" is 2 chars * 30 = 60px -> gutter 72 -> plot.x.max = 328 -> label x = 334.
@@ -487,6 +500,7 @@ fn draw_measured_places_each_candle_legend_value_separately() {
         }
     }
     let (mut session, _, _) = candles_and_sma();
+    draw_no_last_values(&mut session);
     let redraw = session.draw_measured(&TenPx);
     assert_eq!(redraw.events, [], "no errors");
     let legend: Vec<_> = redraw
@@ -717,7 +731,7 @@ fn indicators_the_package_cant_build_or_connect_are_refused() {
         zero.map_err(|error| error.to_string()),
         Err(
             "the settings don't fit `achart.sma`: the setting `period` must be from 1 to \
-             4294967295"
+             10000"
                 .into()
         ),
         "a period the schema refuses"
@@ -1272,6 +1286,7 @@ fn legend_texts(commands: &[Command]) -> Vec<&str> {
 #[test]
 fn set_legend_hides_and_restores_legend_while_keeping_crosshair_events() {
     let (mut session, _, _) = candles_and_sma();
+    draw_no_last_values(&mut session);
     let ids: Vec<_> = session.graph.series_in_order().map(|(id, _)| id).collect();
     assert!(session.legend(), "legend defaults to true");
     assert!(

@@ -145,6 +145,10 @@ fn filled(screen: &Screen, color: ColorToken) -> Vec<Rect> {
                 color: Paint::Token(token),
                 rects,
             } if *token == color => Some(rects.clone()),
+            Command::FillTriangles {
+                color: Paint::Token(token),
+                triangles,
+            } if *token == color => Some(vec![bounds(triangles.as_flattened())]),
             Command::FillRects { .. }
             | Command::FillTriangles { .. }
             | Command::Segments { .. }
@@ -158,6 +162,20 @@ fn filled(screen: &Screen, color: ColorToken) -> Vec<Rect> {
         .collect()
 }
 
+/// The rectangle `points` reach.
+fn bounds(points: &[Point]) -> Rect {
+    let left = points.iter().map(|p| p.x).fold(f32::MAX, f32::min);
+    let right = points.iter().map(|p| p.x).fold(f32::MIN, f32::max);
+    let top = points.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+    let bottom = points.iter().map(|p| p.y).fold(f32::MIN, f32::max);
+    Rect {
+        x: left,
+        y: top,
+        width: right - left,
+        height: bottom - top,
+    }
+}
+
 /// The bounding rectangle of each outline (`StrokeRects` or `Polyline`) in `color` on `screen`.
 fn outlined(screen: &Screen, color: ColorToken) -> Vec<Rect> {
     let mut rects = Vec::new();
@@ -169,16 +187,7 @@ fn outlined(screen: &Screen, color: ColorToken) -> Vec<Rect> {
             Command::Polyline { stroke, points }
                 if stroke.color == Paint::Token(color) && !points.is_empty() =>
             {
-                let left = points.iter().map(|p| p.x).fold(f32::MAX, f32::min);
-                let right = points.iter().map(|p| p.x).fold(f32::MIN, f32::max);
-                let top = points.iter().map(|p| p.y).fold(f32::MAX, f32::min);
-                let bottom = points.iter().map(|p| p.y).fold(f32::MIN, f32::max);
-                rects.push(Rect {
-                    x: left,
-                    y: top,
-                    width: right - left,
-                    height: bottom - top,
-                });
+                rects.push(bounds(points));
             }
             Command::FillRects { .. }
             | Command::FillTriangles { .. }
@@ -586,9 +595,21 @@ fn a_destructive_confirm_is_outlined_in_down_and_has_no_accent() {
         "destructive confirm has no accent fill"
     );
     let action = rect_of(&screen, CONFIRM_BUTTON);
+    let outlines = outlined(&screen, ColorToken::Down);
+    let [outline] = outlines.as_slice() else {
+        panic!("destructive button is outlined in Down: {outlines:?}");
+    };
+    // The outline is the middle of a line 1 pixel wide just inside the edge, half a pixel in. The
+    // left and right edges each move to a whole pixel, by at most half of one.
+    assert!((outline.x - action.x - 0.5).abs() <= 0.5, "{outline:?}");
+    assert!((outline.y - action.y - 0.5).abs() < 0.01, "{outline:?}");
     assert!(
-        round(&outlined(&screen, ColorToken::Down), action, 0.0),
-        "destructive button is outlined in Down"
+        (outline.width - action.width + 1.0).abs() < 1.0,
+        "{outline:?} round {action:?}"
+    );
+    assert!(
+        (outline.height - action.height + 1.0).abs() < 0.01,
+        "{outline:?} round {action:?}"
     );
     assert_eq!(
         text_colors(&screen, "Overwrite"),
@@ -601,9 +622,18 @@ fn a_destructive_confirm_is_outlined_in_down_and_has_no_accent() {
         .confirm(confirm(ConfirmStyle::Normal))
         .expect("queued");
     let screen = draw(&normal);
-    assert_eq!(
-        filled(&screen, ColorToken::Accent),
-        vec![rect_of(&screen, CONFIRM_BUTTON)]
+    let fills = filled(&screen, ColorToken::Accent);
+    let action = rect_of(&screen, CONFIRM_BUTTON);
+    let [fill] = fills.as_slice() else {
+        panic!("one accent fill: {fills:?}");
+    };
+    assert!(
+        (fill.x - action.x).abs() <= 0.5 && (fill.width - action.width).abs() < 1.0,
+        "{fill:?} fills {action:?}, on whole pixels"
+    );
+    assert!(
+        (fill.y - action.y).abs() < 0.01 && (fill.height - action.height).abs() < 0.01,
+        "{fill:?} fills {action:?}"
     );
     assert!(
         outlined(&screen, ColorToken::Down).is_empty(),

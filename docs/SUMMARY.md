@@ -91,4 +91,5 @@
   - [0094: Indicator maths in a crate of kernels that ChartScript shares](adr/0094-indicator-maths-crate.md)
   - [0095: The host derives a series' commands from its settings schema](adr/0095-series-commands.md)
   - [0096: A save is one rename, and `workspace.json` names the folder of its stores](adr/0096-one-rename-per-save.md)
+  - [0099: The app's last call when the session ends](adr/0099-the-last-call-when-a-session-ends.md)
   - [Template](adr/0000-template.md)

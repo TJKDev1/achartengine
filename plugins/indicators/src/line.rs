@@ -4,34 +4,50 @@
 //! Both indicators read a missing input row as having no value, and leave an output row missing
 //! when they have no value for it (ADR 0015).
 
-use achart_core::settings::{StaticField, StaticGroup, StaticSettingsSchema};
+use achart_core::settings::{
+    OutOfRange, StaticField, StaticGroup, StaticSettingsSchema, StaticStep, StaticTransform,
+};
 use achart_core::{
     Column, ColumnMeta, ColumnSpec, ColumnType, ColumnValues, Dataset, NodeError, Schema, Settings,
     Timestamp, Validity,
 };
+use achart_indicator_maths::MAX_LENGTH;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 
 /// The settings of both indicators (ADR 0040, ADR 0062): the `f64` column to average and the
 /// primary period in bars.
+///
+/// Version 1 took periods up to `u32::MAX`. The step to version 2 brings a longer one down to
+/// [`MAX_LENGTH`] (ADR 0094).
 pub(crate) const SETTINGS: StaticSettingsSchema =
     StaticSettingsSchema::new(&[StaticGroup::inputs(
         "Inputs",
         &[
             StaticField::column("column", "Source", "close", &[ColumnType::F64]),
-            StaticField::int("period", "Period", 20, 1..=u32::MAX as i64, 1)
+            StaticField::int("period", "Period", 20, 1..=MAX_LENGTH as i64, 1)
                 .primary()
                 .with_unit("bars"),
         ],
-    )]);
+    )])
+    .with_version(2)
+    .with_steps(&[
+        // Times 1 plus 0 keeps the period. Only the clamp to the field's new range matters.
+        StaticStep::to(2).with_transforms(&[StaticTransform::linear_map(
+            "period",
+            1.0,
+            0.0,
+            OutOfRange::Clamp,
+        )]),
+    ]);
 
 /// The indicator `new` builds from `settings`, which [`SETTINGS`] describes.
 ///
 /// # Errors
 ///
 /// The message of the setting that is missing or of another type, or of a period outside 1
-/// to `u32::MAX`.
+/// to [`MAX_LENGTH`].
 pub(crate) fn from_settings<T>(
     settings: &Settings,
     new: fn(String, u32) -> Option<T>,
@@ -39,7 +55,7 @@ pub(crate) fn from_settings<T>(
     let column = settings.str("column")?;
     // `new` refuses 0, so a period outside `u32` becomes 0 and gets the same error.
     let period = u32::try_from(settings.int("period")?).unwrap_or(0);
-    new(column.into(), period).ok_or_else(|| "the period must be from 1 to u32::MAX".into())
+    new(column.into(), period).ok_or_else(|| format!("the period must be from 1 to {MAX_LENGTH}"))
 }
 
 /// What an indicator of `column` needs: that `f64` column and a time key of any name.

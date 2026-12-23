@@ -13,6 +13,8 @@ use crate::tests::empty_folder;
 use crate::{DesktopError, Host};
 
 const SMA: &str = "achart.sma";
+/// The settings version of the SMA plugin.
+const SMA_VERSION: u32 = 2;
 const ALERT: &str = "achart.alert";
 
 /// A host with the SMA plugin loaded, a window 1 with a chart of `BTCUSDT` at `1h`, and an
@@ -815,7 +817,7 @@ fn a_node_without_an_own_layer_keeps_its_description_through_an_edit() {
     let description = NodeDescription {
         kind: SMA.into(),
         settings: full(21).encode().unwrap(),
-        settings_version: 1,
+        settings_version: SMA_VERSION,
     };
     // As a workspace saved before version 6 adds it: without an own layer.
     let node = host
@@ -857,7 +859,7 @@ fn a_replace_keeps_the_nodes_own_layer_up_to_date() {
     let described = |period| NodeDescription {
         kind: SMA.into(),
         settings: full(period).encode().unwrap(),
-        settings_version: 1,
+        settings_version: SMA_VERSION,
     };
     host.replace(node, described(33)).unwrap();
     assert_eq!(
@@ -894,7 +896,7 @@ fn an_edit_of_something_missing_makes_no_edit() {
     let described = NodeDescription {
         kind: SMA.into(),
         settings: full(1).encode().unwrap(),
-        settings_version: 1,
+        settings_version: SMA_VERSION,
     };
     let gone = NodeId::from_index(99);
     assert!(matches!(
@@ -1193,7 +1195,7 @@ fn an_edit_reaches_only_the_nodes_its_scope_covers() {
             let description = NodeDescription {
                 kind: SMA.into(),
                 settings: full(21).encode().unwrap(),
-                settings_version: 1,
+                settings_version: SMA_VERSION,
             };
             let node = host.add_started(description, owner, Vec::new()).unwrap();
             target(TargetScope::Node(node), Variant::All)
@@ -1293,7 +1295,7 @@ fn a_replace_an_own_variant_overrides_is_refused() {
     let described = |period| NodeDescription {
         kind: SMA.into(),
         settings: full(period).encode().unwrap(),
-        settings_version: 1,
+        settings_version: SMA_VERSION,
     };
     for own_all in [None, Some(30)] {
         if let Some(value) = own_all {
@@ -1333,7 +1335,7 @@ fn a_replace_keeps_an_own_layer_the_host_cant_read() {
     let replaced = NodeDescription {
         kind: SMA.into(),
         settings: full(9).encode().unwrap(),
-        settings_version: 1,
+        settings_version: SMA_VERSION,
     };
     assert!(matches!(
         host.replace(node, replaced),

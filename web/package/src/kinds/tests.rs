@@ -13,7 +13,7 @@ fn build(kind: &str, settings: &Settings) -> Result<String, String> {
     let description = NodeDescription {
         kind: kind.to_owned(),
         settings: settings.encode().unwrap(),
-        settings_version: 1,
+        settings_version: 2,
     };
     let node = Kinds
         .build(NodeId::from_index(0), &description)
@@ -40,13 +40,13 @@ fn the_averages_are_built_from_their_plugins_settings() {
             "a period of 0",
             SMA,
             settings(0),
-            Err("the period must be from 1 to u32::MAX".into()),
+            Err("the period must be from 1 to 10000".into()),
         ),
         (
             "a period past u32",
             EMA,
             settings(1 << 32),
-            Err("the period must be from 1 to u32::MAX".into()),
+            Err("the period must be from 1 to 10000".into()),
         ),
         (
             "another kind",
@@ -81,7 +81,7 @@ fn settings_that_arent_a_map_are_refused() {
     let description = NodeDescription {
         kind: SMA.into(),
         settings: vec![0xc1],
-        settings_version: 1,
+        settings_version: 2,
     };
     assert!(
         Kinds.build(NodeId::from_index(0), &description).is_err(),
@@ -91,8 +91,8 @@ fn settings_that_arent_a_map_are_refused() {
 
 #[test]
 fn only_the_averages_have_a_settings_version() {
-    assert_eq!(Kinds.settings_version(SMA), Some(1), "SMA");
-    assert_eq!(Kinds.settings_version(EMA), Some(1), "EMA");
+    assert_eq!(Kinds.settings_version(SMA), Some(2), "SMA");
+    assert_eq!(Kinds.settings_version(EMA), Some(2), "EMA");
     assert_eq!(Kinds.settings_version("chart.line"), None, "a series");
     assert_eq!(
         Kinds.settings_version("achart.rsi"),
