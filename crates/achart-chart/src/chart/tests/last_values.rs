@@ -16,7 +16,7 @@ use crate::testing::Kinds;
 const PLAIN_INK: Paint = Paint::Token(ColorToken::Background);
 
 /// The y and the colour of each last-price line, checking that it is dashed and spans `x`.
-fn price_lines(commands: &[Command], x: [f32; 2]) -> Vec<(f32, Paint)> {
+pub(super) fn price_lines(commands: &[Command], x: [f32; 2]) -> Vec<(f32, Paint)> {
     let mut lines = Vec::new();
     for command in commands {
         let Command::Segments { stroke, segments } = command else {

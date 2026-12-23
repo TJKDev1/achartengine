@@ -5,6 +5,7 @@
 
 use achart_draw::Color;
 
+use super::last_values::price_lines;
 use super::*;
 use crate::chart::{LabelMeasure, Reading};
 
@@ -477,4 +478,49 @@ fn drawing_again_reuses_the_fits() {
     measured(&mut graph, &mut chart);
     assert_eq!(chart.view.axis_fits_computed, 4, "all kept");
     assert_eq!(chart.view.axis_fits.len(), 4);
+}
+
+#[test]
+fn raising_a_second_pane_s_axis_keeps_the_first_pane_s_line_and_decimals() {
+    // The upper axis needs four decimals, and the last close needs none.
+    let small = (0..11).rev().map(|step| 1.0 + f64::from(step) * 0.0001);
+    let times = (0..11).map(|row| Timestamp(row * 1000)).collect();
+    let dataset = Dataset::new(
+        vec![
+            Column::new("time", ColumnValues::Timestamp(times)),
+            Column::new("small", ColumnValues::F64(small.collect())),
+            Column::new("close", ColumnValues::F64(FALLING.to_vec())),
+        ],
+        Some("time"),
+    )
+    .unwrap();
+    let mut graph = Graph::new();
+    let desc = NodeDescription {
+        kind: "fixed".into(),
+        settings: Vec::new(),
+        settings_version: 1,
+    };
+    let node = graph.add_node(Box::new(FixedDataset(dataset)), desc);
+    graph.step(Timestamp(0)).unwrap();
+    let mut panes = PaneLayout::default();
+    let (pane, axis) = panes.add_pane(1, 1.0).unwrap();
+    let (id, _) = chart(&mut graph, node, &["small"]).unwrap();
+    let mut lower = line(node, "close", id);
+    (lower.placements[0].pane, lower.placements[0].axis) = (pane, axis);
+    graph.add_series(lower).unwrap();
+    let mut chart = ShownChart::with_panes(id, panes);
+    chart.view.set_last_values(LastValues::default());
+
+    let commands = measured(&mut graph, &mut chart);
+    let series = lines(&commands);
+    let (upper, lower) = (&series[0], &series[1]);
+    assert!(upper[0].y >= ONE_ROW - 0.01, "raised: {upper:?}");
+    // The panes meet at pixel 200.
+    assert!(lower[0].y >= 176.0 + ONE_ROW - 0.01, "raised: {lower:?}");
+
+    let dashed = price_lines(&commands, [24.0, upper[10].x]);
+    assert_eq!(dashed.len(), 1, "{dashed:?}");
+    assert!((dashed[0].0 - upper[10].y).abs() < 1e-3, "{dashed:?}");
+    let legends: Vec<&str> = texts(&commands).map(|(content, ..)| content).collect();
+    assert!(legends.contains(&"small 1.0000"), "{legends:?}");
 }
