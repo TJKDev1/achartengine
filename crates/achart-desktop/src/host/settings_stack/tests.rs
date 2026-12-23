@@ -264,6 +264,38 @@ fn a_node_outside_a_chart_has_no_variants() {
 }
 
 #[test]
+fn a_chart_without_a_symbol_or_timeframe_has_no_variants_for_it() {
+    let (mut host, _chart) = charted("stack-empty-variants");
+    let timeframe = Variant::Timeframe("1h".into());
+    let symbol = Variant::Symbol("SAMPLE".into());
+    for (state, expected) in [
+        (("SAMPLE", ""), vec![Variant::All, symbol]),
+        (("", "1h"), vec![Variant::All, timeframe]),
+        (("", ""), vec![Variant::All]),
+    ] {
+        let chart = host
+            .graph_mut()
+            .add_chart(ChartState {
+                symbol: state.0.into(),
+                timeframe: state.1.into(),
+                window: WindowId(1),
+            })
+            .unwrap();
+        let node = host
+            .add_resolved(SMA, Some(Owner::Chart(chart)), YourDefaults::none())
+            .unwrap();
+        let own: Vec<Variant> = host
+            .settings_stack(Subject::Node(node))
+            .unwrap()
+            .into_iter()
+            .filter(|target| target.scope == TargetScope::Node(node))
+            .map(|target| target.variant)
+            .collect();
+        assert_eq!(own, expected, "a chart of {state:?}");
+    }
+}
+
+#[test]
 fn a_scope_beats_a_variant_of_a_broader_scope() {
     let (mut host, chart) = charted("stack-order");
     let node = host
