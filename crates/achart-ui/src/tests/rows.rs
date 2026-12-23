@@ -5,6 +5,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use achart_draw::semantic::Role;
+use achart_draw::theme::LengthToken;
 
 use super::looks::render;
 use crate::testing::{Message, Panel};
@@ -55,6 +56,17 @@ fn panel(selected: Option<usize>) -> Panel<Option<usize>> {
 }
 
 #[test]
+fn an_icon_larger_than_its_row_shrinks_to_the_rows_height() {
+    let mut panel = panel(None);
+    panel.lengths.set_length(LengthToken::IconSize, 48.0);
+    // Rows are 20 high, and the icon's column is 12 wide from x 8, so it spans 4 to 24.
+    // `Icon::RUN`'s first line starts at (12.5, 3) of 16.
+    let drawn = render(&panel.view().commands);
+    let first = "line TextMuted/IconLineWidth 19.62,3.75 19.62,10.62 7.12,10.62";
+    assert!(drawn.contains(first), "{drawn}");
+}
+
+#[test]
 fn a_row_with_every_part_draws_on_the_grid() {
     let commands = panel(Some(0)).view().commands;
     // Row 0 has every part; row 1 has no icon or chevron but keeps their columns, so its text
@@ -63,8 +75,8 @@ fn a_row_with_every_part_draws_on_the_grid() {
 clip 0,0 300x160 by 0,0
   fill SelectedRow 0,0 300x20
   fill SelectedRowMark 0,0 2x20
-  line TextMuted/IconLineWidth 18.2,6.4 18.2,11.44 10.16,11.44
-  line TextMuted/IconLineWidth 12.8,8.8 10.16,11.44 12.8,14.08
+  line TextMuted/IconLineWidth 18.5,5 18.5,10.5 8.5,10.5
+  line TextMuted/IconLineWidth 11.5,7.5 8.5,10.5 11.5,13.5
   line TextMuted/ThinLineWidth 284.5,7 287.5,10 284.5,13
   outline Divider/ThinLineWidth 206.5,4 13x12
   text \"⌥\" 210.5,12.5 10px TextMuted/Text
@@ -428,8 +440,8 @@ fn a_why_badge_sits_before_the_end_and_a_screen_reader_hears_it() {
     // medium gap before them, and the text stops a medium gap before the badge.
     let expected = "\
 clip 0,0 300x160 by 0,0
-  line TextMuted/IconLineWidth 18.2,6.4 18.2,11.44 10.16,11.44
-  line TextMuted/IconLineWidth 12.8,8.8 10.16,11.44 12.8,14.08
+  line TextMuted/IconLineWidth 18.5,5 18.5,10.5 8.5,10.5
+  line TextMuted/IconLineWidth 11.5,7.5 8.5,10.5 11.5,13.5
   outline Divider/ThinLineWidth 262,4 13x12
   text \"⌥\" 266,12.5 10px TextMuted/Text
   outline Divider/ThinLineWidth 279,4 13x12

@@ -90,8 +90,8 @@ fn an_icon_is_drawn_size_icon_square_in_its_styles_colour() {
         }
         let all = bounds(drawn.iter().flat_map(|(_, _, points)| points));
         assert!(inside(rect(0.0, 0.0, side, side), all), "{all:?} in {side}");
-        // The sun's rays reach a sixteenth of the side from each edge.
-        assert!(all.width >= side * 0.85, "{all:?} fills {side}");
+        // The sun's rays run from 1 to 14 on the grid of 16.
+        assert!(all.width >= side * 0.8, "{all:?} fills {side}");
     }
 }
 

@@ -40,6 +40,8 @@ use shapes::{
 mod rows;
 pub(crate) mod shapes;
 
+pub(crate) use shapes::whole;
+
 /// Without the `row-parts` feature, as a plugin links the crate, a list row is its text alone.
 #[cfg(not(feature = "row-parts"))]
 mod rows {
@@ -453,9 +455,21 @@ impl Painter<'_, '_> {
 
     /// `icon` `size.icon` square, `indent` from the left of `rect` and centred down it.
     fn icon(&mut self, icon: Icon, rect: Rect, indent: f32, color: ColorToken) {
-        let side = self.ctx.icon_side();
-        let square = Rect {
+        let width = self.ctx.icon_side();
+        let column = Rect {
             x: rect.x + indent,
+            width,
+            ..rect
+        };
+        self.icon_in(icon, column, color);
+    }
+
+    /// `icon` `size.icon` square in the middle of `rect`, and at most as tall. `rect` may be a
+    /// little narrower than the icon, as the line-wide column of a list row is in small text.
+    fn icon_in(&mut self, icon: Icon, rect: Rect, color: ColorToken) {
+        let side = self.ctx.icon_side().min(rect.height);
+        let square = Rect {
+            x: rect.x + (rect.width - side) / 2.0,
             y: rect.y + (rect.height - side) / 2.0,
             width: side,
             height: side,
@@ -1069,18 +1083,15 @@ impl Painter<'_, '_> {
         }
     }
 
-    /// A magnifier in `color.text-muted` filling a square one line high after the field's left
-    /// padding.
+    /// A magnifier in `color.text-muted` in the middle of a column one line wide after the
+    /// field's left padding.
     fn magnifier(&mut self, rect: Rect) {
-        let side = self.ctx.line_height();
-        let square = Rect {
+        let column = Rect {
             x: rect.x + self.ctx.pad_x(),
-            y: rect.y + (rect.height - side) / 2.0,
-            width: side,
-            height: side,
+            width: self.ctx.line_height(),
+            ..rect
         };
-        self.out
-            .extend(Icon::SEARCH.commands(square, ColorToken::TextMuted));
+        self.icon_in(Icon::SEARCH, column, ColorToken::TextMuted);
     }
 
     /// One outline round minus, the number with its unit, and plus.

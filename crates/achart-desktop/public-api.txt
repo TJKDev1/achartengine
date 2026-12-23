@@ -5087,6 +5087,8 @@ pub fn achart_desktop::Windows::saved(&self) -> alloc::vec::Vec<achart_workspace
 pub fn achart_desktop::Windows::set_chart_theme(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, achart_core::chart::ChartId, achart_draw::theme::Layer) -> core::result::Result<(), achart_desktop::WindowError>
 pub fn achart_desktop::Windows::set_frame(&mut self, achart_desktop::WindowKey, achart_workspace::WindowFrame)
 pub fn achart_desktop::Windows::set_link_group(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, achart_core::chart::ChartId, core::option::Option<achart_view::layout::LinkGroup>) -> core::result::Result<bool, achart_desktop::WindowError>
+pub fn achart_desktop::Windows::set_new_chart_panes(&mut self, achart_view::panes::PaneLayout)
+pub fn achart_desktop::Windows::set_panes(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, achart_core::chart::ChartId, achart_view::panes::PaneLayout) -> core::result::Result<bool, achart_desktop::WindowError>
 pub fn achart_desktop::Windows::set_primary_modifier(&mut self, achart_desktop::PrimaryModifier)
 pub fn achart_desktop::Windows::set_range(&mut self, achart_desktop::WindowKey, achart_core::chart::ChartId, achart_view::range::ChartRange) -> core::result::Result<bool, achart_desktop::WindowError>
 pub fn achart_desktop::Windows::set_reserved_chords(&mut self, achart_desktop::ReservedChords)

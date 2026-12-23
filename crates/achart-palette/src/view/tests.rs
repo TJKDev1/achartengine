@@ -198,6 +198,12 @@ fn palette_rect_positions_centred_and_anchored() {
         (c.width - 560.0).abs() < 0.01 && (c.height - 540.0).abs() < 0.01,
         "centred box uses preferred width and height"
     );
+    let odd = Placement {
+        window_width: 1201.0,
+        ..p_center
+    };
+    let c = palette_rect(odd, width, style.max_height, 16.0);
+    assert!((c.x - 320.0).abs() < 0.01, "on a whole pixel: {}", c.x);
 
     let anchor = Some(Rect {
         x: 100.0,
