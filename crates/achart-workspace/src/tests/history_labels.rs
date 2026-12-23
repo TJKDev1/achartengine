@@ -38,6 +38,7 @@ fn labeled_and_unlabeled_history_steps_round_trip() {
         graph: graph.save(),
         windows: Vec::new(),
         shells: BTreeMap::new(),
+        stores: crate::StoresFolder::Plugins,
     };
     let text = workspace.to_json();
     assert!(
@@ -89,6 +90,7 @@ fn unlabeled_history_omits_label_members() {
         graph: graph.save(),
         windows: Vec::new(),
         shells: BTreeMap::new(),
+        stores: crate::StoresFolder::Plugins,
     }
     .to_json();
     assert!(!text.contains("undo_labels"), "omitted when all None");

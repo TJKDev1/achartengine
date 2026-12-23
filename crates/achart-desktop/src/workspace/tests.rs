@@ -291,16 +291,16 @@ fn saving_to_another_folder_moves_the_stores_there() {
     session.run(1);
     let stale = folder.join(PLUGINS_FOLDER).join("test.gone");
     fs::create_dir_all(&stale).unwrap();
-    fs::write(stale.join("store"), b"old").unwrap();
+    fs::write(stale.join("store"), b"ACHS\x01").unwrap();
     session.host.save_workspace(&folder, &[]).unwrap();
     assert!(
         !stale.join("store").exists(),
-        "a store of a plugin with none in the session is deleted"
+        "a store no saved workspace names is deleted"
     );
     let counter_store = |folder: &Path| folder.join("test.counter").join("store");
     let count = fs::read(counter_store(&stores)).unwrap();
     assert_eq!(
-        fs::read(counter_store(&folder.join(PLUGINS_FOLDER))).unwrap(),
+        fs::read(counter_store(session.host.storage.borrow().folder())).unwrap(),
         count,
         "the counter's store was copied"
     );
@@ -394,6 +394,7 @@ fn a_workspace_that_doesnt_open_leaves_the_host_as_it_was() {
         },
         windows: Vec::new(),
         shells: BTreeMap::new(),
+        stores: achart_workspace::StoresFolder::Plugins,
     };
     fs::write(folder.join(WORKSPACE_FILE), out_of_order.to_json()).unwrap();
     let error = host.open_workspace(&folder).unwrap_err();
@@ -499,16 +500,14 @@ fn a_save_copies_only_the_stores_of_plugin_ids() {
         b"theirs",
         "a folder that isn't a plugin's is neither replaced nor deleted"
     );
+    let saved = session.host.storage.borrow().folder().to_path_buf();
+    assert_eq!(saved, folder.join("stores-1"), "`plugins` is taken");
     assert!(
-        folder
-            .join(PLUGINS_FOLDER)
-            .join("test.counter")
-            .join("store")
-            .is_file(),
+        saved.join("test.counter").join("store").is_file(),
         "a plugin's store is copied"
     );
     assert!(
-        !folder.join(PLUGINS_FOLDER).join("test.empty").exists(),
+        !saved.join("test.empty").exists(),
         "a plugin's folder without a store isn't"
     );
     fs::remove_dir_all(&stores).unwrap();
@@ -709,6 +708,7 @@ fn the_shells_states_save_again_as_they_were_read() {
         graph: SavedGraph::default(),
         windows: Vec::new(),
         shells: shells.clone(),
+        stores: achart_workspace::StoresFolder::Plugins,
     };
     fs::write(folder.join(WORKSPACE_FILE), workspace.to_json()).unwrap();
     let mut host = reopening_host(&empty_folder("workspace-shells-stores"), &[]);
@@ -1231,5 +1231,6 @@ mod legacy;
 mod migration;
 mod summary;
 
+mod atomic;
 mod backups;
 mod implicit_backups;

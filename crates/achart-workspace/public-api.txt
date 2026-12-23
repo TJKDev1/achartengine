@@ -731,6 +731,39 @@ impl core::marker::Unpin for achart_workspace::ReadWarning
 impl core::marker::UnsafeUnpin for achart_workspace::ReadWarning
 impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::ReadWarning
 impl core::panic::unwind_safe::UnwindSafe for achart_workspace::ReadWarning
+pub enum achart_workspace::StoresFolder
+pub achart_workspace::StoresFolder::Numbered(u32)
+pub achart_workspace::StoresFolder::Plugins
+impl achart_workspace::StoresFolder
+pub fn achart_workspace::StoresFolder::from_name(&str) -> core::option::Option<Self>
+impl core::clone::Clone for achart_workspace::StoresFolder
+pub fn achart_workspace::StoresFolder::clone(&self) -> Self
+impl core::cmp::Eq for achart_workspace::StoresFolder
+impl core::cmp::Ord for achart_workspace::StoresFolder
+pub fn achart_workspace::StoresFolder::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for achart_workspace::StoresFolder
+pub fn achart_workspace::StoresFolder::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for achart_workspace::StoresFolder
+pub fn achart_workspace::StoresFolder::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::default::Default for achart_workspace::StoresFolder
+pub fn achart_workspace::StoresFolder::default() -> Self
+impl core::fmt::Debug for achart_workspace::StoresFolder
+pub fn achart_workspace::StoresFolder::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_workspace::StoresFolder
+pub fn achart_workspace::StoresFolder::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_workspace::StoresFolder
+pub fn achart_workspace::StoresFolder::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_workspace::StoresFolder
+impl core::marker::StructuralPartialEq for achart_workspace::StoresFolder
+impl core::marker::Forget for achart_workspace::StoresFolder
+impl core::marker::Freeze for achart_workspace::StoresFolder
+impl core::marker::Move for achart_workspace::StoresFolder
+impl core::marker::Send for achart_workspace::StoresFolder
+impl core::marker::Sync for achart_workspace::StoresFolder
+impl core::marker::Unpin for achart_workspace::StoresFolder
+impl core::marker::UnsafeUnpin for achart_workspace::StoresFolder
+impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::StoresFolder
+impl core::panic::unwind_safe::UnwindSafe for achart_workspace::StoresFolder
 pub enum achart_workspace::ThemeScope
 pub achart_workspace::ThemeScope::Chart(achart_core::chart::ChartId)
 pub achart_workspace::ThemeScope::Window(achart_core::chart::WindowId)
@@ -983,6 +1016,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_workspace::WindowFrame
 pub struct achart_workspace::Workspace
 pub achart_workspace::Workspace::graph: achart_core::graph::saved::SavedGraph
 pub achart_workspace::Workspace::shells: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::vec::Vec<u8>>
+pub achart_workspace::Workspace::stores: achart_workspace::StoresFolder
 pub achart_workspace::Workspace::windows: alloc::vec::Vec<achart_workspace::SavedWindow>
 impl achart_workspace::Workspace
 pub fn achart_workspace::Workspace::drop_missing_panes(&mut self) -> achart_workspace::MissingPanes
