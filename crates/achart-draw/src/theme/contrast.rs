@@ -161,6 +161,13 @@ pub(super) fn pairs() -> Vec<Pair> {
             minimum: 4.5,
         });
     }
+    // A theme may give the palette a surface that is no step of the ladder, such as white.
+    pairs.push(Pair {
+        front: ColorToken::Border,
+        back: ColorToken::PaletteSurface,
+        step: 1,
+        minimum: 3.0,
+    });
     pairs
 }
 
