@@ -589,7 +589,7 @@ fn menu_button_styles_and_zero_separator_height_edge_cases() {
     );
     let frame = panel.view();
     assert_eq!(outlined(&frame.commands, ColorToken::Down).len(), 1);
-    assert_eq!(outlined(&frame.commands, ColorToken::TextFaint).len(), 1);
+    assert_eq!(outlined(&frame.commands, ColorToken::Divider).len(), 1);
     // Zero spacing lengths fall back to 1px separator height without panicking.
     panel.lengths.set_length(LengthToken::SmallSpace, 0.0);
     panel.lengths.set_length(LengthToken::ThinLineWidth, 0.0);

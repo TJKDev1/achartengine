@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use core::ops::Range;
 
 use achart_draw::theme::{ColorToken, LengthToken, WeightToken};
-use achart_draw::{Command, Point, Rect};
+use achart_draw::{Command, Point, Rect, raise};
 
 use super::{Corners, Painter, RowLook, stroke};
 use crate::icon::CIRCLE;
@@ -274,7 +274,15 @@ impl Painter<'_, '_> {
                         width,
                         height: side,
                     };
+                    let start = self.out.len();
                     self.switch(track, *on, true);
+                    // The selected row's fill stands apart from the list's own surface, by a step in
+                    // dark mode, so the outline needs the contrast of the next step.
+                    if look.selected
+                        && let Some(switch) = self.out.get_mut(start..)
+                    {
+                        raise(switch, 1);
+                    }
                 }
             }
             x += width + gap;

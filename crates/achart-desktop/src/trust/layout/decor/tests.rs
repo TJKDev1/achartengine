@@ -5,8 +5,8 @@ use achart_draw::{Color, Command, Length, Paint, Point, Rect, Weight};
 use achart_ui::{Gap, TextStyle, Widget};
 use achart_view::{ControlId, Shape};
 
-use super::super::tests::{Halves, bounds};
-use super::super::{ButtonKind, Panel, RowLines, Tree, row};
+use super::super::tests::{Halves, bounds, on_panel};
+use super::super::{ButtonKind, Panel, RowLines, SURFACE_STEP, Tree, row};
 use crate::LogicalSize;
 use crate::trust::mark::TrustMark;
 
@@ -329,7 +329,7 @@ fn a_toast_stays_above_the_footer_however_far_the_list_scrolls() {
         .iter()
         .find_map(|command| match command {
             Command::FillTriangles {
-                color: Paint::Token(ColorToken::Text),
+                color: Paint::Raised(ColorToken::Text, SURFACE_STEP),
                 triangles,
             } => Some(bounds(triangles.iter().flatten().copied())),
             Command::Text { .. }
@@ -348,11 +348,7 @@ fn a_toast_stays_above_the_footer_however_far_the_list_scrolls() {
     );
     let (_, _, weight, ink) = text_of(&top.commands, "Undo").unwrap();
     assert_eq!(weight, Weight::Token(WeightToken::Strong), "Undo in bold");
-    assert_eq!(
-        ink,
-        Paint::Token(ColorToken::Background),
-        "in the toast's ink"
-    );
+    assert_eq!(ink, on_panel(ColorToken::Background), "in the toast's ink");
 }
 
 #[test]

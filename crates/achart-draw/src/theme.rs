@@ -61,7 +61,7 @@ pub struct Theme {
     table: TokenMap<Resolved>,
     /// Where each value in `table` came from.
     origins: TokenMap<Origin>,
-    /// Each surface-relative token's values on steps 1 to [`Theme::TOP_STEP`] of the ladder.
+    /// Each surface-relative token's values on steps 1 to 4 of the ladder.
     /// `table` holds its value on step 0.
     raised: TokenMap<Vec<Resolved>>,
     /// What resolving `layers` found wrong.
@@ -75,6 +75,23 @@ impl Theme {
     /// The highest step of the ladder of surfaces a draw list can be drawn on: a panel on a panel
     /// on a panel. `color.surface-4` lies one step above it, for what `{surface+1}` raises there.
     pub const TOP_STEP: u8 = 3;
+
+    /// The ladder's last step, which lies under a control on a selected row or a track of
+    /// [`Theme::TOP_STEP`].
+    const LAST_STEP: u8 = Self::TOP_STEP + 1;
+
+    /// The step to draw a floating panel on, such as a dialog, given its step in dark mode.
+    ///
+    /// Dark mode returns `dark_step`, since panels get lighter as they rise. Light mode always
+    /// returns 2, the surface of raised panels. Steps 3 and 4 are for what stands out on one
+    /// (ADR 0103). Pass the result to [`raise`](crate::raise()) or [`Theme::resolve_tokens`].
+    #[must_use]
+    pub const fn raised_step(&self, dark_step: u8) -> u8 {
+        match self.mode {
+            Mode::Light => 2,
+            Mode::Dark => dark_step,
+        }
+    }
 
     /// The base alone, in `mode`.
     #[must_use]
@@ -250,9 +267,10 @@ impl Theme {
     /// The colour to draw `paint` in, on step `step` of the ladder of surfaces: 0 for a chart on
     /// the background, 1 for one on a panel, and so on up to [`Theme::TOP_STEP`]; a higher step
     /// draws as [`Theme::TOP_STEP`]. A colour written in terms of `{surface}` follows the step;
-    /// any other is the same on every step.
+    /// any other is the same on every step. [`Paint::Raised`] reaches step 4, one above the top.
     #[must_use]
     pub fn paint(&self, paint: Paint, step: u8) -> Color {
+        let step = step.min(Self::TOP_STEP);
         match paint {
             Paint::Color(color) => color,
             Paint::Token(token) => self.color_on(token, step),
@@ -264,9 +282,9 @@ impl Theme {
         }
     }
 
-    /// The colour of `token` on step `step` of the ladder, at most [`Theme::TOP_STEP`].
+    /// The colour of `token` on step `step` of the ladder, at most step 4.
     fn color_on(&self, token: ColorToken, step: u8) -> Color {
-        let raised = usize::from(step.min(Self::TOP_STEP))
+        let raised = usize::from(step.min(Self::LAST_STEP))
             .checked_sub(1)
             .and_then(|index| self.raised.get(token.into())?.get(index));
         match raised {
@@ -429,7 +447,9 @@ impl Theme {
         warnings.extend(resolved);
         warnings.extend(mark_warnings);
         warnings.extend(contrast::ladder(&self.table));
-        warnings.extend(contrast::check(|token, step| self.color_on(token, step)));
+        warnings.extend(contrast::check(self.raised_step(1), |token, step| {
+            self.color_on(token, step)
+        }));
         self.warnings = warnings;
     }
 }

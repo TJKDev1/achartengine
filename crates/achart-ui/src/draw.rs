@@ -778,7 +778,7 @@ impl Painter<'_, '_> {
                 self.quiet_button(rect, enabled, hovered)
             }
             (_, false) => {
-                self.control_edge(ColorToken::TextFaint, rect, Corners::All);
+                self.control_edge(control_edge_color(false), rect, Corners::All);
                 ColorToken::TextFaint
             }
         }
@@ -805,7 +805,7 @@ impl Painter<'_, '_> {
             };
             self.push(fill(ColorToken::SelectedOptionUnderline, bar));
         } else {
-            self.selected_chrome(rect, Corners::All);
+            self.selected_chrome(rect, Corners::All, true);
         }
     }
 
@@ -851,12 +851,7 @@ impl Painter<'_, '_> {
 
     fn tick_box(&mut self, mark: Rect, checked: bool, enabled: bool) {
         if !checked {
-            let edge = if enabled {
-                ColorToken::Border
-            } else {
-                ColorToken::TextFaint
-            };
-            self.control_edge(edge, mark, Corners::All);
+            self.control_edge(control_edge_color(enabled), mark, Corners::All);
             return;
         }
         let body = if enabled {
@@ -893,12 +888,7 @@ impl Painter<'_, '_> {
         };
         self.control_fill(body, track, Corners::All);
         if !on {
-            let edge = if enabled {
-                ColorToken::Border
-            } else {
-                ColorToken::TextFaint
-            };
-            self.control_edge(edge, track, Corners::All);
+            self.control_edge(control_edge_color(enabled), track, Corners::All);
         }
         self.control_fill(knob_color, knob, Corners::All);
     }
@@ -914,7 +904,7 @@ impl Painter<'_, '_> {
         let hovered = enabled && self.look.hovered(swatch.key).is_some();
         self.control_hover(hovered, rect, Corners::All);
         self.control_fill(swatch.paint, square, Corners::All);
-        self.control_edge(ColorToken::Border, square, Corners::All);
+        self.control_edge(control_edge_color(enabled), square, Corners::All);
         let indent = side + self.ctx.space(Gap::Small);
         self.label(
             &swatch.label,
@@ -932,12 +922,7 @@ impl Painter<'_, '_> {
         let enabled = field.on_press.is_some();
         let hovered = enabled && self.look.hovered(field.key).is_some();
         self.control_hover(hovered, rect, Corners::All);
-        let edge = if enabled {
-            ColorToken::Border
-        } else {
-            ColorToken::TextFaint
-        };
-        self.control_edge(edge, rect, Corners::All);
+        self.control_edge(control_edge_color(enabled), rect, Corners::All);
         let inset = self.ctx.swatch_field_inset();
         let side = (rect.height - 2.0 * inset).max(0.0);
         let square = Rect {
@@ -1053,13 +1038,18 @@ impl Painter<'_, '_> {
         self.ring(choices.key, rect, Corners::All);
     }
 
-    fn selected_chrome(&mut self, rect: Rect, corners: Corners) {
+    fn selected_chrome(&mut self, rect: Rect, corners: Corners, enabled: bool) {
         self.control_fill(ColorToken::SelectedOption, rect, corners);
-        self.control_edge(ColorToken::SelectedOptionEdge, rect, corners);
+        let edge = if enabled {
+            ColorToken::SelectedOptionEdge
+        } else {
+            control_edge_color(false)
+        };
+        self.control_edge(edge, rect, corners);
     }
 
     fn selected_option(&mut self, option: &str, (rect, corners): (Rect, Corners), enabled: bool) {
-        self.selected_chrome(rect, corners);
+        self.selected_chrome(rect, corners, enabled);
         let text = if enabled {
             ColorToken::SelectedOptionText
         } else {
@@ -1084,12 +1074,7 @@ impl Painter<'_, '_> {
         let enabled = choices.on_select.is_some();
         let hovered = enabled && self.look.hovered(choices.key).is_some();
         self.control_hover(hovered, rect, Corners::All);
-        let edge = if enabled {
-            ColorToken::Border
-        } else {
-            ColorToken::TextFaint
-        };
-        self.control_edge(edge, rect, Corners::All);
+        self.control_edge(control_edge_color(enabled), rect, Corners::All);
         if let Some(chosen) = choices.options.get(choices.selected) {
             let pad = self.ctx.pad_x();
             self.label(
@@ -1187,7 +1172,7 @@ impl Painter<'_, '_> {
         let divider = |x| [Point::new(x, rect.y), Point::new(x, rect.y + rect.height)];
         let dividers = vec![divider(rect.x + part.button), divider(right)];
         self.push(segments(ColorToken::Divider, dividers));
-        self.control_edge(field_edge(enabled), rect, Corners::All);
+        self.control_edge(control_edge_color(enabled), rect, Corners::All);
         let text_box = field_box(rect, part);
         self.field_inside_clipped(field.key, text_box, part, enabled);
         if part.unit > 0.0 {
@@ -1221,7 +1206,7 @@ impl Painter<'_, '_> {
     fn field_text(&mut self, key: Key, rect: Rect, part: &FieldPart, enabled: bool) {
         let hovered = enabled && self.look.hovered(key).is_some();
         self.control_hover(hovered, rect, Corners::All);
-        self.control_edge(field_edge(enabled), rect, Corners::All);
+        self.control_edge(control_edge_color(enabled), rect, Corners::All);
         self.field_inside_clipped(key, rect, part, enabled);
     }
 
@@ -1890,12 +1875,13 @@ impl Painter<'_, '_> {
     }
 }
 
-/// The colour of a field's outline.
-const fn field_edge(enabled: bool) -> ColorToken {
+/// The colour of a control's outline. A disabled control has the faint one of the lines between
+/// groups, because `color.text-faint` stands out more than `color.border` does.
+const fn control_edge_color(enabled: bool) -> ColorToken {
     if enabled {
         ColorToken::Border
     } else {
-        ColorToken::TextFaint
+        ColorToken::Divider
     }
 }
 

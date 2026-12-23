@@ -7,7 +7,6 @@
 //! under the row with every effect line and a text field: Remove takes a click only once the
 //! field holds the plugin's name exactly.
 
-use achart_draw::Paint;
 use achart_draw::theme::{ColorToken, Lengths};
 use achart_host::manifest::Permission;
 use achart_ui::{
@@ -185,9 +184,11 @@ fn draw_toast(panel: &mut Panel<'_>, rows: &[BundledRow], toast: Option<&str>) {
 
 /// Draws the rows added since the column had `start` of them as the row being confirmed.
 fn highlight(panel: &mut Panel<'_>, start: usize) {
-    // The selected row's fill, a step up from the panel's own surface.
-    let fill = Paint::Raised(ColorToken::SelectedRow, 1);
-    panel.band(start, Some(fill), ColorToken::Accent);
+    panel.band(
+        start,
+        Some(ColorToken::SelectedRow.into()),
+        ColorToken::Accent,
+    );
 }
 
 /// Feeds one event to `row`'s typed confirmation through `dispatch`, laying the field out as

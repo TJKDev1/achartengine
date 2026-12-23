@@ -10,8 +10,8 @@ use achart_view::ControlId;
 
 use super::decor::{Band, Toast};
 use super::{
-    ButtonSpec, Edges, Footer, Laid, MAX_CARD_WIDTH, Panel, Span, Tree, button_row, fill, moved,
-    row, translated,
+    ButtonSpec, Edges, Footer, Laid, MAX_CARD_WIDTH, Panel, Span, Tree, button_row, moved, row,
+    translated,
 };
 use crate::LogicalSize;
 use crate::trust::mark::TrustMark;
@@ -28,8 +28,6 @@ const BLOCK_BAR: f32 = 1.5;
 /// What a card's footer says while there is more of the column below, short enough to fit beside
 /// the buttons of a narrow card.
 pub(super) const MORE_BELOW: &str = "More below";
-/// The card's lines, in the divider's colour for the card's own surface, a step up.
-const DIVIDER: Paint = Paint::Raised(ColorToken::Divider, 1);
 
 /// How a card's rows lie: a button and its text on one line, or on several in a narrow card.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -363,31 +361,6 @@ impl<'t> Panel<'t> {
         }
     }
 
-    /// What the panel draws under everything else.
-    pub(super) fn frame_commands(&self) -> Vec<Command> {
-        if !self.is_card {
-            return vec![
-                fill(self.frame, ColorToken::Surface1),
-                super::outline(self.frame, ColorToken::Border),
-            ];
-        }
-        let radius = self.theme.length(LengthToken::LargeRadius);
-        let mut commands = vec![Command::Shadow {
-            rect: self.frame,
-            radius: Length::Pixels(radius),
-            color: Paint::Token(ColorToken::Shadow),
-            offset: Length::Token(LengthToken::ShadowOffset),
-            blur: Length::Token(LengthToken::ShadowBlur),
-        }];
-        commands.extend(rounded(
-            self.frame,
-            radius,
-            Paint::Token(ColorToken::Surface1),
-            DIVIDER,
-        ));
-        commands
-    }
-
     /// The lines under the title and above `footer`.
     pub(super) fn card_lines(&self, footer: &Footer) -> Vec<Command> {
         let line = self.line_width();
@@ -400,7 +373,7 @@ impl<'t> Panel<'t> {
         let title = self.frame.y + self.title_height() - line;
         let foot = self.frame.y + self.frame.height - self.foot_height(footer);
         vec![Command::FillRects {
-            color: DIVIDER,
+            color: ColorToken::Divider.into(),
             rects: vec![across(title), across(foot)],
         }]
     }
@@ -458,6 +431,26 @@ impl<'t> Panel<'t> {
     fn button_height(&self) -> f32 {
         self.theme.length(LengthToken::ControlHeight) - self.theme.length(LengthToken::SmallSpace)
     }
+}
+
+/// What a panel that floats over the window draws under everything else: its shadow, its surface and
+/// its edge.
+pub(crate) fn raised_panel(theme: &Theme, rect: Rect) -> Vec<Command> {
+    let radius = theme.length(LengthToken::LargeRadius);
+    let mut commands = vec![Command::Shadow {
+        rect,
+        radius: Length::Pixels(radius),
+        color: ColorToken::Shadow.into(),
+        offset: Length::Token(LengthToken::ShadowOffset),
+        blur: Length::Token(LengthToken::ShadowBlur),
+    }];
+    commands.extend(rounded(
+        rect,
+        radius,
+        Paint::Surface(0),
+        ColorToken::Divider.into(),
+    ));
+    commands
 }
 
 /// `rect` filled with `color`, its corners rounded by `radius` pixels.

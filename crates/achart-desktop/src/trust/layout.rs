@@ -11,7 +11,7 @@ use achart_draw::input::WheelDelta;
 use achart_draw::semantic::{Node, Role};
 use achart_draw::text::{Measure, Run};
 use achart_draw::theme::{ColorToken, FontToken, LengthToken, Lengths, Theme, WeightToken};
-use achart_draw::{Command, Dash, Length, Paint, Point, Rect, Stroke};
+use achart_draw::{Command, Dash, Length, Paint, Point, Rect, Stroke, raise};
 use achart_ui::{Area, CheckLook, Checkbox, Gap, Handler, Key, Stack, TextStyle, Ui, Widget};
 use achart_view::{ControlId, HitShape, Shape, Target, hit_test};
 
@@ -20,6 +20,8 @@ use crate::LogicalSize;
 
 /// The widest a panel gets, in pixels.
 const MAX_PANEL_WIDTH: f32 = 640.0;
+/// The step of the ladder of surfaces a trust screen is on in dark mode.
+pub(crate) const SURFACE_STEP: u8 = 1;
 /// The widest a card gets, in pixels.
 const MAX_CARD_WIDTH: f32 = 470.0;
 /// How many pixels a notch of the mouse wheel scrolls.
@@ -423,7 +425,7 @@ impl<'t> Panel<'t> {
         }
         let max_scroll = (self.next - column).max(0.0);
         let scroll = self.scroll.min(max_scroll);
-        let mut commands = self.frame_commands();
+        let mut commands = raised_panel(self.theme, self.frame);
         commands.extend(self.band_commands(body_top, bottom, scroll));
         let mut drawn = Drawn {
             commands,
@@ -443,6 +445,7 @@ impl<'t> Panel<'t> {
         if self.is_card {
             drawn.commands.extend(self.card_lines(&footer));
         }
+        raise(&mut drawn.commands, self.theme.raised_step(SURFACE_STEP));
         Screen {
             commands: drawn.commands,
             controls: drawn
@@ -773,10 +776,11 @@ impl<'t> Panel<'t> {
         // As wide as any window, so the note stays on one line.
         let laid = self.lay(&Widget::text(TOO_SMALL), ONE_LINE, &[]);
         let mut drawn = Drawn {
-            commands: self.frame_commands(),
+            commands: raised_panel(self.theme, self.frame),
             controls: Vec::new(),
         };
         drawn.place(&laid, Point::new(self.frame.x, self.frame.y));
+        raise(&mut drawn.commands, self.theme.raised_step(SURFACE_STEP));
         Screen {
             commands: drawn.commands,
             controls: Vec::new(),
@@ -1082,30 +1086,10 @@ pub(crate) fn scroll_by(scroll: &mut f32, delta: WheelDelta, max: f32) -> bool {
     changed
 }
 
-pub(crate) fn fill(rect: Rect, color: ColorToken) -> Command {
+pub(crate) fn fill(rect: Rect, color: impl Into<Paint>) -> Command {
     Command::FillRects {
-        color: Paint::Token(color),
+        color: color.into(),
         rects: vec![rect],
-    }
-}
-
-pub(crate) fn outline(rect: Rect, color: ColorToken) -> Command {
-    let (left, top) = (rect.x, rect.y);
-    let (right, bottom) = (rect.x + rect.width, rect.y + rect.height);
-    let start = Point::new(left, top);
-    Command::Polyline {
-        stroke: Stroke {
-            color: Paint::Token(color),
-            width: Length::Token(LengthToken::ThinLineWidth),
-            dash: Dash::SOLID,
-        },
-        points: vec![
-            start,
-            Point::new(right, top),
-            Point::new(right, bottom),
-            Point::new(left, bottom),
-            start,
-        ],
     }
 }
 
@@ -1119,7 +1103,7 @@ fn control(id: ControlId, rect: Rect) -> HitShape {
 mod card;
 mod decor;
 
-pub(crate) use card::RowLines;
+pub(crate) use card::{RowLines, raised_panel};
 pub(crate) use decor::contains;
 
 #[cfg(test)]

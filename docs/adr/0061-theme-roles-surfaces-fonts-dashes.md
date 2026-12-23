@@ -1,6 +1,7 @@
 # 0061: The engine names the shared theme roles, and adds a ladder of surfaces, font tokens and dash tokens
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0103](0103-raised-panels-in-light-mode.md) (the light ladder of
+  surfaces, `color.track` and `color.selected-row`)
 - Date: 2026-12-12
 - Issue: #258
 
@@ -98,18 +99,14 @@ still draw a blue of its own inside its panel. To keep the marks meaning what th
 ### The ladder of surfaces
 
 There are five surfaces. `color.background` is step 0, behind the chart. `color.surface-1` holds
-panels, `color.surface-2` menus and popovers, and `color.surface-3` dialogs above those.
-`color.surface-4` is never drawn under a control; it exists so that a control on step 3 has a
-step above it. The base writes step `n` as
-`mix({knob.canvas}, {knob.ink}, n * a * {knob.contrast})`, where `a` is fitted for each mode so
-that step 1 is today's surface colour: about 0.04 in light mode and 0.07 in dark.
+panels, `color.surface-2` menus and popovers, and in dark mode `color.surface-3` dialogs above those.
+No draw list is on `color.surface-4`: it is what `{surface+1}` gives on step 3, such as a selected row
+in a dialog. In dark mode the base writes step `n` as
+`mix({knob.canvas}, {knob.ink}, n * 0.07 * {knob.contrast})`, so that step 1 is today's surface
+colour. In light mode step 1 is 0.04 of the way to the ink, and the steps above it follow ADR 0103.
 
-A theme may set any step itself. In light mode the ladder makes raised surfaces a shade darker,
-where many apps make them white with a shadow. A light theme that wants white panels sets
-`color.surface-1` to white and steps 2 to 4 as mixes from white toward `knob.ink`, and sets
-`knob.canvas` a shade darker than white so the chart and the panels still differ. The ladder may
-then turn back at step 1; what matters is that neighbours differ, and `Theme::warnings()` reports
-two neighbouring steps less than 0.01 apart in OKLab.
+A theme may set any step itself. What matters is that neighbours differ, and `Theme::warnings()`
+reports two neighbouring steps less than 0.01 apart in OKLab.
 
 A colour value may refer to the surface under the control:
 
@@ -124,7 +121,7 @@ wrap it.
 
 A token is **surface-relative** if its value depends on `{surface}`, directly or through any
 chain of references and `below()`, once the resolver has picked the values that win. The theme
-resolves a surface-relative token once for each of steps 0 to 3, and every other token once.
+resolves a surface-relative token once for each of steps 0 to 4, and every other token once.
 Code outside a draw list, such as layout reading the theme, gets a surface-relative token's value
 on step 0.
 
@@ -139,7 +136,7 @@ list on that step. The title bar's content is drawn on step 1 over `color.chrome
 token on the list's step, so the same panel draws correctly in a docked pane and in a popover.
 `Paint::Raised(token, n)` resolves it `n` steps higher, for a part of the list that is itself
 raised, such as a menu a panel draws over its own content. `Paint::Surface(n)` is the surface
-itself, `n` steps above the list's, which is how a panel fills such a menu. Both stop at step 3,
+itself, `n` steps above the list's, which is how a panel fills such a menu. It stops at step 3,
 so a menu a panel draws in a dialog shares the dialog's surface and stands apart by its border. Plugin tokens may be surface-relative too, and their `Paint` variant carries `n` the
 same way.
 
@@ -155,8 +152,8 @@ toolbar toggle. The main action of a view is neither and stays a solid `color.ac
 | Token | Default | What it sets |
 |---|---|---|
 | `color.hover` | `alpha({color.text}, 0.06)` | The fill under the pointer, on any surface |
-| `color.track` | `{surface+1}` | Behind a segmented control's options |
-| `color.selected-row` | `{surface+1}` | A selected row's fill |
+| `color.track` | `{surface+1}` in dark mode, a wash of ink in light | Behind a segmented control's options |
+| `color.selected-row` | `{surface+1}` in dark mode, a wash of ink in light | A selected row's fill |
 | `color.selected-row-text` | `{color.text}` | A selected row's text |
 | `color.selected-row-up`, `color.selected-row-down` | Fitted from `color.up-text` and `color.down-text` toward `color.selected-row-text` | Prices on a selected row, 4.5:1 on its fill |
 | `color.selected-row-mark` | `{color.accent}` | The bar at the start of a selected row |
@@ -187,7 +184,7 @@ Consequences).
 |---|---|---|
 | `bg`, `surface`, `surface-raised` | `color.background`, `color.surface-1`, `color.surface-2` | The ladder |
 | `divider` | `color.divider` (new, surface-relative) | `mix({surface}, {color.text}, d)`, with `d` fitted to 1.2:1 against the surface |
-| `control-border` | `color.border` | Refitted to reach 3:1 on steps 0 to 4 |
+| `control-border` | `color.border` | Surface-relative and 3:1 on steps 0 to 4 (amended below) |
 | `text-muted` | `color.text-muted` | Refitted to reach 4.5:1 on steps 0 to 4 |
 | `scrim` | `color.scrim` (new) | `alpha(#000000, 0.4)` in light mode, `alpha(#000000, 0.6)` in dark |
 | `text-faint` | `color.text-faint` (new) | Fitted between `color.text-muted` and the canvas; for disabled controls only, 3:1 on steps 0 to 4 |
@@ -401,3 +398,25 @@ colour, which the host resolves after the plugin has drawn.
   fills for a few dozen bytes, so a list of thousands would stall the frame.
 - Inspect never finds a shadow: a user pointing at one means the surface above it or what lies
   under it.
+
+## Amendment: the border depends on the surface (#919)
+
+`color.border` was one colour at 3:1 on step 4, where the least contrast is left. On the lower steps
+it was much stronger than that: 6.2:1 on the plugin manager's card in AChart's dark theme, where the
+outlines of the buttons stood out more than the names beside them.
+
+- `color.border` is now `mix({surface}, {color.text}, b * {knob.contrast})`, as `color.divider` is.
+  `b` is 0.52 in light mode, which gives the designs' 4:1, and 0.55 in dark mode, the least that
+  reaches 3:1 on step 4 with the base's dim ink. A theme with a brighter ink can go lower.
+- The contrast check measures the border of each step, 0 to 4, on that step. For something drawn on
+  a selected row or a track of step 3, `Paint::Raised` reaches step 4. `Paint::Surface` and a draw
+  list still stop at step 3.
+- A host that draws a raised panel of its own into the window's draw list, such as a trust screen or
+  a dialog, raises the panel's commands to its step with `achart_draw::raise`. Every
+  surface-relative colour in it follows, so a segmented control's track shows there too.
+- A disabled control's outline is `color.divider`. It was `color.text-faint`, which is now stronger
+  than the border of an enabled one.
+- `color.paper` may lie closer than 0.1 in OKLab to `color.border` and `color.selected-option-edge`.
+  The borders of a dark theme's five steps take up the greys between its surfaces and its text, so
+  no grey is left that is 0.1 from all of them. A control's thin outline doesn't look like the
+  filled mark with its label. `color.live` still keeps its distance from both.
