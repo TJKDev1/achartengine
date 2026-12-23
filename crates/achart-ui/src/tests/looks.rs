@@ -682,6 +682,273 @@ fn a_swatch_fills_its_square_with_its_colour() {
     );
 }
 
+#[cfg(feature = "decorations")]
+#[test]
+fn a_lead_is_large_and_small_strong_text_small_and_muted() {
+    let texts = || {
+        Widget::column(vec![
+            Widget::styled("Length", TextStyle::Lead),
+            Widget::styled("Inputs", TextStyle::SmallStrong),
+        ])
+    };
+    let shown = looks(texts, &[]);
+    assert!(shown.contains("14px Text/Text\n"), "{shown}");
+    assert!(shown.contains("11px TextMuted/Strong\n"), "{shown}");
+}
+
+#[cfg(feature = "decorations")]
+#[test]
+fn a_swatch_field_shows_its_colour_its_name_and_an_arrow() {
+    let fields = || {
+        let field = |key, name: &'static str, enabled: bool| {
+            Widget::SwatchField(crate::SwatchField {
+                key: Key(key),
+                paint: ColorToken::Series2.into(),
+                name: name.into(),
+                label: "Line colour".into(),
+                on_press: enabled.then_some(Message::Pressed(1)),
+            })
+        };
+        Widget::column(vec![field(1, "Up", true), field(2, "Selected row", false)])
+    };
+    // 7.4 text sizes of 12 pixels are 89 wide. The long name needs 16 for the square, 72 for
+    // itself, 8 for the arrow and 8 after each.
+    let expected = lines(
+        r#"
+        |fill Hover 0,0 89x20
+        |outline Border/ThinLineWidth 0,0 89x20
+        |fill Series2 4,4 12x12
+        |outline Hover/ThinLineWidth 4,4 12x12
+        |text "Up" 24,13 12px Text/Text
+        |line TextMuted/ThinLineWidth 73,8 77,12 81,8
+        |outline Focus/FocusWidth 0,0 89x20
+        |outline TextFaint/ThinLineWidth 0,28 120x20
+        |fill Series2 4,32 12x12
+        |outline Hover/ThinLineWidth 4,32 12x12
+        |text "Selected row" 24,41 12px TextFaint/Text
+        |line TextMuted/ThinLineWidth 104,36 108,40 112,36
+        "#,
+    );
+    assert_eq!(
+        looks(fields, &[moved(5.0, 5.0), key(NamedKey::Tab)]),
+        expected
+    );
+    let disabled = looks(fields, &[moved(5.0, 33.0)]);
+    assert!(
+        !disabled.contains("fill Hover"),
+        "no hover on a disabled field:\n{disabled}"
+    );
+}
+
+/// A dot, one that is faint and one that is disabled, 16 square and 8 apart.
+#[cfg(feature = "decorations")]
+fn dots() -> Widget<'static, Message> {
+    let dot = |key, faint, enabled: bool| {
+        Widget::Dot(crate::Dot {
+            key: Key(key),
+            label: "Length, changed".into(),
+            faint,
+            on_press: enabled.then_some(Message::Pressed(1)),
+        })
+    };
+    Widget::column(vec![
+        dot(1, false, true),
+        dot(2, true, true),
+        dot(3, false, false),
+    ])
+}
+
+#[cfg(feature = "decorations")]
+#[test]
+fn a_dot_grows_under_the_pointer_and_with_focus() {
+    // Drawn square, which the list can show: a radius of 0.
+    let shown = |events: &[Input]| {
+        let mut panel = fixed(dots);
+        panel.lengths.set_length(LengthToken::LargeRadius, 0.0);
+        panel.inputs(events);
+        render(&panel.view().commands)
+    };
+    let rest = lines(
+        "
+        |fill TextMuted 5,5 6x6
+        |fill TextFaint 5,29 6x6
+        |fill TextFaint 5,53 6x6
+        ",
+    );
+    assert_eq!(shown(&[]), rest);
+    let hovered = lines(
+        "
+        |fill Hover 0,0 16x16
+        |fill Text 4,4 8x8
+        |fill TextFaint 5,29 6x6
+        |fill TextFaint 5,53 6x6
+        ",
+    );
+    assert_eq!(shown(&[moved(1.0, 1.0)]), hovered);
+    let focused = lines(
+        "
+        |fill Text 4,4 8x8
+        |outline Focus/FocusWidth 0,0 16x16
+        |fill TextFaint 5,29 6x6
+        |fill TextFaint 5,53 6x6
+        ",
+    );
+    assert_eq!(shown(&[key(NamedKey::Tab)]), focused);
+    assert_eq!(shown(&[moved(1.0, 49.0)]), rest, "a disabled one stays");
+}
+
+#[cfg(feature = "decorations")]
+#[test]
+fn a_faint_dot_takes_a_press_and_a_disabled_one_does_not() {
+    let mut panel = fixed(dots);
+    let click = |y| [press(1.0, y), crate::testing::release(1.0, y)];
+    assert_eq!(panel.inputs(&click(25.0)), [Message::Pressed(1)], "faint");
+    assert_eq!(panel.inputs(&click(49.0)), [], "disabled");
+    let tree = panel.tree();
+    let states: Vec<_> = tree
+        .children
+        .iter()
+        .flat_map(|column| &column.children)
+        .map(|node| (node.role, node.name.as_str(), node.states.disabled))
+        .collect();
+    let button = achart_draw::semantic::Role::Button;
+    let name = "Length, changed";
+    assert_eq!(
+        states,
+        [
+            (button, name, false),
+            (button, name, false),
+            (button, name, true)
+        ]
+    );
+}
+
+#[test]
+fn a_widget_is_found_where_it_is_drawn() {
+    let tree = Widget::column(vec![
+        Widget::button(Key(1), "a", Message::Pressed(1)),
+        Widget::button(Key(2), "b", Message::Pressed(2)),
+    ]);
+    let mut panel = fixed(|| Widget::text(""));
+    panel.view();
+    let mut place = |key| panel.ui.rect_of(&tree, key, &panel.lengths, &panel.measure);
+    let second = Rect {
+        x: 0.0,
+        y: 28.0,
+        width: 22.0,
+        height: 20.0,
+    };
+    assert_eq!(place(Key(2)), Some(second));
+    assert_eq!(place(Key(3)), None);
+}
+
+/// A tile in use and one that isn't, 16 square and 8 apart, and one that shows its name.
+#[cfg(feature = "decorations")]
+fn tiles() -> Widget<'static, Message> {
+    let tile = |key, shows_name, tick: Option<ColorToken>| {
+        Widget::SwatchTile(crate::SwatchTile {
+            key: Key(key),
+            paint: ColorToken::Series2.into(),
+            name: "Series 2".into(),
+            shows_name,
+            tick: tick.map(Into::into),
+            on_press: Message::Pressed(1),
+        })
+    };
+    Widget::column(vec![
+        tile(1, false, Some(ColorToken::OnAccent)),
+        tile(2, false, None),
+        tile(3, true, None),
+    ])
+}
+
+#[cfg(feature = "decorations")]
+#[test]
+fn a_swatch_tile_shows_its_colour_a_tick_and_its_name() {
+    let expected = lines(
+        r#"
+        |fill Series2 0,0 16x16
+        |outline Text/ThinLineWidth 0,0 16x16
+        |line OnAccent/LineWidth 4.8,8.32 7.04,10.56 11.2,5.76
+        |outline Focus/FocusWidth 0,0 16x16
+        |fill Series2 0,24 16x16
+        |outline Hover/ThinLineWidth 0,24 16x16
+        |fill Series2 0,48 16x16
+        |outline Hover/ThinLineWidth 0,48 16x16
+        |text "Series 2" 24,59 12px Text/Text
+        "#,
+    );
+    assert_eq!(
+        looks(tiles, &[key(NamedKey::Tab), moved(5.0, 5.0)]),
+        expected
+    );
+    let named = looks(tiles, &[moved(40.0, 50.0)]);
+    // The square, its name and 8 on each side of that.
+    assert!(named.contains("fill Hover 0,48 80x16\n"), "{named}");
+    assert!(!named.contains("outline Text"), "{named}");
+}
+
+#[cfg(feature = "decorations")]
+#[test]
+fn a_swatch_tile_is_a_button_that_says_whether_it_is_in_use() {
+    let mut panel = fixed(tiles);
+    let tree = panel.tree();
+    let nodes: Vec<_> = tree
+        .children
+        .iter()
+        .flat_map(|column| &column.children)
+        .map(|node| (node.role, node.name.as_str(), node.states.selected))
+        .collect();
+    let button = achart_draw::semantic::Role::Button;
+    assert_eq!(
+        nodes,
+        [
+            (button, "Series 2", true),
+            (button, "Series 2", false),
+            (button, "Series 2", false)
+        ]
+    );
+    let click = [press(5.0, 30.0), crate::testing::release(5.0, 30.0)];
+    assert_eq!(panel.inputs(&click), [Message::Pressed(1)]);
+}
+
+#[cfg(feature = "decorations")]
+#[test]
+fn a_swatch_field_opens_its_picker_and_says_its_colour() {
+    fn field(enabled: bool) -> Widget<'static, Message> {
+        Widget::SwatchField(crate::SwatchField {
+            key: Key(1),
+            paint: ColorToken::Series2.into(),
+            name: "Series 2".into(),
+            label: "Line colour".into(),
+            on_press: enabled.then_some(Message::Pressed(1)),
+        })
+    }
+    let click = [press(5.0, 5.0), crate::testing::release(5.0, 5.0)];
+    let mut panel = fixed(|| field(true));
+    let tree = panel.tree();
+    let [node] = tree.children.as_slice() else {
+        panic!("the field alone: {tree:?}");
+    };
+    assert_eq!(
+        (node.role, node.name.as_str(), node.value.as_str()),
+        (
+            achart_draw::semantic::Role::Button,
+            "Line colour",
+            "Series 2"
+        )
+    );
+    assert!(!node.states.disabled);
+    assert_eq!(panel.inputs(&click), [Message::Pressed(1)]);
+    let mut disabled = fixed(|| field(false));
+    let tree = disabled.tree();
+    let [node] = tree.children.as_slice() else {
+        panic!("the field alone: {tree:?}");
+    };
+    assert!(node.states.disabled);
+    assert_eq!(disabled.inputs(&click), []);
+}
+
 fn dropdown(key: u64, enabled: bool) -> Widget<'static, Message> {
     Widget::Dropdown(Choices {
         key: Key(key),
@@ -804,30 +1071,42 @@ fn number_field(key: u64, enabled: bool, unit: &'static str) -> Widget<'static, 
 }
 
 #[test]
-fn a_number_field_draws_its_buttons_and_unit_after_its_text() {
+fn a_number_field_is_one_outline_round_its_buttons_number_and_unit() {
     let numbers = || Widget::column(vec![number_field(1, true, "%"), number_field(2, false, "")]);
-    // 5 text sizes of text, 60, then two buttons of 20 and the unit 4 after them.
+    // A button of 16, a box of 3.25 text sizes, 39, the unit and 8 after it, 14, and a button.
+    // The number ends 4 before the box does.
     let expected = lines(
         r#"
-        |outline Border/ThinLineWidth 0,0 60x20
-        |clip 4,0 52x20 by 0,0
-        |  text "2.5" 8,13 12px Text/Text
-        |fill Hover 60,0 20x20
-        |outline Border/ThinLineWidth 60,0 20x20
-        |lines Text/ThinLineWidth 65,10-75,10
-        |outline Border/ThinLineWidth 80,0 20x20
-        |lines Text/ThinLineWidth 85,10-95,10 90,5-90,15
-        |text "%" 104,13 12px TextMuted/Text
-        |outline TextFaint/ThinLineWidth 0,28 60x20
-        |clip 4,28 52x20 by 0,0
-        |  text "2.5" 8,41 12px TextFaint/Text
-        |outline Border/ThinLineWidth 60,28 20x20
-        |lines TextFaint/ThinLineWidth 65,38-75,38
-        |outline Border/ThinLineWidth 80,28 20x20
-        |lines TextFaint/ThinLineWidth 85,38-95,38 90,33-90,43
+        |fill Hover 0,0 85x20
+        |fill Hover 0,0 16x20
+        |lines Text/ThinLineWidth 3.5,10-12.5,10
+        |lines TextMuted/ThinLineWidth 72.5,10-81.5,10 77,5.5-77,14.5
+        |lines Divider/ThinLineWidth 16,0-16,20 69,0-69,20
+        |outline Border/ThinLineWidth 0,0 85x20
+        |clip 29,0 24x20 by 0,0
+        |  text "2.5" 33,13 12px Text/Text
+        |text "%" 55,12.75 11px TextMuted/Text
+        |lines TextFaint/ThinLineWidth 3.5,38-12.5,38
+        |lines TextFaint/ThinLineWidth 58.5,38-67.5,38 63,33.5-63,42.5
+        |lines Divider/ThinLineWidth 16,28-16,48 55,28-55,48
+        |outline TextFaint/ThinLineWidth 0,28 71x20
+        |clip 29,28 24x20 by 0,0
+        |  text "2.5" 33,41 12px TextFaint/Text
         "#,
     );
-    assert_eq!(looks(numbers, &[moved(70.0, 5.0)]), expected);
+    assert_eq!(looks(numbers, &[moved(5.0, 5.0)]), expected);
+}
+
+#[test]
+fn a_number_field_drops_its_unit_before_its_number() {
+    let unit_in = |width| {
+        let mut panel = fixed(|| number_field(1, true, "%"));
+        panel.area.width = width;
+        render(&panel.view().commands).contains("\"%\"")
+    };
+    // The number's 39, two buttons of 16 and the unit's 14.
+    assert!(unit_in(85.0));
+    assert!(!unit_in(84.0));
 }
 
 #[test]

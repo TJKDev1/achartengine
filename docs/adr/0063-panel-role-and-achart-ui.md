@@ -519,6 +519,25 @@ of the width left, and its rows can have a least height. Each section of a setti
 of its own, so columns as wide as their content moved the controls from section to section. Every
 section now sets the same columns.
 
+(Amended by #901.) A colour is one button: a square of it, its name and an arrow. `colour_label`
+gives the name, so a user never reads a token. The button asks the app for a picker, which is now
+the only place to type a hex value.
+
+(Amended by #903.) A field whose value a layer set has a dot before its label, where it had a reset
+or the layer's name after its control. Pressing it asks the app for a card that says where the value
+was set and resets it, since only the app knows what else to offer, such as a move to every chart.
+
+(Amended by #905.) The primary fields of every section come first, with larger labels and no
+section name, since they are what a user opens the form for. Each section's other fields follow
+under its name, with a line between sections. Two to four short options are a segmented control; more,
+or longer ones, are a dropdown. A column shows as `Close` where the input has `close`.
+
+(Amended by #902.) The form opens the colour picker itself, in place of asking the app. The picker
+is a `Card`, a small `Ui` of its own that the form draws last. The card takes every event while it
+is open, so focus stays inside it without `Ui` having to know about layers, and an app can open the
+same card beside a dot. The picker offers the field's default, the theme's series colours and a hex
+value. A colour picked from the theme is stored as its token, so it follows the theme.
+
 ## Amendment: what the watchlist settles (#18)
 
 The watchlist and the sparkline of T7 are test plugins, `achart-test-plugin-watchlist` and

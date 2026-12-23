@@ -164,6 +164,12 @@ fn node<M>(ctx: Ctx<'_>, look: &Look, laid: &Laid<'_, M>, id: Key) -> Option<Nod
             node
         }
         Widget::Swatch(swatch) => new(Role::Button, &swatch.label),
+        #[cfg(feature = "decorations")]
+        Widget::SwatchField(field) => opener_node(id, rect, &field.label, &field.name),
+        #[cfg(feature = "decorations")]
+        Widget::Dot(dot) => new(Role::Button, &dot.label),
+        #[cfg(feature = "decorations")]
+        Widget::SwatchTile(tile) => tile_node(id, rect, tile),
         Widget::Checkbox(checkbox) => {
             let mut node = new(Role::Checkbox, &checkbox.label);
             node.states.checked = Some(checkbox.checked);
@@ -186,11 +192,8 @@ fn node<M>(ctx: Ctx<'_>, look: &Look, laid: &Laid<'_, M>, id: Key) -> Option<Nod
             options(new(Role::RadioGroup, &choices.label), choices, rect, widths)
         }
         Widget::Dropdown(choices) => {
-            let mut node = new(Role::Button, &choices.label);
-            if let Some(chosen) = choices.options.get(choices.selected) {
-                node.value = String::from(chosen.as_ref());
-            }
-            node
+            let chosen = choices.options.get(choices.selected);
+            opener_node(id, rect, &choices.label, chosen.map_or("", |chosen| chosen))
         }
         Widget::List(list) => rows(new(Role::List, &list.label), list, laid, ctx.row_height()),
         Widget::Table(table) => table_node(ctx, look, table, laid),
@@ -205,6 +208,20 @@ fn node<M>(ctx: Ctx<'_>, look: &Look, laid: &Laid<'_, M>, id: Key) -> Option<Nod
     };
     node.states.disabled = takes_input(laid.widget) && !can_interact(laid.widget);
     Some(node)
+}
+
+#[cfg(feature = "decorations")]
+fn tile_node<M>(id: Key, rect: Rect, tile: &crate::SwatchTile<'_, M>) -> Node {
+    let mut node = Node::new(id.0, Role::Button, tile.name.as_ref(), rect);
+    node.states.selected = tile.tick.is_some();
+    node
+}
+
+/// A button called `label` that shows `value` and opens something to change it.
+fn opener_node(id: Key, rect: Rect, label: &str, value: &str) -> Node {
+    let mut node = Node::new(id.0, Role::Button, label, rect);
+    node.value = String::from(value);
+    node
 }
 
 fn button_node<M>(id: Key, rect: Rect, button: &crate::Button<'_, M>) -> Node {
@@ -243,6 +260,8 @@ fn takes_input<M>(widget: &Widget<'_, M>) -> bool {
     match widget {
         #[cfg(feature = "button-shortcuts")]
         Widget::ButtonWithShortcut(..) => true,
+        #[cfg(feature = "decorations")]
+        Widget::SwatchField(_) | Widget::Dot(_) | Widget::SwatchTile(_) => true,
         Widget::Button(_)
         | Widget::Checkbox(_)
         | Widget::TextField(_)

@@ -955,6 +955,8 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
             }
             #[cfg(feature = "button-shortcuts")]
             Widget::ButtonWithShortcut(..) => {}
+            #[cfg(feature = "decorations")]
+            Widget::SwatchField(_) | Widget::Dot(_) | Widget::SwatchTile(_) => {}
             Widget::Text(_)
             | Widget::Icon(_)
             | Widget::Button(_)
@@ -1953,16 +1955,12 @@ fn spot<M>(laid: &Laid<'_, M>, point: Point, row_height: f32) -> Spot {
         }
         (Widget::Table(table), Part::Table { .. }) => table_spot(laid, table, row_height, point),
         (Widget::NumberField(_), Part::Field(part)) => {
-            let text_box = field_box(rect, part);
-            let right = text_box.x + text_box.width;
-            if point.x < right {
-                Spot::Text
-            } else if point.x < right + rect.height {
+            if point.x < rect.x + part.button {
                 Spot::Down
-            } else if point.x < right + 2.0 * rect.height {
-                Spot::Up
+            } else if point.x < rect.x + rect.width - part.button {
+                Spot::Text
             } else {
-                Spot::Whole
+                Spot::Up
             }
         }
         (Widget::TextField(_), _) => Spot::Text,
@@ -2210,14 +2208,14 @@ fn is_finite_point(point: Point) -> bool {
     point.x.is_finite() && point.y.is_finite()
 }
 
-fn contains(rect: Rect, point: Point) -> bool {
+pub(crate) fn contains(rect: Rect, point: Point) -> bool {
     point.x >= rect.x
         && point.x < rect.x + rect.width
         && point.y >= rect.y
         && point.y < rect.y + rect.height
 }
 
-/// Buttons and swatches send the same message on click, Enter or Space.
+/// Buttons, dots and everything that shows a colour send the same message on click, Enter or Space.
 fn press_message<'a, M>(widget: &'a Widget<'_, M>) -> Option<&'a M> {
     if let Widget::Button(button) = widget {
         return button.on_press.as_ref();
@@ -2228,6 +2226,18 @@ fn press_message<'a, M>(widget: &'a Widget<'_, M>) -> Option<&'a M> {
     }
     if let Widget::Swatch(swatch) = widget {
         return swatch.on_press.as_ref();
+    }
+    #[cfg(feature = "decorations")]
+    if let Widget::SwatchField(field) = widget {
+        return field.on_press.as_ref();
+    }
+    #[cfg(feature = "decorations")]
+    if let Widget::Dot(dot) = widget {
+        return dot.on_press.as_ref();
+    }
+    #[cfg(feature = "decorations")]
+    if let Widget::SwatchTile(tile) = widget {
+        return Some(&tile.on_press);
     }
     None
 }

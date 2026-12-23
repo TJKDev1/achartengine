@@ -604,10 +604,9 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::FolderPurpose
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::FolderPurpose
 pub enum achart_desktop::FormEdit
 pub achart_desktop::FormEdit::Close
-pub achart_desktop::FormEdit::PickColour
-pub achart_desktop::FormEdit::PickColour::field: alloc::string::String
-pub achart_desktop::FormEdit::Reset
-pub achart_desktop::FormEdit::Reset::field: alloc::string::String
+pub achart_desktop::FormEdit::Origin
+pub achart_desktop::FormEdit::Origin::anchor: achart_draw::Rect
+pub achart_desktop::FormEdit::Origin::field: alloc::string::String
 pub achart_desktop::FormEdit::Set
 pub achart_desktop::FormEdit::Set::field: alloc::string::String
 pub achart_desktop::FormEdit::Set::value: achart_core::settings::Setting
@@ -5288,6 +5287,7 @@ pub const fn achart_desktop::appearance_fields(&'static str) -> [achart_core::se
 pub fn achart_desktop::chord_from_text(&str) -> core::option::Option<achart_abi::commands::chord::Chord>
 pub fn achart_desktop::chord_label(&achart_abi::commands::chord::Chord, achart_desktop::Platform) -> alloc::string::String
 pub fn achart_desktop::chord_text(&achart_abi::commands::chord::Chord) -> alloc::string::String
+pub fn achart_desktop::colour_label(&str) -> alloc::string::String
 pub fn achart_desktop::decode_settings(&[u8]) -> core::result::Result<achart_core::settings::Settings, alloc::string::String>
 pub const fn achart_desktop::default_inspect_chord() -> achart_abi::commands::chord::Chord
 pub const fn achart_desktop::default_shell_chord() -> achart_abi::commands::chord::Chord

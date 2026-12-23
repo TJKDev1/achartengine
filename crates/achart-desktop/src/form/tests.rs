@@ -9,13 +9,14 @@ use achart_draw::input::{
     PointerAction, PointerEvent, TextEvent,
 };
 use achart_draw::semantic::{Node, Role};
-use achart_draw::theme::{Lengths, Mode, Theme, ThemeFile};
-use achart_draw::{Command, Paint, Point, Rect};
+use achart_draw::theme::{ColorToken, LengthToken, Lengths, Mode, Theme, ThemeFile};
+use achart_draw::{Command, Length, Paint, Point, Rect};
 use achart_host::{Layer, SettingsForm, View, resolve};
 use achart_ui::Area;
 
 use super::{
-    FormContext, FormEdit, Part, SettingsScreen, f64_to_int, inside, key_of, target_label, tree,
+    FormContext, FormEdit, Part, SettingsScreen, colour_label, f64_to_int, fits_side_by_side,
+    inside, key_of, target_label, tree,
 };
 use crate::LogicalSize;
 use crate::host::{LayerTarget, TargetScope, Variant};
@@ -39,7 +40,7 @@ fn field(name: &str, label: &str, kind: FieldKind, importance: Importance) -> Fi
 /// A schema with a field of every kind, an advanced one, and one that applies only with
 /// another on.
 #[expect(clippy::too_many_lines, reason = "a field of every kind, written out")]
-fn schema() -> SettingsSchema {
+pub(super) fn schema() -> SettingsSchema {
     let int = FieldKind::Int {
         default: 14,
         min: 1,
@@ -152,7 +153,7 @@ fn bars() -> Schema {
 }
 
 /// `form` with no target picker, as the app's preferences show.
-fn plain<'a>(form: &'a SettingsForm<'a>) -> FormContext<'a> {
+pub(super) fn plain<'a>(form: &'a SettingsForm<'a>) -> FormContext<'a> {
     FormContext {
         form,
         title: "Moving average",
@@ -161,23 +162,23 @@ fn plain<'a>(form: &'a SettingsForm<'a>) -> FormContext<'a> {
     }
 }
 
-fn window() -> LogicalSize<u32> {
+pub(super) fn window() -> LogicalSize<u32> {
     LogicalSize::new(800, 900)
 }
 
 /// A form, its screen and what the user asked for, as an app keeps them: each edit is set in
 /// the settings, and the form built again from them.
-struct App {
-    schema: SettingsSchema,
-    settings: Settings,
-    input: Option<Schema>,
-    screen: SettingsScreen,
-    theme: Theme,
-    edits: Vec<FormEdit>,
+pub(super) struct App {
+    pub(super) schema: SettingsSchema,
+    pub(super) settings: Settings,
+    pub(super) input: Option<Schema>,
+    pub(super) screen: SettingsScreen,
+    pub(super) theme: Theme,
+    pub(super) edits: Vec<FormEdit>,
 }
 
 impl App {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             schema: schema(),
             settings: Settings::new(),
@@ -188,11 +189,11 @@ impl App {
         }
     }
 
-    fn form(&self) -> SettingsForm<'_> {
+    pub(super) fn form(&self) -> SettingsForm<'_> {
         SettingsForm::new(&self.schema, &self.settings, self.input.as_ref())
     }
 
-    fn draw(&mut self) -> super::FormFrame {
+    pub(super) fn draw(&mut self) -> super::FormFrame {
         let form = SettingsForm::new(&self.schema, &self.settings, self.input.as_ref());
         self.screen
             .draw(&plain(&form), &self.theme, window(), measure())
@@ -204,7 +205,7 @@ impl App {
                 FormEdit::Set { field, value } => {
                     self.settings = self.settings.clone().with(field.as_str(), value.clone());
                 }
-                FormEdit::Reset { field } => {
+                FormEdit::Origin { field, .. } => {
                     self.settings = self
                         .settings
                         .iter()
@@ -213,13 +214,13 @@ impl App {
                             kept.with(name, value.clone())
                         });
                 }
-                FormEdit::Target(_) | FormEdit::PickColour { .. } | FormEdit::Close => {}
+                FormEdit::Target(_) | FormEdit::Close => {}
             }
             self.edits.push(edit.clone());
         }
     }
 
-    fn input(&mut self, input: &Input) -> super::FormResponse {
+    pub(super) fn input(&mut self, input: &Input) -> super::FormResponse {
         self.draw();
         let form = SettingsForm::new(&self.schema, &self.settings, self.input.as_ref());
         let response = self
@@ -229,7 +230,7 @@ impl App {
         response
     }
 
-    fn text(&mut self, text: &str) {
+    pub(super) fn text(&mut self, text: &str) {
         self.draw();
         let form = SettingsForm::new(&self.schema, &self.settings, self.input.as_ref());
         let event = TextEvent::Commit(text.into());
@@ -239,11 +240,11 @@ impl App {
         self.take(&response.edits);
     }
 
-    fn key(&mut self, key: NamedKey) -> super::FormResponse {
+    pub(super) fn key(&mut self, key: NamedKey) -> super::FormResponse {
         self.key_with(key, Modifiers::default())
     }
 
-    fn key_with(&mut self, key: NamedKey, modifiers: Modifiers) -> super::FormResponse {
+    pub(super) fn key_with(&mut self, key: NamedKey, modifiers: Modifiers) -> super::FormResponse {
         let event = |state| {
             Input::Key(KeyEvent {
                 key: KeyName::Named(key),
@@ -261,7 +262,7 @@ impl App {
     }
 
     /// Clicks the centre of the widget with `key`, and returns the edits it made.
-    fn click(&mut self, key: achart_ui::Key) -> Vec<FormEdit> {
+    pub(super) fn click(&mut self, key: achart_ui::Key) -> Vec<FormEdit> {
         let point = self.centre(key);
         let before = self.edits.len();
         for action in [
@@ -282,18 +283,17 @@ impl App {
         semantic_of(&self.screen, &plain(&self.form()), &self.theme)
     }
 
-    /// A point a few pixels into the widget with `key`, on its text for a field, whose step
-    /// buttons are at its right.
-    fn centre(&self, key: achart_ui::Key) -> Point {
+    /// A point in the widget with `key`, on its text for a field: past a number field's minus.
+    pub(super) fn centre(&self, key: achart_ui::Key) -> Point {
         let tree = self.semantic();
         let node = find(&tree, key.0).unwrap_or_else(|| panic!("no widget {key:?} in {tree:#?}"));
         Point::new(
-            node.rect.x + (node.rect.width / 2.0).min(6.0),
+            node.rect.x + (node.rect.width / 2.0).min(30.0),
             node.rect.y + node.rect.height / 2.0,
         )
     }
 
-    fn texts(&mut self) -> Vec<String> {
+    pub(super) fn texts(&mut self) -> Vec<String> {
         texts(&self.draw().commands)
     }
 
@@ -318,7 +318,7 @@ fn semantic_of(screen: &SettingsScreen, context: &FormContext<'_>, theme: &Theme
 
 /// The semantic tree of `context`'s form with the state `screen` holds, laid out in `inner` of
 /// the window.
-fn semantic_in(
+pub(super) fn semantic_in(
     screen: &SettingsScreen,
     context: &FormContext<'_>,
     theme: &Theme,
@@ -350,14 +350,14 @@ fn shift(node: &mut Node, dx: f32, dy: f32) {
     }
 }
 
-fn find(node: &Node, id: u64) -> Option<&Node> {
+pub(super) fn find(node: &Node, id: u64) -> Option<&Node> {
     if node.id == id {
         return Some(node);
     }
     node.children.iter().find_map(|child| find(child, id))
 }
 
-fn texts(commands: &[Command]) -> Vec<String> {
+pub(super) fn texts(commands: &[Command]) -> Vec<String> {
     leaves(commands)
         .into_iter()
         .filter_map(|command| match command {
@@ -373,7 +373,7 @@ fn texts(commands: &[Command]) -> Vec<String> {
         .collect()
 }
 
-fn control(name: &str) -> achart_ui::Key {
+pub(super) fn control(name: &str) -> achart_ui::Key {
     key_of(name, Part::Control)
 }
 
@@ -383,7 +383,7 @@ fn each_kind_of_field_gets_its_widget() {
     let tree = app.semantic();
     let role = |name: &str| find(&tree, control(name).0).map(|node| node.role);
     assert_eq!(role("period"), Some(Role::TextField), "a number field");
-    assert_eq!(role("price"), Some(Role::Button), "a dropdown");
+    assert_eq!(role("price"), Some(Role::RadioGroup), "four short options");
     assert_eq!(
         role("source"),
         Some(Role::Button),
@@ -391,7 +391,7 @@ fn each_kind_of_field_gets_its_widget() {
     );
     assert_eq!(role("bands"), Some(Role::Checkbox), "a switch");
     assert_eq!(role("width"), Some(Role::TextField), "a number field");
-    assert_eq!(role("colour"), Some(Role::TextField), "a text field");
+    assert_eq!(role("colour"), Some(Role::Button), "a swatch and a name");
     assert_eq!(role("line"), Some(Role::RadioGroup), "a segmented control");
     assert_eq!(role("name"), None, "advanced, hidden");
     let mut shown = app.clone_texts();
@@ -401,12 +401,10 @@ fn each_kind_of_field_gets_its_widget() {
         ["Solid", "Dashed", "Dotted"],
         "the line styles by name"
     );
-    let swatch = find(&tree, key_of("colour", Part::Swatch).0).map(|node| node.role);
-    assert_eq!(swatch, Some(Role::Button), "and a swatch beside it");
     let value = |name: &str| find(&tree, control(name).0).map(|node| node.value.clone());
     assert_eq!(value("period").as_deref(), Some("14 bars"));
-    assert_eq!(value("price").as_deref(), Some("Close"));
-    assert_eq!(value("colour").as_deref(), Some("#2962ff"));
+    assert_eq!(value("source").as_deref(), Some("Close"), "not `close`");
+    assert_eq!(value("colour").as_deref(), Some("#2962FF"));
 
     let mut no_input = App::new();
     no_input.input = None;
@@ -419,7 +417,7 @@ fn each_kind_of_field_gets_its_widget() {
 }
 
 #[test]
-fn a_swatch_shows_the_colour_and_asks_for_a_picker() {
+fn a_swatch_shows_the_colour() {
     let mut app = App::new();
     let frame = app.draw();
     let blue = Paint::Color(achart_draw::Color {
@@ -432,12 +430,49 @@ fn a_swatch_shows_the_colour_and_asks_for_a_picker() {
         has_fill(&frame.commands, blue),
         "the swatch is filled with the colour"
     );
-    assert_eq!(
-        app.click(key_of("colour", Part::Swatch)),
-        [FormEdit::PickColour {
-            field: "colour".into()
-        }]
-    );
+}
+
+#[test]
+fn a_colour_goes_by_its_name() {
+    let cases = [
+        ("{color.up}", "Up"),
+        ("{color.candle-up-body}", "Up"),
+        ("{color.candle-up-border}", "Up"),
+        ("{color.candle-up-wick}", "Up"),
+        ("{color.candle-down-body}", "Down"),
+        ("{color.candle-down-border}", "Down"),
+        ("{color.candle-down-wick}", "Down"),
+        ("{color.series-2}", "Series 2"),
+        ("{color.selected-row-text}", "Selected row text"),
+        ("{plugin/acme.ma/fast-line}", "Fast line"),
+        ("#2962ff", "#2962FF"),
+        ("#2962ff80", "#2962FF80"),
+        ("oklch(1 0 0)", "#FFFFFF"),
+        ("neither", "Invalid"),
+        ("{color.neither}", "Invalid"),
+        ("{plugin/acme.ma/accent", "Invalid"),
+        ("{plugin/acme/-}", "-"),
+        ("{plugin/acme/accent.}", "Accent."),
+        ("{plugin/acme/line.fast_1}", "Fast 1"),
+        ("{plugin/a b/x}", "Invalid"),
+        ("{plugin/acme/Fast}", "Invalid"),
+        ("{plugin/accent}", "Invalid"),
+        ("{plugin//accent}", "Invalid"),
+        ("{plugin/acme.ma/}", "Invalid"),
+        ("{plugin/acme.ma/a/b}", "Invalid"),
+    ];
+    for (value, label) in cases {
+        assert_eq!(colour_label(value), label, "{value}");
+    }
+}
+
+#[test]
+fn no_form_shows_a_raw_token() {
+    let mut app = App::new();
+    app.settings = Settings::new().with("colour", "{color.candle-up-body}");
+    let shown = app.texts();
+    assert!(shown.contains(&"Up".to_owned()), "{shown:?}");
+    assert!(!shown.iter().any(|text| text.contains('{')), "{shown:?}");
 }
 
 #[test]
@@ -471,20 +506,30 @@ fn numbers_switches_and_choices_send_their_value() {
     );
 
     // A click opens the dropdown; Escape closes it, Enter opens it again, and the user moves
-    // up from Close and picks Low.
-    app.click(control("price"));
+    // down from Close and picks High.
+    app.click(control("source"));
     app.key(NamedKey::Escape);
     app.edits.clear();
     app.key(NamedKey::Enter);
-    app.key(NamedKey::ArrowUp);
+    app.key(NamedKey::ArrowDown);
     app.key(NamedKey::Enter);
     assert_eq!(
         app.edits,
         [FormEdit::Set {
-            field: "price".into(),
-            value: Setting::Str("low".into()),
+            field: "source".into(),
+            value: Setting::Str("high".into()),
         }],
-        "a choice from the dropdown"
+        "the column's name as the input has it"
+    );
+
+    app.edits.clear();
+    assert_eq!(
+        app.click(control("price")),
+        [FormEdit::Set {
+            field: "price".into(),
+            value: Setting::Str("open".into()),
+        }],
+        "the first option"
     );
 }
 
@@ -544,50 +589,67 @@ fn text_is_sent_on_enter_or_when_the_field_is_left_and_only_if_it_fits() {
     );
 
     app.edits.clear();
-    app.click(control("colour"));
+    app.click(control("source"));
     app.key(NamedKey::End);
-    app.text("zz");
+    for _ in 0.."high".len() {
+        app.key(NamedKey::Backspace);
+    }
     app.key(NamedKey::Tab);
-    assert_eq!(app.edits, [], "a colour that isn't one isn't sent");
+    assert_eq!(app.edits, [], "an empty column name isn't sent");
     let shown = app.texts();
-    // The note wraps in the controls' column.
     assert!(
-        shown
-            .join(" ")
-            .contains("Must be a colour or a colour token"),
+        shown.contains(&"Must name a column".to_owned()),
         "says why: {shown:?}"
     );
-    assert!(
-        shown.contains(&"#2962ffzz".to_owned()),
-        "keeps what was typed"
-    );
-    app.click(control("colour"));
-    app.key(NamedKey::End);
-    app.key(NamedKey::Backspace);
-    app.key(NamedKey::Backspace);
-    app.key(NamedKey::Backspace);
-    app.key(NamedKey::Backspace);
-    app.text("00");
+    app.click(control("source"));
+    app.text("low");
     app.key(NamedKey::Tab);
     assert_eq!(
         app.edits,
         [FormEdit::Set {
-            field: "colour".into(),
-            value: Setting::Str("#296200".into()),
+            field: "source".into(),
+            value: Setting::Str("low".into()),
         }],
         "leaving the field sends what fits"
     );
     assert!(
-        !app.texts().iter().any(|text| text.starts_with("Must be")),
+        !app.texts().iter().any(|text| text.starts_with("Must name")),
         "and the warning goes"
     );
+}
+
+#[test]
+fn enter_sets_the_text_shown_in_a_layer_that_does_not_hold_it() {
+    let typed = |settings: Settings, leave: NamedKey| {
+        let mut app = App::new();
+        app.input = None;
+        app.settings = settings;
+        app.click(control("source"));
+        app.key(NamedKey::End);
+        app.text("x");
+        app.key(NamedKey::Backspace);
+        app.key(leave);
+        app.edits
+    };
+    let close = FormEdit::Set {
+        field: "source".into(),
+        value: Setting::Str("close".into()),
+    };
+    assert_eq!(
+        typed(Settings::new(), NamedKey::Enter),
+        [close],
+        "the default"
+    );
+    assert_eq!(typed(Settings::new(), NamedKey::Tab), [], "taken back");
+    let held = Settings::new().with("source", "close");
+    assert_eq!(typed(held, NamedKey::Enter), [], "held already");
 }
 
 #[test]
 fn tab_moves_through_the_controls_in_order_and_escape_closes() {
     let mut app = App::new();
     let mut visited = Vec::new();
-    for _ in 0..9 {
+    for _ in 0..8 {
         app.key(NamedKey::Tab);
         visited.push(app.screen.ui.focus());
     }
@@ -597,7 +659,6 @@ fn tab_moves_through_the_controls_in_order_and_escape_closes() {
         Some(control("source")),
         Some(control("price")),
         Some(control("bands")),
-        Some(key_of("colour", Part::Swatch)),
         Some(control("colour")),
         Some(control("line")),
         Some(super::ADVANCED),
@@ -614,7 +675,7 @@ fn tab_moves_through_the_controls_in_order_and_escape_closes() {
         "Shift+Tab goes back"
     );
 
-    app.click(control("price"));
+    app.click(control("source"));
     let response = app.key(NamedKey::Escape);
     assert!(response.used, "the click opened the dropdown");
     assert!(
@@ -680,7 +741,7 @@ fn stack() -> Vec<Vec<u8>> {
 
 const NAMES: [&str; 3] = ["Workspace", "This chart", "This one"];
 
-fn layer_form<'a>(
+pub(super) fn layer_form<'a>(
     schema: &'a SettingsSchema,
     values: &[Vec<u8>],
     target: usize,
@@ -698,7 +759,7 @@ fn layer_form<'a>(
 }
 
 #[test]
-fn a_layer_shows_its_own_values_with_a_reset_and_the_layers_around_it() {
+fn a_layer_marks_each_value_a_layer_set_and_names_the_one_above_it() {
     let schema = schema();
     let values = stack();
     let targets: Vec<String> = NAMES.iter().map(|&name| name.into()).collect();
@@ -716,9 +777,7 @@ fn a_layer_shows_its_own_values_with_a_reset_and_the_layers_around_it() {
     for expected in [
         "This chart",
         "Must be from 1 to 500",
-        "Workspace",
         "Overridden by This one",
-        "Reset",
     ] {
         assert!(
             shown.contains(&expected.to_owned()),
@@ -730,35 +789,34 @@ fn a_layer_shows_its_own_values_with_a_reset_and_the_layers_around_it() {
         "a value from above is named once, in its note"
     );
     let tree = semantic_of(&screen, &context, &theme);
-    let resets: Vec<&str> = ["period", "price", "bands"]
+    let dots: Vec<&str> = ["period", "source", "price", "bands", "colour", "line"]
         .into_iter()
-        .filter(|name| find(&tree, key_of(name, Part::Reset).0).is_some())
+        .filter(|name| find(&tree, key_of(name, Part::Origin).0).is_some())
         .collect();
     assert_eq!(
-        resets,
-        ["period", "price"],
-        "a reset for each value of its own"
+        dots,
+        ["period", "price", "bands", "line"],
+        "a dot for a value of its own, or of the layer above or below"
     );
 
-    let reset = find(&tree, key_of("price", Part::Reset).0).expect("drawn");
-    let point = Point::new(reset.rect.x + 2.0, reset.rect.y + 2.0);
+    let dot = find(&tree, key_of("price", Part::Origin).0).expect("drawn");
+    assert_eq!(dot.name, "Price, changed");
+    let point = Point::new(dot.rect.x + 2.0, dot.rect.y + 2.0);
     let mut edits = Vec::new();
     for action in [
         PointerAction::Pressed(MouseButton::Primary),
         PointerAction::Released(MouseButton::Primary),
     ] {
-        let input = Input::Pointer(PointerEvent {
-            action,
-            point,
-            modifiers: Modifiers::default(),
-        });
+        let input = pointer(action, point);
         edits.extend(screen.input(&context, &input, &theme, measure()).edits);
     }
     assert_eq!(
         edits,
-        [FormEdit::Reset {
-            field: "price".into()
-        }]
+        [FormEdit::Origin {
+            field: "price".into(),
+            anchor: dot.rect,
+        }],
+        "with where the dot is in the window"
     );
 }
 
@@ -777,7 +835,7 @@ fn the_picker_switches_layers_and_drops_what_was_typed_for_the_last() {
         target,
     };
     screen.draw(&context(&form, 2), &theme, window(), measure());
-    screen.kept.drafts.insert("colour".into(), "#12".into());
+    screen.kept.drafts.insert("source".into(), "hi".into());
     let key = |named| {
         Input::Key(KeyEvent {
             key: KeyName::Named(named),
@@ -916,10 +974,11 @@ fn a_number_comes_back_as_an_integer_within_its_limits() {
 #[test]
 fn the_form_sits_inside_the_panels_padding_and_its_caret_in_the_window() {
     let mut app = App::new();
+    app.input = None;
     let frame = app.draw();
     let theme = Theme::default();
     let panel = panel_rect(&theme, window());
-    let padding = theme.length(achart_draw::theme::LengthToken::LargeSpace);
+    let padding = theme.length(LengthToken::LargeSpace);
     let Some(Command::Clip { offset, rect, .. }) = frame.commands.get(2) else {
         panic!("the form's widgets in a clip: {:?}", frame.commands.get(2));
     };
@@ -933,11 +992,11 @@ fn the_form_sits_inside_the_panels_padding_and_its_caret_in_the_window() {
         )
     );
     assert_eq!(frame.text_area, None, "no field has focus");
-    app.click(control("colour"));
+    app.click(control("source"));
     let frame = app.draw();
     let tree = app.semantic();
-    let field = find(&tree, control("colour").0).expect("drawn").rect;
-    let area = frame.text_area.expect("the colour field has focus");
+    let field = find(&tree, control("source").0).expect("drawn").rect;
+    let area = frame.text_area.expect("the column field has focus");
     assert_eq!(
         (area.field.x, area.field.y, area.field.height),
         (field.x, field.y, field.height),
@@ -950,7 +1009,7 @@ fn the_form_sits_inside_the_panels_padding_and_its_caret_in_the_window() {
 }
 
 /// Where the test page puts its form.
-const PAGE: Rect = Rect {
+pub(super) const PAGE: Rect = Rect {
     x: 240.0,
     y: 60.0,
     width: 400.0,
@@ -960,11 +1019,16 @@ const PAGE: Rect = Rect {
 /// Where a form in [`PAGE`] is laid out: 4 pixels further out on each side, one `width.focus` for
 /// the form's focus ring and one for its scroll area's.
 fn drawn_page() -> Rect {
+    drawn(PAGE)
+}
+
+/// The same for a form in `area`.
+pub(super) fn drawn(area: Rect) -> Rect {
     Rect {
-        x: PAGE.x - 4.0,
-        y: PAGE.y - 4.0,
-        width: PAGE.width + 8.0,
-        height: PAGE.height + 8.0,
+        x: area.x - 4.0,
+        y: area.y - 4.0,
+        width: area.width + 8.0,
+        height: area.height + 8.0,
     }
 }
 
@@ -989,7 +1053,7 @@ fn a_form_in_a_page_draws_only_its_sections() {
     };
     let shown = texts(&frame.commands);
     let first = shown.iter().find(|text| !text.is_empty());
-    assert_eq!(first.map(String::as_str), Some("Inputs"));
+    assert_eq!(first.map(String::as_str), Some("Period"), "a primary field");
     for left_out in ["Moving average", "Your defaults", "Advanced"] {
         assert!(!shown.iter().any(|text| text == left_out), "{left_out}");
     }
@@ -1064,6 +1128,116 @@ fn a_form_keeps_room_for_its_themes_focus_ring() {
     assert!((screen.height - 86.0).abs() < 0.01, "{}", screen.height);
 }
 
+/// Where `commands` write `label`, and how large.
+fn text_of(commands: &[Command], label: &str) -> Option<(Point, Length)> {
+    leaves(commands).into_iter().find_map(|command| {
+        if let Command::Text {
+            content,
+            origin,
+            size,
+            ..
+        } = command
+            && content == label
+        {
+            Some((*origin, *size))
+        } else {
+            None
+        }
+    })
+}
+
+#[test]
+fn primary_fields_come_first_then_each_section_under_its_name() {
+    let mut app = App::new();
+    // A primary field that its section lists last.
+    app.schema.groups[1].fields[1].importance = Importance::Primary;
+    let form = app.form();
+    let mut screen = SettingsScreen::new();
+    let frame = screen.draw_in(&plain(&form), &app.theme, PAGE, measure());
+    let labels = [
+        "Period",
+        "Source",
+        "Line",
+        "Inputs",
+        "Price",
+        "Bands",
+        "Band width",
+        "Style",
+        "Colour",
+    ];
+    let mut shown = texts(&frame.commands);
+    shown.retain(|text| labels.contains(&text.as_str()));
+    assert_eq!(shown, labels);
+
+    let size_of = |label| text_of(&frame.commands, label).map(|(_, size)| size);
+    let pixels = |token| Some(Length::Pixels(app.theme.length(token)));
+    assert_eq!(size_of("Period"), pixels(LengthToken::TextLg));
+    assert_eq!(size_of("Price"), pixels(LengthToken::TextMd));
+    assert_eq!(size_of("Inputs"), pixels(LengthToken::TextSm));
+    let y_of = |label| text_of(&frame.commands, label).map(|(origin, _)| origin.y);
+    let dividers: Vec<f32> = leaves(&frame.commands)
+        .into_iter()
+        .filter_map(|command| {
+            if let Command::Segments { stroke, segments } = command
+                && stroke.color == Paint::Token(ColorToken::Divider)
+                && let [[from, to]] = segments.as_slice()
+                && (from.y - to.y).abs() < 0.01
+            {
+                Some(from.y)
+            } else {
+                None
+            }
+        })
+        .collect();
+    let [divider] = dividers.as_slice() else {
+        panic!("one line, between the two sections: {dividers:?}");
+    };
+    assert!(y_of("Band width") < Some(*divider));
+    assert!(Some(*divider) < y_of("Style"));
+}
+
+#[test]
+fn a_form_of_primary_fields_shows_no_section_names() {
+    let mut app = App::new();
+    for group in &mut app.schema.groups {
+        for field in &mut group.fields {
+            field.importance = Importance::Primary;
+        }
+    }
+    let shown = app.texts();
+    assert!(shown.contains(&"Name".to_owned()), "{shown:?}");
+    assert!(!shown.contains(&"Inputs".to_owned()), "{shown:?}");
+}
+
+#[test]
+fn only_a_few_short_options_go_side_by_side() {
+    let options = |labels: &[&str]| -> Vec<Choice> {
+        labels
+            .iter()
+            .map(|&label| Choice {
+                value: label.into(),
+                label: label.into(),
+            })
+            .collect()
+    };
+    for (labels, side_by_side) in [
+        (&["One"][..], false),
+        (&["SMA", "EMA"], true),
+        (&["SMA", "EMA", "WMA", "VWMA"], true),
+        (&["Open", "High", "Low", "Typical"], true),
+        (&["Open", "High", "Low", "Typically"], false),
+        (&["A", "B", "C", "D", "E"], false),
+        (&["Twelve chars", "Twelve chars"], true),
+        (&["Thirteen char", "Twelve chars"], false),
+    ] {
+        assert_eq!(
+            fits_side_by_side(&options(labels)),
+            side_by_side,
+            "{labels:?}"
+        );
+    }
+}
+
 #[test]
 fn labels_and_controls_start_at_the_same_place_in_every_section() {
     let app = App::new();
@@ -1078,13 +1252,16 @@ fn labels_and_controls_start_at_the_same_place_in_every_section() {
     let near = |a: f32, b: f32| (a - b).abs() < 0.01;
     // A mark, a label of 15.4 text sizes of 12 pixels, and two gaps.
     let controls = PAGE.x + 16.0 + 185.0 + 2.0 * 4.0;
-    let mut last_middle = None;
-    for name in ["period", "source", "price", "bands", "width"] {
-        let rect = find(&tree, control(name).0).expect("drawn").rect;
-        assert!(near(rect.x, controls), "{name}: {rect:?}");
-        let middle = rect.y + rect.height / 2.0;
-        if let Some(last) = last_middle.replace(middle) {
-            assert!(near(middle - last, 40.0), "{name}: {last} to {middle}");
+    let grids: [&[&str]; 2] = [&["period", "source"], &["price", "bands", "width"]];
+    for grid in grids {
+        let mut last_middle = None;
+        for name in grid {
+            let rect = find(&tree, control(name).0).expect("drawn").rect;
+            assert!(near(rect.x, controls), "{name}: {rect:?}");
+            let middle = rect.y + rect.height / 2.0;
+            if let Some(last) = last_middle.replace(middle) {
+                assert!(near(middle - last, 40.0), "{name}: {last} to {middle}");
+            }
         }
     }
     let line = find(&tree, control("line").0).expect("in the next section");
@@ -1092,10 +1269,10 @@ fn labels_and_controls_start_at_the_same_place_in_every_section() {
 }
 
 #[test]
-fn a_reset_or_a_note_moves_no_control_in_a_narrow_form() {
+fn a_dot_or_a_note_moves_no_control_in_a_narrow_form() {
     let mut app = App::new();
     let page = Rect {
-        width: 440.0,
+        width: 400.0,
         ..PAGE
     };
     // One in each section, beside controls of different widths.
@@ -1126,27 +1303,139 @@ fn a_reset_or_a_note_moves_no_control_in_a_narrow_form() {
 }
 
 #[test]
-fn resets_line_up_from_section_to_section() {
+fn a_dot_sits_before_its_control_in_the_middle_of_the_row() {
+    let mut app = App::new();
+    app.settings = Settings::new().with("line", "dotted");
+    let tree = app.semantic();
+    let rect = |key: achart_ui::Key| find(&tree, key.0).expect("drawn").rect;
+    let dot = rect(key_of("line", Part::Origin));
+    let line = rect(control("line"));
+    assert!(dot.x < line.x, "{dot:?} and {line:?}");
+    let middle = |rect: Rect| rect.y + rect.height / 2.0;
+    assert!((middle(dot) - middle(line)).abs() < 0.01);
+}
+
+#[test]
+fn a_dot_on_a_field_that_doesnt_apply_is_faint_and_still_opens_its_card() {
+    let mut app = App::new();
+    app.settings = Settings::new().with("width", 1.0);
+    let faint = Paint::Token(ColorToken::TextFaint);
+    assert!(has_fill(&app.draw().commands, faint));
+    app.settings = app.settings.clone().with("bands", true);
+    assert!(!has_fill(&app.draw().commands, faint), "it applies now");
+    app.settings = Settings::new().with("width", 1.0);
+    let edits = app.click(key_of("width", Part::Origin));
+    assert!(
+        matches!(edits.as_slice(), [FormEdit::Origin { field, .. }] if field == "width"),
+        "{edits:?}"
+    );
+}
+
+#[test]
+fn a_tap_on_a_dot_sends_what_was_typed_first() {
+    let mut app = App::new();
+    app.input = None;
+    app.settings = Settings::new().with("source", "high");
+    let form = SettingsForm::new(&app.schema, &app.settings, None);
+    let context = plain(&form);
+    // Low enough that the form scrolls, so the tap acts when the finger lifts.
+    let low = Rect {
+        height: 120.0,
+        ..PAGE
+    };
+    let mut screen = SettingsScreen::new();
+    screen.ui.set_focus(Some(control("source")));
+    screen.kept.drafts.insert("source".into(), "low".into());
+    screen.draw_in(&context, &app.theme, low, measure());
+    let drawn = Rect {
+        height: low.height + 8.0,
+        ..drawn_page()
+    };
+    let tree = semantic_in(&screen, &context, &app.theme, drawn);
+    let dot = find(&tree, key_of("source", Part::Origin).0)
+        .expect("drawn")
+        .rect;
+    let mut edits = Vec::new();
+    for phase in [
+        achart_draw::input::TouchPhase::Started,
+        achart_draw::input::TouchPhase::Ended,
+    ] {
+        let touch = Input::Touch(achart_draw::input::TouchEvent {
+            phase,
+            finger: 1,
+            point: Point::new(dot.x + 4.0, dot.y + 4.0),
+        });
+        edits.extend(screen.input(&context, &touch, &app.theme, measure()).edits);
+    }
+    assert!(
+        matches!(edits.as_slice(), [FormEdit::Set { value, .. }, FormEdit::Origin { .. }]
+            if *value == Setting::Str("low".into())),
+        "{edits:?}"
+    );
+}
+
+#[test]
+fn the_anchor_of_a_dot_scrolled_away_is_at_the_forms_edge() {
     let mut app = App::new();
     app.settings = Settings::new()
         .with("period", 15_i64)
         .with("line", "dotted");
     let form = app.form();
-    let page = Rect {
-        width: 500.0,
+    let context = plain(&form);
+    let low = Rect {
+        height: 120.0,
         ..PAGE
     };
-    let tree = semantic_in(&app.screen, &plain(&form), &app.theme, page);
-    let reset = |name| {
-        let key = key_of(name, Part::Reset);
-        find(&tree, key.0).expect("a reset").rect.x
+    let mut screen = SettingsScreen::new();
+    let mut anchor_of = |name, scrolled: f32| {
+        screen.draw_in(&context, &app.theme, low, measure());
+        let wheel = Input::Wheel(achart_draw::input::WheelEvent {
+            point: Point::new(low.x + 50.0, low.y + 50.0),
+            delta: achart_draw::input::WheelDelta::Pixels {
+                x: 0.0,
+                y: -scrolled,
+            },
+            modifiers: Modifiers::default(),
+        });
+        screen.input(&context, &wheel, &app.theme, measure());
+        screen.ui.set_focus(Some(key_of(name, Part::Origin)));
+        let enter = Input::Key(KeyEvent {
+            key: KeyName::Named(NamedKey::Enter),
+            unmodified: KeyName::Named(NamedKey::Enter),
+            state: KeyState::Pressed,
+            modifiers: Modifiers::default(),
+        });
+        let edits = screen.input(&context, &enter, &app.theme, measure()).edits;
+        let [FormEdit::Origin { anchor, .. }] = edits.as_slice() else {
+            panic!("the dot of {name}: {edits:?}");
+        };
+        *anchor
     };
-    assert!(
-        (reset("period") - reset("line")).abs() < 0.01,
-        "{} and {}",
-        reset("period"),
-        reset("line")
-    );
+    // The form is drawn from 4 above the page's area to 4 below it, and its scroll area ends 4
+    // before that.
+    let below = anchor_of("line", 0.0);
+    let bottom = PAGE.y - 4.0 + 120.0 + 4.0;
+    assert!((below.y + below.height - bottom).abs() < 0.01, "{below:?}");
+    let above = anchor_of("period", 500.0);
+    assert!((above.y - (PAGE.y - 4.0)).abs() < 0.01, "{above:?}");
+}
+
+#[test]
+fn a_dot_drops_what_was_typed_and_refused() {
+    let mut app = App::new();
+    app.input = None;
+    app.settings = Settings::new().with("source", "high");
+    app.click(control("source"));
+    app.key(NamedKey::End);
+    for _ in 0.."high".len() {
+        app.key(NamedKey::Backspace);
+    }
+    app.key(NamedKey::Enter);
+    assert!(app.texts().contains(&"Must name a column".to_owned()));
+    app.click(key_of("source", Part::Origin));
+    let shown = app.texts();
+    assert!(shown.contains(&"close".to_owned()), "{shown:?}");
+    assert!(!shown.contains(&"Must name a column".to_owned()));
 }
 
 #[test]
@@ -1194,7 +1483,7 @@ fn a_press_on_the_apps_page_sends_what_was_typed() {
     let tree = semantic_in(&screen, &context, &app.theme, drawn_page());
     let period = find(&tree, control("period").0).expect("drawn").rect;
     let press = |point| pointer(PointerAction::Pressed(MouseButton::Primary), point);
-    let on_field = press(Point::new(period.x + 6.0, period.y + 6.0));
+    let on_field = press(Point::new(period.x + 30.0, period.y + 6.0));
     screen.input(&context, &on_field, &app.theme, measure());
     let typed = TextEvent::Commit("1".into());
     screen.text(&context, &typed, &app.theme, measure());
@@ -1320,10 +1609,7 @@ fn refused_edits(app: &App) -> Vec<FormEdit> {
                 .flat_map(|group| &group.fields)
                 .find(|known| known.name == *field)
                 .is_none_or(|known| known.check(Some(value)).is_err()),
-            FormEdit::Reset { .. }
-            | FormEdit::Target(_)
-            | FormEdit::PickColour { .. }
-            | FormEdit::Close => false,
+            FormEdit::Origin { .. } | FormEdit::Target(_) | FormEdit::Close => false,
         })
         .cloned()
         .collect()
@@ -1440,50 +1726,51 @@ fn a_value_a_widget_sends_goes_through_the_fields_check() {
 
 #[test]
 fn escape_drops_a_typed_draft_before_it_closes_the_form() {
-    for name in ["colour", "source"] {
-        let mut app = App::new();
-        app.input = None;
-        app.click(control(name));
-        app.key(NamedKey::End);
-        app.text("zz");
-        let before = app.texts();
-        assert!(
-            before.iter().any(|text| text.ends_with("zz")),
-            "{name}: the draft shows: {before:?}"
-        );
-        let response = app.key(NamedKey::Escape);
-        assert!(response.used && response.redraw, "{name}: Escape is taken");
-        assert_eq!(app.edits, [], "{name}: the draft is dropped, not sent");
-        let after = app.texts();
-        assert!(
-            !after.iter().any(|text| text.ends_with("zz")),
-            "{name}: the field shows its value again: {after:?}"
-        );
-        assert_eq!(
-            app.screen.ui.focus(),
-            Some(control(name)),
-            "{name}: and keeps the focus"
-        );
-        app.key(NamedKey::Escape);
-        assert_eq!(app.edits, [FormEdit::Close], "{name}: the next one closes");
-    }
+    let mut app = App::new();
+    app.input = None;
+    app.click(control("source"));
+    app.key(NamedKey::End);
+    app.text("zz");
+    let before = app.texts();
+    assert!(
+        before.iter().any(|text| text.ends_with("zz")),
+        "the draft shows: {before:?}"
+    );
+    let response = app.key(NamedKey::Escape);
+    assert!(response.used && response.redraw, "Escape is taken");
+    assert_eq!(app.edits, [], "the draft is dropped, not sent");
+    let after = app.texts();
+    assert!(
+        !after.iter().any(|text| text.ends_with("zz")),
+        "the field shows its value again: {after:?}"
+    );
+    assert_eq!(
+        app.screen.ui.focus(),
+        Some(control("source")),
+        "and keeps the focus"
+    );
+    app.key(NamedKey::Escape);
+    assert_eq!(app.edits, [FormEdit::Close], "the next one closes");
 }
 
 #[test]
 fn escape_drops_a_refused_draft_and_its_warning() {
     let mut app = App::new();
-    app.click(control("colour"));
+    app.input = None;
+    app.click(control("source"));
     app.key(NamedKey::End);
-    app.text("zz");
+    for _ in 0.."close".len() {
+        app.key(NamedKey::Backspace);
+    }
     app.key(NamedKey::Enter);
     assert!(
-        app.texts().iter().any(|text| text.starts_with("Must be")),
+        app.texts().iter().any(|text| text.starts_with("Must name")),
         "the draft is refused"
     );
     app.key(NamedKey::Escape);
     let shown = app.texts();
     assert!(
-        !shown.iter().any(|text| text.starts_with("Must be")),
+        !shown.iter().any(|text| text.starts_with("Must name")),
         "the warning goes with it: {shown:?}"
     );
     assert_eq!(app.edits, []);
@@ -1520,10 +1807,7 @@ fn colour_and_line_style_fields_accept_oklch_engine_tokens_and_own_plugin_tokens
         .screen
         .draw(&plain(&form), &app.theme, window(), measure());
     assert!(
-        has_fill(
-            &drawn.commands,
-            Paint::Token(achart_draw::theme::ColorToken::Series2)
-        ),
+        has_fill(&drawn.commands, Paint::Token(ColorToken::Series2)),
         "swatch renders colour token paint"
     );
 
@@ -1573,13 +1857,16 @@ fn response_cursors_map_to_abi_cursors() {
         ),
     ];
     for (ui_cursor, expected) in cases {
-        let applied = super::Applied::from(achart_ui::Response {
-            messages: Vec::new(),
-            used: false,
-            redraw: false,
-            cursor: ui_cursor,
-            copied: None,
-        });
+        let applied = super::Applied::new(
+            achart_ui::Response {
+                messages: Vec::new(),
+                used: false,
+                redraw: false,
+                cursor: ui_cursor,
+                copied: None,
+            },
+            &mut |_| None,
+        );
         assert_eq!(applied.cursor, expected, "{ui_cursor:?}");
     }
 }

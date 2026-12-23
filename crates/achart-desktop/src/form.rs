@@ -7,24 +7,30 @@
 //! [`FormEdit`]s, which the app makes with [`Host::set_layer_value`](crate::Host) or
 //! [`Preferences`](crate::Preferences) and then builds the form again.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
+use achart_abi::manifest::valid_id;
 use achart_abi::panel::{Cursor, TextArea};
-use achart_abi::settings_schema::{FieldKind, Importance, LineStyle, Problem};
+use achart_abi::settings_schema::{Choice, FieldKind, Importance, LineStyle, Problem};
 use achart_core::Setting;
 use achart_draw::input::{Input, Key as KeyName, KeyState, NamedKey, TextEvent};
 use achart_draw::text::Measure;
 use achart_draw::theme::{ColorToken, LengthToken, Lengths, Theme};
-use achart_draw::{Command, Paint, Point, Rect};
+use achart_draw::{Color, Command, Paint, Point, Rect};
 use achart_host::{FormEntry, SettingsForm, Source, TargetState};
 use achart_ui::{
-    Area, Axis, Button, ButtonKind, CheckLook, Checkbox, Choices, FieldLook, Gap, Grid, Handler,
-    Key, NumberField, RowHeight, Scroll, Stack, Swatch, TextField, TextStyle, Track, Ui, Widget,
+    Area, Axis, CardPlace, CheckLook, Checkbox, Choices, Dot, FieldLook, Gap, Grid, Handler, Key,
+    NumberField, RowHeight, Scroll, Stack, SwatchField, TextField, TextStyle, Track, Ui, Widget,
 };
 
 use crate::LogicalSize;
 use crate::host::{LayerTarget, TargetScope, Variant};
 use crate::trust::{fill, outline, panel_rect, translated};
+
+use picker::{Colours, Picked, Picker};
+
+mod picker;
 
 /// A settings form as the host built it, with what it shows beside its fields: its title,
 /// and the layers of the stack the user may edit, with the one it edits now.
@@ -56,20 +62,27 @@ pub enum FormEdit {
         /// Its new value.
         value: Setting,
     },
-    /// Take `field` out of the layer the form edits, so the layers below give it, as
-    /// [`Host::set_layer_value`](crate::Host::set_layer_value) with `None`.
-    Reset {
+    /// Say where the value of `field` was set, and offer to reset it: the user pressed the dot
+    /// that marks a value a layer set.
+    ///
+    /// The app opens a card beside `anchor`. Its reset is
+    /// [`Host::set_layer_value`](crate::Host::set_layer_value) with `None`, which takes the value
+    /// out of the layer the form edits. An app without a card can reset at once if that layer
+    /// holds the value ([`FormEntry::own`]).
+    ///
+    /// For a value of the [`Defaults`](TargetScope::Defaults) layer, that changes only the
+    /// workspace's copy of your defaults. An app that keeps them in its preferences resets them
+    /// there too, with [`Host::set_your_defaults`](crate::Host::set_your_defaults), or the value
+    /// comes back.
+    Origin {
         /// The setting's name.
         field: String,
+        /// Where the dot is, in the window's pixels. A dot scrolled out of the form, which a key
+        /// can still press, is at the form's nearer edge.
+        anchor: Rect,
     },
     /// Edit the layer at this index of [`FormContext::targets`] instead.
     Target(usize),
-    /// Open a colour picker for `field`. The picker sends the colour back as a
-    /// [`Set`](Self::Set). The user can also type the colour.
-    PickColour {
-        /// The setting's name.
-        field: String,
-    },
     /// Close the form.
     Close,
 }
@@ -77,7 +90,8 @@ pub enum FormEdit {
 /// What a settings form draws in a window.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FormFrame {
-    /// The draw list, in the window's pixels, with an open dropdown's list last.
+    /// The draw list, in the window's pixels, with an open dropdown's list or colour
+    /// picker last.
     pub commands: Vec<Command>,
     /// The focused text field and its caret, in the window's pixels, where the input method's
     /// window goes.
@@ -107,17 +121,20 @@ pub struct FormResponse {
 /// [`Preferences::pages`](crate::Preferences::pages).
 ///
 /// It keeps no values: each draw and each event takes the form as the host built it, so what
-/// it shows is what the stack resolves to. Each field shows the resolved value, a reset when
-/// the layer it edits holds a value of its own, the layer below that gave it one, the layer
-/// above that overrides it, and what is wrong with the layer's value or with what the user
-/// typed. Numbers, switches and choices send their value when the user sets it; text sends
-/// its value when the user presses Enter or leaves the field, and only if it fits the field.
-/// Tab and Shift+Tab move between the controls. Escape closes an open dropdown, then drops
-/// what was typed into the focused field, then closes the form.
+/// it shows is what the stack resolves to. Each field shows the resolved value, a dot when a
+/// layer set it, the layer above that overrides it, and what is wrong with the layer's value or
+/// with what the user typed. Numbers, switches and choices send their value when the user sets
+/// it; text sends its value when the user presses Enter or leaves the field, and only if it fits
+/// the field.
+/// Tab and Shift+Tab move between the controls. A colour opens a picker with the field's default,
+/// the theme's series colours and a field for a hex value. Escape closes an open dropdown or
+/// picker, then drops what was typed into the focused field, then closes the form.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SettingsScreen {
     ui: Ui,
     kept: Kept,
+    /// The colour picker, while one is open.
+    picker: Option<Picker>,
     /// Where the form's top left corner was at the last draw, in the window's pixels, as x
     /// and y.
     origin: (f32, f32),
@@ -130,7 +147,7 @@ pub struct SettingsScreen {
 struct Kept {
     /// Whether the advanced fields show.
     advanced: bool,
-    /// Text the user typed into a text, colour or column field and hasn't sent, by setting.
+    /// Text the user typed into a text or column field and hasn't sent, by setting.
     drafts: BTreeMap<String, String>,
     /// What is wrong with a draft the user tried to send, by setting.
     refused: BTreeMap<String, Problem>,
@@ -138,6 +155,15 @@ struct Kept {
     target: usize,
     /// What the last draw put around the fields, which input lays out the same way.
     chrome: Chrome,
+}
+
+/// How the user sent what they typed into a field.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sent {
+    /// They pressed Enter.
+    Enter,
+    /// They went elsewhere.
+    Left,
 }
 
 /// What a form draws around its fields.
@@ -156,7 +182,7 @@ enum Message<'f> {
     Set(&'f str, Setting),
     Draft(&'f str, String),
     Submit(&'f str),
-    Reset(&'f str),
+    Origin(&'f str),
     Pick(&'f str),
     Target(usize),
     Advanced(bool),
@@ -167,24 +193,20 @@ const SCROLL: Key = Key::named("settings.scroll");
 const TARGET: Key = Key::named("settings.target");
 const ADVANCED: Key = Key::named("settings.advanced");
 
-/// The columns of every section, so labels and controls line up from one page to the next: a space
-/// for a mark, which no row has yet (#903), then the label, the control, and its reset or where its
-/// value comes from. In 13 pixel text a label gets 200 pixels, so controls start 224 pixels in.
-/// The last column has room for a reset in every section, so a field that gets one keeps its
-/// place in a form of about 440 pixels or more. In a narrower one the labels start to give way.
-const COLUMNS: [Track; 4] = [
+/// The columns of every section, so labels and controls line up from one page to the next: the dot
+/// of a changed value, the label, and the control. In 13 pixel text a label gets 200 pixels, so
+/// controls start 224 pixels in. The last column also takes the width left, for a long note.
+const COLUMNS: [Track; 3] = [
     Track::Length(LengthToken::IconSize),
     Track::Ems(15.4),
     Track::Ems(16.0),
-    Track::Ems(4.0),
 ];
 
 /// The part of a field's row a key names.
 #[derive(Clone, Copy)]
 enum Part {
     Control = 1,
-    Reset = 2,
-    Swatch = 3,
+    Origin = 2,
 }
 
 /// The key of `part` of the row of the setting `name`.
@@ -226,7 +248,8 @@ impl SettingsScreen {
     ) -> FormFrame {
         self.kept.chrome = Chrome::Panel;
         let panel = panel_rect(theme, size);
-        let mut frame = self.draw_widgets(context, theme, inside(theme, panel), measure);
+        let places = (inside(theme, panel), panel);
+        let mut frame = self.draw_widgets(context, theme, places, measure);
         let behind = [
             fill(panel, ColorToken::Surface1),
             outline(panel, ColorToken::Border),
@@ -261,20 +284,21 @@ impl SettingsScreen {
             width: area.width + 2.0 * margin,
             height: area.height + 2.0 * margin,
         };
-        let mut frame = self.draw_widgets(context, theme, around, measure);
+        let mut frame = self.draw_widgets(context, theme, (around, around), measure);
         frame.height = (frame.height - 2.0 * margin).max(0.0);
         frame
     }
 
-    /// The form's widgets in `inner` of the window, clipped to it.
+    /// The form's widgets in `inner` of the window, clipped to it, and an open picker over them,
+    /// inside `room`.
     fn draw_widgets(
         &mut self,
         context: &FormContext<'_>,
         theme: &Theme,
-        inner: Rect,
+        (inner, room): (Rect, Rect),
         measure: &dyn Measure,
     ) -> FormFrame {
-        self.kept.follow(context.target);
+        self.follow(context.target);
         self.origin = (inner.x, inner.y);
         // The scroll area sits inside the room the widgets keep for a focus ring.
         let ring = theme.length(LengthToken::FocusWidth).max(0.0);
@@ -283,7 +307,8 @@ impl SettingsScreen {
         let area = Area {
             width: inner.width,
             height: inner.height,
-            focused: true,
+            // The picker has the focus while it is open.
+            focused: self.picker.is_none(),
         };
         let tree = tree(context, &self.kept, self.height);
         let frame = self.ui.view(&tree, area, &lengths, measure);
@@ -300,19 +325,62 @@ impl SettingsScreen {
         if let Some(popover) = frame.popover {
             commands.extend(translated(popover.commands, self.origin.0, self.origin.1));
         }
-        let moved = |rect: Rect| Rect {
-            x: rect.x + self.origin.0,
-            y: rect.y + self.origin.1,
-            ..rect
-        };
+        let mut text_area = frame.text_area.map(|area| TextArea {
+            field: self.in_window(area.field),
+            caret: self.in_window(area.caret),
+        });
+        if let Some(mut picker) = self.picker.take() {
+            let field = key_of(&picker.field, Part::Control);
+            let place = self.ui.rect_of(&tree, field, &lengths, measure);
+            // The picker goes with its field, as when the app hides it.
+            if let Some((place, colours)) = place.zip(colours_of(context.form, &picker.field)) {
+                let anchor = self.in_window(place);
+                let place = CardPlace { anchor, room };
+                let card = picker.view(colours, theme, place, measure);
+                commands.extend(card.commands);
+                text_area = card.text_area.map(|area| TextArea {
+                    field: area.field,
+                    caret: area.caret,
+                });
+                self.picker = Some(picker);
+            }
+        }
         FormFrame {
             commands,
-            text_area: frame.text_area.map(|area| TextArea {
-                field: moved(area.field),
-                caret: moved(area.caret),
-            }),
+            text_area,
             height: frame.height,
         }
+    }
+
+    /// Closes the picker and forgets what was typed when the form moves to another target.
+    fn follow(&mut self, target: usize) {
+        if self.kept.target != target {
+            self.picker = None;
+        }
+        self.kept.follow(target);
+    }
+
+    /// Gives an event to the open picker instead of the form, or returns `None` if none is open.
+    fn picker_event(
+        &mut self,
+        form: &SettingsForm<'_>,
+        event: impl FnOnce(&mut Picker, Colours<'_>) -> Picked,
+    ) -> Option<FormResponse> {
+        let mut picker = self.picker.take()?;
+        let colours = colours_of(form, &picker.field)?;
+        let outcome = event(&mut picker, colours);
+        let edit = outcome
+            .value
+            .and_then(|value| self.set(form, picker.field.clone(), Setting::Str(value)));
+        if !outcome.closed {
+            self.picker = Some(picker);
+        }
+        Some(FormResponse {
+            edits: edit.into_iter().collect(),
+            used: true,
+            redraw: outcome.redraw || outcome.closed,
+            cursor: panel_cursor(outcome.cursor),
+        })
     }
 
     /// Applies `input`, in the window's pixels, to the form as [`draw`](Self::draw) or
@@ -324,7 +392,13 @@ impl SettingsScreen {
         theme: &Theme,
         measure: &dyn Measure,
     ) -> FormResponse {
-        self.kept.follow(context.target);
+        self.follow(context.target);
+        let picked = self.picker_event(context.form, |picker, colours| {
+            picker.input(colours, input, theme, measure)
+        });
+        if let Some(response) = picked {
+            return response;
+        }
         let lengths = Lengths::from_theme(theme);
         let height = self.height;
         let input = self.local(input);
@@ -332,7 +406,8 @@ impl SettingsScreen {
         let response = {
             let tree = tree(context, &self.kept, height);
             let response = self.ui.input(&tree, &input, &lengths, measure);
-            Applied::from(response)
+            let mut place = |key| self.ui.rect_of(&tree, key, &lengths, measure);
+            Applied::new(response, &mut place)
         };
         let mut out = self.apply(context.form, response);
         // Leaving a field sends what the user typed into it.
@@ -377,14 +452,31 @@ impl SettingsScreen {
         theme: &Theme,
         measure: &dyn Measure,
     ) -> FormResponse {
-        self.kept.follow(context.target);
+        self.follow(context.target);
+        let picked = self.picker_event(context.form, |picker, colours| {
+            picker.text(colours, event, theme, measure)
+        });
+        if let Some(response) = picked {
+            return response;
+        }
         let lengths = Lengths::from_theme(theme);
         let height = self.height;
         let response = {
             let tree = tree(context, &self.kept, height);
-            Applied::from(self.ui.text(&tree, event, &lengths, measure))
+            let response = self.ui.text(&tree, event, &lengths, measure);
+            // Text presses no dot.
+            Applied::new(response, &mut |_| None)
         };
         self.apply(context.form, response)
+    }
+
+    /// `rect`, in the form's pixels, moved into the window's.
+    fn in_window(&self, rect: Rect) -> Rect {
+        Rect {
+            x: rect.x + self.origin.0,
+            y: rect.y + self.origin.1,
+            ..rect
+        }
     }
 
     /// `input` moved into the form's pixels.
@@ -417,13 +509,21 @@ impl SettingsScreen {
                     self.kept.refused.remove(&field);
                     self.kept.drafts.insert(field, text);
                 }
-                Owned::Submit(field) => edits.extend(self.submit(form, &field)),
-                Owned::Reset(field) => {
+                Owned::Submit(field) => edits.extend(self.submit(form, &field, Sent::Enter)),
+                Owned::Origin(field, anchor) => {
+                    // A tap in a form that scrolls leaves the field and presses the dot at once.
+                    edits.extend(self.submit(form, &field, Sent::Left));
                     self.kept.drafts.remove(&field);
                     self.kept.refused.remove(&field);
-                    edits.push(FormEdit::Reset { field });
+                    let y = anchor.y.min(self.height - anchor.height).max(0.0);
+                    let anchor = self.in_window(Rect { y, ..anchor });
+                    edits.push(FormEdit::Origin { field, anchor });
                 }
-                Owned::Pick(field) => edits.push(FormEdit::PickColour { field }),
+                Owned::Pick(field) => {
+                    self.ui.cancel_press();
+                    self.picker =
+                        colours_of(form, &field).map(|colours| Picker::new(field.clone(), colours));
+                }
                 Owned::Target(index) => edits.push(FormEdit::Target(index)),
                 Owned::Advanced(on) => self.kept.advanced = on,
             }
@@ -455,11 +555,11 @@ impl SettingsScreen {
             .map(|entry| entry.field.name.as_str())
             .find(|name| key_of(name, Part::Control) == left)?
             .to_owned();
-        self.submit(form, &name)
+        self.submit(form, &name, Sent::Left)
     }
 
     /// Sends the draft of `field` if it fits, or keeps it with what is wrong with it.
-    fn submit(&mut self, form: &SettingsForm<'_>, field: &str) -> Option<FormEdit> {
+    fn submit(&mut self, form: &SettingsForm<'_>, field: &str, sent: Sent) -> Option<FormEdit> {
         let draft = self.kept.drafts.get(field)?;
         let entry = entries(form).find(|entry| entry.field.name == field)?;
         let value = Setting::Str(draft.trim().to_owned());
@@ -469,7 +569,10 @@ impl SettingsScreen {
         }
         self.kept.drafts.remove(field);
         self.kept.refused.remove(field);
-        (value != entry.value).then(|| FormEdit::Set {
+        // Enter also sets the value shown in a layer that doesn't hold it. Leaving the field
+        // doesn't, since the user may have taken an edit back.
+        let confirms = sent == Sent::Enter && !is_held(entry);
+        (value != entry.value || confirms).then(|| FormEdit::Set {
             field: field.to_owned(),
             value,
         })
@@ -493,7 +596,8 @@ enum Owned {
     Set(String, Setting),
     Draft(String, String),
     Submit(String),
-    Reset(String),
+    /// The dot's field, and where the dot is in the form's pixels.
+    Origin(String, Rect),
     Pick(String),
     Target(usize),
     Advanced(bool),
@@ -507,22 +611,28 @@ struct Applied {
     cursor: Cursor,
 }
 
-impl From<achart_ui::Response<Message<'_>>> for Applied {
-    fn from(response: achart_ui::Response<Message<'_>>) -> Self {
+impl Applied {
+    /// Copies `response` out of the tree it borrows. `place` gives a widget's rectangle by its
+    /// key, which a pressed dot's message carries. If it finds no dot, the message is dropped.
+    fn new(
+        response: achart_ui::Response<Message<'_>>,
+        place: &mut dyn FnMut(Key) -> Option<Rect>,
+    ) -> Self {
+        let owned = |message| {
+            Some(match message {
+                Message::Set(field, value) => Owned::Set(field.to_owned(), value),
+                Message::Draft(field, text) => Owned::Draft(field.to_owned(), text),
+                Message::Submit(field) => Owned::Submit(field.to_owned()),
+                Message::Origin(field) => {
+                    Owned::Origin(field.to_owned(), place(key_of(field, Part::Origin))?)
+                }
+                Message::Pick(field) => Owned::Pick(field.to_owned()),
+                Message::Target(index) => Owned::Target(index),
+                Message::Advanced(on) => Owned::Advanced(on),
+            })
+        };
         Self {
-            messages: response
-                .messages
-                .into_iter()
-                .map(|message| match message {
-                    Message::Set(field, value) => Owned::Set(field.to_owned(), value),
-                    Message::Draft(field, text) => Owned::Draft(field.to_owned(), text),
-                    Message::Submit(field) => Owned::Submit(field.to_owned()),
-                    Message::Reset(field) => Owned::Reset(field.to_owned()),
-                    Message::Pick(field) => Owned::Pick(field.to_owned()),
-                    Message::Target(index) => Owned::Target(index),
-                    Message::Advanced(on) => Owned::Advanced(on),
-                })
-                .collect(),
+            messages: response.messages.into_iter().filter_map(owned).collect(),
             used: response.used,
             redraw: response.redraw,
             cursor: panel_cursor(response.cursor),
@@ -551,13 +661,38 @@ fn inside(theme: &Theme, panel: Rect) -> Rect {
     }
 }
 
+/// Whether the layer the form edits holds the value that `entry` shows, so that setting it again
+/// changes nothing. Otherwise another layer or the default gives it, or the layer's own value
+/// doesn't fit.
+fn is_held(entry: &FormEntry<'_>) -> bool {
+    entry.own && entry.problem.is_none() && entry.overridden_by.is_none()
+}
+
+/// The colours of `field`, if `form` has a colour called that which the user can change.
+fn colours_of<'f>(form: &'f SettingsForm<'_>, field: &str) -> Option<Colours<'f>> {
+    if form.target != TargetState::Editable {
+        return None;
+    }
+    let entry = entries(form).find(|entry| entry.field.name == field && entry.applies)?;
+    let (FieldKind::Colour { default }, Setting::Str(value)) = (&entry.field.kind, &entry.value)
+    else {
+        return None;
+    };
+    let held = is_held(entry);
+    Some(Colours {
+        value,
+        default,
+        held,
+    })
+}
+
 /// Every entry of `form`, section by section.
 fn entries<'f, 'a>(form: &'f SettingsForm<'a>) -> impl Iterator<Item = &'f FormEntry<'a>> {
     form.sections.iter().flat_map(|section| &section.entries)
 }
 
-/// The form's tree: a scroll area `height` pixels tall holding its [`header`] and a grid of
-/// each section's fields.
+/// The form's tree: a scroll area `height` pixels tall holding its [`header`], a grid of every
+/// section's primary fields, then a grid for each section's other fields, headed by its name.
 fn tree<'f>(context: &'f FormContext<'_>, kept: &'f Kept, height: f32) -> Widget<'f, Message<'f>> {
     let form = context.form;
     let editable = form.target == TargetState::Editable;
@@ -566,37 +701,53 @@ fn tree<'f>(context: &'f FormContext<'_>, kept: &'f Kept, height: f32) -> Widget
     if !header.is_empty() {
         column.push(stack(Axis::Column, Gap::Medium, header));
     }
+    let is_primary = |entry: &FormEntry<'_>| entry.field.importance == Importance::Primary;
+    let primary: Vec<_> = entries(form)
+        .filter(|entry| is_primary(entry))
+        .flat_map(|entry| row(entry, context, kept, editable))
+        .collect();
+    if !primary.is_empty() {
+        column.push(grid(primary));
+    }
+    let mut sections = Vec::new();
     for section in &form.sections {
         let shown: Vec<&FormEntry<'_>> = section
             .entries
             .iter()
+            .filter(|entry| !is_primary(entry))
             .filter(|entry| kept.advanced || entry.field.importance != Importance::Advanced)
             .collect();
         if shown.is_empty() {
             continue;
         }
-        let heading = Widget::styled(section.label, TextStyle::Muted);
-        let mut cells = vec![
-            Widget::text(""),
-            heading,
-            Widget::text(""),
-            Widget::text(""),
-        ];
+        if !sections.is_empty() {
+            sections.push(Widget::Divider);
+        }
+        let heading = Widget::styled(section.label, TextStyle::SmallStrong);
+        let mut cells = vec![Widget::text(""), heading, Widget::text("")];
         for entry in shown {
             cells.extend(row(entry, context, kept, editable));
         }
-        column.push(Widget::Grid(Grid {
-            columns: COLUMNS.len(),
-            widths: COLUMNS.to_vec(),
-            rows: RowHeight::Control(Gap::Small),
-            gap: Gap::Small,
-            children: cells,
-        }));
+        sections.push(grid(cells));
+    }
+    if !sections.is_empty() {
+        column.push(stack(Axis::Column, Gap::Medium, sections));
     }
     Widget::Scroll(Scroll {
         key: SCROLL,
         height,
         child: Box::new(stack(Axis::Column, Gap::Large, column)),
+    })
+}
+
+/// A grid of `cells` in [`COLUMNS`].
+fn grid<'f>(cells: Vec<Widget<'f, Message<'f>>>) -> Widget<'f, Message<'f>> {
+    Widget::Grid(Grid {
+        columns: COLUMNS.len(),
+        widths: COLUMNS.to_vec(),
+        rows: RowHeight::Control(Gap::Small),
+        gap: Gap::Small,
+        children: cells,
     })
 }
 
@@ -663,33 +814,29 @@ fn row<'f>(
     let field = entry.field;
     let name = field.name.as_str();
     let enabled = editable && entry.applies;
-    let label_style = if entry.applies {
-        TextStyle::Body
+    let label_style = match (entry.applies, field.importance) {
+        (false, _) => TextStyle::Muted,
+        (true, Importance::Primary) => TextStyle::Lead,
+        (true, Importance::Secondary | Importance::Advanced) => TextStyle::Body,
+    };
+    // A value of the layer's own that doesn't fit isn't the source, but still needs its dot.
+    let is_set = entry.own || matches!(entry.source, Source::Layer(_));
+    let dot = if is_set {
+        Widget::Dot(Dot {
+            key: key_of(name, Part::Origin),
+            label: format!("{}, changed", field.label).into(),
+            faint: !entry.applies,
+            on_press: editable.then_some(Message::Origin(name)),
+        })
     } else {
-        TextStyle::Muted
+        Widget::text("")
     };
     let mut cells = vec![
-        Widget::text(""),
+        dot,
         Widget::styled(field.label.as_str(), label_style),
         control(entry, kept, enabled),
     ];
     let label_of = |index: usize| context.targets.get(index).map(String::as_str);
-    // A value of the target's own has a reset. One from a layer above it says so below, and
-    // one from a layer below names it.
-    let side = match (entry.own, entry.overridden_by, entry.source) {
-        (true, _, _) => Widget::Button(Button {
-            key: key_of(name, Part::Reset),
-            label: "Reset".into(),
-            icon: achart_ui::ButtonIcon::None,
-            kind: ButtonKind::Quiet,
-            on_press: editable.then_some(Message::Reset(name)),
-        }),
-        (false, None, Source::Layer(index)) => {
-            Widget::styled(label_of(index).unwrap_or_default(), TextStyle::Muted)
-        }
-        (false, Some(_), _) | (false, None, Source::Base) => Widget::text(""),
-    };
-    cells.push(side);
     let problem = kept
         .refused
         .get(name)
@@ -704,13 +851,13 @@ fn row<'f>(
             .map(|layer| Widget::styled(format!("Overridden by {layer}"), TextStyle::Muted))
     };
     if let Some(note) = note {
-        cells.extend([Widget::text(""), Widget::text(""), note, Widget::text("")]);
+        cells.extend([Widget::text(""), Widget::text(""), note]);
     }
     cells
 }
 
 /// The widget that edits `entry`'s value: a number field, a switch, a text field, a dropdown,
-/// a segmented control, or a swatch with a text field.
+/// a segmented control, or a colour that opens a picker.
 fn control<'f>(entry: &'f FormEntry<'_>, kept: &'f Kept, enabled: bool) -> Widget<'f, Message<'f>> {
     match &entry.field.kind {
         FieldKind::Int {
@@ -729,16 +876,23 @@ fn control<'f>(entry: &'f FormEntry<'_>, kept: &'f Kept, enabled: bool) -> Widge
         } => f64_field(entry, (*min, *max, *step), unit, enabled),
         FieldKind::Bool { .. } => switch(entry, enabled),
         FieldKind::Choice { options, .. } => {
-            let labels = options.iter().map(|option| option.label.as_str());
-            let values: Vec<&str> = options.iter().map(|option| option.value.as_str()).collect();
-            dropdown(entry, labels.collect(), values, enabled)
+            let labels = options.iter().map(|option| option.label.as_str().into());
+            let values = options.iter().map(|option| option.value.as_str());
+            let choices = choices(entry, labels.collect(), values.collect(), enabled);
+            if fits_side_by_side(options) {
+                Widget::Segmented(choices)
+            } else {
+                Widget::Dropdown(choices)
+            }
         }
         FieldKind::LineStyle { .. } => line_style(entry, enabled),
         FieldKind::Column { .. } if !entry.columns.is_empty() => {
-            dropdown(entry, entry.columns.clone(), entry.columns.clone(), enabled)
+            let labels = entry.columns.iter().map(|column| in_words(column).into());
+            let choices = choices(entry, labels.collect(), entry.columns.clone(), enabled);
+            Widget::Dropdown(choices)
         }
         FieldKind::Text { .. } | FieldKind::Column { .. } => text_field(entry, kept, enabled),
-        FieldKind::Colour { .. } => colour(entry, kept, enabled),
+        FieldKind::Colour { .. } => colour(entry, enabled),
     }
 }
 
@@ -807,22 +961,35 @@ fn switch<'f>(entry: &'f FormEntry<'_>, enabled: bool) -> Widget<'f, Message<'f>
     })
 }
 
-/// A dropdown of `labels` for a setting that holds one of `values`, in the same order. A value
-/// that isn't among them chooses none.
-fn dropdown<'f>(
+/// Whether a form shows `options` side by side: two to four whose labels are short enough
+/// together. Others go in a dropdown, which stays as wide as the other controls.
+fn fits_side_by_side(options: &[Choice]) -> bool {
+    /// The most characters that fit the controls' column, at 13 pixel text.
+    const MOST_CHARS: usize = 30;
+    /// The padding of an option, in characters.
+    const PADDING: usize = 3;
+    let chars = options
+        .iter()
+        .map(|option| option.label.chars().count() + PADDING);
+    matches!(options.len(), 2..=4) && chars.sum::<usize>() <= MOST_CHARS
+}
+
+/// What a dropdown or segmented control needs for a setting that holds one of `values`, shown as
+/// `labels` in the same order. A value that isn't among them chooses none.
+fn choices<'f>(
     entry: &'f FormEntry<'_>,
-    labels: Vec<&'f str>,
+    labels: Vec<Cow<'f, str>>,
     values: Vec<&'f str>,
     enabled: bool,
-) -> Widget<'f, Message<'f>> {
+) -> Choices<'f, Message<'f>> {
     let name = entry.field.name.as_str();
     let selected = values
         .iter()
         .position(|value| matches!(&entry.value, Setting::Str(held) if held == value))
         .unwrap_or(values.len());
-    Widget::Dropdown(Choices {
+    Choices {
         key: key_of(name, Part::Control),
-        options: labels.into_iter().map(Into::into).collect(),
+        options: labels,
         selected,
         label: entry.field.label.as_str().into(),
         on_select: enabled.then(|| {
@@ -831,7 +998,7 @@ fn dropdown<'f>(
                 Message::Set(name, Setting::Str(value.to_owned()))
             })
         }),
-    })
+    }
 }
 
 /// A segmented control of the line styles.
@@ -861,7 +1028,7 @@ fn line_style<'f>(entry: &'f FormEntry<'_>, enabled: bool) -> Widget<'f, Message
     })
 }
 
-/// A text field for a text, colour or column setting: what the user typed and hasn't sent, or
+/// A text field for a text or column setting: what the user typed and hasn't sent, or
 /// the value. It sends what was typed when the user presses Enter or leaves it.
 fn text_field<'f>(
     entry: &'f FormEntry<'_>,
@@ -885,32 +1052,82 @@ fn text_field<'f>(
     })
 }
 
-/// A colour's swatch, which asks for a picker, beside a text field for its colour value.
-fn colour<'f>(entry: &'f FormEntry<'_>, kept: &'f Kept, enabled: bool) -> Widget<'f, Message<'f>> {
+/// A colour's square and name in a control whose press opens the picker.
+fn colour<'f>(entry: &'f FormEntry<'_>, enabled: bool) -> Widget<'f, Message<'f>> {
     let name = entry.field.name.as_str();
-    let faint = Paint::Token(ColorToken::TextFaint);
-    let paint = match &entry.value {
-        Setting::Str(value) => Paint::from_setting(value).unwrap_or(faint),
-        Setting::Bool(_) | Setting::Int(_) | Setting::F64(_) => faint,
+    let value = match &entry.value {
+        Setting::Str(value) => value.as_str(),
+        Setting::Bool(_) | Setting::Int(_) | Setting::F64(_) => "",
     };
-    let swatch = Widget::Swatch(Swatch {
-        key: key_of(name, Part::Swatch),
-        paint,
-        label: "".into(),
+    Widget::SwatchField(SwatchField {
+        key: key_of(name, Part::Control),
+        paint: Paint::from_setting(value).unwrap_or(Paint::Token(ColorToken::TextFaint)),
+        name: colour_label(value).into(),
+        label: entry.field.label.as_str().into(),
         on_press: enabled.then_some(Message::Pick(name)),
-    });
-    stack(
-        Axis::Row,
-        Gap::Small,
-        vec![swatch, text_field(entry, kept, enabled)],
-    )
+    })
 }
 
-fn stack<'f>(
-    axis: Axis,
-    gap: Gap,
-    children: Vec<Widget<'f, Message<'f>>>,
-) -> Widget<'f, Message<'f>> {
+/// The name a settings form shows for the colour setting `value`.
+///
+/// An app that shows colours of its own can call this to give them the same names. A theme token
+/// such as `{color.series-2}` is `Series 2`, a plugin's `{plugin/acme.ma/accent}` is `Accent`, and
+/// any other colour is its hex value, such as `#2962FF`. The tokens for the parts of a candle are
+/// only `Up` or `Down`, since the field's label says which part it is. Text that is neither a
+/// colour nor a token, which only a damaged file holds, is `Invalid`.
+#[must_use]
+pub fn colour_label(value: &str) -> String {
+    match Paint::from_setting(value) {
+        Some(Paint::Token(
+            ColorToken::CandleUpBody | ColorToken::CandleUpBorder | ColorToken::CandleUpWick,
+        )) => "Up".to_owned(),
+        Some(Paint::Token(
+            ColorToken::CandleDownBody | ColorToken::CandleDownBorder | ColorToken::CandleDownWick,
+        )) => "Down".to_owned(),
+        Some(Paint::Color(color)) => hex(color),
+        Some(Paint::Token(token)) => token_label(token.name()),
+        Some(Paint::Raised(..) | Paint::Surface(_)) | None => {
+            plugin_token(value).map_or_else(|| "Invalid".to_owned(), token_label)
+        }
+    }
+}
+
+/// `color` as `#2962FF`, or `#2962FF80` if it is see-through.
+fn hex(Color { r, g, b, a }: Color) -> String {
+    if a == u8::MAX {
+        format!("#{r:02X}{g:02X}{b:02X}")
+    } else {
+        format!("#{r:02X}{g:02X}{b:02X}{a:02X}")
+    }
+}
+
+/// The token's own name in a plugin token `{plugin/<plugin>/<token>}` whose two parts are ids.
+fn plugin_token(value: &str) -> Option<&str> {
+    let path = value.strip_prefix("{plugin/")?.strip_suffix('}')?;
+    let (plugin, token) = path.split_once('/')?;
+    (valid_id(plugin) && valid_id(token)).then_some(token)
+}
+
+/// The last part of the token `token` in words, such as `Axis text` for `color.axis-text`. A
+/// plugin may end one in signs alone, such as `accent.`, and then it is the whole token.
+fn token_label(token: &str) -> String {
+    let has_word = |part: &str| part.chars().any(char::is_alphanumeric);
+    let last = token.rsplit('.').next().unwrap_or(token);
+    if has_word(last) {
+        in_words(last)
+    } else if has_word(token) {
+        capitalised(token)
+    } else {
+        token.to_owned()
+    }
+}
+
+/// The id `name` as a form shows it: `Typical price` for `typical-price` or `typical_price`.
+fn in_words(name: &str) -> String {
+    capitalised(&name.replace(['-', '_'], " "))
+}
+
+fn stack<M>(axis: Axis, gap: Gap, children: Vec<Widget<'_, M>>) -> Widget<'_, M> {
     Widget::Stack(Stack {
         axis,
         gap,
@@ -921,7 +1138,11 @@ fn stack<'f>(
 
 /// `problem` as a short sentence under a field, such as "Must be from 1 to 500".
 fn sentence(problem: &Problem) -> String {
-    let text = problem.to_string();
+    capitalised(&problem.to_string())
+}
+
+/// `text` with its first letter in upper case.
+fn capitalised(text: &str) -> String {
     let mut chars = text.chars();
     chars.next().map_or_else(String::new, |first| {
         first.to_uppercase().chain(chars).collect()

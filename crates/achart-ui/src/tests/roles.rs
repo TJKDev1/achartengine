@@ -214,9 +214,13 @@ fn roles_restyle_text_controls_and_number_field_signs() {
             "{expected} uses PaletteText"
         );
     }
+    let tree = panel.tree();
+    let column = tree.children.first().expect("the column");
+    let number = column.children.last().expect("the number field").rect;
+    panel.input(&moved(number.x + 2.0, number.y + 2.0));
     assert!(
-        segment_colors(&frame.commands).contains(&palette_text),
-        "number field stepper signs use PaletteText"
+        segment_colors(&panel.view().commands).contains(&palette_text),
+        "a number field's sign under the pointer uses PaletteText"
     );
 }
 

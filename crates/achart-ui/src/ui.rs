@@ -295,6 +295,28 @@ impl Ui {
         self.focus
     }
 
+    /// The widget under the pointer, if any, such as the colour whose name a picker shows.
+    #[must_use]
+    pub fn hovered(&self) -> Option<Key> {
+        self.hover.map(|hover| hover.key)
+    }
+
+    /// Whether the input method is composing text in a field. Every key is its own then, so a view
+    /// that gives keys a meaning before it passes them on leaves them alone.
+    #[must_use]
+    pub fn is_composing(&self) -> bool {
+        let field = self.focus.and_then(|key| self.state.field(key));
+        field.is_some_and(|field| field.preedit.is_some())
+    }
+
+    /// Forgets a press or a touch that hasn't ended. A view calls it when it opens something over
+    /// the widgets, which then takes the release.
+    pub fn cancel_press(&mut self) {
+        self.pressed = None;
+        self.touch = None;
+        self.resize = None;
+    }
+
     /// Where the caret stands in the text field with `key`, as a byte offset into its text, or
     /// `None` while it selects some text. A field the user hasn't touched has its caret at 0.
     /// A view reads it to give a key a meaning only at the end of the text, as a command
@@ -451,6 +473,23 @@ impl Ui {
         frame
     }
 
+    /// Where the widget with `key` is in `root`, laid out as the last [`view`](Self::view) did, in
+    /// the panel's pixels. A host opens a card of its own beside it.
+    pub fn rect_of<M>(
+        &mut self,
+        root: &Widget<'_, M>,
+        key: Key,
+        lengths: &Lengths,
+        measure: &dyn Measure,
+    ) -> Option<Rect> {
+        let mut measures = core::mem::take(&mut self.measures);
+        measures.begin(lengths, measure);
+        let ctx = Ctx::with_row_height(lengths, measure, &measures, self.roles.row_height);
+        let rect = self.lay_out(ctx, root).find(key).map(|laid| laid.rect);
+        self.measures = measures;
+        rect
+    }
+
     /// Lays `root` out at the last area's width, and forgets what it kept for widgets the tree
     /// no longer holds.
     pub(crate) fn lay_out<'w, M>(&mut self, ctx: Ctx<'_>, root: &'w Widget<'w, M>) -> Laid<'w, M> {
@@ -583,16 +622,12 @@ impl Ui {
     }
 }
 
-/// Where a field's text goes: all of a text field, and a number field less its buttons and
-/// unit.
+/// Where a field's text goes: all of a text field, and a number field between its buttons, less
+/// its unit.
 pub(crate) fn field_box(rect: Rect, field: &FieldPart) -> Rect {
-    let buttons = if field.stepper {
-        2.0 * rect.height
-    } else {
-        0.0
-    };
     Rect {
-        width: (rect.width - buttons - field.unit).max(0.0),
+        x: rect.x + field.button,
+        width: (rect.width - 2.0 * field.button - field.unit).max(0.0),
         ..rect
     }
 }
