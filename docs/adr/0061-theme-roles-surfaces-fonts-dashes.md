@@ -99,8 +99,8 @@ still draw a blue of its own inside its panel. To keep the marks meaning what th
 
 There are five surfaces. `color.background` is step 0, behind the chart. `color.surface-1` holds
 panels, `color.surface-2` menus and popovers, and `color.surface-3` dialogs above those.
-`color.surface-4` is never drawn under a control; it exists so that a control on step 3 has a
-step above it. The base writes step `n` as
+No draw list is on `color.surface-4`: it is what `{surface+1}` gives on step 3, such as a selected row
+in a dialog. The base writes step `n` as
 `mix({knob.canvas}, {knob.ink}, n * a * {knob.contrast})`, where `a` is fitted for each mode so
 that step 1 is today's surface colour: about 0.04 in light mode and 0.07 in dark.
 
@@ -124,7 +124,7 @@ wrap it.
 
 A token is **surface-relative** if its value depends on `{surface}`, directly or through any
 chain of references and `below()`, once the resolver has picked the values that win. The theme
-resolves a surface-relative token once for each of steps 0 to 3, and every other token once.
+resolves a surface-relative token once for each of steps 0 to 4, and every other token once.
 Code outside a draw list, such as layout reading the theme, gets a surface-relative token's value
 on step 0.
 

@@ -76,6 +76,10 @@ impl Theme {
     /// on a panel. `color.surface-4` lies one step above it, for what `{surface+1}` raises there.
     pub const TOP_STEP: u8 = 3;
 
+    /// The ladder's last step, which lies under a control on a selected row or a track of
+    /// [`Theme::TOP_STEP`].
+    const LAST_STEP: u8 = Self::TOP_STEP + 1;
+
     /// The base alone, in `mode`.
     #[must_use]
     pub fn new(mode: Mode) -> Self {
@@ -267,7 +271,7 @@ impl Theme {
 
     /// The colour of `token` on step `step` of the ladder, at most step 4.
     fn color_on(&self, token: ColorToken, step: u8) -> Color {
-        let raised = usize::from(step.min(Self::TOP_STEP + 1))
+        let raised = usize::from(step.min(Self::LAST_STEP))
             .checked_sub(1)
             .and_then(|index| self.raised.get(token.into())?.get(index));
         match raised {

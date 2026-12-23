@@ -44,9 +44,8 @@ pub(super) fn resolve(layers: &[Layer], mode: Mode, dropped: Vec<(Origin, Token)
     let ground = resolve_on(layers, mode, &base, 0, dropped);
     // The other steps drop what step 0 dropped. Nothing new can fail there: kinds and cycles
     // don't depend on the step, and step 0 found every chain from the ladder to `{surface}`.
-    // Step 4 is under what stands on a track or a selected row of step 3.
-    let mut steps = Vec::with_capacity(usize::from(Theme::TOP_STEP + 1));
-    for step in 1..=Theme::TOP_STEP + 1 {
+    let mut steps = Vec::with_capacity(usize::from(Theme::LAST_STEP));
+    for step in 1..=Theme::LAST_STEP {
         steps.push(resolve_on(layers, mode, &base, step, ground.dropped.clone()).values);
     }
     let mut raised = TokenMap::new();

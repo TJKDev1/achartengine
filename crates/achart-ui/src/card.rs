@@ -20,7 +20,7 @@ use crate::widget::{Gap, Widget};
 
 /// How many steps of the ladder of surfaces a card lies above its view: from a window's background,
 /// it is on the surface of menus and popovers.
-const SURFACE_STEPS: u8 = 2;
+const STEPS_ABOVE_VIEW: u8 = 2;
 
 /// A card of widgets beside something the user pressed. It takes every event while it is open, so
 /// focus stays inside it, and says when to close it: on Escape or a press outside.
@@ -142,7 +142,7 @@ impl Card {
             rect: popover.rect,
             commands: popover.commands,
         }));
-        raise(&mut commands, SURFACE_STEPS);
+        raise(&mut commands, STEPS_ABOVE_VIEW);
         let placed = |rect: Rect| Rect {
             x: rect.x + offset.x,
             y: rect.y + offset.y,

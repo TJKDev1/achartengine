@@ -315,7 +315,7 @@ pub(super) fn ladder(table: &TokenMap<Resolved>) -> Vec<Warning> {
     let color = |step| color_or_black(table, ColorToken::surface(step));
     let canvas = color(0);
     let mut warnings = Vec::new();
-    for step in 1..=Theme::TOP_STEP + 1 {
+    for step in 1..=Theme::LAST_STEP {
         let under = over(color(step - 1), canvas).to_oklab();
         if too_close(distance(under, over(color(step), canvas).to_oklab())) {
             warnings.push(Warning::FlatLadder { step });

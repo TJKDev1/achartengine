@@ -5,8 +5,11 @@ use crate::{Command, Paint};
 /// Raises `commands` by `steps` of the ladder of surfaces, the commands inside clips too.
 ///
 /// A host that draws a panel of its own into a draw list that lies lower, such as a dialog over a
-/// window, raises the panel's commands to the panel's step. Its colours then follow the surface
-/// under them, and keep their tokens. Raising by 0 changes nothing.
+/// window, raises the panel's commands to the panel's step. Tokens then resolve on that step instead
+/// of the window's, and a [`Paint::Color`] stays as it is. [`Theme::paint`] stops tokens at step 4
+/// and surfaces at step 3. Raising by 0 changes nothing.
+///
+/// [`Theme::paint`]: crate::theme::Theme::paint
 ///
 /// ```
 /// use achart_draw::theme::ColorToken;
