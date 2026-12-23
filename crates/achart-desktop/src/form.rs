@@ -10,6 +10,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
+use achart_abi::manifest::valid_id;
 use achart_abi::panel::{Cursor, TextArea};
 use achart_abi::settings_schema::{Choice, FieldKind, Importance, LineStyle, Problem};
 use achart_core::Setting;
@@ -1094,16 +1095,25 @@ fn hex(Color { r, g, b, a }: Color) -> String {
     }
 }
 
-/// The token's own name in a plugin token `{plugin/<plugin>/<token>}`.
+/// The token's own name in a plugin token `{plugin/<plugin>/<token>}` whose two parts are ids.
 fn plugin_token(value: &str) -> Option<&str> {
     let path = value.strip_prefix("{plugin/")?.strip_suffix('}')?;
     let (plugin, token) = path.split_once('/')?;
-    (!plugin.is_empty() && !token.is_empty() && !token.contains('/')).then_some(token)
+    (valid_id(plugin) && valid_id(token)).then_some(token)
 }
 
-/// The last part of the token `token` in words, such as `Axis text` for `color.axis-text`.
+/// The last part of the token `token` in words, such as `Axis text` for `color.axis-text`. A
+/// plugin may end one in signs alone, such as `accent.`, and then it is the whole token.
 fn token_label(token: &str) -> String {
-    in_words(token.rsplit(['.', '/']).next().unwrap_or(token))
+    let has_word = |part: &str| part.chars().any(char::is_alphanumeric);
+    let last = token.rsplit('.').next().unwrap_or(token);
+    if has_word(last) {
+        in_words(last)
+    } else if has_word(token) {
+        capitalised(token)
+    } else {
+        token.to_owned()
+    }
 }
 
 /// The id `name` as a form shows it: `Typical price` for `typical-price` or `typical_price`.
