@@ -162,6 +162,29 @@ impl core::marker::Unpin for achart_desktop::BundledState
 impl core::marker::UnsafeUnpin for achart_desktop::BundledState
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::BundledState
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::BundledState
+pub enum achart_desktop::CacheKeyError
+pub achart_desktop::CacheKeyError::File
+pub achart_desktop::CacheKeyError::File::error: core::io::error::Error
+pub achart_desktop::CacheKeyError::File::path: std::path::PathBuf
+pub achart_desktop::CacheKeyError::Keychain(alloc::string::String)
+pub achart_desktop::CacheKeyError::KeychainLocked
+pub achart_desktop::CacheKeyError::NotReplaced
+pub achart_desktop::CacheKeyError::Random(alloc::string::String)
+impl core::error::Error for achart_desktop::CacheKeyError
+pub fn achart_desktop::CacheKeyError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
+impl core::fmt::Debug for achart_desktop::CacheKeyError
+pub fn achart_desktop::CacheKeyError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_desktop::CacheKeyError
+pub fn achart_desktop::CacheKeyError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_desktop::CacheKeyError
+impl core::marker::Freeze for achart_desktop::CacheKeyError
+impl core::marker::Move for achart_desktop::CacheKeyError
+impl core::marker::Send for achart_desktop::CacheKeyError
+impl core::marker::Sync for achart_desktop::CacheKeyError
+impl core::marker::Unpin for achart_desktop::CacheKeyError
+impl core::marker::UnsafeUnpin for achart_desktop::CacheKeyError
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_desktop::CacheKeyError
+impl !core::panic::unwind_safe::UnwindSafe for achart_desktop::CacheKeyError
 pub enum achart_desktop::CatalogRestart
 pub achart_desktop::CatalogRestart::Failed(achart_core::graph::NodeError)
 pub achart_desktop::CatalogRestart::NotOpen
@@ -3543,6 +3566,26 @@ impl core::marker::Unpin for achart_desktop::MissingPlugin
 impl core::marker::UnsafeUnpin for achart_desktop::MissingPlugin
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::MissingPlugin
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::MissingPlugin
+pub struct achart_desktop::ModuleCacheKey(_)
+impl achart_desktop::ModuleCacheKey
+pub const fn achart_desktop::ModuleCacheKey::bytes(&self) -> &[u8; 32]
+impl core::clone::Clone for achart_desktop::ModuleCacheKey
+pub fn achart_desktop::ModuleCacheKey::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::ModuleCacheKey
+impl core::cmp::PartialEq for achart_desktop::ModuleCacheKey
+pub fn achart_desktop::ModuleCacheKey::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::ModuleCacheKey
+pub fn achart_desktop::ModuleCacheKey::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::ModuleCacheKey
+impl core::marker::Forget for achart_desktop::ModuleCacheKey
+impl core::marker::Freeze for achart_desktop::ModuleCacheKey
+impl core::marker::Move for achart_desktop::ModuleCacheKey
+impl core::marker::Send for achart_desktop::ModuleCacheKey
+impl core::marker::Sync for achart_desktop::ModuleCacheKey
+impl core::marker::Unpin for achart_desktop::ModuleCacheKey
+impl core::marker::UnsafeUnpin for achart_desktop::ModuleCacheKey
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ModuleCacheKey
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::ModuleCacheKey
 pub struct achart_desktop::NamedShare
 pub achart_desktop::NamedShare::file: achart_workspace::share::ShareFile
 pub achart_desktop::NamedShare::name: alloc::string::String
@@ -5487,6 +5530,7 @@ pub fn achart_desktop::describe_host(&str) -> alloc::string::String
 pub fn achart_desktop::export_overlay(achart_draw::theme::file::ThemeFile, achart_draw::theme::file::About) -> achart_workspace::share::ShareFile
 pub fn achart_desktop::export_theme(achart_draw::theme::file::ThemeFile, achart_draw::theme::file::About) -> achart_workspace::share::ShareFile
 pub fn achart_desktop::layout_edit_windows(&[u8]) -> core::option::Option<alloc::vec::Vec<achart_desktop::WindowKey>>
+pub fn achart_desktop::module_cache_key(&str, &std::path::Path) -> core::result::Result<achart_desktop::ModuleCacheKey, achart_desktop::CacheKeyError>
 pub fn achart_desktop::monotonic_clock() -> achart_chart::series::Clock
 pub fn achart_desktop::palette_command(&str) -> core::option::Option<achart_desktop::PaletteCommand>
 pub fn achart_desktop::palette_history_enabled(&achart_core::settings::Settings) -> bool

@@ -13,7 +13,9 @@
 //! time it makes it, so that range holds the earlier run's bars, and Home shows this run's.
 //!
 //! The cache folder, `target/demo-cache` by default, keeps the plugins' compiled modules, so a
-//! second start doesn't compile them again (ADR 0071). It is apart from the data folder, since
+//! second start doesn't compile them again (ADR 0071). On macOS the first start after a rebuild
+//! compiles them once more, since the keychain doesn't give a new build the old one's key. The
+//! folder is apart from the data folder, since
 //! a workspace may be copied to another machine and compiled code is only good on this one.
 //!
 //! With `--install`, the demo shows the permission prompt for the plugin over every window, and
@@ -53,7 +55,7 @@ use achart_desktop::{
     PLUGINS_FOLDER, PermissionPrompt, PluginFile, PluginFolder, Preferences, SavedWindow,
     SettingsScreen, ShellEffect, Subject, TargetScope, TextArea, ThemeFiles, ThemeOptions,
     ThemeStack, WORKSPACE_FILE, WasmtimeRuntime, WindowFrame, WindowKey, WindowOptions, Windows,
-    chord_from_text, monotonic_clock, run_windows, target_label,
+    chord_from_text, module_cache_key, monotonic_clock, run_windows, target_label,
 };
 use achart_draw::input::{Input, TextEvent};
 use achart_draw::theme::{ColorToken, FontToken, LengthToken, Mode, Theme, WeightToken};
@@ -71,6 +73,9 @@ const STORE_QUOTA: usize = 1 << 20;
 /// The folder in the demo's data, beside the workspace's plugin stores, that keeps the stores
 /// of the sources' catalogs (ADR 0067).
 const CATALOGS_FOLDER: &str = "catalogs";
+/// The keychain item on macOS that holds the key of the demo's plugin cache (ADR 0071). Elsewhere
+/// the key is in a `.key` file beside the cache folder.
+const CACHE_KEY_SERVICE: &str = "achart-demo";
 /// How far the status line sits from the window's bottom left corner, in pixels.
 const STATUS_MARGIN: f32 = 8.0;
 /// The demo's own settings: the theme, its overlays and the mode.
@@ -165,10 +170,10 @@ fn main() -> Result<(), Box<dyn Error>> {
 fn open_host(data: &Path, cache: &Path) -> Result<Host, DesktopError> {
     let storage = FileStorage::new(data.join(PLUGINS_FOLDER), STORE_QUOTA);
     let catalog_storage = FileStorage::new(data.join(CATALOGS_FOLDER), STORE_QUOTA);
-    let runtime = cache_key(cache)
-        .map_err(|error| format!("couldn't read or make the cache's key: {error}"))
+    let runtime = module_cache_key(CACHE_KEY_SERVICE, &cache.with_extension("key"))
+        .map_err(|error| format!("no key for the plugin cache: {error}"))
         .and_then(|key| {
-            WasmtimeRuntime::with_cache(cache, &key).map_err(|error| error.to_string())
+            WasmtimeRuntime::with_cache(cache, key.bytes()).map_err(|error| error.to_string())
         });
     let runtime = match runtime {
         Ok(runtime) => runtime,
@@ -182,57 +187,6 @@ fn open_host(data: &Path, cache: &Path) -> Result<Host, DesktopError> {
     // defaults from the one file.
     let _none = host.set_preferences(open_preferences(&data.join("preferences.toml")));
     Ok(host)
-}
-
-/// The key that signs the demo's compiled modules, from a `.key` file beside the cache folder,
-/// made on the first start. It isn't in the folder, which holds the cache's entries alone.
-///
-/// Any program running as the user can read this file, so it can forge an entry and run native
-/// code in the demo. An app keeps the key in the keychain instead (ADR 0071), which the desktop
-/// host can do once it has a keychain backend (#234, #422).
-fn cache_key(cache: &Path) -> std::io::Result<[u8; 32]> {
-    let path = cache.with_extension("key");
-    match fs::read(&path) {
-        Ok(bytes) => {
-            if let Ok(key) = <[u8; 32]>::try_from(bytes.as_slice()) {
-                return Ok(key);
-            }
-            // A key of another length is replaced, and the cache's entries are compiled again.
-            fs::remove_file(&path)?;
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error),
-    }
-    let key = random_key();
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    // A new file, so the mode below holds: an existing file would keep its own.
-    let mut options = fs::File::options();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.mode(0o600);
-    }
-    std::io::Write::write_all(&mut options.open(&path)?, &key)?;
-    Ok(key)
-}
-
-/// 32 random bytes without a random number crate. The first `RandomState` of a thread takes
-/// 128 bits from the OS's random source, and each later one adds 1 to its first half, so the
-/// four hashes are as hard to guess as those 128 bits. That relies on how std builds
-/// `RandomState` today, which is good enough for a key kept in a file anyone running as the user
-/// can read. An app takes its key from the OS's random source, as the keychain work of #422
-/// will.
-fn random_key() -> [u8; 32] {
-    use std::hash::{BuildHasher as _, RandomState};
-
-    let mut key = [0; 32];
-    for (index, chunk) in key.chunks_exact_mut(8).enumerate() {
-        chunk.copy_from_slice(&RandomState::new().hash_one(index).to_le_bytes());
-    }
-    key
 }
 
 /// What [`open_graph`] loaded and built at start.

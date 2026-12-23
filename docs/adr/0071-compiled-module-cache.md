@@ -3,7 +3,8 @@
 - Status: accepted
 - Date: 2026-12-13
 - Issue: #415
-- Work: #422 keeps the cache's key in the keychain
+- Work: #422 keeps the cache's key in the keychain; #988 moves it to the data protection
+  keychain once the app is signed
 - Amends: [ADR 0059](0059-plugin-installs-and-grants.md) (an install compiles the plugin ahead
   of the next launch)
 
@@ -101,15 +102,57 @@ tied to the app's signature, such as the secrets of ADR 0026, are out of its rea
 signature on the cache, writing an entry would give it native code inside the signed app, as
 Electron's V8 code cache did. So each entry is signed with an HMAC under a key of 32 random
 bytes that the app makes once per install and keeps where such code can't read it without the
-user's consent: the macOS keychain, in an item tied to the app's signature. On Windows, other
+user's consent: the macOS keychain, in an item tied to the app's signature. "Where the key is
+kept" says what that doesn't stop. On Windows, other
 code running as the user can read the app's memory and anything the app can, the key included.
 On Linux the Secret Service doesn't keep one app's secrets from another's, and other code running
 as the user can start the app with `LD_PRELOAD` or edit its launcher. So on both, the cache gives
 such code nothing it didn't have.
 
-Until the desktop host has a keychain backend (#234), the demo keeps its key in a `0600` file
-beside its cache folder, which other code running as the user can read; #422 moves it to the
-keychain.
+**Where the key is kept** (#422). An app gets its key from `module_cache_key(service, file)` in
+`achart-desktop`. The first call makes 32 bytes from the system's random source, and later calls
+return them. The key's type hides the bytes from `Debug`, and no error holds them.
+
+On macOS the key is in the user's default keychain, in an item named by `service`. The system lets
+only the program that added an item read it, and asks the user before another may. It knows a
+program by its signature. Cargo signs a build with nothing but its own hash, so to the keychain a
+rebuilt app is another program.
+
+The call never shows a dialog. The keychain has one switch for that, `disable_user_interaction`,
+which is the whole process's: while it is off, another thread's use of the keychain that needs a
+dialog fails. The per-call setting, `kSecUseAuthenticationUI`, doesn't cover the file keychains,
+and the data protection keychain needs an entitlement that an unsigned build can't have. So
+the call turns the switch off while it runs, one thread at a time, and leaves it off if the app
+had it off. The app calls it at the start, before other threads use the keychain.
+
+An item the app can't read, or one of another length, is deleted, and a new key takes its place.
+That costs compiling each plugin once more, where an error would leave a rebuilt app without
+its cache on every start until someone deleted the item by hand. Builds with different
+signatures replace each other's key, so a beta or a developer build needs a `service` of its own.
+A locked keychain answers a read with the same error as another program's item, so the call first
+checks that it is unlocked, and returns `KeychainLocked` instead of deleting a good item.
+
+Adding an item fails if there is one, so of two processes that start for the first time at once,
+the second reads the first one's key. A process deletes only the item it looked up before it
+read, never one that took its place.
+
+After an error the app runs without the cache, as it does without a cache folder. It doesn't keep
+the key in a file on macOS, where other programs could read it. The demo does the same.
+
+On Windows and Linux the key is in `file`, since a keychain there wouldn't keep it from other code
+running as the user. The process locks the file while it reads or writes the key, so two first
+starts end up with one key. On Unix the file is `0600`, and a key that other users could read is
+replaced.
+
+**What the keychain doesn't stop.** It keeps other programs from reading the key, but not from
+replacing it. Any program running as the user may delete the item and add one with a key it
+chose, open to every program or to this app, and the app reads that key as its own. We tried this
+with the `security` tool and an unsigned build. Such a program can then sign entries that the app
+loads. The data protection keychain closes this, since it keeps an item for the apps of one
+developer's signature, and other programs can't add to it. It needs a signed app with a
+`keychain-access-groups` entitlement, so it waits for the app to be signed (#988). Until then
+the signature on an entry stops damaged files, and programs that write into the cache folder
+without going after the keychain too.
 
 The `unsafe` block is in one function, `Entry::load`, which checks a file's bytes and loads them
 from the same buffer, so no path reaches `deserialize` with bytes it didn't check. It has a
@@ -140,7 +183,8 @@ first launch after an app update, which ADR 0070 gives 2 s.
   so a test or a profile can tell a launch that compiled its plugins from one that didn't.
 - A hit doesn't validate the `.wasm` again. It was validated when it was compiled, and its
   SHA-256 is part of the entry's name and header.
-- An app that loses its key, or makes a new one, compiles every plugin once more.
+- An app that loses its key, or makes a new one, compiles every plugin once more. On macOS that
+  includes the first start of each developer build.
 - The cache keeps no record of which plugins are installed, so removing a plugin leaves its entry
   until the cap evicts it.
 - A second `unsafe` load, such as `deserialize_file` or a component, needs the same argument and
