@@ -5139,6 +5139,8 @@ impl achart_desktop::Windows
 pub fn achart_desktop::Windows::inspect(&mut self, &mut achart_desktop::Host, (achart_desktop::WindowKey, dpi::LogicalSize<u32>), achart_draw::Point, &achart_draw::theme::Theme) -> core::result::Result<core::option::Option<achart_desktop::Inspection>, achart_desktop::DesktopError>
 pub fn achart_desktop::Windows::inspect_focused(&mut self, &mut achart_desktop::Host, (achart_desktop::WindowKey, dpi::LogicalSize<u32>), &achart_draw::theme::Theme) -> core::result::Result<core::option::Option<(achart_draw::Point, achart_desktop::Inspection)>, achart_desktop::DesktopError>
 impl achart_desktop::Windows
+pub fn achart_desktop::Windows::load_older_rows(&mut self, &mut achart_desktop::Host) -> bool
+impl achart_desktop::Windows
 pub fn achart_desktop::Windows::open_shells_menu(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey) -> bool
 pub fn achart_desktop::Windows::shells_menu_open(&self, achart_desktop::WindowKey) -> bool
 pub fn achart_desktop::Windows::title_bar_shells_rect(&self, achart_desktop::WindowKey) -> core::option::Option<achart_draw::Rect>
@@ -5208,6 +5210,7 @@ pub const achart_desktop::HELLO_WITHIN: core::time::Duration
 pub const achart_desktop::MAX_BASES: usize
 pub const achart_desktop::MAX_CONNECTIONS: usize
 pub const achart_desktop::MAX_HOST_LEN: usize
+pub const achart_desktop::MAX_LOADED_ROWS: usize
 pub const achart_desktop::MAX_OVERLAYS: usize
 pub const achart_desktop::MAX_PLUGIN_BYTES: u64
 pub const achart_desktop::MAX_SETUP_BYTES: u64

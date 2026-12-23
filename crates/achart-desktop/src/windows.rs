@@ -8,6 +8,7 @@ mod chart_add;
 pub(crate) mod edit;
 mod empty;
 mod inspect;
+mod older;
 mod panels;
 mod shell;
 mod zone;
@@ -1448,9 +1449,10 @@ impl Windows {
     /// fixed range of times, whoever changed it: a call here, [`Host::open_entry`] or an undo. A
     /// chart that follows its newest rows keeps its bar width, except when its timeframe changes
     /// while its bars are less than a pixel apart, too close to tell one from the next. The
-    /// windows look for such a change, in all of them, when one draws or takes input. So an edit
-    /// that is taken back before then moves nothing, and until then [`saved`](Self::saved) and
-    /// [`window`](Self::window) give the range as it was.
+    /// windows look for such a change, in all of them, when one draws or takes input and when
+    /// they [ask for older rows](Self::load_older_rows). So an edit that is taken back before then
+    /// moves nothing, and until then [`saved`](Self::saved) and [`window`](Self::window) give the
+    /// range as it was.
     pub fn set_starting_range(&mut self, range: ChartRange) {
         self.starting_range = range;
     }
@@ -1971,7 +1973,8 @@ impl Windows {
     /// Applies the crosshairs the bus delivered since the last call to the charts of their link
     /// group, in every window but the one that published them, and the symbols plugins published
     /// to the charts of their group in every window, each symbol in one undo group. Returns
-    /// whether a window should draw again, and each chart whose symbol changed.
+    /// whether a window should draw again, and each chart whose symbol changed. It also asks for
+    /// the older rows the charts want ([`load_older_rows`](Self::load_older_rows)).
     ///
     /// A message that doesn't decode is skipped: a plugin with the `bus` permission can publish
     /// anything on the topics. So is a symbol the host refuses to set. A window's own symbol
@@ -2008,12 +2011,14 @@ impl Windows {
                 symbols.extend(set);
             }
         }
+        self.load_older_rows(host);
         (changed || !symbols.is_empty(), symbols)
     }
 
     /// Applies crosshairs as [`receive`](Self::receive) does and leaves plugin symbols for the app.
     ///
-    /// Call this instead of `receive` on each delivery, including while lookups run. The flag
+    /// Call this instead of `receive` on each delivery, including while lookups run, and
+    /// [`load_older_rows`](Self::load_older_rows) with it. The flag
     /// reports a crosshair redraw. Each nonempty group gets requests in bus order, even
     /// for the symbol already shown: it can supersede a pending change.
     ///

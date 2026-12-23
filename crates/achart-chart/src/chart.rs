@@ -899,6 +899,13 @@ impl ChartView {
         self.shown(graph, chart, x)
     }
 
+    /// The area the chart was last drawn in, or `None` before its first draw. An area with no
+    /// width or height doesn't count.
+    #[must_use]
+    pub const fn last_area(&self) -> Option<Area> {
+        self.last_area
+    }
+
     /// The range of times `chart` shows on a plot across `x`. A chart of the newest rows shows
     /// every row until the series it measures its bars by has two rows.
     fn shown(&self, graph: &Graph, (id, chart): (ChartId, &Chart), x: Span) -> Option<Viewport> {

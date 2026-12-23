@@ -249,6 +249,15 @@ impl NodeLink {
         !self.results.0.borrow().arrived.is_empty()
     }
 
+    /// Whether the node is still waiting for the result of a call it made. That includes a result
+    /// that has arrived but that the node hasn't read yet. The events of a connection, a
+    /// subscription or an event stream don't count, since those go on for as long as it is open.
+    #[must_use]
+    pub fn awaits_results(&self) -> bool {
+        let results = self.results.0.borrow();
+        !results.arrived.is_empty() || results.unfinished.values().any(|&wanted| wanted)
+    }
+
     /// How the node's connection to where its data comes from stands, as it last reported it
     /// with [`HostRequest::ConnectionState`](achart_abi::HostRequest::ConnectionState), or
     /// `None` if this instance hasn't reported (ADR 0064).
