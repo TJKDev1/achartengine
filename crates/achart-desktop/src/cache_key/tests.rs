@@ -286,6 +286,28 @@ fn starts_at_the_same_time_get_one_key_from_a_file() {
 }
 
 #[test]
+fn a_lock_that_another_holds_is_given_up_on() {
+    let folder = empty_folder("cache-key-held");
+    let path = folder.join("modules.key");
+    in_file::key(&path).unwrap();
+    // Two opens of one file lock each other out as two processes do.
+    let holder = fs::File::open(&path).unwrap();
+    holder.lock().unwrap();
+    let file = fs::File::open(&path).unwrap();
+
+    let held = in_file::lock(&file, 3).unwrap_err();
+    assert_eq!(held.kind(), io::ErrorKind::WouldBlock);
+
+    // One that is let go within the wait is taken.
+    thread::scope(|scope| {
+        let waiting = scope.spawn(|| in_file::lock(&file, 6_000));
+        drop(holder);
+        waiting.join().unwrap().unwrap();
+    });
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
 fn a_file_that_cannot_be_opened_is_named_in_the_error() {
     let folder = empty_folder("cache-key-folder");
     fs::create_dir_all(&folder).unwrap();

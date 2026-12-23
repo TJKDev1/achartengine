@@ -123,7 +123,7 @@ Every version of an app signed with the same certificate is one program, so an u
 key. An unsigned or ad hoc signed build, such as Cargo's, is known only by its hash, so a rebuilt
 one is another program.
 
-The call never shows a dialog. It turns the keychain's dialogs off with
+The call shows no dialog, with the one exception below. It turns the keychain's dialogs off with
 `disable_user_interaction`, which works for the whole process: until the call returns, and for
 about 5 seconds after, another thread's use of the keychain that needs a dialog is refused. So the
 app makes the call at the start, before other code uses the keychain. One thread at a time makes
@@ -152,7 +152,8 @@ the key in a file on macOS, where other programs could read it. The demo does th
 
 On Windows and Linux the key is in `file`, since a keychain there wouldn't keep it from other code
 running as the user. The process locks the file while it reads or writes the key, so two first
-starts end up with one key. On Windows the file is as private as the folder the app puts it in.
+starts end up with one key. It waits for that lock for 2 seconds at most and then returns an
+error, since another user who can read the file could hold it for good. On Windows the file is as private as the folder the app puts it in.
 On Unix it is `0600`. A link, and a file that belongs to another user, such as one a run with
 `sudo` left behind, are refused. A file that other users could read is deleted and a new one made
 with a new key, since they may still have the old one open. A key of 32 zero bytes counts as none:

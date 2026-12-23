@@ -28,12 +28,13 @@ use super::{Added, Answer, Found, Items, KeychainError, answer, failed};
 /// code that uses the keychain right after may be refused where it would have asked the user.
 pub(crate) struct Keychain {
     opened: SecKeychain,
-    /// The same keychain for [`is_unlocked`], since the crate doesn't give its pointer.
+    /// The same keychain for [`is_unlocked`], since the crate doesn't give its pointer. Null, or
+    /// valid for as long as this lives.
     pointer: KeychainPointer,
     _dialogs_off: DialogsOff,
 }
 
-/// A `SecKeychainRef`, or null for the user's default keychain.
+/// A `SecKeychainRef`, or null for what is the user's default keychain at the time of the call.
 type KeychainPointer = *const c_void;
 
 /// One item of a keychain. An item that later takes its place is another one.
@@ -47,27 +48,41 @@ impl Keychain {
         Self::open(SecKeychain::default()?, ptr::null(), dialogs_off)
     }
 
+    /// Opens `keychain`, which `pointer` must point to for as long as the result lives, or be null
+    /// for the default keychain.
     fn open(
         keychain: SecKeychain,
         pointer: KeychainPointer,
         dialogs_off: DialogsOff,
     ) -> Result<Self, KeychainError> {
-        // Before any use, because a locked keychain may ask for its password even with dialogs
-        // off, if other code in the process opened it while they were on.
-        if !is_unlocked(pointer)? {
-            return Err(KeychainError::Locked);
-        }
-        Ok(Self {
+        let keychain = Self {
             opened: keychain,
             pointer,
             _dialogs_off: dialogs_off,
-        })
+        };
+        // Before any use, because a locked keychain may ask for its password even with dialogs
+        // off, if other code in the process opened it while they were on.
+        if !keychain.is_unlocked()? {
+            return Err(KeychainError::Locked);
+        }
+        Ok(keychain)
+    }
+
+    /// Whether the keychain is unlocked.
+    fn is_unlocked(&self) -> Result<bool, KeychainError> {
+        let is_unlocked = is_unlocked(self.pointer)?;
+        // The user may have made another keychain their default, whose state says nothing about
+        // the open one.
+        if self.pointer.is_null() && SecKeychain::default()? != self.opened {
+            return Err(KeychainError::Failed("the default keychain changed".into()));
+        }
+        Ok(is_unlocked)
     }
 
     /// What `error` means. It asks for the lock state again, since the keychain may have been
     /// locked after it was opened.
     fn answer(&self, error: Error) -> Result<Answer, KeychainError> {
-        answer(error.code(), &error.to_string(), is_unlocked(self.pointer)?)
+        answer(error.code(), &error.to_string(), self.is_unlocked()?)
     }
 
     /// The item of `service` and `account`, which any program may look up.
@@ -137,7 +152,7 @@ impl From<Error> for KeychainError {
     }
 }
 
-/// Whether `keychain` is unlocked. It never asks the user.
+/// Whether `keychain` is unlocked. It never asks the user. `keychain` must be null or valid.
 #[expect(
     unsafe_code,
     reason = "SecKeychainGetStatus is a system call that security-framework doesn't wrap; ADR 0071 \

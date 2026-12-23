@@ -107,9 +107,10 @@ impl std::error::Error for CacheKeyError {
 /// didn't have. Even in a signed app, another program can replace the item with a key of its own,
 /// until #988. ADR 0071 has the details.
 ///
-/// It never shows a dialog. To make sure of that on macOS, it turns the keychain's dialogs off
-/// for the whole process while it runs, some tens of milliseconds, and another thread's use of
-/// the keychain that needs one fails meanwhile, and for about 5 seconds after. Call it at the
+/// It shows no dialog, with one exception: a keychain that locks in the moment between the check
+/// of its lock and the read could ask for its password. On macOS it turns the keychain's dialogs
+/// off for the whole process while it runs, some tens of milliseconds, and another thread's use
+/// of the keychain that needs one fails meanwhile, and for about 5 seconds after. Call it at the
 /// start, before other code uses the keychain.
 ///
 /// After an error, run without the cache: [`WasmtimeRuntime::new`](crate::WasmtimeRuntime::new)
