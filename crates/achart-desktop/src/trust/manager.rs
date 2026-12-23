@@ -66,10 +66,16 @@ pub struct PluginManager {
     pointer: Option<Point>,
     /// The last press, until the pointer moves away from it.
     press: Option<Press>,
-    /// The time the app gave last, if it gives any.
-    now: Option<Duration>,
-    /// Where and when a press last did something, once the app gives the time.
-    acted: Option<(Point, Duration)>,
+    /// The last press that did something, while quick presses there are ignored.
+    acted: Option<Acted>,
+}
+
+/// A press that did something, which the manager ignores quick presses after.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Acted {
+    at: Point,
+    /// When there was last a press there, that one or an ignored one after it.
+    last_press: Duration,
 }
 
 /// A press on the manager: where it was, the window's size, and where the card was.
@@ -248,7 +254,6 @@ impl PluginManager {
             expanded: None,
             pointer: None,
             press: None,
-            now: None,
             acted: None,
         }
     }
@@ -292,17 +297,6 @@ impl PluginManager {
         {
             self.cancel();
         }
-    }
-
-    /// Gives the manager the time, on any clock that doesn't go back, for the input that follows.
-    ///
-    /// A press can put another row's button, or a question's, under the pointer. With the time,
-    /// the manager ignores the second press of a double click ([`DOUBLE_CLICK`]) after one that
-    /// did something, so it can't remove a second plugin or answer a question the user hasn't
-    /// read. An app that doesn't call this gets no such check. Keep the manager open and refresh
-    /// its rows after a request, because a new one doesn't know of the first press.
-    pub fn set_now(&mut self, now: Duration) {
-        self.now = Some(now);
     }
 
     /// Sets the user's [`TrustMark`] on this manager, such as from
@@ -363,9 +357,21 @@ impl PluginManager {
     /// Applies `input` to the manager drawn by [`draw`](Self::draw) with `theme` in a window of
     /// `size` and its text measured by `measure`: a click on a button, a wheel that scrolls the
     /// list, or Escape, which goes back from asking about a removal.
+    ///
+    /// `now` is the time on any clock that doesn't go back. A press can put another row's button,
+    /// or a question's, under the pointer. So after a press that did something, the manager
+    /// ignores presses in the same place until [`DOUBLE_CLICK`] passes without one. A double
+    /// click then can't remove a second plugin or answer a question the user hasn't read. After
+    /// a request, refresh the open manager's rows rather than make a new one, which doesn't know
+    /// of the press.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the time joins what every screen's input takes"
+    )]
     pub fn input(
         &mut self,
         input: &Input,
+        now: Duration,
         theme: &Theme,
         size: LogicalSize<u32>,
         measure: &dyn Measure,
@@ -376,7 +382,7 @@ impl PluginManager {
             measure,
         };
         let moved = self.follow_pointer(input, window);
-        let mut response = self.route(input, window);
+        let mut response = self.route(input, now, window);
         response.redraw |= moved;
         response
     }
@@ -429,7 +435,12 @@ impl PluginManager {
     }
 
     /// Hands `input` to the open field, or to the rest of the manager.
-    fn route(&mut self, input: &Input, window: ManagerWindow<'_>) -> ManagerResponse {
+    fn route(
+        &mut self,
+        input: &Input,
+        now: Duration,
+        window: ManagerWindow<'_>,
+    ) -> ManagerResponse {
         let ManagerWindow {
             theme,
             size,
@@ -442,7 +453,7 @@ impl PluginManager {
         }
         match input {
             Input::Pointer(event) => match event.action {
-                PointerAction::Pressed(Button::Primary) => self.press_at(event.point, window),
+                PointerAction::Pressed(Button::Primary) => self.press_at(event.point, now, window),
                 PointerAction::Pressed(_)
                 | PointerAction::Released(_)
                 | PointerAction::Moved
@@ -711,18 +722,28 @@ impl PluginManager {
         }
     }
 
-    /// Clicks what is at `point`, unless this is the second press of a double click whose first
-    /// did something.
-    fn press_at(&mut self, point: Point, window: ManagerWindow<'_>) -> ManagerResponse {
-        if let (Some(now), Some((at, then))) = (self.now, self.acted)
-            && is_near(point, at)
-            && now.saturating_sub(then) < DOUBLE_CLICK
+    /// Clicks what is at `point`, unless a press there did something and presses have followed it
+    /// quickly since. Each one ignored starts the wait again, so a run of quick clicks does no
+    /// more than its first.
+    fn press_at(
+        &mut self,
+        point: Point,
+        now: Duration,
+        window: ManagerWindow<'_>,
+    ) -> ManagerResponse {
+        if let Some(acted) = &mut self.acted
+            && is_near(point, acted.at)
+            && now.saturating_sub(acted.last_press) < DOUBLE_CLICK
         {
+            acted.last_press = now;
             return ManagerResponse::default();
         }
         let response = self.click(window.theme, window.size, window.measure, point);
         if response.redraw || response.request.is_some() {
-            self.acted = self.now.map(|now| (point, now));
+            self.acted = Some(Acted {
+                at: point,
+                last_press: now,
+            });
         }
         response
     }

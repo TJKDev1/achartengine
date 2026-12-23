@@ -18,7 +18,7 @@ use achart_view::{ControlId, Shape, Target};
 use super::super::super::layout::Screen;
 use super::super::super::mark::TrustMark;
 use super::super::super::tests::{Halves, bounds};
-use super::super::tests::bundled;
+use super::super::tests::{bundled, later};
 use super::super::{BundledRow, BundledState, ConfirmLevel, PluginManager};
 use super::{CONFIRM, details_control, row_control};
 use crate::LogicalSize;
@@ -113,7 +113,7 @@ fn press(manager: &mut PluginManager, id: ControlId) {
         point: Point::new(rect.x + rect.width / 2.0, rect.y + rect.height / 2.0),
         modifiers: Modifiers::default(),
     });
-    let _response = manager.input(&event, &theme(), window(), &Halves);
+    let _response = manager.input(&event, later(), &theme(), window(), &Halves);
 }
 
 fn type_text(manager: &mut PluginManager, text: &str) {

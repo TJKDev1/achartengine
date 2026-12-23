@@ -14,7 +14,7 @@ use achart_view::{ControlId, Target};
 
 use super::super::super::describe::describe;
 use super::super::super::layout::tests::{center_of, measure, outside_the_column, texts};
-use super::super::tests::bundled;
+use super::super::tests::{bundled, later};
 use super::super::{
     BundledRow, BundledState, ConfirmLevel, ManagerRequest, ManagerResponse, PluginManager,
 };
@@ -64,7 +64,7 @@ fn click(manager: &mut PluginManager, id: ControlId) -> ManagerResponse {
         center_of(&screen, id).x,
         center_of(&screen, id).y,
     );
-    manager.input(&press, &theme, window(), measure())
+    manager.input(&press, later(), &theme, window(), measure())
 }
 
 fn type_text(manager: &mut PluginManager, text: &str) -> ManagerResponse {
@@ -79,7 +79,7 @@ fn key(manager: &mut PluginManager, named: NamedKey) -> ManagerResponse {
         state: KeyState::Pressed,
         modifiers: Modifiers::default(),
     });
-    manager.input(&event, &Theme::default(), window(), measure())
+    manager.input(&event, later(), &Theme::default(), window(), measure())
 }
 
 fn removed(row: BundledRow) -> BundledRow {
@@ -470,7 +470,7 @@ fn a_click_on_the_typed_field_gives_it_the_keyboard_again() {
         PointerAction::Released(Button::Primary),
     ] {
         let event = pointer(action, point.x, point.y);
-        let response = manager.input(&event, &theme, window(), measure());
+        let response = manager.input(&event, later(), &theme, window(), measure());
         assert_eq!(
             response.request, None,
             "a click on the field asks for nothing"
@@ -486,7 +486,7 @@ fn a_click_on_the_typed_field_gives_it_the_keyboard_again() {
 
 fn moved_to(manager: &mut PluginManager, point: Point) -> ManagerResponse {
     let event = pointer(PointerAction::Moved, point.x, point.y);
-    manager.input(&event, &Theme::default(), window(), measure())
+    manager.input(&event, later(), &Theme::default(), window(), measure())
 }
 
 #[test]
@@ -585,7 +585,7 @@ fn every_state_fits_a_narrow_window_and_a_wider_bold() {
             let list = manager.draw(&theme, size, &WideBold);
             let point = center_of(&list, row_control(0));
             let press = pointer(PointerAction::Pressed(Button::Primary), point.x, point.y);
-            let _response = manager.input(&press, &theme, size, &WideBold);
+            let _response = manager.input(&press, later(), &theme, size, &WideBold);
             if confirm == ConfirmLevel::None {
                 manager.set_bundled(vec![removed(candles(confirm))]);
             }
@@ -625,7 +625,7 @@ fn pointer_in(
     at: Point,
 ) -> ManagerResponse {
     let event = pointer(action, at.x, at.y);
-    manager.input(&event, &Theme::default(), size, measure())
+    manager.input(&event, later(), &Theme::default(), size, measure())
 }
 
 #[test]
@@ -804,41 +804,52 @@ fn a_question_that_lacks_room_where_the_card_was_moves_up() {
     assert_eq!(asking.controls.len(), 2, "with both answers");
 }
 
+/// Presses `at` in `manager`, `millis` milliseconds into the test.
+fn press_after(manager: &mut PluginManager, millis: u64, at: Point) -> ManagerResponse {
+    let event = pointer(PointerAction::Pressed(Button::Primary), at.x, at.y);
+    let now = Duration::from_millis(millis);
+    manager.input(&event, now, &Theme::default(), window(), measure())
+}
+
 #[test]
-fn the_second_press_of_a_double_click_answers_nothing() {
-    let mut manager = manager(candles(ConfirmLevel::Ask));
-    let at = control_center(&manager, window(), row_control(0));
-    let press = PointerAction::Pressed(Button::Primary);
-    let mut press_after = |millis, at| {
-        manager.set_now(Duration::from_millis(millis));
-        pointer_in(&mut manager, window(), press, at).request
-    };
-    // Remove turns into the question's Remove, in the same place.
-    assert_eq!(press_after(1000, at), None, "asks");
-    let beside = Point::new(at.x + 8.0, at.y - 8.0);
-    assert_eq!(press_after(1499, beside), None, "a double click");
-    assert_eq!(
-        press_after(1500, at),
-        Some(ManagerRequest::RemoveBundled("app.candles".into())),
-        "a click of its own"
-    );
+fn quick_presses_after_one_that_asked_answer_nothing() {
+    let removes = Some(ManagerRequest::RemoveBundled("app.candles".into()));
+    // When each press comes, and whether the last is a click of its own.
+    for (presses, answers) in [
+        (&[1000, 1499][..], false),
+        (&[1000, 1500], true),
+        (&[1000, 1200, 1400, 1600, 1800], false),
+        (&[1000, 1499, 1998], false),
+        (&[1000, 1499, 1999], true),
+    ] {
+        let mut manager = manager(candles(ConfirmLevel::Ask));
+        // Remove turns into the question's Remove, in the same place.
+        let at = control_center(&manager, window(), row_control(0));
+        let beside = Point::new(at.x + 8.0, at.y - 8.0);
+        let mut last = None;
+        for (index, &millis) in presses.iter().enumerate() {
+            assert_eq!(last, None, "{presses:?} before {millis}");
+            let place = if index == 0 { at } else { beside };
+            last = press_after(&mut manager, millis, place).request;
+        }
+        let expected = removes.clone().filter(|_| answers);
+        assert_eq!(last, expected, "{presses:?}");
+    }
 }
 
 #[test]
 fn a_quick_press_elsewhere_or_after_one_that_did_nothing_counts() {
     let mut manager = manager(candles(ConfirmLevel::Ask));
-    manager.set_now(Duration::from_secs(1));
-    let press = PointerAction::Pressed(Button::Primary);
     let remove = control_center(&manager, window(), row_control(0));
     // Just off the button, so the press does nothing.
     let off = Point::new(remove.x, remove.y - 14.0);
     assert_eq!(
-        pointer_in(&mut manager, window(), press, off),
+        press_after(&mut manager, 1000, off),
         ManagerResponse::default()
     );
     let near = Point::new(remove.x, remove.y - 8.0);
-    let _asks = pointer_in(&mut manager, window(), press, near);
+    let _asks = press_after(&mut manager, 1000, near);
     let cancel = control_center(&manager, window(), CANCEL);
-    let _cancelled = pointer_in(&mut manager, window(), press, cancel);
+    let _cancelled = press_after(&mut manager, 1000, cancel);
     assert!(!has(&manager, CONFIRM), "Cancel works at once");
 }

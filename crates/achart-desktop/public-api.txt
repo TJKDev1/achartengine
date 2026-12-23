@@ -4181,12 +4181,11 @@ pub fn achart_desktop::PluginManager::bundled(&self) -> &[achart_desktop::Bundle
 pub fn achart_desktop::PluginManager::cancel(&mut self)
 pub fn achart_desktop::PluginManager::confirm_removal(&mut self, &str, &[achart_host::service_registry::Dependent])
 pub fn achart_desktop::PluginManager::draw(&self, &achart_draw::theme::Theme, dpi::LogicalSize<u32>, &dyn achart_draw::text::Measure) -> achart_desktop::Screen
-pub fn achart_desktop::PluginManager::input(&mut self, &achart_draw::input::Input, &achart_draw::theme::Theme, dpi::LogicalSize<u32>, &dyn achart_draw::text::Measure) -> achart_desktop::ManagerResponse
+pub fn achart_desktop::PluginManager::input(&mut self, &achart_draw::input::Input, core::time::Duration, &achart_draw::theme::Theme, dpi::LogicalSize<u32>, &dyn achart_draw::text::Measure) -> achart_desktop::ManagerResponse
 pub fn achart_desktop::PluginManager::new(&[achart_desktop::Listed]) -> Self
 pub fn achart_desktop::PluginManager::rows(&self) -> &[achart_desktop::ManagerRow]
 pub fn achart_desktop::PluginManager::set_bundled(&mut self, alloc::vec::Vec<achart_desktop::BundledRow>)
 pub fn achart_desktop::PluginManager::set_installed(&mut self, &[achart_desktop::Listed])
-pub fn achart_desktop::PluginManager::set_now(&mut self, core::time::Duration)
 pub fn achart_desktop::PluginManager::set_trust_mark(&mut self, core::option::Option<achart_desktop::TrustMark>)
 pub fn achart_desktop::PluginManager::stage(&self) -> &achart_desktop::ManagerStage
 pub fn achart_desktop::PluginManager::text(&mut self, &achart_draw::input::TextEvent, &achart_draw::theme::Theme, dpi::LogicalSize<u32>, &dyn achart_draw::text::Measure) -> achart_desktop::ManagerResponse

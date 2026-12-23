@@ -1,3 +1,6 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
 use achart_abi::manifest::StaticManifest;
 use achart_draw::input::{
     Button, Input, Key, KeyEvent, KeyState, Modifiers, NamedKey, PointerAction, PointerEvent,
@@ -22,6 +25,12 @@ use crate::LogicalSize;
 use crate::grants_file::Approval;
 use crate::install::fixtures::{FEED_1, FEED_2, PLAIN, TRADER, encoded, plugin};
 use crate::install::{InstallError, InstalledPlugin, Listed};
+
+/// A time a second after the last one it gave, so no two presses are a double click.
+pub(super) fn later() -> Duration {
+    static SECONDS: AtomicU64 = AtomicU64::new(0);
+    Duration::from_secs(SECONDS.fetch_add(1, Ordering::Relaxed))
+}
 
 fn window() -> LogicalSize<u32> {
     LogicalSize::new(800, 900)
@@ -53,7 +62,7 @@ fn press(point: Point) -> Input {
 fn click(manager: &mut PluginManager, id: ControlId) -> ManagerResponse {
     let theme = Theme::default();
     let point = center_of(&manager.draw(&theme, window(), measure()), id);
-    manager.input(&press(point), &theme, window(), measure())
+    manager.input(&press(point), later(), &theme, window(), measure())
 }
 
 fn request(request: ManagerRequest) -> ManagerResponse {
@@ -377,7 +386,13 @@ fn buttons_ask_the_app_to_review_remove_or_close() {
     );
     let theme = Theme::default();
     assert_eq!(
-        manager.input(&press(Point::new(1.0, 1.0)), &theme, window(), measure()),
+        manager.input(
+            &press(Point::new(1.0, 1.0)),
+            later(),
+            &theme,
+            window(),
+            measure()
+        ),
         ManagerResponse::default(),
         "a miss"
     );
@@ -437,13 +452,13 @@ fn escape_closes_the_list_and_goes_back_from_asking() {
     });
     let mut manager = PluginManager::new(&[]);
     assert_eq!(
-        manager.input(&escape, &theme, window(), measure()),
+        manager.input(&escape, later(), &theme, window(), measure()),
         request(ManagerRequest::Close),
         "the list closes, as its × does"
     );
     manager.confirm_removal("test.plain", &[]);
     assert_eq!(
-        manager.input(&escape, &theme, window(), measure()),
+        manager.input(&escape, later(), &theme, window(), measure()),
         ManagerResponse {
             redraw: true,
             request: None,
@@ -473,7 +488,9 @@ fn a_long_list_scrolls() {
     });
     let before = texts(&manager.draw(&theme, small, measure())).join("|");
     assert!(
-        manager.input(&wheel, &theme, small, measure()).redraw,
+        manager
+            .input(&wheel, later(), &theme, small, measure())
+            .redraw,
         "it scrolls"
     );
     let after = texts(&manager.draw(&theme, small, measure())).join("|");
@@ -481,7 +498,9 @@ fn a_long_list_scrolls() {
 
     manager.confirm_removal("test.feed", &[]);
     assert!(
-        !manager.input(&wheel, &theme, small, measure()).redraw,
+        !manager
+            .input(&wheel, later(), &theme, small, measure())
+            .redraw,
         "asking about a removal doesn't scroll"
     );
     manager.cancel();
@@ -504,7 +523,7 @@ fn another_key_while_asking_does_nothing() {
     let mut manager = PluginManager::new(&[]);
     manager.confirm_removal("test.plain", &[]);
     assert_eq!(
-        manager.input(&enter, &theme, window(), measure()),
+        manager.input(&enter, later(), &theme, window(), measure()),
         ManagerResponse::default(),
         "enter"
     );
@@ -598,7 +617,9 @@ fn trust_mark_on_manager_stays_pinned_while_scrolling_and_keeps_buttons_clickabl
         modifiers: Modifiers::default(),
     });
     assert!(
-        manager.input(&wheel, &theme, small, measure()).redraw,
+        manager
+            .input(&wheel, later(), &theme, small, measure())
+            .redraw,
         "list scrolls with trust mark"
     );
     let bottom = manager.draw(&theme, small, measure());
@@ -611,18 +632,24 @@ fn trust_mark_on_manager_stays_pinned_while_scrolling_and_keeps_buttons_clickabl
     let (last_review, last_remove) = row_ids(5);
     let review_point = center_of(&bottom, last_review);
     assert_eq!(
-        manager.input(&press(review_point), &theme, small, measure()),
+        manager.input(&press(review_point), later(), &theme, small, measure()),
         request(ManagerRequest::Review("test.plain".into())),
         "scrolled row review button hits accurately with pinned trust mark"
     );
     let remove_point = center_of(&bottom, last_remove);
     assert_eq!(
-        manager.input(&press(remove_point), &theme, small, measure()),
+        manager.input(&press(remove_point), later(), &theme, small, measure()),
         request(ManagerRequest::Remove("test.plain".into())),
         "scrolled row remove button hits accurately with pinned trust mark"
     );
     assert_eq!(
-        manager.input(&press(center_of(&bottom, CLOSE)), &theme, small, measure()),
+        manager.input(
+            &press(center_of(&bottom, CLOSE)),
+            later(),
+            &theme,
+            small,
+            measure()
+        ),
         request(ManagerRequest::Close),
         "close clicked with mark on scrolled manager"
     );
@@ -745,7 +772,6 @@ fn a_double_click_removes_one_installed_plugin() {
     let plain = || listed(&encoded!(PLAIN), Some(Vec::new()), None);
     let trader = || listed(&encoded!(TRADER), Some(Vec::new()), None);
     let mut manager = PluginManager::new(&[plain(), trader()]);
-    manager.set_now(std::time::Duration::from_secs(1));
     let (_, remove) = row_ids(0);
     let point = center_of(
         &manager.draw(&Theme::default(), window(), measure()),
@@ -753,7 +779,8 @@ fn a_double_click_removes_one_installed_plugin() {
     );
     let mut double = |listed: &[Listed]| {
         manager.set_installed(listed);
-        let response = manager.input(&press(point), &Theme::default(), window(), measure());
+        let now = Duration::from_secs(1);
+        let response = manager.input(&press(point), now, &Theme::default(), window(), measure());
         response.request
     };
     assert_eq!(
