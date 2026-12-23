@@ -124,7 +124,12 @@ impl Painter<'_, '_> {
         let mut left = rect.x + self.ctx.pad_x();
         if columns.icon {
             if let Some(icon) = parts.icon {
-                self.out.extend(icon.commands(square(left), look.muted));
+                let column = Rect {
+                    x: left,
+                    width: side,
+                    ..rect
+                };
+                self.icon_in(icon, column, look.muted);
             }
             left += side + gap;
         }
