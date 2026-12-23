@@ -1293,8 +1293,8 @@ fn compact_controls_are_lower_with_small_labels() {
         |outline Border/ThinLineWidth 219,0 384x30
         |clip 224,0 374x30 by 0,0
         |  text "abc" 229,18 12px Text/Text
-        |line TextMuted/IconLineWidth 626.5,10.5 626.5,19.5
-        |line TextMuted/IconLineWidth 622,15 631,15
+        |line TextMuted/IconLineWidth 626.5,9 626.5,20
+        |line TextMuted/IconLineWidth 621,14.5 632,14.5
         "#,
     );
     assert_eq!(compact_controls(true, None), compact);
@@ -1314,8 +1314,8 @@ fn compact_controls_are_lower_with_small_labels() {
         |outline Border/ThinLineWidth 254,0 343x33
         |clip 259,0 333x33 by 0,0
         |  text "abc" 264,19.5 12px Text/Text
-        |line TextMuted/IconLineWidth 623.5,12 623.5,21
-        |line TextMuted/IconLineWidth 619,16.5 628,16.5
+        |line TextMuted/IconLineWidth 623.5,11 623.5,22
+        |line TextMuted/IconLineWidth 618,16.5 629,16.5
         "#,
     );
     assert_eq!(compact_controls(false, None), usual);
