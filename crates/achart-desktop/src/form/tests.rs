@@ -7,8 +7,8 @@ use achart_draw::input::{
     PointerAction, PointerEvent, TextEvent,
 };
 use achart_draw::semantic::{Node, Role};
-use achart_draw::theme::{Lengths, Theme};
-use achart_draw::{Command, Paint, Point};
+use achart_draw::theme::{Lengths, Mode, Theme, ThemeFile};
+use achart_draw::{Command, Paint, Point, Rect};
 use achart_host::{Layer, SettingsForm, View, resolve};
 use achart_ui::Area;
 
@@ -311,6 +311,17 @@ impl App {
 /// window's pixels.
 fn semantic_of(screen: &SettingsScreen, context: &FormContext<'_>, theme: &Theme) -> Node {
     let inner = inside(theme, panel_rect(theme, window()));
+    semantic_in(screen, context, theme, inner)
+}
+
+/// The semantic tree of `context`'s form with the state `screen` holds, laid out in `inner` of
+/// the window.
+fn semantic_in(
+    screen: &SettingsScreen,
+    context: &FormContext<'_>,
+    theme: &Theme,
+    inner: Rect,
+) -> Node {
     let mut ui = screen.ui.clone();
     ui.set_semantic_tree(true);
     let area = Area {
@@ -931,6 +942,201 @@ fn the_form_sits_inside_the_panels_padding_and_its_caret_in_the_window() {
         area.caret.x >= field.x && area.caret.y >= field.y,
         "{area:?}"
     );
+}
+
+/// Where the test page puts its form.
+const PAGE: Rect = Rect {
+    x: 240.0,
+    y: 60.0,
+    width: 400.0,
+    height: 500.0,
+};
+
+/// Where a form in [`PAGE`] is laid out: 4 pixels further out on each side, one `width.focus` for
+/// the form's focus ring and one for its scroll area's.
+fn drawn_page() -> Rect {
+    Rect {
+        x: PAGE.x - 4.0,
+        y: PAGE.y - 4.0,
+        width: PAGE.width + 8.0,
+        height: PAGE.height + 8.0,
+    }
+}
+
+#[test]
+fn a_form_in_a_page_draws_only_its_sections() {
+    let app = App::new();
+    let form = app.form();
+    let targets = ["Your defaults".to_owned(), "This one".to_owned()];
+    let context = FormContext {
+        targets: &targets,
+        ..plain(&form)
+    };
+    let mut screen = SettingsScreen::new();
+    let alone = screen.draw(&context, &app.theme, window(), measure());
+    assert!(texts(&alone.commands).contains(&"Moving average".to_owned()));
+    let frame = screen.draw_in(&context, &app.theme, PAGE, measure());
+    let [Command::Clip { .. }] = frame.commands.as_slice() else {
+        panic!(
+            "expected only a clip, with no fill or outline: {:?}",
+            frame.commands
+        );
+    };
+    let shown = texts(&frame.commands);
+    assert_eq!(shown.first().map(String::as_str), Some("Inputs"));
+    for left_out in ["Moving average", "Your defaults", "Advanced"] {
+        assert!(!shown.iter().any(|text| text == left_out), "{left_out}");
+    }
+}
+
+#[test]
+fn a_form_in_a_page_lines_up_with_its_area() {
+    let app = App::new();
+    let form = app.form();
+    let mut screen = SettingsScreen::new();
+    let frame = screen.draw_in(&plain(&form), &app.theme, PAGE, measure());
+    let Some(Command::Clip { offset, rect, .. }) = frame.commands.first() else {
+        panic!("a clip: {:?}", frame.commands);
+    };
+    let drawn = drawn_page();
+    assert_eq!((offset.x, offset.y), (drawn.x, drawn.y));
+    assert_eq!((rect.width, rect.height), (drawn.width, drawn.height));
+    assert!(
+        frame.height > 0.0 && frame.height < PAGE.height,
+        "a short form leaves room: {}",
+        frame.height
+    );
+    let low = Rect {
+        height: 80.0,
+        ..PAGE
+    };
+    let scrolled = screen.draw_in(&plain(&form), &app.theme, low, measure());
+    let is_close = |a: f32, b: f32| (a - b).abs() < 0.01;
+    assert!(
+        is_close(scrolled.height, low.height),
+        "a form that scrolls takes it all: {}",
+        scrolled.height
+    );
+    // Room for exactly the form's height leaves nothing to scroll.
+    let exact = Rect {
+        height: frame.height,
+        ..PAGE
+    };
+    let fitted = screen.draw_in(&plain(&form), &app.theme, exact, measure());
+    assert!(
+        is_close(fitted.height, frame.height),
+        "{} of {}",
+        fitted.height,
+        frame.height
+    );
+}
+
+#[test]
+fn a_form_keeps_room_for_its_themes_focus_ring() {
+    let app = App::new();
+    let form = app.form();
+    let theme = ThemeFile::parse("wide ring", "width.focus = 3")
+        .unwrap()
+        .theme(Mode::Dark)
+        .unwrap();
+    let low = Rect {
+        height: 80.0,
+        ..PAGE
+    };
+    let mut screen = SettingsScreen::new();
+    let frame = screen.draw_in(&plain(&form), &theme, low, measure());
+    let Some(Command::Clip { offset, rect, .. }) = frame.commands.first() else {
+        panic!("a clip: {:?}", frame.commands);
+    };
+    // Two rings of 3 pixels on each side.
+    assert_eq!((offset.x, offset.y), (low.x - 6.0, low.y - 6.0));
+    assert_eq!(
+        (rect.width, rect.height),
+        (low.width + 12.0, low.height + 12.0)
+    );
+    assert!((frame.height - 80.0).abs() < 0.01, "{}", frame.height);
+    assert!((screen.height - 86.0).abs() < 0.01, "{}", screen.height);
+}
+
+#[test]
+fn a_click_lands_on_a_form_in_a_page() {
+    let app = App::new();
+    let form = app.form();
+    let mut screen = SettingsScreen::new();
+    screen.draw_in(&plain(&form), &app.theme, PAGE, measure());
+    let tree = semantic_in(&screen, &plain(&form), &app.theme, drawn_page());
+    let switch = find(&tree, control("bands").0).expect("the switch").rect;
+    let mut edits = Vec::new();
+    for action in [
+        PointerAction::Pressed(MouseButton::Primary),
+        PointerAction::Released(MouseButton::Primary),
+    ] {
+        let click = pointer(action, Point::new(switch.x + 2.0, switch.y + 2.0));
+        let response = screen.input(&plain(&form), &click, &app.theme, measure());
+        edits.extend(response.edits);
+    }
+    assert_eq!(
+        edits,
+        [FormEdit::Set {
+            field: "bands".into(),
+            value: Setting::Bool(true),
+        }]
+    );
+}
+
+/// A press or a release of the main button at `point`.
+fn pointer(action: PointerAction, point: Point) -> Input {
+    Input::Pointer(PointerEvent {
+        action,
+        point,
+        modifiers: Modifiers::default(),
+    })
+}
+
+#[test]
+fn a_press_on_the_apps_page_sends_what_was_typed() {
+    let app = App::new();
+    let form = app.form();
+    let context = plain(&form);
+    let mut screen = SettingsScreen::new();
+    screen.draw_in(&context, &app.theme, PAGE, measure());
+    let tree = semantic_in(&screen, &context, &app.theme, drawn_page());
+    let period = find(&tree, control("period").0).expect("drawn").rect;
+    let press = |point| pointer(PointerAction::Pressed(MouseButton::Primary), point);
+    let on_field = press(Point::new(period.x + 6.0, period.y + 6.0));
+    screen.input(&context, &on_field, &app.theme, measure());
+    let typed = TextEvent::Commit("1".into());
+    screen.text(&context, &typed, &app.theme, measure());
+    let on_page = press(Point::new(10.0, 10.0));
+    let edits = screen
+        .input(&context, &on_page, &app.theme, measure())
+        .edits;
+    assert!(
+        matches!(edits.as_slice(), [FormEdit::Set { field, .. }] if field == "period"),
+        "{edits:?}"
+    );
+}
+
+#[test]
+fn an_app_shows_the_advanced_fields() {
+    let app = App::new();
+    let form = app.form();
+    let advanced = form
+        .sections
+        .iter()
+        .flat_map(|section| &section.entries)
+        .find(|entry| entry.field.importance == Importance::Advanced)
+        .expect("an advanced field")
+        .field
+        .label
+        .clone();
+    let mut screen = SettingsScreen::new();
+    for shown in [false, true, false] {
+        screen.set_advanced(shown);
+        assert_eq!(screen.advanced(), shown);
+        let frame = screen.draw_in(&plain(&form), &app.theme, PAGE, measure());
+        assert_eq!(texts(&frame.commands).contains(&advanced), shown);
+    }
 }
 
 #[test]

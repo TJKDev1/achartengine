@@ -2685,6 +2685,7 @@ impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_desktop::FormContext
 impl<'a> core::panic::unwind_safe::UnwindSafe for achart_desktop::FormContext<'a>
 pub struct achart_desktop::FormFrame
 pub achart_desktop::FormFrame::commands: alloc::vec::Vec<achart_draw::Command>
+pub achart_desktop::FormFrame::height: f32
 pub achart_desktop::FormFrame::text_area: core::option::Option<achart_abi::panel::TextArea>
 impl core::clone::Clone for achart_desktop::FormFrame
 pub fn achart_desktop::FormFrame::clone(&self) -> Self
@@ -4574,8 +4575,10 @@ pub struct achart_desktop::SettingsScreen
 impl achart_desktop::SettingsScreen
 pub fn achart_desktop::SettingsScreen::advanced(&self) -> bool
 pub fn achart_desktop::SettingsScreen::draw(&mut self, &achart_desktop::FormContext<'_>, &achart_draw::theme::Theme, dpi::LogicalSize<u32>, &dyn achart_draw::text::Measure) -> achart_desktop::FormFrame
+pub fn achart_desktop::SettingsScreen::draw_in(&mut self, &achart_desktop::FormContext<'_>, &achart_draw::theme::Theme, achart_draw::Rect, &dyn achart_draw::text::Measure) -> achart_desktop::FormFrame
 pub fn achart_desktop::SettingsScreen::input(&mut self, &achart_desktop::FormContext<'_>, &achart_draw::input::Input, &achart_draw::theme::Theme, &dyn achart_draw::text::Measure) -> achart_desktop::FormResponse
 pub fn achart_desktop::SettingsScreen::new() -> Self
+pub fn achart_desktop::SettingsScreen::set_advanced(&mut self, bool)
 pub fn achart_desktop::SettingsScreen::text(&mut self, &achart_desktop::FormContext<'_>, &achart_draw::input::TextEvent, &achart_draw::theme::Theme, &dyn achart_draw::text::Measure) -> achart_desktop::FormResponse
 impl core::clone::Clone for achart_desktop::SettingsScreen
 pub fn achart_desktop::SettingsScreen::clone(&self) -> Self
