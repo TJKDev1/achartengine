@@ -1,6 +1,7 @@
 # 0049: Resting orders, stops and cancels
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0105](0105-orders-placed-by-hand.md) (three columns of the
+  orders, the open orders as an output, and orders placed during a bar)
 - Date: 2026-12-10
 - Issue: #201
 - Amends: [ADR 0027](0027-orders-as-datasets.md), [ADR 0042](0042-feedback-edges.md)
