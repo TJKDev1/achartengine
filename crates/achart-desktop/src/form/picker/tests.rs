@@ -5,13 +5,13 @@ use achart_draw::input::{
     Button, Input, Key as KeyName, KeyEvent, KeyState, Modifiers, NamedKey, PointerAction,
     PointerEvent, TextEvent, TouchEvent, TouchPhase,
 };
-use achart_draw::theme::{ColorToken, Theme};
+use achart_draw::theme::{ColorToken, Lengths, Theme};
 use achart_draw::{Command, Paint, Point, Rect};
 use achart_ui::Key;
 
 use super::{Colours, HEX, Picker, hex, read, tile};
 use crate::form::tests::{App, control, layer_form, plain, schema, texts, window};
-use crate::form::{FormContext, FormEdit, SettingsScreen};
+use crate::form::{FormContext, FormEdit, SettingsScreen, colours_of};
 use crate::trust::tests::measure;
 
 /// An app whose colour is `value`, with its picker open. The field's default is `#2962ff`.
@@ -146,38 +146,46 @@ fn the_heading_names_the_default() {
     assert!(shown.contains(&"Series 1".to_owned()), "{shown:?}");
 }
 
+/// The pointer moving onto the colour at `index` of the open picker.
+fn over(app: &mut App, index: usize) -> Input {
+    let Some(Command::Clip { offset, .. }) = app.draw().commands.pop() else {
+        panic!("the card's widgets come last");
+    };
+    let mut screen = app.screen.clone();
+    let form = app.form();
+    let colours = colours_of(&form, "colour").expect("a colour");
+    let picker = screen.picker.as_mut().expect("an open picker");
+    let tree = picker.tree(colours, &app.theme);
+    let lengths = Lengths::from_theme(&app.theme);
+    let ui = picker.card.ui_mut();
+    let rect = ui.rect_of(&tree, tile(index), &lengths, measure());
+    let rect = rect.expect("a colour on offer");
+    Input::Pointer(PointerEvent {
+        action: PointerAction::Moved,
+        point: Point::new(offset.x + rect.x + 4.0, offset.y + rect.y + 4.0),
+        modifiers: Modifiers::default(),
+    })
+}
+
 #[test]
-fn the_pointer_over_a_colour_shows_its_name() {
-    let mut picker = Picker::new("colour".into(), COLOURS);
-    let theme = Theme::default();
-    let room = Rect {
-        x: 0.0,
-        y: 0.0,
-        width: 800.0,
-        height: 600.0,
+fn the_heading_follows_whichever_moved_last() {
+    let mut app = open("{color.series-3}");
+    let heading = |app: &mut App| {
+        let card = app.draw().commands.pop().expect("the card's widgets");
+        texts(&[card]).into_iter().next().unwrap_or_default()
     };
-    let field = Rect {
-        x: 100.0,
-        y: 100.0,
-        width: 96.0,
-        height: 28.0,
-    };
-    let card = picker.view(COLOURS, &theme, (field, room), measure());
-    // Down the card, over the sixth of the eight colours, each 24 wide and 4 apart.
-    let x = card.rect.x + 12.0 + 5.0 * 28.0 + 12.0;
-    let mut names = Vec::new();
-    for step in 0..20_u8 {
-        let point = Point::new(x, card.rect.y + 10.0 * f32::from(step));
-        let moved = Input::Pointer(PointerEvent {
-            action: PointerAction::Moved,
-            point,
-            modifiers: Modifiers::default(),
-        });
-        picker.input(COLOURS, &moved, &theme, measure());
-        let card = picker.view(COLOURS, &theme, (field, room), measure());
-        names.extend(texts(&card.commands).into_iter().next());
-    }
-    assert!(names.contains(&"Series 6".to_owned()), "{names:?}");
+    assert_eq!(heading(&mut app), "Series 3");
+    let (over_six, over_seven) = (over(&mut app, 6), over(&mut app, 7));
+    app.input(&over_six);
+    assert_eq!(heading(&mut app), "Series 6", "the pointer moved");
+    app.key(NamedKey::ArrowRight);
+    assert_eq!(heading(&mut app), "Series 4", "then the focus");
+    app.input(&over_six);
+    assert_eq!(heading(&mut app), "Series 4", "the pointer rests");
+    app.input(&over_seven);
+    assert_eq!(heading(&mut app), "Series 7", "and moves on");
+    app.key(NamedKey::Enter);
+    assert_eq!(app.edits, [set("{color.series-4}")]);
 }
 
 #[test]

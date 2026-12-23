@@ -33,6 +33,9 @@ pub(super) struct Picker {
     /// The setting's name.
     pub(super) field: String,
     card: Card,
+    /// The widget that the pointer or the focus moved to last. The heading names it if it is a
+    /// colour, so that it names what Enter picks after an arrow, wherever the pointer rests.
+    last: Option<Key>,
     /// What the user typed in the hex field, if anything.
     typed: Option<String>,
     /// Whether they tried to use it and it isn't a colour.
@@ -103,10 +106,12 @@ impl Picker {
         let mut offered = colours.offered().into_iter();
         let used = offered.position(|colour| is_same(&colour, colours.value));
         let mut card = Card::new();
-        card.ui_mut().set_focus(Some(tile(used.unwrap_or(0))));
+        let focus = Some(tile(used.unwrap_or(0)));
+        card.ui_mut().set_focus(focus);
         Self {
             field,
             card,
+            last: focus,
             typed: None,
             refused: false,
         }
@@ -133,6 +138,7 @@ impl Picker {
     ) -> Picked {
         if let Some(to) = self.moved_to(input, colours) {
             self.card.ui_mut().set_focus(Some(to));
+            self.last = Some(to);
             return Picked {
                 value: None,
                 closed: false,
@@ -143,7 +149,14 @@ impl Picker {
         self.leave_colours(input, colours);
         let tree = self.tree(colours, theme);
         let lengths = Lengths::from_theme(theme);
+        let (hovered, focus) = (self.card.ui().hovered(), self.card.ui().focus());
         let card = self.card.input(&tree, input, &lengths, measure);
+        let ui = self.card.ui();
+        if ui.focus() != focus {
+            self.last = ui.focus();
+        } else if ui.hovered() != hovered {
+            self.last = ui.hovered().or(focus);
+        }
         let mut picked = self.apply(card.response, colours, theme);
         if let Some(closed) = card.closed {
             // As in the form's own fields, a press elsewhere uses what was typed if it fits, and
@@ -304,18 +317,12 @@ impl Picker {
         stack(Axis::Column, Gap::Medium, column)
     }
 
-    /// The name of the colour under the pointer, or with focus, or in use, and whether it is the
-    /// field's default.
+    /// The name of the colour that the pointer or the focus moved to last, or else of the one in
+    /// use, and whether it is the field's default.
     fn heading(&self, colours: Colours<'_>, offered: &[String]) -> Widget<'static, Message> {
-        let ui = self.card.ui();
-        let offered_at = |key: Key| {
-            let index = (0..offered.len()).find(|&index| key == tile(index))?;
-            offered.get(index)
-        };
-        let named = [ui.hovered(), ui.focus()]
-            .into_iter()
-            .flatten()
-            .find_map(offered_at)
+        let at = (0..offered.len()).find(|&index| self.last == Some(tile(index)));
+        let named = at
+            .and_then(|index| offered.get(index))
             .map_or(colours.value, String::as_str);
         let default = if is_same(named, colours.default) {
             "Default"
