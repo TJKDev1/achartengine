@@ -173,11 +173,6 @@ fn the_step_is_found_from_the_gaps() {
             4,
             "two bars a day, and two odd ones",
         ),
-        (
-            [10, 20, 20].repeat(10),
-            10,
-            "more gaps of two bars than of one",
-        ),
         ([24, 24, 24, 24, 72].repeat(10), 24, "days and weekends"),
         (
             [&[2], &[24, 24, 24, 24, 72].repeat(5)[..]].concat(),
@@ -209,6 +204,12 @@ fn the_step_is_found_from_the_gaps() {
     assert_eq!(step(&spaced(nine), None), Some(4), "nine gaps are too few");
     let ten = nine.into_iter().chain([22]);
     assert_eq!(step(&spaced(ten), None), Some(2), "ten are enough");
+}
+
+#[test]
+fn the_step_is_one_bar_when_more_gaps_are_two_bars_long() {
+    let times = spaced([10, 20, 20].repeat(10));
+    assert_eq!(step(&times, None), Some(10));
 }
 
 #[test]
