@@ -26,14 +26,24 @@ use crate::state::{Field, State};
 #[cfg(feature = "row-parts")]
 use crate::widget::KeyHint;
 use crate::widget::{
-    Axis, ButtonIcon, CheckLook, Checkbox, Choices, FieldLook, Gap, Grid, List, Menu, MenuTrigger,
-    NumberField, RowHeight, Scroll, Stack, Table, Text, TextField, TextStyle, Track, Widget,
+    Axis, ButtonIcon, ButtonKind, CheckLook, Checkbox, Choices, FieldLook, Gap, Grid, List, Menu,
+    MenuTrigger, NumberField, RowHeight, Scroll, Stack, Table, Text, TextField, TextStyle, Track,
+    Widget,
 };
+#[cfg(feature = "decorations")]
+use crate::widget::{SwatchField, SwatchTile};
 
 /// How many text sizes wide a text field asks to be.
 const FIELD_EMS: f32 = 12.0;
-/// How many text sizes wide a number field's text asks to be.
-const NUMBER_EMS: f32 = 5.0;
+/// How many text sizes wide a number field's box for the number is at least, so the fields of
+/// small numbers get one width: 42 pixels in 13 pixel text.
+const NUMBER_EMS: f32 = 3.25;
+/// How many text sizes wide that box gets for a field with long limits. A longer number scrolls.
+const MAX_NUMBER_EMS: f32 = 8.0;
+/// How many text sizes wide a swatch field is at least, so short names get fields of one width:
+/// 96 pixels in 13 pixel text.
+#[cfg(feature = "decorations")]
+const SWATCH_FIELD_EMS: f32 = 7.4;
 /// Upper limit on a table column's width, in pixels.
 pub(crate) const MAX_COLUMN_WIDTH: f32 = 4096.0;
 
@@ -47,6 +57,8 @@ pub(crate) struct Ctx<'a> {
     line: f32,
     /// Optional length token for [`List`] row height.
     row_height: Option<LengthToken>,
+    /// Whether controls are compact.
+    compact: bool,
 }
 
 /// A widget with its place, and the places of the widgets inside it.
@@ -78,8 +90,7 @@ pub(crate) enum Part {
     /// A button with room for its label and shortcut at their natural widths.
     #[cfg(feature = "button-shortcuts")]
     Shortcut { advance: f32, indent: f32 },
-    /// Each option's width, its label's and the padding on both sides, for a segmented
-    /// control.
+    /// Each option's width in a segmented control, from [`option_width`].
     Options(Vec<f32>),
     /// A text or number field.
     Field(FieldPart),
@@ -114,13 +125,15 @@ pub(crate) struct FieldPart {
     pub(crate) preedit: Option<Composing>,
     /// How far the text has scrolled left so the caret shows.
     pub(crate) scroll: f32,
-    /// Whether it is a number field, with a button on each side.
-    pub(crate) stepper: bool,
-    /// The width of a number field's unit and the gap before it, or 0.
+    /// The width of the button on each side of a number field, or 0 for a text field.
+    pub(crate) button: f32,
+    /// The width of a number field's unit and the space after it, or 0.
     pub(crate) unit: f32,
-    /// How far the text starts from the field's left edge: the padding, and a search field's
-    /// magnifier.
+    /// How far the text starts from the left edge of its box: the padding, and a search field's
+    /// magnifier. A number starts further in, so it ends at the right.
     pub(crate) lead: f32,
+    /// The padding after the text.
+    pub(crate) trail: f32,
 }
 
 /// Where the text being composed is in a field's `shown` text, and the input method's cursor
@@ -163,7 +176,84 @@ impl<'a> Ctx<'a> {
             measures,
             line,
             row_height,
+            compact: false,
         }
+    }
+
+    /// The same with compact controls, or not.
+    pub(crate) fn with_compact(self, compact: bool) -> Self {
+        Self { compact, ..self }
+    }
+
+    /// Whether controls are compact.
+    pub(crate) fn is_compact(&self) -> bool {
+        cfg!(feature = "decorations") && self.compact
+    }
+
+    /// The size of a button's label.
+    pub(crate) fn label_size(&self, kind: ButtonKind) -> LengthToken {
+        #[cfg(feature = "decorations")]
+        if matches!(kind, ButtonKind::Name | ButtonKind::DimName) {
+            return LengthToken::TextMd;
+        }
+        if self.is_compact() {
+            LengthToken::TextSm
+        } else {
+            text_look(kind.label_style()).0
+        }
+    }
+
+    /// The space beside a button's label. A compact link and a name have none, so they line up as
+    /// text does.
+    fn button_pad(&self, kind: ButtonKind) -> f32 {
+        #[cfg(feature = "decorations")]
+        if matches!(kind, ButtonKind::Name | ButtonKind::DimName)
+            || self.is_compact() && kind == ButtonKind::Link
+        {
+            return 0.0;
+        }
+        #[cfg(not(feature = "decorations"))]
+        let _ = kind;
+        self.pad_x()
+    }
+
+    /// How tall a button is.
+    pub(crate) fn button_height(&self) -> f32 {
+        if self.is_compact() {
+            (self.length(LengthToken::ControlHeight) - self.pad_y()).max(self.line)
+        } else {
+            self.control_height()
+        }
+    }
+
+    /// How tall a text field is: a little taller than the buttons beside it when compact, since
+    /// its text is larger than their labels.
+    fn field_height(&self) -> f32 {
+        if self.is_compact() {
+            self.button_height() + self.pad_y() / 2.0
+        } else {
+            self.control_height()
+        }
+    }
+
+    /// The ascent and height of a line of `style` text measured as `metrics`. Small text and tags
+    /// use body text's, so they share its baseline.
+    #[cfg_attr(
+        not(feature = "decorations"),
+        expect(clippy::unused_self, reason = "only decorations have small text")
+    )]
+    fn line_of(&self, style: TextStyle, metrics: &Metrics) -> (f32, f32) {
+        #[cfg(feature = "decorations")]
+        if matches!(
+            style,
+            TextStyle::Tag | TextStyle::StrongTag | TextStyle::Small | TextStyle::SmallStrong
+        ) {
+            let body = self.measure("", TextStyle::Body);
+            return (body.ascent, body.height());
+        }
+        #[cfg(not(feature = "decorations"))]
+        let _ = style;
+        (metrics.ascent, metrics.height())
     }
 
     pub(crate) fn length(&self, token: LengthToken) -> f32 {
@@ -283,6 +373,24 @@ impl<'a> Ctx<'a> {
         }
     }
 
+    /// How far a swatch field's square is from its edges, on three sides.
+    #[cfg(feature = "decorations")]
+    pub(crate) fn swatch_field_inset(&self) -> f32 {
+        self.space(Gap::Small)
+    }
+
+    /// How far a swatch field's name starts from its left edge: past the square and the padding.
+    #[cfg(feature = "decorations")]
+    pub(crate) fn swatch_field_lead(&self) -> f32 {
+        self.control_height() - self.swatch_field_inset() + self.pad_x()
+    }
+
+    /// The width of a number field's buttons and the side of a swatch tile: a little less than a
+    /// control's height.
+    pub(crate) fn step_width(&self) -> f32 {
+        self.control_height() - self.space(Gap::Small)
+    }
+
     /// The width of a dropdown's arrow.
     pub(crate) fn chevron(&self) -> f32 {
         self.length(LengthToken::MediumSpace)
@@ -369,14 +477,17 @@ impl Ctx<'_> {
     pub(crate) fn text_padding(self, style: TextStyle) -> (f32, f32, f32) {
         match style {
             #[cfg(feature = "decorations")]
-            TextStyle::Tag => {
-                let pad = self.space(Gap::Small);
-                (pad, pad, pad / 2.0)
+            TextStyle::Tag | TextStyle::StrongTag => {
+                // Room for the round ends, which cut into the corners of the label's box.
+                let pad = 1.5 * self.space(Gap::Small);
+                (pad, pad, self.length(LengthToken::ThinLineWidth))
             }
             #[cfg(feature = "decorations")]
             TextStyle::Bullet(_) => (self.dot_size() + 2.0 * self.space(Gap::Small), 0.0, 0.0),
             #[cfg(feature = "decorations")]
-            TextStyle::Strong => (0.0, 0.0, 0.0),
+            TextStyle::Strong | TextStyle::Small | TextStyle::SmallStrong | TextStyle::Lead => {
+                (0.0, 0.0, 0.0)
+            }
             TextStyle::Body | TextStyle::Heading | TextStyle::Muted | TextStyle::Warning => {
                 (0.0, 0.0, 0.0)
             }
@@ -393,7 +504,15 @@ pub(crate) fn text_look(style: TextStyle) -> (LengthToken, WeightToken) {
         #[cfg(feature = "decorations")]
         TextStyle::Strong => (LengthToken::TextMd, WeightToken::Strong),
         #[cfg(feature = "decorations")]
-        TextStyle::Tag | TextStyle::Bullet(_) => (LengthToken::TextMd, WeightToken::Text),
+        TextStyle::Bullet(_) => (LengthToken::TextMd, WeightToken::Text),
+        #[cfg(feature = "decorations")]
+        TextStyle::Tag | TextStyle::StrongTag => (LengthToken::TextXs, WeightToken::Text),
+        #[cfg(feature = "decorations")]
+        TextStyle::Small => (LengthToken::TextSm, WeightToken::Text),
+        #[cfg(feature = "decorations")]
+        TextStyle::SmallStrong => (LengthToken::TextSm, WeightToken::Strong),
+        #[cfg(feature = "decorations")]
+        TextStyle::Lead => (LengthToken::TextLg, WeightToken::Text),
         TextStyle::Heading => (LengthToken::TextLg, WeightToken::Strong),
     }
 }
@@ -453,6 +572,10 @@ pub(crate) fn wants<M>(ctx: Ctx<'_>, widget: &Widget<'_, M>) -> Wants {
         | Widget::Table(_)
         | Widget::Fill
         | Widget::Divider => leaf(leaf_width(ctx, widget)),
+        #[cfg(feature = "decorations")]
+        Widget::SwatchField(_) | Widget::Dot(_) | Widget::SwatchTile(_) => {
+            leaf(leaf_width(ctx, widget))
+        }
         #[cfg(feature = "row-parts")]
         Widget::KeyHint(_) => leaf(leaf_width(ctx, widget)),
         #[cfg(feature = "button-shortcuts")]
@@ -495,12 +618,13 @@ fn button_layout<M>(ctx: Ctx<'_>, button: &crate::Button<'_, M>) -> (f32, f32) {
     let before = match button.icon {
         ButtonIcon::None => 0.0,
         ButtonIcon::Before(_) => ctx.icon_side() + ctx.space(Gap::Small),
-        ButtonIcon::Only(_) => return (ctx.control_height(), 0.0),
+        ButtonIcon::Only(_) => return (ctx.button_height(), 0.0),
     };
+    let (_, weight) = text_look(button.kind.label_style());
     let label = ctx
-        .measure(&button.label, button.kind.label_style())
+        .measure_run(&button.label, ctx.label_size(button.kind), weight)
         .advance;
-    (before + label + 2.0 * ctx.pad_x(), label)
+    (before + label + 2.0 * ctx.button_pad(button.kind), label)
 }
 
 /// The natural width and text positions when the button gets all the space it asks for.
@@ -558,36 +682,92 @@ fn leaf_width<M>(ctx: Ctx<'_>, widget: &Widget<'_, M>) -> f32 {
             MenuTrigger::Context(_) => 0.0,
         },
         Widget::NumberField(field) => {
-            NUMBER_EMS * ctx.length(LengthToken::TextMd)
-                + 2.0 * ctx.control_height()
-                + unit_width(ctx, field)
+            number_width(ctx, field) + 2.0 * ctx.step_width() + unit_width(ctx, field)
         }
         Widget::Segmented(choices) => choices
             .options
             .iter()
-            .map(|option| label(option) + 2.0 * pad)
+            .map(|option| option_width(ctx, option))
             .sum(),
-        Widget::Dropdown(choices) => {
-            let widest = choices
-                .options
-                .iter()
-                .map(|option| label(option))
-                .fold(0.0, f32::max);
-            widest + 2.0 * pad + ctx.space(Gap::Small) + ctx.chevron()
-        }
+        Widget::Dropdown(choices) => dropdown_width(ctx, choices),
         Widget::Swatch(swatch) => ctx.mark_side() + ctx.space(Gap::Small) + label(&swatch.label),
+        #[cfg(feature = "decorations")]
+        Widget::SwatchField(field) => swatch_field_width(ctx, field),
+        #[cfg(feature = "decorations")]
+        Widget::Dot(_) => ctx.icon_side(),
+        #[cfg(feature = "decorations")]
+        Widget::SwatchTile(tile) => swatch_tile_width(ctx, tile),
         // A line wide in a row; a column gives every widget its whole width anyway.
         Widget::Divider => ctx.length(LengthToken::ThinLineWidth).max(0.0),
         Widget::Scroll(_) | Widget::Stack(_) | Widget::Grid(_) | Widget::Fill => 0.0,
     }
 }
 
-/// The width of a number field's unit and the gap before it, or 0 without a unit.
-pub(crate) fn unit_width<M>(ctx: Ctx<'_>, field: &NumberField<'_, M>) -> f32 {
+/// The width of a number field's box for the number: room for either limit, from [`NUMBER_EMS`]
+/// to [`MAX_NUMBER_EMS`], so the field keeps its width while the number changes. A field without
+/// a limit gets the most.
+fn number_width<M>(ctx: Ctx<'_>, field: &NumberField<'_, M>) -> f32 {
+    let size = ctx.length(LengthToken::TextMd);
+    if !(field.min.is_finite() && field.max.is_finite()) {
+        return whole(MAX_NUMBER_EMS * size);
+    }
+    let limits = [field.min, field.max].map(|limit| {
+        let text = crate::number::format(limit, field.step);
+        ctx.measure(&text, TextStyle::Body).advance
+    });
+    let padded = limits.into_iter().fold(0.0, f32::max) + ctx.pad_x() + ctx.space(Gap::Small);
+    whole(crate::within(
+        padded,
+        NUMBER_EMS * size,
+        MAX_NUMBER_EMS * size,
+    ))
+}
+
+/// The width of a number field's unit, in `size.text-sm`, and the space after it, or 0 without a
+/// unit.
+fn unit_width<M>(ctx: Ctx<'_>, field: &NumberField<'_, M>) -> f32 {
     if field.unit.is_empty() {
         return 0.0;
     }
-    ctx.space(Gap::Small) + ctx.measure(&field.unit, TextStyle::Muted).advance
+    let unit = ctx.measure_run(&field.unit, LengthToken::TextSm, WeightToken::Text);
+    whole(unit.advance + ctx.pad_x())
+}
+
+/// The square, and the name with padding on both sides if it shows.
+#[cfg(feature = "decorations")]
+fn swatch_tile_width<M>(ctx: Ctx<'_>, tile: &SwatchTile<'_, M>) -> f32 {
+    if !tile.shows_name {
+        return ctx.step_width();
+    }
+    ctx.step_width() + ctx.measure(&tile.name, TextStyle::Body).advance + 2.0 * ctx.pad_x()
+}
+
+/// The height of a dot or a swatch tile, which is also the width of its square.
+#[cfg(feature = "decorations")]
+fn square_side<M>(ctx: Ctx<'_>, widget: &Widget<'_, M>) -> f32 {
+    if matches!(widget, Widget::Dot(_)) {
+        ctx.icon_side()
+    } else {
+        ctx.step_width()
+    }
+}
+
+/// As wide as a dropdown's widest option, so choosing one doesn't move its edge.
+fn dropdown_width<M>(ctx: Ctx<'_>, choices: &Choices<'_, M>) -> f32 {
+    let widest = choices
+        .options
+        .iter()
+        .map(|option| ctx.measure(option, TextStyle::Body).advance)
+        .fold(0.0, f32::max);
+    widest + 2.0 * ctx.pad_x() + ctx.space(Gap::Small) + ctx.chevron()
+}
+
+/// Room for the square, the name and the chevron, but at least [`SWATCH_FIELD_EMS`].
+#[cfg(feature = "decorations")]
+fn swatch_field_width<M>(ctx: Ctx<'_>, field: &SwatchField<'_, M>) -> f32 {
+    let least = whole(SWATCH_FIELD_EMS * ctx.length(LengthToken::TextMd));
+    let name = ctx.measure(&field.name, TextStyle::Body).advance;
+    (ctx.swatch_field_lead() + name + ctx.chevron() + 2.0 * ctx.pad_x()).max(least)
 }
 
 /// The space `count` widgets leave between them.
@@ -779,7 +959,7 @@ impl Placer<'_, '_> {
             Widget::Text(text) => self.text(widget, text, slot),
             Widget::Icon(_) => leaf(ctx.icon_side(), Part::None),
             Widget::Button(button) => leaf(
-                ctx.control_height(),
+                ctx.button_height(),
                 Part::Label(button_layout(ctx, button).1),
             ),
             #[cfg(feature = "button-shortcuts")]
@@ -793,6 +973,10 @@ impl Placer<'_, '_> {
             }
             Widget::Checkbox(checkbox) => self.checkbox(widget, checkbox, natural),
             Widget::Swatch(_) => leaf(ctx.line_height(), Part::None),
+            #[cfg(feature = "decorations")]
+            Widget::SwatchField(_) => leaf(ctx.control_height(), Part::None),
+            #[cfg(feature = "decorations")]
+            Widget::Dot(_) | Widget::SwatchTile(_) => leaf(square_side(ctx, widget), Part::None),
             #[cfg(feature = "row-parts")]
             Widget::KeyHint(_) => leaf(ctx.line_height(), Part::None),
             Widget::Segmented(choices) => leaf(ctx.control_height(), options(ctx, choices)),
@@ -802,7 +986,7 @@ impl Placer<'_, '_> {
             }
             Widget::TextField(field) => {
                 let part = self.text_field(field, slot.width);
-                laid(widget, slot.rect(ctx.control_height()), Part::Field(part))
+                laid(widget, slot.rect(ctx.field_height()), Part::Field(part))
             }
             Widget::NumberField(field) => {
                 let part = self.number_field(field, natural.width);
@@ -834,15 +1018,16 @@ impl Placer<'_, '_> {
             &metrics,
             (slot.width - left - right).max(0.0),
         );
-        let mut height = float(lines.len()) * metrics.height() + 2.0 * top;
+        let (ascent, line) = self.ctx.line_of(text.style, &metrics);
+        let mut height = float(lines.len()) * line + 2.0 * top;
         let rule = self.ctx.length(LengthToken::HeadingRuleWidth);
         if text.style == TextStyle::Heading && rule > 0.0 {
             height += self.ctx.space(Gap::Small) + rule;
         }
         let part = Part::Lines {
             lines,
-            ascent: metrics.ascent,
-            line: metrics.height(),
+            ascent,
+            line,
         };
         laid(widget, slot.rect(height), part)
     }
@@ -876,7 +1061,7 @@ impl Placer<'_, '_> {
         let state = self.state.field(field.key);
         let lead = field_lead(self.ctx, field.look);
         let inner = width - lead - self.ctx.pad_x();
-        let mut part = self.field_part(String::from(field.text.as_ref()), state, inner, None);
+        let mut part = self.field_part(String::from(field.text.as_ref()), state, inner);
         part.lead = lead;
         part
     }
@@ -886,20 +1071,28 @@ impl Placer<'_, '_> {
         let text = state
             .and_then(|state| state.draft.clone())
             .unwrap_or_else(|| crate::number::format(field.value, field.step));
-        let unit = unit_width(self.ctx, field);
-        let inner = width - 2.0 * self.ctx.control_height() - unit - 2.0 * self.ctx.pad_x();
-        self.field_part(text, state, inner, Some(unit))
+        // A field too narrow for its buttons is all buttons.
+        let button = self.ctx.step_width().min(width / 2.0);
+        // Without room for both, the number matters more than its unit.
+        let number = number_width(self.ctx, field);
+        let unit = Some(unit_width(self.ctx, field))
+            .filter(|unit| number + 2.0 * button + unit <= width)
+            .unwrap_or(0.0);
+        let trail = self.ctx.space(Gap::Small);
+        let inner = width - 2.0 * button - unit - self.ctx.pad_x() - trail;
+        let part = self.field_part(text, state, inner);
+        FieldPart {
+            button,
+            unit,
+            lead: part.lead + (inner - part.metrics.advance).max(0.0),
+            trail,
+            ..part
+        }
     }
 
     /// The field's text with what is being composed, measured, and scrolled so the caret shows
-    /// in `inner` pixels. A number field has the width of its unit.
-    fn field_part(
-        &self,
-        text: String,
-        state: Option<&Field>,
-        inner: f32,
-        unit: Option<f32>,
-    ) -> FieldPart {
+    /// in `inner` pixels, with a text field's paddings and no buttons.
+    fn field_part(&self, text: String, state: Option<&Field>, inner: f32) -> FieldPart {
         let caret = state
             .map_or(Caret::default(), |field| field.caret)
             .within(&text);
@@ -926,9 +1119,10 @@ impl Placer<'_, '_> {
             caret,
             preedit,
             scroll: state.map_or(0.0, |field| field.scroll),
-            stepper: unit.is_some(),
-            unit: unit.unwrap_or(0.0),
+            button: 0.0,
+            unit: 0.0,
             lead: self.ctx.pad_x(),
+            trail: self.ctx.pad_x(),
         };
         part.scroll = scroll_to_caret(&part, inner);
         part
@@ -1189,14 +1383,20 @@ fn laid<'w, M>(widget: &'w Widget<'w, M>, rect: Rect, part: Part) -> Laid<'w, M>
 }
 
 fn options<M>(ctx: Ctx<'_>, choices: &Choices<'_, M>) -> Part {
-    let pad = 2.0 * ctx.pad_x();
     Part::Options(
         choices
             .options
             .iter()
-            .map(|option| ctx.measure(option, TextStyle::Body).advance + pad)
+            .map(|option| option_width(ctx, option))
             .collect(),
     )
+}
+
+/// The width of one option of a segmented control, with room for its label at either weight so
+/// that choosing it doesn't move the options after it.
+fn option_width(ctx: Ctx<'_>, option: &str) -> f32 {
+    let advance = |weight| ctx.measure_run(option, LengthToken::TextMd, weight).advance;
+    advance(WeightToken::Text).max(advance(WeightToken::Selected)) + 2.0 * ctx.pad_x()
 }
 
 /// Whether a row gives `widget` a share of its spare width.
@@ -1222,6 +1422,8 @@ fn grows<M>(widget: &Widget<'_, M>) -> bool {
         | Widget::Stack(_)
         | Widget::Grid(_)
         | Widget::Divider => false,
+        #[cfg(feature = "decorations")]
+        Widget::SwatchField(_) | Widget::Dot(_) | Widget::SwatchTile(_) => false,
         #[cfg(feature = "row-parts")]
         Widget::KeyHint(_) => false,
         #[cfg(feature = "button-shortcuts")]
@@ -1236,7 +1438,7 @@ fn wraps<M>(widget: &Widget<'_, M>) -> bool {
         // Keep a tag and its border together beside the next control.
         #[cfg(feature = "decorations")]
         Widget::Text(Text {
-            style: TextStyle::Tag,
+            style: TextStyle::Tag | TextStyle::StrongTag,
             ..
         }) => false,
         Widget::Text(_) | Widget::Checkbox(_) => true,
@@ -1258,6 +1460,8 @@ fn wraps<M>(widget: &Widget<'_, M>) -> bool {
         | Widget::Grid(_)
         | Widget::Fill
         | Widget::Divider => false,
+        #[cfg(feature = "decorations")]
+        Widget::SwatchField(_) | Widget::Dot(_) | Widget::SwatchTile(_) => false,
         #[cfg(feature = "row-parts")]
         Widget::KeyHint(_) => false,
         #[cfg(feature = "button-shortcuts")]

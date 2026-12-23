@@ -1,7 +1,8 @@
 # 0067: Sources list and search what they can load
 
 - Status: accepted, amended by #481 (the app offers to review a plugin's grants only after the
-  host refused a call, not after any `Denied`)
+  host refused a call, not after any `Denied`) and by [ADR 0102](0102-quotes-from-a-source.md)
+  (a source's quotes name entries by their ids and share the catalog's store)
 - Date: 2026-12-12
 - Issue: #273
 

@@ -45,6 +45,8 @@ const DRAW_SERIES: u64 = 8;
 const INIT_CATALOG: u64 = 17;
 /// A palette provider instance, outside the graph (ADR 0075).
 const INIT_PALETTE: u64 = 18;
+/// A source's quotes instance, outside the graph (ADR 0102).
+const INIT_QUOTES: u64 = 19;
 
 // The panel role's requests and responses, 9 to 11 and 10 to 12, are the `panel` module's
 // `PanelRequest` and `PanelResponse`, so a plugin of another role doesn't link their codec
@@ -175,6 +177,16 @@ pub enum Request {
         /// Init.
         settings: Vec<u8>,
     },
+    /// Sets the plugin up as a source's quotes, outside the graph, which gives the prices of a
+    /// set of entries by the [`quotes`](crate::quotes) contract (ADR 0102). The plugin answers
+    /// with [`Response::Ports`] and no ports, then gets Updates as a node does. Only a plugin
+    /// that lists the contract gets it, so [`ABI_VERSION`] stays as it is.
+    InitQuotes {
+        /// The [`ABI_VERSION`] of the host.
+        abi_version: u32,
+        /// The settings a catalog of the plugin gets, in the encoding of Init.
+        settings: Vec<u8>,
+    },
 }
 
 impl Request {
@@ -221,6 +233,10 @@ impl Request {
                 abi_version,
                 settings,
             } => encode_init_service(INIT_PALETTE, *abi_version, settings),
+            Self::InitQuotes {
+                abi_version,
+                settings,
+            } => encode_init_service(INIT_QUOTES, *abi_version, settings),
         }
     }
 
@@ -232,7 +248,7 @@ impl Request {
     pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
         let mut reader = Reader::new(bytes);
         let fields = reader.array("a request: an array")?;
-        let tag = reader.uint("a request's tag: 0 to 8, 17 or 18")?;
+        let tag = reader.uint("a request's tag: 0 to 8 or 17 to 19")?;
         let request = match (tag, fields) {
             (INIT, 4) => read_init(&mut reader)?,
             (UPDATE, 7) => read_update(&mut reader)?,
@@ -264,22 +280,26 @@ impl Request {
                 frame: read_frame(&mut reader)?,
             },
             (INIT_CATALOG, 3) => {
-                let (abi_version, settings) = read_init_service(&mut reader)?;
-                Self::InitCatalog {
+                read_init_service(&mut reader, |abi_version, settings| Self::InitCatalog {
                     abi_version,
                     settings,
-                }
+                })?
             }
             (INIT_PALETTE, 3) => {
-                let (abi_version, settings) = read_init_service(&mut reader)?;
-                Self::InitPalette {
+                read_init_service(&mut reader, |abi_version, settings| Self::InitPalette {
                     abi_version,
                     settings,
-                }
+                })?
+            }
+            (INIT_QUOTES, 3) => {
+                read_init_service(&mut reader, |abi_version, settings| Self::InitQuotes {
+                    abi_version,
+                    settings,
+                })?
             }
             _ => {
                 return Err(DecodeError::Malformed {
-                    expected: "a request: tag 0 to 8, 17 or 18, with its fields",
+                    expected: "a request: tag 0 to 8 or 17 to 19, with its fields",
                     at: 0,
                 });
             }
@@ -337,6 +357,16 @@ pub fn encode_init_palette(settings: &[u8]) -> Result<Vec<u8>, TooLarge> {
     encode_init_service(INIT_PALETTE, ABI_VERSION, settings)
 }
 
+/// Encodes an `InitQuotes` request with the current [`ABI_VERSION`], without copying the
+/// settings into a [`Request`] first (ADR 0102).
+///
+/// # Errors
+///
+/// [`TooLarge`] if the settings are longer than `u32::MAX` bytes.
+pub fn encode_init_quotes(settings: &[u8]) -> Result<Vec<u8>, TooLarge> {
+    encode_init_service(INIT_QUOTES, ABI_VERSION, settings)
+}
+
 fn encode_init_service(tag: u64, abi_version: u32, settings: &[u8]) -> Result<Vec<u8>, TooLarge> {
     let mut writer = Writer::new();
     writer.array(3);
@@ -365,10 +395,15 @@ fn read_update(reader: &mut Reader<'_>) -> Result<Request, DecodeError> {
     })
 }
 
-fn read_init_service(reader: &mut Reader<'_>) -> Result<(u32, Vec<u8>), DecodeError> {
+/// Reads the fields of a request that sets up an instance outside the graph, which `request`
+/// makes from the ABI version and the settings.
+fn read_init_service(
+    reader: &mut Reader<'_>,
+    request: impl FnOnce(u32, Vec<u8>) -> Request,
+) -> Result<Request, DecodeError> {
     let abi_version = read_abi_version(reader)?;
     let settings = reader.bin("settings: a bin")?.to_vec();
-    Ok((abi_version, settings))
+    Ok(request(abi_version, settings))
 }
 
 /// Init's granted orders: nil without the permission, or whether they're live, the bool the

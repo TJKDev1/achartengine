@@ -19,7 +19,7 @@ use crate::layout::Ctx;
 /// Which corners of a shape the theme rounds. Where two parts of a control meet, their corners
 /// stay square, so no gap shows between them.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Corners {
+pub(crate) enum Corners {
     /// All four: a control of its own.
     All,
     /// The left two: the first part of a control.
@@ -44,7 +44,7 @@ impl Corners {
 
 /// `rect` filled with `color`, `corners` rounded by the length `radius`. A radius of 0 gives a
 /// plain rectangle.
-pub(super) fn rounded_fill(
+pub(crate) fn rounded_fill(
     ctx: Ctx<'_>,
     color: impl Into<Paint>,
     rect: Rect,
@@ -68,7 +68,7 @@ pub(super) fn rounded_fill(
 
 /// A line of `width` just inside `rect`'s edge, rounded as [`rounded_fill`] rounds a fill, so the
 /// two cover the same shape.
-pub(super) fn rounded_outline(
+pub(crate) fn rounded_outline(
     ctx: Ctx<'_>,
     (color, width): (ColorToken, LengthToken),
     rect: Rect,

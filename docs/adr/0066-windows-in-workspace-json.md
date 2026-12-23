@@ -524,9 +524,10 @@ chart starts over too: bars that close can't be told apart, so nobody picked the
 at.
 
 `Windows` keeps the symbol and timeframe each chart's range belongs to and compares them with the
-graph's, in every window, when one draws or takes input. That covers every way they change: its own
+graph's, in every window, when one draws or takes input or the windows ask for older rows
+([ADR 0100](0100-when-the-desktop-asks-for-older-rows.md)). That covers every way they change: its own
 calls, `Host::open_entry`, a linked chart, an undo and a redo. An edit that is taken back before the
-next frame, as when a source refuses the symbol, moves nothing.
+next of those, as when a source refuses the symbol, moves nothing.
 
 **The label gutters.** How many bars fit depends on the plot's width, which depends on the widest
 value label, which depends on the bars in view. A measured draw lays its panes out again when the

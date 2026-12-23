@@ -28,6 +28,7 @@ jobs:
           - host_call
           - settings
           - catalog_answer
+          - quotes_report
           - palette_search_answer
           - palette_ask_answer
           - settings_schema

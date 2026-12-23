@@ -3,6 +3,7 @@
 use achart_abi::CallValue;
 use achart_abi::commands::Availability;
 use achart_abi::manifest::{Permission, valid_id};
+use achart_abi::quotes::Report;
 use achart_abi::shell::ShellCall;
 use achart_abi::{
     Commands, ConnectionState, ErrorKind, HostError, HostRequest, HostResponse, HttpMethod,
@@ -26,6 +27,7 @@ use crate::grants::GrantCheck;
 use crate::link::{Caller, Inbox, PanelMessage, ShellMessage, StreamState};
 use crate::memory::check_inside_memory;
 use crate::net::check_request;
+use crate::quote_board::MAX_REPORTS_PER_UPDATE;
 use crate::recording::{HostCallKind, host_call_kind};
 use crate::secrets::{Keyring, Target};
 use crate::shell_role::{ShellActions, answer_shell_call};
@@ -181,6 +183,14 @@ pub const MAX_LOG_BYTES: usize = 1024 * 1024;
 /// except through the palette's requests (ADR 0075). An Ask request's licence joins the
 /// instance's received record (ADR 0046).
 ///
+/// The services of a source's quotes instance ([`for_quotes`](Self::for_quotes)) refuse every
+/// call over the bus and every command report as Denied, since the instance has nothing to
+/// serve and hears of the app only through its entries (ADR 0102). Only it may make the two
+/// quotes calls. A second quoted entries call ([`HostRequest::QuotedEntries`]) is refused as
+/// Malformed. A report ([`HostRequest::ReportQuotes`]) is refused as Malformed if it doesn't
+/// decode, and as Too large past [`MAX_REPORTS_PER_UPDATE`] in an update. The host drops the
+/// answers for entries outside the set.
+///
 /// A message carries the licence of what the node had read when it published, and the licence
 /// of each message the node receives joins its read record, so the checks above refuse the
 /// node's network calls while a message it got forbids redistribution (ADR 0029).
@@ -236,8 +246,8 @@ pub const MAX_LOG_BYTES: usize = 1024 * 1024;
 ///
 /// A connection state call ([`HostRequest::ConnectionState`]) keeps how the node's connection
 /// stands on its link, which [`NodeLink::connection`](crate::NodeLink::connection) reads until
-/// the node reports again or is rebuilt (ADR 0064). It needs no permission, and is refused as
-/// Denied from a catalog, a palette instance or the shell.
+/// the node reports again or is rebuilt (ADR 0064). A quotes instance makes it too. It needs no
+/// permission, and is refused as Denied from a catalog, a palette instance or the shell.
 ///
 /// [`MAX_SOCKETS_PER_NODE`]: crate::MAX_SOCKETS_PER_NODE
 ///
@@ -547,6 +557,17 @@ impl HostServices {
         self
     }
 
+    /// The same services, for a source's quotes: an instance of the plugin outside the graph
+    /// that a [`PluginQuotes`](crate::PluginQuotes) runs (ADR 0102). They refuse every call over
+    /// the bus whatever the plugin's grants, and take the two quotes calls. Give it the
+    /// plugin's grants, the store its catalog uses, and no commands. Call it before
+    /// [`link`](Self::link).
+    #[must_use]
+    pub fn for_quotes(mut self) -> Self {
+        self.link.make_quotes();
+        self
+    }
+
     /// The permissions these services allow.
     #[must_use]
     pub fn grants(&self) -> &Grants {
@@ -590,6 +611,7 @@ impl HostServices {
                     let response = self
                         .refuse_while_probing(&call)
                         .or_else(|| self.refuse_for_palette(&call))
+                        .or_else(|| self.refuse_for_quotes(&call))
                         .or_else(|| self.refuse_for_message(&call))
                         .unwrap_or_else(|| self.answer_call(&call));
                     (kind, response)
@@ -719,7 +741,9 @@ impl HostServices {
             | HostRequest::HandleCommands
             | HostRequest::CommandState { .. }
             | HostRequest::CommandAvailability { .. }
-            | HostRequest::ConnectionState(_) => Some(refuse(
+            | HostRequest::ConnectionState(_)
+            | HostRequest::QuotedEntries
+            | HostRequest::ReportQuotes { .. } => Some(refuse(
                 ErrorKind::Denied,
                 "a palette instance serves the app and takes no other part in the bus".into(),
             )),
@@ -742,6 +766,47 @@ impl HostServices {
             | HostRequest::MeasureText(_)
             | HostRequest::Shell(_) => None,
         }
+    }
+
+    /// The refusal of `call` for a quotes instance, or of a quotes call from any other
+    /// instance, or `None` for a call the instance may make (ADR 0102).
+    fn refuse_for_quotes(&self, call: &HostRequest<'_>) -> Option<HostResponse> {
+        let why = match call {
+            HostRequest::QuotedEntries | HostRequest::ReportQuotes { .. } => {
+                if self.link.is_quotes() {
+                    return None;
+                }
+                "only a source's quotes instance makes this call"
+            }
+            HostRequest::Publish { .. }
+            | HostRequest::Subscribe { .. }
+            | HostRequest::CallService { .. }
+            | HostRequest::Serve { .. }
+            | HostRequest::Respond { .. }
+            | HostRequest::HandleCommands
+            | HostRequest::CommandState { .. }
+            | HostRequest::CommandAvailability { .. } => {
+                if !self.link.is_quotes() {
+                    return None;
+                }
+                "a quotes instance quotes entries for the app and takes no part in the bus"
+            }
+            HostRequest::Log { .. }
+            | HostRequest::StorageGet { .. }
+            | HostRequest::StorageSet { .. }
+            | HostRequest::StorageDelete { .. }
+            | HostRequest::StorageKeys
+            | HostRequest::Forget { .. }
+            | HostRequest::Http { .. }
+            | HostRequest::Connect { .. }
+            | HostRequest::Send { .. }
+            | HostRequest::EventStream { .. }
+            | HostRequest::MeasureText(_)
+            | HostRequest::WriteClipboard { .. }
+            | HostRequest::ConnectionState(_)
+            | HostRequest::Shell(_) => return None,
+        };
+        Some(refuse(ErrorKind::Denied, why.into()))
     }
 
     /// The answer to `call`, which decoded.
@@ -811,6 +876,8 @@ impl HostServices {
             } => done_or_refused(self.report_availability(command, availability)),
             HostRequest::WriteClipboard { text } => done_or_refused(self.write_clipboard(text)),
             HostRequest::ConnectionState(state) => done_or_refused(self.report_connection(state)),
+            HostRequest::QuotedEntries => pending_or_refused(self.take_quoted_entries()),
+            HostRequest::ReportQuotes { report } => done_or_refused(self.report_quotes(report)),
         }
     }
 
@@ -825,6 +892,50 @@ impl HostServices {
         }
         self.link.inbox().report_connection(state);
         Ok(())
+    }
+
+    /// Starts taking the entries to quote and returns the call's id, or says why the host
+    /// refuses to (ADR 0102).
+    fn take_quoted_entries(&mut self) -> Result<u64, HostError> {
+        let mut board = self.link.quote_board().borrow_mut();
+        if board.call.is_some() {
+            return Err(HostError {
+                kind: ErrorKind::Malformed,
+                message: "the instance took the entries to quote already".into(),
+            });
+        }
+        let id = self.next_id;
+        self.next_id += 1;
+        self.link.inbox().open_app_stream(id);
+        board.call = Some(id);
+        Ok(id)
+    }
+
+    /// Keeps the answers in `report`, an encoded [`Report`], or says why the host refuses it
+    /// (ADR 0102).
+    fn report_quotes(&self, report: &[u8]) -> Result<(), HostError> {
+        let mut board = self.link.quote_board().borrow_mut();
+        // Before decoding, which costs the plugin no fuel.
+        if !board.admit_report() {
+            return Err(HostError {
+                kind: ErrorKind::TooLarge,
+                message: format!(
+                    "a quotes instance makes at most {MAX_REPORTS_PER_UPDATE} reports in an update"
+                ),
+            });
+        }
+        let report = Report::decode(report).map_err(|error| HostError {
+            kind: ErrorKind::Malformed,
+            message: format!("couldn't decode the report: {error}"),
+        })?;
+        board.report(report);
+        Ok(())
+    }
+
+    /// Whether call `id` is the one that takes the entries to quote, and its stream hasn't
+    /// ended.
+    fn takes_entries(&self, id: u64) -> bool {
+        self.link.quote_board().borrow().call == Some(id) && self.link.inbox().is_serving(id)
     }
 
     /// Puts `text` on the app's clipboard, or says why the host refuses to (ADR 0009).
@@ -949,6 +1060,8 @@ impl HostServices {
             | HostRequest::CommandState { .. }
             | HostRequest::CommandAvailability { .. }
             | HostRequest::ConnectionState(_)
+            | HostRequest::QuotedEntries
+            | HostRequest::ReportQuotes { .. }
             | HostRequest::WriteClipboard { .. } => refuse(
                 ErrorKind::UnknownCall,
                 "the host took the call for one over the bus".into(),
@@ -984,6 +1097,10 @@ impl HostServices {
         } else if self.handling == Some(id) {
             // The bus drops the handler at its next delivery, as it does a server.
             self.handling = None;
+            self.link.inbox().end_stream(id);
+            HostResponse::Done
+        } else if self.takes_entries(id) {
+            // The instance's runner finds the stream gone after the update and stops it.
             self.link.inbox().end_stream(id);
             HostResponse::Done
         } else if self.link.inbox().forget(id) {
@@ -1494,7 +1611,7 @@ impl HostServices {
         let id = self.next_id;
         self.next_id += 1;
         let inbox = self.link.inbox();
-        inbox.open_invocations(id);
+        inbox.open_app_stream(id);
         bus.add_handler(&self.plugin, inbox, id);
         self.handling = Some(id);
         Ok(id)
@@ -2014,3 +2131,6 @@ mod catalog_tests;
 
 #[cfg(test)]
 mod palette_tests;
+
+#[cfg(test)]
+mod quotes_tests;

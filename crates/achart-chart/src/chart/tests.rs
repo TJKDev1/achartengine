@@ -5177,6 +5177,7 @@ fn snapshot_moves_the_pointer_to_the_last_nonempty_areas_origin() {
     let (mut graph, source) = graph(10, true).unwrap();
     let (id, _) = chart(&mut graph, source, &["close"]).unwrap();
     let mut shown = ShownChart::new(id);
+    assert_eq!(shown.view.last_area(), None, "it wasn't drawn");
     assert_eq!(shown.view.snapshot().1, None);
     let area = Area {
         x: Span::new(280.0, 560.0),
@@ -5194,6 +5195,7 @@ fn snapshot_moves_the_pointer_to_the_last_nonempty_areas_origin() {
         .unwrap();
     for size in [Size::new(0, 100), Size::new(100, 0), Size::new(0, 0)] {
         shown.draw(&mut graph, size).unwrap();
+        assert_eq!(shown.view.last_area(), Some(area), "{size:?} is empty");
         assert_eq!(shown.view.snapshot().1, Some(area));
     }
     let (mut copy, last) = shown.view.snapshot();

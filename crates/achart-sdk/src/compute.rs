@@ -1,6 +1,6 @@
 //! A compute plugin: a node behind the ABI's Init, Update and `OutputsFor` messages, a
-//! source's catalog behind `InitCatalog` and Update (ADR 0067), or a palette provider behind
-//! `InitPalette` and Update (ADR 0075).
+//! source's catalog behind `InitCatalog` and Update (ADR 0067), its quotes behind `InitQuotes`
+//! and Update (ADR 0102), or a palette provider behind `InitPalette` and Update (ADR 0075).
 
 use core::fmt;
 
@@ -17,9 +17,9 @@ pub(crate) type MakeNode<N> = Box<dyn Fn(&Settings) -> Result<Box<N>, String>>;
 /// [`compute_plugin!`](crate::compute_plugin) keeps one for the exports. A plugin's tests can
 /// make their own and send it requests encoded with `achart-abi`.
 ///
-/// The node is the one Init builds, the source's catalog that `InitCatalog` builds, or the
-/// palette provider that `InitPalette` builds. Catalogs and palette providers have no ports and
-/// serve their contracts in their updates.
+/// The node is the one Init builds, the source's catalog that `InitCatalog` builds, its quotes
+/// that `InitQuotes` builds, or the palette provider that `InitPalette` builds. All but the
+/// first have no ports and serve their contracts in their updates.
 pub struct ComputePlugin {
     state: NodeState<dyn Node>,
 }
@@ -58,6 +58,18 @@ impl ComputePlugin {
         }
     }
 
+    /// The same plugin, whose quotes `make` builds from the settings in `InitQuotes`: a node with
+    /// no ports that gives prices by the [`quotes`](crate::quotes) contract (ADR 0102).
+    #[must_use]
+    pub fn with_quotes<Q: Node + 'static>(self, make: fn(&Settings) -> Result<Q, String>) -> Self {
+        Self {
+            state: NodeState {
+                make_quotes: Some(boxed(make)),
+                ..self.state
+            },
+        }
+    }
+
     /// Answers an encoded request with an encoded response, as the `call` export does.
     #[must_use]
     pub fn answer(&mut self, request: &[u8]) -> Vec<u8> {
@@ -89,6 +101,8 @@ pub(crate) struct NodeState<N: ?Sized> {
     make_catalog: Option<MakeNode<N>>,
     /// Builds the palette provider from the settings in `InitPalette`, if the plugin has one.
     make_palette: Option<MakeNode<N>>,
+    /// Builds the source's quotes from the settings in `InitQuotes`, if the plugin has them.
+    make_quotes: Option<MakeNode<N>>,
     /// The node, once Init has built it.
     node: Option<Box<N>>,
     /// The plugin's copy of each input, kept by applying the changes. `None` until the input's
@@ -103,6 +117,7 @@ impl<N: ?Sized + Node> NodeState<N> {
             make,
             make_catalog: None,
             make_palette: None,
+            make_quotes: None,
             node: None,
             inputs: Vec::new(),
         }
@@ -150,6 +165,10 @@ impl<N: ?Sized + Node> NodeState<N> {
                 abi_version,
                 settings,
             } => self.init_portless(abi_version, &settings, Portless::Palette),
+            Request::InitQuotes {
+                abi_version,
+                settings,
+            } => self.init_portless(abi_version, &settings, Portless::Quotes),
             Request::Create { .. } | Request::Drag { .. } | Request::Draw { .. } => {
                 Err("a compute plugin doesn't answer the tool messages".into())
             }
@@ -180,8 +199,8 @@ impl<N: ?Sized + Node> NodeState<N> {
         Ok(ports)
     }
 
-    /// Handles `InitCatalog` and `InitPalette`: builds the portless instance and answers that it
-    /// has no ports.
+    /// Handles `InitCatalog`, `InitPalette` and `InitQuotes`: builds the portless instance and
+    /// answers that it has no ports.
     fn init_portless(
         &mut self,
         abi_version: u32,
@@ -189,7 +208,7 @@ impl<N: ?Sized + Node> NodeState<N> {
         kind: Portless,
     ) -> Result<Response, String> {
         check_abi_version(abi_version)?;
-        // A catalog or palette instance has no orders grant, whatever an earlier Init said.
+        // An instance outside the graph has no orders grant, whatever an earlier Init said.
         crate::host::set_granted_orders(None);
         let (builder, missing, has_ports) = match kind {
             Portless::Catalog => (
@@ -201,6 +220,11 @@ impl<N: ?Sized + Node> NodeState<N> {
                 self.make_palette.as_ref(),
                 "the plugin has no palette provider",
                 "a palette provider has no ports",
+            ),
+            Portless::Quotes => (
+                self.make_quotes.as_ref(),
+                "the plugin has no quotes",
+                "a quotes instance has no ports",
             ),
         };
         let make = builder.ok_or(missing)?;
@@ -287,11 +311,12 @@ pub(crate) fn decode_settings(settings: &[u8]) -> Result<Settings, String> {
     Settings::decode(settings).map_err(|error| format!("couldn't decode the settings: {error}"))
 }
 
-/// Which portless instance `InitCatalog` or `InitPalette` builds.
+/// Which portless instance `InitCatalog`, `InitPalette` or `InitQuotes` builds.
 #[derive(Clone, Copy)]
 enum Portless {
     Catalog,
     Palette,
+    Quotes,
 }
 
 /// What an Update request says about the step, which the node reads from its [`Context`].

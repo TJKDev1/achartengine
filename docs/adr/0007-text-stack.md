@@ -1,6 +1,6 @@
 # 0007: Shape text with harfrust and draw it from a glyph atlas, in Inter
 
-- Status: accepted
+- Status: accepted, amended below (fallback, #87, and a second face, #956)
 - Date: 2026-11-29
 - Issue: #84
 - Names: the crates were `ace-*` then and are `achart-*` now ([ADR 0011](0011-crate-names.md))
@@ -81,3 +81,22 @@ when its text needs a different face. Unused fallback fonts do not affect its he
 
 Placement pairs each glyph with the prepared font that draws it. A renderer caching masks
 across fonts needs both the font id and the glyph key.
+
+## Amendment: Inter SemiBold for strong text (#956)
+
+With one face built in, `weight.strong` and `weight.selected` (600 by default,
+[ADR 0061](0061-theme-roles-surfaces-fonts-dashes.md)) drew headings and selected rows like body
+text. `achart-text` now also embeds Inter SemiBold, from the same Inter 4.1 release as Regular,
+and `FontRegistry::new` registers it as `Inter` at 600. Measuring and drawing already select by
+weight, so both use it. The closest face by CSS's rules serves any other weight.
+
+Both faces have the same line metrics, so strong text is wider but its line is no taller. SemiBold
+is hinted at the same sizes as Regular, so a strong label is as sharp as the text beside it and
+sits on the same baseline.
+
+The file adds 420 KB to everything that links `achart-text`: the desktop host's binary and the
+Python wheel. The lite web build doesn't link it, since the browser draws its text
+([ADR 0068](0068-lite-web-build.md)).
+
+A variable Inter would replace both files and cover every weight. At about 880 KB it is some 50 KB
+larger than the two together, and no built-in theme asks for another weight.

@@ -75,6 +75,15 @@ pub enum Widget<'a, M> {
     Dropdown(Choices<'a, M>),
     /// A colour, shown as a square with its name.
     Swatch(Swatch<'a, M>),
+    /// A colour setting's control: the colour, its name and a chevron in an outline.
+    #[cfg(feature = "decorations")]
+    SwatchField(SwatchField<'a, M>),
+    /// One of the colours a picker offers.
+    #[cfg(feature = "decorations")]
+    SwatchTile(SwatchTile<'a, M>),
+    /// A small round mark that opens something, such as where a setting's value was set.
+    #[cfg(feature = "decorations")]
+    Dot(Dot<'a, M>),
     /// A list of rows, one of which may be selected.
     List(List<'a, M>),
     /// A table of columns and rows, with optional sorting, resizing and row selection.
@@ -123,10 +132,22 @@ pub enum TextStyle {
     /// Body text in `weight.strong`, without a heading rule.
     #[cfg(feature = "decorations")]
     Strong,
-    /// Muted text with a thin border and padding, its corners `radius.large`. Rows and grids keep
-    /// it on one line.
+    /// Text in `color.text` and `size.text-lg`, such as the label of a form's primary field.
+    #[cfg(feature = "decorations")]
+    Lead,
+    /// Muted text at `size.text-xs` in a thin outline, its corners `radius.large`. Rows and grids
+    /// keep it on one line. Its baseline is that of body text beside it.
     #[cfg(feature = "decorations")]
     Tag,
+    /// A [`Tag`](Self::Tag) that stands out: `color.text`, outlined in `color.text-muted`.
+    #[cfg(feature = "decorations")]
+    StrongTag,
+    /// Muted text at `size.text-sm`, whose baseline is that of body text beside it.
+    #[cfg(feature = "decorations")]
+    Small,
+    /// [`Small`](Self::Small) text in `weight.strong`, such as a section's title.
+    #[cfg(feature = "decorations")]
+    SmallStrong,
     /// Body text with a dot in the given colour beside its first line: round, or square in a
     /// theme whose `radius.large` is 0.
     #[cfg(feature = "decorations")]
@@ -193,6 +214,7 @@ pub enum ButtonKind {
     /// look like the main action.
     Destructive,
     /// A destructive confirmation filled with `color.danger`, labelled in `color.on-accent`.
+    /// Disabled, it keeps a faint red fill with a muted label.
     #[cfg(feature = "decorations")]
     Danger,
     /// A quiet button with its label underlined.
@@ -201,6 +223,14 @@ pub enum ButtonKind {
     /// A quiet button with a bold label, such as Undo in a toast.
     #[cfg(feature = "decorations")]
     StrongQuiet,
+    /// An item's name that is itself a button, such as a row that opens its details: its text
+    /// alone, bold and at body size whatever size the other controls are, underlined under the
+    /// pointer.
+    #[cfg(feature = "decorations")]
+    Name,
+    /// The [`Name`](Self::Name) of an item that is off or removed: muted and not bold.
+    #[cfg(feature = "decorations")]
+    DimName,
     /// A toggle that is on, labelled in `color.selected-option-text`. By default it shares a
     /// selected option's fill and outline. A positive `width.selected-option-underline` replaces
     /// both with a line along the bottom edge in `color.selected-option-underline`.
@@ -215,9 +245,9 @@ impl ButtonKind {
     pub(crate) fn label_style(self) -> TextStyle {
         match self {
             #[cfg(feature = "decorations")]
-            Self::StrongQuiet => TextStyle::Strong,
+            Self::StrongQuiet | Self::Name => TextStyle::Strong,
             #[cfg(feature = "decorations")]
-            Self::Danger | Self::Link => TextStyle::Body,
+            Self::Danger | Self::Link | Self::DimName => TextStyle::Body,
             Self::Primary
             | Self::Secondary
             | Self::Quiet
@@ -290,8 +320,8 @@ pub enum FieldLook {
     Search,
 }
 
-/// A number field: a text field for the number, a button on each side to step it, and its
-/// unit after it.
+/// A number field: a text field for the number and its unit, with a button on each side to step
+/// it, all in one outline. The field has room for either limit, up to 8 times `size.text-md`.
 ///
 /// While the user types, `Ui` keeps what they typed. Enter, Tab or a press elsewhere reads it,
 /// clamps it to the limits and sends it; text that isn't a number goes back to the value. The
@@ -344,6 +374,62 @@ pub struct Swatch<'a, M> {
     pub label: Cow<'a, str>,
     /// The message a click or Space sends, such as opening a colour picker, or `None` to
     /// disable it.
+    pub on_press: Option<M>,
+}
+
+/// A colour in a form, as a control that opens a picker: a square of the colour, its name and a
+/// dropdown's chevron, outlined and as tall as the other controls. It is at least 7.4 times
+/// `size.text-md` wide, so the fields of short names line up.
+#[cfg(feature = "decorations")]
+#[derive(Debug)]
+pub struct SwatchField<'a, M> {
+    /// The field's key.
+    pub key: Key,
+    /// The colour, usually a theme token, so the square follows the theme.
+    pub paint: Paint,
+    /// The colour's name, such as `Series 2` or `#FF8800`.
+    pub name: Cow<'a, str>,
+    /// What a screen reader calls the field, such as `Line colour`.
+    pub label: Cow<'a, str>,
+    /// The message a click, Enter or Space sends to open the picker, or `None` to disable the field.
+    pub on_press: Option<M>,
+}
+
+/// One of the colours a picker offers: a square of it, a little smaller than a control, with a tick
+/// if it is the one in use.
+#[cfg(feature = "decorations")]
+#[derive(Debug)]
+pub struct SwatchTile<'a, M> {
+    /// The tile's key.
+    pub key: Key,
+    /// The colour, usually a theme token.
+    pub paint: Paint,
+    /// Its name, such as `Series 2`.
+    pub name: Cow<'a, str>,
+    /// Whether the name shows beside the square. A screen reader always hears it.
+    pub shows_name: bool,
+    /// The colour of the tick, or `None` for a colour that isn't in use. It has to show on
+    /// [`paint`](Self::paint), as the theme's `ink_on` does.
+    pub tick: Option<Paint>,
+    /// The message a click, Enter or Space sends to use the colour.
+    pub on_press: M,
+}
+
+/// A small round mark that opens something: a dot three quarters of `space.medium` across in a
+/// `size.icon` square that takes the press. Under the pointer or with focus it grows to
+/// `space.medium`. A theme whose `radius.large` is 0 draws it square.
+#[cfg(feature = "decorations")]
+#[derive(Debug)]
+pub struct Dot<'a, M> {
+    /// The dot's key.
+    pub key: Key,
+    /// What a screen reader calls it, such as `Length, changed`.
+    pub label: Cow<'a, str>,
+    /// Whether it is drawn faint, as beside a setting that has no effect now. It still takes a
+    /// press.
+    pub faint: bool,
+    /// The message a click, Enter or Space sends, or `None` to disable the dot, which also draws
+    /// it faint.
     pub on_press: Option<M>,
 }
 
@@ -1288,6 +1374,12 @@ impl<'a, M> Widget<'a, M> {
             | Self::Table(Table { key, .. })
             | Self::Menu(Menu { key, .. })
             | Self::Scroll(Scroll { key, .. }) => Some(*key),
+            #[cfg(feature = "decorations")]
+            Self::SwatchField(field) => Some(field.key),
+            #[cfg(feature = "decorations")]
+            Self::Dot(dot) => Some(dot.key),
+            #[cfg(feature = "decorations")]
+            Self::SwatchTile(tile) => Some(tile.key),
             Self::Text(_)
             | Self::Icon(_)
             | Self::Stack(_)
@@ -1311,6 +1403,12 @@ impl<'a, M> Widget<'a, M> {
             Self::NumberField(field) => field.on_change.is_some(),
             Self::Segmented(choices) | Self::Dropdown(choices) => choices.on_select.is_some(),
             Self::Swatch(swatch) => swatch.on_press.is_some(),
+            #[cfg(feature = "decorations")]
+            Self::SwatchField(field) => field.on_press.is_some(),
+            #[cfg(feature = "decorations")]
+            Self::Dot(dot) => dot.on_press.is_some(),
+            #[cfg(feature = "decorations")]
+            Self::SwatchTile(_) => true,
             Self::List(list) => list.on_select.is_some() && !list.rows.is_empty(),
             Self::Table(table) => table.body_takes_focus() || table.has_sortable_columns(),
             Self::Menu(menu) => match &menu.trigger {

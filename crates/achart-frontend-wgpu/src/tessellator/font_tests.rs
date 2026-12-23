@@ -11,16 +11,19 @@ use achart_text::{FontRegistry, Inter, PreparedFont};
 use super::Tessellator;
 use crate::TextMeasurer;
 
-// Replace Inter's cmap with a single format 12 group: 'i' draws as 'W'. A second
-// letter needs fallback and the advance shows which face supplied the first.
+// Replace Inter SemiBold's cmap with a single format 12 group: 'i' draws as 'W'. A second
+// letter needs fallback and the advance shows which face supplied the first. SemiBold is the
+// built-in face the fallback picks at weight 700.
 fn wide_i() -> PreparedFont {
-    let mut bytes = include_bytes!("../../../achart-text/fonts/Inter-Regular.ttf").to_vec();
+    let mut bytes = include_bytes!("../../../achart-text/fonts/Inter-SemiBold.ttf").to_vec();
     let record = bytes[12..]
         .chunks_exact(16)
         .find(|r| &r[..4] == b"cmap")
         .unwrap();
     let offset = u32::from_be_bytes(record[8..12].try_into().unwrap()) as usize;
-    let wide = Inter::new().unwrap().place(Point::new(0.0, 0.0), "W", 20.0)[0]
+    let wide = Inter::semibold()
+        .unwrap()
+        .place(Point::new(0.0, 0.0), "W", 20.0)[0]
         .key
         .glyph;
     let i = u32::from('i');
@@ -59,6 +62,14 @@ fn run(content: &str) -> Run<'_> {
     }
 }
 
+/// `run` at the default theme's 600, which bundled Inter draws in SemiBold.
+fn strong(content: &str) -> Run<'_> {
+    Run {
+        weight: WeightToken::Strong.into(),
+        ..run(content)
+    }
+}
+
 fn draw(tess: &mut Tessellator, theme: &Theme, run: &Run<'_>) -> Vec<u8> {
     let label = Command::Text {
         origin: Point::new(5.0, 15.0),
@@ -82,10 +93,10 @@ fn the_same_faces_supply_metrics_and_masks_for_tokens_and_resolved_runs() {
     let mut reference = Tessellator::new().unwrap();
     reference.set_scale_factor(2.0);
     let base = Theme::default();
-    // wide_i maps i to W and has no H, so bundled Inter supplies H by fallback.
-    // Both metrics and masks for iH should therefore match Inter's WH.
-    let expected = draw(&mut reference, &base, &run("WH"));
-    let metrics = Inter::new().unwrap().measure(&run("WH"), 2.0);
+    // wide_i maps i to W and has no H, so the built-in SemiBold, the closest to 700, supplies
+    // H by fallback. Both metrics and masks for iH should therefore match SemiBold's WH.
+    let expected = draw(&mut reference, &base, &strong("WH"));
+    let metrics = Inter::semibold().unwrap().measure(&run("WH"), 2.0);
     let chart = theme();
     let resolved = Run {
         font: chart.font(FontToken::Axis),
@@ -115,7 +126,7 @@ fn the_fallback_face_rasterises_its_own_glyph() {
     tess.set_fonts(fonts());
     let mut reference = Tessellator::new().unwrap();
     draw(&mut tess, &theme(), &run("0"));
-    draw(&mut reference, &Theme::default(), &run("0"));
+    draw(&mut reference, &Theme::default(), &strong("0"));
     assert_eq!(tess.atlas().coverage(), reference.atlas().coverage());
 }
 
@@ -154,7 +165,8 @@ fn shared_measurer_invalidates_layout_only_when_font_selection_changes() {
     regular.set(weight, Value::parse_for(weight.kind(), "400").unwrap());
     measure.set_theme(chart.with(regular));
     assert_eq!(layout.generation(), 3, "weight alone changes shaping");
-    assert_eq!(layout.measure(&run("iH")), narrow);
+    let expected = Inter::new().unwrap().measure(&run("iH"), 1.0);
+    assert_eq!(layout.measure(&run("iH")), expected);
 }
 
 #[test]

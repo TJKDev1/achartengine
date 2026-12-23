@@ -2,13 +2,16 @@ use alloc::string::String;
 use alloc::vec;
 
 use achart_draw::input::{
-    Button, Input, Modifiers, NamedKey, PointerAction, PointerEvent, TextEvent,
+    Button, Input, Modifiers, NamedKey, PointerAction, PointerEvent, TextEvent, TouchPhase,
 };
 use achart_draw::theme::ColorToken;
 use achart_draw::{Command, Point};
 
 use super::{NAME, PERIOD, filled, flat, form_panel, rect, texts};
-use crate::testing::{Message, Panel, command, commit, key, key_with, moved, press, release};
+use crate::testing::{
+    Message, Panel, command, commit, fixed, key, key_with, moved, press, release, three_buttons,
+    touch,
+};
 use crate::{Cursor, Key, TextArea, Widget};
 
 /// The form with its name field focused from the keyboard, holding `name` all selected.
@@ -74,7 +77,7 @@ fn caret_follows_the_filtered_insert_before_the_suffix() {
 
 #[test]
 fn enter_submits_a_field_that_asks_for_it() {
-    let mut panel = crate::testing::fixed(|| {
+    let mut panel = fixed(|| {
         let mut field = Widget::text_field(Key(1), "Symbol", "btc", Message::Typed);
         if let Widget::TextField(field) = &mut field {
             field.on_submit = Some(Message::Submitted);
@@ -165,7 +168,7 @@ fn the_caret_draws_only_in_the_focused_field_of_a_focused_panel() {
     let highlight = filled(&panel.view().commands, ColorToken::SelectedRow);
     assert_eq!(
         highlight,
-        [rect(8.0, 32.0, 12.0, 12.0)],
+        [rect(39.0, 32.0, 12.0, 12.0)],
         "only the focused field's"
     );
     assert!(
@@ -318,18 +321,18 @@ fn a_number_field_steps_with_the_arrows_and_its_buttons_within_its_limits() {
             Message::Number(15.0)
         ]
     );
-    // Its buttons are at x 60 to 80 and 80 to 100, y 28 to 48.
+    // Its buttons are at x 0 to 16 and 85 to 101, y 28 to 48.
     assert_eq!(
         panel.inputs(&[press(90.0, 38.0)]),
         [Message::Number(16.0)],
         "up"
     );
     assert_eq!(
-        panel.inputs(&[press(70.0, 38.0)]),
+        panel.inputs(&[press(8.0, 38.0)]),
         [Message::Number(15.0)],
         "down"
     );
-    assert!(panel.inputs(&[press(110.0, 38.0)]).is_empty(), "the unit");
+    assert!(panel.inputs(&[press(70.0, 38.0)]).is_empty(), "the unit");
     panel.state.period = 500.0;
     assert_eq!(
         panel.inputs(&[key(NamedKey::ArrowUp)]),
@@ -337,7 +340,7 @@ fn a_number_field_steps_with_the_arrows_and_its_buttons_within_its_limits() {
         "the top: the same value isn't sent again"
     );
     panel.state.period = 1.0;
-    assert_eq!(panel.inputs(&[press(70.0, 38.0)]), [], "the bottom");
+    assert_eq!(panel.inputs(&[press(8.0, 38.0)]), [], "the bottom");
     assert!(
         texts(&panel.view().commands).contains(&String::from("bars")),
         "the unit"
@@ -375,7 +378,7 @@ fn a_typed_number_is_read_on_enter_or_when_focus_leaves() {
         [Message::Number(500.0)],
         "a press elsewhere"
     );
-    panel.input(&press(5.0, 38.0));
+    panel.input(&press(20.0, 38.0));
     panel.text(&commit("abc"));
     let dropped = panel.text(&TextEvent::FocusLost);
     assert!(dropped.messages.is_empty(), "not a number");
@@ -436,4 +439,34 @@ fn a_set_caret_takes_the_next_key_and_stays_within_the_text() {
         drop(panel.view());
         assert_eq!(panel.ui.caret(NAME), Some(kept), "{asked} draws at {kept}");
     }
+}
+
+#[test]
+fn a_field_composes_until_the_text_is_committed() {
+    let mut panel = named("ab");
+    assert!(!panel.ui.is_composing());
+    panel.text(&preedit("n", None));
+    assert!(panel.ui.is_composing());
+    panel.text(&commit("ñ"));
+    assert!(!panel.ui.is_composing());
+}
+
+#[test]
+fn a_cancelled_press_or_touch_waits_for_no_release() {
+    let mut panel = fixed(three_buttons);
+    panel.input(&press(5.0, 5.0));
+    panel.ui.cancel_press();
+    assert_eq!(panel.inputs(&[release(5.0, 5.0)]), []);
+
+    panel.input(&touch(TouchPhase::Started, 1, 5.0, 5.0));
+    panel.ui.cancel_press();
+    let other = [
+        touch(TouchPhase::Started, 2, 5.0, 60.0),
+        touch(TouchPhase::Ended, 2, 5.0, 60.0),
+    ];
+    assert_eq!(
+        panel.inputs(&other),
+        [Message::Pressed(3)],
+        "another finger"
+    );
 }

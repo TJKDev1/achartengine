@@ -801,6 +801,8 @@ const fn host_call_kind_tag(kind: HostCallKind) -> u8 {
         HostCallKind::WriteClipboard => 19,
         HostCallKind::CommandAvailability => 20,
         HostCallKind::ConnectionState => 21,
+        HostCallKind::QuotedEntries => 22,
+        HostCallKind::ReportQuotes => 23,
         HostCallKind::Invalid => 255,
     }
 }
@@ -829,9 +831,11 @@ fn read_host_call_kind(reader: &mut Reader<'_>) -> Result<HostCallKind, Recordin
         19 => Ok(HostCallKind::WriteClipboard),
         20 => Ok(HostCallKind::CommandAvailability),
         21 => Ok(HostCallKind::ConnectionState),
+        22 => Ok(HostCallKind::QuotedEntries),
+        23 => Ok(HostCallKind::ReportQuotes),
         255 => Ok(HostCallKind::Invalid),
         _ => Err(RecordingDecodeError::Malformed {
-            expected: "host call kind tag: 1 to 20 or 255",
+            expected: "host call kind tag: 1 to 23 or 255",
             at,
         }),
     }

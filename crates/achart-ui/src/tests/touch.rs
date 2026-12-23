@@ -364,9 +364,9 @@ fn number_field_and_disabled_field_inside_overflowing_scroll() {
     let mut panel = scroll_form_panel();
     // Vertical drag on NumberField text box (PERIOD, at y = 28..48) scrolls without focusing it.
     panel.inputs(&[
-        touch(TouchPhase::Started, 1, 15.0, 38.0),
-        touch(TouchPhase::Moved, 1, 17.0, 10.0),
-        touch(TouchPhase::Ended, 1, 17.0, 10.0),
+        touch(TouchPhase::Started, 1, 25.0, 38.0),
+        touch(TouchPhase::Moved, 1, 27.0, 10.0),
+        touch(TouchPhase::Ended, 1, 27.0, 10.0),
     ]);
     assert_scroll(
         &panel,
@@ -378,9 +378,9 @@ fn number_field_and_disabled_field_inside_overflowing_scroll() {
 
     // Horizontal drag on NumberField text box (now at y = 0..20) selects "14".
     panel.inputs(&[
-        touch(TouchPhase::Started, 2, 8.0, 10.0),
-        touch(TouchPhase::Moved, 2, 20.0, 10.0),
-        touch(TouchPhase::Ended, 2, 20.0, 10.0),
+        touch(TouchPhase::Started, 2, 39.0, 10.0),
+        touch(TouchPhase::Moved, 2, 51.0, 10.0),
+        touch(TouchPhase::Ended, 2, 51.0, 10.0),
     ]);
     assert_eq!(panel.ui.focus(), Some(PERIOD));
     assert_eq!(panel.input(&command("c")).copied.as_deref(), Some("14"));
@@ -1090,7 +1090,7 @@ fn short_taps_on_text_field_stepper_and_segmented_inside_overflowing_scroll() {
         "caret placed at tap start point"
     );
 
-    // Short tap on NumberField Up stepper (x = 80..100, y = 28..48) steps PERIOD from 14 to 15.
+    // Short tap on NumberField Up stepper (x = 85..101, y = 28..48) steps PERIOD from 14 to 15.
     let stepped = panel.inputs(&[
         touch(TouchPhase::Started, 2, 90.0, 38.0),
         touch(TouchPhase::Ended, 2, 90.0, 38.0),

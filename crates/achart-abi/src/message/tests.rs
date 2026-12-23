@@ -1,6 +1,6 @@
 use super::{
     ABI_VERSION, Request, Response, encode_init, encode_init_catalog, encode_init_palette,
-    encode_outputs_for, encode_update,
+    encode_init_quotes, encode_outputs_for, encode_update,
 };
 use crate::manifest::Orders;
 use crate::{CallResult, DecodeError, ErrorKind, HostError};
@@ -84,7 +84,7 @@ fn node_and_tool_requests() -> [Request; 7] {
     ]
 }
 
-fn init_service_requests() -> [Request; 4] {
+fn init_service_requests() -> [Request; 5] {
     [
         Request::InitCatalog {
             abi_version: ABI_VERSION,
@@ -93,6 +93,10 @@ fn init_service_requests() -> [Request; 4] {
         Request::InitCatalog {
             abi_version: 0,
             settings: Vec::new(),
+        },
+        Request::InitQuotes {
+            abi_version: ABI_VERSION,
+            settings: vec![1, 2, 3],
         },
         Request::InitPalette {
             abi_version: ABI_VERSION,
@@ -237,6 +241,12 @@ fn the_borrowing_encoders_match_the_requests() {
         settings: settings.to_vec(),
     };
     assert_eq!(encode_init_palette(&settings), init_palette.encode());
+
+    let init_quotes = Request::InitQuotes {
+        abi_version: ABI_VERSION,
+        settings: settings.to_vec(),
+    };
+    assert_eq!(encode_init_quotes(&settings), init_quotes.encode());
 }
 
 #[test]
@@ -266,6 +276,15 @@ fn the_init_catalog_layout_is_fixed() {
         settings: vec![0xab],
     };
     assert_eq!(init_catalog.encode().unwrap(), [0x93, 17, 7, 0xc4, 1, 0xab]);
+}
+
+#[test]
+fn the_init_quotes_layout_is_fixed() {
+    let init_quotes = Request::InitQuotes {
+        abi_version: 7,
+        settings: vec![0xab],
+    };
+    assert_eq!(init_quotes.encode().unwrap(), [0x93, 19, 7, 0xc4, 1, 0xab]);
 }
 
 #[test]
@@ -417,7 +436,7 @@ fn the_response_layout_is_fixed() {
 
 #[test]
 fn unknown_messages_are_refused() {
-    let expected_request = "a request: tag 0 to 8, 17 or 18, with its fields";
+    let expected_request = "a request: tag 0 to 8 or 17 to 19, with its fields";
     let expected_response = "a response: tag 0 to 9, with its fields";
     for bytes in [
         &[0x92, 9, 0x90][..],          // tag 9
@@ -653,9 +672,10 @@ fn abi_11_numbers_every_request_and_response_once() {
         shell::SAVE,
         super::INIT_CATALOG,
         super::INIT_PALETTE,
+        super::INIT_QUOTES,
     ];
     requests.sort_unstable();
-    assert_eq!(requests, (0..=18).collect::<Vec<u64>>(), "requests");
+    assert_eq!(requests, (0..=19).collect::<Vec<u64>>(), "requests");
     let mut responses = vec![
         super::PORTS,
         super::CHANGES,
@@ -683,7 +703,7 @@ fn a_panel_or_shell_tag_isnt_a_compute_message() {
         assert_eq!(
             Request::decode(&[0x91, tag]),
             Err(DecodeError::Malformed {
-                expected: "a request: tag 0 to 8, 17 or 18, with its fields",
+                expected: "a request: tag 0 to 8 or 17 to 19, with its fields",
                 at: 0
             }),
             "request {tag}, which PanelRequest or ShellRequest decodes"

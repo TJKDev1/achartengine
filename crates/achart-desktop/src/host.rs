@@ -28,6 +28,7 @@ pub use chart_type::{CHART_TYPE_COMMAND, ChartTypeError};
 pub(crate) use loading::Loads;
 pub use loading::PluginLoaded;
 pub use palette::{PaletteProvider, PaletteProviderFailed};
+pub use quotes::{EntryRef, QuoteState, QuotesStatus};
 pub use reload::{ReloadRefused, Reloaded};
 pub use review::{PaletteReview, ReviewOutcome};
 pub use series::decode_settings;
@@ -46,6 +47,8 @@ use crate::trust::TrustMark;
 use crate::workspace::{LeftOut, WorkspaceFile};
 use crate::{DesktopError, Preferences, PreferencesError};
 use factory::Linked;
+pub use older::MAX_LOADED_ROWS;
+pub(crate) use older::Shown;
 #[cfg(test)]
 pub(crate) use panel::Estimate;
 #[cfg(test)]
@@ -81,7 +84,8 @@ pub const MEMORY_BYTES: usize = 256 << 20;
 ///
 /// It also runs the catalogs of the sources the app's symbol picker lists, outside the graph
 /// ([`open_catalog`](Self::open_catalog), ADR 0067), each with a store of its own in a second
-/// [`FileStorage`] that no workspace holds.
+/// [`FileStorage`] that no workspace holds, and the quotes of the entries a watchlist shows
+/// ([`set_quoted_entries`](Self::set_quoted_entries), ADR 0102).
 ///
 /// A plugin with the panel role runs as a node owned by a window, and between steps the host
 /// sends it the theme's lengths, asks it what to draw and passes it input (ADR 0063).
@@ -102,11 +106,13 @@ pub struct Host {
     catalogs: BTreeMap<String, catalog::OpenCatalog>,
     /// The palette instances the app started, by plugin id (ADR 0075).
     palettes: BTreeMap<String, palette::OpenPalette>,
+    /// The entries the app shows and the instances that quote them (ADR 0102).
+    quotes: quotes::Quotes,
     /// Each palette instance's store, apart from its nodes' and its catalog's.
     palette_storage: palette::PaletteStores,
-    /// Seeds each catalog's and palette instance's generator as it opens. Nothing replays
-    /// either, so the numbers need not repeat, and taking them from here keeps the host from
-    /// reading the clock.
+    /// Seeds the generator of each catalog, palette instance and quotes instance as it opens.
+    /// Nothing replays them, so the numbers need not repeat, and taking them from here keeps the
+    /// host from reading the clock.
     catalog_seeds: Rng,
     /// The link of each node that runs a plugin, which says when its calls have results.
     links: BTreeMap<NodeId, Linked>,
@@ -173,6 +179,8 @@ pub struct Host {
     last_shell_installed: Option<achart_abi::shell::Installed>,
     /// Custom `ShellActions` of the latest started shell, or `None` for the desktop bridge.
     last_shell_actions: Option<Rc<RefCell<dyn achart_host::ShellActions>>>,
+    /// What was asked of the sources for older rows, and what their rows cost (ADR 0100).
+    older: older::OlderRows,
     /// Whether each of the app's toggle commands is on, as the app set it (ADR 0078).
     app_command_states: BTreeMap<String, bool>,
     /// The developer channel's requests and histories while it is open (ADR 0074), and `None`
@@ -306,6 +314,7 @@ impl Host {
             plugins: BTreeMap::new(),
             catalogs: BTreeMap::new(),
             palettes: BTreeMap::new(),
+            quotes: quotes::Quotes::default(),
             palette_storage: palette::palette_stores(),
             catalog_seeds: Rng::new(seed),
             links: BTreeMap::new(),
@@ -340,6 +349,7 @@ impl Host {
             last_shell_installed: None,
             last_shell_actions: None,
             app_command_states: BTreeMap::new(),
+            older: older::OlderRows::default(),
             dev: None,
             dev_wake: Wake::default(),
             loads: Loads::default(),
@@ -528,7 +538,9 @@ impl Host {
 
     /// Passes on the responses and stream events the network received since the last step,
     /// wakes every node whose host calls have results, steps the graph at `now`, then delivers
-    /// what the plugins published on the bus during the step (DESIGN §6.4).
+    /// what the plugins published on the bus during the step (DESIGN §6.4). It also runs the
+    /// quotes of the entries the app shows, outside the graph
+    /// ([`set_quoted_entries`](Self::set_quoted_entries)).
     ///
     /// `now` must not go back; [`step_time`](crate::step_time) makes one from the wall clock
     /// that doesn't. The app wakes its sources with [`Graph::wake`] before calling this.
@@ -545,6 +557,10 @@ impl Host {
             linked.is_alive() && (!linked.link.has_results() || graph.wake(node))
         });
         let stepped = graph.step(now);
+        let failed = older::failed_nodes(stepped.as_ref().err().map_or(&[], Vec::as_slice));
+        self.note_answers(now, &failed);
+        self.note_fuel(now, &failed);
+        self.step_quotes(now);
         self.stepped_at = Some(now);
         self.record_dev_usage(now);
         self.deliver();
@@ -719,6 +735,7 @@ impl Host {
             plugins: BTreeMap::new(),
             catalogs: BTreeMap::new(),
             palettes: BTreeMap::new(),
+            quotes: quotes::Quotes::default(),
             palette_storage: Rc::clone(&self.palette_storage),
             catalog_seeds: Rng::new(0),
             links: BTreeMap::new(),
@@ -752,6 +769,7 @@ impl Host {
             last_shell_installed: None,
             last_shell_actions: None,
             app_command_states: BTreeMap::new(),
+            older: older::OlderRows::default(),
             dev: None,
             dev_wake: Wake::default(),
             loads: Loads::default(),
@@ -876,8 +894,10 @@ pub(crate) mod factory;
 mod fonts;
 mod legend_title;
 pub(crate) mod loading;
+mod older;
 mod palette;
 mod panel;
+mod quotes;
 mod reload;
 mod review;
 mod series;

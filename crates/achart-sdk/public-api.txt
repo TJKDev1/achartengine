@@ -408,6 +408,36 @@ pub fn achart_sdk::palette::respond_ask(u64, &achart_abi::palette::ask::AskAnswe
 pub fn achart_sdk::palette::respond_search(u64, &achart_abi::palette::search::SearchAnswer) -> core::result::Result<(), achart_sdk::palette::AnswerError>
 pub fn achart_sdk::palette::serve_ask() -> core::result::Result<achart_sdk::host::service::Serving, achart_abi::host_call::HostError>
 pub fn achart_sdk::palette::serve_search() -> core::result::Result<achart_sdk::host::service::Serving, achart_abi::host_call::HostError>
+pub mod achart_sdk::quotes
+pub use achart_sdk::quotes::EntryAnswer
+pub use achart_sdk::quotes::MAX_DECIMALS
+pub use achart_sdk::quotes::MAX_ENTRIES
+pub use achart_sdk::quotes::MAX_MESSAGE_BYTES
+pub use achart_sdk::quotes::MAX_REPORT_ANSWERS
+pub use achart_sdk::quotes::Quote
+pub use achart_sdk::quotes::QuoteAnswer
+pub use achart_sdk::quotes::QuoteChange
+pub use achart_sdk::quotes::QuoteSince
+pub use achart_sdk::quotes::SERVICE
+pub use achart_sdk::quotes::VERSION
+pub struct achart_sdk::quotes::QuotedEntries
+impl achart_sdk::quotes::QuotedEntries
+pub fn achart_sdk::quotes::QuotedEntries::newest(&mut self) -> core::option::Option<core::result::Result<alloc::vec::Vec<alloc::string::String>, achart_abi::host_call::HostError>>
+impl core::fmt::Debug for achart_sdk::quotes::QuotedEntries
+pub fn achart_sdk::quotes::QuotedEntries::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::ops::drop::Drop for achart_sdk::quotes::QuotedEntries
+pub fn achart_sdk::quotes::QuotedEntries::drop(&mut self)
+impl core::marker::Forget for achart_sdk::quotes::QuotedEntries
+impl core::marker::Freeze for achart_sdk::quotes::QuotedEntries
+impl core::marker::Move for achart_sdk::quotes::QuotedEntries
+impl core::marker::Send for achart_sdk::quotes::QuotedEntries
+impl core::marker::Sync for achart_sdk::quotes::QuotedEntries
+impl core::marker::Unpin for achart_sdk::quotes::QuotedEntries
+impl core::marker::UnsafeUnpin for achart_sdk::quotes::QuotedEntries
+impl core::panic::unwind_safe::RefUnwindSafe for achart_sdk::quotes::QuotedEntries
+impl core::panic::unwind_safe::UnwindSafe for achart_sdk::quotes::QuotedEntries
+pub fn achart_sdk::quotes::entries() -> core::result::Result<achart_sdk::quotes::QuotedEntries, achart_abi::host_call::HostError>
+pub fn achart_sdk::quotes::report(achart_core::meta::Licence, &[achart_abi::quotes::EntryAnswer]) -> core::result::Result<(), achart_abi::host_call::HostError>
 pub mod achart_sdk::services
 pub use achart_sdk::services::Needed
 pub use achart_sdk::services::Provided
@@ -446,6 +476,7 @@ pub fn achart_sdk::ComputePlugin::answer(&mut self, &[u8]) -> alloc::vec::Vec<u8
 pub fn achart_sdk::ComputePlugin::new<N: achart_core::graph::Node + 'static>(fn(&achart_core::settings::Settings) -> core::result::Result<N, alloc::string::String>) -> Self
 pub fn achart_sdk::ComputePlugin::with_catalog<C: achart_core::graph::Node + 'static>(self, fn(&achart_core::settings::Settings) -> core::result::Result<C, alloc::string::String>) -> Self
 pub fn achart_sdk::ComputePlugin::with_palette<P: achart_core::graph::Node + 'static>(self, fn(&achart_core::settings::Settings) -> core::result::Result<P, alloc::string::String>) -> Self
+pub fn achart_sdk::ComputePlugin::with_quotes<Q: achart_core::graph::Node + 'static>(self, fn(&achart_core::settings::Settings) -> core::result::Result<Q, alloc::string::String>) -> Self
 impl core::fmt::Debug for achart_sdk::ComputePlugin
 pub fn achart_sdk::ComputePlugin::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Forget for achart_sdk::ComputePlugin

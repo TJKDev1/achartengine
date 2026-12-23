@@ -92,6 +92,7 @@ fn open(responses: &[Response]) -> Result<Catalog, NodeError> {
 
 fn requests(catalog: &Catalog) -> Vec<Request> {
     catalog
+        .instance
         .plugin
         .requests
         .iter()
@@ -316,7 +317,7 @@ fn updates_run_on_the_catalogs_fuel() {
     let mut catalog = open(&[source(), no_ports(), changes(1)]).unwrap();
     catalog.update(Timestamp(1)).unwrap();
     // `alloc`, `call` and `free` cost one fuel each on the test plugin.
-    assert_eq!(catalog.plugin.fuel(), Ok(FUEL - 3));
+    assert_eq!(catalog.instance.plugin.fuel(), Ok(FUEL - 3));
 }
 
 const MARKET: StaticSettingsSchema = StaticSettingsSchema::new(&[

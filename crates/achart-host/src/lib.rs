@@ -51,6 +51,9 @@
 //! and answers `palette.search` and `palette.ask` requests sent with [`Bus::call_palette`]
 //! (ADR 0075).
 //!
+//! A source's [`PluginQuotes`] runs outside the graph as well, and gives the last price and the
+//! daily change of the entries the app shows (ADR 0102).
+//!
 //! [`read_commands`] reads the commands a plugin offers the app, with their keybindings and
 //! context-menu entries. The app installs them on the [`Bus`], lists them, and invokes them on
 //! the plugin's nodes (ADR 0052).
@@ -79,6 +82,9 @@ mod order_gate;
 mod panel_role;
 mod plugin_catalog;
 mod plugin_palette;
+mod plugin_quotes;
+mod portless;
+mod quote_board;
 mod recording;
 mod reload;
 mod runtime;
@@ -116,6 +122,8 @@ pub use achart_abi::manifest;
 pub use achart_abi::palette;
 /// The panel messages and their values (ADR 0063), by the name the SDK gives them too.
 pub use achart_abi::panel;
+/// The `source.quotes` contract a source's quotes instance follows (ADR 0102).
+pub use achart_abi::quotes;
 /// The services a plugin provides and needs, which [`read_services`] returns (ADR 0046).
 pub use achart_abi::services::{Needed, Provided, Services, Version, VersionRange};
 /// The types of a plugin's settings schema, which [`read_settings_schema`] returns (ADR 0040).
@@ -161,6 +169,8 @@ pub use plugin_catalog::{
     check_input_values,
 };
 pub use plugin_palette::PluginPalette;
+pub use plugin_quotes::PluginQuotes;
+pub use quote_board::{MAX_REPORTS_PER_UPDATE, Quoted};
 pub use recording::{
     DEFAULT_REPLAY_MEMORY_BYTES, DEFAULT_REPLAY_START_FUEL, HostCallKind, MAX_RECORDING_BYTES,
     NodeReplayError, PortHash, RECORDING_FORMAT_VERSION, RecordConfig, RecordError,

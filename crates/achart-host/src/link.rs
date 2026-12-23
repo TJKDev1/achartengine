@@ -14,6 +14,7 @@ use alloc::vec::Vec;
 use core::cell::{Cell, Ref, RefCell};
 use core::mem;
 
+use crate::quote_board::QuoteBoard;
 use crate::recording::{RecordConfig, RecordError, RecorderSlot, Recording};
 use crate::socket::{MAX_UNREAD_SOCKET_BYTES, MAX_UNREAD_SOCKET_EVENTS, StreamEnded};
 use crate::{InvokedBy, MAX_UNANSWERED_REQUESTS, MAX_UNREAD_INVOCATIONS, Meter};
@@ -58,8 +59,10 @@ pub struct NodeLink {
     /// What the node used in its latest update (ADR 0034).
     meter: Meter,
     /// Which kind of instance these services belong to: a graph node, a source's catalog
-    /// (ADR 0067) or a palette provider (ADR 0075).
+    /// (ADR 0067), a palette provider (ADR 0075) or a source's quotes (ADR 0102).
     kind: InstanceKind,
+    /// The entries a quotes instance is to quote, and what it reported about them.
+    quotes: Rc<RefCell<QuoteBoard>>,
     /// Whether the host is reading a catalog's ports from Init, while it refuses every call
     /// except a log or a forget, so checking the source has no effect outside the plugin.
     probing: Rc<Cell<bool>>,
@@ -94,6 +97,21 @@ pub(crate) enum InstanceKind {
     /// A palette provider outside the graph, whose serve calls take only the app's
     /// [`Bus::call_palette`](crate::Bus::call_palette) (ADR 0075).
     Palette,
+    /// A source's quotes outside the graph, which serve nothing and take their entries from
+    /// the app through [`PluginQuotes`](crate::PluginQuotes) (ADR 0102).
+    Quotes,
+}
+
+impl InstanceKind {
+    /// What an error message calls an instance of this kind.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Node => "node",
+            Self::Catalog => "catalog",
+            Self::Palette => "palette instance",
+            Self::Quotes => "quotes instance",
+        }
+    }
 }
 
 /// A message the host sends a panel between steps (ADR 0063).
@@ -190,7 +208,7 @@ impl NodeLink {
     ///
     /// # Errors
     ///
-    /// Returns [`RecordError::NotANode`] on a catalog or palette link,
+    /// Returns [`RecordError::NotANode`] on a catalog, palette or quotes link,
     /// [`RecordError::AlreadyRecording`] if a recording is already active,
     /// [`RecordError::SettingsMismatch`] or [`RecordError::OutputPortCountMismatch`] if `config`
     /// disagrees with the initialized node, [`RecordError::ExportForbidden`] if the node's
@@ -247,6 +265,15 @@ impl NodeLink {
     #[must_use]
     pub fn has_results(&self) -> bool {
         !self.results.0.borrow().arrived.is_empty()
+    }
+
+    /// Whether the node is still waiting for the result of a call it made. That includes a result
+    /// that has arrived but that the node hasn't read yet. The events of a connection, a
+    /// subscription or an event stream don't count, since those go on for as long as it is open.
+    #[must_use]
+    pub fn awaits_results(&self) -> bool {
+        let results = self.results.0.borrow();
+        !results.arrived.is_empty() || results.unfinished.values().any(|&wanted| wanted)
     }
 
     /// How the node's connection to where its data comes from stands, as it last reported it
@@ -353,6 +380,27 @@ impl NodeLink {
 
     pub(crate) fn kind(&self) -> InstanceKind {
         self.kind
+    }
+
+    pub(crate) fn kind_name(&self) -> &'static str {
+        self.kind.name()
+    }
+
+    pub(crate) fn quote_board(&self) -> &RefCell<QuoteBoard> {
+        &self.quotes
+    }
+
+    /// Whether the link is a quotes instance's, from
+    /// [`HostServices::for_quotes`](crate::HostServices::for_quotes).
+    #[must_use]
+    pub fn is_quotes(&self) -> bool {
+        self.kind == InstanceKind::Quotes
+    }
+
+    /// Makes the link a quotes instance's, as [`make_journaled`](Self::make_journaled) makes
+    /// it journaled.
+    pub(crate) fn make_quotes(&mut self) {
+        self.kind = InstanceKind::Quotes;
     }
 
     /// Makes the link a catalog's, as [`make_journaled`](Self::make_journaled) makes it
@@ -628,7 +676,7 @@ struct Stream {
     /// The events waiting in `arrived`, and the bytes of their messages.
     unread_events: usize,
     unread_bytes: usize,
-    /// Shared, unless the stream carries the node's invocations.
+    /// Shared, unless the stream carries what the app sends.
     budget: Budget,
 }
 
@@ -639,8 +687,8 @@ enum Budget {
     /// connections, subscriptions and serve calls.
     #[default]
     Shared,
-    /// [`MAX_UNREAD_INVOCATIONS`], for the stream of the node's command invocations alone.
-    Invocations,
+    /// [`MAX_UNREAD_INVOCATIONS`], for one stream of what the app sends alone.
+    FromApp,
 }
 
 /// Whether a connection may take a send (see [`Inbox::stream_state`]).
@@ -713,11 +761,12 @@ impl Inbox {
         self.0.borrow_mut().streams.insert(id, Stream::default());
     }
 
-    /// Expects a stream of invocations for handle-commands call `id`, with a budget of its own
-    /// (see [`MAX_UNREAD_INVOCATIONS`]).
-    pub(crate) fn open_invocations(&self, id: u64) {
+    /// Expects a stream of what the app sends call `id`: the invocations of a handle-commands
+    /// call or the sets of a quoted entries call. It has a budget of its own (see
+    /// [`MAX_UNREAD_INVOCATIONS`]).
+    pub(crate) fn open_app_stream(&self, id: u64) {
         let stream = Stream {
-            budget: Budget::Invocations,
+            budget: Budget::FromApp,
             ..Stream::default()
         };
         self.0.borrow_mut().streams.insert(id, stream);
@@ -792,22 +841,20 @@ impl Inbox {
         })
     }
 
-    /// Queues `invocation`, an encoded [`Invocation`](achart_abi::commands::Invocation), for
-    /// handle-commands call `id`, whose stream [`open_invocations`](Self::open_invocations)
-    /// opened (ADR 0052). Invocations come from the app, so they add no licence. They count
-    /// against [`MAX_UNREAD_INVOCATIONS`], past which the call fails.
+    /// Queues `value`, encoded as call `id`'s results are, for a stream that
+    /// [`open_app_stream`](Self::open_app_stream) opened: an
+    /// [`Invocation`](achart_abi::commands::Invocation) (ADR 0052) or a set of entries to quote
+    /// (ADR 0102). It comes from the app, so it adds no licence. The values count against
+    /// [`MAX_UNREAD_INVOCATIONS`], past which the call fails.
     ///
-    /// The invocation is a declared command's id, an optional point and any validated arguments,
-    /// so its bytes aren't limited apart from that count.
+    /// The app made and checked the value, so its bytes aren't limited apart from that count.
     ///
     /// # Errors
     ///
-    /// [`StreamEnded`] if the call's stream has ended, before this invocation or because it
-    /// failed now.
-    pub(crate) fn push_invocation(&self, id: u64, invocation: &[u8]) -> Result<(), StreamEnded> {
-        self.push_counted(id, invocation.len(), Licence::default(), || {
-            Ok(invocation.to_vec())
-        })
+    /// [`StreamEnded`] if the call's stream has ended, before this value or because it failed
+    /// now.
+    pub(crate) fn push_from_app(&self, id: u64, value: &[u8]) -> Result<(), StreamEnded> {
+        self.push_counted(id, value.len(), Licence::default(), || Ok(value.to_vec()))
     }
 
     /// Queues the value `encode` gives, of `len` bytes, for stream `id`, counting it against
@@ -828,7 +875,7 @@ impl Inbox {
             .ok_or(StreamEnded)?;
         let budget = match stream.budget {
             Budget::Shared => shared,
-            Budget::Invocations => (
+            Budget::FromApp => (
                 MAX_UNREAD_INVOCATIONS.saturating_sub(stream.unread_events),
                 usize::MAX,
             ),
@@ -1036,8 +1083,9 @@ impl Inbox {
         }
     }
 
-    /// Whether serve call `id` takes requests, or handle-commands call `id` takes invocations:
-    /// its stream is there and hasn't ended.
+    /// Whether call `id` still takes what is sent to it: requests for a serve call, invocations
+    /// for a handle-commands call, or sets for a quoted entries call. Its stream is there and
+    /// hasn't ended.
     pub(crate) fn is_serving(&self, id: u64) -> bool {
         self.0
             .borrow()
@@ -1085,7 +1133,7 @@ fn hide_in<T>(outcome: &mut Result<T, HostError>, hidden: &[String]) {
 }
 
 /// How many more unread events, and bytes of messages, the node may hold over all its streams
-/// but the one of its invocations, which has its own.
+/// but those of what the app sends, which have their own.
 fn unread_budget(streams: &BTreeMap<u64, Stream>) -> (usize, usize) {
     let shared = streams
         .values()

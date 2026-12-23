@@ -146,7 +146,8 @@ fn decoded_feeds(requests: &[Vec<u8>]) -> Vec<(usize, Vec<Vec<Change>>)> {
             | Request::Drag { .. }
             | Request::Draw { .. }
             | Request::InitCatalog { .. }
-            | Request::InitPalette { .. } => None,
+            | Request::InitPalette { .. }
+            | Request::InitQuotes { .. } => None,
         })
         .collect()
 }

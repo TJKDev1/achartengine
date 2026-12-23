@@ -1,6 +1,6 @@
 # 0036: The host asks a source for older rows with a journaled edit
 
-- Status: accepted, amended by [ADR 0054](0054-source-plugins-cache-older-rows.md) (every Update request carries the request, since there is no source role)
+- Status: accepted, amended by [ADR 0054](0054-source-plugins-cache-older-rows.md) (every Update request carries the request, since there is no source role), and by [ADR 0100](0100-when-the-desktop-asks-for-older-rows.md) (the desktop asks for a number of rows, and may ask again at the same first row)
 - Date: 2026-12-09
 - Issue: #123
 

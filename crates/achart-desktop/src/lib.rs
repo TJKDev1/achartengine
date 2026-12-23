@@ -94,6 +94,8 @@ pub use achart_palette::{
     History, HistoryEntry, HistoryError, HistoryWarning, MAX_HISTORY_ENTRIES, PaletteRow, RowId,
     Scope, Sensitivity,
 };
+/// Where a [`ColourPicker`] opens.
+pub use achart_ui::CardPlace;
 pub use achart_view::Beside;
 pub use achart_workspace::{
     FramePosition, FrameSize, MAX_WINDOW_KEY, ReadWarning, SavedTheme, SavedWindow, THEME_PLUGIN,
@@ -107,17 +109,20 @@ pub use dialog::{
 pub use folder_dialog::{
     DialogBusy, DialogId, FolderAnswer, FolderDialog, FolderPurpose, FolderRequest,
 };
-pub use form::{FormContext, FormEdit, FormFrame, FormResponse, SettingsScreen, target_label};
+pub use form::{
+    ColourPicker, FormContext, FormEdit, FormFrame, FormResponse, PickerColours, PickerFrame,
+    PickerResponse, SettingsScreen, colour_label, target_label,
+};
 pub use grants_file::{Approval, DamagedGrants, MAX_HOST_LEN, valid_host};
 pub use host::{
     AddToChart, AddToChartError, AddedToChart, AppState, AppStateError, CHART_TYPE_COMMAND,
     CatalogFailed, CatalogRestart, ChartReset, ChartTypeError, CommandRun, DefaultsError,
-    EntryError, FUEL_PER_REQUEST, FormWithoutNode, Host, Kept, LayerTarget, LoadUpgrade,
-    MEMORY_BYTES, MissingPlugin, Narrower, NotRestarted, OpenEntry, OpenedEntry, PaletteProvider,
-    PaletteProviderFailed, PaletteReview, PaneChoice, PluginForm, PluginLoaded,
-    PreferencesUndoError, Regranted, ReloadRefused, Reloaded, ReviewOutcome, SERIES_COMMAND,
-    SeriesCommandError, StackError, Subject, TargetScope, UnloadError, Unloaded, Variant,
-    WATCH_INTERVAL, YourDefaults, decode_settings,
+    EntryError, EntryRef, FUEL_PER_REQUEST, FormWithoutNode, Host, Kept, LayerTarget, LoadUpgrade,
+    MAX_LOADED_ROWS, MEMORY_BYTES, MissingPlugin, Narrower, NotRestarted, OpenEntry, OpenedEntry,
+    PaletteProvider, PaletteProviderFailed, PaletteReview, PaneChoice, PluginForm, PluginLoaded,
+    PreferencesUndoError, QuoteState, QuotesStatus, Regranted, ReloadRefused, Reloaded,
+    ReviewOutcome, SERIES_COMMAND, SeriesCommandError, StackError, Subject, TargetScope,
+    UnloadError, Unloaded, Variant, WATCH_INTERVAL, YourDefaults, decode_settings,
 };
 pub use install::{
     InstallError, InstalledPlugin, Listed, MAX_PLUGIN_BYTES, MAX_VERSION_LEN, PluginFile,

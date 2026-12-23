@@ -233,7 +233,7 @@ pub enum RecordError {
     AlreadyRecording,
     /// No recording is active on this [`NodeLink`](crate::NodeLink).
     NotRecording,
-    /// The link belongs to a catalog or palette instance rather than a graph node.
+    /// The link belongs to an instance outside the graph, such as a catalog.
     NotANode,
     /// [`PluginNode::new`](crate::PluginNode::new) never initialized a node on this link.
     NodeNotInitialized,
@@ -337,6 +337,10 @@ pub enum HostCallKind {
     CommandAvailability,
     /// `HostRequest::ConnectionState`
     ConnectionState,
+    /// `HostRequest::QuotedEntries`
+    QuotedEntries,
+    /// `HostRequest::ReportQuotes`
+    ReportQuotes,
     /// A request that couldn't be read or decoded (empty, out of bounds, oversized, malformed or
     /// unknown tag).
     Invalid,
@@ -366,6 +370,8 @@ impl fmt::Display for HostCallKind {
             Self::WriteClipboard => "write_clipboard",
             Self::CommandAvailability => "command_availability",
             Self::ConnectionState => "connection_state",
+            Self::QuotedEntries => "quoted_entries",
+            Self::ReportQuotes => "report_quotes",
             Self::Invalid => "invalid",
         })
     }
@@ -397,6 +403,8 @@ pub(crate) const fn host_call_kind(request: &HostRequest<'_>) -> Option<HostCall
         HostRequest::WriteClipboard { .. } => Some(HostCallKind::WriteClipboard),
         HostRequest::CommandAvailability { .. } => Some(HostCallKind::CommandAvailability),
         HostRequest::ConnectionState(_) => Some(HostCallKind::ConnectionState),
+        HostRequest::QuotedEntries => Some(HostCallKind::QuotedEntries),
+        HostRequest::ReportQuotes { .. } => Some(HostCallKind::ReportQuotes),
     }
 }
 

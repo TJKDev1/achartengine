@@ -1677,6 +1677,199 @@ impl core::marker::Unpin for achart_abi::panel::Viewed
 impl core::marker::UnsafeUnpin for achart_abi::panel::Viewed
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::panel::Viewed
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::panel::Viewed
+pub mod achart_abi::quotes
+pub enum achart_abi::quotes::QuoteAnswer
+pub achart_abi::quotes::QuoteAnswer::Quote(achart_abi::quotes::Quote)
+pub achart_abi::quotes::QuoteAnswer::Refused
+pub achart_abi::quotes::QuoteAnswer::Refused::message: alloc::string::String
+pub achart_abi::quotes::QuoteAnswer::Unknown
+impl core::clone::Clone for achart_abi::quotes::QuoteAnswer
+pub fn achart_abi::quotes::QuoteAnswer::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::quotes::QuoteAnswer
+pub fn achart_abi::quotes::QuoteAnswer::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::quotes::QuoteAnswer
+pub fn achart_abi::quotes::QuoteAnswer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::quotes::QuoteAnswer
+impl core::marker::Forget for achart_abi::quotes::QuoteAnswer
+impl core::marker::Freeze for achart_abi::quotes::QuoteAnswer
+impl core::marker::Move for achart_abi::quotes::QuoteAnswer
+impl core::marker::Send for achart_abi::quotes::QuoteAnswer
+impl core::marker::Sync for achart_abi::quotes::QuoteAnswer
+impl core::marker::Unpin for achart_abi::quotes::QuoteAnswer
+impl core::marker::UnsafeUnpin for achart_abi::quotes::QuoteAnswer
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::quotes::QuoteAnswer
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::quotes::QuoteAnswer
+pub enum achart_abi::quotes::QuoteSince
+pub achart_abi::quotes::QuoteSince::DayBefore
+pub achart_abi::quotes::QuoteSince::PreviousClose
+impl core::clone::Clone for achart_abi::quotes::QuoteSince
+pub fn achart_abi::quotes::QuoteSince::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::quotes::QuoteSince
+impl core::cmp::PartialEq for achart_abi::quotes::QuoteSince
+pub fn achart_abi::quotes::QuoteSince::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::quotes::QuoteSince
+pub fn achart_abi::quotes::QuoteSince::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::quotes::QuoteSince
+impl core::marker::StructuralPartialEq for achart_abi::quotes::QuoteSince
+impl core::marker::Forget for achart_abi::quotes::QuoteSince
+impl core::marker::Freeze for achart_abi::quotes::QuoteSince
+impl core::marker::Move for achart_abi::quotes::QuoteSince
+impl core::marker::Send for achart_abi::quotes::QuoteSince
+impl core::marker::Sync for achart_abi::quotes::QuoteSince
+impl core::marker::Unpin for achart_abi::quotes::QuoteSince
+impl core::marker::UnsafeUnpin for achart_abi::quotes::QuoteSince
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::quotes::QuoteSince
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::quotes::QuoteSince
+pub enum achart_abi::quotes::QuotesError
+pub achart_abi::quotes::QuotesError::IdOutOfRange
+pub achart_abi::quotes::QuotesError::MessageTooLong
+pub achart_abi::quotes::QuotesError::NotFinite
+pub achart_abi::quotes::QuotesError::RepeatedId
+pub achart_abi::quotes::QuotesError::TooLarge
+pub achart_abi::quotes::QuotesError::TooManyAnswers
+pub achart_abi::quotes::QuotesError::TooManyDecimals
+pub achart_abi::quotes::QuotesError::TooManyEntries
+impl core::clone::Clone for achart_abi::quotes::QuotesError
+pub fn achart_abi::quotes::QuotesError::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::quotes::QuotesError
+impl core::cmp::PartialEq for achart_abi::quotes::QuotesError
+pub fn achart_abi::quotes::QuotesError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_abi::quotes::QuotesError
+impl core::fmt::Debug for achart_abi::quotes::QuotesError
+pub fn achart_abi::quotes::QuotesError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_abi::quotes::QuotesError
+pub fn achart_abi::quotes::QuotesError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::quotes::QuotesError
+impl core::marker::StructuralPartialEq for achart_abi::quotes::QuotesError
+impl core::marker::Forget for achart_abi::quotes::QuotesError
+impl core::marker::Freeze for achart_abi::quotes::QuotesError
+impl core::marker::Move for achart_abi::quotes::QuotesError
+impl core::marker::Send for achart_abi::quotes::QuotesError
+impl core::marker::Sync for achart_abi::quotes::QuotesError
+impl core::marker::Unpin for achart_abi::quotes::QuotesError
+impl core::marker::UnsafeUnpin for achart_abi::quotes::QuotesError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::quotes::QuotesError
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::quotes::QuotesError
+pub struct achart_abi::quotes::Declaration
+pub achart_abi::quotes::Declaration::catalog: bool
+pub achart_abi::quotes::Declaration::provided: core::option::Option<&'static str>
+pub achart_abi::quotes::Declaration::quotes: bool
+impl core::clone::Clone for achart_abi::quotes::Declaration
+pub fn achart_abi::quotes::Declaration::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::quotes::Declaration
+impl core::cmp::PartialEq for achart_abi::quotes::Declaration
+pub fn achart_abi::quotes::Declaration::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::quotes::Declaration
+pub fn achart_abi::quotes::Declaration::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::quotes::Declaration
+impl core::marker::StructuralPartialEq for achart_abi::quotes::Declaration
+impl core::marker::Forget for achart_abi::quotes::Declaration
+impl core::marker::Freeze for achart_abi::quotes::Declaration
+impl core::marker::Move for achart_abi::quotes::Declaration
+impl core::marker::Send for achart_abi::quotes::Declaration
+impl core::marker::Sync for achart_abi::quotes::Declaration
+impl core::marker::Unpin for achart_abi::quotes::Declaration
+impl core::marker::UnsafeUnpin for achart_abi::quotes::Declaration
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::quotes::Declaration
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::quotes::Declaration
+pub struct achart_abi::quotes::EntryAnswer
+pub achart_abi::quotes::EntryAnswer::answer: achart_abi::quotes::QuoteAnswer
+pub achart_abi::quotes::EntryAnswer::id: alloc::string::String
+impl achart_abi::quotes::EntryAnswer
+pub fn achart_abi::quotes::EntryAnswer::new(impl core::convert::Into<alloc::string::String>, achart_abi::quotes::QuoteAnswer) -> Self
+impl core::clone::Clone for achart_abi::quotes::EntryAnswer
+pub fn achart_abi::quotes::EntryAnswer::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::quotes::EntryAnswer
+pub fn achart_abi::quotes::EntryAnswer::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::quotes::EntryAnswer
+pub fn achart_abi::quotes::EntryAnswer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::quotes::EntryAnswer
+impl core::marker::Forget for achart_abi::quotes::EntryAnswer
+impl core::marker::Freeze for achart_abi::quotes::EntryAnswer
+impl core::marker::Move for achart_abi::quotes::EntryAnswer
+impl core::marker::Send for achart_abi::quotes::EntryAnswer
+impl core::marker::Sync for achart_abi::quotes::EntryAnswer
+impl core::marker::Unpin for achart_abi::quotes::EntryAnswer
+impl core::marker::UnsafeUnpin for achart_abi::quotes::EntryAnswer
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::quotes::EntryAnswer
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::quotes::EntryAnswer
+pub struct achart_abi::quotes::Quote
+pub achart_abi::quotes::Quote::change: core::option::Option<achart_abi::quotes::QuoteChange>
+pub achart_abi::quotes::Quote::decimals: u8
+pub achart_abi::quotes::Quote::price: f64
+pub achart_abi::quotes::Quote::traded_at: core::option::Option<achart_core::column::Timestamp>
+impl achart_abi::quotes::Quote
+pub fn achart_abi::quotes::Quote::change_percent(&self) -> core::option::Option<f64>
+impl core::clone::Clone for achart_abi::quotes::Quote
+pub fn achart_abi::quotes::Quote::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::quotes::Quote
+pub fn achart_abi::quotes::Quote::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::quotes::Quote
+pub fn achart_abi::quotes::Quote::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::quotes::Quote
+impl core::marker::StructuralPartialEq for achart_abi::quotes::Quote
+impl core::marker::Forget for achart_abi::quotes::Quote
+impl core::marker::Freeze for achart_abi::quotes::Quote
+impl core::marker::Move for achart_abi::quotes::Quote
+impl core::marker::Send for achart_abi::quotes::Quote
+impl core::marker::Sync for achart_abi::quotes::Quote
+impl core::marker::Unpin for achart_abi::quotes::Quote
+impl core::marker::UnsafeUnpin for achart_abi::quotes::Quote
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::quotes::Quote
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::quotes::Quote
+pub struct achart_abi::quotes::QuoteChange
+pub achart_abi::quotes::QuoteChange::amount: f64
+pub achart_abi::quotes::QuoteChange::since: achart_abi::quotes::QuoteSince
+impl core::clone::Clone for achart_abi::quotes::QuoteChange
+pub fn achart_abi::quotes::QuoteChange::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::quotes::QuoteChange
+pub fn achart_abi::quotes::QuoteChange::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::quotes::QuoteChange
+pub fn achart_abi::quotes::QuoteChange::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::quotes::QuoteChange
+impl core::marker::StructuralPartialEq for achart_abi::quotes::QuoteChange
+impl core::marker::Forget for achart_abi::quotes::QuoteChange
+impl core::marker::Freeze for achart_abi::quotes::QuoteChange
+impl core::marker::Move for achart_abi::quotes::QuoteChange
+impl core::marker::Send for achart_abi::quotes::QuoteChange
+impl core::marker::Sync for achart_abi::quotes::QuoteChange
+impl core::marker::Unpin for achart_abi::quotes::QuoteChange
+impl core::marker::UnsafeUnpin for achart_abi::quotes::QuoteChange
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::quotes::QuoteChange
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::quotes::QuoteChange
+pub struct achart_abi::quotes::Report
+pub achart_abi::quotes::Report::answers: alloc::vec::Vec<achart_abi::quotes::EntryAnswer>
+pub achart_abi::quotes::Report::licence: achart_core::meta::Licence
+impl achart_abi::quotes::Report
+pub fn achart_abi::quotes::Report::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::quotes::Report::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::quotes::QuotesError>
+impl core::clone::Clone for achart_abi::quotes::Report
+pub fn achart_abi::quotes::Report::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::quotes::Report
+pub fn achart_abi::quotes::Report::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::quotes::Report
+pub fn achart_abi::quotes::Report::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::quotes::Report
+impl core::marker::Forget for achart_abi::quotes::Report
+impl core::marker::Freeze for achart_abi::quotes::Report
+impl core::marker::Move for achart_abi::quotes::Report
+impl core::marker::Send for achart_abi::quotes::Report
+impl core::marker::Sync for achart_abi::quotes::Report
+impl core::marker::Unpin for achart_abi::quotes::Report
+impl core::marker::UnsafeUnpin for achart_abi::quotes::Report
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::quotes::Report
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::quotes::Report
+pub const achart_abi::quotes::MAX_DECIMALS: u8
+pub const achart_abi::quotes::MAX_ENTRIES: usize
+pub const achart_abi::quotes::MAX_MESSAGE_BYTES: usize
+pub const achart_abi::quotes::MAX_REPORT_ANSWERS: usize
+pub const achart_abi::quotes::SERVICE: &str
+pub const achart_abi::quotes::VERSION: &str
+pub const fn achart_abi::quotes::check_declaration(achart_abi::quotes::Declaration) -> core::result::Result<(), &'static str>
+pub fn achart_abi::quotes::decode_entries(&[u8]) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, achart_abi::DecodeError>
+pub fn achart_abi::quotes::encode_entries<S: core::convert::AsRef<str>>(&[S]) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::quotes::QuotesError>
+pub fn achart_abi::quotes::encode_report(achart_core::meta::Licence, &[achart_abi::quotes::EntryAnswer]) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::quotes::QuotesError>
+pub const fn achart_abi::quotes::valid_entry_id(&str) -> bool
 pub mod achart_abi::services
 pub struct achart_abi::services::Needed
 pub achart_abi::services::Needed::name: alloc::string::String
@@ -2967,6 +3160,9 @@ pub achart_abi::HostRequest::MeasureText(achart_draw::text::Run<'a>)
 pub achart_abi::HostRequest::Publish
 pub achart_abi::HostRequest::Publish::message: &'a [u8]
 pub achart_abi::HostRequest::Publish::topic: &'a str
+pub achart_abi::HostRequest::QuotedEntries
+pub achart_abi::HostRequest::ReportQuotes
+pub achart_abi::HostRequest::ReportQuotes::report: &'a [u8]
 pub achart_abi::HostRequest::Respond
 pub achart_abi::HostRequest::Respond::request: u64
 pub achart_abi::HostRequest::Respond::response: &'a [u8]
@@ -3213,6 +3409,9 @@ pub achart_abi::Request::InitCatalog::settings: alloc::vec::Vec<u8>
 pub achart_abi::Request::InitPalette
 pub achart_abi::Request::InitPalette::abi_version: u32
 pub achart_abi::Request::InitPalette::settings: alloc::vec::Vec<u8>
+pub achart_abi::Request::InitQuotes
+pub achart_abi::Request::InitQuotes::abi_version: u32
+pub achart_abi::Request::InitQuotes::settings: alloc::vec::Vec<u8>
 pub achart_abi::Request::OutputsFor
 pub achart_abi::Request::OutputsFor::inputs: alloc::vec::Vec<achart_core::schema::Schema>
 pub achart_abi::Request::Update
@@ -3726,5 +3925,6 @@ pub fn achart_abi::encode_feed<C: core::convert::AsRef<[achart_core::change::Cha
 pub fn achart_abi::encode_init(&[u8], core::option::Option<achart_abi::manifest::Orders>) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
 pub fn achart_abi::encode_init_catalog(&[u8]) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
 pub fn achart_abi::encode_init_palette(&[u8]) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+pub fn achart_abi::encode_init_quotes(&[u8]) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
 pub fn achart_abi::encode_outputs_for(&[achart_core::schema::Schema]) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
 pub fn achart_abi::encode_update(&mut achart_core::graph::Context<'_>, &[&[achart_core::change::Change]], &[achart_abi::CallResult]) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>

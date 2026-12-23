@@ -91,6 +91,7 @@ fn open(responses: &[Response]) -> Result<Palette, NodeError> {
 
 fn requests(palette: &Palette) -> Vec<Request> {
     palette
+        .instance
         .plugin
         .requests
         .iter()
@@ -333,7 +334,7 @@ fn updates_run_on_the_palettes_fuel() {
     palette.update(Timestamp(1)).unwrap();
     // `alloc`, `call` and `free` cost one fuel each on the test plugin.
     assert_eq!(
-        palette.plugin.fuel(),
+        palette.instance.plugin.fuel(),
         Ok(FUEL - 3),
         "update spent fuel from the palette budget"
     );
@@ -394,7 +395,7 @@ fn open_and_update_lend_licence_during_calls_and_clear_it_after() {
     );
     assert!(
         matches!(
-            HostResponse::decode(&palette.plugin.host_answers[0]).unwrap(),
+            HostResponse::decode(&palette.instance.plugin.host_answers[0]).unwrap(),
             HostResponse::Pending { .. }
         ),
         "InitPalette lent a licence allowing network"
@@ -408,7 +409,7 @@ fn open_and_update_lend_licence_during_calls_and_clear_it_after() {
     );
     assert!(
         matches!(
-            HostResponse::decode(&palette.plugin.host_answers[1]).unwrap(),
+            HostResponse::decode(&palette.instance.plugin.host_answers[1]).unwrap(),
             HostResponse::Pending { .. }
         ),
         "first Update lent a licence allowing network"
@@ -428,7 +429,7 @@ fn open_and_update_lend_licence_during_calls_and_clear_it_after() {
     palette.update(Timestamp(2)).unwrap();
     assert!(
         matches!(
-            HostResponse::decode(&palette.plugin.host_answers[2]).unwrap(),
+            HostResponse::decode(&palette.instance.plugin.host_answers[2]).unwrap(),
             HostResponse::Error(HostError {
                 kind: ErrorKind::Denied,
                 ..

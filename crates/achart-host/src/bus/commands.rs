@@ -211,7 +211,7 @@ impl Handler {
     pub(super) fn receive(&self, invocation: &[u8]) -> bool {
         self.inbox
             .upgrade()
-            .is_some_and(|inbox| inbox.push_invocation(self.id, invocation).is_ok())
+            .is_some_and(|inbox| inbox.push_from_app(self.id, invocation).is_ok())
     }
 
     /// Whether the node is still there and its call still takes invocations: the plugin

@@ -19,6 +19,7 @@ use achart_host::{
 };
 use achart_host_wasmtime::{WasmtimePlugin, WasmtimeRuntime};
 
+use super::older::OlderRows;
 use super::panel::HostedPanel;
 use super::{FUEL_PER_REQUEST, Host, LeftOut, Loaded, MEMORY_BYTES, StackError, settings_version};
 use crate::DesktopError;
@@ -85,9 +86,11 @@ impl Host {
         Ok(StagedPlugin { candidate, built })
     }
 
-    /// Keeps the module and the links of the nodes the graph accepted.
+    /// Keeps the module and the links of the nodes the graph accepted. The plugin's quotes start
+    /// again on the module in the next step.
     pub(super) fn publish_plugin(&mut self, staged: StagedPlugin) -> String {
         let id = staged.candidate.manifest.id.clone();
+        self.stop_quotes(&id);
         self.plugins.insert(id.clone(), staged.candidate);
         keep_links(&mut self.links, staged.built);
         self.forget_removal_if_back(&id);
@@ -218,6 +221,7 @@ impl Host {
         // A preview was in the old graph.
         self.previewing = false;
         self.graphs_opened += 1;
+        self.older = OlderRows::default();
         self.drawings.charts.clear();
         // The old graph's nodes are gone, and a new node may have an old one's id.
         self.links.clear();
