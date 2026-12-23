@@ -911,4 +911,27 @@ mod tests {
             assert_eq!(target.format, Bgra8Unorm, "{step:?}");
         }
     }
+
+    #[test]
+    fn a_shape_drawn_in_steps_is_covered_once_and_blended_by_the_targets_alpha() {
+        use wgpu::{BlendComponent, BlendFactor, BlendOperation, BlendState};
+
+        let blend = |step| color_target(Bgra8Unorm, step).blend.unwrap();
+        assert_eq!(blend(BlendStep::Direct), BlendState::ALPHA_BLENDING);
+        assert_eq!(blend(BlendStep::Erase).alpha, BlendComponent::REPLACE);
+        let highest = BlendComponent {
+            src_factor: BlendFactor::One,
+            dst_factor: BlendFactor::One,
+            operation: BlendOperation::Max,
+        };
+        assert_eq!(blend(BlendStep::Cover).alpha, highest);
+        let by_target_alpha = BlendComponent {
+            src_factor: BlendFactor::DstAlpha,
+            dst_factor: BlendFactor::OneMinusDstAlpha,
+            operation: BlendOperation::Add,
+        };
+        assert_eq!(blend(BlendStep::Reveal).color, by_target_alpha);
+        // The quad's own alpha is 1, which makes the target opaque again.
+        assert_eq!(blend(BlendStep::Reveal).alpha, BlendComponent::REPLACE);
+    }
 }
