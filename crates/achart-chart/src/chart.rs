@@ -1,7 +1,7 @@
 //! A chart of the graph's series in its panes, which the user pans, zooms and reads with a
 //! crosshair (ADR 0065).
 
-use achart_core::{ChartId, Dataset, Graph, OutputVersion, Series, SeriesId, Timestamp};
+use achart_core::{ChartId, Dataset, Graph, NodeId, OutputVersion, Series, SeriesId, Timestamp};
 use achart_draw::input::{
     Button, Input, Key, KeyEvent, KeyState, NamedKey, PointerAction, PointerEvent, TouchEvent,
     WheelDelta, WheelEvent,
@@ -1989,8 +1989,7 @@ impl ChartView {
     /// formatted value are both empty.
     ///
     /// A single value after a title has no label, because the title already names it: `EMA 20
-    /// 95,414.3`. It keeps the label when another series on the chart has the same title, as the
-    /// lines of one indicator do.
+    /// 95,414.3`. The lines of one indicator keep theirs, since they share a title.
     fn legend_pieces(
         &self,
         reading: Reading<'_>,
@@ -1998,7 +1997,10 @@ impl ChartView {
         legend: &[LegendValue],
         at: (Option<Crosshair>, u8),
     ) -> Vec<(String, Paint)> {
-        let title_replaces_label = legend.len() == 1 && has_own_title(reading, id);
+        let title_replaces_label = match legend {
+            [value] => title_names_value(reading, (id, placed), &value.label),
+            _ => false,
+        };
         let mut pieces = Vec::with_capacity(legend.len());
         for value in legend {
             let formatted = self.legend_value_text(reading.graph, placed, value, at);
@@ -3014,18 +3016,34 @@ fn format_legend_piece(label: &str, value: &str) -> String {
     piece
 }
 
-/// Whether series `id` has a title that no other series on the chart has.
-fn has_own_title(reading: Reading<'_>, id: SeriesId) -> bool {
+/// Whether the title of `series` names its one value, so the value needs no `label`.
+///
+/// It doesn't when another row of the same node has the same title and another label, as the lines
+/// of one indicator do. Rows of other nodes don't count: a second indicator with the same title has
+/// the same labels too, so they wouldn't tell the two apart.
+fn title_names_value(reading: Reading<'_>, (id, series): (SeriesId, &Series), label: &str) -> bool {
     let Some(title) = reading.series.legend_title(id) else {
         return false;
     };
-    let on_chart = |series: &Series| {
-        let mut placements = series.placements.iter();
-        placements.any(|placement| placement.chart == reading.chart)
-    };
-    !reading.graph.series_in_order().any(|(other, series)| {
-        other != id && on_chart(series) && reading.series.legend_title(other) == Some(title)
+    let node = main_node(series);
+    !reading.graph.series_in_order().any(|(other, sibling)| {
+        let mut placements = sibling.placements.iter();
+        other != id
+            && main_node(sibling) == node
+            && placements.any(|placement| placement.chart == reading.chart)
+            && reading.series.legend_title(other) == Some(title)
+            && has_another_label(reading.series.bound(other), label)
     })
+}
+
+/// The node whose output the main input of `series` reads.
+fn main_node(series: &Series) -> Option<NodeId> {
+    series.inputs.first().map(|port| port.node)
+}
+
+/// Whether the legend of `bound` has a value with a label other than `label`.
+fn has_another_label(bound: Option<&Bound>, label: &str) -> bool {
+    bound.is_some_and(|bound| bound.legend.iter().any(|value| value.label != label))
 }
 
 /// The height of a legend line, in pixels.
