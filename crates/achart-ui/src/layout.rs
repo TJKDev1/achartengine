@@ -25,6 +25,8 @@ use crate::measures::Measures;
 use crate::state::{Field, State};
 #[cfg(feature = "row-parts")]
 use crate::widget::KeyHint;
+#[cfg(feature = "decorations")]
+use crate::widget::SwatchField;
 use crate::widget::{
     Axis, ButtonIcon, CheckLook, Checkbox, Choices, FieldLook, Gap, Grid, List, Menu, MenuTrigger,
     NumberField, RowHeight, Scroll, Stack, Table, Text, TextField, TextStyle, Track, Widget,
@@ -34,6 +36,10 @@ use crate::widget::{
 const FIELD_EMS: f32 = 12.0;
 /// How many text sizes wide a number field's text asks to be.
 const NUMBER_EMS: f32 = 5.0;
+/// How many text sizes wide a swatch field is at least, so short names get fields of one width:
+/// 96 pixels in 13 pixel text.
+#[cfg(feature = "decorations")]
+const SWATCH_FIELD_EMS: f32 = 7.4;
 /// Upper limit on a table column's width, in pixels.
 pub(crate) const MAX_COLUMN_WIDTH: f32 = 4096.0;
 
@@ -283,6 +289,18 @@ impl<'a> Ctx<'a> {
         }
     }
 
+    /// How far a swatch field's square is from its edges, on three sides.
+    #[cfg(feature = "decorations")]
+    pub(crate) fn swatch_field_inset(&self) -> f32 {
+        self.space(Gap::Small)
+    }
+
+    /// How far a swatch field's name starts from its left edge: past the square and the padding.
+    #[cfg(feature = "decorations")]
+    pub(crate) fn swatch_field_lead(&self) -> f32 {
+        self.control_height() - self.swatch_field_inset() + self.pad_x()
+    }
+
     /// The width of a dropdown's arrow.
     pub(crate) fn chevron(&self) -> f32 {
         self.length(LengthToken::MediumSpace)
@@ -453,6 +471,8 @@ pub(crate) fn wants<M>(ctx: Ctx<'_>, widget: &Widget<'_, M>) -> Wants {
         | Widget::Table(_)
         | Widget::Fill
         | Widget::Divider => leaf(leaf_width(ctx, widget)),
+        #[cfg(feature = "decorations")]
+        Widget::SwatchField(_) => leaf(leaf_width(ctx, widget)),
         #[cfg(feature = "row-parts")]
         Widget::KeyHint(_) => leaf(leaf_width(ctx, widget)),
         #[cfg(feature = "button-shortcuts")]
@@ -567,15 +587,10 @@ fn leaf_width<M>(ctx: Ctx<'_>, widget: &Widget<'_, M>) -> f32 {
             .iter()
             .map(|option| label(option) + 2.0 * pad)
             .sum(),
-        Widget::Dropdown(choices) => {
-            let widest = choices
-                .options
-                .iter()
-                .map(|option| label(option))
-                .fold(0.0, f32::max);
-            widest + 2.0 * pad + ctx.space(Gap::Small) + ctx.chevron()
-        }
+        Widget::Dropdown(choices) => dropdown_width(ctx, choices),
         Widget::Swatch(swatch) => ctx.mark_side() + ctx.space(Gap::Small) + label(&swatch.label),
+        #[cfg(feature = "decorations")]
+        Widget::SwatchField(field) => swatch_field_width(ctx, field),
         // A line wide in a row; a column gives every widget its whole width anyway.
         Widget::Divider => ctx.length(LengthToken::ThinLineWidth).max(0.0),
         Widget::Scroll(_) | Widget::Stack(_) | Widget::Grid(_) | Widget::Fill => 0.0,
@@ -588,6 +603,24 @@ pub(crate) fn unit_width<M>(ctx: Ctx<'_>, field: &NumberField<'_, M>) -> f32 {
         return 0.0;
     }
     ctx.space(Gap::Small) + ctx.measure(&field.unit, TextStyle::Muted).advance
+}
+
+/// As wide as a dropdown's widest option, so choosing one doesn't move its edge.
+fn dropdown_width<M>(ctx: Ctx<'_>, choices: &Choices<'_, M>) -> f32 {
+    let widest = choices
+        .options
+        .iter()
+        .map(|option| ctx.measure(option, TextStyle::Body).advance)
+        .fold(0.0, f32::max);
+    widest + 2.0 * ctx.pad_x() + ctx.space(Gap::Small) + ctx.chevron()
+}
+
+/// Room for the square, the name and the chevron, but at least [`SWATCH_FIELD_EMS`].
+#[cfg(feature = "decorations")]
+fn swatch_field_width<M>(ctx: Ctx<'_>, field: &SwatchField<'_, M>) -> f32 {
+    let least = whole(SWATCH_FIELD_EMS * ctx.length(LengthToken::TextMd));
+    let name = ctx.measure(&field.name, TextStyle::Body).advance;
+    (ctx.swatch_field_lead() + name + ctx.chevron() + 2.0 * ctx.pad_x()).max(least)
 }
 
 /// The space `count` widgets leave between them.
@@ -793,6 +826,8 @@ impl Placer<'_, '_> {
             }
             Widget::Checkbox(checkbox) => self.checkbox(widget, checkbox, natural),
             Widget::Swatch(_) => leaf(ctx.line_height(), Part::None),
+            #[cfg(feature = "decorations")]
+            Widget::SwatchField(_) => leaf(ctx.control_height(), Part::None),
             #[cfg(feature = "row-parts")]
             Widget::KeyHint(_) => leaf(ctx.line_height(), Part::None),
             Widget::Segmented(choices) => leaf(ctx.control_height(), options(ctx, choices)),
@@ -1222,6 +1257,8 @@ fn grows<M>(widget: &Widget<'_, M>) -> bool {
         | Widget::Stack(_)
         | Widget::Grid(_)
         | Widget::Divider => false,
+        #[cfg(feature = "decorations")]
+        Widget::SwatchField(_) => false,
         #[cfg(feature = "row-parts")]
         Widget::KeyHint(_) => false,
         #[cfg(feature = "button-shortcuts")]
@@ -1258,6 +1295,8 @@ fn wraps<M>(widget: &Widget<'_, M>) -> bool {
         | Widget::Grid(_)
         | Widget::Fill
         | Widget::Divider => false,
+        #[cfg(feature = "decorations")]
+        Widget::SwatchField(_) => false,
         #[cfg(feature = "row-parts")]
         Widget::KeyHint(_) => false,
         #[cfg(feature = "button-shortcuts")]

@@ -678,6 +678,87 @@ fn a_swatch_fills_its_square_with_its_colour() {
     );
 }
 
+#[cfg(feature = "decorations")]
+#[test]
+fn a_swatch_field_shows_its_colour_its_name_and_an_arrow() {
+    let fields = || {
+        let field = |key, name: &'static str, enabled: bool| {
+            Widget::SwatchField(crate::SwatchField {
+                key: Key(key),
+                paint: ColorToken::Series2.into(),
+                name: name.into(),
+                label: "Line colour".into(),
+                on_press: enabled.then_some(Message::Pressed(1)),
+            })
+        };
+        Widget::column(vec![field(1, "Up", true), field(2, "Selected row", false)])
+    };
+    // 7.4 text sizes of 12 pixels are 89 wide. The long name needs 16 for the square, 72 for
+    // itself, 8 for the arrow and 8 after each.
+    let expected = lines(
+        r#"
+        |fill Hover 0,0 89x20
+        |outline Border/ThinLineWidth 0,0 89x20
+        |fill Series2 4,4 12x12
+        |outline Hover/ThinLineWidth 4,4 12x12
+        |text "Up" 24,13 12px Text/Text
+        |line TextMuted/ThinLineWidth 73,8 77,12 81,8
+        |outline Focus/FocusWidth 0,0 89x20
+        |outline TextFaint/ThinLineWidth 0,28 120x20
+        |fill Series2 4,32 12x12
+        |outline Hover/ThinLineWidth 4,32 12x12
+        |text "Selected row" 24,41 12px TextFaint/Text
+        |line TextMuted/ThinLineWidth 104,36 108,40 112,36
+        "#,
+    );
+    assert_eq!(
+        looks(fields, &[moved(5.0, 5.0), key(NamedKey::Tab)]),
+        expected
+    );
+    let disabled = looks(fields, &[moved(5.0, 33.0)]);
+    assert!(
+        !disabled.contains("fill Hover"),
+        "no hover on a disabled field:\n{disabled}"
+    );
+}
+
+#[cfg(feature = "decorations")]
+#[test]
+fn a_swatch_field_opens_its_picker_and_says_its_colour() {
+    fn field(enabled: bool) -> Widget<'static, Message> {
+        Widget::SwatchField(crate::SwatchField {
+            key: Key(1),
+            paint: ColorToken::Series2.into(),
+            name: "Series 2".into(),
+            label: "Line colour".into(),
+            on_press: enabled.then_some(Message::Pressed(1)),
+        })
+    }
+    let click = [press(5.0, 5.0), crate::testing::release(5.0, 5.0)];
+    let mut panel = fixed(|| field(true));
+    let tree = panel.tree();
+    let [node] = tree.children.as_slice() else {
+        panic!("the field alone: {tree:?}");
+    };
+    assert_eq!(
+        (node.role, node.name.as_str(), node.value.as_str()),
+        (
+            achart_draw::semantic::Role::Button,
+            "Line colour",
+            "Series 2"
+        )
+    );
+    assert!(!node.states.disabled);
+    assert_eq!(panel.inputs(&click), [Message::Pressed(1)]);
+    let mut disabled = fixed(|| field(false));
+    let tree = disabled.tree();
+    let [node] = tree.children.as_slice() else {
+        panic!("the field alone: {tree:?}");
+    };
+    assert!(node.states.disabled);
+    assert_eq!(disabled.inputs(&click), []);
+}
+
 fn dropdown(key: u64, enabled: bool) -> Widget<'static, Message> {
     Widget::Dropdown(Choices {
         key: Key(key),

@@ -24,6 +24,8 @@ use crate::layout::{
 use crate::ui::{Hover, MenuAnchor, Open, Popover, Roles, Spot, field_box};
 #[cfg(feature = "row-parts")]
 use crate::widget::KeyHint;
+#[cfg(feature = "decorations")]
+use crate::widget::SwatchField;
 use crate::widget::{
     Button, ButtonIcon, ButtonKind, CheckLook, Checkbox, Choices, FieldLook, Gap, List, Menu,
     MenuAction, MenuItem, MenuTrigger, NumberField, Picture, Swatch, Table, Text, TextField,
@@ -384,6 +386,8 @@ impl Painter<'_, '_> {
             }
             Widget::Checkbox(checkbox) => self.checkbox(checkbox, rect, &laid.part),
             Widget::Swatch(swatch) => self.swatch(swatch, rect),
+            #[cfg(feature = "decorations")]
+            Widget::SwatchField(field) => self.swatch_field(field, rect),
             Widget::Segmented(choices) => {
                 if let Part::Options(widths) = &laid.part {
                     self.segmented(choices, rect, widths);
@@ -831,6 +835,38 @@ impl Painter<'_, '_> {
         self.ring(swatch.key, rect, Corners::All);
     }
 
+    /// A dropdown's outline and chevron around a square of the colour and its name. The square is
+    /// as far from the top and bottom as from the left.
+    #[cfg(feature = "decorations")]
+    fn swatch_field<M>(&mut self, field: &SwatchField<'_, M>, rect: Rect) {
+        let enabled = field.on_press.is_some();
+        let hovered = enabled && self.look.hovered(field.key).is_some();
+        self.control_hover(hovered, rect, Corners::All);
+        let edge = if enabled {
+            ColorToken::Border
+        } else {
+            ColorToken::TextFaint
+        };
+        self.control_edge(edge, rect, Corners::All);
+        let inset = self.ctx.swatch_field_inset();
+        let side = (rect.height - 2.0 * inset).max(0.0);
+        let square = Rect {
+            x: rect.x + inset,
+            y: rect.y + inset,
+            width: side,
+            height: side,
+        };
+        self.control_fill(field.paint, square, Corners::All);
+        // The outline keeps the square visible when its colour is the background's. `Hover` is
+        // translucent, so any other colour still shows through.
+        self.control_edge(ColorToken::Hover, square, Corners::All);
+        let indent = self.ctx.swatch_field_lead();
+        let ink = (self.text_color(enabled), WeightToken::Text);
+        self.label(&field.name, rect, indent, ink);
+        self.down_chevron(rect);
+        self.ring(field.key, rect, Corners::All);
+    }
+
     fn segmented<M>(&mut self, choices: &Choices<'_, M>, rect: Rect, widths: &[f32]) {
         let enabled = choices.on_select.is_some();
         self.control_fill(ColorToken::Track, rect, Corners::All);
@@ -906,6 +942,12 @@ impl Painter<'_, '_> {
                 (self.text_color(enabled), WeightToken::Text),
             );
         }
+        self.down_chevron(rect);
+        self.ring(choices.key, rect, Corners::All);
+    }
+
+    /// The chevron at the right end of a control in `rect` that opens something below it.
+    fn down_chevron(&mut self, rect: Rect) {
         let size = self.ctx.chevron();
         let right = rect.x + rect.width - self.ctx.pad_x();
         let middle = rect.y + rect.height / 2.0;
@@ -917,7 +959,6 @@ impl Painter<'_, '_> {
                 Point::new(right, middle - size / 4.0),
             ],
         });
-        self.ring(choices.key, rect, Corners::All);
     }
 
     fn text_field<M>(&mut self, field: &TextField<'_, M>, rect: Rect, part: &FieldPart) {

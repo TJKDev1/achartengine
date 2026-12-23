@@ -15,7 +15,8 @@ use achart_host::{Layer, SettingsForm, View, resolve};
 use achart_ui::Area;
 
 use super::{
-    FormContext, FormEdit, Part, SettingsScreen, f64_to_int, inside, key_of, target_label, tree,
+    FormContext, FormEdit, Part, SettingsScreen, colour_label, f64_to_int, inside, key_of,
+    target_label, tree,
 };
 use crate::LogicalSize;
 use crate::host::{LayerTarget, TargetScope, Variant};
@@ -391,7 +392,7 @@ fn each_kind_of_field_gets_its_widget() {
     );
     assert_eq!(role("bands"), Some(Role::Checkbox), "a switch");
     assert_eq!(role("width"), Some(Role::TextField), "a number field");
-    assert_eq!(role("colour"), Some(Role::TextField), "a text field");
+    assert_eq!(role("colour"), Some(Role::Button), "a swatch and a name");
     assert_eq!(role("line"), Some(Role::RadioGroup), "a segmented control");
     assert_eq!(role("name"), None, "advanced, hidden");
     let mut shown = app.clone_texts();
@@ -401,12 +402,10 @@ fn each_kind_of_field_gets_its_widget() {
         ["Solid", "Dashed", "Dotted"],
         "the line styles by name"
     );
-    let swatch = find(&tree, key_of("colour", Part::Swatch).0).map(|node| node.role);
-    assert_eq!(swatch, Some(Role::Button), "and a swatch beside it");
     let value = |name: &str| find(&tree, control(name).0).map(|node| node.value.clone());
     assert_eq!(value("period").as_deref(), Some("14 bars"));
     assert_eq!(value("price").as_deref(), Some("Close"));
-    assert_eq!(value("colour").as_deref(), Some("#2962ff"));
+    assert_eq!(value("colour").as_deref(), Some("#2962FF"));
 
     let mut no_input = App::new();
     no_input.input = None;
@@ -433,11 +432,49 @@ fn a_swatch_shows_the_colour_and_asks_for_a_picker() {
         "the swatch is filled with the colour"
     );
     assert_eq!(
-        app.click(key_of("colour", Part::Swatch)),
+        app.click(control("colour")),
         [FormEdit::PickColour {
             field: "colour".into()
         }]
     );
+}
+
+#[test]
+fn a_colour_goes_by_its_name() {
+    let cases = [
+        ("{color.up}", "Up"),
+        ("{color.candle-up-body}", "Up"),
+        ("{color.candle-up-border}", "Up"),
+        ("{color.candle-up-wick}", "Up"),
+        ("{color.candle-down-body}", "Down"),
+        ("{color.candle-down-border}", "Down"),
+        ("{color.candle-down-wick}", "Down"),
+        ("{color.series-2}", "Series 2"),
+        ("{color.selected-row-text}", "Selected row text"),
+        ("{plugin/acme.ma/fast-line}", "Fast line"),
+        ("#2962ff", "#2962FF"),
+        ("#2962ff80", "#2962FF80"),
+        ("oklch(1 0 0)", "#FFFFFF"),
+        ("neither", "Invalid"),
+        ("{color.neither}", "Invalid"),
+        ("{plugin/acme.ma/accent", "Invalid"),
+        ("{plugin/accent}", "Invalid"),
+        ("{plugin//accent}", "Invalid"),
+        ("{plugin/acme.ma/}", "Invalid"),
+        ("{plugin/acme.ma/a/b}", "Invalid"),
+    ];
+    for (value, label) in cases {
+        assert_eq!(colour_label(value), label, "{value}");
+    }
+}
+
+#[test]
+fn no_form_shows_a_raw_token() {
+    let mut app = App::new();
+    app.settings = Settings::new().with("colour", "{color.candle-up-body}");
+    let shown = app.texts();
+    assert!(shown.contains(&"Up".to_owned()), "{shown:?}");
+    assert!(!shown.iter().any(|text| text.contains('{')), "{shown:?}");
 }
 
 #[test]
@@ -544,41 +581,31 @@ fn text_is_sent_on_enter_or_when_the_field_is_left_and_only_if_it_fits() {
     );
 
     app.edits.clear();
-    app.click(control("colour"));
+    app.click(control("source"));
     app.key(NamedKey::End);
-    app.text("zz");
+    for _ in 0.."high".len() {
+        app.key(NamedKey::Backspace);
+    }
     app.key(NamedKey::Tab);
-    assert_eq!(app.edits, [], "a colour that isn't one isn't sent");
+    assert_eq!(app.edits, [], "an empty column name isn't sent");
     let shown = app.texts();
-    // The note wraps in the controls' column.
     assert!(
-        shown
-            .join(" ")
-            .contains("Must be a colour or a colour token"),
+        shown.contains(&"Must name a column".to_owned()),
         "says why: {shown:?}"
     );
-    assert!(
-        shown.contains(&"#2962ffzz".to_owned()),
-        "keeps what was typed"
-    );
-    app.click(control("colour"));
-    app.key(NamedKey::End);
-    app.key(NamedKey::Backspace);
-    app.key(NamedKey::Backspace);
-    app.key(NamedKey::Backspace);
-    app.key(NamedKey::Backspace);
-    app.text("00");
+    app.click(control("source"));
+    app.text("low");
     app.key(NamedKey::Tab);
     assert_eq!(
         app.edits,
         [FormEdit::Set {
-            field: "colour".into(),
-            value: Setting::Str("#296200".into()),
+            field: "source".into(),
+            value: Setting::Str("low".into()),
         }],
         "leaving the field sends what fits"
     );
     assert!(
-        !app.texts().iter().any(|text| text.starts_with("Must be")),
+        !app.texts().iter().any(|text| text.starts_with("Must name")),
         "and the warning goes"
     );
 }
@@ -587,7 +614,7 @@ fn text_is_sent_on_enter_or_when_the_field_is_left_and_only_if_it_fits() {
 fn tab_moves_through_the_controls_in_order_and_escape_closes() {
     let mut app = App::new();
     let mut visited = Vec::new();
-    for _ in 0..9 {
+    for _ in 0..8 {
         app.key(NamedKey::Tab);
         visited.push(app.screen.ui.focus());
     }
@@ -597,7 +624,6 @@ fn tab_moves_through_the_controls_in_order_and_escape_closes() {
         Some(control("source")),
         Some(control("price")),
         Some(control("bands")),
-        Some(key_of("colour", Part::Swatch)),
         Some(control("colour")),
         Some(control("line")),
         Some(super::ADVANCED),
@@ -777,7 +803,7 @@ fn the_picker_switches_layers_and_drops_what_was_typed_for_the_last() {
         target,
     };
     screen.draw(&context(&form, 2), &theme, window(), measure());
-    screen.kept.drafts.insert("colour".into(), "#12".into());
+    screen.kept.drafts.insert("source".into(), "hi".into());
     let key = |named| {
         Input::Key(KeyEvent {
             key: KeyName::Named(named),
@@ -916,6 +942,7 @@ fn a_number_comes_back_as_an_integer_within_its_limits() {
 #[test]
 fn the_form_sits_inside_the_panels_padding_and_its_caret_in_the_window() {
     let mut app = App::new();
+    app.input = None;
     let frame = app.draw();
     let theme = Theme::default();
     let panel = panel_rect(&theme, window());
@@ -933,11 +960,11 @@ fn the_form_sits_inside_the_panels_padding_and_its_caret_in_the_window() {
         )
     );
     assert_eq!(frame.text_area, None, "no field has focus");
-    app.click(control("colour"));
+    app.click(control("source"));
     let frame = app.draw();
     let tree = app.semantic();
-    let field = find(&tree, control("colour").0).expect("drawn").rect;
-    let area = frame.text_area.expect("the colour field has focus");
+    let field = find(&tree, control("source").0).expect("drawn").rect;
+    let area = frame.text_area.expect("the column field has focus");
     assert_eq!(
         (area.field.x, area.field.y, area.field.height),
         (field.x, field.y, field.height),
@@ -1440,50 +1467,51 @@ fn a_value_a_widget_sends_goes_through_the_fields_check() {
 
 #[test]
 fn escape_drops_a_typed_draft_before_it_closes_the_form() {
-    for name in ["colour", "source"] {
-        let mut app = App::new();
-        app.input = None;
-        app.click(control(name));
-        app.key(NamedKey::End);
-        app.text("zz");
-        let before = app.texts();
-        assert!(
-            before.iter().any(|text| text.ends_with("zz")),
-            "{name}: the draft shows: {before:?}"
-        );
-        let response = app.key(NamedKey::Escape);
-        assert!(response.used && response.redraw, "{name}: Escape is taken");
-        assert_eq!(app.edits, [], "{name}: the draft is dropped, not sent");
-        let after = app.texts();
-        assert!(
-            !after.iter().any(|text| text.ends_with("zz")),
-            "{name}: the field shows its value again: {after:?}"
-        );
-        assert_eq!(
-            app.screen.ui.focus(),
-            Some(control(name)),
-            "{name}: and keeps the focus"
-        );
-        app.key(NamedKey::Escape);
-        assert_eq!(app.edits, [FormEdit::Close], "{name}: the next one closes");
-    }
+    let mut app = App::new();
+    app.input = None;
+    app.click(control("source"));
+    app.key(NamedKey::End);
+    app.text("zz");
+    let before = app.texts();
+    assert!(
+        before.iter().any(|text| text.ends_with("zz")),
+        "the draft shows: {before:?}"
+    );
+    let response = app.key(NamedKey::Escape);
+    assert!(response.used && response.redraw, "Escape is taken");
+    assert_eq!(app.edits, [], "the draft is dropped, not sent");
+    let after = app.texts();
+    assert!(
+        !after.iter().any(|text| text.ends_with("zz")),
+        "the field shows its value again: {after:?}"
+    );
+    assert_eq!(
+        app.screen.ui.focus(),
+        Some(control("source")),
+        "and keeps the focus"
+    );
+    app.key(NamedKey::Escape);
+    assert_eq!(app.edits, [FormEdit::Close], "the next one closes");
 }
 
 #[test]
 fn escape_drops_a_refused_draft_and_its_warning() {
     let mut app = App::new();
-    app.click(control("colour"));
+    app.input = None;
+    app.click(control("source"));
     app.key(NamedKey::End);
-    app.text("zz");
+    for _ in 0.."close".len() {
+        app.key(NamedKey::Backspace);
+    }
     app.key(NamedKey::Enter);
     assert!(
-        app.texts().iter().any(|text| text.starts_with("Must be")),
+        app.texts().iter().any(|text| text.starts_with("Must name")),
         "the draft is refused"
     );
     app.key(NamedKey::Escape);
     let shown = app.texts();
     assert!(
-        !shown.iter().any(|text| text.starts_with("Must be")),
+        !shown.iter().any(|text| text.starts_with("Must name")),
         "the warning goes with it: {shown:?}"
     );
     assert_eq!(app.edits, []);

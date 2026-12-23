@@ -5280,6 +5280,7 @@ pub const fn achart_desktop::appearance_fields(&'static str) -> [achart_core::se
 pub fn achart_desktop::chord_from_text(&str) -> core::option::Option<achart_abi::commands::chord::Chord>
 pub fn achart_desktop::chord_label(&achart_abi::commands::chord::Chord, achart_desktop::Platform) -> alloc::string::String
 pub fn achart_desktop::chord_text(&achart_abi::commands::chord::Chord) -> alloc::string::String
+pub fn achart_desktop::colour_label(&str) -> alloc::string::String
 pub fn achart_desktop::decode_settings(&[u8]) -> core::result::Result<achart_core::settings::Settings, alloc::string::String>
 pub const fn achart_desktop::default_inspect_chord() -> achart_abi::commands::chord::Chord
 pub const fn achart_desktop::default_shell_chord() -> achart_abi::commands::chord::Chord

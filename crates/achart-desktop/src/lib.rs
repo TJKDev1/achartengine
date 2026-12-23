@@ -107,7 +107,9 @@ pub use dialog::{
 pub use folder_dialog::{
     DialogBusy, DialogId, FolderAnswer, FolderDialog, FolderPurpose, FolderRequest,
 };
-pub use form::{FormContext, FormEdit, FormFrame, FormResponse, SettingsScreen, target_label};
+pub use form::{
+    FormContext, FormEdit, FormFrame, FormResponse, SettingsScreen, colour_label, target_label,
+};
 pub use grants_file::{Approval, DamagedGrants, MAX_HOST_LEN, valid_host};
 pub use host::{
     AddToChart, AddToChartError, AddedToChart, AppState, AppStateError, CHART_TYPE_COMMAND,
