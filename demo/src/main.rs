@@ -681,9 +681,10 @@ impl Form {
                 FormEdit::Set { field, value } => {
                     host.set_layer_value(layer, &field, Some(value))?;
                 }
-                FormEdit::Reset { field } => host.set_layer_value(layer, &field, None)?,
+                // The demo has no card, so the dot resets at once.
+                FormEdit::Origin { field, .. } => host.set_layer_value(layer, &field, None)?,
                 FormEdit::Target(index) => self.target = index,
-                // The demo has no colour picker; the colour is typed.
+                // The demo has no colour picker.
                 FormEdit::PickColour { .. } => {}
                 FormEdit::Close => return Ok(true),
             }

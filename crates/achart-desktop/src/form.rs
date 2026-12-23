@@ -18,9 +18,8 @@ use achart_draw::theme::{ColorToken, LengthToken, Lengths, Theme};
 use achart_draw::{Color, Command, Paint, Point, Rect};
 use achart_host::{FormEntry, SettingsForm, Source, TargetState};
 use achart_ui::{
-    Area, Axis, Button, ButtonKind, CheckLook, Checkbox, Choices, FieldLook, Gap, Grid, Handler,
-    Key, NumberField, RowHeight, Scroll, Stack, SwatchField, TextField, TextStyle, Track, Ui,
-    Widget,
+    Area, Axis, CheckLook, Checkbox, Choices, Dot, FieldLook, Gap, Grid, Handler, Key, NumberField,
+    RowHeight, Scroll, Stack, SwatchField, TextField, TextStyle, Track, Ui, Widget,
 };
 
 use crate::LogicalSize;
@@ -57,11 +56,19 @@ pub enum FormEdit {
         /// Its new value.
         value: Setting,
     },
-    /// Take `field` out of the layer the form edits, so the layers below give it, as
-    /// [`Host::set_layer_value`](crate::Host::set_layer_value) with `None`.
-    Reset {
+    /// Say where the value of `field` was set, and offer to reset it: the user pressed the dot
+    /// that marks a value a layer set.
+    ///
+    /// The app opens a card beside `anchor`. Its reset is
+    /// [`Host::set_layer_value`](crate::Host::set_layer_value) with `None`, which takes the value
+    /// out of the layer the form edits. An app without a card can reset at once if that layer
+    /// holds the value ([`FormEntry::own`]).
+    Origin {
         /// The setting's name.
         field: String,
+        /// Where the dot is, in the window's pixels. A dot scrolled out of the form, which a key
+        /// can still press, is at the form's nearer edge.
+        anchor: Rect,
     },
     /// Edit the layer at this index of [`FormContext::targets`] instead.
     Target(usize),
@@ -108,11 +115,11 @@ pub struct FormResponse {
 /// [`Preferences::pages`](crate::Preferences::pages).
 ///
 /// It keeps no values: each draw and each event takes the form as the host built it, so what
-/// it shows is what the stack resolves to. Each field shows the resolved value, a reset when
-/// the layer it edits holds a value of its own, the layer below that gave it one, the layer
-/// above that overrides it, and what is wrong with the layer's value or with what the user
-/// typed. Numbers, switches and choices send their value when the user sets it; text sends
-/// its value when the user presses Enter or leaves the field, and only if it fits the field.
+/// it shows is what the stack resolves to. Each field shows the resolved value, a dot when a
+/// layer set it, the layer above that overrides it, and what is wrong with the layer's value or
+/// with what the user typed. Numbers, switches and choices send their value when the user sets
+/// it; text sends its value when the user presses Enter or leaves the field, and only if it fits
+/// the field.
 /// Tab and Shift+Tab move between the controls. Escape closes an open dropdown, then drops
 /// what was typed into the focused field, then closes the form.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -157,7 +164,7 @@ enum Message<'f> {
     Set(&'f str, Setting),
     Draft(&'f str, String),
     Submit(&'f str),
-    Reset(&'f str),
+    Origin(&'f str),
     Pick(&'f str),
     Target(usize),
     Advanced(bool),
@@ -168,23 +175,20 @@ const SCROLL: Key = Key::named("settings.scroll");
 const TARGET: Key = Key::named("settings.target");
 const ADVANCED: Key = Key::named("settings.advanced");
 
-/// The columns of every section, so labels and controls line up from one page to the next: a space
-/// for a mark, which no row has yet (#903), then the label, the control, and its reset or where its
-/// value comes from. In 13 pixel text a label gets 200 pixels, so controls start 224 pixels in.
-/// The last column has room for a reset in every section, so a field that gets one keeps its
-/// place in a form of about 440 pixels or more. In a narrower one the labels start to give way.
-const COLUMNS: [Track; 4] = [
+/// The columns of every section, so labels and controls line up from one page to the next: the dot
+/// of a changed value, the label, and the control. In 13 pixel text a label gets 200 pixels, so
+/// controls start 224 pixels in. The last column also takes the width left, for a long note.
+const COLUMNS: [Track; 3] = [
     Track::Length(LengthToken::IconSize),
     Track::Ems(15.4),
     Track::Ems(16.0),
-    Track::Ems(4.0),
 ];
 
 /// The part of a field's row a key names.
 #[derive(Clone, Copy)]
 enum Part {
     Control = 1,
-    Reset = 2,
+    Origin = 2,
 }
 
 /// The key of `part` of the row of the setting `name`.
@@ -300,16 +304,11 @@ impl SettingsScreen {
         if let Some(popover) = frame.popover {
             commands.extend(translated(popover.commands, self.origin.0, self.origin.1));
         }
-        let moved = |rect: Rect| Rect {
-            x: rect.x + self.origin.0,
-            y: rect.y + self.origin.1,
-            ..rect
-        };
         FormFrame {
             commands,
             text_area: frame.text_area.map(|area| TextArea {
-                field: moved(area.field),
-                caret: moved(area.caret),
+                field: self.in_window(area.field),
+                caret: self.in_window(area.caret),
             }),
             height: frame.height,
         }
@@ -332,7 +331,8 @@ impl SettingsScreen {
         let response = {
             let tree = tree(context, &self.kept, height);
             let response = self.ui.input(&tree, &input, &lengths, measure);
-            Applied::from(response)
+            let mut place = |key| self.ui.rect_of(&tree, key, &lengths, measure);
+            Applied::new(response, &mut place)
         };
         let mut out = self.apply(context.form, response);
         // Leaving a field sends what the user typed into it.
@@ -382,9 +382,20 @@ impl SettingsScreen {
         let height = self.height;
         let response = {
             let tree = tree(context, &self.kept, height);
-            Applied::from(self.ui.text(&tree, event, &lengths, measure))
+            let response = self.ui.text(&tree, event, &lengths, measure);
+            // Text presses no dot.
+            Applied::new(response, &mut |_| None)
         };
         self.apply(context.form, response)
+    }
+
+    /// `rect`, in the form's pixels, moved into the window's.
+    fn in_window(&self, rect: Rect) -> Rect {
+        Rect {
+            x: rect.x + self.origin.0,
+            y: rect.y + self.origin.1,
+            ..rect
+        }
     }
 
     /// `input` moved into the form's pixels.
@@ -418,10 +429,14 @@ impl SettingsScreen {
                     self.kept.drafts.insert(field, text);
                 }
                 Owned::Submit(field) => edits.extend(self.submit(form, &field)),
-                Owned::Reset(field) => {
+                Owned::Origin(field, anchor) => {
+                    // A tap in a form that scrolls leaves the field and presses the dot at once.
+                    edits.extend(self.submit(form, &field));
                     self.kept.drafts.remove(&field);
                     self.kept.refused.remove(&field);
-                    edits.push(FormEdit::Reset { field });
+                    let y = anchor.y.min(self.height - anchor.height).max(0.0);
+                    let anchor = self.in_window(Rect { y, ..anchor });
+                    edits.push(FormEdit::Origin { field, anchor });
                 }
                 Owned::Pick(field) => edits.push(FormEdit::PickColour { field }),
                 Owned::Target(index) => edits.push(FormEdit::Target(index)),
@@ -493,7 +508,8 @@ enum Owned {
     Set(String, Setting),
     Draft(String, String),
     Submit(String),
-    Reset(String),
+    /// The dot's field, and where the dot is in the form's pixels.
+    Origin(String, Rect),
     Pick(String),
     Target(usize),
     Advanced(bool),
@@ -507,22 +523,28 @@ struct Applied {
     cursor: Cursor,
 }
 
-impl From<achart_ui::Response<Message<'_>>> for Applied {
-    fn from(response: achart_ui::Response<Message<'_>>) -> Self {
+impl Applied {
+    /// Copies `response` out of the tree it borrows. `place` gives a widget's rectangle by its
+    /// key, which a pressed dot's message carries. If it finds no dot, the message is dropped.
+    fn new(
+        response: achart_ui::Response<Message<'_>>,
+        place: &mut dyn FnMut(Key) -> Option<Rect>,
+    ) -> Self {
+        let owned = |message| {
+            Some(match message {
+                Message::Set(field, value) => Owned::Set(field.to_owned(), value),
+                Message::Draft(field, text) => Owned::Draft(field.to_owned(), text),
+                Message::Submit(field) => Owned::Submit(field.to_owned()),
+                Message::Origin(field) => {
+                    Owned::Origin(field.to_owned(), place(key_of(field, Part::Origin))?)
+                }
+                Message::Pick(field) => Owned::Pick(field.to_owned()),
+                Message::Target(index) => Owned::Target(index),
+                Message::Advanced(on) => Owned::Advanced(on),
+            })
+        };
         Self {
-            messages: response
-                .messages
-                .into_iter()
-                .map(|message| match message {
-                    Message::Set(field, value) => Owned::Set(field.to_owned(), value),
-                    Message::Draft(field, text) => Owned::Draft(field.to_owned(), text),
-                    Message::Submit(field) => Owned::Submit(field.to_owned()),
-                    Message::Reset(field) => Owned::Reset(field.to_owned()),
-                    Message::Pick(field) => Owned::Pick(field.to_owned()),
-                    Message::Target(index) => Owned::Target(index),
-                    Message::Advanced(on) => Owned::Advanced(on),
-                })
-                .collect(),
+            messages: response.messages.into_iter().filter_map(owned).collect(),
             used: response.used,
             redraw: response.redraw,
             cursor: panel_cursor(response.cursor),
@@ -576,12 +598,7 @@ fn tree<'f>(context: &'f FormContext<'_>, kept: &'f Kept, height: f32) -> Widget
             continue;
         }
         let heading = Widget::styled(section.label, TextStyle::Muted);
-        let mut cells = vec![
-            Widget::text(""),
-            heading,
-            Widget::text(""),
-            Widget::text(""),
-        ];
+        let mut cells = vec![Widget::text(""), heading, Widget::text("")];
         for entry in shown {
             cells.extend(row(entry, context, kept, editable));
         }
@@ -668,28 +685,24 @@ fn row<'f>(
     } else {
         TextStyle::Muted
     };
+    // A value of the layer's own that doesn't fit isn't the source, but still needs its dot.
+    let is_set = entry.own || matches!(entry.source, Source::Layer(_));
+    let dot = if is_set {
+        Widget::Dot(Dot {
+            key: key_of(name, Part::Origin),
+            label: format!("{}, changed", field.label).into(),
+            faint: !entry.applies,
+            on_press: editable.then_some(Message::Origin(name)),
+        })
+    } else {
+        Widget::text("")
+    };
     let mut cells = vec![
-        Widget::text(""),
+        dot,
         Widget::styled(field.label.as_str(), label_style),
         control(entry, kept, enabled),
     ];
     let label_of = |index: usize| context.targets.get(index).map(String::as_str);
-    // A value of the target's own has a reset. One from a layer above it says so below, and
-    // one from a layer below names it.
-    let side = match (entry.own, entry.overridden_by, entry.source) {
-        (true, _, _) => Widget::Button(Button {
-            key: key_of(name, Part::Reset),
-            label: "Reset".into(),
-            icon: achart_ui::ButtonIcon::None,
-            kind: ButtonKind::Quiet,
-            on_press: editable.then_some(Message::Reset(name)),
-        }),
-        (false, None, Source::Layer(index)) => {
-            Widget::styled(label_of(index).unwrap_or_default(), TextStyle::Muted)
-        }
-        (false, Some(_), _) | (false, None, Source::Base) => Widget::text(""),
-    };
-    cells.push(side);
     let problem = kept
         .refused
         .get(name)
@@ -704,7 +717,7 @@ fn row<'f>(
             .map(|layer| Widget::styled(format!("Overridden by {layer}"), TextStyle::Muted))
     };
     if let Some(note) = note {
-        cells.extend([Widget::text(""), Widget::text(""), note, Widget::text("")]);
+        cells.extend([Widget::text(""), Widget::text(""), note]);
     }
     cells
 }

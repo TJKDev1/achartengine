@@ -302,6 +302,7 @@ pub achart_ui::Widget::Button(achart_ui::Button<'a, M>)
 pub achart_ui::Widget::ButtonWithShortcut(achart_ui::Button<'a, M>, alloc::borrow::Cow<'a, str>)
 pub achart_ui::Widget::Checkbox(achart_ui::Checkbox<'a, M>)
 pub achart_ui::Widget::Divider
+pub achart_ui::Widget::Dot(achart_ui::Dot<'a, M>)
 pub achart_ui::Widget::Dropdown(achart_ui::Choices<'a, M>)
 pub achart_ui::Widget::Fill
 pub achart_ui::Widget::Grid(achart_ui::Grid<'a, M>)
@@ -344,12 +345,12 @@ pub fn achart_ui::Widget<'a, M>::text_field(achart_ui::Key, impl core::convert::
 impl<'a, M: core::fmt::Debug> core::fmt::Debug for achart_ui::Widget<'a, M>
 pub fn achart_ui::Widget<'a, M>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<'a, M> core::marker::Forget for achart_ui::Widget<'a, M>
-impl<'a, M> core::marker::Freeze for achart_ui::Widget<'a, M> where achart_ui::Button<'a, M>: core::marker::Freeze + core::marker::Freeze, achart_ui::Checkbox<'a, M>: core::marker::Freeze, achart_ui::TextField<'a, M>: core::marker::Freeze, achart_ui::NumberField<'a, M>: core::marker::Freeze, achart_ui::Choices<'a, M>: core::marker::Freeze + core::marker::Freeze, achart_ui::Swatch<'a, M>: core::marker::Freeze, achart_ui::SwatchField<'a, M>: core::marker::Freeze, achart_ui::List<'a, M>: core::marker::Freeze, achart_ui::Table<'a, M>: core::marker::Freeze, achart_ui::Menu<'a, M>: core::marker::Freeze, achart_ui::Scroll<'a, M>: core::marker::Freeze, achart_ui::Stack<'a, M>: core::marker::Freeze, achart_ui::Grid<'a, M>: core::marker::Freeze
+impl<'a, M> core::marker::Freeze for achart_ui::Widget<'a, M> where achart_ui::Button<'a, M>: core::marker::Freeze + core::marker::Freeze, achart_ui::Checkbox<'a, M>: core::marker::Freeze, achart_ui::TextField<'a, M>: core::marker::Freeze, achart_ui::NumberField<'a, M>: core::marker::Freeze, achart_ui::Choices<'a, M>: core::marker::Freeze + core::marker::Freeze, achart_ui::Swatch<'a, M>: core::marker::Freeze, achart_ui::SwatchField<'a, M>: core::marker::Freeze, achart_ui::Dot<'a, M>: core::marker::Freeze, achart_ui::List<'a, M>: core::marker::Freeze, achart_ui::Table<'a, M>: core::marker::Freeze, achart_ui::Menu<'a, M>: core::marker::Freeze, achart_ui::Scroll<'a, M>: core::marker::Freeze, achart_ui::Stack<'a, M>: core::marker::Freeze, achart_ui::Grid<'a, M>: core::marker::Freeze
 impl<'a, M> core::marker::Move for achart_ui::Widget<'a, M>
 impl<'a, M> !core::marker::Send for achart_ui::Widget<'a, M>
 impl<'a, M> !core::marker::Sync for achart_ui::Widget<'a, M>
-impl<'a, M> core::marker::Unpin for achart_ui::Widget<'a, M> where achart_ui::Button<'a, M>: core::marker::Unpin, achart_ui::Checkbox<'a, M>: core::marker::Unpin, achart_ui::TextField<'a, M>: core::marker::Unpin, achart_ui::NumberField<'a, M>: core::marker::Unpin, achart_ui::Choices<'a, M>: core::marker::Unpin, achart_ui::Swatch<'a, M>: core::marker::Unpin, achart_ui::SwatchField<'a, M>: core::marker::Unpin, achart_ui::List<'a, M>: core::marker::Unpin, achart_ui::Table<'a, M>: core::marker::Unpin, achart_ui::Menu<'a, M>: core::marker::Unpin, achart_ui::Scroll<'a, M>: core::marker::Unpin, achart_ui::Stack<'a, M>: core::marker::Unpin, achart_ui::Grid<'a, M>: core::marker::Unpin
-impl<'a, M> core::marker::UnsafeUnpin for achart_ui::Widget<'a, M> where achart_ui::Button<'a, M>: core::marker::UnsafeUnpin + core::marker::UnsafeUnpin, achart_ui::Checkbox<'a, M>: core::marker::UnsafeUnpin, achart_ui::TextField<'a, M>: core::marker::UnsafeUnpin, achart_ui::NumberField<'a, M>: core::marker::UnsafeUnpin, achart_ui::Choices<'a, M>: core::marker::UnsafeUnpin + core::marker::UnsafeUnpin, achart_ui::Swatch<'a, M>: core::marker::UnsafeUnpin, achart_ui::SwatchField<'a, M>: core::marker::UnsafeUnpin, achart_ui::List<'a, M>: core::marker::UnsafeUnpin, achart_ui::Table<'a, M>: core::marker::UnsafeUnpin, achart_ui::Menu<'a, M>: core::marker::UnsafeUnpin, achart_ui::Scroll<'a, M>: core::marker::UnsafeUnpin, achart_ui::Stack<'a, M>: core::marker::UnsafeUnpin, achart_ui::Grid<'a, M>: core::marker::UnsafeUnpin
+impl<'a, M> core::marker::Unpin for achart_ui::Widget<'a, M> where achart_ui::Button<'a, M>: core::marker::Unpin, achart_ui::Checkbox<'a, M>: core::marker::Unpin, achart_ui::TextField<'a, M>: core::marker::Unpin, achart_ui::NumberField<'a, M>: core::marker::Unpin, achart_ui::Choices<'a, M>: core::marker::Unpin, achart_ui::Swatch<'a, M>: core::marker::Unpin, achart_ui::SwatchField<'a, M>: core::marker::Unpin, achart_ui::Dot<'a, M>: core::marker::Unpin, achart_ui::List<'a, M>: core::marker::Unpin, achart_ui::Table<'a, M>: core::marker::Unpin, achart_ui::Menu<'a, M>: core::marker::Unpin, achart_ui::Scroll<'a, M>: core::marker::Unpin, achart_ui::Stack<'a, M>: core::marker::Unpin, achart_ui::Grid<'a, M>: core::marker::Unpin
+impl<'a, M> core::marker::UnsafeUnpin for achart_ui::Widget<'a, M> where achart_ui::Button<'a, M>: core::marker::UnsafeUnpin + core::marker::UnsafeUnpin, achart_ui::Checkbox<'a, M>: core::marker::UnsafeUnpin, achart_ui::TextField<'a, M>: core::marker::UnsafeUnpin, achart_ui::NumberField<'a, M>: core::marker::UnsafeUnpin, achart_ui::Choices<'a, M>: core::marker::UnsafeUnpin + core::marker::UnsafeUnpin, achart_ui::Swatch<'a, M>: core::marker::UnsafeUnpin, achart_ui::SwatchField<'a, M>: core::marker::UnsafeUnpin, achart_ui::Dot<'a, M>: core::marker::UnsafeUnpin, achart_ui::List<'a, M>: core::marker::UnsafeUnpin, achart_ui::Table<'a, M>: core::marker::UnsafeUnpin, achart_ui::Menu<'a, M>: core::marker::UnsafeUnpin, achart_ui::Scroll<'a, M>: core::marker::UnsafeUnpin, achart_ui::Stack<'a, M>: core::marker::UnsafeUnpin, achart_ui::Grid<'a, M>: core::marker::UnsafeUnpin
 impl<'a, M> !core::panic::unwind_safe::RefUnwindSafe for achart_ui::Widget<'a, M>
 impl<'a, M> !core::panic::unwind_safe::UnwindSafe for achart_ui::Widget<'a, M>
 pub struct achart_ui::Area
@@ -450,6 +451,22 @@ impl<'a> core::marker::Unpin for achart_ui::Column<'a>
 impl<'a> core::marker::UnsafeUnpin for achart_ui::Column<'a>
 impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_ui::Column<'a>
 impl<'a> core::panic::unwind_safe::UnwindSafe for achart_ui::Column<'a>
+pub struct achart_ui::Dot<'a, M>
+pub achart_ui::Dot::faint: bool
+pub achart_ui::Dot::key: achart_ui::Key
+pub achart_ui::Dot::label: alloc::borrow::Cow<'a, str>
+pub achart_ui::Dot::on_press: core::option::Option<M>
+impl<'a, M: core::fmt::Debug> core::fmt::Debug for achart_ui::Dot<'a, M>
+pub fn achart_ui::Dot<'a, M>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a, M> core::marker::Forget for achart_ui::Dot<'a, M>
+impl<'a, M> core::marker::Freeze for achart_ui::Dot<'a, M> where core::option::Option<M>: core::marker::Freeze
+impl<'a, M> core::marker::Move for achart_ui::Dot<'a, M>
+impl<'a, M> core::marker::Send for achart_ui::Dot<'a, M> where core::option::Option<M>: core::marker::Send
+impl<'a, M> core::marker::Sync for achart_ui::Dot<'a, M> where core::option::Option<M>: core::marker::Sync
+impl<'a, M> core::marker::Unpin for achart_ui::Dot<'a, M> where core::option::Option<M>: core::marker::Unpin
+impl<'a, M> core::marker::UnsafeUnpin for achart_ui::Dot<'a, M> where core::option::Option<M>: core::marker::UnsafeUnpin
+impl<'a, M> core::panic::unwind_safe::RefUnwindSafe for achart_ui::Dot<'a, M> where core::option::Option<M>: core::panic::unwind_safe::RefUnwindSafe
+impl<'a, M> core::panic::unwind_safe::UnwindSafe for achart_ui::Dot<'a, M> where core::option::Option<M>: core::panic::unwind_safe::UnwindSafe
 pub struct achart_ui::Frame
 pub achart_ui::Frame::commands: alloc::vec::Vec<achart_draw::Command>
 pub achart_ui::Frame::height: f32
@@ -940,6 +957,7 @@ pub fn achart_ui::Ui::caret(&self, achart_ui::Key) -> core::option::Option<usize
 pub fn achart_ui::Ui::focus(&self) -> core::option::Option<achart_ui::Key>
 pub fn achart_ui::Ui::forget_measures(&mut self)
 pub fn achart_ui::Ui::new() -> Self
+pub fn achart_ui::Ui::rect_of<M>(&mut self, &achart_ui::Widget<'_, M>, achart_ui::Key, &achart_draw::theme::lengths::Lengths, &dyn achart_draw::text::Measure) -> core::option::Option<achart_draw::Rect>
 pub const fn achart_ui::Ui::roles(&self) -> achart_ui::Roles
 pub fn achart_ui::Ui::set_caret(&mut self, achart_ui::Key, usize)
 pub fn achart_ui::Ui::set_focus(&mut self, core::option::Option<achart_ui::Key>)

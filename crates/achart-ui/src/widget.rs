@@ -78,6 +78,9 @@ pub enum Widget<'a, M> {
     /// A colour setting's control: the colour, its name and a chevron in an outline.
     #[cfg(feature = "decorations")]
     SwatchField(SwatchField<'a, M>),
+    /// A small round mark that opens something, such as where a setting's value was set.
+    #[cfg(feature = "decorations")]
+    Dot(Dot<'a, M>),
     /// A list of rows, one of which may be selected.
     List(List<'a, M>),
     /// A table of columns and rows, with optional sorting, resizing and row selection.
@@ -365,6 +368,24 @@ pub struct SwatchField<'a, M> {
     /// What a screen reader calls the field, such as `Line colour`.
     pub label: Cow<'a, str>,
     /// The message a click, Enter or Space sends to open the picker, or `None` to disable the field.
+    pub on_press: Option<M>,
+}
+
+/// A small round mark that opens something: a dot three quarters of `space.medium` across in a
+/// `size.icon` square that takes the press. Under the pointer or with focus it grows to
+/// `space.medium`. A theme whose `radius.large` is 0 draws it square.
+#[cfg(feature = "decorations")]
+#[derive(Debug)]
+pub struct Dot<'a, M> {
+    /// The dot's key.
+    pub key: Key,
+    /// What a screen reader calls it, such as `Length, changed`.
+    pub label: Cow<'a, str>,
+    /// Whether it is drawn faint, as beside a setting that has no effect now. It still takes a
+    /// press.
+    pub faint: bool,
+    /// The message a click, Enter or Space sends, or `None` to disable the dot, which also draws
+    /// it faint.
     pub on_press: Option<M>,
 }
 
@@ -1311,6 +1332,8 @@ impl<'a, M> Widget<'a, M> {
             | Self::Scroll(Scroll { key, .. }) => Some(*key),
             #[cfg(feature = "decorations")]
             Self::SwatchField(field) => Some(field.key),
+            #[cfg(feature = "decorations")]
+            Self::Dot(dot) => Some(dot.key),
             Self::Text(_)
             | Self::Icon(_)
             | Self::Stack(_)
@@ -1336,6 +1359,8 @@ impl<'a, M> Widget<'a, M> {
             Self::Swatch(swatch) => swatch.on_press.is_some(),
             #[cfg(feature = "decorations")]
             Self::SwatchField(field) => field.on_press.is_some(),
+            #[cfg(feature = "decorations")]
+            Self::Dot(dot) => dot.on_press.is_some(),
             Self::List(list) => list.on_select.is_some() && !list.rows.is_empty(),
             Self::Table(table) => table.body_takes_focus() || table.has_sortable_columns(),
             Self::Menu(menu) => match &menu.trigger {

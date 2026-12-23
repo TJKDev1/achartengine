@@ -166,6 +166,8 @@ fn node<M>(ctx: Ctx<'_>, look: &Look, laid: &Laid<'_, M>, id: Key) -> Option<Nod
         Widget::Swatch(swatch) => new(Role::Button, &swatch.label),
         #[cfg(feature = "decorations")]
         Widget::SwatchField(field) => opener_node(id, rect, &field.label, &field.name),
+        #[cfg(feature = "decorations")]
+        Widget::Dot(dot) => new(Role::Button, &dot.label),
         Widget::Checkbox(checkbox) => {
             let mut node = new(Role::Checkbox, &checkbox.label);
             node.states.checked = Some(checkbox.checked);
@@ -246,7 +248,7 @@ fn takes_input<M>(widget: &Widget<'_, M>) -> bool {
         #[cfg(feature = "button-shortcuts")]
         Widget::ButtonWithShortcut(..) => true,
         #[cfg(feature = "decorations")]
-        Widget::SwatchField(_) => true,
+        Widget::SwatchField(_) | Widget::Dot(_) => true,
         Widget::Button(_)
         | Widget::Checkbox(_)
         | Widget::TextField(_)

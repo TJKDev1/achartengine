@@ -472,7 +472,7 @@ pub(crate) fn wants<M>(ctx: Ctx<'_>, widget: &Widget<'_, M>) -> Wants {
         | Widget::Fill
         | Widget::Divider => leaf(leaf_width(ctx, widget)),
         #[cfg(feature = "decorations")]
-        Widget::SwatchField(_) => leaf(leaf_width(ctx, widget)),
+        Widget::SwatchField(_) | Widget::Dot(_) => leaf(leaf_width(ctx, widget)),
         #[cfg(feature = "row-parts")]
         Widget::KeyHint(_) => leaf(leaf_width(ctx, widget)),
         #[cfg(feature = "button-shortcuts")]
@@ -591,6 +591,8 @@ fn leaf_width<M>(ctx: Ctx<'_>, widget: &Widget<'_, M>) -> f32 {
         Widget::Swatch(swatch) => ctx.mark_side() + ctx.space(Gap::Small) + label(&swatch.label),
         #[cfg(feature = "decorations")]
         Widget::SwatchField(field) => swatch_field_width(ctx, field),
+        #[cfg(feature = "decorations")]
+        Widget::Dot(_) => ctx.icon_side(),
         // A line wide in a row; a column gives every widget its whole width anyway.
         Widget::Divider => ctx.length(LengthToken::ThinLineWidth).max(0.0),
         Widget::Scroll(_) | Widget::Stack(_) | Widget::Grid(_) | Widget::Fill => 0.0,
@@ -828,6 +830,8 @@ impl Placer<'_, '_> {
             Widget::Swatch(_) => leaf(ctx.line_height(), Part::None),
             #[cfg(feature = "decorations")]
             Widget::SwatchField(_) => leaf(ctx.control_height(), Part::None),
+            #[cfg(feature = "decorations")]
+            Widget::Dot(_) => leaf(ctx.icon_side(), Part::None),
             #[cfg(feature = "row-parts")]
             Widget::KeyHint(_) => leaf(ctx.line_height(), Part::None),
             Widget::Segmented(choices) => leaf(ctx.control_height(), options(ctx, choices)),
@@ -1258,7 +1262,7 @@ fn grows<M>(widget: &Widget<'_, M>) -> bool {
         | Widget::Grid(_)
         | Widget::Divider => false,
         #[cfg(feature = "decorations")]
-        Widget::SwatchField(_) => false,
+        Widget::SwatchField(_) | Widget::Dot(_) => false,
         #[cfg(feature = "row-parts")]
         Widget::KeyHint(_) => false,
         #[cfg(feature = "button-shortcuts")]
@@ -1296,7 +1300,7 @@ fn wraps<M>(widget: &Widget<'_, M>) -> bool {
         | Widget::Fill
         | Widget::Divider => false,
         #[cfg(feature = "decorations")]
-        Widget::SwatchField(_) => false,
+        Widget::SwatchField(_) | Widget::Dot(_) => false,
         #[cfg(feature = "row-parts")]
         Widget::KeyHint(_) => false,
         #[cfg(feature = "button-shortcuts")]

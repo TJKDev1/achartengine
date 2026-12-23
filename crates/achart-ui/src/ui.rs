@@ -428,6 +428,23 @@ impl Ui {
         frame
     }
 
+    /// Where the widget with `key` is in `root`, laid out as the last [`view`](Self::view) did, in
+    /// the panel's pixels. A host opens a card of its own beside it.
+    pub fn rect_of<M>(
+        &mut self,
+        root: &Widget<'_, M>,
+        key: Key,
+        lengths: &Lengths,
+        measure: &dyn Measure,
+    ) -> Option<Rect> {
+        let mut measures = core::mem::take(&mut self.measures);
+        measures.begin(lengths, measure);
+        let ctx = Ctx::with_row_height(lengths, measure, &measures, self.roles.row_height);
+        let rect = self.lay_out(ctx, root).find(key).map(|laid| laid.rect);
+        self.measures = measures;
+        rect
+    }
+
     /// Lays `root` out at the last area's width, and forgets what it kept for widgets the tree
     /// no longer holds.
     pub(crate) fn lay_out<'w, M>(&mut self, ctx: Ctx<'_>, root: &'w Widget<'w, M>) -> Laid<'w, M> {
