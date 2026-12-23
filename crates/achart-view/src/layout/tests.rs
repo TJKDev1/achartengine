@@ -8,12 +8,13 @@ use super::{
     LinkGroup, Place, Split, SplitChild, SplitId,
 };
 use crate::panes::PaneLayout;
+use crate::range::ChartRange;
 use crate::scale::Span;
 use crate::viewport::Viewport;
 
 fn plain() -> Chart {
     Chart {
-        viewport: Some(Viewport::new(Timestamp(0), Timestamp(100)).unwrap()),
+        range: ChartRange::Fixed(Viewport::new(Timestamp(0), Timestamp(100)).unwrap()),
         panes: PaneLayout::default(),
         link: None,
     }

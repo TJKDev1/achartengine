@@ -6,7 +6,7 @@ use achart_draw::Command;
 use achart_draw::text::Run;
 use achart_draw::theme::{FontToken, WeightToken};
 use achart_series::Histogram;
-use achart_view::{Chart, PaneLayout};
+use achart_view::{Chart, ChartRange, PaneLayout};
 
 use crate::DesktopError;
 use crate::host::Host;
@@ -68,7 +68,7 @@ fn histogram(kind: &str, port: achart_core::OutputPort, chart: ChartId) -> Serie
 fn draw(host: &mut Host, view: &mut ChartView, chart: ChartId) -> Vec<Command> {
     host.before_frame(&[chart]);
     let shown = Chart {
-        viewport: None,
+        range: ChartRange::All,
         panes: PaneLayout::default(),
         link: None,
     };

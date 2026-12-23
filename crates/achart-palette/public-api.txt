@@ -484,6 +484,7 @@ pub fn achart_palette::policy::has_network(&achart_abi::manifest::Manifest) -> b
 pub fn achart_palette::policy::is_contained(&achart_abi::manifest::Manifest) -> bool
 pub fn achart_palette::policy::is_sensitive_command(&achart_abi::commands::Command, core::option::Option<&achart_abi::manifest::Manifest>) -> bool
 pub fn achart_palette::policy::is_sensitive_plugin(&achart_abi::manifest::Manifest) -> bool
+pub fn achart_palette::policy::previews_before_a_pick(&achart_abi::manifest::Manifest) -> bool
 pub mod achart_palette::query
 pub enum achart_palette::query::FieldScope
 pub achart_palette::query::FieldScope::All
@@ -772,9 +773,9 @@ impl core::marker::UnsafeUnpin for achart_palette::rank::MatchScore
 impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::rank::MatchScore
 impl core::panic::unwind_safe::UnwindSafe for achart_palette::rank::MatchScore
 pub struct achart_palette::rank::RankKey
+pub achart_palette::rank::RankKey::context: u8
 pub achart_palette::rank::RankKey::frecency: u64
 pub achart_palette::rank::RankKey::id: achart_palette::history::RowId
-pub achart_palette::rank::RankKey::in_context: bool
 pub achart_palette::rank::RankKey::install_order: achart_palette::rank::InstallOrder
 pub achart_palette::rank::RankKey::match_score: achart_palette::rank::MatchScore
 impl core::clone::Clone for achart_palette::rank::RankKey
@@ -1316,6 +1317,7 @@ pub struct achart_palette::rows::AddPlugin
 pub achart_palette::rows::AddPlugin::aliases: alloc::vec::Vec<alloc::string::String>
 pub achart_palette::rows::AddPlugin::bundled: bool
 pub achart_palette::rows::AddPlugin::default_place: achart_abi::palette::ask::PanePlace
+pub achart_palette::rows::AddPlugin::input_aliases: alloc::vec::Vec<achart_palette::rows::InputAlias>
 pub achart_palette::rows::AddPlugin::installed_at: achart_core::column::Timestamp
 pub achart_palette::rows::AddPlugin::keywords: alloc::vec::Vec<alloc::string::String>
 pub achart_palette::rows::AddPlugin::manifest: achart_abi::manifest::Manifest
@@ -1434,6 +1436,25 @@ impl core::marker::Unpin for achart_palette::rows::CatalogEntry
 impl core::marker::UnsafeUnpin for achart_palette::rows::CatalogEntry
 impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::rows::CatalogEntry
 impl core::panic::unwind_safe::UnwindSafe for achart_palette::rows::CatalogEntry
+pub struct achart_palette::rows::InputAlias
+pub achart_palette::rows::InputAlias::alias: alloc::string::String
+pub achart_palette::rows::InputAlias::inputs: achart_core::settings::Settings
+impl core::clone::Clone for achart_palette::rows::InputAlias
+pub fn achart_palette::rows::InputAlias::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_palette::rows::InputAlias
+pub fn achart_palette::rows::InputAlias::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_palette::rows::InputAlias
+pub fn achart_palette::rows::InputAlias::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_palette::rows::InputAlias
+impl core::marker::Forget for achart_palette::rows::InputAlias
+impl core::marker::Freeze for achart_palette::rows::InputAlias
+impl core::marker::Move for achart_palette::rows::InputAlias
+impl core::marker::Send for achart_palette::rows::InputAlias
+impl core::marker::Sync for achart_palette::rows::InputAlias
+impl core::marker::Unpin for achart_palette::rows::InputAlias
+impl core::marker::UnsafeUnpin for achart_palette::rows::InputAlias
+impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::rows::InputAlias
+impl core::panic::unwind_safe::UnwindSafe for achart_palette::rows::InputAlias
 pub struct achart_palette::rows::PaletteRow
 pub achart_palette::rows::PaletteRow::action: achart_palette::rows::PaletteAction
 pub achart_palette::rows::PaletteRow::can_be_default: bool
@@ -1685,6 +1706,7 @@ pub achart_palette::rows::Workspace::charts: core::option::Option<usize>
 pub achart_palette::rows::Workspace::current: bool
 pub achart_palette::rows::Workspace::folder: alloc::string::String
 pub achart_palette::rows::Workspace::name: alloc::string::String
+pub achart_palette::rows::Workspace::saved: core::option::Option<achart_core::column::Timestamp>
 impl core::clone::Clone for achart_palette::rows::Workspace
 pub fn achart_palette::rows::Workspace::clone(&self) -> Self
 impl core::cmp::Eq for achart_palette::rows::Workspace
@@ -1844,6 +1866,10 @@ pub achart_palette::view::PaletteEffect::Activate(achart_palette::rows::PaletteA
 pub achart_palette::view::PaletteEffect::Close
 pub achart_palette::view::PaletteEffect::DisableSearchAsYouType
 pub achart_palette::view::PaletteEffect::DisableSearchAsYouType::plugin: alloc::string::String
+pub achart_palette::view::PaletteEffect::PreviewRow
+pub achart_palette::view::PaletteEffect::PreviewRow::inputs: achart_core::settings::Settings
+pub achart_palette::view::PaletteEffect::PreviewRow::place: achart_abi::palette::ask::PanePlace
+pub achart_palette::view::PaletteEffect::PreviewRow::plugin: alloc::string::String
 pub achart_palette::view::PaletteEffect::QueryChanged
 pub achart_palette::view::PaletteEffect::QueryChanged::query: alloc::string::String
 pub achart_palette::view::PaletteEffect::QueryChanged::scope: core::option::Option<achart_abi::palette::Scope>
@@ -2141,6 +2167,7 @@ impl core::marker::Unpin for achart_palette::view::Placement
 impl core::marker::UnsafeUnpin for achart_palette::view::Placement
 impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::view::Placement
 impl core::panic::unwind_safe::UnwindSafe for achart_palette::view::Placement
+pub const achart_palette::view::PREVIEW_REST_NANOS: i64
 pub fn achart_palette::view::palette_rect(achart_palette::view::Placement, f32, f32, f32) -> achart_draw::Rect
 pub mod achart_palette::wait
 pub enum achart_palette::wait::EnterDecision
@@ -2695,6 +2722,10 @@ pub achart_palette::PaletteEffect::Activate(achart_palette::rows::PaletteAction)
 pub achart_palette::PaletteEffect::Close
 pub achart_palette::PaletteEffect::DisableSearchAsYouType
 pub achart_palette::PaletteEffect::DisableSearchAsYouType::plugin: alloc::string::String
+pub achart_palette::PaletteEffect::PreviewRow
+pub achart_palette::PaletteEffect::PreviewRow::inputs: achart_core::settings::Settings
+pub achart_palette::PaletteEffect::PreviewRow::place: achart_abi::palette::ask::PanePlace
+pub achart_palette::PaletteEffect::PreviewRow::plugin: alloc::string::String
 pub achart_palette::PaletteEffect::QueryChanged
 pub achart_palette::PaletteEffect::QueryChanged::query: alloc::string::String
 pub achart_palette::PaletteEffect::QueryChanged::scope: core::option::Option<achart_abi::palette::Scope>
@@ -3219,6 +3250,7 @@ pub struct achart_palette::AddPlugin
 pub achart_palette::AddPlugin::aliases: alloc::vec::Vec<alloc::string::String>
 pub achart_palette::AddPlugin::bundled: bool
 pub achart_palette::AddPlugin::default_place: achart_abi::palette::ask::PanePlace
+pub achart_palette::AddPlugin::input_aliases: alloc::vec::Vec<achart_palette::rows::InputAlias>
 pub achart_palette::AddPlugin::installed_at: achart_core::column::Timestamp
 pub achart_palette::AddPlugin::keywords: alloc::vec::Vec<alloc::string::String>
 pub achart_palette::AddPlugin::manifest: achart_abi::manifest::Manifest
@@ -3752,6 +3784,25 @@ impl core::marker::Unpin for achart_palette::history::HistoryWarning
 impl core::marker::UnsafeUnpin for achart_palette::history::HistoryWarning
 impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::history::HistoryWarning
 impl core::panic::unwind_safe::UnwindSafe for achart_palette::history::HistoryWarning
+pub struct achart_palette::InputAlias
+pub achart_palette::InputAlias::alias: alloc::string::String
+pub achart_palette::InputAlias::inputs: achart_core::settings::Settings
+impl core::clone::Clone for achart_palette::rows::InputAlias
+pub fn achart_palette::rows::InputAlias::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_palette::rows::InputAlias
+pub fn achart_palette::rows::InputAlias::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_palette::rows::InputAlias
+pub fn achart_palette::rows::InputAlias::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_palette::rows::InputAlias
+impl core::marker::Forget for achart_palette::rows::InputAlias
+impl core::marker::Freeze for achart_palette::rows::InputAlias
+impl core::marker::Move for achart_palette::rows::InputAlias
+impl core::marker::Send for achart_palette::rows::InputAlias
+impl core::marker::Sync for achart_palette::rows::InputAlias
+impl core::marker::Unpin for achart_palette::rows::InputAlias
+impl core::marker::UnsafeUnpin for achart_palette::rows::InputAlias
+impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::rows::InputAlias
+impl core::panic::unwind_safe::UnwindSafe for achart_palette::rows::InputAlias
 pub struct achart_palette::IntentContext<'a>
 pub achart_palette::IntentContext::chart_symbol: core::option::Option<&'a str>
 pub achart_palette::IntentContext::chart_timeframe: core::option::Option<&'a str>
@@ -4221,9 +4272,9 @@ impl<'a> core::marker::UnsafeUnpin for achart_palette::rows::QueryContext<'a>
 impl<'a> !core::panic::unwind_safe::RefUnwindSafe for achart_palette::rows::QueryContext<'a>
 impl<'a> !core::panic::unwind_safe::UnwindSafe for achart_palette::rows::QueryContext<'a>
 pub struct achart_palette::RankKey
+pub achart_palette::RankKey::context: u8
 pub achart_palette::RankKey::frecency: u64
 pub achart_palette::RankKey::id: achart_palette::history::RowId
-pub achart_palette::RankKey::in_context: bool
 pub achart_palette::RankKey::install_order: achart_palette::rank::InstallOrder
 pub achart_palette::RankKey::match_score: achart_palette::rank::MatchScore
 impl core::clone::Clone for achart_palette::rank::RankKey
@@ -4477,6 +4528,7 @@ pub achart_palette::Workspace::charts: core::option::Option<usize>
 pub achart_palette::Workspace::current: bool
 pub achart_palette::Workspace::folder: alloc::string::String
 pub achart_palette::Workspace::name: alloc::string::String
+pub achart_palette::Workspace::saved: core::option::Option<achart_core::column::Timestamp>
 impl core::clone::Clone for achart_palette::rows::Workspace
 pub fn achart_palette::rows::Workspace::clone(&self) -> Self
 impl core::cmp::Eq for achart_palette::rows::Workspace
@@ -4501,6 +4553,7 @@ pub const achart_palette::MAX_HISTORY_ENTRIES: usize
 pub const achart_palette::MAX_INDEXED_SYMBOLS: usize
 pub const achart_palette::MAX_LOCAL_SYMBOL_WORD_BYTES: usize
 pub const achart_palette::MAX_SYMBOL_INDEX_BYTES: usize
+pub const achart_palette::PREVIEW_REST_NANOS: i64
 pub const achart_palette::SEARCH_BUDGET_NANOS: i64
 pub const achart_palette::SOURCE_ARGUMENT: &str
 pub const achart_palette::SYMBOL_ARGUMENT: &str
@@ -4541,6 +4594,7 @@ pub fn achart_palette::parse_setting_value(&achart_abi::settings_schema::Field, 
 pub fn achart_palette::parse_setting_value_for(&achart_abi::settings_schema::Field, &str, core::option::Option<&achart_core::settings::Setting>, core::option::Option<&str>) -> core::option::Option<achart_core::settings::Setting>
 pub fn achart_palette::parse_symbol_timeframe(&achart_abi::catalog::Entry, &str) -> core::option::Option<(alloc::string::String, core::option::Option<usize>)>
 pub fn achart_palette::preview_ask_disclosure<'a>(&'a str, &achart_abi::manifest::Manifest, achart_palette::routing::AskSharing, &str, core::option::Option<&achart_palette::routing::ChartSnapshot>) -> achart_palette::routing::AskDisclosure<'a>
+pub fn achart_palette::previews_before_a_pick(&achart_abi::manifest::Manifest) -> bool
 pub fn achart_palette::route_catalog(&achart_abi::manifest::Manifest, core::option::Option<achart_abi::palette::Scope>, &str) -> achart_palette::routing::CatalogRoute
 pub fn achart_palette::route_search_provider(&achart_abi::manifest::Manifest, core::option::Option<achart_abi::palette::Scope>, &str, bool) -> achart_palette::routing::SearchRoute
 pub fn achart_palette::rows_blocked_by_licence(achart_palette::routing::AskSharing, core::option::Option<&achart_palette::routing::ChartSnapshot>) -> bool

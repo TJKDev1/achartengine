@@ -16,8 +16,8 @@ use achart_core::{
 use achart_market_series::Candles;
 use achart_series::{Bound, Drawn, Histogram, Line, Series as _};
 use achart_view::{
-    AxisScale, AxisSide, Chart, Frame, LinearScale, Pane, PaneLayout, SeriesFit, Span, Viewport,
-    XScale, YAxis, YRange, YScale,
+    AxisMargins, AxisScale, AxisSide, Chart, ChartRange, Frame, LinearScale, Pane, PaneLayout,
+    SeriesFit, Span, Viewport, XScale, YAxis, YRange, YScale,
 };
 
 use crate::plugins::{Compiled, Plugin, SeriesPlugin};
@@ -114,7 +114,7 @@ impl StandardChart {
     /// Never; the panes' constructor returns a `Result`.
     pub fn layout_chart() -> Result<Chart, Error> {
         Ok(Chart {
-            viewport: None,
+            range: ChartRange::All,
             panes: standard_panes()?,
             link: None,
         })
@@ -206,6 +206,7 @@ pub fn standard_panes() -> Result<PaneLayout, Error> {
             side,
             y: YRange::Auto,
             scale: AxisScale::Linear,
+            margins: AxisMargins::default(),
         }],
     };
     PaneLayout::new(vec![

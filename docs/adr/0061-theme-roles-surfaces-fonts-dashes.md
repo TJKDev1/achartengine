@@ -224,9 +224,10 @@ at 10, 12 and 16 pixels. The app sets its own five. `color.surface` becomes `col
 For the two engine releases after the renames ship, theme files may use the old names: the parser
 reads them as the new ones and warns.
 
-`color.last-price-up` and `-down` let a theme colour the last-price tag by the last bar's
+`color.last-price-up` and `-down` let a theme colour the last-price line and tag by the last bar's
 direction; Print sets them to `{color.up}` and `{color.down}`, and other themes leave them
-following `color.last-price`.
+following `color.last-price`. A theme sets no colour for the text on the tag: `Theme::ink_on` picks
+one that reads on the fill, since a tag may be filled with any series colour (#827).
 
 The candle series always draws a candle's wick in two parts, above and below the body, and its
 border as an outline inside the body's edge, `width.thin` wide. A body of `#00000000` then draws
@@ -272,9 +273,15 @@ a serif. The frontend draws each character in the first family in the list that 
 the registered families in the order the app first registered them. Each family contributes
 its closest CSS weight. If none covers the character, the frontend tries the remaining faces
 in registration order before drawing the missing glyph. A
-family the frontend can't find is skipped and appears in the frontend's list of warnings, which the
-app can show next to the theme's. Digits are drawn with tabular figures wherever the font has
+family the frontend can't find is skipped, and native frontends list it so the app can show it
+next to the theme's warnings. Digits are drawn with tabular figures wherever the font has
 them, so prices line up in columns.
+
+The wgpu renderers and the CPU renderer's `Image` have a `missing_families` list for the text
+they drew (#87). `Host::missing_families` on the desktop host checks the themes in use instead,
+so the app learns of a missing family before any text needs it. It leaves out the generic names,
+because the app provides those. A page can't give such a list: Canvas2D doesn't report which
+family it drew with, and `document.fonts.check` returns true for a family that doesn't exist.
 
 For each named family, app fonts and bundled Inter take priority over installed fonts.
 The desktop host enables `system-fonts` by default. It discovers installed fonts on the first

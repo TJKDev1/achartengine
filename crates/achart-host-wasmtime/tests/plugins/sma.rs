@@ -2,6 +2,7 @@ use std::ops::Range;
 
 use achart_abi::SettingsCodec;
 use achart_abi::settings_schema::ToSchema;
+use achart_host::{Migration, migrate};
 use achart_host_wasmtime::testing::{compare, plugin_node, read_settings_schema};
 use achart_indicators::Sma;
 use achart_sdk::Settings;
@@ -101,7 +102,7 @@ fn the_host_reads_the_schema_and_refuses_settings_outside_it() {
     };
     assert_eq!(
         refusal.message,
-        "the setting `period` must be from 1 to 4294967295"
+        "the setting `period` must be from 1 to 10000"
     );
 }
 
@@ -168,5 +169,25 @@ fn the_wasm_build_sends_the_same_changes_as_the_native_one() {
                 "the next bar is appended: {native_sent:?}"
             );
         }
+    }
+}
+
+#[test]
+fn a_saved_period_past_the_cap_comes_down_to_it() {
+    let saved = |period: i64| {
+        Settings::new()
+            .with("column", "close")
+            .with("period", period)
+    };
+    let schema = Sma::SETTINGS.to_schema();
+    for (period, loaded) in [(20_000, 10_000), (10_000, 10_000), (14, 14)] {
+        assert_eq!(
+            migrate(&schema, 1, saved(period)),
+            Migration::Current {
+                values: saved(loaded),
+                dropped: Vec::new(),
+            },
+            "a period of {period} from version 1"
+        );
     }
 }

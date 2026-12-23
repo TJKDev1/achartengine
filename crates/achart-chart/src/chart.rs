@@ -12,24 +12,30 @@ use achart_draw::{Command, Dash, Font, Length, Paint, Point, Rect, Stroke, Weigh
 use achart_series::rows::time_key;
 use achart_series::{Bound, Drawn, LegendValue};
 use achart_view::{
-    Area, AxisId, AxisScale, AxisSide, ChangeSince, Chart, Crosshair, Frame, Hit, HitShape,
-    LinearScale, Locale, LogScale, NumberFormat, Pane, PaneId, Readout, ScaleError, SeriesFit,
-    Session, SessionError, Sessions, Snap, Span, Target, Tick, Viewport, XScale, YAxis, YRange,
-    YScale, ZoneOffsets, hit_test,
+    Area, AxisId, AxisScale, AxisSide, ChangeSince, Chart, ChartRange, Crosshair, Frame, Hit,
+    HitShape, Latest, LinearScale, Locale, LogScale, NumberFormat, Pane, PaneId, Readout,
+    ScaleError, SeriesFit, Session, SessionError, Sessions, Snap, Span, Target, Tick, Viewport,
+    XScale, YAxis, YRange, YScale, ZoneOffsets, hit_test,
 };
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::mem;
 
-use crate::series::{SeriesInstances, SeriesVersion};
+use crate::series::{LegendTitle, SeriesInstances, SeriesVersion};
 use crate::{ChartError, Size};
 use fingers::{Fingers, Gesture};
+pub use grid::GridLines;
+use grid::KeptGrid;
 use inspect::DrawList;
 pub use inspect::{Inspected, Part, naming_settings};
+pub use last_values::LastValues;
+use last_values::{AxisColumns, PaneMarks, ValueTag};
 
 mod fingers;
+mod grid;
 mod inspect;
+mod last_values;
 
 /// Pixels left free above and below the plot, and beside it on a side without axis labels.
 const MARGIN: f64 = 24.0;
@@ -41,6 +47,10 @@ const GUTTER_STEP: f64 = 8.0;
 /// Consecutive narrower measured frames before a y-axis gutter shrinks: half a second at 60 Hz,
 /// so panning past shorter labels keeps the plot steady.
 const GUTTER_SHRINK_FRAMES: u32 = 30;
+/// How often a measured draw lays its panes out to settle the gutters. A gutter grows at once, so
+/// the second pass settles most draws. The third is for one that shrinks, which brings wider
+/// labels into view and makes it grow back.
+const MAX_LAYOUT_PASSES: usize = 3;
 /// Base pixel size of [`LABEL_SIZE`] (`size.text-xs`), used to scale [`AXIS_WIDTH`] when a
 /// measured draw has no positive label measurements yet.
 const BASE_LABEL_SIZE: f64 = 10.0;
@@ -61,10 +71,14 @@ const HIT_TOLERANCE: f64 = 4.0;
 /// How far into a pane's plot its legend starts by default, at the plot's top.
 /// [`ChartView::set_legend_origin`] moves it.
 const LEGEND_INSET: f32 = 4.0;
-/// How far below the top of a legend line its text's baseline is, and how far apart the lines
-/// are.
-const LEGEND_BASELINE: f32 = 13.0;
+/// How far apart the legend's lines are when labels aren't measured, which `size.text-xs` and
+/// `space.small` add up to in the base theme.
 const LEGEND_LINE: f32 = 14.0;
+/// How much of a legend line is above its text's baseline.
+const LEGEND_ASCENT: f32 = 13.0 / 14.0;
+/// How far a legend title starts from its row's left end, as a share of a legend line. The colour
+/// mark before it is a line long.
+const LEGEND_TITLE_INDENT: f32 = 1.4;
 /// What separates neighbouring values on one legend line.
 const LEGEND_SEPARATOR: &str = " ";
 const LABEL_SIZE: Length = Length::Token(LengthToken::TextXs);
@@ -94,15 +108,20 @@ const DIVIDER_STROKE: Stroke = Stroke {
 /// axis, each pane's axes fitted to what their series declared (ADR 0065).
 ///
 /// It shows the graph's chart it was made for, in the range of a layout's [`Chart`], which the
-/// methods take: every row while the chart's viewport is `None`, as a new chart's is, and the
-/// viewport's range once the user moves it (ADR 0066). Dragging with the primary button or one
+/// methods take. A new chart shows every row. It can also show a fixed range of times, or the
+/// newest rows at a fixed bar width, whose times are worked out from the rows and the plot's width
+/// at each draw (ADR 0066).
+///
+/// Dragging with the primary button or one
 /// finger pans, the wheel zooms around the pointer, two fingers zoom around their midpoint,
 /// Left and Right pan, `+` (or `=`) and `-` zoom around the middle, and Home shows every row
-/// again, each by setting the chart's viewport.
+/// again. A chart the user moves follows new rows while the newest one is in view, and stays on
+/// its range of times otherwise.
 ///
-/// Each pane draws its series in the graph's order, each in a clip to the pane, then the axes'
-/// labels, the crosshair and each pane's legend. A series is drawn again only when its frame,
-/// rows or settings changed; otherwise the chart draws its last list, kept for each placement.
+/// The [grid](GridLines) lies behind the series. Each pane draws its series in the graph's
+/// order, each in a clip to the pane, then the [last values](LastValues), the axes' labels, the
+/// crosshair and each pane's legend. A series is drawn again only when its frame, rows or
+/// settings changed; otherwise the chart draws its last list, kept for each placement.
 /// Auto-scaled axes also keep their fitted value spans across frames while the viewport, axis
 /// scale, placed series and input datasets stay unchanged. So the crosshair, a locale or a zone
 /// change redraws the labels and calls no series or axis refit, and the pointer hit-tests the
@@ -131,6 +150,15 @@ pub struct ChartView {
     show_legend: bool,
     /// Where the legend starts, if the app moved it from [`LEGEND_INSET`].
     legend_origin: Option<Point>,
+    grid_lines: GridLines,
+    /// The grid of the last draw.
+    kept_grid: Option<KeptGrid>,
+    /// How often this view built its grid, for cache hit tests.
+    #[cfg(test)]
+    grids_built: usize,
+    last_values: LastValues,
+    /// The time left in the forming bar as the main series' tag writes it, if the app gave it.
+    bar_time_left: Option<String>,
     /// Where the pointer is, while it's over the window.
     pointer: Option<Point>,
     /// Where the latest drag event was, while the primary button is down.
@@ -169,7 +197,8 @@ pub struct PlotPoint {
     /// The pane under the point.
     pub pane: PaneId,
     /// The value at the point on the first axis of the pane that has a scale, which it gets
-    /// once a series on it has rows, or `None` in a pane without one.
+    /// once a series on it has rows. `None` in a pane without one, or where the value is past
+    /// the largest `f64`.
     pub value: Option<f64>,
 }
 
@@ -498,6 +527,7 @@ struct PreparedPane<'a> {
     span: Span,
     scales: Vec<(AxisId, YScale)>,
     axis_ticks: Vec<AxisTicks>,
+    marks: PaneMarks,
 }
 
 /// A pane being drawn: the pane, its pixels down the plot, the plot, and the y scale of each
@@ -597,6 +627,12 @@ impl ChartView {
             zone: ZoneOffsets::UTC,
             show_legend: true,
             legend_origin: None,
+            grid_lines: GridLines::default(),
+            kept_grid: None,
+            #[cfg(test)]
+            grids_built: 0,
+            last_values: LastValues::default(),
+            bar_time_left: None,
             pointer: None,
             dragged_to: None,
             fingers: Fingers::default(),
@@ -681,8 +717,9 @@ impl ChartView {
     /// Moves the legend from now on, and says whether it changed. `origin` is measured from
     /// the top-left of the area the chart is drawn in, which the plot sits inside of: its `x`
     /// is the left edge of the legend's lines in every pane, and its `y` the top of the first
-    /// line in the top pane, whose lines are 14 pixels apart. Lower panes keep their legend at
-    /// the top of their plot. `None` puts it back where the chart puts it.
+    /// line in the top pane. Lines are `size.text-xs` plus `space.small` apart, 14 pixels in the
+    /// base theme. Lower panes keep their legend at the top of their plot. `None` puts it back
+    /// where the chart puts it.
     ///
     /// A shell that draws over the chart's corner, such as a large price, moves the legend
     /// below what it draws (ADR 0064). The next draw writes the legends again and calls no
@@ -762,7 +799,7 @@ impl ChartView {
     /// Acts on `input` in a window of `size` that the chart fills, and says whether the chart
     /// changed, so the window should draw it again. `chart` is the graph's chart's id with its
     /// state in the layout, as [`ChartLayout::charts`](achart_view::ChartLayout::charts) gives
-    /// them, and a pan, a zoom or Home sets its viewport.
+    /// them, and a pan, a zoom or Home sets its range.
     ///
     /// # Errors
     ///
@@ -791,20 +828,88 @@ impl ChartView {
         area: Area,
     ) -> Result<bool, ChartError> {
         let plot = self.plot_pixels(area, chart.panes.panes());
-        let graph_chart = GraphChart { graph, chart: id };
-        let viewport = &mut chart.viewport;
-        match input {
-            Input::Pointer(event) => self.pointer_event(graph_chart, viewport, event, plot),
-            Input::Wheel(event) => self.wheel(graph_chart, viewport, event, plot),
-            Input::Key(event) => Ok(self.key(graph_chart, viewport, event)),
-            Input::Touch(event) => self.touch(graph_chart, viewport, event, plot),
+        let shown = self.shown(graph, (id, chart), plot.0);
+        let mut moved = shown;
+        let redraw = match input {
+            Input::Pointer(event) => self.pointer_event(&mut moved, event, plot)?,
+            Input::Wheel(event) => self.wheel(&mut moved, event, plot)?,
+            Input::Touch(event) => self.touch(&mut moved, event, plot)?,
+            Input::Key(event) => match key_action(event) {
+                None => false,
+                Some(KeyAction::Reset) => {
+                    let before = mem::take(&mut chart.range);
+                    return Ok(before != ChartRange::All);
+                }
+                Some(KeyAction::Pan(direction)) => self.pan_by_step(&mut moved, direction),
+                Some(KeyAction::Zoom(factor)) => self.zoom_centered(&mut moved, factor),
+            },
+        };
+        // A click moves nothing, so a chart that shows every row keeps doing so.
+        if moved != shown
+            && let Some(moved) = moved
+        {
+            chart.range = match self.following(graph, (id, chart), &moved, plot.0) {
+                Some(latest) => ChartRange::Latest(latest),
+                None => ChartRange::Fixed(moved),
+            };
         }
+        Ok(redraw)
+    }
+
+    /// The range of times `chart`, the graph's chart's id with its state in the layout, shows
+    /// when it is drawn in `area`, or `None` if it has no rows. A host reads it to
+    /// [load older rows](Viewport::older_rows_wanted).
+    #[must_use]
+    pub fn viewport(
+        &self,
+        graph: &Graph,
+        chart: (ChartId, &Chart),
+        area: Area,
+    ) -> Option<Viewport> {
+        let (x, _) = self.plot_pixels(area, chart.1.panes.panes());
+        self.shown(graph, chart, x)
+    }
+
+    /// The range of times `chart` shows on a plot across `x`. A chart of the newest rows shows
+    /// every row until the series it measures its bars by has two rows.
+    fn shown(&self, graph: &Graph, (id, chart): (ChartId, &Chart), x: Span) -> Option<Viewport> {
+        let graph_chart = GraphChart { graph, chart: id };
+        let latest = match chart.range {
+            ChartRange::All => None,
+            ChartRange::Fixed(viewport) => return Some(viewport),
+            ChartRange::Latest(latest) => self
+                .bar_times(graph_chart, chart)
+                .and_then(|times| latest.viewport(times, x.end - x.start, self.sessions())),
+        };
+        latest.or_else(|| every_row(graph_chart))
+    }
+
+    /// The range that keeps showing `viewport` and follows new rows, or `None` if the newest row
+    /// is outside it.
+    fn following(
+        &self,
+        graph: &Graph,
+        (id, chart): (ChartId, &Chart),
+        viewport: &Viewport,
+        x: Span,
+    ) -> Option<Latest> {
+        let times = self.bar_times(GraphChart { graph, chart: id }, chart)?;
+        Latest::showing(viewport, times, x.end - x.start, self.sessions())
+    }
+
+    /// The rows that say which is the newest and how wide a bar is: those of the series the
+    /// crosshair snaps to.
+    fn bar_times<'g>(&self, graph_chart: GraphChart<'g>, chart: &Chart) -> Option<&'g [Timestamp]> {
+        let (_, series) = self.snapped(graph_chart, chart)?;
+        main_times(graph_chart.graph, series)
     }
 
     /// The draw list for `chart`, the graph's chart's id with its state in the layout, in a
-    /// window of `size` that it fills: the background, each
-    /// pane's series in a clip to the pane, the lines between panes, the axes' labels, the
-    /// crosshair and each pane's legend. The background lets a host draw a chart in a theme of
+    /// window of `size` that it fills: the background, the grid, each pane's series in a clip to
+    /// the pane, the line and the tags of the last values, the lines between panes, the axes'
+    /// labels, the crosshair and each pane's legend.
+    ///
+    /// The background lets a host draw a chart in a theme of
     /// its own, whose background differs from the window's (ADR 0060).
     ///
     /// `series` runs the graph's series; the host calls its
@@ -951,12 +1056,10 @@ impl ChartView {
         (area, labels): (Area, Option<LabelMeasure<'_>>),
         (overlay, out): (Option<&mut Overlay<'_>>, &mut DrawList),
     ) -> Result<(), ChartError> {
-        let graph_chart = GraphChart { graph, chart: id };
         let panes = chart.panes.panes();
         if area.x.max() > area.x.min() && area.y.max() > area.y.min() {
             self.last_area = Some(area);
         }
-        let plot_y = Span::new(area.y.min() + MARGIN, area.y.max() - MARGIN);
         // Laying out the axes fills it again, if there is a plot.
         self.axis_decimals.clear();
         let prepared = self.prepare_measured(
@@ -966,7 +1069,7 @@ impl ChartView {
                 chart: id,
             },
             chart,
-            plot_y,
+            area,
             labels,
         );
         let pixels = self.plot_pixels(area, panes);
@@ -977,7 +1080,7 @@ impl ChartView {
         out.mark(Part::Background);
         out.commands.push(background(area));
         let mut last = mem::take(&mut self.kept);
-        let plot = self.plot(graph_chart, chart.viewport, pixels)?;
+        let plot = self.plot(graph, (id, chart), pixels)?;
         let (kept, crosshair) = if let Some(plot) = &plot {
             let plot_draw = PlotDraw {
                 plot,
@@ -1033,12 +1136,12 @@ impl ChartView {
 
     /// Computes pane y-scales and measures y-axis tick labels before `plot.x` is laid out,
     /// updating `self.axis_widths` from the widest labels or resetting them when unmeasured or
-    /// without a viewport.
+    /// without rows.
     fn prepare_measured<'a>(
         &mut self,
         reading: Reading<'_>,
         chart: &'a Chart,
-        plot_y: Span,
+        area: Area,
         labels: Option<LabelMeasure<'_>>,
     ) -> Option<Vec<PreparedPane<'a>>> {
         let Some(labels) = labels else {
@@ -1046,25 +1149,33 @@ impl ChartView {
             return None;
         };
         self.axis_widths.sync_context(labels);
-        let graph_chart = GraphChart {
-            graph: reading.graph,
-            chart: reading.chart,
-        };
-        let Some(viewport) = Self::current_viewport(graph_chart, chart.viewport) else {
-            self.axis_widths.clear_gutters();
-            return None;
-        };
-        if plot_y.end <= plot_y.start {
-            return None;
+        let panes = chart.panes.panes();
+        let mut prepared = None;
+        // Under `ChartRange::Latest` the plot's width sets which bars show, their labels set the
+        // gutters, and the gutters set the plot's width. So lay out again until the width holds.
+        for _ in 0..MAX_LAYOUT_PASSES {
+            let (x, y) = self.plot_pixels(area, panes);
+            let Some(viewport) = self.shown(reading.graph, (reading.chart, chart), x) else {
+                self.axis_widths.clear_gutters();
+                return None;
+            };
+            if y.end <= y.start {
+                return None;
+            }
+            let laid_out = self.prepare_panes(reading, chart, (y, &viewport), Some(labels));
+            let (left, right) = side_measures(panes, &laid_out);
+            self.axis_widths.left.update(left);
+            self.axis_widths.right.update(right);
+            prepared = Some(laid_out);
+            let settled = self.plot_pixels(area, panes).0 == x;
+            if settled || !matches!(chart.range, ChartRange::Latest(_)) {
+                break;
+            }
         }
-        let prepared = self.prepare_panes(reading, chart, (plot_y, &viewport), Some(labels));
-        let (left, right) = side_measures(chart.panes.panes(), &prepared);
-        self.axis_widths.left.update(left);
-        self.axis_widths.right.update(right);
-        Some(prepared)
+        prepared
     }
 
-    /// Draws the panes, value labels, dividers, time labels and crosshair inside `draw.plot`.
+    /// Draws the grid, panes, value labels, dividers, time labels and crosshair inside `draw.plot`.
     fn draw_plot(
         &mut self,
         (graph, series): (&Graph, &mut SeriesInstances),
@@ -1079,7 +1190,7 @@ impl ChartView {
         } = draw;
         let graph_chart = GraphChart { graph, chart: id };
         let panes = chart.panes.panes();
-        let prepared = prepared.unwrap_or_else(|| {
+        let mut prepared = prepared.unwrap_or_else(|| {
             let reading = Reading {
                 graph,
                 series,
@@ -1087,28 +1198,39 @@ impl ChartView {
             };
             self.prepare_panes(reading, chart, (plot.y, &plot.viewport), None)
         });
-        let left_width = self.axis_side_width(panes, AxisSide::Left);
+        let columns = AxisColumns {
+            left: self.axis_side_width(panes, AxisSide::Left),
+            right: self.axis_side_width(panes, AxisSide::Right),
+        };
+        let theme = labels.map(|labels| labels.theme);
+        let time_ticks = self.time_ticks(plot);
+        out.mark(Part::Grid);
+        out.commands.extend(self.grid(plot, &time_ticks, &prepared));
         let mut kept = Vec::new();
-        for pane in prepared {
+        let mut tags = Vec::new();
+        for pane in &mut prepared {
             let shown = PaneScales {
                 pane: pane.pane,
                 span: pane.span,
                 plot,
-                scales: pane.scales,
+                scales: mem::take(&mut pane.scales),
             };
             kept.extend(self.draw_pane(graph_chart, series, (last, out), &shown)?);
+            if let Some(line) = &pane.marks.price_line {
+                out.mark(Part::LastPriceLine(line.series));
+                out.commands.push(line.command(plot));
+            }
             if let Some(draw) = overlay.as_deref_mut() {
                 draw(self, &shown, out)?;
             }
-            out.mark(Part::ValueLabels(pane.pane.id));
-            out.commands
-                .extend(value_labels_of(pane.axis_ticks, plot, left_width));
+            tags.append(&mut pane.marks.tags);
         }
+        labels_and_tags((prepared, tags), (plot, &columns), theme, out);
         out.mark(Part::PaneDividers);
         out.commands
             .extend(pane_dividers(plot, &chart.panes.pane_spans(plot.y)));
         out.mark(Part::TimeLabels);
-        out.commands.extend(self.time_labels(plot, labels));
+        out.commands.extend(time_labels(time_ticks, plot, labels));
         let crosshair = self.crosshair(graph_chart, chart, plot);
         // The crosshair follows the pointer, so it lies under every point a user inspects and
         // would hide what they point at. An inspect draw leaves it out.
@@ -1121,7 +1243,7 @@ impl ChartView {
 
     fn drawing_scale(&self, chart: GraphChart<'_>, plot: &Plot) -> Result<XScale, ChartError> {
         if let Some(sessions) = self.sessions()
-            && let Some(rows) = Self::current_viewport(chart, None)
+            && let Some(rows) = every_row(chart)
         {
             let from = rows.start().min(plot.viewport.start());
             let to = rows.end().max(plot.viewport.end());
@@ -1144,21 +1266,25 @@ impl ChartView {
     ) -> Vec<PreparedPane<'a>> {
         let panes = chart.panes.panes();
         let spans = chart.panes.pane_spans(plot_y);
+        // The main series is main in the top pane alone, which the loop starts with.
+        let mut main = main_series(reading, panes).map(|main| main.id);
         let mut used = 0;
         let mut prepared = Vec::with_capacity(panes.len());
         self.axis_decimals.clear();
         for (pane, span) in panes.iter().zip(spans) {
             let scales = self.pane_y_scales(reading, (pane, span), viewport, &mut used);
-            let axis_ticks = self.pane_axis_ticks(reading, (pane, span), &scales, labels);
+            let axis_ticks = self.pane_axis_ticks(reading, pane, &scales, labels);
             for ticks in &axis_ticks {
                 self.axis_decimals
                     .push((pane.id, ticks.axis, ticks.decimals));
             }
+            let marks = self.pane_marks((reading, main.take()), (pane, span), &scales, labels);
             prepared.push(PreparedPane {
                 pane,
                 span,
                 scales,
                 axis_ticks,
+                marks,
             });
         }
         self.axis_fits.truncate(used);
@@ -1175,7 +1301,6 @@ impl ChartView {
         viewport: &Viewport,
         used: &mut usize,
     ) -> Vec<(AxisId, YScale)> {
-        let pixels = Span::new(span.end, span.start);
         let mut scales = Vec::with_capacity(pane.axes.len());
         for axis in &pane.axes {
             let values = match axis.y {
@@ -1183,7 +1308,7 @@ impl ChartView {
                 YRange::Auto => self.auto_axis_span(reading, (pane.id, axis), viewport, used),
             };
             if let Some(scale) =
-                values.and_then(|values| scale_for_span(axis.scale, values, pixels))
+                values.and_then(|values| scale_for_span(axis.scale, values, axis.pixels(span)))
             {
                 scales.push((axis.id, scale));
             }
@@ -1249,11 +1374,13 @@ impl ChartView {
     }
 
     /// The y scale for `axis` in `pane`, reusing a cached auto-fit span when valid.
+    ///
+    /// `span` is the whole pane's pixels; the axis's margins are taken off here.
     fn axis_y_scale(
         &self,
         reading: Reading<'_>,
         (pane, axis): (PaneId, &YAxis),
-        (pixels, viewport): (Span, &Viewport),
+        (span, viewport): (Span, &Viewport),
     ) -> Option<YScale> {
         let values = match axis.y {
             YRange::Fixed(fixed) => Some(fixed),
@@ -1262,7 +1389,7 @@ impl ChartView {
                 None => KeptAxisFit::fit(reading, pane, axis, viewport).span,
             },
         }?;
-        scale_for_span(axis.scale, values, pixels)
+        scale_for_span(axis.scale, values, axis.pixels(span))
     }
 
     /// The decimals of the tick labels of `axis` in `pane` on the last draw, or 0 if the axis
@@ -1280,11 +1407,10 @@ impl ChartView {
     fn pane_axis_ticks(
         &self,
         reading: Reading<'_>,
-        (pane, span): (&Pane, Span),
+        pane: &Pane,
         scales: &[(AxisId, YScale)],
         labels: Option<LabelMeasure<'_>>,
     ) -> Vec<AxisTicks> {
-        let target = value_tick_target(span);
         let mut out = Vec::new();
         for axis in &pane.axes {
             if axis.side == AxisSide::Hidden {
@@ -1293,6 +1419,7 @@ impl ChartView {
             let Some(scale) = scale_of(scales, axis.id) else {
                 continue;
             };
+            let target = value_tick_target(scale.pixels());
             let format = Self::axis_format(reading, pane.id, axis.id);
             let raw = scale.ticks(target, &self.locale, &format);
             let mut ticks = Vec::with_capacity(raw.len());
@@ -1355,7 +1482,7 @@ impl ChartView {
         }
         let graph_chart = GraphChart { graph, chart: id };
         let pixels = self.plot_pixels(area, chart.panes.panes());
-        let Some(plot) = self.plot(graph_chart, chart.viewport, pixels)? else {
+        let Some(plot) = self.plot(graph, (id, chart), pixels)? else {
             return Ok(None);
         };
         Ok(self
@@ -1383,7 +1510,7 @@ impl ChartView {
     ) -> Result<Option<PlotPoint>, ChartError> {
         let graph_chart = GraphChart { graph, chart: id };
         let pixels = self.plot_pixels(area, chart.panes.panes());
-        let Some(plot) = self.plot(graph_chart, chart.viewport, pixels)? else {
+        let Some(plot) = self.plot(graph, (id, chart), pixels)? else {
             return Ok(None);
         };
         let (px, py) = (f64::from(point.x), f64::from(point.y));
@@ -1399,12 +1526,13 @@ impl ChartView {
             series,
             chart: id,
         };
-        let pixels = Span::new(span.end, span.start);
         let value = pane
             .axes
             .iter()
-            .find_map(|axis| self.axis_y_scale(reading, (pane.id, axis), (pixels, &plot.viewport)))
-            .map(|scale| scale.value_at(py));
+            .find_map(|axis| self.axis_y_scale(reading, (pane.id, axis), (span, &plot.viewport)))
+            .map(|scale| scale.value_at(py))
+            // Far into a margin, a wide log axis has values past the largest `f64`.
+            .filter(|value| value.is_finite());
         let under = plot.scale.time_at(px);
         let time = self
             .snapped(graph_chart, chart)
@@ -1424,12 +1552,14 @@ impl ChartView {
     /// What a shell's corner readout shows for `chart`: the first series' value and its change
     /// since a reference: the previous session's close, a day before or the row before.
     ///
-    /// The value is the first one the legend of the first series of the first pane shows, at
-    /// the crosshair or at the last row, written as the legend writes it, with the column's
-    /// decimals (ADR 0076) and at least the decimals its axis showed on the last draw; the
-    /// change's amount takes the same format. `chart` is the graph's chart's id with its state
-    /// in the layout, drawn in `area` (ADR 0064). `None` if no series of the first pane has a
-    /// legend.
+    /// The value is the [`Bound::main_value`] of the first series of the first pane that has a
+    /// legend, such as a candle's close. It is read at the crosshair, or at the last row without
+    /// one. It is written as the legend writes it, with the column's decimals (ADR 0076) and at
+    /// least the decimals its axis showed on the last draw; the change's amount takes the same
+    /// format.
+    ///
+    /// `chart` is the graph's chart's id with its state in the layout, drawn in `area`
+    /// (ADR 0064). `None` if no series of the first pane has a legend.
     ///
     /// # Errors
     ///
@@ -1442,26 +1572,23 @@ impl ChartView {
     ) -> Result<Option<Readout>, ChartError> {
         let graph_chart = GraphChart { graph, chart: id };
         let panes = chart.panes.panes();
-        let Some(pane) = panes.first() else {
+        let reading = Reading {
+            graph,
+            series,
+            chart: id,
+        };
+        let Some(main) = main_series(reading, panes) else {
             return Ok(None);
         };
-        let plot = self.plot(graph_chart, chart.viewport, self.plot_pixels(area, panes))?;
+        let plot = self.plot(graph, (id, chart), self.plot_pixels(area, panes))?;
         let crosshair = plot
             .as_ref()
             .and_then(|plot| self.crosshair(graph_chart, chart, plot));
-        let first = graph
-            .series_in_pane(id, pane.id)
-            .find_map(|(series_id, on, placed)| {
-                let value = series.bound(series_id)?.legend.first()?.clone();
-                Some((value, on, placed))
-            });
-        let Some((value, on, placed)) = first else {
-            return Ok(None);
-        };
-        let min_decimals = self.axis_decimals(pane.id, on);
-        let readout = placed
+        let min_decimals = self.axis_decimals(main.pane, main.axis);
+        let readout = main
+            .placed
             .inputs
-            .get(value.input)
+            .get(main.value.input)
             .and_then(|&port| graph.output(port))
             .map_or_else(
                 || {
@@ -1472,7 +1599,7 @@ impl ChartView {
                         &NumberFormat::default(),
                     )
                 },
-                |dataset| self.readout_of(dataset, &value.column, (crosshair, min_decimals)),
+                |dataset| self.readout_of(dataset, &main.value.column, (crosshair, min_decimals)),
             );
         Ok(Some(readout))
     }
@@ -1663,57 +1790,23 @@ impl ChartView {
         NumberFormat::default()
     }
 
-    /// The labels of the time axis, under the plot.
-    ///
-    /// On a measured draw each label is centred on its tick, spaced down by its ascent, and
-    /// skipped if it would overlap the previous label.
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "pixel positions fit an f32 to well under a pixel"
-    )]
-    fn time_labels(&self, plot: &Plot, measure: Option<LabelMeasure<'_>>) -> Vec<Command> {
+    /// The ticks of the time axis, which the labels and the grid's vertical lines share.
+    fn time_ticks(&self, plot: &Plot) -> Vec<Tick<Timestamp>> {
         let target = ticks_for(plot.x.max() - plot.x.min(), TIME_TICK_SPACING);
-        let ticks = match &plot.scale {
+        match &plot.scale {
             XScale::Time(scale) => scale.ticks(target, &self.zone, &self.locale),
             XScale::Session(scale) => scale.ticks(target, &self.zone, &self.locale),
-        };
-        let Some(measure) = measure else {
-            let y = plot.y.max() as f32 + TIME_LABEL_DROP;
-            let mut labels = Vec::with_capacity(ticks.len());
-            for tick in ticks {
-                let x = plot.scale.pixel_of(tick.value) as f32;
-                labels.push(label(Point::new(x, y), tick.label));
-            }
-            return labels;
-        };
-        let mut labels = Vec::new();
-        let mut last_right: Option<f32> = None;
-        for tick in ticks {
-            let metrics = measure.measure(&tick.label);
-            let tick_x = plot.scale.pixel_of(tick.value) as f32;
-            let y = plot.y.max() as f32 + time_label_drop(&metrics);
-            let Some(width) = positive_finite(metrics.advance) else {
-                labels.push(label(Point::new(tick_x, y), tick.label));
-                continue;
-            };
-            let x = tick_x - width / 2.0;
-            if let Some(previous) = last_right
-                && x < previous + LABEL_GAP
-            {
-                continue;
-            }
-            last_right = Some(x + width);
-            labels.push(label(Point::new(x, y), tick.label));
         }
-        labels
     }
 
     /// One line of legend for each series in the pane, the first with its top-left corner at
     /// `first`: the values its Bind declared, at the crosshair, or their last values without one.
     ///
-    /// On a measured draw, each value is emitted in its own paint, spaced by the measured width of
-    /// [`LEGEND_SEPARATOR`]. Without a measurer, or when the measurer gives no positive finite
-    /// width, the line falls back to one text in the paint of its first value.
+    /// A series with a [title](SeriesInstances::set_legend_titles) has a mark in its colour, then
+    /// the name and the detail, before its values. On a measured draw each of these pieces has its
+    /// own paint, spaced by the measured width of [`LEGEND_SEPARATOR`]. Without a measurer, or when
+    /// the measurer gives no positive finite width, the pieces are one text in the paint of the
+    /// first value, or of the main one after a title.
     fn legend(
         &self,
         reading: Reading<'_>,
@@ -1727,7 +1820,10 @@ impl ChartView {
             chart,
         } = reading;
         let mut shown: Vec<SeriesId> = Vec::new();
-        let mut origin = Point::new(first.x, first.y + LEGEND_BASELINE);
+        let line = draw.labels.map_or(LEGEND_LINE, |labels| {
+            labels.theme.pixels(LABEL_SIZE) + labels.theme.length(LengthToken::SmallSpace)
+        });
+        let mut origin = Point::new(first.x, first.y + line * LEGEND_ASCENT);
         for (id, on, placed) in graph.series_in_pane(chart, pane) {
             // A series placed on two axes of the pane gets one line, with the decimals of the
             // first.
@@ -1736,30 +1832,58 @@ impl ChartView {
             };
             shown.push(id);
             let min_decimals = self.axis_decimals(pane, on);
-            let pieces =
-                self.legend_pieces(graph, placed, &bound.legend, (draw.crosshair, min_decimals));
-            if pieces.is_empty() {
+            // A series without values, such as markers, has no row.
+            let Some(main) = bound.main_value() else {
                 continue;
-            }
+            };
+            let at = (draw.crosshair, min_decimals);
+            let mut pieces = self.legend_pieces(reading, (id, placed), &bound.legend, at);
+            let Some(mut paint) = pieces.first().map(|&(_, paint)| paint) else {
+                continue;
+            };
             out.mark(Part::Legend(id));
-            push_legend_line(&mut out.commands, origin, pieces, draw.labels);
-            origin.y += LEGEND_LINE;
+            let mut text = origin;
+            if let Some(title) = series.legend_title(id) {
+                // The mark is in the middle of the text.
+                let rise = draw.labels.map_or(LABEL_DROP, |labels| {
+                    label_drop(Some(&labels.measure(LEGEND_SEPARATOR)))
+                });
+                let mark = Point::new(origin.x, origin.y - rise);
+                out.commands.push(legend_mark(mark, line, main.paint));
+                text.x += line * LEGEND_TITLE_INDENT;
+                paint = main.paint;
+                let mut titled = title_pieces(title);
+                titled.append(&mut pieces);
+                pieces = titled;
+            }
+            push_legend_line(&mut out.commands, text, (pieces, paint), draw.labels);
+            origin.y += line;
         }
     }
 
     /// Formatted `(content, paint)` pieces for `legend`, leaving out any entry whose label and
     /// formatted value are both empty.
+    ///
+    /// A single value after a title has no label, because the title already names it: `EMA 20
+    /// 95,414.3`. It keeps the label when another series on the chart has the same title, as the
+    /// lines of one indicator do.
     fn legend_pieces(
         &self,
-        graph: &Graph,
-        placed: &Series,
+        reading: Reading<'_>,
+        (id, placed): (SeriesId, &Series),
         legend: &[LegendValue],
         at: (Option<Crosshair>, u8),
     ) -> Vec<(String, Paint)> {
+        let title_replaces_label = legend.len() == 1 && has_own_title(reading, id);
         let mut pieces = Vec::with_capacity(legend.len());
         for value in legend {
-            let formatted = self.legend_value_text(graph, placed, value, at);
-            let content = format_legend_piece(&value.label, &formatted);
+            let formatted = self.legend_value_text(reading.graph, placed, value, at);
+            let label = if title_replaces_label {
+                ""
+            } else {
+                &value.label
+            };
+            let content = format_legend_piece(label, &formatted);
             if !content.is_empty() {
                 pieces.push((content, value.paint));
             }
@@ -1808,7 +1932,6 @@ impl ChartView {
 
     fn pointer_event(
         &mut self,
-        graph_chart: GraphChart<'_>,
         viewport: &mut Option<Viewport>,
         event: &PointerEvent,
         plot: (Span, Span),
@@ -1827,7 +1950,7 @@ impl ChartView {
                 self.hovered = self.hit(event.point);
                 if let Some(from) = self.dragged_to {
                     self.dragged_to = Some(event.point);
-                    self.pan(graph_chart, viewport, [from, event.point], plot)?;
+                    self.pan(viewport, [from, event.point], plot)?;
                 }
                 Ok(true)
             }
@@ -1842,12 +1965,10 @@ impl ChartView {
     }
 
     /// Moves `viewport` so the time under the first point is under the second. A move that
-    /// lands on the same time leaves it as it was, so a click on a chart that shows every row
-    /// doesn't stop it following new rows. A point that isn't finite moves nothing, since the
+    /// lands on the same time leaves it as it was. A point that isn't finite moves nothing, since the
     /// scale would read it as the range's start and jump there.
     fn pan(
         &self,
-        graph_chart: GraphChart<'_>,
         viewport: &mut Option<Viewport>,
         [from, to]: [Point; 2],
         plot: (Span, Span),
@@ -1855,7 +1976,7 @@ impl ChartView {
         if !(from.x.is_finite() && to.x.is_finite()) {
             return Ok(());
         }
-        let Some(mut moved) = Self::current_viewport(graph_chart, *viewport) else {
+        let Some(mut moved) = *viewport else {
             return Ok(());
         };
         let Some(x) = self.x_scale(&moved, plot)? else {
@@ -1883,7 +2004,6 @@ impl ChartView {
     /// moved. Touches don't move the crosshair.
     fn touch(
         &mut self,
-        graph_chart: GraphChart<'_>,
         viewport: &mut Option<Viewport>,
         event: &TouchEvent,
         plot: (Span, Span),
@@ -1891,9 +2011,9 @@ impl ChartView {
         let before = *viewport;
         match self.fingers.touch(event) {
             None => return Ok(false),
-            Some(Gesture::Pan(points)) => self.pan(graph_chart, viewport, points, plot)?,
+            Some(Gesture::Pan(points)) => self.pan(viewport, points, plot)?,
             Some(Gesture::Pinch { from, to }) => {
-                self.pinch(graph_chart, viewport, [from, to], plot)?;
+                self.pinch(viewport, [from, to], plot)?;
             }
         }
         Ok(*viewport != before)
@@ -1904,11 +2024,9 @@ impl ChartView {
     ///
     /// The chart zooms its time axis alone, so the factor is the ratio of the horizontal
     /// distances between the fingers; the straight distance would let the times drift on a
-    /// slanted pinch. A zoom that leaves the range as it was doesn't set the viewport, so a
-    /// finger sliding up or down doesn't stop the chart following new rows.
+    /// slanted pinch. A zoom that leaves the range as it was doesn't set the viewport.
     fn pinch(
         &self,
-        graph_chart: GraphChart<'_>,
         viewport: &mut Option<Viewport>,
         [from, to]: [[Point; 2]; 2],
         plot: (Span, Span),
@@ -1917,7 +2035,7 @@ impl ChartView {
         let (middle_from, middle_to) = (midpoint(from), midpoint(to));
         if spread_from >= MIN_PINCH_SPREAD
             && spread_to >= MIN_PINCH_SPREAD
-            && let Some(current) = Self::current_viewport(graph_chart, *viewport)
+            && let Some(current) = *viewport
         {
             let factor = f64::from(spread_from) / f64::from(spread_to);
             if let Some(zoomed) = self.zoomed(current, factor, middle_from, plot)?
@@ -1926,12 +2044,11 @@ impl ChartView {
                 *viewport = Some(zoomed);
             }
         }
-        self.pan(graph_chart, viewport, [middle_from, middle_to], plot)
+        self.pan(viewport, [middle_from, middle_to], plot)
     }
 
     fn wheel(
         &self,
-        graph_chart: GraphChart<'_>,
         viewport: &mut Option<Viewport>,
         event: &WheelEvent,
         plot: (Span, Span),
@@ -1950,7 +2067,7 @@ impl ChartView {
         // Turning the wheel away from the user moves the content down, a positive `y`, and
         // zooms in, as maps and most charts do.
         let factor = if notches > 0.0 { 1.0 / wider } else { wider };
-        let Some(current) = Self::current_viewport(graph_chart, *viewport) else {
+        let Some(current) = *viewport else {
             return Ok(false);
         };
         let Some(zoomed) = self.zoomed(current, factor, event.point, plot)? else {
@@ -1960,32 +2077,10 @@ impl ChartView {
         Ok(true)
     }
 
-    /// Acts on a key event, and says whether the viewport changed.
-    fn key(
-        &self,
-        graph_chart: GraphChart<'_>,
-        viewport: &mut Option<Viewport>,
-        event: &KeyEvent,
-    ) -> bool {
-        let Some(action) = key_action(event) else {
-            return false;
-        };
-        match action {
-            KeyAction::Reset => viewport.take().is_some(),
-            KeyAction::Pan(direction) => self.pan_by_step(graph_chart, viewport, direction),
-            KeyAction::Zoom(factor) => self.zoom_centered(graph_chart, viewport, factor),
-        }
-    }
-
     /// Pans `viewport` by a tenth of its visible range (of open time on a session-time scale),
     /// at least 1 ns, in `direction`, and says whether it moved.
-    fn pan_by_step(
-        &self,
-        graph_chart: GraphChart<'_>,
-        viewport: &mut Option<Viewport>,
-        direction: Pan,
-    ) -> bool {
-        let Some(current) = Self::current_viewport(graph_chart, *viewport) else {
+    fn pan_by_step(&self, viewport: &mut Option<Viewport>, direction: Pan) -> bool {
+        let Some(current) = *viewport else {
             return false;
         };
         let mut moved = current;
@@ -2006,13 +2101,8 @@ impl ChartView {
 
     /// Zooms `viewport` by `factor` around the middle of its visible range (of open time on a
     /// session-time scale), and says whether it changed.
-    fn zoom_centered(
-        &self,
-        graph_chart: GraphChart<'_>,
-        viewport: &mut Option<Viewport>,
-        factor: f64,
-    ) -> bool {
-        let Some(current) = Self::current_viewport(graph_chart, *viewport) else {
+    fn zoom_centered(&self, viewport: &mut Option<Viewport>, factor: f64) -> bool {
+        let Some(current) = *viewport else {
             return false;
         };
         let anchor = match self.sessions() {
@@ -2065,15 +2155,15 @@ impl ChartView {
         zoomed.ok().map(|()| viewport)
     }
 
-    /// The plot's geometry in `pixels`, showing `viewport`, or every row if it's `None`. `None`
-    /// if the plot has no room or nothing is visible.
+    /// The geometry of `chart`'s plot in `pixels`, or `None` if it has no room or nothing is
+    /// visible.
     fn plot(
         &self,
-        graph_chart: GraphChart<'_>,
-        viewport: Option<Viewport>,
+        graph: &Graph,
+        chart: (ChartId, &Chart),
         pixels: (Span, Span),
     ) -> Result<Option<Plot>, ChartError> {
-        let Some(viewport) = Self::current_viewport(graph_chart, viewport) else {
+        let Some(viewport) = self.shown(graph, chart, pixels.0) else {
             return Ok(None);
         };
         let Some(scale) = self.x_scale(&viewport, pixels)? else {
@@ -2105,46 +2195,6 @@ impl ChartView {
             }
             None => Ok(Some(XScale::Time(viewport.x_scale(x)?))),
         }
-    }
-
-    /// `viewport`, or if it's `None`, a range from the first row of any series' main input on
-    /// the chart to the last.
-    fn current_viewport(
-        graph_chart: GraphChart<'_>,
-        viewport: Option<Viewport>,
-    ) -> Option<Viewport> {
-        if viewport.is_some() {
-            return viewport;
-        }
-        let GraphChart { graph, chart } = graph_chart;
-        let mut range: Option<(Timestamp, Timestamp)> = None;
-        for (_, series) in graph.series_in_order() {
-            if !series
-                .placements
-                .iter()
-                .any(|placement| placement.chart == chart)
-            {
-                continue;
-            }
-            let Some(times) = main_times(graph, series) else {
-                continue;
-            };
-            let (Some(&first), Some(&last)) = (times.first(), times.last()) else {
-                continue;
-            };
-            range = Some(match range {
-                Some((start, end)) => (start.min(first), end.max(last)),
-                None => (first, last),
-            });
-        }
-        let (start, end) = range?;
-        // One row has no width to show, so it gets a nanosecond.
-        let end = if end > start {
-            end
-        } else {
-            Timestamp(start.0.saturating_add(1))
-        };
-        Viewport::new(start, end).ok()
     }
 
     /// The series the crosshair snaps to and its main input's dataset: the one the app picked
@@ -2195,6 +2245,84 @@ impl ChartView {
         }
         Crosshair::at_time(&x, plot.scale.time_at(px), times, Snap::ToRow)
     }
+}
+
+/// The range from the first row of any series' main input on the chart to the last, or `None` if
+/// none has a row.
+fn every_row(graph_chart: GraphChart<'_>) -> Option<Viewport> {
+    let GraphChart { graph, chart } = graph_chart;
+    let mut range: Option<(Timestamp, Timestamp)> = None;
+    for (_, series) in graph.series_in_order() {
+        if !series
+            .placements
+            .iter()
+            .any(|placement| placement.chart == chart)
+        {
+            continue;
+        }
+        let Some(times) = main_times(graph, series) else {
+            continue;
+        };
+        let (Some(&first), Some(&last)) = (times.first(), times.last()) else {
+            continue;
+        };
+        range = Some(match range {
+            Some((start, end)) => (start.min(first), end.max(last)),
+            None => (first, last),
+        });
+    }
+    let (start, end) = range?;
+    // One row has no width to show, so it gets a nanosecond.
+    let end = if end > start {
+        end
+    } else {
+        Timestamp(start.0.saturating_add(1))
+    };
+    Viewport::new(start, end).ok()
+}
+
+/// The labels of the time axis' `ticks`, under the plot.
+///
+/// On a measured draw each label is centred on its tick, spaced down by its ascent, and
+/// skipped if it would overlap the previous label.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "pixel positions fit an f32 to well under a pixel"
+)]
+fn time_labels(
+    ticks: Vec<Tick<Timestamp>>,
+    plot: &Plot,
+    measure: Option<LabelMeasure<'_>>,
+) -> Vec<Command> {
+    let Some(measure) = measure else {
+        let y = plot.y.max() as f32 + TIME_LABEL_DROP;
+        let mut labels = Vec::with_capacity(ticks.len());
+        for tick in ticks {
+            let x = plot.scale.pixel_of(tick.value) as f32;
+            labels.push(label(Point::new(x, y), tick.label));
+        }
+        return labels;
+    };
+    let mut labels = Vec::new();
+    let mut last_right: Option<f32> = None;
+    for tick in ticks {
+        let metrics = measure.measure(&tick.label);
+        let tick_x = plot.scale.pixel_of(tick.value) as f32;
+        let y = plot.y.max() as f32 + time_label_drop(&metrics);
+        let Some(width) = positive_finite(metrics.advance) else {
+            labels.push(label(Point::new(tick_x, y), tick.label));
+            continue;
+        };
+        let x = tick_x - width / 2.0;
+        if let Some(previous) = last_right
+            && x < previous + LABEL_GAP
+        {
+            continue;
+        }
+        last_right = Some(x + width);
+        labels.push(label(Point::new(x, y), tick.label));
+    }
+    labels
 }
 
 /// Draws `placement` on `frame`, or takes what it drew last out of `last` if its version and
@@ -2277,6 +2405,32 @@ fn scale_of(scales: &[(AxisId, YScale)], axis: AxisId) -> Option<YScale> {
         .map(|&(_, scale)| scale)
 }
 
+/// The series whose value the corner readout and the last-price line show, and where it is.
+struct MainSeries<'a> {
+    id: SeriesId,
+    pane: PaneId,
+    axis: AxisId,
+    placed: &'a Series,
+    value: &'a LegendValue,
+}
+
+/// The first series of the top one of `panes` that has a [`Bound::main_value`].
+fn main_series<'a>(reading: Reading<'a>, panes: &[Pane]) -> Option<MainSeries<'a>> {
+    let pane = panes.first()?.id;
+    reading
+        .graph
+        .series_in_pane(reading.chart, pane)
+        .find_map(|(id, axis, placed)| {
+            Some(MainSeries {
+                id,
+                pane,
+                axis,
+                placed,
+                value: reading.series.bound(id)?.main_value()?,
+            })
+        })
+}
+
 /// The time key of `series`' main input, if it has a dataset keyed by time.
 fn main_times<'g>(graph: &'g Graph, series: &Series) -> Option<&'g [Timestamp]> {
     let dataset = graph.output(*series.inputs.first()?)?;
@@ -2343,7 +2497,7 @@ fn last_row(dataset: &Dataset) -> Crosshair {
     }
 }
 
-/// About how many value-axis ticks fit a pane across vertical pixel span `span`.
+/// About how many value-axis ticks fit an axis across vertical pixel span `span`.
 fn value_tick_target(span: Span) -> usize {
     ticks_for(span.max() - span.min(), VALUE_TICK_SPACING)
 }
@@ -2490,7 +2644,7 @@ fn has_axis(panes: &[Pane], wanted: AxisSide) -> bool {
         .any(|axis| axis.side == wanted)
 }
 
-/// Summarizes the widest measured label width on each side across all panes.
+/// Summarizes the widest measured width of a label or a tag on each side across all panes.
 fn side_measures(panes: &[Pane], prepared: &[PreparedPane<'_>]) -> (SideMeasure, SideMeasure) {
     let mut left = SideAcc::new(has_axis(panes, AxisSide::Left));
     let mut right = SideAcc::new(has_axis(panes, AxisSide::Right));
@@ -2503,6 +2657,17 @@ fn side_measures(panes: &[Pane], prepared: &[PreparedPane<'_>]) -> (SideMeasure,
             };
             for (_, metrics) in &axis.ticks {
                 acc.observe(metrics.as_ref());
+            }
+        }
+        for tag in &pane.marks.tags {
+            let acc = match tag.side {
+                AxisSide::Left => &mut left,
+                AxisSide::Right => &mut right,
+                AxisSide::Hidden => continue,
+            };
+            acc.observe(tag.value.metrics.as_ref());
+            if let Some(time_left) = &tag.time_left {
+                acc.observe(time_left.metrics.as_ref());
             }
         }
     }
@@ -2542,18 +2707,51 @@ fn round_up_step(width: f64) -> f64 {
     f64::from(rounded) * GUTTER_STEP
 }
 
+/// Draws the value-axis labels of each pane and the `tags` of all of them into `out`. A label at
+/// a pane's edge reaches into the next pane, so every tag has its place before any label is
+/// drawn.
+fn labels_and_tags(
+    (panes, tags): (Vec<PreparedPane<'_>>, Vec<ValueTag>),
+    (plot, columns): (&Plot, &AxisColumns),
+    theme: Option<&Theme>,
+    out: &mut DrawList,
+) {
+    for pane in panes {
+        out.mark(Part::ValueLabels(pane.pane.id));
+        let labels = value_labels_of(pane.axis_ticks, plot, columns.left, &tags);
+        out.commands.extend(labels);
+    }
+    for tag in tags {
+        out.mark(Part::ValueTag(tag.series));
+        tag.draw(plot, columns, theme, &mut out.commands);
+    }
+}
+
 /// The draw commands for a pane's value-axis labels, placed using `plot` and each label's measured
-/// metrics when present.
+/// metrics when present. A label under one of the `tags` is left out.
 #[expect(
     clippy::cast_possible_truncation,
     reason = "pixel positions fit an f32 to well under a pixel"
 )]
-fn value_labels_of(axis_ticks: Vec<AxisTicks>, plot: &Plot, left_width: f64) -> Vec<Command> {
+fn value_labels_of(
+    axis_ticks: Vec<AxisTicks>,
+    plot: &Plot,
+    left_width: f64,
+    tags: &[ValueTag],
+) -> Vec<Command> {
     let mut labels = Vec::new();
     for axis in axis_ticks {
         for (tick, metrics) in axis.ticks {
-            let x = value_label_x(axis.side, plot.x, left_width, metrics.as_ref());
-            let y = axis.scale.pixel_of(tick.value) as f32 + label_drop(metrics.as_ref());
+            let metrics = metrics.as_ref();
+            let tick_y = axis.scale.pixel_of(tick.value);
+            if tags
+                .iter()
+                .any(|tag| tag.covers(axis.side, tick_y, metrics))
+            {
+                continue;
+            }
+            let x = value_label_x(axis.side, plot.x, left_width, metrics);
+            let y = tick_y as f32 + label_drop(metrics);
             labels.push(label(Point::new(x, y), tick.label));
         }
     }
@@ -2687,16 +2885,57 @@ fn format_legend_piece(label: &str, value: &str) -> String {
     piece
 }
 
+/// Whether series `id` has a title that no other series on the chart has.
+fn has_own_title(reading: Reading<'_>, id: SeriesId) -> bool {
+    let Some(title) = reading.series.legend_title(id) else {
+        return false;
+    };
+    let on_chart = |series: &Series| {
+        let mut placements = series.placements.iter();
+        placements.any(|placement| placement.chart == reading.chart)
+    };
+    !reading.graph.series_in_order().any(|(other, series)| {
+        other != id && on_chart(series) && reading.series.legend_title(other) == Some(title)
+    })
+}
+
+/// The name and the detail of `title` in their paints, leaving out an empty one.
+fn title_pieces(title: &LegendTitle) -> Vec<(String, Paint)> {
+    let mut pieces = Vec::new();
+    for (part, color) in [
+        (&title.name, ColorToken::Text),
+        (&title.detail, ColorToken::TextMuted),
+    ] {
+        if !part.is_empty() {
+            pieces.push((part.clone(), color.into()));
+        }
+    }
+    pieces
+}
+
+/// The line in a series' colour before its legend title, from `start` to `length` pixels right
+/// of it.
+fn legend_mark(start: Point, length: f32, color: Paint) -> Command {
+    Command::Segments {
+        stroke: Stroke {
+            color,
+            width: Length::Token(LengthToken::LineWidth),
+            dash: Dash::SOLID,
+        },
+        segments: vec![[start, Point::new(start.x + length, start.y)]],
+    }
+}
+
 /// Appends the text commands for one series' legend `pieces` at `origin`.
 ///
 /// With `labels` and more than one piece, each piece is emitted in its own paint, spaced by the
 /// measured width of [`LEGEND_SEPARATOR`]. Without `labels`, or when the measurer gives no
 /// positive finite width for the separator or any piece before the last, all pieces join into one
-/// command in the first piece's paint.
+/// command in `joined`.
 fn push_legend_line(
     commands: &mut Vec<Command>,
     origin: Point,
-    pieces: Vec<(String, Paint)>,
+    (pieces, joined): (Vec<(String, Paint)>, Paint),
     labels: Option<LabelMeasure<'_>>,
 ) {
     let multiple = pieces
@@ -2712,14 +2951,14 @@ fn push_legend_line(
         return;
     }
     let mut iter = pieces.into_iter();
-    let Some((mut content, color)) = iter.next() else {
+    let Some((mut content, _)) = iter.next() else {
         return;
     };
     for (piece, _) in iter {
         content.push_str(LEGEND_SEPARATOR);
         content.push_str(&piece);
     }
-    commands.push(chart_text(origin, content, color));
+    commands.push(chart_text(origin, content, joined));
 }
 
 /// The origin of each piece in `pieces` along one legend line starting at `origin`, measured with

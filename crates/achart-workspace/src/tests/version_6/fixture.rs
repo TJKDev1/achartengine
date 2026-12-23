@@ -15,8 +15,9 @@ use achart_core::{
     SavedSeries, SavedStep, Series, SeriesId, SettingsLayer, Timestamp, WindowId,
 };
 use achart_view::{
-    AxisId, AxisScale, AxisSide, Chart, ChartId, ChartLayout, Direction, LayoutNode, LinkGroup,
-    Pane, PaneId, PaneLayout, Span, Split, SplitChild, SplitId, Viewport, YAxis, YRange,
+    AxisId, AxisMargins, AxisScale, AxisSide, Chart, ChartId, ChartLayout, ChartRange, Direction,
+    LayoutNode, LinkGroup, Pane, PaneId, PaneLayout, Span, Split, SplitChild, SplitId, Viewport,
+    YAxis, YRange,
 };
 
 use crate::{SavedWindow, Workspace};
@@ -36,6 +37,7 @@ pub(super) fn version_6() -> Workspace {
             (String::from("desk"), vec![0x81, 0xa1]),
             (String::from("grid"), Vec::new()),
         ]),
+        stores: crate::StoresFolder::Plugins,
     }
 }
 
@@ -351,6 +353,7 @@ fn layout() -> ChartLayout {
         side: AxisSide::Right,
         y,
         scale: AxisScale::Linear,
+        margins: AxisMargins::default(),
     };
     let panes = |y| {
         PaneLayout::new(vec![Pane {
@@ -361,12 +364,12 @@ fn layout() -> ChartLayout {
         .unwrap()
     };
     let top = Chart {
-        viewport: Some(Viewport::new(Timestamp(1), Timestamp(2)).unwrap()),
+        range: ChartRange::Fixed(Viewport::new(Timestamp(1), Timestamp(2)).unwrap()),
         panes: panes(YRange::Fixed(Span::new(f64::NAN, f64::NEG_INFINITY))),
         link: Some(LinkGroup(7)),
     };
     let bottom = Chart {
-        viewport: None,
+        range: ChartRange::All,
         panes: panes(YRange::Auto),
         link: None,
     };
@@ -397,7 +400,7 @@ fn layout() -> ChartLayout {
 /// Chart 3: one pane with an axis on the left and a hidden one.
 fn left_and_hidden() -> Chart {
     Chart {
-        viewport: None,
+        range: ChartRange::All,
         panes: PaneLayout::new(vec![Pane {
             id: PaneId(0),
             height: 1.0,
@@ -407,12 +410,14 @@ fn left_and_hidden() -> Chart {
                     side: AxisSide::Left,
                     y: YRange::Auto,
                     scale: AxisScale::Linear,
+                    margins: AxisMargins::default(),
                 },
                 YAxis {
                     id: AxisId(3),
                     side: AxisSide::Hidden,
                     y: YRange::Auto,
                     scale: AxisScale::Linear,
+                    margins: AxisMargins::default(),
                 },
             ],
         }])

@@ -226,6 +226,12 @@ impl Sessions {
         to_timestamp(self.time_at_nanos(i128::from(session_time)))
     }
 
+    /// The earliest time with session time `session_time`, which for one a gap shares with the
+    /// next open is the close before the gap.
+    pub(crate) fn end_at(&self, session_time: i64) -> Timestamp {
+        to_timestamp(self.end_at_nanos(i128::from(session_time)))
+    }
+
     /// [`Sessions::session_time`] as an `i128`, for arithmetic that mustn't overflow.
     pub(crate) fn session_nanos(&self, time: Timestamp) -> i128 {
         let opened = self

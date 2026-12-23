@@ -19,15 +19,16 @@ use achart_core::{
 };
 use achart_json::Json;
 use achart_view::{
-    AxisId, AxisScale, AxisSide, Chart, ChartId, ChartLayout, Direction, LayoutNode, LinkGroup,
-    Pane, PaneId, PaneLayout, Span, Split, SplitChild, SplitId, Viewport, YAxis, YRange,
+    AxisId, AxisMargins, AxisScale, AxisSide, Chart, ChartId, ChartLayout, ChartRange, Direction,
+    Latest, LatestError, LayoutNode, LinkGroup, Pane, PaneId, PaneLayout, Span, Split, SplitChild,
+    SplitId, Viewport, YAxis, YRange,
 };
 
 use crate::read::placement::{UNPLACED, place_drawings};
 use crate::{
     FramePosition, FrameSize, MAX_THEME_LAYER_BYTES, ReadError, ReadWarning, ReadWorkspace,
-    SavedTheme, SavedWindow, ThemeScope, ViewportProblem, WindowFrame, Workspace, check_windows,
-    check_workspace,
+    SavedTheme, SavedWindow, StoresFolder, ThemeScope, ViewportProblem, WindowFrame, Workspace,
+    check_windows, check_workspace,
 };
 
 mod placement;
@@ -48,9 +49,20 @@ pub(crate) fn workspace(json: &Json) -> Result<(u64, ReadWorkspace), ReadError> 
         6 => version_6(&root),
         7 => version_7_on(&root, Format::Seven),
         8 => version_7_on(&root, Format::Eight),
+        9 => version_9(&root),
         version => Err(ReadError::UnknownVersion { version }),
     }?;
     Ok((version, read))
+}
+
+/// Version 9 is version 8 with the name of the folder that holds the plugins' stores (ADR 0096).
+fn version_9(root: &Object<'_>) -> Result<ReadWorkspace, ReadError> {
+    let mut read = version_7_on(root, Format::Eight)?;
+    read.workspace.stores =
+        root.field("stores", "`plugins` or `stores-` and a number", |json| {
+            as_str(json).and_then(StoresFolder::from_name)
+        })?;
+    Ok(read)
 }
 
 /// Version 7 is version 6 with each layout's key a window of the graph and each of its charts'
@@ -86,6 +98,7 @@ fn version_7_on(root: &Object<'_>, format: Format) -> Result<ReadWorkspace, Read
         graph,
         windows,
         shells: optional_shells(root)?,
+        stores: StoresFolder::Plugins,
     };
     check_workspace(&workspace).map_err(ReadError::Windows)?;
     Ok(ReadWorkspace {
@@ -115,6 +128,7 @@ fn version_6(root: &Object<'_>) -> Result<ReadWorkspace, ReadError> {
         graph,
         windows,
         shells: optional_shells(root)?,
+        stores: StoresFolder::Plugins,
     };
     check_workspace(&workspace).map_err(ReadError::Windows)?;
     Ok(ReadWorkspace {
@@ -656,6 +670,7 @@ fn version_5(root: &Object<'_>) -> Result<ReadWorkspace, ReadError> {
         graph,
         windows,
         shells: optional_shells(root)?,
+        stores: StoresFolder::Plugins,
     };
     workspace.take_panels_from_owners();
     Ok(ReadWorkspace {
@@ -891,6 +906,7 @@ fn version_4(root: &Object<'_>) -> Result<ReadWorkspace, ReadError> {
             windows,
             graph,
             shells: BTreeMap::new(),
+            stores: StoresFolder::Plugins,
         },
         warnings,
     })
@@ -912,9 +928,9 @@ fn old_chart(
 ) -> Result<ReadWorkspace, ReadError> {
     let mut graph = graph(root, connection, history)?;
     let mut bad_viewports = Vec::new();
-    let chart = match root.get("viewport") {
+    let range = match root.get("viewport") {
         None | Some(Json::Null) => None,
-        Some(json) => Some(read_viewport(
+        Some(json) => Some(read_range(
             json,
             root.path("viewport"),
             ChartId(0),
@@ -925,11 +941,11 @@ fn old_chart(
         None | Some(Json::Null) => None,
         Some(_) => Some(PaneLayout::new(root.items("panes", pane)?).map_err(ReadError::Panes)?),
     };
-    let window = chart.map(|viewport| {
+    let window = range.map(|range| {
         let mut read = first_window(ChartLayout::single(
             ChartId(0),
             Chart {
-                viewport,
+                range,
                 panes: panes.unwrap_or_default(),
                 link: None,
             },
@@ -950,6 +966,7 @@ fn old_chart(
             windows,
             graph,
             shells: BTreeMap::new(),
+            stores: StoresFolder::Plugins,
         },
         warnings,
     })
@@ -1097,29 +1114,37 @@ fn port(json: &Json) -> Option<(usize, usize)> {
 pub(crate) const Y_RANGE: &str =
     "\"auto\" or {\"fixed\": {\"start\": a number, \"end\": a number}}";
 
-/// Reads a chart's `viewport` object `json` at `path`.
+/// What a [`Latest`]'s bar width must be.
+const BAR_WIDTH: &str = "a number above zero";
+/// What a [`Latest`]'s room must be.
+const ROOM: &str = "a number, at least zero";
+
+/// Reads a chart's `viewport` object `json` at `path`: the newest rows if it has a `bar_width`,
+/// and otherwise a range of times.
 ///
-/// Refuses a non-object as [`ReadError::Field`]. If the object's fields don't fit a [`Viewport`],
-/// returns `Ok(None)` and notes the problem in `bad_viewports` so the chart opens showing every
+/// Refuses a non-object as [`ReadError::Field`]. If the object's fields don't fit, returns
+/// [`ChartRange::All`] and notes the problem in `bad_viewports` so the chart opens showing every
 /// row (#369).
-fn read_viewport(
+fn read_range(
     json: &Json,
     path: String,
     chart: ChartId,
     bad_viewports: &mut Vec<BadViewport>,
-) -> Result<Option<Viewport>, ReadError> {
+) -> Result<ChartRange, ReadError> {
     let fields = Object::new(json, path)?;
-    match viewport_fields(&fields) {
-        Ok(viewport) => Ok(Some(viewport)),
-        Err((path, reason)) => {
-            bad_viewports.push(BadViewport {
-                chart,
-                path,
-                reason,
-            });
-            Ok(None)
-        }
-    }
+    let range = if fields.get("bar_width").is_some() {
+        latest_fields(&fields).map(ChartRange::Latest)
+    } else {
+        viewport_fields(&fields).map(ChartRange::Fixed)
+    };
+    Ok(range.unwrap_or_else(|(path, reason)| {
+        bad_viewports.push(BadViewport {
+            chart,
+            path,
+            reason,
+        });
+        ChartRange::All
+    }))
 }
 
 fn viewport_fields(fields: &Object<'_>) -> Result<Viewport, (String, ViewportProblem)> {
@@ -1131,6 +1156,18 @@ fn viewport_fields(fields: &Object<'_>) -> Result<Viewport, (String, ViewportPro
     };
     viewport.y = y;
     Ok(viewport)
+}
+
+fn latest_fields(fields: &Object<'_>) -> Result<Latest, (String, ViewportProblem)> {
+    let bar_width = viewport_field(fields, "bar_width", BAR_WIDTH, as_f64)?;
+    let room = viewport_field(fields, "room", ROOM, as_f64)?;
+    Latest::new(bar_width, room).map_err(|error| {
+        let (name, expected) = match error {
+            LatestError::InvalidBarWidth => ("bar_width", BAR_WIDTH),
+            LatestError::InvalidRoom => ("room", ROOM),
+        };
+        (fields.path(name), ViewportProblem::Field { expected })
+    })
 }
 
 fn viewport_field<T>(
@@ -1163,6 +1200,19 @@ fn axis(json: &Json, path: String) -> Result<YAxis, ReadError> {
         scale: axis
             .optional("scale", "\"linear\" or \"log\"", axis_scale)?
             .unwrap_or(AxisScale::Linear),
+        margins: axis
+            .optional("margins", MARGINS, axis_margins)?
+            .unwrap_or_default(),
+    })
+}
+
+pub(crate) const MARGINS: &str = "an object with the numbers \"top\" and \"bottom\"";
+
+fn axis_margins(json: &Json) -> Option<AxisMargins> {
+    let fields = Object::new(json, String::new()).ok()?;
+    Some(AxisMargins {
+        top: fields.get("top").and_then(as_f64)?,
+        bottom: fields.get("bottom").and_then(as_f64)?,
     })
 }
 
@@ -1245,10 +1295,10 @@ fn chart(
     bad_viewports: &mut Vec<BadViewport>,
 ) -> Result<LayoutNode, ReadError> {
     let id = ChartId(node.field("chart", "an unsigned integer", as_u64)?);
-    let viewport = match (node.get("viewport"), viewports) {
-        (Some(Json::Null), Viewports::RangeOrNull) => None,
+    let range = match (node.get("viewport"), viewports) {
+        (Some(Json::Null), Viewports::RangeOrNull) => ChartRange::All,
         (Some(json), Viewports::Range | Viewports::RangeOrNull) => {
-            read_viewport(json, node.path("viewport"), id, bad_viewports)?
+            read_range(json, node.path("viewport"), id, bad_viewports)?
         }
         (None, Viewports::Range) => {
             return Err(ReadError::Field {
@@ -1266,7 +1316,7 @@ fn chart(
     let panes = PaneLayout::new(node.items("panes", pane)?).map_err(ReadError::Panes)?;
     let link = node.optional("link", "an unsigned integer or null", as_u64)?;
     let chart = Chart {
-        viewport,
+        range,
         panes,
         link: link.map(LinkGroup),
     };

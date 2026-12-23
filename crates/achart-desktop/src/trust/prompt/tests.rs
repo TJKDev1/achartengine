@@ -786,7 +786,7 @@ fn each_row_shows_its_choice_in_words_and_a_filled_box_when_on() {
         .commands
         .iter()
         .filter(|command| {
-            matches!(command, Command::FillRects { color, .. }
+            matches!(command, Command::FillTriangles { color, .. }
                 if *color == Paint::Token(ColorToken::Accent))
         })
         .count();
@@ -834,6 +834,7 @@ const SPRAWLING: StaticManifest = StaticManifest {
         StaticPermission::Orders(Orders::Live),
     ],
     name: None,
+    icon: None,
 };
 
 #[test]

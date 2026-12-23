@@ -14,7 +14,7 @@ use super::super::tests::{args, ask_with, get, opened, text};
 use super::{Args, Export, Frame, export_nodes, logical_axis};
 use crate::{NewChart, Windows};
 use achart_draw::theme::Theme;
-use achart_view::{Chart, PaneLayout};
+use achart_view::{Chart, ChartRange, PaneLayout};
 
 #[test]
 fn export_shares_the_desktop_fonts_at_its_own_scale() {
@@ -202,7 +202,7 @@ fn an_undrawn_chart_checks_licences_and_capacity_before_the_gpu() {
     let new = NewChart {
         view: achart_chart::ChartView::new(),
         chart: Chart {
-            viewport: None,
+            range: ChartRange::All,
             panes: PaneLayout::default(),
             link: None,
         },

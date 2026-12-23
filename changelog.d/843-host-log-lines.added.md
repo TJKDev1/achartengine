@@ -1,0 +1,1 @@
+- **host:** `Logs::write` adds a line the host writes about a plugin to its log (#843).

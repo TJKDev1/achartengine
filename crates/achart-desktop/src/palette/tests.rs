@@ -78,6 +78,7 @@ fn rsi() -> AddPlugin {
         plugin_id: "achart.rsi".into(),
         name: "RSI".into(),
         aliases: Vec::new(),
+        input_aliases: Vec::new(),
         keywords: Vec::new(),
         manifest: achart_abi::manifest::Manifest {
             id: "achart.rsi".into(),
@@ -85,6 +86,7 @@ fn rsi() -> AddPlugin {
             roles: vec![achart_abi::manifest::Role::Compute],
             permissions: vec![Permission::Storage],
             name: None,
+            icon: None,
         },
         bundled: false,
         installed_at: Timestamp(1),
@@ -295,6 +297,7 @@ fn ran(effects: &[PaletteEffect]) -> Vec<&PaletteAction> {
             | PaletteEffect::QueryChanged { .. }
             | PaletteEffect::DisableSearchAsYouType { .. }
             | PaletteEffect::UpdatePreview { .. }
+            | PaletteEffect::PreviewRow { .. }
             | PaletteEffect::AbandonPreview
             | PaletteEffect::RunPlan { .. }
             | PaletteEffect::SubmitAsk { .. }

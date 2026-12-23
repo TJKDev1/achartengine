@@ -1290,6 +1290,7 @@ fn report_logs_what_installed_gave() {
     installed.tools = vec![achart_sdk::shell::ToolPlugin {
         plugin: "achart.trendline".into(),
         name: "Trend line".into(),
+        icon: Some("trend-line".into()),
     }];
     installed.active_tool = Some("achart.trendline".into());
     assert_eq!(
@@ -1307,7 +1308,9 @@ fn report_logs_what_installed_gave() {
         .collect();
     assert_eq!(
         logged,
-        ["tools: achart.trendline=Trend line; active: achart.trendline; shortcuts: undo=⇧⌘N"]
+        [
+            "tools: achart.trendline=Trend line trend-line; active: achart.trendline; shortcuts: undo=⇧⌘N"
+        ]
     );
 }
 

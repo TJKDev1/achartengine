@@ -26,11 +26,14 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_chart::ChartError
 impl core::panic::unwind_safe::UnwindSafe for achart_chart::ChartError
 pub enum achart_chart::Part
 pub achart_chart::Part::Background
+pub achart_chart::Part::Grid
+pub achart_chart::Part::LastPriceLine(achart_core::series::SeriesId)
 pub achart_chart::Part::Legend(achart_core::series::SeriesId)
 pub achart_chart::Part::PaneDividers
 pub achart_chart::Part::Series(achart_core::series::SeriesId)
 pub achart_chart::Part::TimeLabels
 pub achart_chart::Part::ValueLabels(achart_core::series::PaneId)
+pub achart_chart::Part::ValueTag(achart_core::series::SeriesId)
 impl achart_chart::Part
 pub const fn achart_chart::Part::series(self) -> core::option::Option<achart_core::series::SeriesId>
 impl core::clone::Clone for achart_chart::Part
@@ -107,8 +110,16 @@ pub const fn achart_chart::ChartView::show_legend(&self) -> bool
 pub fn achart_chart::ChartView::snap_to(&mut self, core::option::Option<achart_core::series::SeriesId>) -> bool
 pub fn achart_chart::ChartView::snapshot(&self) -> (Self, core::option::Option<achart_view::layout::Area>)
 pub fn achart_chart::ChartView::touched(&self) -> bool
+pub fn achart_chart::ChartView::viewport(&self, &achart_core::graph::Graph, (achart_core::chart::ChartId, &achart_view::layout::Chart), achart_view::layout::Area) -> core::option::Option<achart_view::viewport::Viewport>
+impl achart_chart::ChartView
+pub const fn achart_chart::ChartView::grid_lines(&self) -> achart_chart::GridLines
+pub fn achart_chart::ChartView::set_grid_lines(&mut self, achart_chart::GridLines) -> bool
 impl achart_chart::ChartView
 pub fn achart_chart::ChartView::inspect(&mut self, (&achart_core::graph::Graph, &mut achart_chart::SeriesInstances), (achart_core::chart::ChartId, &achart_view::layout::Chart), (achart_view::layout::Area, achart_draw::Point), (&achart_draw::theme::Theme, &dyn achart_draw::text::Measure)) -> core::result::Result<core::option::Option<achart_chart::Inspected>, achart_chart::ChartError>
+impl achart_chart::ChartView
+pub const fn achart_chart::ChartView::last_values(&self) -> achart_chart::LastValues
+pub fn achart_chart::ChartView::set_bar_time_left(&mut self, core::option::Option<core::time::Duration>) -> bool
+pub fn achart_chart::ChartView::set_last_values(&mut self, achart_chart::LastValues) -> bool
 impl core::clone::Clone for achart_chart::ChartView
 pub fn achart_chart::ChartView::clone(&self) -> Self
 impl core::default::Default for achart_chart::ChartView
@@ -141,6 +152,29 @@ impl core::marker::Unpin for achart_chart::DrawingPane
 impl core::marker::UnsafeUnpin for achart_chart::DrawingPane
 impl core::panic::unwind_safe::RefUnwindSafe for achart_chart::DrawingPane
 impl core::panic::unwind_safe::UnwindSafe for achart_chart::DrawingPane
+pub struct achart_chart::GridLines
+pub achart_chart::GridLines::horizontal: bool
+pub achart_chart::GridLines::vertical: bool
+impl core::clone::Clone for achart_chart::GridLines
+pub fn achart_chart::GridLines::clone(&self) -> Self
+impl core::cmp::Eq for achart_chart::GridLines
+impl core::cmp::PartialEq for achart_chart::GridLines
+pub fn achart_chart::GridLines::eq(&self, &Self) -> bool
+impl core::default::Default for achart_chart::GridLines
+pub fn achart_chart::GridLines::default() -> Self
+impl core::fmt::Debug for achart_chart::GridLines
+pub fn achart_chart::GridLines::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_chart::GridLines
+impl core::marker::StructuralPartialEq for achart_chart::GridLines
+impl core::marker::Forget for achart_chart::GridLines
+impl core::marker::Freeze for achart_chart::GridLines
+impl core::marker::Move for achart_chart::GridLines
+impl core::marker::Send for achart_chart::GridLines
+impl core::marker::Sync for achart_chart::GridLines
+impl core::marker::Unpin for achart_chart::GridLines
+impl core::marker::UnsafeUnpin for achart_chart::GridLines
+impl core::panic::unwind_safe::RefUnwindSafe for achart_chart::GridLines
+impl core::panic::unwind_safe::UnwindSafe for achart_chart::GridLines
 pub struct achart_chart::Inspected
 pub achart_chart::Inspected::command: achart_draw::Command
 pub achart_chart::Inspected::part: achart_chart::Part
@@ -161,6 +195,51 @@ impl core::marker::Unpin for achart_chart::Inspected
 impl core::marker::UnsafeUnpin for achart_chart::Inspected
 impl core::panic::unwind_safe::RefUnwindSafe for achart_chart::Inspected
 impl core::panic::unwind_safe::UnwindSafe for achart_chart::Inspected
+pub struct achart_chart::LastValues
+pub achart_chart::LastValues::line: bool
+pub achart_chart::LastValues::tags: bool
+impl core::clone::Clone for achart_chart::LastValues
+pub fn achart_chart::LastValues::clone(&self) -> Self
+impl core::cmp::Eq for achart_chart::LastValues
+impl core::cmp::PartialEq for achart_chart::LastValues
+pub fn achart_chart::LastValues::eq(&self, &Self) -> bool
+impl core::default::Default for achart_chart::LastValues
+pub fn achart_chart::LastValues::default() -> Self
+impl core::fmt::Debug for achart_chart::LastValues
+pub fn achart_chart::LastValues::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_chart::LastValues
+impl core::marker::StructuralPartialEq for achart_chart::LastValues
+impl core::marker::Forget for achart_chart::LastValues
+impl core::marker::Freeze for achart_chart::LastValues
+impl core::marker::Move for achart_chart::LastValues
+impl core::marker::Send for achart_chart::LastValues
+impl core::marker::Sync for achart_chart::LastValues
+impl core::marker::Unpin for achart_chart::LastValues
+impl core::marker::UnsafeUnpin for achart_chart::LastValues
+impl core::panic::unwind_safe::RefUnwindSafe for achart_chart::LastValues
+impl core::panic::unwind_safe::UnwindSafe for achart_chart::LastValues
+pub struct achart_chart::LegendTitle
+pub achart_chart::LegendTitle::detail: alloc::string::String
+pub achart_chart::LegendTitle::name: alloc::string::String
+impl core::clone::Clone for achart_chart::LegendTitle
+pub fn achart_chart::LegendTitle::clone(&self) -> Self
+impl core::cmp::Eq for achart_chart::LegendTitle
+impl core::cmp::PartialEq for achart_chart::LegendTitle
+pub fn achart_chart::LegendTitle::eq(&self, &Self) -> bool
+impl core::default::Default for achart_chart::LegendTitle
+pub fn achart_chart::LegendTitle::default() -> Self
+impl core::fmt::Debug for achart_chart::LegendTitle
+pub fn achart_chart::LegendTitle::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_chart::LegendTitle
+impl core::marker::Forget for achart_chart::LegendTitle
+impl core::marker::Freeze for achart_chart::LegendTitle
+impl core::marker::Move for achart_chart::LegendTitle
+impl core::marker::Send for achart_chart::LegendTitle
+impl core::marker::Sync for achart_chart::LegendTitle
+impl core::marker::Unpin for achart_chart::LegendTitle
+impl core::marker::UnsafeUnpin for achart_chart::LegendTitle
+impl core::panic::unwind_safe::RefUnwindSafe for achart_chart::LegendTitle
+impl core::panic::unwind_safe::UnwindSafe for achart_chart::LegendTitle
 pub struct achart_chart::NativeSeries
 impl achart_chart::NativeSeries
 pub fn achart_chart::NativeSeries::new(alloc::boxed::Box<dyn achart_series::series::Series>, achart_chart::DecodeSettings) -> Self
@@ -225,10 +304,12 @@ pub fn achart_chart::SeriesInstances::cancel_drag(&mut self, achart_core::series
 pub fn achart_chart::SeriesInstances::drag(&mut self, achart_core::series::SeriesId, alloc::vec::Vec<u8>)
 pub fn achart_chart::SeriesInstances::drop_kind(&mut self, &str)
 pub fn achart_chart::SeriesInstances::end_frame(&mut self)
+pub fn achart_chart::SeriesInstances::legend_title(&self, achart_core::series::SeriesId) -> core::option::Option<&achart_chart::LegendTitle>
 pub fn achart_chart::SeriesInstances::new() -> Self
 pub fn achart_chart::SeriesInstances::release(&mut self, &mut achart_core::graph::Graph, achart_core::series::SeriesId) -> core::result::Result<bool, achart_core::series::SeriesError>
 pub fn achart_chart::SeriesInstances::release_with_version(&mut self, &mut achart_core::graph::Graph, achart_core::series::SeriesId, core::option::Option<u32>) -> core::result::Result<bool, achart_core::series::SeriesError>
 pub fn achart_chart::SeriesInstances::set_clock(&mut self, achart_chart::Clock, u64)
+pub fn achart_chart::SeriesInstances::set_legend_titles(&mut self, alloc::vec::Vec<(achart_core::series::SeriesId, achart_chart::LegendTitle)>)
 pub fn achart_chart::SeriesInstances::take_problems(&mut self) -> alloc::vec::Vec<achart_chart::SeriesProblem>
 impl core::default::Default for achart_chart::SeriesInstances
 pub fn achart_chart::SeriesInstances::default() -> Self

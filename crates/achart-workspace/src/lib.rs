@@ -16,12 +16,13 @@
 //!
 //! # Format
 //!
-//! Version 8 looks like this, shortened; `fixtures/version-8.json` has every member and every
+//! Version 9 looks like this, shortened; `fixtures/version-9.json` has every member and every
 //! kind of edit:
 //!
 //! ```json
 //! {
-//!   "version": 8,
+//!   "version": 9,
+//!   "stores": "plugins",
 //!   "seed": 7,
 //!   "nodes": [
 //!     {
@@ -154,13 +155,19 @@
 //!   `{"fixed": {"start": 0.0, "end": 1.0}}`. An axis on a log scale has `"scale": "log"`; a
 //!   linear axis leaves `scale` out, and a read takes a missing `scale` or `"linear"` as linear.
 //!   Only version 6 files have it, though every version's reader accepts it.
+//! - An axis with margins has `"margins": {"top": 0.8, "bottom": 0.0}`, shares of its pane's height
+//!   ([`AxisMargins`](achart_view::AxisMargins), #838), with both members. An axis without
+//!   margins omits it. It joined version 8 without a bump, as ADR 0066 allows an optional member
+//!   before the first release: an older engine reads past it and spreads the axis over its whole
+//!   pane.
 //! - `layouts` are the app's windows (ADR 0066), each with its key in `window` and its
 //!   [`ChartLayout`] in `layout` (ADR 0051): a chart, with `chart` its id, or a split, with
 //!   `split` its id, its `direction` (`"left-to-right"` or `"top-to-bottom"`) and its
 //!   `children`, each a `share` and a `node`. A chart has its viewport and panes and its `link`
 //!   group, `null` when it has none. A `null` viewport shows every row, with new rows coming
-//!   into view. A viewport object whose range is empty or whose fields don't fit reads as `None`
-//!   and is listed in [`ReadWorkspace::warnings`] instead of failing the file (#369). `layouts`
+//!   into view. `{"bar_width", "room"}` shows the newest rows at that width, and
+//!   `{"start", "end", "y"}` shows that range. An object that fits neither shows every row and is
+//!   listed in [`ReadWorkspace::warnings`] instead of failing the file (#369). `layouts`
 //!   is empty in a workspace without a chart, such as a headless run. They
 //!   are written in the order of their keys and read in any order. Each key is below 2^53,
 //!   names one window and is the id of the graph's window, and each chart id is the graph's chart
@@ -182,7 +189,7 @@
 //!   chart or a panel. Version 5 lists each window's node ids in `panels`. Reading version 5
 //!   turns its panels into owners and adds each window that has one to the graph's windows
 //!   under its key. It drops a panel whose node isn't saved, then a window left with nothing,
-//!   and a save writes version 8 (ADR 0066).
+//!   and a save writes the current version (ADR 0066).
 //! - A window's and a chart's theme layers (ADR 0060) are settings layers of the graph, with the
 //!   plugin id [`THEME_PLUGIN`], the window's or the chart's scope and the variant `all`, as
 //!   [`ThemeScope::key`] makes the key, at settings version [`THEME_LAYER_VERSION`]. Their
@@ -266,6 +273,10 @@
 //! - Version 7 adds a drawing's `placement` to version 6. A host drops each series' placement
 //!   and each drawing on a pane its chart's layout doesn't have, and reports them
 //!   ([`Workspace::drop_missing_panes`]).
+//! - Version 9 adds `stores` to version 8: the folder beside the file with the plugins' stores,
+//!   `"plugins"` or `"stores-<number>"` ([`StoresFolder`], ADR 0096). In versions 1 to 8 it is
+//!   always `plugins`. An older engine would look there and find other stores or none, so the
+//!   format version goes up and it refuses the file.
 
 #![no_std]
 
@@ -273,6 +284,7 @@ extern crate alloc;
 
 mod read;
 pub mod share;
+mod stores;
 mod theme;
 pub mod toml;
 mod write;
@@ -286,6 +298,7 @@ use achart_core::{DroppedDrawing, Missing, NodeId, Owner, SavedGraph, Unplaced, 
 use achart_view::{ChartId, ChartLayout, ChartLayoutError, LayoutError, PaneId};
 
 pub use achart_json::SyntaxError;
+pub use stores::StoresFolder;
 pub use theme::{MAX_THEME_LAYER_BYTES, THEME_LAYER_VERSION, THEME_PLUGIN, ThemeScope};
 
 /// Version of this crate, as set in `Cargo.toml`.
@@ -293,7 +306,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The format version [`Workspace::to_json`] writes. [`Workspace::from_json`] reads this one
 /// and every one before it.
-pub const FORMAT_VERSION: u64 = 8;
+pub const FORMAT_VERSION: u64 = 9;
 
 /// Everything `workspace.json` holds.
 #[derive(Clone, Debug, PartialEq)]
@@ -307,6 +320,8 @@ pub struct Workspace {
     /// Each shell's state, by the shell's id, in the bytes the shell gave (#309). Nothing in
     /// the engine writes one yet, and a load keeps those it reads.
     pub shells: BTreeMap<String, Vec<u8>>,
+    /// The folder with the plugins' stores. The host that writes the file picks it.
+    pub stores: StoresFolder,
 }
 
 /// A window as `workspace.json` keeps it: its key, its charts and its panels.
@@ -711,9 +726,8 @@ impl Workspace {
     /// becomes the graph's, and each of its layouts' charts gets a new id in the graph
     /// (ADR 0066).
     ///
-    /// A chart's viewport object whose range is empty or whose fields don't fit reads as `None`
-    /// (showing every row) and is listed in [`ReadWorkspace::warnings`] instead of failing the
-    /// file (#369).
+    /// A chart whose viewport object doesn't fit shows every row and is listed in
+    /// [`ReadWorkspace::warnings`] instead of failing the file (#369).
     ///
     /// # Errors
     ///

@@ -128,6 +128,7 @@ fn plugin_node_in_sends_a_panel_to_plugin_panel_in() {
         roles: &[Role::Panel],
         permissions: &[],
         name: None,
+        icon: None,
     };
     let bytes = PANEL.encode::<{ PANEL.encoded_len() }>().unwrap();
     let wasm = with_section(&sma_wasm(), manifest::SECTION, &bytes).unwrap();
@@ -310,6 +311,7 @@ fn plugin_node_in_sends_a_shell_to_plugin_shell_in() {
         roles: &[Role::Shell],
         permissions: &[],
         name: None,
+        icon: None,
     };
     let bytes = SHELL.encode::<{ SHELL.encoded_len() }>().unwrap();
     let wasm = with_section(&sma_wasm(), manifest::SECTION, &bytes).unwrap();
@@ -339,6 +341,7 @@ fn a_plugin_runs_under_the_manifest_with_section_gives_it() {
         roles: &[Role::Compute],
         permissions: &[],
         name: None,
+        icon: None,
     };
     let bytes = NEXT.encode::<{ NEXT.encoded_len() }>().unwrap();
     let wasm = with_section(&sma_wasm(), manifest::SECTION, &bytes).unwrap();
@@ -482,7 +485,8 @@ fn the_plugin_carries_the_manifest_its_macro_wrote() {
             version: env!("CARGO_PKG_VERSION").into(),
             roles: vec![Role::Compute],
             permissions: Vec::new(),
-            name: None,
+            name: Some("SMA".into()),
+            icon: None,
         }),
         "every crate in the workspace shares its version"
     );

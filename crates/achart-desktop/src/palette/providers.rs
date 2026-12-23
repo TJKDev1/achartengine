@@ -312,6 +312,7 @@ impl PaletteProviders {
             }
             PaletteEffect::Activate(_)
             | PaletteEffect::UpdatePreview { .. }
+            | PaletteEffect::PreviewRow { .. }
             | PaletteEffect::AbandonPreview
             | PaletteEffect::RunPlan { .. }
             | PaletteEffect::SymbolSearchChanged(_)

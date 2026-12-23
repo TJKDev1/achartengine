@@ -71,30 +71,57 @@ fn a_tag_is_outlined_around_its_word() {
     let commands = last(&panel);
     let (origin, size, ..) = text_of(&commands, "Required").unwrap();
     let pad = theme.length(LengthToken::SmallSpace);
-    let outlines: Vec<Rect> = commands
+    let borders: Vec<&[Point]> = commands
         .iter()
         .filter_map(|command| match command {
-            Command::StrokeRects { rects, .. } => Some(rects.clone()),
+            Command::Polyline { points, .. } => Some(points.as_slice()),
             Command::FillRects { .. }
             | Command::FillTriangles { .. }
             | Command::Segments { .. }
-            | Command::Polyline { .. }
+            | Command::StrokeRects { .. }
             | Command::Text { .. }
             | Command::Shadow { .. }
             | Command::Clip { .. } => None,
         })
-        .flatten()
         .collect();
-    // `Halves`: "Required" is 8 half-sizes wide, its ascent 0.75 and its height 1 size.
-    assert_eq!(
-        outlines,
-        [Rect {
-            x: origin.x - pad,
-            y: origin.y - 0.75 * size - pad / 2.0,
-            width: 4.0 * size + 2.0 * pad,
-            height: size + pad,
-        }],
-        "one outline, around Required only"
+    let [border] = borders.as_slice() else {
+        panic!("one border, around Required only: {commands:?}");
+    };
+    // `Halves`: "Required" is 8 half-sizes wide, its ascent 0.75 and its height 1 size. The
+    // line's middle is half its width inside the tag's edge.
+    let inset = theme.length(LengthToken::ThinLineWidth) / 2.0;
+    let (left, top) = (origin.x - pad, origin.y - 0.75 * size - pad / 2.0);
+    let expected = Rect {
+        x: left + inset,
+        y: top + inset,
+        width: 4.0 * size + 2.0 * pad - 2.0 * inset,
+        height: size + pad - 2.0 * inset,
+    };
+    assert_bounds(border, expected, "the tag's border");
+}
+
+/// Checks that `points` reach each edge of `expected` and no further.
+fn assert_bounds(points: &[Point], expected: Rect, what: &str) {
+    let bounds = |along: fn(&Point) -> f32| {
+        points
+            .iter()
+            .map(along)
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), at| {
+                (low.min(at), high.max(at))
+            })
+    };
+    let ((left, right), (top, bottom)) = (bounds(|p| p.x), bounds(|p| p.y));
+    let edges = [
+        (left, expected.x),
+        (top, expected.y),
+        (right, expected.x + expected.width),
+        (bottom, expected.y + expected.height),
+    ];
+    assert!(
+        edges
+            .iter()
+            .all(|(edge, wanted)| (edge - wanted).abs() < 1e-3),
+        "{what} is {edges:?}, as (edge, expected) pairs"
     );
 }
 
@@ -140,7 +167,7 @@ fn a_button_is_filled_and_its_label_drawn_over_the_fill() {
     let commands = last(&panel);
     let added = commands.as_slice();
     let [
-        Command::FillRects { color, rects },
+        Command::FillTriangles { color, triangles },
         Command::Text {
             content,
             color: ink,
@@ -151,7 +178,7 @@ fn a_button_is_filled_and_its_label_drawn_over_the_fill() {
         panic!("a fill and the label: {added:?}");
     };
     assert_eq!(*color, Paint::Token(ColorToken::Danger), "the fill");
-    assert_eq!(rects.as_slice(), [rect], "over the button");
+    assert_bounds(triangles.as_flattened(), rect, "the fill over the button");
     assert_eq!(content, "Remove", "the label");
     assert_eq!(*ink, Paint::Token(ColorToken::OnAccent), "in the ink");
 
@@ -163,7 +190,7 @@ fn a_button_is_filled_and_its_label_drawn_over_the_fill() {
     );
     assert!(matches!(
         last(&disabled).as_slice(),
-        [Command::StrokeRects { .. }, Command::Text { .. }]
+        [Command::Polyline { .. }, Command::Text { .. }]
     ));
 }
 
@@ -180,20 +207,18 @@ fn a_bullet_has_a_dot_beside_its_text() {
     let size = (font * 0.4).round();
     let gap = theme.length(LengthToken::SmallSpace) * 2.0;
     let (origin, ..) = text_of(&commands, "Bars go").unwrap();
-    let Some(Command::FillRects { color, rects }) = commands.first() else {
+    let Some(Command::FillTriangles { color, triangles }) = commands.first() else {
         panic!("the dot first: {commands:?}");
     };
     assert_eq!(*color, Paint::Token(ColorToken::Danger), "the dot's colour");
-    assert_eq!(
-        rects.as_slice(),
-        [Rect {
-            x: 0.0,
-            y: origin.y - font * 0.3 - size / 2.0,
-            width: size,
-            height: size,
-        }],
-        "the dot"
-    );
+    let expected = Rect {
+        x: 0.0,
+        // Rounded shapes lie on whole pixels.
+        y: (origin.y - font * 0.3 - size / 2.0).round(),
+        width: size,
+        height: size,
+    };
+    assert_bounds(triangles.as_flattened(), expected, "the dot");
     let ring = panel.lengths.length(LengthToken::FocusWidth);
     assert_eq!(
         (origin.x - ring).to_bits(),

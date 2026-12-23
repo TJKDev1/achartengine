@@ -426,8 +426,39 @@ impl Icon {
         circles: &[],
     });
 
+    /// Two candles: a candlestick chart. [`Icon::SYMBOL`] is the similar icon for a market symbol.
+    pub const CANDLES: Self = Self(&Drawing {
+        name: "candles",
+        lines: &[
+            &[g(5.0, 2.0), g(5.0, 14.0)],
+            &[
+                g(3.5, 5.0),
+                g(6.5, 5.0),
+                g(6.5, 10.0),
+                g(3.5, 10.0),
+                g(3.5, 5.0),
+            ],
+            &[g(11.0, 4.0), g(11.0, 13.0)],
+            &[
+                g(9.5, 6.0),
+                g(12.5, 6.0),
+                g(12.5, 10.0),
+                g(9.5, 10.0),
+                g(9.5, 6.0),
+            ],
+        ],
+        circles: &[],
+    });
+    // The mocks have no icon for a line chart, so its points are ours.
+    /// A line that rises, dips and rises again: a line chart.
+    pub const LINE: Self = Self(&Drawing {
+        name: "line",
+        lines: &[&[g(2.0, 11.5), g(6.0, 6.5), g(9.5, 9.5), g(14.0, 4.0)]],
+        circles: &[],
+    });
+
     /// Every icon, in the order they are declared.
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 31] = [
         Self::SEARCH,
         Self::RUN,
         Self::SYMBOL,
@@ -457,12 +488,23 @@ impl Icon {
         Self::BRUSH,
         Self::RULER,
         Self::MAGNET,
+        Self::CANDLES,
+        Self::LINE,
     ];
 
     /// The icon's name, such as `search`, unique in the set.
     #[must_use]
     pub const fn name(self) -> &'static str {
         self.0.name
+    }
+
+    /// The icon called `name`, such as the one a plugin's manifest names, or `None` if this
+    /// version of the set has no such icon, as when the plugin was built with a newer one.
+    ///
+    /// It links every icon's drawing, so a plugin that knows its icons uses the constants.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|icon| icon.name() == name)
     }
 
     /// The commands that draw the icon in `square`, in `color` with `width.icon` lines.

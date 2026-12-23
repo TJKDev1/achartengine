@@ -17,9 +17,9 @@ use achart_core::{
     SavedStep, Schema, Series, SeriesId, SettingsLayer, Timestamp, WindowId,
 };
 use achart_view::{
-    AxisId, AxisScale, AxisSide, Chart, ChartId, ChartLayout, ChartLayoutError, Direction,
-    LayoutError, LayoutNode, LinkGroup, Pane, PaneId, PaneLayout, Place, Span, Split, SplitChild,
-    SplitId, Viewport, YAxis, YRange,
+    AxisId, AxisMargins, AxisScale, AxisSide, Chart, ChartId, ChartLayout, ChartLayoutError,
+    ChartRange, Direction, LayoutError, LayoutNode, LinkGroup, Pane, PaneId, PaneLayout, Place,
+    Span, Split, SplitChild, SplitId, Viewport, YAxis, YRange,
 };
 
 use crate::{
@@ -126,12 +126,14 @@ fn layout() -> PaneLayout {
                     side: AxisSide::Right,
                     y: YRange::Auto,
                     scale: AxisScale::Linear,
+                    margins: AxisMargins::default(),
                 },
                 YAxis {
                     id: AxisId(8),
                     side: AxisSide::Hidden,
                     y: YRange::Fixed(Span::new(0.0, 1000.0)),
                     scale: AxisScale::Linear,
+                    margins: AxisMargins::default(),
                 },
             ],
         },
@@ -143,6 +145,7 @@ fn layout() -> PaneLayout {
                 side: AxisSide::Left,
                 y: YRange::Auto,
                 scale: AxisScale::Linear,
+                margins: AxisMargins::default(),
             }],
         },
     ])
@@ -192,6 +195,7 @@ fn saved_chart() -> (Graph, Workspace) {
         graph: graph.save(),
         windows,
         shells: BTreeMap::from([(String::from("a \"b\""), vec![0x00, 0xff])]),
+        stores: crate::StoresFolder::Plugins,
     };
     (graph, workspace)
 }
@@ -250,7 +254,7 @@ fn saved_windows(graph: &mut Graph, panels: [NodeId; 2]) -> Vec<SavedWindow> {
     let mut charts = ChartLayout::single(
         top,
         Chart {
-            viewport: Some(viewport),
+            range: ChartRange::Fixed(viewport),
             panes: layout(),
             link: Some(LinkGroup(1)),
         },
@@ -259,7 +263,7 @@ fn saved_windows(graph: &mut Graph, panels: [NodeId; 2]) -> Vec<SavedWindow> {
     let old = first.panes.set_axis_scale(AxisId(9), AxisScale::Log);
     assert_eq!(old, Ok(AxisScale::Linear), "the scale it had");
     let second = Chart {
-        viewport: None,
+        range: ChartRange::All,
         panes: PaneLayout::default(),
         link: None,
     };
@@ -283,7 +287,7 @@ fn saved_windows(graph: &mut Graph, panels: [NodeId; 2]) -> Vec<SavedWindow> {
     let other = ChartLayout::single(
         add_chart(graph, 0, ""),
         Chart {
-            viewport: Some(Viewport::new(Timestamp(0), Timestamp(5)).unwrap()),
+            range: ChartRange::Fixed(Viewport::new(Timestamp(0), Timestamp(5)).unwrap()),
             panes: PaneLayout::default(),
             link: Some(LinkGroup(1)),
         },
@@ -321,6 +325,34 @@ fn only_a_log_axis_writes_its_scale() {
         Workspace::from_json(&spelled_out),
         Workspace::from_json(&text),
         "\"linear\" reads as a missing scale"
+    );
+}
+
+#[test]
+fn only_an_axis_with_margins_writes_them() {
+    let (_, mut workspace) = saved_chart();
+    assert!(
+        !workspace.to_json().contains("margins"),
+        "no axis has margins yet"
+    );
+    let layout = workspace.windows[1].layout.as_mut().unwrap();
+    let (id, _) = layout.charts()[0];
+    let panes = &mut layout.chart_mut(id).unwrap().panes;
+    let axis = panes.panes()[0].axes[0];
+    let margins = AxisMargins {
+        top: 0.8,
+        bottom: 0.05,
+    };
+    panes.set_axis(YAxis { margins, ..axis }).unwrap();
+    let text = workspace.to_json();
+    assert_eq!(text.matches("margins").count(), 1, "{text}");
+    assert_eq!(Workspace::from_json(&text), Ok(clean(workspace)), "{text}");
+
+    let no_room = text.replace(r#""top": 0.8"#, r#""top": 0.95"#);
+    assert_ne!(no_room, text, "the saved top margin was replaced");
+    assert_eq!(
+        Workspace::from_json(&no_room),
+        Err(ReadError::Panes(LayoutError::InvalidMargins(axis.id)))
     );
 }
 
@@ -594,11 +626,12 @@ fn version_3_still_opens() {
             history: fixture_history(),
         },
         windows: vec![first_chart(Chart {
-            viewport: None,
+            range: ChartRange::All,
             panes: PaneLayout::default(),
             link: None,
         })],
         shells: BTreeMap::new(),
+        stores: crate::StoresFolder::Plugins,
     };
     assert_eq!(Workspace::from_json(text), Ok(clean(expected)));
 }
@@ -803,6 +836,12 @@ fn version_1_has_only_forward_edges() {
     );
 }
 
+fn sma_of(period: i64) -> Settings {
+    Settings::new()
+        .with("column", "close")
+        .with("period", period)
+}
+
 #[test]
 fn version_1_still_opens() {
     // This file is frozen: a later format version must still read it to the same workspace.
@@ -813,9 +852,7 @@ fn version_1_still_opens() {
         .with("missing", f64::NAN)
         .with("start", 100.0)
         .with("symbol", "BTC-USD");
-    let sma_settings = Settings::new()
-        .with("column", "close")
-        .with("period", 20_i64);
+    let sma_settings = sma_of(20);
     let mut viewport = Viewport::new(Timestamp(-5), Timestamp(86_400_000_000_000)).unwrap();
     viewport.y = YRange::Fixed(Span::new(0.5, f64::INFINITY));
     let expected = Workspace {
@@ -860,11 +897,12 @@ fn version_1_still_opens() {
             history: SavedHistory::default(),
         },
         windows: vec![first_chart(Chart {
-            viewport: Some(viewport),
+            range: ChartRange::Fixed(viewport),
             panes: layout(),
             link: None,
         })],
         shells: BTreeMap::new(),
+        stores: crate::StoresFolder::Plugins,
     };
     assert_eq!(Workspace::from_json(text), Ok(clean(expected)));
 }
@@ -1001,7 +1039,7 @@ fn written_redo() -> Vec<SavedEdit> {
 /// the left and hidden.
 fn written_layout() -> ChartLayout {
     let first = Chart {
-        viewport: Some(Viewport::new(Timestamp(1), Timestamp(2)).unwrap()),
+        range: ChartRange::Fixed(Viewport::new(Timestamp(1), Timestamp(2)).unwrap()),
         panes: PaneLayout::new(vec![Pane {
             id: PaneId(0),
             height: 1.0,
@@ -1010,13 +1048,14 @@ fn written_layout() -> ChartLayout {
                 side: AxisSide::Right,
                 y: YRange::Fixed(Span::new(f64::NAN, f64::NEG_INFINITY)),
                 scale: AxisScale::Linear,
+                margins: AxisMargins::default(),
             }],
         }])
         .unwrap(),
         link: Some(LinkGroup(7)),
     };
     let second = Chart {
-        viewport: None,
+        range: ChartRange::All,
         panes: PaneLayout::default(),
         link: None,
     };
@@ -1062,7 +1101,7 @@ fn written_layout() -> ChartLayout {
 /// A chart with one pane, with a log axis on the left and a hidden one.
 fn left_axis() -> Chart {
     Chart {
-        viewport: None,
+        range: ChartRange::All,
         panes: PaneLayout::new(vec![Pane {
             id: PaneId(0),
             height: 1.0,
@@ -1072,12 +1111,14 @@ fn left_axis() -> Chart {
                     side: AxisSide::Left,
                     y: YRange::Auto,
                     scale: AxisScale::Log,
+                    margins: AxisMargins::default(),
                 },
                 YAxis {
                     id: AxisId(3),
                     side: AxisSide::Hidden,
                     y: YRange::Auto,
                     scale: AxisScale::Linear,
+                    margins: AxisMargins::default(),
                 },
             ],
         }])
@@ -1136,6 +1177,7 @@ fn written_workspace() -> Workspace {
             (String::from("grid"), Vec::new()),
             (String::from("desk"), vec![0x81, 0xa1]),
         ]),
+        stores: crate::StoresFolder::Plugins,
     }
 }
 
@@ -1285,7 +1327,7 @@ fn written_series() -> Vec<SavedSeries> {
 #[test]
 fn the_writer_writes_no_theme_member() {
     let written = written_workspace().to_json();
-    assert!(written.starts_with("{\n  \"version\": 8,"), "{written}");
+    assert!(written.starts_with("{\n  \"version\": 9,"), "{written}");
     assert!(!written.contains("\"theme\""), "{written}");
     assert!(
         written.contains("\"key\": \"12:achart.theme,6:window,1:4,3:all,\""),
@@ -1324,6 +1366,7 @@ fn settings_keep_their_types_and_bits() {
         },
         windows: Vec::new(),
         shells: BTreeMap::new(),
+        stores: crate::StoresFolder::Plugins,
     };
     let read = read_clean(&workspace.to_json());
     assert_eq!(read, workspace, "the same bytes come back");
@@ -1367,6 +1410,7 @@ fn settings_that_arent_canonical_are_kept_as_bytes() {
             },
             windows: Vec::new(),
             shells: BTreeMap::new(),
+            stores: crate::StoresFolder::Plugins,
         };
         let text = workspace.to_json();
         assert!(text.contains("settings_msgpack"), "{case}: {text}");
@@ -1619,6 +1663,18 @@ const BAD_VALUES: &[BadValue] = &[
         expected: "\"linear\" or \"log\"",
     },
     BadValue {
+        part: r#""side": "left", "y": "auto""#,
+        by: r#""side": "left", "y": "auto", "margins": {"top": 0.8}"#,
+        path: "windows[0].layout.children[0].node.panes[0].axes[0].margins",
+        expected: super::read::MARGINS,
+    },
+    BadValue {
+        part: r#""side": "left", "y": "auto""#,
+        by: r#""side": "left", "y": "auto", "margins": {"top": "a lot", "bottom": 0}"#,
+        path: "windows[0].layout.children[0].node.panes[0].axes[0].margins",
+        expected: super::read::MARGINS,
+    },
+    BadValue {
         part: r#""viewport": {"start": 0, "end": 1, "y": "auto"},"#,
         by: "",
         path: "windows[0].layout.children[0].node.viewport",
@@ -1846,10 +1902,12 @@ fn version_4_opens_as_window_0() {
         .as_ref()
         .unwrap()
         .charts();
-    let viewports: Vec<_> = charts.iter().map(|(_, chart)| chart.viewport).collect();
+    let ranges: Vec<_> = charts.iter().map(|(_, chart)| chart.range).collect();
     assert_eq!(
-        viewports,
-        [Some(Viewport::new(Timestamp(0), Timestamp(1)).unwrap())],
+        ranges,
+        [ChartRange::Fixed(
+            Viewport::new(Timestamp(0), Timestamp(1)).unwrap()
+        )],
         "its chart's range"
     );
 }
@@ -1904,8 +1962,8 @@ fn only_version_5_shows_every_row_with_a_null_viewport() {
             .unwrap()
             .chart(ChartId(2))
             .unwrap()
-            .viewport,
-        None,
+            .range,
+        ChartRange::All,
         "version 5"
     );
 }
@@ -2035,8 +2093,8 @@ fn read_errors_say_what_is_wrong() {
             "workspace.json isn't JSON: expected a value at byte 4",
         ),
         (
-            ReadError::UnknownVersion { version: 9 },
-            "workspace.json has format version 9, and this engine reads format versions 1 up to 8",
+            ReadError::UnknownVersion { version: 10 },
+            "workspace.json has format version 10, and this engine reads format versions 1 up to 9",
         ),
         (
             ReadError::Field {
@@ -2156,11 +2214,14 @@ fn the_base_layout_reads_as_written() {
         .charts()
         .iter()
         .map(|(id, chart)| {
+            let ChartRange::Fixed(viewport) = chart.range else {
+                panic!("chart {} has a range of times", id.0);
+            };
             (
                 id.0,
                 chart.link,
                 graph.charts.get(id).unwrap().symbol.as_str(),
-                chart.viewport.unwrap().end().0,
+                viewport.end().0,
             )
         })
         .collect();
@@ -2197,7 +2258,7 @@ fn version_3_opens_as_one_chart() {
     let viewport = Viewport::new(Timestamp(0), Timestamp(1)).unwrap();
     let one = |panes| {
         vec![first_chart(Chart {
-            viewport: Some(viewport),
+            range: ChartRange::Fixed(viewport),
             panes,
             link: None,
         })]
@@ -2212,6 +2273,7 @@ fn version_3_opens_as_one_chart() {
             side: AxisSide::Left,
             y: YRange::Auto,
             scale: AxisScale::Linear,
+            margins: AxisMargins::default(),
         }],
     }])
     .unwrap();
@@ -2257,11 +2319,12 @@ fn version_4_still_opens() {
     // This file is frozen: a later format version must still read it to the same workspace.
     let text = include_str!("../fixtures/version-4.json");
     let read = read_clean(text);
-    let viewport = |start, end| Some(Viewport::new(Timestamp(start), Timestamp(end)).unwrap());
-    let chart = |id, viewport, link: Option<u64>| LayoutNode::Chart {
+    let range =
+        |start, end| ChartRange::Fixed(Viewport::new(Timestamp(start), Timestamp(end)).unwrap());
+    let chart = |id, range, link: Option<u64>| LayoutNode::Chart {
         id: ChartId(id),
         chart: Chart {
-            viewport,
+            range,
             panes: PaneLayout::default(),
             link: link.map(LinkGroup),
         },
@@ -2274,11 +2337,11 @@ fn version_4_still_opens() {
         children: vec![
             SplitChild {
                 share: 1.0,
-                node: chart(1, viewport(0, 86_400_000_000_000), Some(1)),
+                node: chart(1, range(0, 86_400_000_000_000), Some(1)),
             },
             SplitChild {
                 share: 1.5,
-                node: chart(2, Some(fixed), None),
+                node: chart(2, ChartRange::Fixed(fixed), None),
             },
         ],
     });
@@ -2288,7 +2351,7 @@ fn version_4_still_opens() {
         children: vec![
             SplitChild {
                 share: 2.0,
-                node: chart(0, viewport(0, 3_600_000_000_000), Some(1)),
+                node: chart(0, range(0, 3_600_000_000_000), Some(1)),
             },
             SplitChild {
                 share: 1.0,
@@ -2322,7 +2385,7 @@ fn version_5_still_opens() {
     let text = include_str!("../fixtures/version-5.json");
     let read = read_clean(text);
     let hour = Viewport::new(Timestamp(0), Timestamp(3_600_000_000_000)).unwrap();
-    let single = ChartLayout::single(ChartId(0), fixture_chart(Some(hour), Some(1)));
+    let single = ChartLayout::single(ChartId(0), fixture_chart(ChartRange::Fixed(hour), Some(1)));
     assert_eq!(
         read.windows,
         [
@@ -2359,9 +2422,9 @@ fn version_5_still_opens() {
 }
 
 /// A chart of the version 5 fixture.
-fn fixture_chart(viewport: Option<Viewport>, link: Option<u64>) -> Chart {
+fn fixture_chart(range: ChartRange, link: Option<u64>) -> Chart {
     Chart {
-        viewport,
+        range,
         panes: PaneLayout::default(),
         link: link.map(LinkGroup),
     }
@@ -2379,14 +2442,14 @@ fn fixture_split() -> ChartLayout {
                 share: 2.0,
                 node: LayoutNode::Chart {
                     id: ChartId(1),
-                    chart: fixture_chart(None, Some(1)),
+                    chart: fixture_chart(ChartRange::All, Some(1)),
                 },
             },
             SplitChild {
                 share: 1.0,
                 node: LayoutNode::Chart {
                     id: ChartId(2),
-                    chart: fixture_chart(Some(fixed), None),
+                    chart: fixture_chart(ChartRange::Fixed(fixed), None),
                 },
             },
         ],
@@ -2436,6 +2499,7 @@ fn the_deepest_layout_opens_again() {
         graph,
         windows: vec![SavedWindow::new(0, Some(layout), Vec::new())],
         shells: BTreeMap::new(),
+        stores: crate::StoresFolder::Plugins,
     };
     assert_eq!(
         Workspace::from_json(&workspace.to_json()),
@@ -2446,7 +2510,7 @@ fn the_deepest_layout_opens_again() {
 
 fn chart_with_fixed_y() -> Chart {
     Chart {
-        viewport: Some(Viewport::new(Timestamp(1), Timestamp(2)).unwrap()),
+        range: ChartRange::Fixed(Viewport::new(Timestamp(1), Timestamp(2)).unwrap()),
         panes: PaneLayout::new(vec![Pane {
             id: PaneId(0),
             height: 1.0,
@@ -2455,6 +2519,7 @@ fn chart_with_fixed_y() -> Chart {
                 side: AxisSide::Right,
                 y: YRange::Fixed(Span::new(0.0, 1.0)),
                 scale: AxisScale::Linear,
+                margins: AxisMargins::default(),
             }],
         }])
         .unwrap(),

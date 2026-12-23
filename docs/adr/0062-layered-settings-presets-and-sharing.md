@@ -247,7 +247,8 @@ For a node of plugin P owned by chart C in window W, the desktop host stacks, fr
 
 Each layer from 2 to 5, and 7, may have **variants** for the chart's timeframe, for its symbol,
 and for both, which sit just above it in that order. The host includes a variant only while C
-shows that symbol or timeframe, and matches the strings exactly. "RSI 9 on BTC" set on one
+shows that symbol or timeframe, and matches the strings exactly. A chart with no symbol or no
+timeframe has no variant for it (#904). "RSI 9 on BTC" set on one
 indicator is the node's symbol variant, and set for every chart it is the workspace's. A scope
 wins over a variant of a broader scope: a value set on this chart beats the workspace's value for
 BTC, since the user set it while looking at this chart. A node owned by a window skips layer 5 and
@@ -486,10 +487,17 @@ Only then does `PreparedSeries::install` put the bound instances into service. A
 than the incoming schema keeps its bytes and version. The host drops its old instance on
 success and tries the saved settings at the next frame ([ADR 0074](0074-developer-control-channel.md)).
 
-A failed upgrade keeps the running graph, history, module and instances. On success the host
+A failed reload keeps the running graph, history, module and instances. On success the host
 sets the history as a load does, so a history that names the plugin's old settings version is
 dropped, with the report. At the same settings version, restarting nodes stays one undo step
 as 0034 has it, and restarting series adds none.
+
+A newer version can also load after the workspace opened without the plugin, or after the user
+removed the old one and kept its nodes ([ADR 0059](0059-plugin-installs-and-grants.md)). The load
+then migrates the layers, nodes and series the workspace kept and checks the history, as a reload
+does. There is no old module to go back to, so if the migration fails the new one stays loaded
+and the workspace keeps its saved settings. `Host::take_load_upgrades` gives the app the report or
+the error.
 
 ### What the schema tells a form
 

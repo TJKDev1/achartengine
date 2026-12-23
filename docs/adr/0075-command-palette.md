@@ -1,6 +1,6 @@
 # 0075: The host draws the command palette, and plugins feed it through contracts
 
-- Status: accepted, amended by [ADR 0078](0078-toggle-command-state.md) (a plugin's toggle reports its state, and the palette marks it) and below (a plugin's toggle as a plan step, #512; the app hears of a linked symbol before it applies, #670; an intent opens a symbol or a workspace, adds a plugin or sets a setting, #711; the `@` scope's sources, pins and prices, #708)
+- Status: accepted, amended by [ADR 0078](0078-toggle-command-state.md) (a plugin's toggle reports its state, and the palette marks it) and below (a plugin's toggle as a plan step, #512; the app hears of a linked symbol before it applies, #670; an intent opens a symbol or a workspace, adds a plugin or sets a setting, #711; the `@` scope's sources, pins and prices, #708), and by [ADR 0095](0095-series-commands.md) (a series' setting row writes the series' own layer that wins)
 - Date: 2026-12-14
 - Issue: #492
 - Amends: [ADR 0052](0052-commands-and-shared-topics.md) (a command may carry aliases, keywords,
@@ -756,8 +756,11 @@ back to the Pinned tab, and the host reads which catalogs to run from `symbol_se
 
 **The current source first.** Rows that match equally well rank the symbol from the current
 chart's source first, before frecency, install order and row id, so `btc` on a Coinbase chart puts
-Coinbase's BTC first, in `@` and as Best match outside it. `RankKey` carries this as
-`in_context`, after the match and before frecency, as the mock's rank key has it.
+Coinbase's BTC first, in `@` and as Best match outside it. Within a source the chart's own symbol
+comes first, so BTC/USD leads BTC/AUD on a BTC/USD chart (#833). `RankKey` carries this as
+`context`, after the match and before frecency, as the mock's rank key has it: 2 points for the
+current source and 1 for the current symbol. The mock's point for the same market waits for
+catalog entries that name their market.
 
 **A change's colour.** `achart-ui`'s row grid has `RowEnd::Change`, drawn in `color.up-text` or
 `color.down-text`, and in `color.selected-row-up` or `color.selected-row-down` on the selected row,
@@ -794,6 +797,57 @@ with `Preferences::set_keys`, and returns the new keymap for dispatch and rebuil
 Undo on this level restores the previous overrides in one write if the key changes still match
 the edit. Key preferences belong to the user across workspaces, so this undo stays out of
 chart history.
+
+## Amendment: repeated symbols and saved times (#833)
+
+A symbol row is left out when an intent already opens the same entry at the same timeframe, so
+`btc/usd 4h` shows once, as Best match. The intent's row takes over the entry's price and source,
+and picking it counts as a pick of the entry in Recent. An intent for another timeframe leaves
+the symbol row in.
+
+`Workspace::saved` is an optional time on the clock of `QueryContext::now`, which the app fills
+from `WorkspaceSummary::saved`. The row's hint shows the time since, such as `2 h ago`. The mock
+writes `Yesterday` and dates, which need the user's time zone, so the palette shows elapsed time
+in every case.
+
+## Amendment: a selected Add row previews, and aliases set inputs (#849)
+
+**The selected row previews.** The palette shows on the chart what the selected Add row would add,
+in the open undo group a form's preview uses. It starts once the selection has rested on the row
+for `PREVIEW_REST_NANOS`, 0.25 seconds of the time the host passes to `Palette::tick`, so moving
+through the rows builds no node for each one passed. Opening the row's form keeps the preview, and
+picking the row makes it the add. Anything else that leaves the row abandons it: moving the
+selection, typing, Escape, closing the palette, a refresh that drops the row. The undo chord and
+an edit from outside abandon it too, and the row then stays without one until the selection moves.
+
+**What may run before a pick.** The user hasn't chosen the plugin yet, so containment isn't enough.
+`PaletteEffect::PreviewRow` is separate from `UpdatePreview` so that the host can be stricter. It
+previews a row only if the plugin asks for nothing but bus subscriptions, the user granted those,
+and it has no services and no commands. A plugin with `storage` could write to its store, which
+abandoning doesn't undo. A service could make another plugin act for it, and a node that reports
+its commands' state replaces what the plugin's other nodes reported. For a row that can't be
+previewed, `apply_add` returns `NotPreviewed`. The app shows nothing, since the user asked for
+nothing. A preview whose node fails goes away in `PaletteLayer::after_step`.
+
+**Saves and unloads.** `Host::save_workspace` refuses to write while a preview is open, because the
+file would hold the node as if it had been added, and unloading a plugin is refused because it
+would join the preview's group. The app calls `before_outside_edit` first. Showing and abandoning
+a preview both change `Graph::revision`, so an app that saves on a change compares
+`PaletteLayer::content_revision`, which a preview leaves alone. After an abandon it keeps its
+earlier number only when the graph saves exactly what it saved before the preview, so an edit the
+preview didn't take back still counts as unsaved.
+
+**The journal keeps the group.** The graph steps while a preview is open, and a replay checks that
+each added node gets the next id. Leaving an abandoned preview out would make every later add fail
+to replay, so the journal records the group and its `AbandonGroup`, as for a form. A preview of the SMA on a
+new pane adds 11 entries. A journal cut
+off by a crash replays with the group open, and the host takes it back with `abandon_group`.
+
+**Aliases that set inputs.** `AddPlugin::input_aliases` lists aliases that also set inputs, such as
+`sma` for the type SMA of a moving average whose type defaults to EMA. The alias's values stand in
+for the schema's defaults: in `sma 50` the 50 goes to the first input the alias leaves open, and
+`type=ema` still wins over the alias. An input alias matches in full or from its start, never by a
+later word or a fragment, so a query can't set a type the user didn't name.
 
 ## Amendment: defer a plugin symbol until its sources are known (#809)
 

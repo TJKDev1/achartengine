@@ -30,10 +30,16 @@ const INSPECT_TOLERANCE: f32 = 2.0;
 pub enum Part {
     /// The fill behind the whole chart.
     Background,
+    /// The lines behind the series at the axes' ticks.
+    Grid,
     /// A series' list, clipped to its pane.
     Series(SeriesId),
+    /// The line at the main series' last value.
+    LastPriceLine(SeriesId),
     /// The value labels of a pane's axes.
     ValueLabels(PaneId),
+    /// The tag on the value axis with a series' last value.
+    ValueTag(SeriesId),
     /// The lines between panes.
     PaneDividers,
     /// The time labels under the plot.
@@ -43,12 +49,19 @@ pub enum Part {
 }
 
 impl Part {
-    /// The series that drew the part, for a series' list or its legend line.
+    /// The series whose list or value the part draws, or `None` for a part of the whole chart.
     #[must_use]
     pub const fn series(self) -> Option<SeriesId> {
         match self {
-            Self::Series(series) | Self::Legend(series) => Some(series),
-            Self::Background | Self::ValueLabels(_) | Self::PaneDividers | Self::TimeLabels => None,
+            Self::Series(series)
+            | Self::LastPriceLine(series)
+            | Self::ValueTag(series)
+            | Self::Legend(series) => Some(series),
+            Self::Background
+            | Self::Grid
+            | Self::ValueLabels(_)
+            | Self::PaneDividers
+            | Self::TimeLabels => None,
         }
     }
 }

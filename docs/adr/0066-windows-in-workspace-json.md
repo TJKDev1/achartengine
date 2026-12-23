@@ -1,6 +1,6 @@
 # 0066: Windows in workspace.json, and one viewport for the view and the save
 
-- Status: accepted, amended by #331 (version 8, below), [ADR 0060](0060-theme-layers-and-knobs.md) (a window and a chart may have an optional `theme` member in version 5), #296 (version 6, below), #357 (version 7, below), #421 (drawings on a chart and a pane, below) and #334 (each window's frame, below)
+- Status: accepted, amended by #851 (a chart follows its newest rows at a fixed bar width, below), #331 (version 8, below), [ADR 0096](0096-one-rename-per-save.md) (version 9, below), [ADR 0060](0060-theme-layers-and-knobs.md) (a window and a chart may have an optional `theme` member in version 5), #296 (version 6, below), #357 (version 7, below), #421 (drawings on a chart and a pane, below) and #334 (each window's frame, below)
 - Date: 2026-12-12
 - Issue: #243
 - Amends: [ADR 0035](0035-workspace-json.md), [ADR 0051](0051-chart-layouts-and-link-groups.md),
@@ -171,8 +171,8 @@ node follows (#330, ADR 0062) has no place in version 6 either. Both are graph s
 without them would lose.
 
 Until the first release, an optional member that an older engine skips may join the current
-version, as `theme` (ADR 0060) and an axis's `scale` (#440) did. From the first release, a member
-whose loss changes what the file shows needs a new version.
+version, as `theme` (ADR 0060) and an axis's `scale` (#440) and `margins` (#838) did. From the
+first release, a member whose loss changes what the file shows needs a new version.
 
 App edits are bytes the app writes and the engine keeps without reading (ADR 0065), so no
 conversion can renumber the ids inside them. An app puts a version of its own in its app edits'
@@ -435,12 +435,113 @@ An older reader would discard that version on save, so the format version goes u
 Versions 6 and 7 give every series an unknown version, even if a file has a member of that
 name. Versions 1 to 5 have no series. Saving and reopening keeps the settings bytes and the
 unknown version, including in the history. The version of a node or a settings layer says
-nothing about which schema resolved those bytes. The writer writes `fixtures/version-8.json`;
-the version 7 fixtures stay frozen.
+nothing about which schema resolved those bytes. `fixtures/version-8.json` and the version 7
+fixtures stay frozen.
+
+**Version 9 (#246).** A `stores` member names the folder with the plugins' stores
+([ADR 0096](0096-one-rename-per-save.md)). An older engine would open the workspace with other
+stores or none, so the format version goes up. The writer writes `fixtures/version-9.json`.
+
+## Amendment: the newest rows at a fixed bar width (#851)
+
+A chart showed every row or a fixed range of times. An app couldn't open one on its recent bars at
+a readable width, and a chart the user zoomed stopped following: the next bars came in past its
+right edge.
+
+**The range.** `Chart::range`, a `ChartRange`, replaces `Chart::viewport`. `All` is the old `None`,
+`Fixed` is the old `Some(viewport)`, and `Latest` is new. A `Latest` holds the pixels from
+one bar to the next and the room to the right of the newest bar, in bars. It says how to find the
+range and holds no times. The options above refused a follow flag beside a range because the two
+can disagree, and one enum can't.
+
+`ChartView` works the times out from the rows and the plot's width each time it draws or takes
+input. So new bars, older history and a resize leave the `Chart` as it was, and with it what
+`Windows::saved` gives, and none of them causes an autosave. A forming bar leaves the range of
+times as it was too, so only the series that read it draw again. A new bar moves the range, which
+draws the chart's series again, as it does on a chart that shows every row.
+
+**The bars.** The rows of the series the crosshair snaps to say which bar is the newest and how
+much time one takes, so an indicator drawn ahead of the price doesn't pull the chart along. The
+time per bar is worked out from the last 50 gaps between rows. It should stay the same as rows come
+in, or the chart would change its scale by itself. With fewer than ten gaps it is the most common
+one, so it can change in a chart's first rows. After that, each kind of gap has its rule:
+
+- Gaps of about one length, where the longest is at most half as long again as the shortest, are
+  each one bar: months, quarters, or days around a clock change. The most common one is taken.
+- Otherwise, a length is common if more than a fifth of the gaps have it. If at least three fifths
+  of the gaps have a common length, the bar is the shortest common one. The longer ones are nights
+  and weekends, and the rest are odd rows, such as the ones a lunch break or a half day makes.
+- Otherwise bars are missing by chance, as in a market that seldom trades. The gaps are multiples of
+  the bar, so it is their greatest common divisor.
+
+A chart with sessions counts open time alone, and takes only gaps with no closed time in them if it
+has any: the last bar of a day is often short, as the half hour that ends a 6.5-hour day of hourly
+bars, and so is the open time to the next day's first bar.
+
+For trades the common divisor is the unit of their times, such as a millisecond, and for bars made
+by volume or range it is as small. At a bar width meant for time bars, such a chart would show a few
+milliseconds, so an app opens it on every row. Once the user has moved it, it follows at the scale
+they chose. Sparse time bars have the same problem if one row is off the grid, and
+a smaller one after a clock change or a half day: the divisor stays small until 50 newer gaps have
+pushed that row out. With fewer than two rows there is no gap, and the
+chart shows every row until there is.
+
+A `Latest` could hold the time per bar, or the app could pass it. The first would go stale when the
+chart's timeframe changes, and the second asks every host for what the rows already say.
+
+With too few rows to fill the plot, the bars keep their width and the left side stays empty. On a
+plot too narrow for the room, as after a split, the newest bar is at the left edge rather than out
+of view.
+
+**Moving it.** After a pan, a zoom or a pinch, the range is `Latest` if the newest bar is still
+inside it, with the width and room the gesture left, and `Fixed` otherwise. That holds for a chart
+that showed every row too, and panning back to the newest bar follows it again. A drag that moves
+nothing leaves the range as it was. The room is never negative, since the newest bar would then be out
+of view. Home sets `All`, as before.
+
+A `Viewport` may have a fixed y range, which `Latest` has no place for, so a range with one stays
+`Fixed`. Nothing sets one today: the axes have their own.
+
+**Several charts.** Link groups share the crosshair and the symbol, not the range (ADR 0051), so
+linked charts each follow their own newest bar at their own width. A chart's panes share its x
+scale, so they move as one.
+
+**Starting.** An app sets an open chart's range with `Windows::set_range`, which is no undo step.
+`Windows::set_starting_range` says which range a chart gets when nobody gives it one: a chart the
+shell opens or splits off, and one an undo brings back, whose range the history doesn't hold. It is
+`All` until the app sets it.
+
+A chart whose symbol or timeframe changes goes to the starting range if it was on a `Fixed` one,
+since the new rows may not reach those times, or may fill them with thousands of bars. So a new
+symbol or timeframe opens on its recent bars, as achart-app asks, and a user who compares symbols at
+one date pans back in each. A `Latest` chart keeps its width, which the user may have picked, and
+shows the new rows at it. A new timeframe on bars less than a pixel apart is the exception, and that
+chart starts over too: bars that close can't be told apart, so nobody picked the width to read them
+at.
+
+`Windows` keeps the symbol and timeframe each chart's range belongs to and compares them with the
+graph's, in every window, when one draws or takes input. That covers every way they change: its own
+calls, `Host::open_entry`, a linked chart, an undo and a redo. An edit that is taken back before the
+next frame, as when a source refuses the symbol, moves nothing.
+
+**The label gutters.** How many bars fit depends on the plot's width, which depends on the widest
+value label, which depends on the bars in view. A measured draw lays its panes out again when the
+gutters change under a `Latest` range. A gutter grows at once, so the second pass settles
+most draws. A gutter that shrinks, which takes 30 narrower frames, can bring wider labels into view
+and grow back, and the third and last pass settles that.
+
+**The format.** A `Latest` is written in `viewport` as `{"bar_width": 7.5, "room": 4.0}`; `null`
+and `{"start", "end", "y"}` keep their meaning, so a saved chart opens as it was. The version stays
+9. An engine from before this change finds no `start` in the object, shows every row, and reports
+`ReadWarning::Viewport`, and its next save writes `null`. It loses the bar width and nothing else,
+which doesn't justify refusing the file. A bar width or room that doesn't fit is reported the same
+way.
+
+Ranges stay out of the undo history, as viewports did.
 
 ## Consequences
 
-- `Chart::viewport` is an `Option`, `Workspace` has `windows` and `shells` in place of `layout`,
+- `Chart::viewport` is an `Option` (a `ChartRange` in `Chart::range` since #851), `Workspace` has `windows` and `shells` in place of `layout`,
   `Host::save_workspace` takes `&[SavedWindow]` and `Opened` has `windows`. `ChartView` loses
   `viewport` and `set_viewport`, and its drawing and input methods take a `Chart`.
   `ChartWindow::layout` and `ChartWindow::focus` return an `Option`.

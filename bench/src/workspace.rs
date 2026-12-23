@@ -15,7 +15,8 @@ use achart_core::{
 use achart_indicators::{Ema, Sma};
 use achart_sources::RandomWalk;
 use achart_view::{
-    Chart, ChartLayout, Direction, LayoutNode, LinkGroup, Split, SplitChild, SplitId, Viewport,
+    Chart, ChartLayout, ChartRange, Direction, LayoutNode, LinkGroup, Split, SplitChild, SplitId,
+    Viewport,
 };
 use achart_workspace::{SavedTheme, SavedWindow, ThemeScope, Workspace};
 
@@ -95,6 +96,7 @@ pub fn save(graph: &Graph, windows: &[SavedWindow]) -> String {
         graph: graph.save(),
         windows: windows.to_vec(),
         shells: BTreeMap::new(),
+        stores: achart_workspace::StoresFolder::Plugins,
     }
     .to_json()
 }
@@ -274,7 +276,7 @@ fn chart(id: ChartId) -> Result<LayoutNode, Error> {
     Ok(LayoutNode::Chart {
         id,
         chart: Chart {
-            viewport: Some(viewport),
+            range: ChartRange::Fixed(viewport),
             panes: standard_panes()?,
             link: Some(LinkGroup(1)),
         },

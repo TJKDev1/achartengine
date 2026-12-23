@@ -12,7 +12,7 @@ use achart_core::{
 use achart_draw::text::Measure;
 use achart_draw::theme::{Layer, Mode, Theme};
 use achart_frontend_canvas::{Canvas2d, MeasureCache, Surface};
-use achart_view::{Area, Chart, Locale, PaneLayout, Span, Viewport, ZoneOffsets};
+use achart_view::{Area, Chart, ChartRange, Locale, PaneLayout, Span, Viewport, ZoneOffsets};
 
 use crate::WebError;
 use crate::event::{Event, Redraw, TimeRange};
@@ -48,7 +48,7 @@ pub struct Session {
     view: ChartView,
     /// The graph's chart the session shows.
     chart_id: ChartId,
-    /// The panes and viewport, which the session owns.
+    /// The panes and range, which the session owns.
     chart: Chart,
     /// Feeds added to the session, kept sorted by id. A chart has a handful, so a list avoids a
     /// `BTreeMap` instantiation in the lite `.wasm` (#527).
@@ -132,7 +132,7 @@ impl Session {
             view: ChartView::new(),
             chart_id,
             chart: Chart {
-                viewport: None,
+                range: ChartRange::All,
                 panes: PaneLayout::default(),
                 link: None,
             },
@@ -186,12 +186,15 @@ impl Session {
     /// [`WebError::BadRange`] if a time isn't one the chart can show or `to` isn't after `from`.
     /// The range is unchanged.
     pub fn set_range(&mut self, range: Option<TimeRange>) -> Result<Vec<Event>, WebError> {
-        let viewport = range.map(viewport_of).transpose()?;
-        if viewport == self.chart.viewport {
+        let range = match range {
+            None => ChartRange::All,
+            Some(range) => ChartRange::Fixed(viewport_of(range)?),
+        };
+        if range == self.chart.range {
             return Ok(Vec::new());
         }
-        self.chart.viewport = viewport;
-        let mut events = vec![Event::Range(viewport.map(input::time_range))];
+        self.chart.range = range;
+        let mut events = vec![self.range_event()];
         events.extend(self.older_events());
         Ok(events)
     }

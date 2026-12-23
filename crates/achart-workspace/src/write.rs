@@ -1,7 +1,7 @@
 //! A [`Workspace`] as the JSON value of the current format version.
 
 use alloc::format;
-use alloc::string::String;
+use alloc::string::{String, ToString as _};
 use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt::Write as _;
@@ -14,8 +14,8 @@ use achart_core::{
 };
 use achart_json::Json;
 use achart_view::{
-    AxisScale, AxisSide, Chart, ChartId, Direction, LayoutNode, Pane, PaneLayout, Span, Split,
-    Viewport, YAxis, YRange,
+    AxisMargins, AxisScale, AxisSide, Chart, ChartId, ChartRange, Direction, LayoutNode, Pane,
+    PaneLayout, Span, Split, YAxis, YRange,
 };
 
 use crate::{FORMAT_VERSION, SavedWindow, WindowFrame, Workspace};
@@ -32,6 +32,7 @@ pub(crate) fn workspace(workspace: &Workspace) -> Json {
     let [windows, charts, series, layers] = graph_state(graph);
     object([
         ("version", number(FORMAT_VERSION)),
+        ("stores", Json::Str(workspace.stores.to_string())),
         ("seed", number(graph.seed)),
         ("nodes", Json::Array(nodes)),
         (
@@ -458,10 +459,7 @@ pub(crate) fn layout_node(node: &LayoutNode) -> Json {
 fn chart(id: ChartId, chart: &Chart) -> Json {
     object([
         ("chart", number(id.0)),
-        (
-            "viewport",
-            chart.viewport.as_ref().map_or(Json::Null, viewport),
-        ),
+        ("viewport", range(&chart.range)),
         ("panes", panes(&chart.panes)),
         (
             "link",
@@ -492,12 +490,19 @@ fn split(split: &Split) -> Json {
     ])
 }
 
-fn viewport(viewport: &Viewport) -> Json {
-    object([
-        ("start", Json::Number(format!("{}", viewport.start().0))),
-        ("end", Json::Number(format!("{}", viewport.end().0))),
-        ("y", y_range(viewport.y)),
-    ])
+fn range(range: &ChartRange) -> Json {
+    match range {
+        ChartRange::All => Json::Null,
+        ChartRange::Fixed(viewport) => object([
+            ("start", Json::Number(format!("{}", viewport.start().0))),
+            ("end", Json::Number(format!("{}", viewport.end().0))),
+            ("y", y_range(viewport.y)),
+        ]),
+        ChartRange::Latest(latest) => object([
+            ("bar_width", float(latest.bar_width())),
+            ("room", float(latest.room())),
+        ]),
+    }
 }
 
 fn panes(layout: &PaneLayout) -> Json {
@@ -527,6 +532,12 @@ fn axis(axis: &YAxis) -> Json {
     match axis.scale {
         AxisScale::Linear => {}
         AxisScale::Log => members.push((String::from("scale"), Json::Str(String::from("log")))),
+    }
+    // An axis that fills its pane leaves out `margins`.
+    if axis.margins != AxisMargins::default() {
+        let AxisMargins { top, bottom } = axis.margins;
+        let margins = object([("top", float(top)), ("bottom", float(bottom))]);
+        members.push((String::from("margins"), margins));
     }
     Json::Object(members)
 }

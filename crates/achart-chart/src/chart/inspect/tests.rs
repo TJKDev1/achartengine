@@ -3,11 +3,13 @@ use achart_draw::input::PointerAction;
 use achart_draw::text::{Measure, Metrics, Run};
 use achart_draw::theme::{ColorToken, DashToken, LengthToken, Mode, Theme, Token};
 use achart_draw::{Command, Point, Rect};
-use achart_view::{Chart, PaneLayout};
+use achart_view::{Chart, ChartRange, PaneLayout};
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use super::super::DIVIDER_STROKE;
+use super::super::grid::GRID_STROKE;
 use super::{DrawList, Inspected, Part, naming_settings};
 use crate::testing::{Kinds, PANE, chart, decode, graph, leaves, line, pointer};
 use crate::{ChartView, SeriesInstances, Size};
@@ -66,7 +68,7 @@ impl Inspecting {
             series: SeriesInstances::new(),
             id,
             chart: Chart {
-                viewport: None,
+                range: ChartRange::All,
                 panes,
                 link: None,
             },
@@ -170,11 +172,9 @@ fn divider_y(commands: &[Command]) -> (f32, f32) {
     commands
         .iter()
         .find_map(|command| match command {
-            Command::Segments { stroke, segments } if stroke.color == ColorToken::Grid.into() => {
-                segments
-                    .first()
-                    .map(|[a, b]| (f32::midpoint(a.x, b.x), a.y))
-            }
+            Command::Segments { stroke, segments } if *stroke == DIVIDER_STROKE => segments
+                .first()
+                .map(|[a, b]| (f32::midpoint(a.x, b.x), a.y)),
             Command::FillRects { .. }
             | Command::FillTriangles { .. }
             | Command::Segments { .. }
@@ -215,6 +215,27 @@ fn a_point_on_a_line_names_its_series_tokens_and_settings() {
         Some(shown.lines[0]),
         "the part's series"
     );
+}
+
+/// A point on a vertical grid line away from the legend.
+fn grid_point(commands: &[Command]) -> Point {
+    commands
+        .iter()
+        .find_map(|command| match command {
+            Command::Segments { stroke, segments } if *stroke == GRID_STROKE => segments
+                .iter()
+                .find(|[a, b]| (a.x - b.x).abs() < 1.0 && a.x > 100.0)
+                .map(|[top, _]| Point::new(top.x, top.y + 10.0)),
+            Command::FillRects { .. }
+            | Command::FillTriangles { .. }
+            | Command::Segments { .. }
+            | Command::Polyline { .. }
+            | Command::StrokeRects { .. }
+            | Command::Text { .. }
+            | Command::Shadow { .. }
+            | Command::Clip { .. } => None,
+        })
+        .unwrap()
 }
 
 #[test]
@@ -264,9 +285,12 @@ fn chart_parts_name_their_tokens() {
         let series = match part {
             Part::Series(series) => Some(series),
             Part::Background
+            | Part::Grid
             | Part::ValueLabels(_)
             | Part::PaneDividers
             | Part::TimeLabels
+            | Part::LastPriceLine(_)
+            | Part::ValueTag(_)
             | Part::Legend(_) => None,
         };
         assert_eq!(found.part.series(), series, "{case}: its series");
@@ -279,13 +303,32 @@ fn chart_parts_name_their_tokens() {
 }
 
 #[test]
+fn a_grid_line_names_the_grid_and_its_tokens() {
+    let mut shown = Inspecting::new();
+    let commands = shown.draw();
+    let grid = grid_point(&commands);
+    let found = shown.inspect(grid.x, grid.y).unwrap();
+    assert_eq!(found.part, Part::Grid, "a grid line");
+    assert_eq!(found.part.series(), None, "the grid is no series'");
+    let expected: Vec<Token> = vec![
+        ColorToken::Grid.into(),
+        LengthToken::ThinLineWidth.into(),
+        DashToken::Grid.into(),
+    ];
+    assert_eq!(
+        found.tokens, expected,
+        "the grid's colour, width and dashes"
+    );
+}
+
+#[test]
 fn each_legend_line_names_its_series() {
     let mut shown = Inspecting::new();
     let commands = shown.draw();
     let legend = commands
         .iter()
         .filter_map(|command| match command {
-            Command::Text { origin, color, .. } if *color != ColorToken::AxisText.into() => {
+            Command::Text { origin, color, .. } if *color == ColorToken::Line.into() => {
                 Some(Point::new(origin.x + 3.0, origin.y - 3.0))
             }
             Command::FillRects { .. }

@@ -20,9 +20,6 @@ pub(crate) const SMA: &str = "achart.sma";
 /// The EMA's node kind, the EMA plugin's id.
 pub(crate) const EMA: &str = "achart.ema";
 
-/// The settings version of the SMA and EMA, which their plugins' schemas give too (ADR 0062).
-const SETTINGS_VERSION: u32 = 1;
-
 /// Builds the package's nodes, starts its series, and gives their settings, for `achart-web`'s
 /// session.
 #[derive(Clone, Copy, Debug, Default)]
@@ -55,7 +52,11 @@ impl NodeFactory for Kinds {
     }
 
     fn settings_version(&self, kind: &str) -> Option<u32> {
-        matches!(kind, SMA | EMA).then_some(SETTINGS_VERSION)
+        match kind {
+            SMA => Some(Sma::SETTINGS.version),
+            EMA => Some(Ema::SETTINGS.version),
+            _ => None,
+        }
     }
 }
 

@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use achart_draw::text::{Measure, Metrics, Run};
-use achart_draw::theme::{FontToken, Theme, WeightToken};
+use achart_draw::theme::{FontToken, GenericFamily, Theme, WeightToken};
 use achart_draw::{Font, Weight};
 use achart_text::FontRegistry;
 
@@ -57,6 +57,9 @@ pub(super) struct TextMeasurer {
     themes: RefCell<Vec<Fonts>>,
     // Keep only the last ad hoc theme, even if an app edits a family on each keystroke.
     unlisted: RefCell<Option<Fonts>>,
+    /// What a test runs before each measure.
+    #[cfg(test)]
+    before_measure: RefCell<Option<Box<dyn Fn()>>>,
 }
 
 impl TextMeasurer {
@@ -66,7 +69,15 @@ impl TextMeasurer {
             active: RefCell::new(Fonts::of(&Theme::default())),
             themes: RefCell::default(),
             unlisted: RefCell::default(),
+            #[cfg(test)]
+            before_measure: RefCell::default(),
         })
+    }
+
+    /// Runs `hook` before each measure from now on.
+    #[cfg(test)]
+    pub(super) fn before_measure(&self, hook: impl Fn() + 'static) {
+        *self.before_measure.borrow_mut() = Some(Box::new(hook));
     }
 
     pub(super) fn enter(self: &Rc<Self>, fonts: &Fonts) -> RestoreFonts {
@@ -76,6 +87,10 @@ impl TextMeasurer {
 
 impl Measure for TextMeasurer {
     fn measure(&self, run: &Run<'_>) -> Metrics {
+        #[cfg(test)]
+        if let Some(hook) = &*self.before_measure.borrow() {
+            hook();
+        }
         self.shaper.measure(&self.active.borrow().resolve(run))
     }
 
@@ -112,6 +127,8 @@ impl Drop for RestoreFonts {
 pub(super) struct Registries {
     app: Option<Arc<FontRegistry>>,
     current: Option<Arc<FontRegistry>>,
+    /// Named, not generic, families that the themes in use ask for and `current` lacks.
+    missing: Vec<String>,
     #[cfg(feature = "system-fonts")]
     requests: std::collections::BTreeSet<(String, u16)>,
     #[cfg(feature = "system-fonts")]
@@ -124,6 +141,7 @@ impl Registries {
         Self {
             current: app.clone(),
             app,
+            missing: Vec::new(),
             #[cfg(feature = "system-fonts")]
             requests: std::collections::BTreeSet::new(),
             #[cfg(feature = "system-fonts")]
@@ -150,6 +168,7 @@ impl Host {
         }
         #[cfg(feature = "system-fonts")]
         self.fonts.requests.clear();
+        self.fonts.missing.clear();
         self.fonts.app = Some(Arc::clone(&fonts));
         self.install_fonts(fonts);
     }
@@ -159,6 +178,22 @@ impl Host {
     #[must_use]
     pub fn fonts(&self) -> Option<&Arc<FontRegistry>> {
         self.fonts.current.as_ref()
+    }
+
+    /// Font families that a theme in use asks for but that are neither registered nor installed.
+    ///
+    /// Each spelling appears once: first those from the app's theme, then the windows', then the
+    /// charts'. Text falls back to the next family in its theme's font list. An app can show
+    /// these beside [`ThemeStack::problems`](crate::ThemeStack::problems).
+    ///
+    /// Empty until the event loop runs, which updates it before drawing when a theme's fonts
+    /// change or after [`set_fonts`](Self::set_fonts). The host looks for installed fonts once,
+    /// so a font the user installs later stays listed until the app restarts. The generic names
+    /// `ui`, `mono` and `serif` are left out, because the app provides those. Without the
+    /// `system-fonts` feature, every family the app didn't register is listed, except Inter.
+    #[must_use]
+    pub fn missing_families(&self) -> &[String] {
+        &self.fonts.missing
     }
 
     fn install_fonts(&mut self, fonts: Arc<FontRegistry>) {
@@ -180,7 +215,6 @@ impl Host {
         themes: impl Iterator<Item = &'a Theme> + Clone,
     ) -> Option<&Arc<FontRegistry>> {
         let measure = self.measurer.as_ref()?;
-        #[cfg(feature = "system-fonts")]
         let requested = themes.clone();
         let fonts = themes.map(Fonts::of);
         if measure.themes.borrow().iter().cloned().eq(fonts.clone()) {
@@ -191,11 +225,33 @@ impl Host {
         let first = measure.themes.replace(fonts).is_empty() && measure.unlisted.borrow().is_none();
         let generation = self.measure_generation();
         #[cfg(feature = "system-fonts")]
-        self.prepare_fonts(requested);
+        self.prepare_fonts(requested.clone());
+        self.fonts.missing = self.find_missing(requested);
         if !first && self.measure_generation() == generation {
             self.fonts_changed();
         }
         self.fonts()
+    }
+
+    fn find_missing<'a>(&self, themes: impl Iterator<Item = &'a Theme>) -> Vec<String> {
+        let mut missing = Vec::new();
+        let Some(registry) = &self.fonts.current else {
+            return missing;
+        };
+        let selections = themes.flat_map(|theme| {
+            // The registry finds an installed face only at a weight it was prepared for, so a
+            // fixed 400 could report an installed family as missing.
+            let weight = theme.weight(WeightToken::Text.into());
+            FontToken::ALL.map(|token| registry.select(theme.families(&token.into()), weight))
+        });
+        for selection in selections {
+            for name in without_generics(selection.missing_families()) {
+                if !missing.contains(name) {
+                    missing.push(name.clone());
+                }
+            }
+        }
+        missing
     }
 
     #[cfg(feature = "system-fonts")]
@@ -229,6 +285,13 @@ impl Host {
     }
 }
 
+/// Leaves out the generic names `ui`, `mono` and `serif`.
+fn without_generics(families: &[String]) -> impl Iterator<Item = &String> {
+    families
+        .iter()
+        .filter(|name| GenericFamily::from_name(name).is_none())
+}
+
 #[cfg(feature = "system-fonts")]
 fn request_families(
     app: &FontRegistry,
@@ -239,10 +302,7 @@ fn request_families(
     for token in FontToken::ALL {
         let font = Font::Token(token);
         let selection = app.select(theme.families(&font), 400);
-        for name in selection.missing_families() {
-            if achart_draw::theme::GenericFamily::from_name(name).is_some() {
-                continue;
-            }
+        for name in without_generics(selection.missing_families()) {
             for weight in WeightToken::ALL {
                 requests.insert((name.clone(), theme.weight(weight.into())));
             }
@@ -255,7 +315,7 @@ mod tests {
     use super::*;
     use crate::host::tests::host;
     use crate::tests::empty_folder;
-    use achart_draw::theme::{GenericFamily, Kind, Layer, Value};
+    use achart_draw::theme::{Kind, Layer, Value};
     use achart_text::Inter;
 
     fn theme(families: &str) -> Theme {
@@ -364,6 +424,52 @@ mod tests {
         assert_eq!(measure.generation(), generation);
         #[cfg(feature = "system-fonts")]
         assert!(host.fonts.catalog.is_none());
+    }
+
+    #[test]
+    fn missing_families_follow_the_themes_and_registered_fonts() {
+        let mut host = host(&empty_folder("missing-families"));
+        assert!(host.missing_families().is_empty());
+        let base = Theme::default();
+        let window = theme("No Such Face, Inter, ui");
+        let chart = theme("Nor This One, No Such Face, mono");
+        let _registry = host.follow_fonts([&base, &window, &chart].into_iter());
+        assert_eq!(
+            host.missing_families(),
+            ["No Such Face", "Nor This One"],
+            "once each in theme order, without the generic mono"
+        );
+
+        let mut fonts = FontRegistry::new().unwrap();
+        let face = Inter::new().unwrap().prepared().clone();
+        fonts.register("No Such Face", 400, GenericFamily::Ui, face);
+        host.set_fonts(Arc::new(fonts));
+        assert!(host.missing_families().is_empty(), "not checked yet");
+        let _registry = host.follow_fonts([&base, &window, &chart].into_iter());
+        assert_eq!(
+            host.missing_families(),
+            ["Nor This One"],
+            "No Such Face is now registered"
+        );
+        let _registry = host.follow_fonts([&base, &window].into_iter());
+        assert!(host.missing_families().is_empty(), "the chart is gone");
+    }
+
+    #[cfg(feature = "system-fonts")]
+    #[test]
+    fn an_installed_family_is_not_missing() {
+        let mut host = host(&empty_folder("installed-family"));
+        let installed = achart_text::system::Catalog::discover();
+        // Headless CI may have no fonts at all.
+        let Some(name) = installed.faces().iter().find_map(|face| {
+            let name = face.families().first()?;
+            installed.find(name, 700)?.load().map(|_| name.clone())
+        }) else {
+            return;
+        };
+        let window = theme(&format!("{name}, ui"));
+        let _registry = host.follow_fonts([&Theme::default(), &window].into_iter());
+        assert!(host.missing_families().is_empty(), "{name}");
     }
 
     #[cfg(feature = "system-fonts")]

@@ -17,7 +17,7 @@ use achart_view::Frame;
 use std::collections::BTreeMap;
 
 use super::{FUEL_PER_REQUEST, Host, MEMORY_BYTES};
-use crate::DesktopError;
+use crate::{DesktopError, LoadUpgrade};
 
 /// A kind of series the host can start.
 pub(super) enum SeriesKind {
@@ -81,6 +81,9 @@ impl Host {
     /// and each of its instances has every host call refused (ADR 0065). Each Bind, Feed and
     /// Draw gets [`FUEL_PER_REQUEST`], and each instance [`MEMORY_BYTES`].
     ///
+    /// Series the workspace saved for an older settings version are migrated outside undo
+    /// history, and [`take_load_upgrades`](Self::take_load_upgrades) reports the changes.
+    ///
     /// # Errors
     ///
     /// [`DesktopError::Plugin`] if the manifest or settings schema doesn't read or wasmtime
@@ -108,9 +111,32 @@ impl Host {
         // Any series of this kind left unknown from an earlier open or undo starts on the next
         // frame now that the plugin is loaded.
         self.series.drop_kind(&id);
+        self.upgrade_loaded_series(&id);
         self.note_chart_type(&id);
         self.forget_removal_if_back(&id);
         Ok(id)
+    }
+
+    /// Migrates the series and layers the workspace kept from an older version of the series
+    /// plugin `id`, before its instances start.
+    fn upgrade_loaded_series(&mut self, id: &str) {
+        let Some(schema) = self.series_kinds.get(id).and_then(SeriesKind::schema) else {
+            return;
+        };
+        if !self.series_need_upgrade(id, schema) {
+            return;
+        }
+        let schema = schema.clone();
+        let mut result = self.series_upgrade(id, &schema, None);
+        if let Ok(report) = &mut result {
+            report.series = self.series_of_kind(id);
+            self.workspace_file.record_upgrade(&report.migrated_layers);
+            self.remember_workspace_losses(id);
+        }
+        self.load_upgrades.push(LoadUpgrade {
+            plugin: id.to_owned(),
+            result,
+        });
     }
 
     /// Runs the graph's series of kind `kind` as the native series `start` makes, with their
@@ -144,6 +170,7 @@ impl Host {
     /// any of them draws, with [`SeriesInstances::before_frame`]: it starts and binds new
     /// series, checks their outputs, and feeds those on `charts` their changes.
     pub fn before_frame(&mut self, charts: &[ChartId]) {
+        self.series.set_legend_titles(self.legend_titles());
         let mut kinds = HostKinds {
             runtime: &self.runtime,
             kinds: &self.series_kinds,

@@ -68,6 +68,7 @@ const WIDER: StaticManifest = StaticManifest {
         StaticPermission::Net(&["prices.example.com"]),
     ],
     name: None,
+    icon: None,
 };
 
 /// A settings schema at settings version 2 with no fields, as MessagePack: `[2, [], [], []]`.
@@ -401,6 +402,7 @@ const NOT_A_SHELL: StaticManifest = StaticManifest {
     roles: &[Role::Shell],
     permissions: &[],
     name: None,
+    icon: None,
 };
 
 /// A host running the test shell, and the shell's id.

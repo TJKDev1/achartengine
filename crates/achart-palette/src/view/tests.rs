@@ -2,6 +2,7 @@ mod fit;
 mod footer;
 mod grid;
 mod groups;
+mod row_preview;
 mod symbol_level;
 mod symbols;
 
@@ -109,6 +110,7 @@ fn count_token_fills(commands: &[Command], token: ColorToken) -> usize {
         .iter()
         .map(|cmd| match cmd {
             Command::FillRects { color, rects } if *color == Paint::Token(token) => rects.len(),
+            Command::FillTriangles { color, .. } if *color == Paint::Token(token) => 1,
             Command::Clip { commands, .. } => count_token_fills(commands, token),
             Command::FillRects { .. }
             | Command::FillTriangles { .. }

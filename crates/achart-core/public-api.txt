@@ -1419,6 +1419,8 @@ pub achart_core::RunError::WrongOutputCount
 pub achart_core::RunError::WrongOutputCount::expected: usize
 pub achart_core::RunError::WrongOutputCount::found: usize
 pub achart_core::RunError::WrongOutputCount::node: achart_core::NodeId
+impl achart_core::RunError
+pub const fn achart_core::RunError::node(&self) -> achart_core::NodeId
 impl core::clone::Clone for achart_core::RunError
 pub fn achart_core::RunError::clone(&self) -> Self
 impl core::cmp::Eq for achart_core::RunError

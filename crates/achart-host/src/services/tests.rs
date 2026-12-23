@@ -373,6 +373,7 @@ fn the_services_keep_their_grants() {
         roles: vec![Role::Compute],
         permissions: vec![Permission::Storage],
         name: None,
+        icon: None,
     };
     let grants = Grants::new(&manifest, &[Permission::Storage]);
     let services = HostServices::new(Logs::new(), grants.clone());
@@ -451,6 +452,7 @@ fn a_log_from_a_source_names_it_in_each_line() {
     written.push(LogLevel::Info, "tagged", None);
     logs.name_node(node);
     logs.push(LogLevel::Info, "untagged", None);
+    written.write(LogLevel::Error, "by the host");
     let sources: Vec<_> = logs.take().into_iter().map(|line| line.source).collect();
     assert_eq!(
         sources,
@@ -464,6 +466,10 @@ fn a_log_from_a_source_names_it_in_each_line() {
                 node: Some(node),
             }),
             None,
+            Some(crate::LogSource {
+                plugin: "ind.sma".into(),
+                node: Some(node),
+            }),
         ],
         "each line names its plugin, and its node once a clone named it"
     );

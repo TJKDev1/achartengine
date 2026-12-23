@@ -26,6 +26,8 @@ use crate::{Decision, DesktopError, PermissionPrompt};
 use frame::{Seen, next_frame, still_settling, with_frame};
 
 mod frame;
+#[cfg(unix)]
+mod terminate;
 
 /// What an app on the desktop host does in its window: which sources to wake before each step,
 /// what to do with input, and what to draw.
@@ -189,15 +191,18 @@ pub trait App {
         Err(error)
     }
 
-    /// The loop is ending while the window is still open, after a quit from the macOS app menu
-    /// or a `failure` that stopped the app. This is the app's last call with `host`, so it saves
-    /// what it can. The default does nothing.
+    /// The loop is ending while the window is still open, after a quit from the macOS app menu,
+    /// a SIGTERM on Linux or macOS, or a `failure` that stopped the app. This is the app's last
+    /// call with `host`, and it comes once, so the app saves what it can. The system may end the
+    /// process if the save takes long (ADR 0099). The default does nothing.
     ///
     /// A save that failed in [`close_requested`](Self::close_requested) kept the window open,
     /// so the app tries again here. After a quit from the macOS app menu the process ends when
     /// this returns and [`run`] never returns, so the app reports a failed save itself. On
-    /// macOS, logging off and shutting down reach this too. On Windows they don't yet (#396),
-    /// and on Linux a SIGTERM ends the process without it.
+    /// macOS, logging off and shutting down reach this too. On Windows they don't yet (#396).
+    ///
+    /// An app that handles SIGTERM itself keeps its handler, and gets this call only if it ends
+    /// the loop.
     ///
     /// # Errors
     ///
@@ -491,7 +496,7 @@ pub trait MultiWindowApp {
     }
 
     /// The loop is ending while [`windows`](Self::windows) still lists windows, after a quit
-    /// from the macOS app menu or a `failure` that stopped the app, as [`App::exiting`] says. A
+    /// from the macOS app menu, a SIGTERM or a `failure`, as [`App::exiting`] says. A
     /// loop that ends because the list is empty doesn't call it, since the app saved in
     /// [`close_requested`](Self::close_requested). A save that failed there kept a window
     /// listed, so the app tries again here. The default does nothing.
@@ -700,14 +705,25 @@ pub fn run_windows(
         system_mode: None,
         drops: PendingDrops::default(),
         titled_dev: false,
+        last_call: LastCall::default(),
     };
-    // Live use: a panel's or shell's View stops after 16 ms (ADR 0063, ADR 0064).
+    // Live use: a panel's or shell's hung View stops after 2 s (ADR 0063, ADR 0064).
     runner.host.watch_views();
     let event_loop = EventLoop::<Woke>::with_user_event().build()?;
     let proxy = event_loop.create_proxy();
     let dialog_proxy = proxy.clone();
     let channel_proxy = proxy.clone();
     let load_proxy = proxy.clone();
+    #[cfg(unix)]
+    let _sigterm_watch = {
+        let terminate_proxy = proxy.clone();
+        // If this fails, a SIGTERM ends the process at once, as it does by default, so the app
+        // runs anyway.
+        terminate::SigtermWatch::watch(move || {
+            let _ended = terminate_proxy.send_event(Woke::Terminated);
+        })
+        .ok()
+    };
     runner.host.network_wake().set(move || {
         // Once the loop has ended there's nothing to wake.
         let _ended = proxy.send_event(Woke::Network);
@@ -724,7 +740,12 @@ pub fn run_windows(
     runner.host.loads.wake().set(move || {
         let _ended = load_proxy.send_event(Woke::PluginCompiled);
     });
-    event_loop.run_app(&mut runner)?;
+    if let Err(error) = event_loop.run_app(&mut runner) {
+        runner.failure.get_or_insert(error.into());
+    }
+    // winit calls `exiting` before it returns a loop's error, so this gives the call only if a
+    // path in winit misses it.
+    runner.give_last_call();
     runner.failure.map_or(Ok(()), Err)
 }
 
@@ -740,6 +761,9 @@ enum Woke {
     DevChannel,
     /// A plugin that [`Host::begin_load`] compiles on a worker is ready to load (#519).
     PluginCompiled,
+    /// The process got a SIGTERM, so the loop ends (ADR 0099).
+    #[cfg(unix)]
+    Terminated,
 }
 
 /// Whether a step runs the app's `before_step`, which wakes its sources.
@@ -1281,6 +1305,7 @@ struct Runner<A> {
     drops: PendingDrops,
     /// Whether the windows' titles carry the `Dev` mark, as the last sync left them.
     titled_dev: bool,
+    last_call: LastCall,
 }
 
 impl<A: MultiWindowApp> Runner<A> {
@@ -1918,6 +1943,11 @@ impl<A: MultiWindowApp> Runner<A> {
         Ok(())
     }
 
+    fn give_last_call(&mut self) {
+        self.last_call
+            .give(&mut self.app, &mut self.host, &mut self.failure);
+    }
+
     fn fail(&mut self, event_loop: &ActiveEventLoop, failure: DesktopError) {
         if self.failure.is_none() {
             self.failure = Some(failure);
@@ -1959,6 +1989,8 @@ impl<A: MultiWindowApp> ApplicationHandler<Woke> for Runner<A> {
                     self.fail(event_loop, failure);
                 }
             }
+            #[cfg(unix)]
+            Woke::Terminated => event_loop.exit(),
         }
     }
 
@@ -2003,7 +2035,7 @@ impl<A: MultiWindowApp> ApplicationHandler<Woke> for Runner<A> {
     }
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
-        last_call(&mut self.app, &mut self.host, &mut self.failure);
+        self.give_last_call();
     }
 }
 
@@ -2049,9 +2081,29 @@ fn deliver_plugin_loads<A: MultiWindowApp>(
     Ok(redraw)
 }
 
-/// Gives `app` its last call with `host` if it still lists windows as the loop ends, which it
-/// does after a quit from the macOS app menu or a `failure` that stopped the app. A failed
-/// save becomes the failure, or joins it as [`DesktopError::Exit`].
+/// Whether the app has had its last call with the host, which it gets once however the loop
+/// ends.
+#[derive(Debug, Default)]
+struct LastCall {
+    given: bool,
+}
+
+impl LastCall {
+    /// Gives `app` its last call, as [`last_call`] does, unless it had it.
+    fn give<A: MultiWindowApp>(
+        &mut self,
+        app: &mut A,
+        host: &mut Host,
+        failure: &mut Option<DesktopError>,
+    ) {
+        if !std::mem::replace(&mut self.given, true) {
+            last_call(app, host, failure);
+        }
+    }
+}
+
+/// Gives `app` its last call with `host` if it still lists windows as the loop ends (see
+/// [`App::exiting`]). A failed save becomes the failure, or joins it as [`DesktopError::Exit`].
 fn last_call<A: MultiWindowApp>(app: &mut A, host: &mut Host, failure: &mut Option<DesktopError>) {
     if app.windows().is_empty() {
         return;

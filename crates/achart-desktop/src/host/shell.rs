@@ -20,12 +20,12 @@ use achart_draw::theme::Theme;
 use achart_host::manifest::Role;
 use achart_host::{
     Commands, Grants, HostServices, Invocation, InvokeError, InvokedBy, Limits, Measure,
-    PluginShell, Runtime, ShellActions, ShellCallError, ShellFailure,
+    PluginError, PluginShell, Runtime, ShellActions, ShellCallError, ShellFailure,
 };
 use achart_host_wasmtime::WasmtimePlugin;
 
-use super::panel::{PanelTheme, ViewWatch};
-use super::{CHART_TYPE_COMMAND, FUEL_PER_REQUEST, Host, MEMORY_BYTES};
+use super::panel::{HUNG_VIEW_TICKS, LateViews, PanelTheme, ViewWatch};
+use super::{CHART_TYPE_COMMAND, FUEL_PER_REQUEST, Host, MEMORY_BYTES, SERIES_COMMAND};
 use crate::DesktopError;
 use crate::keymap::{CommandRef, Keymap, Owner, Platform, chord_label};
 use crate::shell::{ShellChoice, ShellContext};
@@ -178,6 +178,7 @@ pub(crate) struct HostedShell {
     installed: Option<Installed>,
     /// Whether the shell's Views stop at the host's [`ViewWatch`].
     watched: bool,
+    late_views: LateViews,
     /// Each window's last View and its answer. A Theme, an Installed, a command and an Input
     /// answered with redraw empty it, since one instance arranges every window.
     views: BTreeMap<WindowId, CachedView>,
@@ -243,7 +244,7 @@ impl Host {
     /// each window forget the items and input of the one before. When `state` is `Some`, it is
     /// also stored in the session's shell-state map so restarting the shell uses it.
     ///
-    /// Each View stops after 16 ms, besides its fuel, once the app has called
+    /// Besides the fuel limit, a View's call is stopped after 2 s once the app has called
     /// [`watch_views`](Self::watch_views), as [`run_windows`](crate::run_windows) does.
     ///
     /// # Errors
@@ -530,6 +531,7 @@ impl Host {
             themed: None,
             installed: None,
             watched: false,
+            late_views: LateViews::default(),
             views: BTreeMap::new(),
             generation: self.shell_generation,
             #[cfg(test)]
@@ -716,10 +718,9 @@ impl Host {
             .plugins
             .iter()
             .filter(|(_, loaded)| loaded.role == Role::Panel)
-            .map(|(id, _)| PanelPlugin {
+            .map(|(id, loaded)| PanelPlugin {
                 plugin: id.clone(),
-                // A manifest has no display name yet, so the shell shows the id.
-                name: id.clone(),
+                name: loaded.manifest.display_name().to_owned(),
             })
             .collect();
         let app_commands = app
@@ -767,8 +768,9 @@ impl Host {
     /// `None` if its state is unknown or, for a plugin's command, it isn't a toggle (ADR 0078).
     /// A plugin's state is its latest report while the instance that made it runs, from
     /// [`Bus::command_state`](achart_host::Bus::command_state). An app command's is what the
-    /// app set with [`set_app_command_state`](Self::set_app_command_state), except a chart
-    /// type's, which the host keeps: see [`chart_type_commands`](Self::chart_type_commands).
+    /// app set with [`set_app_command_state`](Self::set_app_command_state), except those the
+    /// host keeps: a chart type's ([`chart_type_commands`](Self::chart_type_commands)) and a
+    /// series setting's ([`series_commands`](Self::series_commands)).
     /// The palette's command rows take their marks from it.
     #[must_use]
     pub fn command_state(&self, plugin: Option<&str>, command: &str) -> Option<bool> {
@@ -776,6 +778,7 @@ impl Host {
             Some(plugin) => self.bus.command_state(plugin, command),
             None => match command.strip_prefix(CHART_TYPE_COMMAND) {
                 Some(kind) => self.chart_type_state(kind),
+                None if command.starts_with(SERIES_COMMAND) => self.series_command_state(command),
                 None => self.app_command_states.get(command).copied(),
             },
         }
@@ -854,8 +857,9 @@ impl Host {
 
     /// Whether the user can see and run `command` of `plugin`, or of the app with `None`, as
     /// [`Bus::command_availability`](achart_host::Bus::command_availability) says (ADR 0078).
-    /// The app's `tool.use.<plugin>` command is hidden without its tool. The app leaves
-    /// other commands that don't apply out of its `Commands`.
+    /// The app's `tool.use.<plugin>` command is hidden without its tool, and a
+    /// [series command](Self::series_commands) is disabled without a series to act on. The app
+    /// leaves other commands that don't apply out of its `Commands`.
     #[must_use]
     pub fn command_availability(&self, plugin: Option<&str>, command: &str) -> Availability {
         if let Some(plugin) = plugin {
@@ -865,6 +869,9 @@ impl Host {
             && !self.drawings.plugins.contains_key(tool)
         {
             return Availability::Hidden;
+        }
+        if command.starts_with(SERIES_COMMAND) {
+            return self.series_command_availability(command);
         }
         Availability::Enabled
     }
@@ -1119,8 +1126,7 @@ impl Host {
         }
         let shell = hosted.shell.as_mut()?;
         if watch.is_some() && !hosted.watched {
-            // Every View then stops at the first tick of the watch after its call starts.
-            hosted.watched = shell.set_view_deadline(1).is_ok();
+            hosted.watched = shell.set_view_deadline(HUNG_VIEW_TICKS).is_ok();
         }
         let window = view.window;
         let fresh = hosted
@@ -1128,11 +1134,12 @@ impl Host {
             .get(&window)
             .is_some_and(|cached| cached.asked == view);
         if !fresh {
-            let answer = {
-                let _armed = watch.filter(|_| hosted.watched).map(ViewWatch::arm);
-                shell.view(view.clone())
-            };
+            let watch = watch.filter(|_| hosted.watched);
+            let (answer, ticks) = ViewWatch::run(watch, || shell.view(view.clone()));
             hosted.failed = shell.failed().cloned();
+            let hung = hosted.failed == Some(ShellFailure::Trapped(PluginError::DeadlineExceeded));
+            let logs = self.logs.written_by(&hosted.plugin);
+            hosted.late_views.note(ticks, hung, &logs);
             // An error answer to a View fails the shell, so there is no last list to keep.
             let viewed = answer.ok()?;
             self.shell_version = self.shell_version.wrapping_add(1);

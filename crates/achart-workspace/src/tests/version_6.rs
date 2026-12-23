@@ -1,6 +1,6 @@
 //! Tests of the graph's windows, charts, owners, series, settings layers and settings versions,
 //! which format version 6 added and version 7 keeps, the history's edits of them, and opening
-//! version 5 and 6 files (#296, #315, #317, #327). The seeded session saves as version 8, with a
+//! version 5 and 6 files (#296, #315, #317, #327). The seeded session saves as the current version, with a
 //! layout of the graph's charts for each of its windows (#357).
 
 use achart_abi::SettingsCodec;
@@ -17,8 +17,8 @@ use achart_core::{
     Placement, Rng, SavedEdit, SavedGraph, Series, SeriesId, SettingsLayer, Timestamp, WindowId,
 };
 use achart_view::{
-    AxisId, AxisScale, AxisSide, Chart, ChartId, ChartLayout, Direction, LayoutNode, Pane, PaneId,
-    PaneLayout, Split, SplitChild, SplitId, YAxis, YRange,
+    AxisId, AxisMargins, AxisScale, AxisSide, Chart, ChartId, ChartLayout, ChartRange, Direction,
+    LayoutNode, Pane, PaneId, PaneLayout, Split, SplitChild, SplitId, YAxis, YRange,
 };
 
 use super::{BASE, clean, describe, factory, read_clean, with, written_workspace};
@@ -102,11 +102,11 @@ fn a_version_5_file_opens_with_its_panels_as_owners() {
     );
     assert_eq!(check_workspace(&read), Ok(()));
     let again = read.to_json();
-    assert!(again.starts_with("{\n  \"version\": 8,"), "{again}");
+    assert!(again.starts_with("{\n  \"version\": 9,"), "{again}");
     assert_eq!(
         Workspace::from_json(&again),
         Ok(clean(read)),
-        "saved again, it is version 8 and reads back the same"
+        "saved again, it is version 9 and reads back the same"
     );
 }
 
@@ -739,6 +739,7 @@ fn laid_out(seed: u64, saved: &SavedGraph) -> Workspace {
         windows: layouts(saved),
         graph: saved.clone(),
         shells: BTreeMap::new(),
+        stores: crate::StoresFolder::Plugins,
     };
     workspace.take_panels_from_owners();
     assert_eq!(check_workspace(&workspace), Ok(()), "seed {seed}");
@@ -792,7 +793,7 @@ fn layouts(graph: &SavedGraph) -> Vec<SavedWindow> {
                 .map(|(&id, _)| LayoutNode::Chart {
                     id,
                     chart: Chart {
-                        viewport: None,
+                        range: ChartRange::All,
                         panes: three_panes(),
                         link: None,
                     },
@@ -832,6 +833,7 @@ fn three_panes() -> PaneLayout {
             side: AxisSide::Right,
             y: YRange::Auto,
             scale: AxisScale::Linear,
+            margins: AxisMargins::default(),
         }],
     };
     PaneLayout::new(vec![pane(0), pane(1), pane(2)]).unwrap()
@@ -935,6 +937,7 @@ fn a_loaded_session_keeps_its_ids_reserved() {
         graph: graph.save(),
         windows: Vec::new(),
         shells: BTreeMap::new(),
+        stores: crate::StoresFolder::Plugins,
     }
     .to_json();
     let mut loaded = Graph::load(&read_clean(&text).graph, &mut factory)

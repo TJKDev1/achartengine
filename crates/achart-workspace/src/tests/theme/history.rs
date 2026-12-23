@@ -9,7 +9,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use achart_core::{ChartState, Graph, SavedEdit, SavedHistory, SavedStep, SettingsLayer, WindowId};
-use achart_view::{Chart, ChartId, ChartLayout, Direction, PaneLayout, Place};
+use achart_view::{Chart, ChartId, ChartLayout, ChartRange, Direction, PaneLayout, Place};
 
 use crate::tests::{add_chart, beside, factory, read_clean};
 use crate::{SavedWindow, ThemeScope, Workspace};
@@ -33,10 +33,10 @@ fn with_members(text: &str, scopes: &[ThemeScope]) -> String {
     format!("{graph}{layouts}")
 }
 
-/// A layout of `charts`, side by side, none with a viewport.
+/// A layout of `charts`, side by side, each showing every row.
 fn layout(charts: &[ChartId]) -> ChartLayout {
     let chart = || Chart {
-        viewport: None,
+        range: ChartRange::All,
         panes: PaneLayout::default(),
         link: None,
     };
@@ -79,6 +79,7 @@ fn older_file() -> (Graph, String, [ThemeScope; 3]) {
         graph: graph.save(),
         windows,
         shells: BTreeMap::new(),
+        stores: crate::StoresFolder::Plugins,
     }
     .to_json();
     let scopes = [
@@ -192,6 +193,7 @@ fn read_history(undo: Vec<Vec<SavedEdit>>, redo: Vec<Vec<SavedEdit>>) -> SavedHi
         graph: saved,
         windows: vec![SavedWindow::new(0, Some(layout(&[chart])), Vec::new())],
         shells: BTreeMap::new(),
+        stores: crate::StoresFolder::Plugins,
     };
     let text = with_members(&workspace.to_json(), &[ThemeScope::Chart(chart)]);
     read_clean(&text).graph.history

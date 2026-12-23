@@ -12,6 +12,7 @@ use achart_abi::palette::{
 use achart_abi::settings_schema::{FieldKind, Group, GroupRole};
 use achart_core::{Licence, LicenceRule, NodeId, Setting, Settings, Timestamp};
 
+mod input_aliases;
 mod intents;
 mod symbol_level;
 mod symbols;
@@ -40,6 +41,7 @@ fn workspace(folder: &str, name: &str, current: bool, charts: Option<usize>) -> 
         name: String::from(name),
         current,
         charts,
+        saved: None,
     }
 }
 
@@ -2337,5 +2339,50 @@ fn the_why_badge_follows_values_keywords_and_whole_words() {
         parsed.and_then(|row| row.why),
         Some(String::from("sma")),
         "the alias before the value still says why"
+    );
+}
+
+#[test]
+fn a_workspace_hint_says_how_long_ago_it_was_saved() {
+    const MINUTE: i64 = 60_000_000_000;
+    const HOUR: i64 = 60 * MINUTE;
+    const DAY: i64 = 24 * HOUR;
+    let now = Timestamp(1000 * DAY);
+    let hint = |workspaces: &[Workspace]| {
+        let sources = Sources {
+            workspaces,
+            ..Sources::default()
+        };
+        let history = History::new();
+        let ctx = qctx(&sources, &history, now.0);
+        let rows = build_rows(Some(Scope::Workspaces), "swing", &ctx).rows;
+        rows.first().map(|row| row.hint.clone())
+    };
+    let saved = |ago: i64| Workspace {
+        saved: Some(Timestamp(now.0 - ago)),
+        ..workspace("/desks/swing", "Swing", false, Some(2))
+    };
+    for (ago, expected) in [
+        (-HOUR, "Just now"),
+        (0, "Just now"),
+        (MINUTE - 1, "Just now"),
+        (MINUTE, "1 min ago"),
+        (HOUR - 1, "59 min ago"),
+        (HOUR, "1 h ago"),
+        (DAY - 1, "23 h ago"),
+        (DAY, "1 d ago"),
+        (7 * DAY - 1, "6 d ago"),
+        (7 * DAY, "1 wk ago"),
+        (365 * DAY - 1, "52 wk ago"),
+        (365 * DAY, "1 y ago"),
+        (800 * DAY, "2 y ago"),
+    ] {
+        assert_eq!(hint(&[saved(ago)]).as_deref(), Some(expected), "{ago} ns");
+    }
+    let namesake = workspace("/old/swing", "Swing", false, None);
+    assert_eq!(
+        hint(&[saved(2 * HOUR), namesake]).as_deref(),
+        Some("/desks/swing · 2 h ago"),
+        "the folder tells namesakes apart, then the time"
     );
 }

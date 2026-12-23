@@ -186,10 +186,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "achart-indicator-maths"
+version = "0.0.0"
+dependencies = [
+ "libm",
+]
+
+[[package]]
 name = "achart-indicators"
 version = "0.0.0"
 dependencies = [
  "achart-core",
+ "achart-indicator-maths",
 ]
 
 [[package]]

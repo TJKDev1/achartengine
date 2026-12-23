@@ -66,6 +66,7 @@ fn node_on(
         roles: vec![Role::Compute],
         permissions: permissions.to_vec(),
         name: None,
+        icon: None,
     };
     let mut host = HostServices::new(Logs::new(), Grants::new(&manifest, permissions))
         .with_commands(plugin, commands);

@@ -590,6 +590,14 @@ and external calls from Init can still change. The report names activated nodes,
 settings and discarded history. The next save keeps a backup of the original, as after a migration
 on open.
 
+**When a load finds an older version's settings.** `load_plugin`, `begin_load` and
+`load_series_plugin` run the same migration if a kept node, a series, a layer or an undo step
+holds another settings version of the plugin. The nodes and wires go back in one migration, so
+one node that can't start leaves them all unbuilt with their saved settings, and the plugin is
+loaded for new nodes. Series start at the next frame, as after an open.
+`Host::take_load_upgrades` returns one `LoadUpgrade` for each migration. Since no old instance has
+to stop first, this covers a plugin with node and series roles, which a reload refuses.
+
 **When a module at the same settings version arrives.** `finish_loads` swaps it in where
 `begin_load`'s modules are
 installed: the plugin's commands and services on the bus become the new module's, and the host

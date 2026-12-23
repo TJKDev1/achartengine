@@ -22,8 +22,9 @@ use crate::{Approval, DesktopError, LayerMigration};
 
 mod upgrade;
 
-/// What a reload started again on the new module, which
-/// [`PluginLoaded::result`](crate::PluginLoaded::result) carries.
+/// What a reload, or a load's settings upgrade, changed.
+/// [`PluginLoaded::result`](crate::PluginLoaded::result) carries a reload's report, and
+/// [`LoadUpgrade::result`](crate::LoadUpgrade::result) a load's.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Reloaded {
     /// What started again on the new module: the plugin's nodes and its catalog, reported as
@@ -38,7 +39,7 @@ pub struct Reloaded {
     /// The graph's series of the plugin's series kind, in the graph's order, if the plugin is a
     /// loaded series plugin. A settings upgrade binds replacements before publication,
     /// except for newer saved settings, which the next frame tries as saved.
-    /// A reload at the same version starts them at the next [`before_frame`](Host::before_frame).
+    /// A reload at the same version and a load's upgrade start them at the next [`before_frame`](Host::before_frame).
     pub series: Vec<SeriesId>,
     /// Nodes left unbuilt on open or unload that the upgrade started.
     pub activated: Vec<NodeId>,
@@ -194,7 +195,7 @@ impl Host {
             }
             None => None,
         };
-        let load = Load::Reload(Reload { node, series });
+        let load = Load::Reload(Box::new(Reload { node, series }));
         self.loads
             .begin(&self.runtime.compiler(), plugin.to_owned(), wasm, load);
         Ok(())
@@ -283,7 +284,7 @@ impl Host {
         // needs to discover the chart type after installing the module.
         let upgraded_draws_prices = if let Some(schema) = self.check_series_upgrade(&read)? {
             let draws_prices = self.probe_series_defaults(plugin, schema, &module)?;
-            report = self.series_upgrade(plugin, schema, &module)?;
+            report = self.series_upgrade(plugin, schema, Some(&module))?;
             self.workspace_file.record_upgrade(&report.migrated_layers);
             Some(draws_prices)
         } else {
@@ -309,12 +310,7 @@ impl Host {
         } else {
             self.note_chart_type(plugin);
         }
-        report.series = self
-            .graph
-            .series_in_order()
-            .filter(|(_, series)| series.kind == plugin)
-            .map(|(id, _)| id)
-            .collect();
+        report.series = self.series_of_kind(plugin);
         Ok(report)
     }
 }
