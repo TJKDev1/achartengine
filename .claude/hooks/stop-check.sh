@@ -8,12 +8,23 @@ cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0
 
 # "Changed" means uncommitted (incl. untracked) OR committed but not yet pushed: Claude often
 # commits before it stops, which leaves a clean tree. Pushed work already passed pre-push.
-changed=$(git status --porcelain -- '*.rs' '*.toml' 2>/dev/null)
+# Commits count from where the branch left its remote upstream, or origin/main if it has none, so
+# a branch without commits of its own isn't checked when main moves on. A local upstream may hold
+# unpushed work, so it doesn't count. If git fails or finds several such points, run the check.
+files=(':(top)*.rs' ':(top)*.toml')
+if ! changed=$(git status --porcelain --untracked-files=all -- "${files[@]}" 2>/dev/null); then
+  changed="git status failed"
+fi
 if [ -z "$changed" ]; then
-  if git rev-parse --verify --quiet '@{upstream}' >/dev/null; then
-    changed=$(git diff --name-only '@{upstream}' -- '*.rs' '*.toml' 2>/dev/null)
-  else
-    changed="no upstream"
+  base=$(git rev-parse --symbolic-full-name '@{upstream}' 2>/dev/null)
+  case "$base" in
+    refs/remotes/*) ;;
+    *) base=refs/remotes/origin/main ;;
+  esac
+  if ! changed=$(git diff --no-relative --name-only "$base...HEAD" -- "${files[@]}" 2>/dev/null); then
+    changed="no merge base with $base"
+  elif [ "$(git merge-base --all "$base" HEAD | wc -l)" -ne 1 ]; then
+    changed="several merge bases with $base"
   fi
 fi
 [ -z "$changed" ] && exit 0
