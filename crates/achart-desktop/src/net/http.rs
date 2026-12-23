@@ -9,6 +9,7 @@ use achart_host::{EVENT_STREAM_TYPE, HttpRequest, MAX_HTTP_RESPONSE_BYTES};
 use ureq::Proxy;
 use ureq::http::{self, Method};
 
+use super::event_stream;
 use super::tls::Tls;
 use super::{Outbox, Report, Tuning, failed};
 
@@ -146,11 +147,11 @@ fn request_agent(tls: &Tls, tuning: Tuning, proxy: Option<Proxy>) -> ureq::Agent
         .new_agent()
 }
 
-/// An agent for one event stream, through `proxy` if there is one, which shutting it down
-/// closes. Reads may wait [`Tuning::event_stream_idle`] and the stream may last forever. A
+/// An agent for one event stream, through `proxy` if there is one. Shutting it down closes the
+/// stream. Reads may wait [`Tuning::event_stream_idle`] and the stream may last forever. A
 /// plain stream to localhost must get no proxy, as [`Agents::plain`] says.
 pub(super) fn event_stream_agent(tls: &Tls, tuning: Tuning, proxy: Option<Proxy>) -> ureq::Agent {
-    ureq::Agent::config_builder()
+    let config = ureq::Agent::config_builder()
         .tls_config(tls.for_ureq())
         .proxy(proxy)
         .http_status_as_error(false)
@@ -160,8 +161,8 @@ pub(super) fn event_stream_agent(tls: &Tls, tuning: Tuning, proxy: Option<Proxy>
         .timeout_recv_response(Some(tuning.idle))
         .timeout_per_read(Some(tuning.event_stream_idle))
         .timeout_per_write(Some(tuning.idle))
-        .build()
-        .new_agent()
+        .build();
+    event_stream::interruptible_agent(&config)
 }
 
 /// Sends `job` and reads the whole response.

@@ -34,6 +34,7 @@ use crate::{
 mod grid;
 mod last_values;
 mod latest;
+mod legend_room;
 
 /// A window 280 pixels wide, so the plot spans pixels 24 to 224, with the right axis' labels
 /// beside it: 200 pixels for the 90 ns from the first row to the last. It is 148 pixels tall,
@@ -245,6 +246,13 @@ fn crosshair(commands: &[Command]) -> Option<&Vec<[Point; 2]>> {
     })
 }
 
+/// Puts the chart's one axis on the fixed range from `low` to `high`.
+fn fix_axis(chart: &mut Chart, low: f64, high: f64) {
+    let axis = *chart.panes.axis(AXIS).unwrap();
+    let y = YRange::Fixed(Span::new(low, high));
+    chart.panes.set_axis(YAxis { y, ..axis }).unwrap();
+}
+
 #[test]
 fn each_series_is_clipped_to_its_pane() {
     let (mut graph, mut chart, _) = shown(10, &["close", "half"]);
@@ -335,9 +343,9 @@ fn each_pane_fits_its_own_axis() {
         commands.iter().any(|command| matches!(
             command,
             Command::Segments { segments, .. }
-                if *segments == vec![[Point::new(24.0, 74.0), Point::new(224.0, 74.0)]]
+                if *segments == vec![[Point::new(0.0, 74.0), Point::new(280.0, 74.0)]]
         )),
-        "a line between the panes"
+        "a line between the panes, across the value labels too"
     );
 }
 
@@ -2536,6 +2544,8 @@ fn label_origin(commands: &[Command], wanted: &str) -> Point {
 #[test]
 fn a_measured_draw_sizes_axes_and_aligns_labels_to_the_measure() {
     let (mut graph, mut chart) = both_axes_chart();
+    // The legend would move the scale, and with it the labels.
+    chart.view.set_show_legend(false);
     let theme = Theme::default();
 
     // Right labels are "5.00" and "10.00" (5 chars); left label is "5" (1 char).
@@ -3845,12 +3855,12 @@ fn round_up_step_and_fallback_width_cover_boundaries() {
     ];
     for (input, expected, case) in cases {
         assert!(
-            (super::round_up_step(input) - expected).abs() < 1e-9,
+            (super::round_up_step(input, 8.0) - expected).abs() < 1e-9,
             "{case}: got {}",
-            super::round_up_step(input)
+            super::round_up_step(input, 8.0)
         );
     }
-    let huge = super::round_up_step(f64::from(f32::MAX));
+    let huge = super::round_up_step(f64::from(f32::MAX), 8.0);
     assert!(huge.is_finite() && huge > 1e9, "huge finite width: {huge}");
 
     let fallbacks = [
@@ -3921,6 +3931,8 @@ fn panning_across_varying_label_widths_does_not_jump_and_aligns_input() {
     // Region B (20..30): "1,000".."1,200" (5 chars * 10 = 50 -> 62 -> stepped 64px).
     let (mut graph, mut chart) =
         close_series_chart(&[(0, 900.0), (10, 990.0), (20, 1_000.0), (30, 1_200.0)]);
+    // The legend would move the scale, and with it the points.
+    chart.view.set_show_legend(false);
     let theme = Theme::default();
     let narrow_view = Viewport::new(Timestamp(0), Timestamp(10)).unwrap();
     let wide_view = Viewport::new(Timestamp(20), Timestamp(30)).unwrap();
@@ -3990,6 +4002,8 @@ fn gutter_shrinks_after_sustained_narrower_frames_to_window_max() {
         (40, 100_000.0),
         (50, 120_000.0),
     ]);
+    // The legend would move the scale, and with it the labels.
+    chart.view.set_show_legend(false);
     let theme = Theme::default();
     let tiny = Viewport::new(Timestamp(0), Timestamp(10)).unwrap();
     let mid = Viewport::new(Timestamp(20), Timestamp(30)).unwrap();
@@ -4508,6 +4522,8 @@ fn crosshair_moves_and_view_changes_reuse_cached_axis_fits() {
 #[test]
 fn resize_and_measured_gutter_changes_reuse_cached_axis_fits() {
     let (mut graph, mut chart) = two_pane_chart();
+    // On a measured draw the legend adds a fit of the bars under it to each axis.
+    chart.view.set_show_legend(false);
     chart.draw(&mut graph, SIZE).unwrap();
     assert_eq!(chart.view.axis_fits_computed, 2, "initial fit");
 
@@ -4674,8 +4690,8 @@ fn auto_axis_with_none_span_is_cached_across_crosshair_moves() {
     chart.draw(&mut graph, SIZE).unwrap();
     assert_eq!(chart.view.axis_fits_computed, 1, "fitted once to None");
     assert_eq!(
-        chart.view.axis_fits[0].span, None,
-        "log axis over negatives has None span"
+        chart.view.axis_fits[0].extent, None,
+        "log axis over negatives has no extent"
     );
 
     chart

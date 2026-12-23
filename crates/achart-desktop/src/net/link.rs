@@ -2,19 +2,15 @@
 //! can wait for the server and for the plugin's sends at once.
 
 use std::io::{self, Read, Write};
-use std::net::{Shutdown, TcpStream};
+use std::net::TcpStream;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
 use achart_abi::HostError;
 
 use super::inbox::Inbox;
+use super::interrupt::shut_down;
 use super::{LiveStream, Tuning, failed};
-
-#[cfg(windows)]
-mod windows;
-#[cfg(windows)]
-use windows::end_read;
 
 /// The stream under a WebSocket, and under its TLS. Reads take what the reader's thread put in
 /// the [`Inbox`], and writes go to the TCP connection directly. TLS sits above it, so
@@ -79,15 +75,9 @@ impl Write for Link {
 impl Drop for Link {
     fn drop(&mut self) {
         self.inbox.stop_reader();
-        // It fails if the connection is gone already, which has ended the reader too.
-        let _gone = self.tcp.shutdown(Shutdown::Both);
-        end_read(&self.tcp, &self.reader);
+        shut_down(&self.tcp, || self.reader.is_finished());
     }
 }
-
-/// Does nothing: outside Windows the shutdown has ended the reader's blocked read.
-#[cfg(not(windows))]
-const fn end_read(_tcp: &TcpStream, _reader: &JoinHandle<()>) {}
 
 /// Writes the server's bytes to the inbox.
 struct Delivery<'a>(&'a Inbox);

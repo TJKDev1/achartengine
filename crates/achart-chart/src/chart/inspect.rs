@@ -14,6 +14,7 @@ use achart_draw::{Command, Dash, Paint, Point};
 use achart_view::{Area, Chart, PaneId};
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::cell::RefCell;
 
 use super::{ChartView, LabelMeasure};
 use crate::ChartError;
@@ -99,7 +100,12 @@ impl ChartView {
         (area, point): (Area, Point),
         (theme, measure): (&Theme, &dyn Measure),
     ) -> Result<Option<Inspected>, ChartError> {
-        let labels = LabelMeasure { theme, measure };
+        let kept = RefCell::default();
+        let labels = LabelMeasure {
+            theme,
+            measure,
+            kept: &kept,
+        };
         let mut out = DrawList::inspecting();
         self.draw_frame(
             (graph, series),
