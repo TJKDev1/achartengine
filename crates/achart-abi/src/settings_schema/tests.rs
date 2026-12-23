@@ -1,4 +1,5 @@
 use achart_core::ColumnType;
+use achart_draw::theme::{DashToken, Layer, Theme, Token, Value};
 use alloc::boxed::Box;
 use alloc::string::{String, ToString};
 use alloc::vec;
@@ -10,7 +11,7 @@ use super::{
     Choice, FieldKind, GroupRole, Importance, InvalidSetting, InvalidSettings, LineStyle,
     MAX_FIELDS, MAX_LABEL, MAX_OPTIONS, Problem, SettingsSchema, StaticChoice, StaticField,
     StaticGroup, StaticSettingsSchema, StyleGroups, ToSchema, check_static, colour_rgba,
-    encode_static, static_len,
+    encode_static, line_style_shown, static_len,
 };
 use crate::{DecodeError, Setting, Settings};
 
@@ -1066,4 +1067,30 @@ fn f64_range_problem_formats_large_bounds_without_grouping() {
         "must be from 1000 to 2500.5",
         "no thousands separators in range bounds"
     );
+}
+
+#[test]
+fn the_line_style_shown_is_the_named_one_or_the_one_the_theme_gives_a_token() {
+    let token = Token::Dash(DashToken::Series2);
+    let theme_with = |dash: &str| {
+        let mut layer = Layer::new("dash");
+        layer.set(token, Value::parse_for(token.kind(), dash).unwrap());
+        Theme::default().with(layer)
+    };
+    for (dash, shown) in [
+        ("none", Some(LineStyle::Solid)),
+        ("4 2", Some(LineStyle::Dashed)),
+        ("0 2", Some(LineStyle::Dotted)),
+        ("6 2 0 2", None),
+    ] {
+        let theme = theme_with(dash);
+        assert_eq!(line_style_shown("{dash.series-2}", &theme), shown, "{dash}");
+    }
+    let theme = theme_with("4 2");
+    for style in LineStyle::ALL {
+        assert_eq!(line_style_shown(style.name(), &theme), Some(style));
+    }
+    for value in ["{dash.series-9}", "{plugin/acme.plug/dash}", "wavy", ""] {
+        assert_eq!(line_style_shown(value, &theme), None, "{value:?}");
+    }
 }

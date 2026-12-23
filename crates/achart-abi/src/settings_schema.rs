@@ -100,6 +100,8 @@ mod migration;
 mod token;
 
 use achart_core::ColumnType;
+use achart_draw::Dash;
+use achart_draw::theme::Theme;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
@@ -525,6 +527,21 @@ pub const fn colour_rgba(value: &str) -> Option<[u8; 4]> {
         rest = tail;
     }
     Some(rgba)
+}
+
+/// The line style a form shows as chosen for `value`, the value of a
+/// [line-style field](FieldKind::LineStyle): the named one, or the one whose pattern `theme` gives
+/// an engine dash token.
+///
+/// It is `None` if `theme` gives the token a pattern that isn't one of the three, and for a plugin's
+/// own token, whose pattern a theme doesn't give. A form then shows no style as chosen.
+#[must_use]
+pub fn line_style_shown(value: &str, theme: &Theme) -> Option<LineStyle> {
+    let pattern = |value: &str| Dash::from_setting(value).map(|dash| theme.dash(dash));
+    let shown = pattern(value)?;
+    LineStyle::ALL
+        .into_iter()
+        .find(|style| pattern(style.name()) == Some(shown))
 }
 
 /// The value of a hex digit of either case.

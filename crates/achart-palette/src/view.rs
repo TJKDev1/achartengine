@@ -799,7 +799,7 @@ impl Palette {
         let mut layout_height = room.height;
         let view = |palette: &mut Self, height: f32| {
             // The tree borrows the state, which is written below.
-            let widget_tree = tree::build_tree(&palette.state, height);
+            let widget_tree = tree::build_tree(&palette.state, height, draw.theme);
             palette.ui.view(&widget_tree, area, &lengths, draw.measure)
         };
         let mut frame = view(self, layout_height);

@@ -8,6 +8,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use achart_abi::palette::PlanStep;
+use achart_draw::theme::Theme;
 use achart_ui::{
     Axis, Button, ButtonIcon, ButtonKind, CheckLook, Checkbox, Choices, FieldLook, Gap, Handler,
     Icon, Key, List, RowEnd, RowParts, Rows, Scroll, Stack, TextField, TextStyle, Widget,
@@ -385,11 +386,18 @@ fn list_room(height: f32) -> f32 {
     (height - CHROME_HEIGHT).max(MIN_LIST_HEIGHT)
 }
 
-/// Builds the `achart-ui` tree for `palette`'s current level inside `height` pixels.
-pub(crate) fn build_tree(palette: &PaletteState, height: f32) -> Widget<'_, UiMessage> {
+/// Builds the `achart-ui` tree for `palette`'s current level inside `height` pixels, drawn in
+/// `theme`.
+pub(crate) fn build_tree<'a>(
+    palette: &'a PaletteState,
+    height: f32,
+    theme: &Theme,
+) -> Widget<'a, UiMessage> {
     match &palette.level {
         PaletteLevel::Search => search_tree(palette, height),
-        PaletteLevel::Form { state, .. } => form_tree(state, list_room(height), UiMessage::Form),
+        PaletteLevel::Form { state, .. } => {
+            form_tree(state, list_room(height), theme, UiMessage::Form)
+        }
         PaletteLevel::Ask(session) => ask_tree(session, height),
         PaletteLevel::Command(level) => level_tree(palette, &level.original.title, height),
         PaletteLevel::Symbol { title } => level_tree(palette, title, height),
