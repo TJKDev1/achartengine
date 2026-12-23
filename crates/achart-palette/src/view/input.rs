@@ -101,7 +101,7 @@ impl Palette {
         }
         let lengths = Lengths::from_theme(draw.theme);
         let ui_response = {
-            let widget_tree = build_tree(&self.state, self.state.room);
+            let widget_tree = build_tree(&self.state, self.state.room, draw.theme);
             self.ui.text(&widget_tree, event, &lengths, draw.measure)
         };
         let preview = self.state.row_preview.take();
@@ -737,7 +737,7 @@ impl Palette {
     ) -> PaletteResponse {
         let lengths = Lengths::from_theme(draw.theme);
         let ui_response = {
-            let widget_tree = build_tree(&self.state, self.state.room);
+            let widget_tree = build_tree(&self.state, self.state.room, draw.theme);
             self.ui
                 .input(&widget_tree, local_event, &lengths, draw.measure)
         };
@@ -863,7 +863,7 @@ impl Palette {
             focused: true,
         };
         let frame = {
-            let widget_tree = build_tree(&self.state, self.state.room);
+            let widget_tree = build_tree(&self.state, self.state.room, draw.theme);
             self.ui.view(&widget_tree, area, &lengths, draw.measure)
         };
         let root = frame.semantic.as_ref()?;

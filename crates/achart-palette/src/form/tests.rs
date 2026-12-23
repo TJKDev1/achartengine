@@ -2,7 +2,10 @@ use alloc::string::String;
 
 use achart_abi::palette::PanePlace;
 use achart_core::{Setting, Settings};
-use achart_draw::theme::Lengths;
+use achart_draw::Point;
+use achart_draw::input::{Button as MouseButton, Input, Modifiers, PointerAction, PointerEvent};
+use achart_draw::semantic::Node;
+use achart_draw::theme::{DashToken, Layer, Lengths, Token, Value};
 use achart_ui::{Area, Ui};
 
 use super::*;
@@ -198,7 +201,7 @@ fn form_drafts_and_widget_tree_render_all_field_kinds() {
         focused: true,
     };
     let draw = {
-        let widget = form_tree(&form, 260.0, |m| m);
+        let widget = form_tree(&form, 260.0, &theme, |m| m);
         ui.view(&widget, area, &lengths, &HalfEm)
     };
     assert!(
@@ -249,7 +252,7 @@ fn form_validate_all_enforces_1_kib_cap_and_renders_error() {
     let mut ui = Ui::new();
     ui.set_semantic_tree(true);
     let draw = {
-        let widget = form_tree(&form, 260.0, |m| m);
+        let widget = form_tree(&form, 260.0, &theme, |m| m);
         let area = Area {
             width: 520.0,
             height: 360.0,
@@ -455,4 +458,121 @@ fn form_refuses_plugin_tokens_for_other_plugins_and_commands() {
             "acme dash token edit refused on non-owning target"
         );
     }
+}
+
+/// A form drawn in a theme, for pressing its line style options.
+struct DrawnForm {
+    form: FormState,
+    theme: Theme,
+    ui: Ui,
+}
+
+impl DrawnForm {
+    const AREA: Area = Area {
+        width: 520.0,
+        height: 360.0,
+        focused: true,
+    };
+
+    /// A form of a plugin whose `dash` field holds `value`, in a theme that draws the token
+    /// `dash.series-2` with `pattern`.
+    fn new(value: &str, pattern: &str) -> Self {
+        let target = FormTarget::AddPlugin {
+            plugin_id: String::from("acme.plug"),
+            plugin_name: String::from("Acme"),
+            contained: true,
+            place: PanePlace::Price,
+        };
+        let schema = crate::test_support::plugin_token_schema("acme.plug");
+        let form = FormState::new(target, schema, &Settings::new().with("dash", value));
+        assert_eq!(
+            form.values.get("dash"),
+            Some(&Setting::from(value)),
+            "the form kept the value instead of its default"
+        );
+        let token = Token::Dash(DashToken::Series2);
+        let mut layer = Layer::new("dash");
+        layer.set(token, Value::parse_for(token.kind(), pattern).unwrap());
+        let mut ui = Ui::new();
+        ui.set_semantic_tree(true);
+        Self {
+            form,
+            theme: dark_theme().with(layer),
+            ui,
+        }
+    }
+
+    /// The options of the line style field, as a screen reader gets them.
+    fn styles(&mut self) -> Vec<Node> {
+        let lengths = Lengths::from_theme(&self.theme);
+        let tree = form_tree(&self.form, 260.0, &self.theme, |message| message);
+        let frame = self.ui.view(&tree, Self::AREA, &lengths, &HalfEm);
+        let root = frame.semantic.unwrap();
+        labelled(&root, "Dash").unwrap().children.clone()
+    }
+
+    /// The name of the option shown as chosen.
+    fn chosen(&mut self) -> Option<String> {
+        let mut styles = self.styles().into_iter();
+        let chosen = styles.find(|option| option.states.selected);
+        assert!(styles.all(|option| !option.states.selected), "one at most");
+        chosen.map(|option| option.name)
+    }
+
+    /// The messages of a press on the option called `name`.
+    fn press(&mut self, name: &str) -> Vec<FormMessage> {
+        let styles = self.styles();
+        let option = styles.iter().find(|option| option.name == name).unwrap();
+        let point = Point::new(
+            option.rect.x + option.rect.width / 2.0,
+            option.rect.y + option.rect.height / 2.0,
+        );
+        let press = Input::Pointer(PointerEvent {
+            action: PointerAction::Pressed(MouseButton::Primary),
+            point,
+            modifiers: Modifiers::default(),
+        });
+        let lengths = Lengths::from_theme(&self.theme);
+        let tree = form_tree(&self.form, 260.0, &self.theme, |message| message);
+        self.ui.input(&tree, &press, &lengths, &HalfEm).messages
+    }
+}
+
+/// The control named `name` under `node`. The text beside a control has the same name, but only the
+/// control has children, its options.
+fn labelled<'a>(node: &'a Node, name: &str) -> Option<&'a Node> {
+    if node.name == name && !node.children.is_empty() {
+        return Some(node);
+    }
+    node.children.iter().find_map(|child| labelled(child, name))
+}
+
+#[test]
+fn a_line_style_from_the_theme_shows_the_one_it_resolves_to() {
+    for (value, pattern, chosen) in [
+        ("{dash.series-2}", "none", Some("solid")),
+        ("{dash.series-2}", "4 2", Some("dashed")),
+        ("{dash.series-2}", "0 2", Some("dotted")),
+        ("{dash.series-2}", "6 2 0 2", None),
+        ("{plugin/acme.plug/dash}", "4 2", None),
+        ("dotted", "4 2", Some("dotted")),
+    ] {
+        let mut drawn = DrawnForm::new(value, pattern);
+        assert_eq!(
+            drawn.chosen().as_deref(),
+            chosen,
+            "{value} where the theme's pattern is {pattern}"
+        );
+    }
+}
+
+#[test]
+fn picking_the_style_a_token_resolves_to_replaces_the_token() {
+    let set = |style: &str| [FormMessage::Set(String::from("dash"), Setting::from(style))];
+    let mut drawn = DrawnForm::new("{dash.series-2}", "4 2");
+    assert_eq!(drawn.press("dashed"), set("dashed"), "the one shown");
+    assert_eq!(drawn.press("dotted"), set("dotted"), "another one");
+
+    let mut drawn = DrawnForm::new("dashed", "4 2");
+    assert_eq!(drawn.press("dashed"), [], "the style it already has");
 }

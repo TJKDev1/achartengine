@@ -15,11 +15,11 @@ use alloc::vec::Vec;
 use achart_abi::SettingsCodec as _;
 use achart_abi::palette::{MAX_ARGUMENTS_BYTES, PanePlace};
 use achart_abi::settings_schema::{
-    Field, FieldKind, GroupRole, LineStyle, Problem, SettingsSchema,
+    Field, FieldKind, GroupRole, LineStyle, Problem, SettingsSchema, line_style_shown,
 };
 use achart_core::{Setting, Settings};
 use achart_draw::Paint;
-use achart_draw::theme::ColorToken;
+use achart_draw::theme::{ColorToken, Theme};
 use achart_ui::{
     Axis, Button, ButtonIcon, ButtonKind, CheckLook, Checkbox, Choices, FieldLook, Gap, Grid,
     Handler, Key, NumberField, RowHeight, Scroll, Stack, Swatch, TextField, TextStyle, Widget,
@@ -306,11 +306,13 @@ impl FormState {
 }
 
 /// Builds the `achart-ui` widget tree for `form`, wrapping each widget message with `wrap`.
-pub(crate) fn form_tree<M: Clone + 'static>(
-    form: &FormState,
+/// `theme` decides which style a line-style token shows as chosen.
+pub(crate) fn form_tree<'a, M: Clone + 'static>(
+    form: &'a FormState,
     scroll_height: f32,
+    theme: &Theme,
     wrap: fn(FormMessage) -> M,
-) -> Widget<'_, M> {
+) -> Widget<'a, M> {
     let mut top = vec![form_header(form, wrap)];
     let mut cells = Vec::new();
     if let Some(place) = form.place() {
@@ -319,7 +321,7 @@ pub(crate) fn form_tree<M: Clone + 'static>(
     }
     for field in form.fields() {
         cells.push(Widget::text(field.label.as_str()));
-        cells.push(field_control(field, form, wrap));
+        cells.push(field_control(field, form, theme, wrap));
         if let Some(problem) = form.refused.get(&field.name) {
             cells.push(Widget::text(""));
             cells.push(Widget::styled(format!("{problem}"), TextStyle::Warning));
@@ -410,6 +412,7 @@ fn place_control<M: 'static>(place: PanePlace, wrap: fn(FormMessage) -> M) -> Wi
 fn field_control<'a, M: 'static>(
     field: &'a Field,
     form: &'a FormState,
+    theme: &Theme,
     wrap: fn(FormMessage) -> M,
 ) -> Widget<'a, M> {
     let value = form
@@ -435,7 +438,7 @@ fn field_control<'a, M: 'static>(
         } => f64_widget(field, (key, &value), (*min, *max, *step), unit, wrap),
         FieldKind::Bool { .. } => bool_widget(field, key, &value, wrap),
         FieldKind::Choice { options, .. } => choice_widget(field, key, &value, options, wrap),
-        FieldKind::LineStyle { .. } => line_style_widget(field, key, &value, wrap),
+        FieldKind::LineStyle { .. } => line_style_widget(field, (key, &value), theme, wrap),
         FieldKind::Colour { .. } => colour_widget(field, (key, &value), form, wrap),
         FieldKind::Text { .. } | FieldKind::Column { .. } => {
             text_widget(field, (key, &value), form, wrap)
@@ -548,15 +551,22 @@ fn choice_widget<'a, M: 'static>(
     })
 }
 
+/// A segmented control of the line styles. `theme` decides which one a line-style token shows as
+/// chosen, if any.
 fn line_style_widget<'a, M: 'static>(
     field: &'a Field,
-    key: Key,
-    value: &Setting,
+    (key, value): (Key, &Setting),
+    theme: &Theme,
     wrap: fn(FormMessage) -> M,
 ) -> Widget<'a, M> {
+    let value = match value {
+        Setting::Str(value) => value.as_str(),
+        Setting::Bool(_) | Setting::Int(_) | Setting::F64(_) => "",
+    };
+    let shown = line_style_shown(value, theme);
     let selected = LineStyle::ALL
         .iter()
-        .position(|style| matches!(value, Setting::Str(cur) if cur == style.name()))
+        .position(|&style| Some(style) == shown)
         .unwrap_or(LineStyle::ALL.len());
     let name = field.name.clone();
     Widget::Segmented(Choices {
@@ -566,7 +576,9 @@ fn line_style_widget<'a, M: 'static>(
             .map(|style| Cow::Borrowed(style.name()))
             .collect(),
         selected,
-        sends_shown: false,
+        // A token's style is shown as chosen but isn't the stored value, so picking it must still
+        // send it. That replaces the token, and the line stops following the theme.
+        sends_shown: LineStyle::from_name(value).is_none(),
         label: Cow::Borrowed(field.label.as_str()),
         on_select: Some(Handler::new(move |index: usize| {
             let chosen = LineStyle::ALL

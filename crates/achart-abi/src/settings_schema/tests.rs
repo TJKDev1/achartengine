@@ -1,4 +1,5 @@
 use achart_core::ColumnType;
+use achart_draw::theme::{DashToken, Layer, Theme, Token, Value};
 use alloc::boxed::Box;
 use alloc::string::{String, ToString};
 use alloc::vec;
@@ -10,7 +11,7 @@ use super::{
     Choice, FieldKind, GroupRole, Importance, InvalidSetting, InvalidSettings, LineStyle,
     MAX_FIELDS, MAX_LABEL, MAX_OPTIONS, Problem, SettingsSchema, StaticChoice, StaticField,
     StaticGroup, StaticSettingsSchema, StyleGroups, ToSchema, check_static, colour_rgba,
-    encode_static, static_len,
+    encode_static, line_style_shown, static_len,
 };
 use crate::{DecodeError, Setting, Settings};
 
@@ -1066,4 +1067,51 @@ fn f64_range_problem_formats_large_bounds_without_grouping() {
         "must be from 1000 to 2500.5",
         "no thousands separators in range bounds"
     );
+}
+
+/// The default theme with `pattern` for the token `dash.series-2`.
+fn theme_with(pattern: &str) -> Theme {
+    let token = Token::Dash(DashToken::Series2);
+    let mut layer = Layer::new("dash");
+    layer.set(token, Value::parse_for(token.kind(), pattern).unwrap());
+    Theme::default().with(layer)
+}
+
+#[test]
+fn a_dash_token_shows_the_line_style_with_its_pattern() {
+    for (pattern, shown) in [
+        ("none", Some(LineStyle::Solid)),
+        ("4 2", Some(LineStyle::Dashed)),
+        ("0 2", Some(LineStyle::Dotted)),
+        ("6 2 0 2", None),
+    ] {
+        let theme = theme_with(pattern);
+        assert_eq!(
+            line_style_shown("{dash.series-2}", &theme),
+            shown,
+            "{pattern}"
+        );
+    }
+}
+
+#[test]
+fn a_named_line_style_shows_itself_whatever_the_theme() {
+    for pattern in ["none", "4 2"] {
+        let theme = theme_with(pattern);
+        for style in LineStyle::ALL {
+            assert_eq!(
+                line_style_shown(style.name(), &theme),
+                Some(style),
+                "{style:?} where the theme's pattern is {pattern}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_value_without_a_pattern_shows_no_line_style() {
+    let theme = theme_with("4 2");
+    for value in ["{dash.series-9}", "{plugin/acme.plug/dash}", "wavy", ""] {
+        assert_eq!(line_style_shown(value, &theme), None, "{value:?}");
+    }
 }
