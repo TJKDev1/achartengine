@@ -462,6 +462,9 @@ fn abandoning_a_reopened_step_takes_back_only_the_new_edits() {
 #[test]
 fn only_the_latest_step_reopens_and_only_with_nothing_to_redo() {
     let (mut graph, panel) = opened();
+    graph.begin_group();
+    assert!(!graph.reopen_step(panel), "another group is open");
+    graph.end_group();
     graph.add_window(RIGHT);
     assert!(!graph.reopen_step(panel), "a later step");
     undo(&mut graph);
