@@ -235,9 +235,13 @@ impl Graph {
         let mut waiting = vec![node];
         while let Some(next) = waiting.pop() {
             let wires = self.connections(next).into_iter();
-            for wire in wires.filter(|wire| wire.from.node == next) {
-                let reader = wire.to.node;
-                if !fed.contains(&reader) && Some(reader) != without {
+            let readers = wires
+                .filter(|wire| wire.from.node == next)
+                .map(|wire| wire.to.node)
+                .filter(|&reader| Some(reader) != without);
+            for reader in readers {
+                // Feedback leads back to nodes already seen.
+                if !fed.contains(&reader) {
                     fed.push(reader);
                     waiting.push(reader);
                 }
