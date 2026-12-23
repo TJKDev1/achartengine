@@ -2257,14 +2257,34 @@ fn panel_closed(window: WindowKey, node: NodeId) -> ShellEffect {
     }
 }
 
-/// Which of the panel, its source and the app's state are there.
-fn there(app: &App, panel: NodeId, source: NodeId) -> (bool, bool, bool) {
-    let graph = app.host.graph();
-    (
-        graph.description(panel).is_some(),
-        graph.owner(source) == Some(GraphOwner::Node(panel)),
-        app.host.app_state("test.list").is_some(),
-    )
+/// What an open panel brings that the graph and the host have.
+#[derive(Debug, PartialEq)]
+struct Present {
+    panel: bool,
+    source: bool,
+    app_state: bool,
+}
+
+impl Present {
+    const ALL: Self = Self {
+        panel: true,
+        source: true,
+        app_state: true,
+    };
+    const NOTHING: Self = Self {
+        panel: false,
+        source: false,
+        app_state: false,
+    };
+
+    fn of(app: &App, panel: NodeId, source: NodeId) -> Self {
+        let graph = app.host.graph();
+        Self {
+            panel: graph.description(panel).is_some(),
+            source: graph.owner(source) == Some(GraphOwner::Node(panel)),
+            app_state: app.host.app_state("test.list").is_some(),
+        }
+    }
 }
 
 #[test]
@@ -2279,14 +2299,17 @@ fn one_undo_takes_back_a_panel_its_source_and_the_apps_state() {
     in_step_of(&mut app, panel, |app| {
         assert_eq!(app.host.remove_app_state("test.list", 1), Ok(true));
     });
-    let (all, nothing) = ((true, true, true), (false, false, false));
-    assert_eq!(there(&app, panel, source), nothing);
+    assert_eq!(Present::of(&app, panel, source), Present::NOTHING);
     assert!(app.host.undo().unwrap().is_step());
-    assert_eq!(there(&app, panel, source), all, "one undo");
+    assert_eq!(Present::of(&app, panel, source), Present::ALL, "one undo");
     assert!(app.host.undo().unwrap().is_step());
-    assert_eq!(there(&app, panel, source), nothing, "the open");
+    assert_eq!(
+        Present::of(&app, panel, source),
+        Present::NOTHING,
+        "the open"
+    );
     assert!(app.host.redo().unwrap().is_step());
-    assert_eq!(there(&app, panel, source), all);
+    assert_eq!(Present::of(&app, panel, source), Present::ALL);
 }
 
 #[test]

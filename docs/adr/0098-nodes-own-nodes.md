@@ -1,4 +1,4 @@
-# 0098: A node can own nodes, and an app can go on with the step that opened or closed a panel
+# 0098: Nodes that own nodes, and reopening an undo step
 
 - Status: accepted
 - Date: 2026-12-22
@@ -28,7 +28,7 @@ For the lifetime of the sources:
 For the app's own edits, such as state of [ADR 0097](0097-app-state-in-the-workspace.md) that lists
 what a panel shows:
 
-1. **The app goes on with the latest step** once it hears of the panel.
+1. **The app reopens the latest step** once it hears of the panel.
 2. **The app is asked during the shell's call.** The call runs inside `Windows::input`, which the app
    itself called with its windows and host borrowed, so there is no app to ask.
 3. **State scoped to a panel** that goes when the panel does. A watchlist outlives its panel, so its
@@ -38,15 +38,14 @@ what a panel shows:
 
 Option 1 for both.
 
-**`Owner::Node`.** `Graph::remove` first lets go of the nodes that the node owns, in a group with the
-remove. So do closing a window or a chart and everything else that removes a node, and one undo puts
-back the owner, its sources and their wires. Removing an owned node by itself works as for any other
-node. An undo or a redo makes the recorded edits, in which an owner is always there before what it
-owns.
+**`Owner::Node`.** `Graph::remove` removes the nodes that the node owns before the node itself, in one
+group, so one undo puts back the owner, its sources and their wires. Closing a window or a chart does
+the same for each node it removes. An owned node can also be removed by itself. Undo and redo replay
+the recorded edits, which always add an owner before the nodes it owns.
 
 **One level.** A node that a node owns owns none itself, so there are no cycles and no chains to
 follow. The graph refuses an edit that would nest (`OwnerError::Nested`) and a load refuses a file
-that does. A series has no node for an owner.
+that does. A node can't own a series.
 
 **A source that something else reads stays.** Closing one watchlist mustn't stop the prices in
 another, or on a chart. The source goes to the first node that still reads it, or to the node that
@@ -58,19 +57,23 @@ does.
 window or chart its owner is in don't. A panel that moves to another window therefore doesn't start
 its sources again.
 
-**A missing plugin.** While a panel can't be built, its sources keep running and keep it as their
-owner. It comes back under its id, as [ADR 0074](0074-developer-control-channel.md) has it. A source
-that can't be built goes from the next save if its panel has closed. If the panel's window closed
-while the panel couldn't be built, its sources stay with no owner.
+**A missing plugin.** While a panel's plugin is missing, its sources keep running and it stays their
+owner, and the panel comes back under its id ([ADR 0074](0074-developer-control-channel.md)). If its
+window closes in the meantime, the sources stay with no owner. If a source's plugin is missing instead
+and its panel closes, the next save leaves the source out, and installing the plugin doesn't bring it
+back. An undo of the close before the app quits puts it in the save again.
+
+The host keeps the wires of an unbuilt node, so the graph doesn't see what it reads. Closing a panel
+therefore removes a source that only an unbuilt panel reads as well. An undo puts it back.
 
 **The file.** An owner may be `{"node": id}`, and the format version is 10. An engine that reads only
 version 9 or older says the file is newer and leaves it alone. Without a new version it would call the
 file damaged, and achart-app sets a damaged workspace aside.
 
-**Going on with a step.** `Graph::reopen_step(node)` opens the latest undo step again as a group, if
-that step added or removed `node` and nothing came after it. Edits up to `end_group` join it, and
-abandoning the group takes back only those. The journal records it, so a replay ends with the same
-history.
+**Reopening a step.** `Graph::reopen_step(node)` opens the latest undo step again as a group, if that
+step added or removed `node` and there is nothing to redo. Edits up to `end_group` join it, and
+abandoning the group takes back only those. The step keeps its label. The journal records it, so a
+replay ends with the same history.
 
 **Shell effects.** `ShellEffect::PanelOpened` and `PanelClosed` name the window, the node and the
 plugin. The host reports panels that the shell opens or closes, those in a window it closes, and a

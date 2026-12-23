@@ -24,7 +24,7 @@ use winit::dpi::PhysicalSize;
 use super::node_number;
 use crate::keymap::ReservedAction;
 use crate::shell::ShellChoice;
-use crate::windows::panels::pixels;
+use crate::windows::panels::{panel_closed_effect, pixels};
 use crate::windows::{NewChart, SymbolChanged, WindowError, WindowKey, Windows};
 use crate::{
     ChartTypeError, DesktopError, Host, LayerTarget, StackError, Subject, TargetScope, Variant,
@@ -55,7 +55,7 @@ pub enum ShellEffect {
         from: ChartId,
     },
     /// The shell opened a panel (`OpenPanel`). To add what the panel shows, such as a source it
-    /// owns, in the same undo step, the app goes on with that step
+    /// owns, in the same undo step, the app reopens that step
     /// ([`Graph::reopen_step`](achart_core::Graph::reopen_step), ADR 0098).
     PanelOpened {
         /// The window it opened in.
@@ -67,7 +67,7 @@ pub enum ShellEffect {
     },
     /// A panel closed without the app closing it: the shell closed it (`ClosePanel`) or its
     /// window (`CloseWindow`), or the user pressed Close on the notice of a failed panel. The
-    /// nodes it owned went in the same undo step, and the app can go on with that step as after
+    /// nodes it owned went in the same undo step, and the app can reopen that step as after
     /// [`PanelOpened`](Self::PanelOpened).
     PanelClosed {
         /// The window it was in, which may have closed with it.
@@ -288,9 +288,10 @@ fn close_window_call(
     let panels = windows
         .window(key)
         .map_or_else(Vec::new, |window| window.panels().to_vec());
+    // Built before the close, which removes the nodes that name each plugin.
     let closed: Vec<ShellEffect> = panels
         .into_iter()
-        .filter_map(|node| panel_closed(host, key, node))
+        .filter_map(|node| panel_closed_effect(host, key, node))
         .collect();
     if windows.close(host, key) {
         windows.effects.extend(closed);
@@ -374,32 +375,6 @@ fn close_panel_call(
         .close_panel_and_report(host, key, node_id)
         .map_err(|error| window_error(&error))?;
     Ok(ShellCallAnswer::Done)
-}
-
-/// What to tell the app once the panel `node` of `window`, which is still open, has closed.
-fn panel_closed(host: &Host, window: WindowKey, node: NodeId) -> Option<ShellEffect> {
-    let plugin = host.graph().description(node)?.kind.clone();
-    Some(ShellEffect::PanelClosed {
-        window,
-        node,
-        plugin,
-    })
-}
-
-impl Windows {
-    /// Closes a panel as [`close_panel`](Self::close_panel) does, for the shell or the user, and
-    /// tells the app.
-    pub(in crate::windows) fn close_panel_and_report(
-        &mut self,
-        host: &mut Host,
-        key: WindowKey,
-        node: NodeId,
-    ) -> Result<(), WindowError> {
-        let closed = panel_closed(host, key, node);
-        self.close_panel(host, key, node)?;
-        self.effects.extend(closed);
-        Ok(())
-    }
 }
 
 fn move_panel_call(

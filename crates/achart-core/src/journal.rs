@@ -247,7 +247,7 @@ pub enum HostEdit {
         /// The short label the host gave the group, if any (#511).
         label: Option<String>,
     },
-    /// [`Graph::reopen_step`](crate::Graph::reopen_step) opened the latest undo step again as a
+    /// [`Graph::reopen_step`](crate::Graph::reopen_step) reopened the latest undo step as a
     /// group.
     ReopenStep {
         /// The node the step added or removed.
@@ -383,7 +383,7 @@ impl fmt::Display for HostEdit {
             }
             Self::BeginGroup { label: None } => write!(f, "start a group of edits"),
             Self::ReopenStep { node } => {
-                write!(f, "go on with the step that added or removed {node}")
+                write!(f, "reopen the step that added or removed {node}")
             }
             Self::EndGroup => write!(f, "end a group of edits"),
             Self::AbandonGroup { .. } => write!(f, "take back a group of edits and end it"),

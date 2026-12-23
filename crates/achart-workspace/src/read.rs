@@ -493,8 +493,8 @@ fn owned_node(json: &Json, path: String) -> Result<(SavedNode, Option<Owner>), R
 /// What an owner must be.
 const OWNER: &str = r#"{"chart": an id}, {"window": an id} or {"node": an id}"#;
 
-/// An owner: an object with one member, `chart`, `window` or `node`, holding the id. Nothing wrote
-/// a `node` before version 10, so it isn't refused in an older file.
+/// An owner: an object with one member, `chart`, `window` or `node`, holding the id. A `node`
+/// owner is accepted in a file of any version, since no engine before version 10 wrote one.
 fn owner(json: &Json, path: String) -> Result<Owner, ReadError> {
     let found = match one_member(json, &["chart", "window", "node"]) {
         Some(("chart", id)) => Some(Owner::Chart(ChartId(id))),

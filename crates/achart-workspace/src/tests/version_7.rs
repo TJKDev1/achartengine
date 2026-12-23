@@ -10,8 +10,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use achart_core::{
-    ChartState, Drawing, DrawingPlacement, DroppedDrawing, LayerScope, Missing, Placement,
-    SeriesId, Unplaced, WindowId,
+    ChartState, Drawing, DrawingPlacement, DroppedDrawing, LayerScope, Missing, NodeId, Owner,
+    Placement, SavedEdit, SeriesId, Unplaced, WindowId,
 };
 use achart_view::{AxisId, ChartId, ChartLayout, ChartLayoutError, ChartRange, LayoutNode, PaneId};
 
@@ -55,10 +55,10 @@ fn version_8_keeps_each_series_settings_version() {
         .iter_mut()
         .flat_map(|step| &mut step.edits)
     {
-        if let achart_core::SavedEdit::AddSeries { series, .. } = edit {
+        if let SavedEdit::AddSeries { series, .. } = edit {
             series.settings_version = Some(23);
         }
-        if let achart_core::SavedEdit::SetSeries { series, .. } = edit {
+        if let SavedEdit::SetSeries { series, .. } = edit {
             series.settings_version = Some(42);
         }
     }
@@ -77,18 +77,14 @@ fn version_9_still_opens() {
 #[test]
 fn version_10_lets_a_node_own_a_node() {
     let mut expected = read_clean(VERSION_9);
-    let (panel, note) = (
-        achart_core::NodeId::from_index(3),
-        achart_core::NodeId::from_index(5),
-    );
-    let owner = Some(achart_core::Owner::Node(panel));
-    expected
-        .graph
-        .owners
-        .insert(note, achart_core::Owner::Node(panel));
+    let (panel, note) = (NodeId::from_index(3), NodeId::from_index(5));
+    let owner = Owner::Node(panel);
+    expected.graph.owners.insert(note, owner);
     let step = expected.graph.history.undo.last_mut().unwrap();
-    step.edits
-        .push(achart_core::SavedEdit::SetOwner { node: note, owner });
+    step.edits.push(SavedEdit::SetOwner {
+        node: note,
+        owner: Some(owner),
+    });
     assert_eq!(expected.to_json(), VERSION_10);
     assert_eq!(read_clean(VERSION_10).graph, expected.graph);
     let bad = VERSION_10.replacen(r#""node": 3"#, r#""node": -3"#, 1);

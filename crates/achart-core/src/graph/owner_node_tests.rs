@@ -1,4 +1,4 @@
-//! Tests of nodes that own nodes, as a panel owns its sources, and of going on with the step
+//! Tests of nodes that own nodes, as a panel owns its sources, and of reopening the step
 //! that opened or closed one (ADR 0098, #865).
 
 use super::chart_tests::{LEFT, RIGHT, edits, hourly};
@@ -76,26 +76,28 @@ fn owners(graph: &Graph) -> Vec<(usize, Option<Owner>)> {
         .collect()
 }
 
-/// Panel 0 in `LEFT` with sources 1 and 2, each wired to it. The panel has a settings layer.
-fn panel() -> (Graph, NodeId) {
+/// Panel 0 in `LEFT` with its sources, nodes 1 and 2, each wired to it. The panel has a settings
+/// layer.
+fn panel() -> (Graph, NodeId, [NodeId; 2]) {
     let mut graph = Graph::with_seed(5);
     graph.add_window(LEFT);
     graph.add_window(RIGHT);
     let panel = add(&mut graph, "panel", Owner::Window(LEFT));
-    for port in 0..2 {
+    let sources = [0, 1].map(|port| {
         let source = add(&mut graph, "walk", Owner::Node(panel));
         wire(&mut graph, source, panel, port);
-    }
+        source
+    });
     let layer = SettingsLayer {
         scope: LayerScope::Node(panel),
         version: 1,
         values: vec![1],
     };
     graph.set_layer(b"panel".to_vec(), layer).unwrap();
-    (graph, panel)
+    (graph, panel, sources)
 }
 
-/// Whether `graph` holds what `before` did, apart from the history.
+/// Asserts that `graph` holds what `before` did, apart from the history.
 fn assert_as_before(graph: &Graph, before: &SavedGraph, case: &str) {
     let now = SavedGraph {
         history: before.history.clone(),
@@ -106,9 +108,9 @@ fn assert_as_before(graph: &Graph, before: &SavedGraph, case: &str) {
 
 #[test]
 fn removing_a_panel_takes_its_sources_in_one_undo_step() {
-    let (mut graph, panel) = panel();
+    let (mut graph, panel, [btc, eth]) = panel();
     let before = graph.save();
-    assert_eq!(graph.owned_by(Owner::Node(panel)), [NodeId(1), NodeId(2)]);
+    assert_eq!(graph.owned_by(Owner::Node(panel)), [btc, eth]);
     assert!(graph.remove(panel));
     assert_eq!(owners(&graph), []);
     undo(&mut graph);
@@ -124,13 +126,13 @@ fn removing_a_panel_takes_its_sources_in_one_undo_step() {
 
 #[test]
 fn a_source_can_go_by_itself_and_every_step_undoes_in_order() {
-    let (mut graph, panel) = panel();
+    let (mut graph, panel, [btc, eth]) = panel();
     let before = graph.save();
-    assert!(graph.remove(NodeId(1)));
-    assert_eq!(graph.owned_by(Owner::Node(panel)), [NodeId(2)]);
+    assert!(graph.remove(btc));
+    assert_eq!(graph.owned_by(Owner::Node(panel)), [eth]);
     assert!(graph.remove(panel));
     undo(&mut graph);
-    assert_eq!(graph.owned_by(Owner::Node(panel)), [NodeId(2)]);
+    assert_eq!(graph.owned_by(Owner::Node(panel)), [eth]);
     undo(&mut graph);
     assert_as_before(&graph, &before, "both undone");
     // Down to the graph before the panel, and back.
@@ -149,9 +151,9 @@ fn a_source_can_go_by_itself_and_every_step_undoes_in_order() {
 
 #[test]
 fn a_source_something_else_reads_passes_to_the_reader() {
-    let (mut graph, first) = panel();
+    let (mut graph, first, [btc, _]) = panel();
     let second = add(&mut graph, "panel", Owner::Window(RIGHT));
-    wire(&mut graph, NodeId(1), second, 0);
+    wire(&mut graph, btc, second, 0);
     let before = graph.save();
     assert!(graph.remove(first));
     assert_eq!(
@@ -172,12 +174,12 @@ fn a_source_something_else_reads_passes_to_the_reader() {
 
 #[test]
 fn a_reader_that_a_node_owns_passes_the_source_to_that_node() {
-    let (mut graph, first) = panel();
+    let (mut graph, first, [btc, _]) = panel();
     let second = add(&mut graph, "panel", Owner::Window(RIGHT));
     let study = add(&mut graph, "jitter", Owner::Node(second));
-    graph.connect(NodeId(1).output(0), study.input(0)).unwrap();
+    graph.connect(btc.output(0), study.input(0)).unwrap();
     assert!(graph.remove(first));
-    assert_eq!(graph.owned_by(Owner::Node(second)), [NodeId(1), study]);
+    assert_eq!(graph.owned_by(Owner::Node(second)), [btc, study]);
 }
 
 #[test]
@@ -218,11 +220,11 @@ fn line(node: NodeId, chart: ChartId) -> Series {
 
 #[test]
 fn a_source_a_series_reads_stays_with_no_owner() {
-    let (mut graph, panel) = panel();
+    let (mut graph, panel, [_, eth]) = panel();
     let chart = graph.add_chart(hourly("BTC", RIGHT)).unwrap();
     // Source 2 reaches the series through a study of the panel's.
     let study = add(&mut graph, "jitter", Owner::Node(panel));
-    graph.connect(NodeId(2).output(0), study.input(0)).unwrap();
+    graph.connect(eth.output(0), study.input(0)).unwrap();
     graph.add_series(line(study, chart)).unwrap();
     let before = graph.save();
     assert!(graph.remove(panel));
@@ -233,8 +235,8 @@ fn a_source_a_series_reads_stays_with_no_owner() {
 
 #[test]
 fn owners_nest_one_level_and_a_series_has_no_node_for_one() {
-    let (mut graph, panel) = panel();
-    let source = NodeId(1);
+    let (mut graph, panel, [btc, _]) = panel();
+    let source = btc;
     let by = |node| Some(Owner::Node(node));
     let other = add(&mut graph, "panel", Owner::Window(RIGHT));
     let before = graph.save();
@@ -275,7 +277,7 @@ fn owners_nest_one_level_and_a_series_has_no_node_for_one() {
 
 #[test]
 fn a_load_keeps_the_owners_and_their_undo_and_refuses_nested_ones() {
-    let (mut graph, panel) = panel();
+    let (mut graph, panel, [btc, eth]) = panel();
     assert!(graph.remove(panel));
     undo(&mut graph);
     let saved = graph.save();
@@ -293,9 +295,9 @@ fn a_load_keeps_the_owners_and_their_undo_and_refuses_nested_ones() {
         Graph::load(&bad, &mut build).unwrap_err()
     };
     let nested = refused(&|bad| {
-        bad.owners.insert(NodeId(2), Owner::Node(NodeId(1)));
+        bad.owners.insert(eth, Owner::Node(btc));
     });
-    assert_eq!(nested, LoadError::NestedOwner { node: NodeId(2) });
+    assert_eq!(nested, LoadError::NestedOwner { node: eth });
     assert_eq!(
         nested.to_string(),
         "node 2 is owned by a node that a node owns"
@@ -305,7 +307,7 @@ fn a_load_keeps_the_owners_and_their_undo_and_refuses_nested_ones() {
     });
     assert!(matches!(itself, LoadError::NestedOwner { .. }));
     let gone = refused(&|bad| {
-        bad.owners.insert(NodeId(2), Owner::Node(NodeId(9)));
+        bad.owners.insert(eth, Owner::Node(NodeId(9)));
     });
     assert!(matches!(gone, LoadError::NoSuchOwner { .. }));
     let series = refused(&|bad| {
@@ -313,7 +315,7 @@ fn a_load_keeps_the_owners_and_their_undo_and_refuses_nested_ones() {
             id: crate::series::SeriesId(0),
             series: Series {
                 owner: Some(Owner::Node(panel)),
-                ..line(NodeId(1), ChartId(0))
+                ..line(btc, ChartId(0))
             },
         });
     });
@@ -335,11 +337,11 @@ fn save_with(graph: &Graph, unbuilt: &[Unbuilt], unconnected: &[Unconnected]) ->
 
 #[test]
 fn sources_keep_a_panel_whose_plugin_goes_and_comes_back() {
-    let (mut graph, panel) = panel();
+    let (mut graph, panel, [btc, _]) = panel();
     let before = graph.save();
     let (mut unbuilt, mut wires) = (Vec::new(), Vec::new());
     assert!(graph.unbuild(panel, removed(), &mut unbuilt, &mut wires));
-    assert_eq!(graph.owner(NodeId(1)), Some(Owner::Node(panel)));
+    assert_eq!(graph.owner(btc), Some(Owner::Node(panel)));
     let saved = save_with(&graph, &unbuilt, &wires);
     assert_eq!(saved, before, "a save keeps both");
 
@@ -363,13 +365,13 @@ fn sources_keep_a_panel_whose_plugin_goes_and_comes_back() {
 
 #[test]
 fn an_unbuilt_source_goes_with_its_panel_and_an_unbuilt_panel_with_its_window() {
-    let (mut graph, panel) = panel();
+    let (mut graph, panel, [btc, eth]) = panel();
     // The panel has the higher id than the source it gets, and both are unbuilt.
     let late = add(&mut graph, "panel", Owner::Window(LEFT));
-    graph.set_owner(NodeId(2), Some(Owner::Node(late))).unwrap();
+    graph.set_owner(eth, Some(Owner::Node(late))).unwrap();
     let before = graph.save();
     let (mut unbuilt, mut wires) = (Vec::new(), Vec::new());
-    for node in [NodeId(1), NodeId(2), late] {
+    for node in [btc, eth, late] {
         assert!(graph.unbuild(node, removed(), &mut unbuilt, &mut wires));
     }
     let saved = save_with(&graph, &unbuilt, &wires);
@@ -393,18 +395,20 @@ fn an_unbuilt_source_goes_with_its_panel_and_an_unbuilt_panel_with_its_window() 
     assert!(Graph::load(&saved, &mut build).is_ok());
 }
 
-#[test]
-fn later_edits_join_the_step_that_opened_or_closed_a_panel() {
-    let (mut graph, panel) = panel();
-    let before = graph.save();
-    assert!(graph.remove(panel));
-    let label = "watchlist".to_owned();
-    let app = |byte| crate::AppEdit {
+fn app_edit(byte: u8) -> crate::AppEdit {
+    crate::AppEdit {
         apply: vec![byte],
         take_back: vec![byte],
-    };
+    }
+}
+
+#[test]
+fn edits_join_the_step_that_closed_a_panel() {
+    let (mut graph, panel, _) = panel();
+    let before = graph.save();
+    assert!(graph.remove(panel));
     assert!(graph.reopen_step(panel));
-    graph.app_edit(app(1));
+    graph.app_edit(app_edit(1));
     graph.end_group();
     let undone = graph.undo(&mut build).unwrap();
     assert_eq!(
@@ -415,58 +419,115 @@ fn later_edits_join_the_step_that_opened_or_closed_a_panel() {
         }
     );
     assert_as_before(&graph, &before, "one undo took back both");
-    assert!(!graph.reopen_step(panel), "the step was undone");
-    redo(&mut graph);
-    undo(&mut graph);
+}
 
-    graph.begin_group_with_label(label.clone());
-    let opened = add(&mut graph, "panel", Owner::Window(RIGHT));
-    assert!(!graph.reopen_step(opened), "its group is still open");
+/// A graph whose latest undo step, labelled "watchlist", opened the panel it returns.
+fn opened() -> (Graph, NodeId) {
+    let mut graph = Graph::with_seed(5);
+    graph.add_window(LEFT);
+    graph.begin_group_with_label("watchlist");
+    let panel = add(&mut graph, "panel", Owner::Window(LEFT));
+    assert!(!graph.reopen_step(panel), "its group is still open");
     graph.end_group();
-    let steps = graph.save().history.undo.len();
-    assert!(graph.reopen_step(opened));
-    assert!(!graph.reopen_step(opened), "it is open");
-    let source = add(&mut graph, "walk", Owner::Node(opened));
-    graph.end_group();
-    let history = graph.save().history;
-    assert_eq!(history.undo.len(), steps);
-    assert_eq!(history.undo.last().unwrap().label, Some(label.clone()));
-    assert!(!graph.reopen_step(NodeId(1)), "another node's step");
+    (graph, panel)
+}
 
-    // An abandon takes back only what was added.
-    assert!(graph.reopen_step(opened));
-    graph.app_edit(app(2));
-    graph.set_owner(source, None).unwrap();
-    let _taken = graph.abandon_group(&mut build).unwrap();
-    assert_eq!(graph.owner(source), Some(Owner::Node(opened)));
-    assert_eq!(graph.save().history.undo.len(), steps);
+#[test]
+fn edits_join_a_labelled_step_and_keep_its_label() {
+    let (mut graph, panel) = opened();
+    assert!(graph.reopen_step(panel));
+    assert!(!graph.reopen_step(panel), "it is open");
+    add(&mut graph, "walk", Owner::Node(panel));
+    graph.end_group();
+    assert_eq!(graph.save().history.undo.len(), 2);
+    assert_eq!(graph.undo_label(), Some("watchlist"));
     undo(&mut graph);
-    assert_as_before(&graph, &before, "the panel and its source");
+    assert_eq!(owners(&graph), []);
+}
+
+#[test]
+fn abandoning_a_reopened_step_takes_back_only_the_new_edits() {
+    let (mut graph, panel) = opened();
+    let before = graph.save();
+    assert!(graph.reopen_step(panel));
+    graph.app_edit(app_edit(2));
+    add(&mut graph, "walk", Owner::Node(panel));
+    let taken = graph.abandon_group(&mut build).unwrap();
+    assert!(taken.is_step());
+    assert_eq!(owners(&graph), [(0, Some(Owner::Window(LEFT)))]);
+    assert_eq!(graph.save().history, before.history, "with its label");
+    assert_eq!(graph.undo_label(), Some("watchlist"));
+}
+
+#[test]
+fn only_the_latest_step_reopens_and_only_with_nothing_to_redo() {
+    let (mut graph, panel) = opened();
+    graph.add_window(RIGHT);
+    assert!(!graph.reopen_step(panel), "a later step");
+    undo(&mut graph);
+    assert!(!graph.reopen_step(panel), "the later step can be redone");
+    undo(&mut graph);
+    assert!(!graph.reopen_step(panel), "its step was undone");
+}
+
+#[test]
+fn no_repair_starts_once_a_step_was_reopened() {
+    let (graph, panel) = opened();
+    let mut loaded = Graph::load(&graph.save(), &mut build).unwrap().graph;
+    assert!(loaded.reopen_step(panel));
+    assert_eq!(
+        loaded.begin_repair(),
+        Err(super::repair::RepairError::Edited)
+    );
 }
 
 #[test]
 fn a_replay_ends_with_the_same_owners_and_history() {
-    let (mut graph, first) = panel();
+    let (mut graph, first, [btc, _]) = panel();
     let second = add(&mut graph, "panel", Owner::Window(RIGHT));
-    wire(&mut graph, NodeId(1), second, 0);
+    wire(&mut graph, btc, second, 0);
     assert!(graph.remove(first));
     assert!(graph.reopen_step(first));
     add(&mut graph, "walk", Owner::Node(second));
     graph.end_group();
     undo(&mut graph);
     redo(&mut graph);
+    graph.begin_group_with_label("watchlist");
+    let third = add(&mut graph, "panel", Owner::Window(RIGHT));
+    graph.end_group();
+    assert!(graph.reopen_step(third));
+    add(&mut graph, "walk", Owner::Node(third));
+    assert!(graph.abandon_group(&mut build).unwrap().is_step());
     let made = edits(&mut graph);
     let reopened = HostEdit::ReopenStep { node: first };
     assert!(made.contains(&reopened), "{made:?}");
     assert_eq!(
         reopened.to_string(),
-        "go on with the step that added or removed node 0"
+        "reopen the step that added or removed node 0"
     );
     let mut replayed = Graph::with_seed(5);
     for step in &graph.journal().steps {
         replayed.replay(step, &mut build).unwrap();
     }
     assert_eq!(replayed.save(), graph.save());
+
+    // A host that keeps no history replays the same graph.
+    let mut untracked = Graph::with_seed(5);
+    untracked.set_undo_limit(0);
+    for step in &graph.journal().steps {
+        untracked.replay(step, &mut build).unwrap();
+    }
+    assert_as_before(&untracked, &graph.save(), "without a history");
+    let journaled = untracked
+        .journal()
+        .steps
+        .iter()
+        .any(|step| step.edits.contains(&reopened));
+    assert!(journaled);
+    untracked.set_undo_limit(9);
+    untracked.add_window(crate::WindowId(1));
+    untracked.add_window(crate::WindowId(2));
+    assert_eq!(untracked.save().history.undo.len(), 2, "no group is open");
 }
 
 #[test]
@@ -487,15 +548,128 @@ fn a_repair_that_gives_a_panel_a_source_drops_the_step_that_added_the_panel() {
 }
 
 #[test]
-fn a_connection_kept_for_the_reader_survives_a_save() {
-    let (mut graph, first) = panel();
+fn a_repair_that_gives_a_panel_a_source_drops_the_step_that_would_nest_it() {
+    for (repaired, kept) in [(0, 0), (1, 2)] {
+        let mut graph = Graph::with_seed(5);
+        graph.add_window(LEFT);
+        let panels = [0; 2].map(|_| add(&mut graph, "panel", Owner::Window(LEFT)));
+        let by_other = Some(Owner::Node(panels[1]));
+        graph.set_owner(panels[0], by_other).unwrap();
+        let own = Some(Owner::Window(LEFT));
+        graph.set_owner(panels[0], own).unwrap();
+        let saved = graph.save();
+        let mut graph = Graph::load(&saved, &mut build).unwrap().graph;
+        graph.begin_repair().unwrap();
+        add(&mut graph, "walk", Owner::Node(panels[repaired]));
+        graph.end_repair();
+        // Undoing the latest step gives panel 0 to panel 1, so panel 0 can't have a source.
+        let undo_steps = graph.save().history.undo;
+        let left = undo_steps
+            .iter()
+            .filter(|step| matches!(step.edits[..], [SavedEdit::SetOwner { .. }]))
+            .count();
+        assert_eq!(left, kept, "panel {repaired}");
+        while graph.can_undo() {
+            undo(&mut graph);
+        }
+        assert!(Graph::load(&graph.save(), &mut build).is_ok());
+    }
+}
+
+#[test]
+fn a_source_a_series_and_a_kept_fellow_read_goes_to_the_other_panel() {
+    let (mut graph, first, [btc, _]) = panel();
+    let chart = graph.add_chart(hourly("BTC", RIGHT)).unwrap();
+    graph.add_series(line(btc, chart)).unwrap();
+    let study = add(&mut graph, "jitter", Owner::Node(first));
+    graph.connect(btc.output(0), study.input(0)).unwrap();
     let second = add(&mut graph, "panel", Owner::Window(RIGHT));
-    wire(&mut graph, NodeId(1), second, 0);
+    wire(&mut graph, study, second, 0);
+    assert!(graph.remove(first));
+    assert_eq!(graph.owned_by(Owner::Node(second)), [btc, study]);
+}
+
+#[test]
+fn a_window_takes_the_sources_its_own_series_read() {
+    let mut graph = Graph::with_seed(5);
+    graph.add_window(LEFT);
+    let charts = ["BTC", "ETH"].map(|symbol| graph.add_chart(hourly(symbol, LEFT)).unwrap());
+    for owner in [Owner::Window(LEFT), Owner::Chart(charts[0])] {
+        for reader in [Owner::Window(LEFT), Owner::Chart(charts[1])] {
+            let panel = add(&mut graph, "panel", owner);
+            let source = add(&mut graph, "walk", Owner::Node(panel));
+            let series = Series {
+                owner: Some(reader),
+                ..line(source, charts[1])
+            };
+            graph.add_series(series).unwrap();
+        }
+    }
+    let before = graph.save();
+    assert!(graph.remove_window(LEFT));
+    assert_eq!(owners(&graph), []);
+    undo(&mut graph);
+    assert_as_before(&graph, &before, "undone");
+}
+
+#[test]
+fn a_panel_that_got_an_owner_while_its_source_was_unbuilt_loses_the_source() {
+    let (mut graph, first, [btc, eth]) = panel();
+    assert!(graph.remove(eth));
+    let second = add(&mut graph, "panel", Owner::Window(RIGHT));
+    let (mut unbuilt, mut wires) = (Vec::new(), Vec::new());
+    assert!(graph.unbuild(btc, removed(), &mut unbuilt, &mut wires));
+    graph.set_owner(first, Some(Owner::Node(second))).unwrap();
+    let expected = [
+        (0, Some(Owner::Node(second))),
+        (1, None),
+        (3, Some(Owner::Window(RIGHT))),
+    ];
+    let saved = save_with(&graph, &unbuilt, &wires);
+    let loaded = Graph::load(&saved, &mut build).unwrap();
+    assert_eq!(owners(&loaded.graph), expected);
+
+    let rebuilt = graph.rebuild_unbuilt("walk", &mut build, &mut unbuilt, &mut wires);
+    assert_eq!(rebuilt, [btc]);
+    assert_eq!(owners(&graph), expected);
+}
+
+#[test]
+fn a_source_comes_back_only_while_its_panel_can() {
+    let (mut graph, panel, [btc, eth]) = panel();
+    let before = graph.save();
+    let (mut unbuilt, mut wires) = (Vec::new(), Vec::new());
+    assert!(graph.unbuild(btc, removed(), &mut unbuilt, &mut wires));
+    assert!(graph.remove(panel));
+    let rebuilt = graph.rebuild_unbuilt("walk", &mut build, &mut unbuilt, &mut wires);
+    assert_eq!(rebuilt, [], "its panel closed");
+    assert_eq!(owners(&graph), []);
+    assert_eq!(
+        unbuilt[0].error.message,
+        "the node that owns it was removed"
+    );
+
+    undo(&mut graph);
+    // An unbuilt panel can still come back, so its sources do.
+    assert!(graph.unbuild(panel, removed(), &mut unbuilt, &mut wires));
+    let rebuilt = graph.rebuild_unbuilt("walk", &mut build, &mut unbuilt, &mut wires);
+    assert_eq!(rebuilt, [btc]);
+    assert_eq!(graph.owned_by(Owner::Node(panel)), [btc, eth]);
+    let rebuilt = graph.rebuild_unbuilt("panel", &mut build, &mut unbuilt, &mut wires);
+    assert_eq!(rebuilt, [panel]);
+    assert_as_before(&graph, &before, "both are back");
+}
+
+#[test]
+fn a_connection_kept_for_the_reader_survives_a_save() {
+    let (mut graph, first, [btc, _]) = panel();
+    let second = add(&mut graph, "panel", Owner::Window(RIGHT));
+    wire(&mut graph, btc, second, 0);
     assert!(graph.remove(first));
     let loaded = Graph::load(&graph.save(), &mut build).unwrap();
     assert_eq!(
         loaded.graph.connections(second),
-        [Connection::feedback(NodeId(1).output(0), second.input(0))]
+        [Connection::feedback(btc.output(0), second.input(0))]
     );
-    assert_eq!(loaded.graph.owned_by(Owner::Node(second)), [NodeId(1)]);
+    assert_eq!(loaded.graph.owned_by(Owner::Node(second)), [btc]);
 }

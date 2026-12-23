@@ -23,8 +23,8 @@ use winit::dpi::LogicalSize;
 
 use super::empty::EmptyStates;
 use super::shell::{
-    Arranged, ContextPress, HiddenMarks, PlainState, PlainTab, ShellSend, ShellState, Target,
-    is_paste, send_to_shell,
+    Arranged, ContextPress, HiddenMarks, PlainState, PlainTab, ShellEffect, ShellSend, ShellState,
+    Target, is_paste, send_to_shell,
 };
 use super::{ChartWindow, WindowError, WindowKey, Windows, end_divider_drag, holds_nothing};
 use crate::host::{PanelFrame, PanelTheme};
@@ -466,8 +466,8 @@ impl Windows {
 
     /// Closes the panel `node` of the window `key`: the graph removes its node, with its owner,
     /// its settings layers and the nodes it [owns](achart_core::Owner::Node), in one undo group,
-    /// so an undo puts them back in this window. If it
-    /// was all the window held, the window closes in the same group, and its key is returned.
+    /// so an undo puts them back in this window. If it was all the window held, the window
+    /// closes in the same group, and its key is returned.
     ///
     /// # Errors
     ///
@@ -494,6 +494,21 @@ impl Windows {
         let closed = !graph.has_window(id);
         self.follow_graph(host.graph());
         Ok(closed.then_some(key))
+    }
+
+    /// Closes a panel as [`close_panel`](Self::close_panel) does, for the shell or the user, and
+    /// tells the app.
+    pub(super) fn close_panel_and_report(
+        &mut self,
+        host: &mut Host,
+        key: WindowKey,
+        node: NodeId,
+    ) -> Result<(), WindowError> {
+        // Built before the close, which removes the node that names the plugin.
+        let closed = panel_closed_effect(host, key, node);
+        self.close_panel(host, key, node)?;
+        self.effects.extend(closed);
+        Ok(())
     }
 
     /// Gives the panel `node` of the window `key` the window's keyboard, or gives it back to the
@@ -739,6 +754,20 @@ impl Windows {
         self.sync_shell_state(host, None);
         for_charts
     }
+}
+
+/// What to tell the app once the panel `node` of `window`, which is still open, has closed.
+pub(super) fn panel_closed_effect(
+    host: &Host,
+    window: WindowKey,
+    node: NodeId,
+) -> Option<ShellEffect> {
+    let plugin = host.graph().description(node)?.kind.clone();
+    Some(ShellEffect::PanelClosed {
+        window,
+        node,
+        plugin,
+    })
 }
 
 /// What the charts get of an event after the panels and the shell.

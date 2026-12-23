@@ -690,7 +690,7 @@ impl Graph {
     /// [`LoadError::NoSuchWindow`] if a chart is in a window that wasn't saved,
     /// [`LoadError::OwnerOfNoNode`] if an owner is saved for a node that wasn't,
     /// [`LoadError::NoSuchOwner`] if a node's owner wasn't saved,
-    /// [`LoadError::NestedOwner`] if a node that owns one is owned by a node,
+    /// [`LoadError::NestedOwner`] if a node's owner is itself owned by a node,
     /// [`LoadError::EmptyLayerKey`] if a settings layer's key is empty,
     /// [`LoadError::NoSuchScope`] if a settings layer's chart, window or node wasn't saved,
     /// [`LoadError::SeriesIdTooHigh`] if a series' id isn't below [`MAX_SERIES_ID`],
@@ -1053,8 +1053,10 @@ impl SavedGraph {
     ///
     /// Each unbuilt node comes back with its owner and its settings layers, unless its owner is
     /// no longer saved: then it stays out with its layers, as a removed owner takes the nodes it
-    /// owns with it. A layer of the graph under the same key
-    /// as one of an unbuilt node's, set since the load, wins.
+    /// owns with it. A layer of the graph under the same key as one of an unbuilt node's, set
+    /// since the load, wins. A built node whose unbuilt owner stays out is saved with no owner,
+    /// and so is a node whose owner is owned by a node by now, since owners don't nest
+    /// (ADR 0098).
     ///
     /// A connection comes back only if both its nodes are in the saved graph and nothing else
     /// feeds its input by now. Connections touching an unbuilt node come back, and so does a
@@ -1066,7 +1068,7 @@ impl SavedGraph {
     /// [`save`](Graph::save) gives them.
     pub fn keep_unbuilt(&mut self, unbuilt: &[Unbuilt], unconnected: &[Unconnected]) {
         let mut kept_unbuilt = BTreeSet::new();
-        // A node owned by one that is unbuilt too needs that one in the graph first.
+        // Put owners back before the nodes they own, which are kept only if their owner is saved.
         let by_node = |entry: &&Unbuilt| matches!(entry.owner, Some(Owner::Node(_)));
         let owners_first = unbuilt
             .iter()
@@ -1103,10 +1105,7 @@ impl SavedGraph {
             }
             kept_unbuilt.insert(saved_node.id);
         }
-        // A built node outlives its unbuilt owner that went with a chart or window.
-        let nodes: BTreeSet<NodeId> = self.nodes.iter().map(|saved| saved.id).collect();
-        self.owners
-            .retain(|_, owner| !matches!(owner, Owner::Node(owning) if !nodes.contains(owning)));
+        self.drop_owners_that_dont_fit();
         let affected = self.forward_downstream(&kept_unbuilt, unconnected);
         for Unconnected { connection, error } in unconnected {
             let connection = *connection;
@@ -1127,6 +1126,24 @@ impl SavedGraph {
         }
         // In the order `save` gives them, so a graph saved and loaded saves the same.
         self.connections.sort_by_key(|connection| connection.to);
+    }
+
+    /// Drops each owner that is a node which isn't saved or which a node owns.
+    fn drop_owners_that_dont_fit(&mut self) {
+        // An unbuilt panel whose window closed isn't saved, so its built sources lose their
+        // owner. A panel with an unbuilt source can have got an owner itself, since the graph
+        // doesn't see the source.
+        let nodes: BTreeSet<NodeId> = self.nodes.iter().map(|saved| saved.id).collect();
+        let owned_by_node: BTreeSet<NodeId> = self
+            .owners
+            .iter()
+            .filter(|(_, owner)| matches!(owner, Owner::Node(_)))
+            .map(|(&node, _)| node)
+            .collect();
+        self.owners.retain(|_, owner| match owner {
+            Owner::Node(owning) => nodes.contains(owning) && !owned_by_node.contains(owning),
+            Owner::Chart(_) | Owner::Window(_) => true,
+        });
     }
 
     /// Nodes reachable from `seeds` along forward connections in `self` and `unconnected` whose
@@ -1814,6 +1831,7 @@ fn check_series(saved: &SavedGraph) -> Result<(), LoadError> {
         if !ids.insert(*id) {
             return Err(LoadError::SeriesIdTwice { series: *id });
         }
+        // Only a chart or a window can own a series (ADR 0098).
         if let Some(owner) = series.owner
             && (matches!(owner, Owner::Node(_)) || !saved.has_owner(owner))
         {

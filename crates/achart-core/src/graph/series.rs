@@ -373,6 +373,7 @@ impl Graph {
 
     /// Checks that the graph has `series`' owner and each of its placements' charts.
     fn check_series(&self, series: &Series) -> Result<(), SeriesError> {
+        // Only a chart or a window can own a series (ADR 0098).
         if let Some(owner) = series.owner
             && (matches!(owner, Owner::Node(_)) || !self.has_owner(owner))
         {

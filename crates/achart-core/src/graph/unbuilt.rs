@@ -109,7 +109,8 @@ impl Graph {
     /// It goes in id order and works outside the undo history (ADR 0059, #693). Each node gets
     /// back its owner, if the graph still has it, its settings layers and every wire in
     /// `unconnected` that fits again. A node that doesn't build or doesn't go back stays in
-    /// `unbuilt` with the error that stopped it. The journal records each node put back, so a
+    /// `unbuilt` with the error that stopped it. So does a node whose owner was a node that is
+    /// gone, since it would run for nothing (ADR 0098). The journal records each node put back, so a
     /// replay matches.
     pub fn rebuild_unbuilt(
         &mut self,
@@ -150,6 +151,18 @@ impl Graph {
         factory: &mut dyn NodeFactory,
         (unbuilt, unconnected): (&mut Vec<Unbuilt>, &mut Vec<Unconnected>),
     ) -> Result<(), NodeError> {
+        let owner = unbuilt
+            .iter()
+            .find(|entry| entry.node.id == node)
+            .and_then(|entry| entry.owner);
+        if let Some(Owner::Node(owning)) = owner
+            && !self.exists(owning)
+            && !has_unbuilt(unbuilt, owning)
+        {
+            return Err(NodeError {
+                message: String::from("the node that owns it was removed"),
+            });
+        }
         let built = Built::new(factory.build(node, description)?, description.clone());
         let mut state = ApplyState {
             planned: Vec::new().into_iter(),
@@ -539,6 +552,7 @@ impl Graph {
             graph.restore_with(node, built);
             if let Some(owner) = entry.owner
                 && graph.has_owner(owner)
+                && graph.nested_by(Some(node), owner).is_none()
             {
                 let _set = graph.put_owner(node, Some(owner));
             }

@@ -129,10 +129,10 @@
 //!
 //! - A node has its `settings_version`, the version of its plugin's settings schema its
 //!   settings were resolved for (ADR 0062), and an `owner` if it has one, `{"chart": id}`,
-//!   `{"window": id}` or `{"node": id}`. Its settings are the MessagePack map of `achart-abi`'s `Settings`,
-//!   written as a JSON object so people can read and edit them. An integer is written without a
-//!   decimal point and an `f64` always with one or an exponent, so each reads back as the type
-//!   it was. A NaN or infinite `f64` is written `{"f64": "NaN"}`, `"inf"` or `"-inf"`. Settings
+//!   `{"window": id}` or `{"node": id}`. Its settings are the MessagePack map of `achart-abi`'s
+//!   `Settings`, written as a JSON object so people can read and edit them. An integer is
+//!   written without a decimal point and an `f64` always with one or an exponent, so each reads
+//!   back as the type it was. A NaN or infinite `f64` is written `{"f64": "NaN"}`, `"inf"` or `"-inf"`. Settings
 //!   in another encoding are kept byte for byte as `settings_msgpack`, in hex. Versions 1 to 5
 //!   have no settings version, and read each description at version 1.
 //! - `windows` are the ids of the graph's windows, `charts` its charts with the window each is

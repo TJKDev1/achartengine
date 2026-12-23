@@ -1213,7 +1213,7 @@ impl Graph {
                 self.replay_begin_group(label.as_deref());
                 true
             }
-            HostEdit::ReopenStep { node } => self.reopen_step(*node),
+            HostEdit::ReopenStep { node } => self.replay_reopen_step(*node),
             HostEdit::EndGroup => {
                 self.end_group();
                 true
