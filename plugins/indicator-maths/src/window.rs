@@ -130,6 +130,22 @@ impl Values<'_> {
         (oldest.copied().unwrap_or(self.newest), self.newest)
     }
 
+    /// The value after the first `index`, counted from the oldest.
+    pub(crate) fn get(self, index: usize) -> Option<f64> {
+        let values = self.older.iter().chain(self.newer).chain([&self.newest]);
+        values.copied().nth(index)
+    }
+
+    /// Whether `test` holds for every value, asked from the oldest on until one fails.
+    pub(crate) fn all(self, mut test: impl FnMut(f64) -> bool) -> bool {
+        self.all_before_newest(&mut test) && test(self.newest)
+    }
+
+    /// Like [`all`](Self::all), but leaves out the newest value.
+    pub(crate) fn all_before_newest(self, mut test: impl FnMut(f64) -> bool) -> bool {
+        self.older.iter().all(|&value| test(value)) && self.newer.iter().all(|&value| test(value))
+    }
+
     /// Calls `visit` with each value, from the oldest to the newest.
     pub(crate) fn for_each(self, mut visit: impl FnMut(f64)) {
         // Two plain loops, because an iterator chained over both parts costs a plugin several

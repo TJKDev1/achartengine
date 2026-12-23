@@ -1,8 +1,8 @@
 use super::{Cci, Macd, MacdOutput, Mfi, Roc, Rsi, Stoch, StochOutput};
 use crate::Bar;
 use crate::test_support::{
-    Numbers, bars, check_against, check_bits, check_lengths, check_reference, ema, last, mean,
-    prices, reference, reference_bars, run, running_average,
+    Numbers, at_each_bar, bars, check_against, check_bits, check_lengths, check_reference, ema,
+    last, mean, prices, reference, reference_bars, run, running_average,
 };
 use alloc::vec::Vec;
 
@@ -37,13 +37,6 @@ fn rsi(history: &[Option<f64>], length: u32) -> Option<f64> {
     } else {
         100.0 * gain / (gain + loss)
     })
-}
-
-/// What `at_bar` gives for the history up to each bar.
-fn at_each_bar<T>(history: &[T], at_bar: impl Fn(&[T]) -> Option<f64>) -> Vec<Option<f64>> {
-    (1..=history.len())
-        .map(|bars| at_bar(&history[..bars]))
-        .collect()
 }
 
 fn stoch(history: &[Bar], length: usize, k: usize, d: usize) -> StochOutput {

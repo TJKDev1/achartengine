@@ -17,6 +17,12 @@ impl Numbers for Option<f64> {
     }
 }
 
+impl Numbers for bool {
+    fn numbers(&self) -> Vec<Option<f64>> {
+        Vec::from([Some(f64::from(u8::from(*self)))])
+    }
+}
+
 /// SplitMix64: the same numbers on every machine.
 struct Random(u64);
 
@@ -134,6 +140,16 @@ pub(crate) fn rma(history: &[Option<f64>], length: u32) -> Option<f64> {
     let known: Vec<f64> = history.iter().copied().flatten().collect();
     let (first, rest) = known.split_at_checked(usize::try_from(length).unwrap())?;
     Some(running_average(mean(first), rest, 1.0 / f64::from(length)))
+}
+
+/// What `at_bar` gives for the history up to each bar.
+pub(crate) fn at_each_bar<T>(
+    history: &[T],
+    at_bar: impl Fn(&[T]) -> Option<f64>,
+) -> Vec<Option<f64>> {
+    (1..=history.len())
+        .map(|bars| at_bar(&history[..bars]))
+        .collect()
 }
 
 /// The last `count` values of `history`, or `None` if there are fewer or one is missing.
