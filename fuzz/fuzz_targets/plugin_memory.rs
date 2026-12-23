@@ -42,6 +42,7 @@ fuzz_target!(|bytes: &[u8]| {
             | PluginError::Abi(_)
             | PluginError::OutOfFuel
             | PluginError::DeadlineExceeded
+            | PluginError::OutOfMemory
             | PluginError::Trap(_)),
         ) => panic!("only an out-of-bounds region may fail, got {error}"),
     }
