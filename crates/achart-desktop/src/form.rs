@@ -69,6 +69,11 @@ pub enum FormEdit {
     /// [`Host::set_layer_value`](crate::Host::set_layer_value) with `None`, which takes the value
     /// out of the layer the form edits. An app without a card can reset at once if that layer
     /// holds the value ([`FormEntry::own`]).
+    ///
+    /// For a value of the [`Defaults`](TargetScope::Defaults) layer, that changes only the
+    /// workspace's copy of your defaults. An app that keeps them in its preferences resets them
+    /// there too, with [`Host::set_your_defaults`](crate::Host::set_your_defaults), or the value
+    /// comes back.
     Origin {
         /// The setting's name.
         field: String,
