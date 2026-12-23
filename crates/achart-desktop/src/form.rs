@@ -19,7 +19,7 @@ use achart_draw::{Command, Paint, Point, Rect};
 use achart_host::{FormEntry, SettingsForm, Source, TargetState};
 use achart_ui::{
     Area, Axis, Button, ButtonKind, CheckLook, Checkbox, Choices, FieldLook, Gap, Grid, Handler,
-    Key, NumberField, Scroll, Stack, Swatch, TextField, TextStyle, Ui, Widget,
+    Key, NumberField, RowHeight, Scroll, Stack, Swatch, TextField, TextStyle, Track, Ui, Widget,
 };
 
 use crate::LogicalSize;
@@ -166,6 +166,18 @@ enum Message<'f> {
 const SCROLL: Key = Key::named("settings.scroll");
 const TARGET: Key = Key::named("settings.target");
 const ADVANCED: Key = Key::named("settings.advanced");
+
+/// The columns of every section, so labels and controls line up from one page to the next: a space
+/// for a mark, which no row has yet (#903), then the label, the control, and its reset or where its
+/// value comes from. In 13 pixel text a label gets 200 pixels, so controls start 224 pixels in.
+/// The last column has room for a reset in every section, so a field that gets one keeps its
+/// place in a form of about 440 pixels or more. In a narrower one the labels start to give way.
+const COLUMNS: [Track; 4] = [
+    Track::Length(LengthToken::IconSize),
+    Track::Ems(15.4),
+    Track::Ems(16.0),
+    Track::Ems(4.0),
+];
 
 /// The part of a field's row a key names.
 #[derive(Clone, Copy)]
@@ -549,7 +561,11 @@ fn entries<'f, 'a>(form: &'f SettingsForm<'a>) -> impl Iterator<Item = &'f FormE
 fn tree<'f>(context: &'f FormContext<'_>, kept: &'f Kept, height: f32) -> Widget<'f, Message<'f>> {
     let form = context.form;
     let editable = form.target == TargetState::Editable;
-    let mut column = header(context, kept);
+    let mut column = Vec::new();
+    let header = header(context, kept);
+    if !header.is_empty() {
+        column.push(stack(Axis::Column, Gap::Medium, header));
+    }
     for section in &form.sections {
         let shown: Vec<&FormEntry<'_>> = section
             .entries
@@ -559,13 +575,20 @@ fn tree<'f>(context: &'f FormContext<'_>, kept: &'f Kept, height: f32) -> Widget
         if shown.is_empty() {
             continue;
         }
-        column.push(Widget::styled(section.label, TextStyle::Muted));
-        let mut cells = Vec::with_capacity(shown.len() * 3);
+        let heading = Widget::styled(section.label, TextStyle::Muted);
+        let mut cells = vec![
+            Widget::text(""),
+            heading,
+            Widget::text(""),
+            Widget::text(""),
+        ];
         for entry in shown {
             cells.extend(row(entry, context, kept, editable));
         }
         column.push(Widget::Grid(Grid {
-            columns: 3,
+            columns: COLUMNS.len(),
+            widths: COLUMNS.to_vec(),
+            rows: RowHeight::Control(Gap::Small),
             gap: Gap::Small,
             children: cells,
         }));
@@ -573,7 +596,7 @@ fn tree<'f>(context: &'f FormContext<'_>, kept: &'f Kept, height: f32) -> Widget
     Widget::Scroll(Scroll {
         key: SCROLL,
         height,
-        child: Box::new(stack(Axis::Column, Gap::Medium, column)),
+        child: Box::new(stack(Axis::Column, Gap::Large, column)),
     })
 }
 
@@ -630,8 +653,7 @@ fn header_controls<'f>(
     controls
 }
 
-/// The cells of `entry`'s row of the grid: its label, its control, and its reset or where its
-/// value comes from, then a row for a note when there is one.
+/// The cells of `entry`'s row in [`COLUMNS`], then a row for a note when there is one.
 fn row<'f>(
     entry: &'f FormEntry<'_>,
     context: &'f FormContext<'_>,
@@ -647,6 +669,7 @@ fn row<'f>(
         TextStyle::Muted
     };
     let mut cells = vec![
+        Widget::text(""),
         Widget::styled(field.label.as_str(), label_style),
         control(entry, kept, enabled),
     ];
@@ -681,7 +704,7 @@ fn row<'f>(
             .map(|layer| Widget::styled(format!("Overridden by {layer}"), TextStyle::Muted))
     };
     if let Some(note) = note {
-        cells.extend([Widget::text(""), note, Widget::text("")]);
+        cells.extend([Widget::text(""), Widget::text(""), note, Widget::text("")]);
     }
     cells
 }
@@ -772,7 +795,7 @@ fn f64_field<'f>(
     })
 }
 
-/// A switch for a bool setting. The grid's first column holds its label.
+/// A switch for a bool setting. Its label is in the row's label column.
 fn switch<'f>(entry: &'f FormEntry<'_>, enabled: bool) -> Widget<'f, Message<'f>> {
     let name = entry.field.name.as_str();
     Widget::Checkbox(Checkbox {
