@@ -8,12 +8,12 @@
 //! series.
 
 use alloc::boxed::Box;
-use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use super::history::InverseEdit;
+use super::table::SortedMap;
 use super::{Graph, Node, NodeId};
 use crate::chart::{
     AddOwnedError, ChartError, ChartId, ChartState, MAX_CHART_ID, MAX_WINDOW_ID, Owner, OwnerError,
@@ -316,13 +316,13 @@ impl Graph {
     /// Those of `owned` that something still reads once `node`, which owns them, is removed,
     /// each with its next owner: the first node that reads it, or the node that owns that one,
     /// or none if only series read it.
-    fn kept_sources(&self, node: NodeId, owned: &[NodeId]) -> BTreeMap<NodeId, Option<Owner>> {
-        let mut kept = BTreeMap::new();
+    fn kept_sources(&self, node: NodeId, owned: &[NodeId]) -> SortedMap<NodeId, Option<Owner>> {
+        let mut kept = SortedMap::default();
         self.keep_for_readers(node, owned, &mut kept);
         // Only now, since a source that a node reads as well gets an owner.
         for &source in owned {
-            if self.has_series_reading(source) {
-                kept.entry(source).or_insert(None);
+            if !kept.contains_key(&source) && self.has_series_reading(source) {
+                kept.insert(source, None);
             }
         }
         self.keep_for_readers(node, owned, &mut kept);
@@ -335,19 +335,19 @@ impl Graph {
         &self,
         node: NodeId,
         owned: &[NodeId],
-        kept: &mut BTreeMap<NodeId, Option<Owner>>,
+        kept: &mut SortedMap<NodeId, Option<Owner>>,
     ) {
         // One of them may feed another that is kept, so look again until nothing is added.
-        loop {
-            let before = kept.len();
+        let mut added = true;
+        while added {
+            added = false;
             for &source in owned {
-                if !kept.contains_key(&source) {
-                    let read = self.kept_for_reader(source, node, owned, kept);
-                    kept.extend(read);
+                if !kept.contains_key(&source)
+                    && let Some((_, next_owner)) = self.kept_for_reader(source, node, owned, kept)
+                {
+                    kept.insert(source, next_owner);
+                    added = true;
                 }
-            }
-            if kept.len() == before {
-                return;
             }
         }
     }
@@ -358,7 +358,7 @@ impl Graph {
         source: NodeId,
         node: NodeId,
         owned: &[NodeId],
-        kept: &BTreeMap<NodeId, Option<Owner>>,
+        kept: &SortedMap<NodeId, Option<Owner>>,
     ) -> Option<(NodeId, Option<Owner>)> {
         self.connections(source)
             .iter()
