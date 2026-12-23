@@ -150,7 +150,7 @@ exclude_re = [
 # the Windows build, and its tests run against real sockets on macOS. On Windows the network's
 # tests run `net/interrupt/windows.rs`, which ends a blocked read, and
 # `net/event_stream/windows.rs`, which opens an event stream's connection.
-# `keychain.rs` builds only on macOS, where its tests run on a keychain file of their own.
+# `keychain/macos.rs` builds only on macOS, where its tests run on a keychain file of their own.
 # The quotes and quote list test plugins have no tests of their own: the desktop host's tests
 # (`achart-desktop/src/host/quotes/tests.rs` and `host/panel/data_tests.rs`) run them, and
 # cargo-mutants runs only the mutated package's tests. They are listed here because `exclude_re`
@@ -164,7 +164,7 @@ exclude_globs = [
   "crates/achart-desktop/src/dev_channel/unix/getpeereid.rs",
   # Builds only on Windows too, where its tests send real windows the session's messages.
   "crates/achart-desktop/src/window/session_end.rs",
-  "crates/achart-desktop/src/keychain.rs",
+  "crates/achart-desktop/src/keychain/macos.rs",
   "web/package/src/exports.rs",
   "web/package/src/canvas.rs",
   "crates/achart-frontend-wgpu/src/renderer.rs",

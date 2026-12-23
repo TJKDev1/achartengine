@@ -59,7 +59,7 @@ const MAX_SOCKET_PATH: usize = 103;
     unsafe_code,
     reason = "geteuid is a libc call; ADR 0074 compares it with each client's user"
 )]
-pub(super) fn current_user() -> io::Result<User> {
+pub(crate) fn current_user() -> io::Result<User> {
     // SAFETY: geteuid takes no arguments, can't fail and touches no memory of ours.
     Ok(unsafe { libc::geteuid() })
 }

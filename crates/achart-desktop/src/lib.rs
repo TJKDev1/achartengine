@@ -63,7 +63,7 @@ mod form;
 mod grants_file;
 mod host;
 mod install;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 mod keychain;
 mod keymap;
 mod locks;

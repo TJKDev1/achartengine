@@ -1,5 +1,6 @@
 //! The key that signs the compiled-module cache (ADR 0071): 32 random bytes made on first use,
-//! kept in the keychain on macOS and in a file only the user can read elsewhere.
+//! kept in the keychain on macOS, in a file only the user can read on Linux, and in a file as
+//! private as its folder on Windows.
 
 use std::path::{Path, PathBuf};
 use std::{fmt, io};
@@ -25,6 +26,13 @@ impl ModuleCacheKey {
         getrandom::fill(&mut key).map_err(|error| CacheKeyError::Random(error.to_string()))?;
         Ok(Self(key))
     }
+
+    /// The key in `stored`, or `None` if that holds none. Zeros are no key: after a power cut a
+    /// file can have its length without its bytes.
+    fn from_stored(stored: &[u8]) -> Option<Self> {
+        let key = <[u8; KEY_BYTES]>::try_from(stored).ok()?;
+        (key != [0; KEY_BYTES]).then_some(Self(key))
+    }
 }
 
 impl fmt::Debug for ModuleCacheKey {
@@ -38,7 +46,7 @@ impl fmt::Debug for ModuleCacheKey {
 pub enum CacheKeyError {
     /// The operating system's random source failed.
     Random(String),
-    /// The key's file can't be read, written or made private.
+    /// The key's file can't be read or written, or it isn't the user's own private file.
     File {
         /// The file.
         path: PathBuf,
@@ -78,36 +86,31 @@ impl std::error::Error for CacheKeyError {
     }
 }
 
-#[cfg(target_os = "macos")]
-impl From<crate::keychain::KeychainError> for CacheKeyError {
-    fn from(error: crate::keychain::KeychainError) -> Self {
-        use crate::keychain::KeychainError;
-
-        match error {
-            KeychainError::Locked => Self::KeychainLocked,
-            KeychainError::Failed(_) => Self::Keychain(error.to_string()),
-        }
-    }
-}
-
 /// The key that signs the app's compiled modules, made on the first call and the same after it,
 /// for [`WasmtimeRuntime::with_cache`](crate::WasmtimeRuntime::with_cache).
 ///
 /// On macOS the key is in the user's default keychain, in an item named `service`, such as the
-/// app's bundle id. The system lets only the build that made the item read it, or for an app
-/// signed with a certificate, any version of it. An item the app can't read, or one that holds
-/// no key, is replaced by a new key, which costs compiling each plugin once more. Builds with
-/// different signatures would replace each other's, so give a beta or a developer build its own
-/// `service`. Another program can't read the item, but it can replace it with a key of its own
-/// (ADR 0071 says what follows from that). `file` isn't used.
+/// app's bundle id. The system lets only the program that made the item read it. Every version of
+/// an app signed with the same certificate is one program, but each unsigned or ad hoc signed
+/// build is one of its own. An item the app can't read, or one that holds no key, is replaced by
+/// a new key, which costs compiling each plugin once more. Builds with different signatures would
+/// replace each other's, so give a beta or a developer build its own `service`. `file` isn't
+/// used.
 ///
-/// On Windows and Linux the key is in `file`, which on Linux only the user can read. Put it in
-/// the user's local data folder, outside the cache folder. `service` isn't used.
+/// On Windows and Linux the key is in `file`. Put it in the user's local data folder, outside the
+/// cache folder. On Linux only the user can read it, and one that others could read is replaced.
+/// On Windows it is as private as its folder. `service` isn't used.
+///
+/// The key keeps native code that other programs write into the cache out of the app only on
+/// macOS, in an app signed with the hardened runtime and library validation. Any other build can
+/// be started with code of another program inside it, so the cache gives that program nothing it
+/// didn't have. Even in a signed app, another program can replace the item with a key of its own,
+/// until #988. ADR 0071 has the details.
 ///
 /// It never shows a dialog. To make sure of that on macOS, it turns the keychain's dialogs off
 /// for the whole process while it runs, some tens of milliseconds, and another thread's use of
-/// the keychain that needs one fails meanwhile. Call it at the start, before other threads use
-/// the keychain.
+/// the keychain that needs one fails meanwhile, and for about 5 seconds after. Call it at the
+/// start, before other code uses the keychain.
 ///
 /// After an error, run without the cache: [`WasmtimeRuntime::new`](crate::WasmtimeRuntime::new)
 /// compiles each plugin on every start. Don't keep the key in a file on macOS instead, since
