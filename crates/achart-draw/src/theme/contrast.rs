@@ -84,9 +84,13 @@ const ON_FILLS: [(ColorToken, ColorToken, f64); 8] = [
 /// The text of the title bar, on the chrome.
 const ON_CHROME: [ColorToken; 2] = [ColorToken::Text, ColorToken::TextMuted];
 
-/// The surfaces the command palette draws its text on, on step 1 as trust screens sit on
-/// `color.surface-1` (ADR 0075).
-const ON_PALETTE: [ColorToken; 2] = [ColorToken::PaletteSurface, ColorToken::PaletteSelectedRow];
+/// The command palette's text and outlines on its own surface, which may be no step of the ladder,
+/// and its text on a selected row. It is on step 1, as trust screens are (ADR 0075).
+const ON_PALETTE: [(ColorToken, ColorToken, f64); 3] = [
+    (ColorToken::PaletteText, ColorToken::PaletteSurface, 4.5),
+    (ColorToken::PaletteText, ColorToken::PaletteSelectedRow, 4.5),
+    (ColorToken::Border, ColorToken::PaletteSurface, 3.0),
+];
 
 /// One measurement of the check.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -153,21 +157,14 @@ pub(super) fn pairs() -> Vec<Pair> {
             minimum: 4.5,
         });
     }
-    for back in ON_PALETTE {
+    for (front, back, minimum) in ON_PALETTE {
         pairs.push(Pair {
-            front: ColorToken::PaletteText,
+            front,
             back,
             step: 1,
-            minimum: 4.5,
+            minimum,
         });
     }
-    // A theme may give the palette a surface that is no step of the ladder, such as white.
-    pairs.push(Pair {
-        front: ColorToken::Border,
-        back: ColorToken::PaletteSurface,
-        step: 1,
-        minimum: 3.0,
-    });
     pairs
 }
 
