@@ -5,7 +5,7 @@ use core::fmt;
 
 /// The largest length a kernel takes, in bars.
 ///
-/// It bounds a kernel's memory: a window of this many values takes 160 kB.
+/// It bounds a kernel's memory: a window of this many values takes 80 kB.
 pub const MAX_LENGTH: u32 = 10_000;
 
 /// A length outside the range its kernel takes.

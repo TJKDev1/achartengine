@@ -42,13 +42,21 @@ extern crate alloc;
 use core::fmt;
 
 mod averages;
+mod bar;
 mod length;
 mod number;
+mod oscillators;
+mod volatility;
 mod window;
 mod windows;
 
 pub use averages::{Ema, Hma, Rma, Sma, Vwap, VwapInput, Vwma, VwmaInput, Wma};
+pub use bar::Bar;
 pub use length::{LengthError, MAX_LENGTH};
+pub use oscillators::{Cci, Macd, MacdOutput, Mfi, Roc, Rsi, Stoch, StochOutput};
+pub use volatility::{
+    Atr, BandsOutput, Bbands, Donchian, Keltner, KeltnerInput, Stdev, true_range,
+};
 pub use windows::{BarsSince, Change, Highest, Linreg, Lowest, Sum};
 
 #[cfg(test)]

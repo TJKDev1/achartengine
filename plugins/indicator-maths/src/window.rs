@@ -81,9 +81,33 @@ impl Values<'_> {
     /// instead, but its rounding errors build up, so a value would depend on where the data
     /// started and not only on the window.
     pub(crate) fn sum(self) -> Option<f64> {
+        self.sum_of(|value| value)
+    }
+
+    /// The sum of what `term` gives for each value, added in the same order, or `None` if it is too
+    /// large for an `f64`.
+    pub(crate) fn sum_of(self, term: impl Fn(f64) -> f64) -> Option<f64> {
         let mut sum = 0.0;
-        self.for_each(|value| sum += value);
+        self.for_each(|value| sum += term(value));
         finite(Some(sum))
+    }
+
+    /// `(mean, centre)`: the rounded mean, and that mean clamped to the smallest and largest value.
+    /// `length` is how many values there are.
+    ///
+    /// The rounded mean of equal values can differ from them slightly. The clamped one can't, so
+    /// distances from `centre` are exactly 0 in a flat window.
+    pub(crate) fn mean_and_centre(self, length: f64) -> (f64, f64) {
+        let mut sum = 0.0;
+        let mut smallest = f64::INFINITY;
+        let mut largest = f64::NEG_INFINITY;
+        self.for_each(|value| {
+            sum += value;
+            smallest = min(smallest, value);
+            largest = max(largest, value);
+        });
+        let mean = sum / length;
+        (mean, min(max(mean, smallest), largest))
     }
 
     /// The largest value, the oldest of equal ones.
