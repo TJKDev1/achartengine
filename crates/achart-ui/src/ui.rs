@@ -293,6 +293,28 @@ impl Ui {
         self.focus
     }
 
+    /// The widget under the pointer, if any, such as the colour whose name a picker shows.
+    #[must_use]
+    pub fn hovered(&self) -> Option<Key> {
+        self.hover.map(|hover| hover.key)
+    }
+
+    /// Whether the input method is composing text in a field. Every key is its own then, so a view
+    /// that gives keys a meaning before it passes them on leaves them alone.
+    #[must_use]
+    pub fn is_composing(&self) -> bool {
+        let field = self.focus.and_then(|key| self.state.field(key));
+        field.is_some_and(|field| field.preedit.is_some())
+    }
+
+    /// Forgets a press or a touch that hasn't ended. A view calls it when it opens something over
+    /// the widgets, which then takes the release.
+    pub fn cancel_press(&mut self) {
+        self.pressed = None;
+        self.touch = None;
+        self.resize = None;
+    }
+
     /// Where the caret stands in the text field with `key`, as a byte offset into its text, or
     /// `None` while it selects some text. A field the user hasn't touched has its caret at 0.
     /// A view reads it to give a key a meaning only at the end of the text, as a command

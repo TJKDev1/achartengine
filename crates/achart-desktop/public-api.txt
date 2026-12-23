@@ -607,8 +607,6 @@ pub achart_desktop::FormEdit::Close
 pub achart_desktop::FormEdit::Origin
 pub achart_desktop::FormEdit::Origin::anchor: achart_draw::Rect
 pub achart_desktop::FormEdit::Origin::field: alloc::string::String
-pub achart_desktop::FormEdit::PickColour
-pub achart_desktop::FormEdit::PickColour::field: alloc::string::String
 pub achart_desktop::FormEdit::Set
 pub achart_desktop::FormEdit::Set::field: alloc::string::String
 pub achart_desktop::FormEdit::Set::value: achart_core::settings::Setting

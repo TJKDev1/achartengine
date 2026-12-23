@@ -1,0 +1,375 @@
+use achart_abi::settings_schema::FieldKind;
+use achart_abi::{Setting, Settings};
+use achart_chart::testing::leaves;
+use achart_draw::input::{
+    Button, Input, Key as KeyName, KeyEvent, KeyState, Modifiers, NamedKey, PointerAction,
+    PointerEvent, TextEvent, TouchEvent, TouchPhase,
+};
+use achart_draw::theme::Theme;
+use achart_draw::{Command, Paint, Point, Rect};
+use achart_ui::Key;
+
+use super::{Colours, HEX, Picker, read, tile};
+use crate::form::tests::{App, control, plain, texts, window};
+use crate::form::{FormContext, FormEdit};
+use crate::trust::tests::measure;
+
+/// An app whose colour is `value`, with its picker open. The field's default is `#2962ff`.
+fn open(value: &str) -> App {
+    let mut app = App::new();
+    app.settings = Settings::new().with("colour", value);
+    assert_eq!(
+        app.click(control("colour")),
+        [],
+        "it opens, and sets nothing"
+    );
+    assert!(app.screen.picker.is_some());
+    app
+}
+
+const COLOURS: Colours<'static> = Colours {
+    value: "{color.up}",
+    default: "{color.up}",
+};
+
+fn focus(app: &App) -> Option<Key> {
+    app.screen.picker.as_ref()?.card.ui().focus()
+}
+
+fn set(value: &str) -> FormEdit {
+    FormEdit::Set {
+        field: "colour".into(),
+        value: Setting::Str(value.into()),
+    }
+}
+
+/// A press and a release at `point` of the window.
+fn click_at(app: &mut App, point: Point) {
+    for action in [
+        PointerAction::Pressed(Button::Primary),
+        PointerAction::Released(Button::Primary),
+    ] {
+        app.input(&Input::Pointer(PointerEvent {
+            action,
+            point,
+            modifiers: Modifiers::default(),
+        }));
+    }
+}
+
+/// Empties the hex field and types `text` in it.
+fn type_hex(app: &mut App, text: &str) {
+    app.key(NamedKey::Tab);
+    assert_eq!(
+        focus(app),
+        Some(HEX),
+        "Tab goes from the colours to the field"
+    );
+    app.key(NamedKey::End);
+    for _ in 0..9 {
+        app.key(NamedKey::Backspace);
+    }
+    app.text(text);
+}
+
+#[test]
+fn arrows_move_through_the_colours_and_enter_sets_one() {
+    let mut app = open("{color.series-3}");
+    // The default is 0, and Series 1 to 8 are 1 to 8.
+    assert_eq!(focus(&app), Some(tile(3)), "the one in use");
+    assert!(app.key(NamedKey::ArrowRight).redraw);
+    app.key(NamedKey::ArrowLeft);
+    for (key, to) in [
+        (NamedKey::ArrowRight, 4),
+        (NamedKey::ArrowDown, 4),
+        (NamedKey::ArrowUp, 0),
+        (NamedKey::ArrowLeft, 0),
+        (NamedKey::ArrowDown, 1),
+        (NamedKey::ArrowLeft, 0),
+        (NamedKey::ArrowRight, 1),
+        (NamedKey::ArrowRight, 2),
+    ] {
+        app.key(key);
+        assert_eq!(focus(&app), Some(tile(to)), "{key:?}");
+    }
+    assert!(
+        app.texts().contains(&"Series 2".to_owned()),
+        "its name shows"
+    );
+    app.key(NamedKey::Enter);
+    assert_eq!(app.edits, [set("{color.series-2}")]);
+    assert!(app.screen.picker.is_none(), "and the picker closes");
+    assert_eq!(app.screen.ui.focus(), Some(control("colour")));
+}
+
+#[test]
+fn the_arrows_stop_at_the_last_colour() {
+    let mut app = open("{color.series-8}");
+    app.key(NamedKey::ArrowRight);
+    assert_eq!(focus(&app), Some(tile(8)));
+    // Picking the colour in use changes nothing.
+    app.key(NamedKey::Enter);
+    assert_eq!(app.edits, []);
+    assert!(app.screen.picker.is_none());
+}
+
+#[test]
+fn a_default_that_is_a_series_colour_is_offered_once() {
+    let colours = |default| Colours {
+        value: "#123456",
+        default,
+    };
+    assert_eq!(colours("{color.series-2}").offered().len(), 8);
+    let offered = colours("{color.up}").offered();
+    assert_eq!(offered.len(), 9);
+    assert_eq!(offered.first().map(String::as_str), Some("{color.up}"));
+}
+
+#[test]
+fn the_heading_names_the_default() {
+    let mut app = open("#2962ff");
+    let shown = app.texts();
+    assert!(shown.contains(&"Default".to_owned()), "{shown:?}");
+    app.key(NamedKey::ArrowDown);
+    let shown = app.texts();
+    assert!(!shown.contains(&"Default".to_owned()), "{shown:?}");
+    assert!(shown.contains(&"Series 1".to_owned()), "{shown:?}");
+}
+
+#[test]
+fn the_pointer_over_a_colour_shows_its_name() {
+    let mut picker = Picker::new("colour".into(), COLOURS);
+    let theme = Theme::default();
+    let room = Rect {
+        x: 0.0,
+        y: 0.0,
+        width: 800.0,
+        height: 600.0,
+    };
+    let field = Rect {
+        x: 100.0,
+        y: 100.0,
+        width: 96.0,
+        height: 28.0,
+    };
+    let card = picker.view(COLOURS, &theme, (field, room), measure());
+    // Down the card, over the sixth of the eight colours, each 24 wide and 4 apart.
+    let x = card.rect.x + 12.0 + 5.0 * 28.0 + 12.0;
+    let mut names = Vec::new();
+    for step in 0..20_u8 {
+        let point = Point::new(x, card.rect.y + 10.0 * f32::from(step));
+        let moved = Input::Pointer(PointerEvent {
+            action: PointerAction::Moved,
+            point,
+            modifiers: Modifiers::default(),
+        });
+        picker.input(COLOURS, &moved, &theme, measure());
+        let card = picker.view(COLOURS, &theme, (field, room), measure());
+        names.extend(texts(&card.commands).into_iter().next());
+    }
+    assert!(names.contains(&"Series 6".to_owned()), "{names:?}");
+}
+
+#[test]
+fn a_hex_value_is_set_on_enter_with_or_without_its_hash() {
+    for (typed, value) in [
+        ("#3A7BD5", "#3A7BD5"),
+        ("3a7bd5", "#3a7bd5"),
+        (" #3a7bd580 ", "#3a7bd580"),
+    ] {
+        let mut app = open("{color.up}");
+        type_hex(&mut app, typed);
+        app.key(NamedKey::Enter);
+        assert_eq!(app.edits, [set(value)], "{typed}");
+        assert!(app.screen.picker.is_none());
+    }
+}
+
+#[test]
+fn a_refused_hex_value_keeps_the_picker_open_and_says_what_fits() {
+    let mut app = open("{color.up}");
+    type_hex(&mut app, "blue");
+    app.key(NamedKey::Enter);
+    assert_eq!(app.edits, []);
+    let note = "Use a hex value, like #3A7BD5";
+    let has_note = |app: &mut App| app.texts().join(" ").contains(note);
+    assert!(has_note(&mut app));
+    app.text("s");
+    assert!(!has_note(&mut app), "typing clears it");
+}
+
+#[test]
+fn the_hex_field_shows_the_colour_in_use() {
+    let mut app = open("#2962FF");
+    let shown = app.texts();
+    // In the form's control, the picker's heading, the default's tile and the hex field.
+    assert_eq!(shown.iter().filter(|text| *text == "#2962FF").count(), 4);
+    assert!(shown.contains(&"Default".to_owned()), "in either case");
+    app.key(NamedKey::Tab);
+    app.key(NamedKey::Enter);
+    assert_eq!(app.edits, [], "nothing was typed");
+    assert!(app.screen.picker.is_none());
+    let frame = open("#2962FF").draw();
+    assert_eq!(frame.text_area, None, "the colours have focus first");
+}
+
+#[test]
+fn escape_drops_what_was_typed_and_a_press_elsewhere_uses_it() {
+    let mut app = open("{color.up}");
+    type_hex(&mut app, "3a7bd5");
+    app.key(NamedKey::Escape);
+    assert_eq!(app.edits, [], "Escape closes the picker, not the form");
+    assert!(app.screen.picker.is_none());
+
+    let mut app = open("{color.up}");
+    type_hex(&mut app, "3a7bd5");
+    assert!(app.draw().text_area.is_some(), "the caret's place");
+    click_at(&mut app, Point::new(2.0, 2.0));
+    assert_eq!(app.edits, [set("#3a7bd5")]);
+    assert!(app.screen.picker.is_none());
+}
+
+#[test]
+fn tab_goes_between_the_colours_and_the_field() {
+    let mut app = open("{color.series-3}");
+    app.key(NamedKey::Tab);
+    assert_eq!(focus(&app), Some(HEX));
+    app.key(NamedKey::Tab);
+    assert_eq!(focus(&app), Some(tile(3)), "the one in use");
+    // The arrows move the caret there, not the focus.
+    app.key(NamedKey::Tab);
+    app.key(NamedKey::ArrowLeft);
+    assert_eq!(focus(&app), Some(HEX));
+    let control_tab = Input::Key(KeyEvent {
+        key: KeyName::Named(NamedKey::Tab),
+        unmodified: KeyName::Named(NamedKey::Tab),
+        state: KeyState::Pressed,
+        modifiers: Modifiers::CONTROL,
+    });
+    app.input(&control_tab);
+    assert_eq!(focus(&app), Some(HEX), "Ctrl+Tab isn't the picker's");
+}
+
+#[test]
+fn a_picker_goes_when_its_field_does() {
+    let mut app = open("{color.up}");
+    app.schema.groups.truncate(1);
+    app.draw();
+    assert!(app.screen.picker.is_none());
+}
+
+#[test]
+fn a_typed_value_needs_every_digit() {
+    for text in ["", "#", "#12", "12345", "#12345g", "{color.up}"] {
+        assert_eq!(read(text), None, "{text}");
+    }
+}
+
+#[test]
+fn text_does_nothing_while_a_colour_has_focus() {
+    let event = TextEvent::Commit("x".into());
+    let mut picker = Picker::new("colour".into(), COLOURS);
+    let did = picker.text(COLOURS, &event, &Theme::default(), measure());
+    assert!(did.value.is_none() && !did.closed);
+}
+
+#[test]
+fn a_series_default_leaves_one_row_of_colours() {
+    let mut app = open("{color.series-5}");
+    let colour = FieldKind::Colour {
+        default: "{color.series-1}".into(),
+    };
+    app.schema.groups[1].fields[0].kind = colour;
+    let shown = app.texts();
+    assert!(!shown.contains(&"Series 1".to_owned()), "{shown:?}");
+    app.key(NamedKey::ArrowLeft);
+    app.key(NamedKey::ArrowUp);
+    app.key(NamedKey::ArrowDown);
+    assert_eq!(focus(&app), Some(tile(4)), "nothing above or below");
+}
+
+#[test]
+fn only_the_colour_in_use_has_a_tick() {
+    let ticks = |value| {
+        let mut app = open(value);
+        let ink = app.theme.ink_on(Paint::from_setting(value).unwrap(), 0);
+        leaves(&app.draw().commands)
+            .into_iter()
+            .filter(|command| {
+                matches!(command, Command::Polyline { stroke, points }
+                    if stroke.color == ink && points.len() == 3)
+            })
+            .count()
+    };
+    assert_eq!(ticks("{color.series-3}"), 1);
+    assert_eq!(ticks("#2962FF"), 1, "the default, in capitals");
+    assert_eq!(ticks("#123456"), 0);
+}
+
+#[test]
+fn an_edit_taken_back_leaves_the_colour_as_it_is() {
+    for value in ["{color.series-1}", "#2962ff"] {
+        let mut app = open(value);
+        app.key(NamedKey::Tab);
+        app.text("x");
+        app.key(NamedKey::Backspace);
+        app.key(NamedKey::Enter);
+        assert_eq!(app.edits, [], "{value}");
+        assert!(app.screen.picker.is_none());
+    }
+}
+
+#[test]
+fn tab_belongs_to_the_input_method_while_it_composes() {
+    let mut app = open("{color.up}");
+    app.key(NamedKey::Tab);
+    let form = app.form();
+    let mut screen = app.screen.clone();
+    let preedit = TextEvent::Preedit {
+        text: "a".into(),
+        cursor: None,
+    };
+    screen.text(&plain(&form), &preedit, &app.theme, measure());
+    app.screen = screen;
+    app.key(NamedKey::Tab);
+    assert_eq!(focus(&app), Some(HEX));
+}
+
+#[test]
+fn another_layer_closes_the_picker() {
+    let mut app = open("{color.up}");
+    let form = app.form();
+    let context = FormContext {
+        target: 1,
+        ..plain(&form)
+    };
+    let mut screen = app.screen.clone();
+    screen.draw(&context, &app.theme, window(), measure());
+    assert!(screen.picker.is_none());
+    app.draw();
+    assert!(app.screen.picker.is_some());
+}
+
+#[test]
+fn a_finger_still_down_when_a_key_opens_the_picker_is_forgotten() {
+    let mut app = App::new();
+    let touch = |finger, phase, point| {
+        Input::Touch(TouchEvent {
+            phase,
+            finger,
+            point,
+        })
+    };
+    app.key(NamedKey::Tab);
+    app.screen.ui.set_focus(Some(control("colour")));
+    app.input(&touch(1, TouchPhase::Started, Point::new(300.0, 500.0)));
+    app.screen.ui.set_focus(Some(control("colour")));
+    app.key(NamedKey::Enter);
+    assert!(app.screen.picker.is_some());
+    app.input(&touch(1, TouchPhase::Ended, Point::new(300.0, 500.0)));
+    app.key(NamedKey::Escape);
+    let bands = app.centre(control("bands"));
+    app.input(&touch(2, TouchPhase::Started, bands));
+    app.input(&touch(2, TouchPhase::Ended, bands));
+    assert_eq!(app.edits.len(), 1, "another finger works: {:?}", app.edits);
+}

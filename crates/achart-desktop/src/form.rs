@@ -27,6 +27,10 @@ use crate::LogicalSize;
 use crate::host::{LayerTarget, TargetScope, Variant};
 use crate::trust::{fill, outline, panel_rect, translated};
 
+use picker::{Colours, Picked, Picker};
+
+mod picker;
+
 /// A settings form as the host built it, with what it shows beside its fields: its title,
 /// and the layers of the stack the user may edit, with the one it edits now.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -73,12 +77,6 @@ pub enum FormEdit {
     },
     /// Edit the layer at this index of [`FormContext::targets`] instead.
     Target(usize),
-    /// Open a colour picker for `field`, which is the only way to change a colour in the form.
-    /// Apply the colour the user picks as you would a [`Set`](Self::Set) of `field`.
-    PickColour {
-        /// The setting's name.
-        field: String,
-    },
     /// Close the form.
     Close,
 }
@@ -86,7 +84,8 @@ pub enum FormEdit {
 /// What a settings form draws in a window.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FormFrame {
-    /// The draw list, in the window's pixels, with an open dropdown's list last.
+    /// The draw list, in the window's pixels, with an open dropdown's list or colour
+    /// picker last.
     pub commands: Vec<Command>,
     /// The focused text field and its caret, in the window's pixels, where the input method's
     /// window goes.
@@ -121,12 +120,15 @@ pub struct FormResponse {
 /// with what the user typed. Numbers, switches and choices send their value when the user sets
 /// it; text sends its value when the user presses Enter or leaves the field, and only if it fits
 /// the field.
-/// Tab and Shift+Tab move between the controls. Escape closes an open dropdown, then drops
-/// what was typed into the focused field, then closes the form.
+/// Tab and Shift+Tab move between the controls. A colour opens a picker with the field's default,
+/// the theme's series colours and a field for a hex value. Escape closes an open dropdown or
+/// picker, then drops what was typed into the focused field, then closes the form.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SettingsScreen {
     ui: Ui,
     kept: Kept,
+    /// The colour picker, while one is open.
+    picker: Option<Picker>,
     /// Where the form's top left corner was at the last draw, in the window's pixels, as x
     /// and y.
     origin: (f32, f32),
@@ -231,7 +233,8 @@ impl SettingsScreen {
     ) -> FormFrame {
         self.kept.chrome = Chrome::Panel;
         let panel = panel_rect(theme, size);
-        let mut frame = self.draw_widgets(context, theme, inside(theme, panel), measure);
+        let places = (inside(theme, panel), panel);
+        let mut frame = self.draw_widgets(context, theme, places, measure);
         let behind = [
             fill(panel, ColorToken::Surface1),
             outline(panel, ColorToken::Border),
@@ -266,20 +269,21 @@ impl SettingsScreen {
             width: area.width + 2.0 * margin,
             height: area.height + 2.0 * margin,
         };
-        let mut frame = self.draw_widgets(context, theme, around, measure);
+        let mut frame = self.draw_widgets(context, theme, (around, around), measure);
         frame.height = (frame.height - 2.0 * margin).max(0.0);
         frame
     }
 
-    /// The form's widgets in `inner` of the window, clipped to it.
+    /// The form's widgets in `inner` of the window, clipped to it, and an open picker over them,
+    /// inside `room`.
     fn draw_widgets(
         &mut self,
         context: &FormContext<'_>,
         theme: &Theme,
-        inner: Rect,
+        (inner, room): (Rect, Rect),
         measure: &dyn Measure,
     ) -> FormFrame {
-        self.kept.follow(context.target);
+        self.follow(context.target);
         self.origin = (inner.x, inner.y);
         // The scroll area sits inside the room the widgets keep for a focus ring.
         let ring = theme.length(LengthToken::FocusWidth).max(0.0);
@@ -288,7 +292,8 @@ impl SettingsScreen {
         let area = Area {
             width: inner.width,
             height: inner.height,
-            focused: true,
+            // The picker has the focus while it is open.
+            focused: self.picker.is_none(),
         };
         let tree = tree(context, &self.kept, self.height);
         let frame = self.ui.view(&tree, area, &lengths, measure);
@@ -305,14 +310,61 @@ impl SettingsScreen {
         if let Some(popover) = frame.popover {
             commands.extend(translated(popover.commands, self.origin.0, self.origin.1));
         }
+        let mut text_area = frame.text_area.map(|area| TextArea {
+            field: self.in_window(area.field),
+            caret: self.in_window(area.caret),
+        });
+        if let Some(mut picker) = self.picker.take() {
+            let field = key_of(&picker.field, Part::Control);
+            let place = self.ui.rect_of(&tree, field, &lengths, measure);
+            // The picker goes with its field, as when the app hides it.
+            if let Some((place, colours)) = place.zip(colours_of(context.form, &picker.field)) {
+                let places = (self.in_window(place), room);
+                let card = picker.view(colours, theme, places, measure);
+                commands.extend(card.commands);
+                text_area = card.text_area.map(|area| TextArea {
+                    field: area.field,
+                    caret: area.caret,
+                });
+                self.picker = Some(picker);
+            }
+        }
         FormFrame {
             commands,
-            text_area: frame.text_area.map(|area| TextArea {
-                field: self.in_window(area.field),
-                caret: self.in_window(area.caret),
-            }),
+            text_area,
             height: frame.height,
         }
+    }
+
+    /// Closes the picker and forgets what was typed when the form moves to another target.
+    fn follow(&mut self, target: usize) {
+        if self.kept.target != target {
+            self.picker = None;
+        }
+        self.kept.follow(target);
+    }
+
+    /// Gives an event to the open picker instead of the form, or returns `None` if none is open.
+    fn picker_event(
+        &mut self,
+        form: &SettingsForm<'_>,
+        event: impl FnOnce(&mut Picker, Colours<'_>) -> Picked,
+    ) -> Option<FormResponse> {
+        let mut picker = self.picker.take()?;
+        let colours = colours_of(form, &picker.field)?;
+        let outcome = event(&mut picker, colours);
+        let edit = outcome
+            .value
+            .and_then(|value| self.set(form, picker.field.clone(), Setting::Str(value)));
+        if !outcome.closed {
+            self.picker = Some(picker);
+        }
+        Some(FormResponse {
+            edits: edit.into_iter().collect(),
+            used: true,
+            redraw: outcome.redraw || outcome.closed,
+            cursor: panel_cursor(outcome.cursor),
+        })
     }
 
     /// Applies `input`, in the window's pixels, to the form as [`draw`](Self::draw) or
@@ -324,7 +376,13 @@ impl SettingsScreen {
         theme: &Theme,
         measure: &dyn Measure,
     ) -> FormResponse {
-        self.kept.follow(context.target);
+        self.follow(context.target);
+        let picked = self.picker_event(context.form, |picker, colours| {
+            picker.input(colours, input, theme, measure)
+        });
+        if let Some(response) = picked {
+            return response;
+        }
         let lengths = Lengths::from_theme(theme);
         let height = self.height;
         let input = self.local(input);
@@ -378,7 +436,13 @@ impl SettingsScreen {
         theme: &Theme,
         measure: &dyn Measure,
     ) -> FormResponse {
-        self.kept.follow(context.target);
+        self.follow(context.target);
+        let picked = self.picker_event(context.form, |picker, colours| {
+            picker.text(colours, event, theme, measure)
+        });
+        if let Some(response) = picked {
+            return response;
+        }
         let lengths = Lengths::from_theme(theme);
         let height = self.height;
         let response = {
@@ -439,7 +503,11 @@ impl SettingsScreen {
                     let anchor = self.in_window(Rect { y, ..anchor });
                     edits.push(FormEdit::Origin { field, anchor });
                 }
-                Owned::Pick(field) => edits.push(FormEdit::PickColour { field }),
+                Owned::Pick(field) => {
+                    self.ui.cancel_press();
+                    self.picker =
+                        colours_of(form, &field).map(|colours| Picker::new(field.clone(), colours));
+                }
                 Owned::Target(index) => edits.push(FormEdit::Target(index)),
                 Owned::Advanced(on) => self.kept.advanced = on,
             }
@@ -572,6 +640,19 @@ fn inside(theme: &Theme, panel: Rect) -> Rect {
         width: (panel.width - 2.0 * padding).max(0.0),
         height: (panel.height - 2.0 * padding).max(0.0),
     }
+}
+
+/// The colours of `field`, if `form` has a colour called that which the user can change.
+fn colours_of<'f>(form: &'f SettingsForm<'_>, field: &str) -> Option<Colours<'f>> {
+    if form.target != TargetState::Editable {
+        return None;
+    }
+    let entry = entries(form).find(|entry| entry.field.name == field && entry.applies)?;
+    let (FieldKind::Colour { default }, Setting::Str(value)) = (&entry.field.kind, &entry.value)
+    else {
+        return None;
+    };
+    Some(Colours { value, default })
 }
 
 /// Every entry of `form`, section by section.
@@ -940,7 +1021,7 @@ fn text_field<'f>(
     })
 }
 
-/// A colour's square and name in a control whose press asks for a picker.
+/// A colour's square and name in a control whose press opens the picker.
 fn colour<'f>(entry: &'f FormEntry<'_>, enabled: bool) -> Widget<'f, Message<'f>> {
     let name = entry.field.name.as_str();
     let value = match &entry.value {
@@ -958,11 +1039,11 @@ fn colour<'f>(entry: &'f FormEntry<'_>, enabled: bool) -> Widget<'f, Message<'f>
 
 /// The name a settings form shows for the colour setting `value`.
 ///
-/// An app's colour picker can call this to show the same names. A theme token such as
-/// `{color.series-2}` is `Series 2`, a plugin's `{plugin/acme.ma/accent}` is `Accent`, and any
-/// other colour is its hex value, such as `#2962FF`. The tokens for the parts of a candle are only
-/// `Up` or `Down`, since the field's label says which part it is. Text that is neither a colour nor
-/// a token, which only a damaged file holds, is `Invalid`.
+/// An app that shows colours of its own can call this to give them the same names. A theme token
+/// such as `{color.series-2}` is `Series 2`, a plugin's `{plugin/acme.ma/accent}` is `Accent`, and
+/// any other colour is its hex value, such as `#2962FF`. The tokens for the parts of a candle are
+/// only `Up` or `Down`, since the field's label says which part it is. Text that is neither a
+/// colour nor a token, which only a damaged file holds, is `Invalid`.
 #[must_use]
 pub fn colour_label(value: &str) -> String {
     match Paint::from_setting(value) {
@@ -972,17 +1053,20 @@ pub fn colour_label(value: &str) -> String {
         Some(Paint::Token(
             ColorToken::CandleDownBody | ColorToken::CandleDownBorder | ColorToken::CandleDownWick,
         )) => "Down".to_owned(),
-        Some(Paint::Color(Color {
-            r,
-            g,
-            b,
-            a: u8::MAX,
-        })) => format!("#{r:02X}{g:02X}{b:02X}"),
-        Some(Paint::Color(Color { r, g, b, a })) => format!("#{r:02X}{g:02X}{b:02X}{a:02X}"),
+        Some(Paint::Color(color)) => hex(color),
         Some(Paint::Token(token)) => token_label(token.name()),
         Some(Paint::Raised(..) | Paint::Surface(_)) | None => {
             plugin_token(value).map_or_else(|| "Invalid".to_owned(), token_label)
         }
+    }
+}
+
+/// `color` as `#2962FF`, or `#2962FF80` if it is see-through.
+fn hex(Color { r, g, b, a }: Color) -> String {
+    if a == u8::MAX {
+        format!("#{r:02X}{g:02X}{b:02X}")
+    } else {
+        format!("#{r:02X}{g:02X}{b:02X}{a:02X}")
     }
 }
 
@@ -1003,11 +1087,7 @@ fn in_words(name: &str) -> String {
     capitalised(&name.replace(['-', '_'], " "))
 }
 
-fn stack<'f>(
-    axis: Axis,
-    gap: Gap,
-    children: Vec<Widget<'f, Message<'f>>>,
-) -> Widget<'f, Message<'f>> {
+fn stack<M>(axis: Axis, gap: Gap, children: Vec<Widget<'_, M>>) -> Widget<'_, M> {
     Widget::Stack(Stack {
         axis,
         gap,

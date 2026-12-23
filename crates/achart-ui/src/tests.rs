@@ -13,6 +13,8 @@ use crate::testing::Message;
 use crate::widget::{Handler, NumberField};
 use crate::{Key, Widget};
 
+#[cfg(feature = "decorations")]
+mod card;
 mod choices;
 mod chrome;
 mod draw;

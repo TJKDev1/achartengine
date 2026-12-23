@@ -838,6 +838,76 @@ fn a_widget_is_found_where_it_is_drawn() {
     assert_eq!(place(Key(3)), None);
 }
 
+/// A tile in use and one that isn't, 16 square and 8 apart, and one that shows its name.
+#[cfg(feature = "decorations")]
+fn tiles() -> Widget<'static, Message> {
+    let tile = |key, shows_name, tick: Option<ColorToken>| {
+        Widget::SwatchTile(crate::SwatchTile {
+            key: Key(key),
+            paint: ColorToken::Series2.into(),
+            name: "Series 2".into(),
+            shows_name,
+            tick: tick.map(Into::into),
+            on_press: Message::Pressed(1),
+        })
+    };
+    Widget::column(vec![
+        tile(1, false, Some(ColorToken::OnAccent)),
+        tile(2, false, None),
+        tile(3, true, None),
+    ])
+}
+
+#[cfg(feature = "decorations")]
+#[test]
+fn a_swatch_tile_shows_its_colour_a_tick_and_its_name() {
+    let expected = lines(
+        r#"
+        |fill Series2 0,0 16x16
+        |outline Text/ThinLineWidth 0,0 16x16
+        |line OnAccent/LineWidth 4.8,8.32 7.04,10.56 11.2,5.76
+        |outline Focus/FocusWidth 0,0 16x16
+        |fill Series2 0,24 16x16
+        |outline Hover/ThinLineWidth 0,24 16x16
+        |fill Series2 0,48 16x16
+        |outline Hover/ThinLineWidth 0,48 16x16
+        |text "Series 2" 24,59 12px Text/Text
+        "#,
+    );
+    assert_eq!(
+        looks(tiles, &[key(NamedKey::Tab), moved(5.0, 5.0)]),
+        expected
+    );
+    let named = looks(tiles, &[moved(40.0, 50.0)]);
+    // The square, its name and 8 on each side of that.
+    assert!(named.contains("fill Hover 0,48 80x16\n"), "{named}");
+    assert!(!named.contains("outline Text"), "{named}");
+}
+
+#[cfg(feature = "decorations")]
+#[test]
+fn a_swatch_tile_is_a_button_that_says_whether_it_is_in_use() {
+    let mut panel = fixed(tiles);
+    let tree = panel.tree();
+    let nodes: Vec<_> = tree
+        .children
+        .iter()
+        .flat_map(|column| &column.children)
+        .map(|node| (node.role, node.name.as_str(), node.states.selected))
+        .collect();
+    let button = achart_draw::semantic::Role::Button;
+    assert_eq!(
+        nodes,
+        [
+            (button, "Series 2", true),
+            (button, "Series 2", false),
+            (button, "Series 2", false)
+        ]
+    );
+    let click = [press(5.0, 30.0), crate::testing::release(5.0, 30.0)];
+    assert_eq!(panel.inputs(&click), [Message::Pressed(1)]);
+}
+
 #[cfg(feature = "decorations")]
 #[test]
 fn a_swatch_field_opens_its_picker_and_says_its_colour() {

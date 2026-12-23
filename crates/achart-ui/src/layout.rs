@@ -25,12 +25,12 @@ use crate::measures::Measures;
 use crate::state::{Field, State};
 #[cfg(feature = "row-parts")]
 use crate::widget::KeyHint;
-#[cfg(feature = "decorations")]
-use crate::widget::SwatchField;
 use crate::widget::{
     Axis, ButtonIcon, CheckLook, Checkbox, Choices, FieldLook, Gap, Grid, List, Menu, MenuTrigger,
     NumberField, RowHeight, Scroll, Stack, Table, Text, TextField, TextStyle, Track, Widget,
 };
+#[cfg(feature = "decorations")]
+use crate::widget::{SwatchField, SwatchTile};
 
 /// How many text sizes wide a text field asks to be.
 const FIELD_EMS: f32 = 12.0;
@@ -306,7 +306,8 @@ impl<'a> Ctx<'a> {
         self.control_height() - self.swatch_field_inset() + self.pad_x()
     }
 
-    /// The width of a number field's buttons: a little less than its height.
+    /// The width of a number field's buttons and the side of a swatch tile: a little less than a
+    /// control's height.
     pub(crate) fn step_width(&self) -> f32 {
         self.control_height() - self.space(Gap::Small)
     }
@@ -486,7 +487,9 @@ pub(crate) fn wants<M>(ctx: Ctx<'_>, widget: &Widget<'_, M>) -> Wants {
         | Widget::Fill
         | Widget::Divider => leaf(leaf_width(ctx, widget)),
         #[cfg(feature = "decorations")]
-        Widget::SwatchField(_) | Widget::Dot(_) => leaf(leaf_width(ctx, widget)),
+        Widget::SwatchField(_) | Widget::Dot(_) | Widget::SwatchTile(_) => {
+            leaf(leaf_width(ctx, widget))
+        }
         #[cfg(feature = "row-parts")]
         Widget::KeyHint(_) => leaf(leaf_width(ctx, widget)),
         #[cfg(feature = "button-shortcuts")]
@@ -605,6 +608,8 @@ fn leaf_width<M>(ctx: Ctx<'_>, widget: &Widget<'_, M>) -> f32 {
         Widget::SwatchField(field) => swatch_field_width(ctx, field),
         #[cfg(feature = "decorations")]
         Widget::Dot(_) => ctx.icon_side(),
+        #[cfg(feature = "decorations")]
+        Widget::SwatchTile(tile) => swatch_tile_width(ctx, tile),
         // A line wide in a row; a column gives every widget its whole width anyway.
         Widget::Divider => ctx.length(LengthToken::ThinLineWidth).max(0.0),
         Widget::Scroll(_) | Widget::Stack(_) | Widget::Grid(_) | Widget::Fill => 0.0,
@@ -639,6 +644,25 @@ fn unit_width<M>(ctx: Ctx<'_>, field: &NumberField<'_, M>) -> f32 {
     }
     let unit = ctx.measure_run(&field.unit, LengthToken::TextSm, WeightToken::Text);
     whole(unit.advance + ctx.pad_x())
+}
+
+/// The square, and the name with padding on both sides if it shows.
+#[cfg(feature = "decorations")]
+fn swatch_tile_width<M>(ctx: Ctx<'_>, tile: &SwatchTile<'_, M>) -> f32 {
+    if !tile.shows_name {
+        return ctx.step_width();
+    }
+    ctx.step_width() + ctx.measure(&tile.name, TextStyle::Body).advance + 2.0 * ctx.pad_x()
+}
+
+/// The height of a dot or a swatch tile, which is also the width of its square.
+#[cfg(feature = "decorations")]
+fn square_side<M>(ctx: Ctx<'_>, widget: &Widget<'_, M>) -> f32 {
+    if matches!(widget, Widget::Dot(_)) {
+        ctx.icon_side()
+    } else {
+        ctx.step_width()
+    }
 }
 
 /// As wide as a dropdown's widest option, so choosing one doesn't move its edge.
@@ -865,7 +889,7 @@ impl Placer<'_, '_> {
             #[cfg(feature = "decorations")]
             Widget::SwatchField(_) => leaf(ctx.control_height(), Part::None),
             #[cfg(feature = "decorations")]
-            Widget::Dot(_) => leaf(ctx.icon_side(), Part::None),
+            Widget::Dot(_) | Widget::SwatchTile(_) => leaf(square_side(ctx, widget), Part::None),
             #[cfg(feature = "row-parts")]
             Widget::KeyHint(_) => leaf(ctx.line_height(), Part::None),
             Widget::Segmented(choices) => leaf(ctx.control_height(), options(ctx, choices)),
@@ -1305,7 +1329,7 @@ fn grows<M>(widget: &Widget<'_, M>) -> bool {
         | Widget::Grid(_)
         | Widget::Divider => false,
         #[cfg(feature = "decorations")]
-        Widget::SwatchField(_) | Widget::Dot(_) => false,
+        Widget::SwatchField(_) | Widget::Dot(_) | Widget::SwatchTile(_) => false,
         #[cfg(feature = "row-parts")]
         Widget::KeyHint(_) => false,
         #[cfg(feature = "button-shortcuts")]
@@ -1343,7 +1367,7 @@ fn wraps<M>(widget: &Widget<'_, M>) -> bool {
         | Widget::Fill
         | Widget::Divider => false,
         #[cfg(feature = "decorations")]
-        Widget::SwatchField(_) | Widget::Dot(_) => false,
+        Widget::SwatchField(_) | Widget::Dot(_) | Widget::SwatchTile(_) => false,
         #[cfg(feature = "row-parts")]
         Widget::KeyHint(_) => false,
         #[cfg(feature = "button-shortcuts")]

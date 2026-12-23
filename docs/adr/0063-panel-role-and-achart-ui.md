@@ -532,6 +532,12 @@ section name, since they are what a user opens the form for. Each section's othe
 under its name, with a line between sections. Two to four short options are a segmented control; more,
 or longer ones, are a dropdown. A column shows as `Close` where the input has `close`.
 
+(Amended by #902.) The form opens the colour picker itself, in place of asking the app. The picker
+is a `Card`, a small `Ui` of its own that the form draws last. The card takes every event while it
+is open, so focus stays inside it without `Ui` having to know about layers, and an app can open the
+same card beside a dot. The picker offers the field's default, the theme's series colours and a hex
+value. A colour picked from the theme is stored as its token, so it follows the theme.
+
 ## Amendment: what the watchlist settles (#18)
 
 The watchlist and the sparkline of T7 are test plugins, `achart-test-plugin-watchlist` and

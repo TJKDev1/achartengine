@@ -30,7 +30,7 @@ use crate::widget::{
     TextStyle, Widget,
 };
 #[cfg(feature = "decorations")]
-use crate::widget::{Dot, SwatchField};
+use crate::widget::{Dot, SwatchField, SwatchTile};
 
 use shapes::{
     Corners, fill, focus_ring, outline, rounded_fill, rounded_outline, square_focus_ring, stroke,
@@ -304,7 +304,11 @@ fn menu_popover_origin(
 /// prefers, such as below a button, and `fallback` the start on the other side, above it: it
 /// takes `primary` when it ends by `end`, else `fallback` when that starts at or after `start`,
 /// else as far along as it fits.
-fn place_axis((primary, fallback): (f32, f32), size: f32, (start, end): (f32, f32)) -> f32 {
+pub(crate) fn place_axis(
+    (primary, fallback): (f32, f32),
+    size: f32,
+    (start, end): (f32, f32),
+) -> f32 {
     let max = (end - size).max(start);
     let raw = if primary + size <= end {
         primary
@@ -390,6 +394,8 @@ impl Painter<'_, '_> {
             Widget::SwatchField(field) => self.swatch_field(field, rect),
             #[cfg(feature = "decorations")]
             Widget::Dot(dot) => self.dot(dot, rect),
+            #[cfg(feature = "decorations")]
+            Widget::SwatchTile(tile) => self.swatch_tile(tile, rect),
             Widget::Segmented(choices) => {
                 if let Part::Options(widths) = &laid.part {
                     self.segmented(choices, rect, widths);
@@ -867,6 +873,43 @@ impl Painter<'_, '_> {
         self.label(&field.name, rect, indent, ink);
         self.down_chevron(rect);
         self.ring(field.key, rect, Corners::All);
+    }
+
+    /// A square of the colour at the left of `rect`, its tick, and its name if that shows.
+    #[cfg(feature = "decorations")]
+    fn swatch_tile<M>(&mut self, tile: &SwatchTile<'_, M>, rect: Rect) {
+        let hovered = self.look.hovered(tile.key).is_some();
+        let square = Rect {
+            width: rect.height,
+            ..rect
+        };
+        self.control_hover(hovered && tile.shows_name, rect, Corners::All);
+        self.control_fill(tile.paint, square, Corners::All);
+        // A faint edge at rest, as a swatch field has, and a solid one under the pointer.
+        let edge = if hovered && !tile.shows_name {
+            self.look.roles.text
+        } else {
+            ColorToken::Hover
+        };
+        self.control_edge(edge, square, Corners::All);
+        if let Some(color) = tile.tick {
+            let at = |x: f32, y: f32| {
+                Point::new(square.x + square.width * x, square.y + square.height * y)
+            };
+            self.push(Command::Polyline {
+                stroke: achart_draw::Stroke {
+                    color,
+                    ..stroke(ColorToken::Text, LengthToken::LineWidth)
+                },
+                points: vec![at(0.3, 0.52), at(0.44, 0.66), at(0.7, 0.36)],
+            });
+        }
+        if tile.shows_name {
+            let indent = square.width + self.ctx.pad_x();
+            let ink = (self.look.roles.text, WeightToken::Text);
+            self.label(&tile.name, rect, indent, ink);
+        }
+        self.ring(tile.key, rect, Corners::All);
     }
 
     /// A dot in the middle of `rect`. Its focus ring lies inside `rect`, because a form puts dots

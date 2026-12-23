@@ -153,7 +153,7 @@ fn bars() -> Schema {
 }
 
 /// `form` with no target picker, as the app's preferences show.
-fn plain<'a>(form: &'a SettingsForm<'a>) -> FormContext<'a> {
+pub(super) fn plain<'a>(form: &'a SettingsForm<'a>) -> FormContext<'a> {
     FormContext {
         form,
         title: "Moving average",
@@ -162,23 +162,23 @@ fn plain<'a>(form: &'a SettingsForm<'a>) -> FormContext<'a> {
     }
 }
 
-fn window() -> LogicalSize<u32> {
+pub(super) fn window() -> LogicalSize<u32> {
     LogicalSize::new(800, 900)
 }
 
 /// A form, its screen and what the user asked for, as an app keeps them: each edit is set in
 /// the settings, and the form built again from them.
-struct App {
-    schema: SettingsSchema,
-    settings: Settings,
-    input: Option<Schema>,
-    screen: SettingsScreen,
-    theme: Theme,
-    edits: Vec<FormEdit>,
+pub(super) struct App {
+    pub(super) schema: SettingsSchema,
+    pub(super) settings: Settings,
+    pub(super) input: Option<Schema>,
+    pub(super) screen: SettingsScreen,
+    pub(super) theme: Theme,
+    pub(super) edits: Vec<FormEdit>,
 }
 
 impl App {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             schema: schema(),
             settings: Settings::new(),
@@ -189,11 +189,11 @@ impl App {
         }
     }
 
-    fn form(&self) -> SettingsForm<'_> {
+    pub(super) fn form(&self) -> SettingsForm<'_> {
         SettingsForm::new(&self.schema, &self.settings, self.input.as_ref())
     }
 
-    fn draw(&mut self) -> super::FormFrame {
+    pub(super) fn draw(&mut self) -> super::FormFrame {
         let form = SettingsForm::new(&self.schema, &self.settings, self.input.as_ref());
         self.screen
             .draw(&plain(&form), &self.theme, window(), measure())
@@ -214,13 +214,13 @@ impl App {
                             kept.with(name, value.clone())
                         });
                 }
-                FormEdit::Target(_) | FormEdit::PickColour { .. } | FormEdit::Close => {}
+                FormEdit::Target(_) | FormEdit::Close => {}
             }
             self.edits.push(edit.clone());
         }
     }
 
-    fn input(&mut self, input: &Input) -> super::FormResponse {
+    pub(super) fn input(&mut self, input: &Input) -> super::FormResponse {
         self.draw();
         let form = SettingsForm::new(&self.schema, &self.settings, self.input.as_ref());
         let response = self
@@ -230,7 +230,7 @@ impl App {
         response
     }
 
-    fn text(&mut self, text: &str) {
+    pub(super) fn text(&mut self, text: &str) {
         self.draw();
         let form = SettingsForm::new(&self.schema, &self.settings, self.input.as_ref());
         let event = TextEvent::Commit(text.into());
@@ -240,7 +240,7 @@ impl App {
         self.take(&response.edits);
     }
 
-    fn key(&mut self, key: NamedKey) -> super::FormResponse {
+    pub(super) fn key(&mut self, key: NamedKey) -> super::FormResponse {
         self.key_with(key, Modifiers::default())
     }
 
@@ -262,7 +262,7 @@ impl App {
     }
 
     /// Clicks the centre of the widget with `key`, and returns the edits it made.
-    fn click(&mut self, key: achart_ui::Key) -> Vec<FormEdit> {
+    pub(super) fn click(&mut self, key: achart_ui::Key) -> Vec<FormEdit> {
         let point = self.centre(key);
         let before = self.edits.len();
         for action in [
@@ -284,7 +284,7 @@ impl App {
     }
 
     /// A point in the widget with `key`, on its text for a field: past a number field's minus.
-    fn centre(&self, key: achart_ui::Key) -> Point {
+    pub(super) fn centre(&self, key: achart_ui::Key) -> Point {
         let tree = self.semantic();
         let node = find(&tree, key.0).unwrap_or_else(|| panic!("no widget {key:?} in {tree:#?}"));
         Point::new(
@@ -293,7 +293,7 @@ impl App {
         )
     }
 
-    fn texts(&mut self) -> Vec<String> {
+    pub(super) fn texts(&mut self) -> Vec<String> {
         texts(&self.draw().commands)
     }
 
@@ -357,7 +357,7 @@ fn find(node: &Node, id: u64) -> Option<&Node> {
     node.children.iter().find_map(|child| find(child, id))
 }
 
-fn texts(commands: &[Command]) -> Vec<String> {
+pub(super) fn texts(commands: &[Command]) -> Vec<String> {
     leaves(commands)
         .into_iter()
         .filter_map(|command| match command {
@@ -373,7 +373,7 @@ fn texts(commands: &[Command]) -> Vec<String> {
         .collect()
 }
 
-fn control(name: &str) -> achart_ui::Key {
+pub(super) fn control(name: &str) -> achart_ui::Key {
     key_of(name, Part::Control)
 }
 
@@ -417,7 +417,7 @@ fn each_kind_of_field_gets_its_widget() {
 }
 
 #[test]
-fn a_swatch_shows_the_colour_and_asks_for_a_picker() {
+fn a_swatch_shows_the_colour() {
     let mut app = App::new();
     let frame = app.draw();
     let blue = Paint::Color(achart_draw::Color {
@@ -429,12 +429,6 @@ fn a_swatch_shows_the_colour_and_asks_for_a_picker() {
     assert!(
         has_fill(&frame.commands, blue),
         "the swatch is filled with the colour"
-    );
-    assert_eq!(
-        app.click(control("colour")),
-        [FormEdit::PickColour {
-            field: "colour".into()
-        }]
     );
 }
 
@@ -1578,10 +1572,7 @@ fn refused_edits(app: &App) -> Vec<FormEdit> {
                 .flat_map(|group| &group.fields)
                 .find(|known| known.name == *field)
                 .is_none_or(|known| known.check(Some(value)).is_err()),
-            FormEdit::Origin { .. }
-            | FormEdit::Target(_)
-            | FormEdit::PickColour { .. }
-            | FormEdit::Close => false,
+            FormEdit::Origin { .. } | FormEdit::Target(_) | FormEdit::Close => false,
         })
         .cloned()
         .collect()

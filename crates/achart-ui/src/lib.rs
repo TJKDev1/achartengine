@@ -56,6 +56,8 @@
 
 extern crate alloc;
 
+#[cfg(feature = "decorations")]
+mod card;
 mod draw;
 mod edit;
 mod history;
@@ -74,6 +76,8 @@ mod tests;
 mod ui;
 mod widget;
 
+#[cfg(feature = "decorations")]
+pub use card::{Card, CardClosed, CardFrame, CardResponse};
 pub use icon::Icon;
 pub use key::Key;
 pub use ui::{Area, Cursor, Frame, Popover, Response, Roles, TextArea, Ui};
@@ -83,7 +87,7 @@ pub use widget::{
     Rows, Scroll, Stack, Swatch, Table, TableRows, Text, TextField, TextStyle, Track, Widget,
 };
 #[cfg(feature = "decorations")]
-pub use widget::{Dot, SwatchField};
+pub use widget::{Dot, SwatchField, SwatchTile};
 #[cfg(feature = "row-parts")]
 pub use widget::{KeyHint, MAX_WHY_WIDTH, RowEnd, RowParts};
 

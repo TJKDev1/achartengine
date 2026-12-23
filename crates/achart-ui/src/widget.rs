@@ -78,6 +78,9 @@ pub enum Widget<'a, M> {
     /// A colour setting's control: the colour, its name and a chevron in an outline.
     #[cfg(feature = "decorations")]
     SwatchField(SwatchField<'a, M>),
+    /// One of the colours a picker offers.
+    #[cfg(feature = "decorations")]
+    SwatchTile(SwatchTile<'a, M>),
     /// A small round mark that opens something, such as where a setting's value was set.
     #[cfg(feature = "decorations")]
     Dot(Dot<'a, M>),
@@ -375,6 +378,26 @@ pub struct SwatchField<'a, M> {
     pub label: Cow<'a, str>,
     /// The message a click, Enter or Space sends to open the picker, or `None` to disable the field.
     pub on_press: Option<M>,
+}
+
+/// One of the colours a picker offers: a square of it, a little smaller than a control, with a tick
+/// if it is the one in use.
+#[cfg(feature = "decorations")]
+#[derive(Debug)]
+pub struct SwatchTile<'a, M> {
+    /// The tile's key.
+    pub key: Key,
+    /// The colour, usually a theme token.
+    pub paint: Paint,
+    /// Its name, such as `Series 2`.
+    pub name: Cow<'a, str>,
+    /// Whether the name shows beside the square. A screen reader always hears it.
+    pub shows_name: bool,
+    /// The colour of the tick, or `None` for a colour that isn't in use. It has to show on
+    /// [`paint`](Self::paint), as the theme's `ink_on` does.
+    pub tick: Option<Paint>,
+    /// The message a click, Enter or Space sends to use the colour.
+    pub on_press: M,
 }
 
 /// A small round mark that opens something: a dot three quarters of `space.medium` across in a
@@ -1340,6 +1363,8 @@ impl<'a, M> Widget<'a, M> {
             Self::SwatchField(field) => Some(field.key),
             #[cfg(feature = "decorations")]
             Self::Dot(dot) => Some(dot.key),
+            #[cfg(feature = "decorations")]
+            Self::SwatchTile(tile) => Some(tile.key),
             Self::Text(_)
             | Self::Icon(_)
             | Self::Stack(_)
@@ -1367,6 +1392,8 @@ impl<'a, M> Widget<'a, M> {
             Self::SwatchField(field) => field.on_press.is_some(),
             #[cfg(feature = "decorations")]
             Self::Dot(dot) => dot.on_press.is_some(),
+            #[cfg(feature = "decorations")]
+            Self::SwatchTile(_) => true,
             Self::List(list) => list.on_select.is_some() && !list.rows.is_empty(),
             Self::Table(table) => table.body_takes_focus() || table.has_sortable_columns(),
             Self::Menu(menu) => match &menu.trigger {
