@@ -13,7 +13,7 @@ use achart_draw::{Command, Rect};
 
 use super::{NAME, PERIOD, TIMEFRAME, flat, form_panel, rect};
 use crate::testing::{Message, Panel, commit, fixed, key, moved, press, wheel};
-use crate::widget::{Grid, Handler, List, Scroll, Stack};
+use crate::widget::{Grid, Handler, List, RowHeight, Scroll, Stack};
 use crate::{Axis, Cursor, Gap, Key, Widget};
 
 fn rects_of<S: 'static>(panel: &mut Panel<S>) -> Vec<Rect> {
@@ -114,6 +114,8 @@ fn a_grid_too_narrow_wraps_the_columns_of_text() {
     let grid = || {
         Widget::Grid(Grid {
             columns: 3,
+            widths: Vec::new(),
+            rows: RowHeight::Fit,
             gap: Gap::Small,
             children: vec![
                 Widget::text("aaaa aaaa"),
@@ -213,6 +215,8 @@ fn a_grid_stretches_its_last_column_for_a_field_and_is_as_tall_as_its_rows() {
     let grid = || {
         Widget::Grid(Grid {
             columns: 2,
+            widths: Vec::new(),
+            rows: RowHeight::Fit,
             gap: Gap::Medium,
             children: vec![
                 Widget::text("Name"),
@@ -410,6 +414,8 @@ fn a_grid_in_a_row_asks_for_its_columns_and_gaps() {
         Widget::row(vec![
             Widget::Grid(Grid {
                 columns: 2,
+                widths: Vec::new(),
+                rows: RowHeight::Fit,
                 gap: Gap::Small,
                 children: vec![Widget::text("ab"), Widget::text("cde")],
             }),
@@ -491,6 +497,8 @@ fn a_grid_lower_in_a_column_is_as_tall_as_its_rows() {
             Widget::text("Settings"),
             Widget::Grid(Grid {
                 columns: 2,
+                widths: Vec::new(),
+                rows: RowHeight::Fit,
                 gap: Gap::Medium,
                 children: vec![Widget::text("a"), Widget::text("b"), Widget::text("c")],
             }),

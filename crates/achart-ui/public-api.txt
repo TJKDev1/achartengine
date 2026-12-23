@@ -224,6 +224,29 @@ impl<'a> core::marker::Unpin for achart_ui::RowEnd<'a>
 impl<'a> core::marker::UnsafeUnpin for achart_ui::RowEnd<'a>
 impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_ui::RowEnd<'a>
 impl<'a> core::panic::unwind_safe::UnwindSafe for achart_ui::RowEnd<'a>
+pub enum achart_ui::RowHeight
+pub achart_ui::RowHeight::Control(achart_ui::Gap)
+pub achart_ui::RowHeight::Fit
+impl core::clone::Clone for achart_ui::RowHeight
+pub fn achart_ui::RowHeight::clone(&self) -> Self
+impl core::cmp::Eq for achart_ui::RowHeight
+impl core::cmp::PartialEq for achart_ui::RowHeight
+pub fn achart_ui::RowHeight::eq(&self, &Self) -> bool
+impl core::default::Default for achart_ui::RowHeight
+pub fn achart_ui::RowHeight::default() -> Self
+impl core::fmt::Debug for achart_ui::RowHeight
+pub fn achart_ui::RowHeight::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_ui::RowHeight
+impl core::marker::StructuralPartialEq for achart_ui::RowHeight
+impl core::marker::Forget for achart_ui::RowHeight
+impl core::marker::Freeze for achart_ui::RowHeight
+impl core::marker::Move for achart_ui::RowHeight
+impl core::marker::Send for achart_ui::RowHeight
+impl core::marker::Sync for achart_ui::RowHeight
+impl core::marker::Unpin for achart_ui::RowHeight
+impl core::marker::UnsafeUnpin for achart_ui::RowHeight
+impl core::panic::unwind_safe::RefUnwindSafe for achart_ui::RowHeight
+impl core::panic::unwind_safe::UnwindSafe for achart_ui::RowHeight
 pub enum achart_ui::TextStyle
 pub achart_ui::TextStyle::Body
 pub achart_ui::TextStyle::Bullet(achart_draw::theme::tokens::ColorToken)
@@ -250,6 +273,30 @@ impl core::marker::Unpin for achart_ui::TextStyle
 impl core::marker::UnsafeUnpin for achart_ui::TextStyle
 impl core::panic::unwind_safe::RefUnwindSafe for achart_ui::TextStyle
 impl core::panic::unwind_safe::UnwindSafe for achart_ui::TextStyle
+pub enum achart_ui::Track
+pub achart_ui::Track::Ems(f32)
+pub achart_ui::Track::Fill
+pub achart_ui::Track::Fit
+pub achart_ui::Track::Length(achart_draw::theme::tokens::LengthToken)
+impl core::clone::Clone for achart_ui::Track
+pub fn achart_ui::Track::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_ui::Track
+pub fn achart_ui::Track::eq(&self, &Self) -> bool
+impl core::default::Default for achart_ui::Track
+pub fn achart_ui::Track::default() -> Self
+impl core::fmt::Debug for achart_ui::Track
+pub fn achart_ui::Track::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_ui::Track
+impl core::marker::StructuralPartialEq for achart_ui::Track
+impl core::marker::Forget for achart_ui::Track
+impl core::marker::Freeze for achart_ui::Track
+impl core::marker::Move for achart_ui::Track
+impl core::marker::Send for achart_ui::Track
+impl core::marker::Sync for achart_ui::Track
+impl core::marker::Unpin for achart_ui::Track
+impl core::marker::UnsafeUnpin for achart_ui::Track
+impl core::panic::unwind_safe::RefUnwindSafe for achart_ui::Track
+impl core::panic::unwind_safe::UnwindSafe for achart_ui::Track
 pub enum achart_ui::Widget<'a, M>
 pub achart_ui::Widget::Button(achart_ui::Button<'a, M>)
 pub achart_ui::Widget::ButtonWithShortcut(achart_ui::Button<'a, M>, alloc::borrow::Cow<'a, str>)
@@ -428,6 +475,8 @@ pub struct achart_ui::Grid<'a, M>
 pub achart_ui::Grid::children: alloc::vec::Vec<achart_ui::Widget<'a, M>>
 pub achart_ui::Grid::columns: usize
 pub achart_ui::Grid::gap: achart_ui::Gap
+pub achart_ui::Grid::rows: achart_ui::RowHeight
+pub achart_ui::Grid::widths: alloc::vec::Vec<achart_ui::Track>
 impl<'a, M: core::fmt::Debug> core::fmt::Debug for achart_ui::Grid<'a, M>
 pub fn achart_ui::Grid<'a, M>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<'a, M> core::marker::Forget for achart_ui::Grid<'a, M>

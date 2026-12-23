@@ -11,14 +11,14 @@ use alloc::vec::Vec;
 
 use achart_draw::Rect;
 use achart_draw::text::Metrics;
-use achart_draw::theme::{LengthToken, Lengths};
+use achart_draw::theme::{ColorToken, LengthToken, Lengths};
 
 use super::{Ctx, Laid, Part, lay_out, wants, wrap};
 use crate::measures::Measures;
 use crate::state::State;
 use crate::testing::lengths;
 use crate::testing::{HalfEm, Message};
-use crate::widget::{Choices, Grid, Handler, NumberField, Scroll, Stack, Widget};
+use crate::widget::{Choices, Grid, Handler, NumberField, RowHeight, Scroll, Stack, Track, Widget};
 use crate::{Axis, Gap, Key, TextStyle};
 
 fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
@@ -170,6 +170,8 @@ fn padding_and_gaps_come_from_the_theme() {
 fn a_grid_sizes_columns_to_their_widest_and_the_last_takes_the_rest() {
     let tree = Widget::Grid(Grid {
         columns: 2,
+        widths: Vec::new(),
+        rows: RowHeight::Fit,
         gap: Gap::Medium,
         children: vec![
             Widget::text("Period"),
@@ -191,6 +193,188 @@ fn a_grid_sizes_columns_to_their_widest_and_the_last_takes_the_rest() {
             rect(44.0, 28.0, 58.0, 20.0),
             rect(0.0, 56.0, 36.0, 12.0),
         ]
+    );
+}
+
+/// The places of a label and a number field 100 wide in a grid of `widths` and
+/// `rows`.
+fn tracks(label: &'static str, widths: Vec<Track>, rows: RowHeight) -> Vec<Rect> {
+    children(&Widget::Grid(Grid {
+        columns: 2,
+        widths,
+        rows,
+        gap: Gap::Medium,
+        children: vec![Widget::text(label), number(1, "")],
+    }))
+}
+
+#[test]
+fn a_grids_columns_take_the_widths_they_are_set() {
+    // A label 12 wide, then a number field 100 wide.
+    let control_x = |widths: &[Track]| {
+        let rects = tracks("ab", widths.to_vec(), RowHeight::Fit);
+        rects.get(1).map(|control| control.x)
+    };
+    let cases: [(&[Track], f32, &str); 6] = [
+        (&[], 12.0, "fit without a width"),
+        (&[Track::Fit], 12.0, "fit"),
+        (
+            &[Track::Length(LengthToken::LargeSpace)],
+            lengths().length(LengthToken::LargeSpace),
+            "a theme length",
+        ),
+        (&[Track::Ems(4.05)], 49.0, "48.6 to the nearest pixel"),
+        (
+            &[Track::Fill, Track::Fit],
+            300.0 - 8.0 - 100.0,
+            "all that is left",
+        ),
+        (
+            &[Track::Fill, Track::Fill],
+            12.0 + (300.0 - 8.0 - 112.0) / 2.0,
+            "half of what is left",
+        ),
+    ];
+    for (widths, width, case) in cases {
+        assert_eq!(control_x(widths), Some(width + 8.0), "{case}");
+    }
+    for odd in [f32::NAN, f32::INFINITY, -1.0] {
+        assert_eq!(control_x(&[Track::Ems(odd)]), Some(8.0), "{odd} ems");
+    }
+}
+
+#[test]
+fn a_set_width_wraps_texts_and_shows_controls_whole() {
+    // "abcd abcd" is 54 wide and wraps in 30.
+    let label = tracks("abcd abcd", vec![Track::Ems(2.5)], RowHeight::Fit);
+    assert_eq!(label.first().map(|label| label.width), Some(30.0));
+    assert_eq!(label.first().map(|label| label.height), Some(24.0));
+    let narrow = tracks("ab", vec![Track::Fit, Track::Ems(2.0)], RowHeight::Fit);
+    assert_eq!(narrow.get(1).map(|control| control.width), Some(100.0));
+}
+
+#[test]
+fn a_narrow_grid_takes_spare_control_width_before_it_wraps_a_label() {
+    // Set widths of 120 and 180 with a gap of 8 lack 8 in 300. The number field needs only 100.
+    let slack = tracks(
+        "ab",
+        vec![Track::Ems(10.0), Track::Ems(15.0)],
+        RowHeight::Fit,
+    );
+    assert_eq!(slack.get(1).map(|control| control.x), Some(128.0));
+    // 240 and 180 lack 128: 80 comes from the controls and 48 from the label.
+    let short = tracks(
+        "ab",
+        vec![Track::Ems(20.0), Track::Ems(15.0)],
+        RowHeight::Fit,
+    );
+    assert_eq!(short.first().map(|label| label.width), Some(192.0));
+    assert_eq!(
+        short.get(1).map(|control| (control.x, control.width)),
+        Some((200.0, 100.0))
+    );
+}
+
+#[test]
+fn a_grid_as_wide_as_it_asks_wraps_nothing() {
+    // A row gives the grid exactly the width it asked for. Many sizes, since only some of the
+    // sums round.
+    for tenths in 100..200_u8 {
+        let mut lengths = lengths();
+        let size = f32::from(tenths) / 10.0;
+        lengths.set_length(LengthToken::TextMd, size);
+        lengths.set_length(LengthToken::MediumSpace, size * 0.3);
+        let texts = ["ab cd ef gh ijk", "ab"].map(Widget::text);
+        let tree = Widget::row(vec![Widget::grid(2, Vec::from(texts))]);
+        let lines = with(&lengths, &State::default(), &tree, |laid| {
+            let label = laid.children.first().and_then(|grid| grid.children.first());
+            match label.map(|label| &label.part) {
+                Some(Part::Lines { lines, .. }) => lines.len(),
+                other => panic!("a label: {other:?}"),
+            }
+        });
+        assert_eq!(lines, 1, "text of {size} pixels");
+    }
+}
+
+#[test]
+fn a_switch_keeps_its_column_only_where_the_width_is_set() {
+    let switch = || {
+        Widget::Checkbox(crate::Checkbox {
+            key: Key(1),
+            label: "".into(),
+            checked: false,
+            look: crate::CheckLook::Switch,
+            on_toggle: None,
+        })
+    };
+    // Texts of 54 characters are 324 wide, more than the 300 there are.
+    let long = "abcdefgh ".repeat(6);
+    let grid = |widths: Vec<Track>| {
+        children(&Widget::Grid(Grid {
+            columns: 2,
+            widths,
+            rows: RowHeight::Fit,
+            gap: Gap::Medium,
+            children: vec![Widget::text(long.clone()), switch()],
+        }))
+    };
+    // The switch's column gives up the 92 it doesn't need, and the label the rest.
+    let set = grid(vec![Track::Fit, Track::Ems(10.0)]);
+    assert_eq!(set.get(1).map(|switch| switch.x), Some(300.0 - 28.0));
+    // Without a width, a column of texts and a switch still narrows until its texts wrap.
+    let mixed = children(&Widget::Grid(Grid {
+        columns: 1,
+        widths: Vec::new(),
+        rows: RowHeight::Fit,
+        gap: Gap::Medium,
+        children: vec![Widget::text(long.clone()), switch()],
+    }));
+    assert_eq!(mixed.first().map(|text| text.width), Some(300.0));
+}
+
+#[test]
+fn a_narrow_grid_moves_what_follows_a_control_column_in() {
+    let rects = children(&Widget::Grid(Grid {
+        columns: 3,
+        widths: vec![Track::Ems(5.0), Track::Ems(17.0)],
+        rows: RowHeight::Fit,
+        gap: Gap::Medium,
+        children: vec![
+            Widget::text("ab"),
+            number(1, ""),
+            Widget::button(Key(2), "Go", Message::Pressed(2)),
+        ],
+    }));
+    // 60, 204 and 28 with two gaps of 8 lack 8 in 300, so the controls get 196.
+    let button = rects.get(2).map(|button| (button.x, button.width));
+    assert_eq!(button, Some((60.0 + 8.0 + 196.0 + 8.0, 28.0)));
+}
+
+#[test]
+fn a_grids_rows_are_as_tall_as_a_control_with_room() {
+    let grid = |rows| {
+        children(&Widget::Grid(Grid {
+            columns: 1,
+            widths: Vec::new(),
+            rows,
+            gap: Gap::Small,
+            children: vec![
+                Widget::swatch(Key(1), "", ColorToken::Up.into(), Message::Pressed(1)),
+                Widget::text("a note"),
+                number(2, ""),
+            ],
+        }))
+        .iter()
+        .map(|child| child.y)
+        .collect::<Vec<f32>>()
+    };
+    // A swatch and a text are 12 tall and a number field 20, 4 apart.
+    assert_eq!(grid(RowHeight::Fit), [0.0, 16.0, 32.0]);
+    // A row with a control is 20 + 4 + 4 tall, with its widget centred. The note's row stays 12.
+    assert_eq!(
+        grid(RowHeight::Control(Gap::Small)),
+        [8.0, 28.0 + 4.0, 48.0 + 4.0]
     );
 }
 
@@ -219,7 +403,7 @@ fn natural_widths_add_up_a_widgets_parts() {
     );
     let square = Widget::Swatch(crate::Swatch {
         key: Key(1),
-        paint: achart_draw::theme::ColorToken::Series2.into(),
+        paint: ColorToken::Series2.into(),
         label: "Series 2".into(),
         on_press: None,
     });

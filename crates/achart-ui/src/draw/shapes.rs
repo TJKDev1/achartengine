@@ -234,7 +234,7 @@ fn on_whole_pixels(rect: Rect, corners: Corners) -> Rect {
 }
 
 /// `value` rounded to a whole number, halves up. `core` has no `f32::round`.
-fn whole(value: f32) -> f32 {
+pub(crate) fn whole(value: f32) -> f32 {
     let raised = value + 0.5;
     let part = raised % 1.0;
     let floor = raised - part;
