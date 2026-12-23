@@ -63,8 +63,8 @@ fn a_row_with_every_part_draws_on_the_grid() {
 clip 0,0 300x160 by 0,0
   fill SelectedRow 0,0 300x20
   fill SelectedRowMark 0,0 2x20
-  line TextMuted/IconLineWidth 18.2,6.4 18.2,11.44 10.16,11.44
-  line TextMuted/IconLineWidth 12.8,8.8 10.16,11.44 12.8,14.08
+  line TextMuted/IconLineWidth 18.5,5 18.5,10.5 8.5,10.5
+  line TextMuted/IconLineWidth 11.5,7.5 8.5,10.5 11.5,13.5
   line TextMuted/ThinLineWidth 284.5,7 287.5,10 284.5,13
   outline Divider/ThinLineWidth 206.5,4 13x12
   text \"⌥\" 210.5,12.5 10px TextMuted/Text
@@ -428,8 +428,8 @@ fn a_why_badge_sits_before_the_end_and_a_screen_reader_hears_it() {
     // medium gap before them, and the text stops a medium gap before the badge.
     let expected = "\
 clip 0,0 300x160 by 0,0
-  line TextMuted/IconLineWidth 18.2,6.4 18.2,11.44 10.16,11.44
-  line TextMuted/IconLineWidth 12.8,8.8 10.16,11.44 12.8,14.08
+  line TextMuted/IconLineWidth 18.5,5 18.5,10.5 8.5,10.5
+  line TextMuted/IconLineWidth 11.5,7.5 8.5,10.5 11.5,13.5
   outline Divider/ThinLineWidth 262,4 13x12
   text \"⌥\" 266,12.5 10px TextMuted/Text
   outline Divider/ThinLineWidth 279,4 13x12

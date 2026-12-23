@@ -210,7 +210,7 @@ Consequences).
 | `radius-control`, `radius-panel`, `radius-popover` | `radius.small`, `radius.medium`, `radius.large` (new) | 2, 4 and 8 times `{knob.roundness}` |
 | `line-hairline`, `line-series`, `line-drawing` | `width.thin`, `width.line`, `width.drawing` | As now |
 | `ctl` | `size.control` (new, #692) | `28 * {knob.density}`; buttons, fields, dropdowns, switches and segmented controls never get shorter than their text |
-| (none) | `size.icon`, `width.icon` (new, #690) | `16 * {knob.text-scale}` and `1.5 * {knob.weight}`, the mock's 16-pixel icons in 1.5-pixel lines |
+| (none) | `size.icon`, `width.icon` (new, #690) | `16 * {knob.text-scale}` and `1.5 * {knob.weight}`, the mock's 16-pixel icons in 1.5-pixel lines; #925 made it `1 * {knob.weight}`, since 1.5 rounds to 2 device pixels at scale 1 |
 
 Refitting `color.text-muted` and `color.border` so they pass on dialogs makes both stronger than
 today in both modes, and muted text in dark mode noticeably so. `color.up` and `color.down` are

@@ -680,7 +680,7 @@ fn the_pin_control_draws_the_pushpin() {
     let (ctx, draw) = (qctx(&sources, &history, 100), draw_ctx(&theme));
     let mut palette = Palette::new();
     palette.open(Some(Scope::Symbols), &ctx);
-    // `Icon::PIN`'s head: seven points round and closed, 8 units wide for 6.5 high on its
+    // `Icon::PIN`'s head: seven points round and closed, 8 units wide for 7 high on its
     // 16-unit grid, whatever size the button draws it.
     let heads = |palette: &mut Palette| {
         let frame = palette.draw(placement(), &draw);
@@ -699,7 +699,7 @@ fn the_pin_control_draws_the_pushpin() {
                 let height = ys.clone().fold(f32::MIN, f32::max) - ys.fold(f32::MAX, f32::min);
                 line.len() == 7
                     && line.first() == line.last()
-                    && (width / height - 8.0 / 6.5).abs() < 0.01
+                    && (width / height - 8.0 / 7.0).abs() < 0.01
             })
             .count()
     };

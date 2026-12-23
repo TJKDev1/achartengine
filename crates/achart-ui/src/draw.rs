@@ -38,6 +38,8 @@ use shapes::{
 mod rows;
 mod shapes;
 
+pub(crate) use shapes::whole;
+
 /// Without the `row-parts` feature, as a plugin links the crate, a list row is its text alone.
 #[cfg(not(feature = "row-parts"))]
 mod rows {
@@ -441,9 +443,21 @@ impl Painter<'_, '_> {
 
     /// `icon` `size.icon` square, `indent` from the left of `rect` and centred down it.
     fn icon(&mut self, icon: Icon, rect: Rect, indent: f32, color: ColorToken) {
+        let width = self.ctx.icon_side();
+        let column = Rect {
+            x: rect.x + indent,
+            width,
+            ..rect
+        };
+        self.icon_in(icon, column, color);
+    }
+
+    /// `icon` `size.icon` square in the middle of `rect`, which may be a little smaller, as the
+    /// line-high column of a list row is in small text.
+    fn icon_in(&mut self, icon: Icon, rect: Rect, color: ColorToken) {
         let side = self.ctx.icon_side();
         let square = Rect {
-            x: rect.x + indent,
+            x: rect.x + (rect.width - side) / 2.0,
             y: rect.y + (rect.height - side) / 2.0,
             width: side,
             height: side,
@@ -948,8 +962,8 @@ impl Painter<'_, '_> {
         }
     }
 
-    /// A magnifier in `color.text-muted` filling a square one line high after the field's left
-    /// padding.
+    /// A magnifier in `color.text-muted` in the middle of a square one line high after the
+    /// field's left padding.
     fn magnifier(&mut self, rect: Rect) {
         let side = self.ctx.line_height();
         let square = Rect {
@@ -958,8 +972,7 @@ impl Painter<'_, '_> {
             width: side,
             height: side,
         };
-        self.out
-            .extend(Icon::SEARCH.commands(square, ColorToken::TextMuted));
+        self.icon_in(Icon::SEARCH, square, ColorToken::TextMuted);
     }
 
     fn number_field<M>(&mut self, field: &NumberField<'_, M>, rect: Rect, part: &FieldPart) {

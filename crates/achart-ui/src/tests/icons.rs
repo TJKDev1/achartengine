@@ -1,6 +1,5 @@
 //! The icon set: each icon draws inside its square, and no two are alike.
 
-use alloc::string::String;
 use alloc::vec::Vec;
 
 use achart_draw::theme::{ColorToken, LengthToken};
@@ -73,116 +72,15 @@ fn every_icon_has_its_own_name_and_equals_only_itself() {
     assert_eq!(alloc::format!("{:?}", Icon::SEARCH), "Icon(search)");
 }
 
-#[test]
-fn the_cog_is_a_toothed_outline_round_a_hollow_hub() {
-    let unit = achart_draw::Rect {
-        x: 0.0,
-        y: 0.0,
-        width: 1.0,
-        height: 1.0,
-    };
-    let commands = Icon::SETTING.commands(unit, ColorToken::Text);
-    let outlines: Vec<Vec<(f32, f32)>> = commands
-        .iter()
-        .filter_map(|command| {
-            let Command::Polyline { points, .. } = command else {
-                return None;
-            };
-            Some(points.iter().map(|p| (p.x - 0.5, p.y - 0.5)).collect())
-        })
-        .collect();
-    // Squared distances from the centre, so no square root is needed.
-    let squared = |(x, y): &(f32, f32)| x * x + y * y;
-    let [hub, outline] = outlines.as_slice() else {
-        panic!("a hub and an outline: {outlines:?}");
-    };
-    assert!(
-        hub.iter().all(|p| (squared(p) - 0.0225).abs() < 1e-5),
-        "the hub is a circle 0.15 out: {hub:?}"
-    );
-    // Root, tip, tip, root for each of the eight teeth, then back to the start.
-    let radii: Vec<char> = outline
-        .iter()
-        .map(|p| match squared(p) {
-            r if (r - 0.1089).abs() < 1e-5 => 'r',
-            r if (r - 0.2025).abs() < 1e-5 => 't',
-            _ => '?',
-        })
-        .collect();
-    let mut expected = "rttr".repeat(8);
-    expected.push('r');
-    assert_eq!(radii.iter().collect::<String>(), expected, "{outline:?}");
-    assert_eq!(outline.first(), outline.last(), "closed");
-    // Round once, clockwise on the screen: each step turns the same way or runs straight out.
-    let turns: Vec<f32> = outline
-        .windows(2)
-        .filter_map(|pair| match pair {
-            [(x1, y1), (x2, y2)] => Some(x1 * y2 - y1 * x2),
-            _ => None,
-        })
-        .collect();
-    assert!(
-        turns.iter().all(|turn| *turn > -1e-6),
-        "one way round: {turns:?}"
-    );
-    let swept: f32 = turns.iter().sum();
-    assert!(swept > 0.5, "all the way round: {swept}");
-}
-
-#[test]
-fn the_magnet_bends_round_the_bottom_from_its_left_arm_to_its_right() {
-    let unit = achart_draw::Rect {
-        x: 0.0,
-        y: 0.0,
-        width: 16.0,
-        height: 16.0,
-    };
-    // On the mock's 16-unit grid: the arms from (4, 2.5) and (12, 2.5), joined by a half circle
-    // of radius 4 about (8, 7.5).
-    let commands = Icon::MAGNET.commands(unit, ColorToken::Text);
-    let Some(Command::Polyline { points, .. }) = commands.first() else {
-        panic!("the arms and bend come first: {commands:?}");
-    };
-    let (first, last) = (points.first(), points.last());
-    assert_eq!(
-        first.map(|p| (p.x, p.y)),
-        Some((4.0, 2.5)),
-        "the left arm's top"
-    );
-    assert_eq!(
-        last.map(|p| (p.x, p.y)),
-        Some((12.0, 2.5)),
-        "the right arm's top"
-    );
-    let bend: Vec<_> = points.iter().skip(1).take(points.len() - 2).collect();
-    assert_eq!(bend.len(), 9, "nine points round the bend");
-    for point in &bend {
-        let (dx, dy) = (point.x - 8.0, point.y - 7.5);
-        assert!(
-            (dx * dx + dy * dy - 16.0).abs() < 1e-3,
-            "4 from the centre: {point:?}"
-        );
-        assert!(dy >= -1e-4, "on the bottom half: {point:?}");
-    }
-    assert!(
-        bend.windows(2).all(|pair| match pair {
-            [a, b] => a.x < b.x,
-            _ => false,
-        }),
-        "left to right: {bend:?}"
-    );
-}
-
-#[test]
-fn the_pin_is_a_closed_head_over_a_needle_down_its_middle() {
+/// The points of each line of `icon` on the 16-unit grid it is drawn on.
+fn lines_on_grid(icon: Icon) -> Vec<Vec<(f32, f32)>> {
     let grid = achart_draw::Rect {
         x: 0.0,
         y: 0.0,
         width: 16.0,
         height: 16.0,
     };
-    let lines: Vec<Vec<(f32, f32)>> = Icon::PIN
-        .commands(grid, ColorToken::Text)
+    icon.commands(grid, ColorToken::Text)
         .iter()
         .filter_map(|command| match command {
             Command::Polyline { points, .. } => Some(points.iter().map(|p| (p.x, p.y)).collect()),
@@ -194,33 +92,87 @@ fn the_pin_is_a_closed_head_over_a_needle_down_its_middle() {
             | Command::Shadow { .. }
             | Command::Clip { .. } => None,
         })
-        .collect();
-    let [head, needle] = lines.as_slice() else {
-        panic!("a head and a needle: {lines:?}");
+        .collect()
+}
+
+fn close(a: f32, b: f32) -> bool {
+    (a - b).abs() < 1e-3
+}
+
+#[test]
+fn level_and_upright_lines_run_along_the_middles_of_pixels() {
+    let lines = ICONS.into_iter().flat_map(|icon| {
+        lines_on_grid(icon)
+            .into_iter()
+            .map(move |line| (icon, line))
+    });
+    let mut checked = 0;
+    for (icon, line) in lines {
+        let steps = line.iter().zip(line.iter().skip(1));
+        // Where each upright piece lies across, and each level piece down.
+        let places = steps
+            .flat_map(|(from, to)| [(from.0, to.0), (from.1, to.1)])
+            .filter(|(from, to)| close(*from, *to));
+        for (place, _) in places {
+            assert!(close(place % 1.0, 0.5), "{icon:?} at {place}: {line:?}");
+            checked += 1;
+        }
+    }
+    assert!(checked > 50, "most icons have such lines: {checked}");
+}
+
+#[test]
+fn icons_that_look_the_same_from_both_sides_match_to_the_pixel() {
+    let even = [
+        Icon::PANE,
+        Icon::LAYERS,
+        Icon::SHIELD,
+        Icon::WARNING,
+        Icon::PLUS,
+        Icon::CLOSE,
+        Icon::SUN,
+        Icon::CHEVRON_DOWN,
+        Icon::MORE,
+        Icon::EYE,
+        Icon::STAR,
+        Icon::PIN,
+        Icon::HORIZONTAL_LINE,
+        Icon::FIBONACCI,
+        Icon::RECTANGLE,
+        Icon::TEXT,
+        Icon::RULER,
+        Icon::MAGNET,
+    ];
+    for icon in even {
+        let points: Vec<_> = lines_on_grid(icon).into_iter().flatten().collect();
+        for (x, y) in &points {
+            // The middle is 7.5, so a point and its mirror image add up to 15.
+            assert!(
+                points
+                    .iter()
+                    .any(|(other_x, other_y)| close(x + other_x, 15.0) && close(*y, *other_y)),
+                "{icon:?} has no point across from ({x}, {y})"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_icon_between_pixels_moves_onto_whole_ones() {
+    let drawn_in = |x, y, side| {
+        Icon::SETTING.commands(
+            achart_draw::Rect {
+                x,
+                y,
+                width: side,
+                height: side,
+            },
+            ColorToken::Text,
+        )
     };
-    // The mock's path on its 16-unit grid: a cap 4 wide on top, a collar out to 4 and 12 at
-    // 8.5, closed back to the start.
-    assert_eq!(
-        head.as_slice(),
-        [
-            (6.0, 2.0),
-            (10.0, 2.0),
-            (9.5, 6.0),
-            (12.0, 8.5),
-            (4.0, 8.5),
-            (6.5, 6.0),
-            (6.0, 2.0)
-        ]
-    );
-    assert!(
-        head.iter().all(|(x, y)| head.contains(&(16.0 - x, *y))),
-        "the head mirrors about the middle"
-    );
-    assert_eq!(
-        needle.as_slice(),
-        [(8.0, 8.5), (8.0, 14.0)],
-        "the needle runs from the collar's middle down"
-    );
+    assert_eq!(drawn_in(10.4, 19.7, 16.0), drawn_in(10.0, 20.0, 16.0));
+    // A side of 15.6 rounds to 16, about the same middle.
+    assert_eq!(drawn_in(10.3, 20.3, 15.6), drawn_in(10.0, 20.0, 16.0));
 }
 
 #[test]

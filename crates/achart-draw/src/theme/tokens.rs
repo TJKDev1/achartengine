@@ -397,7 +397,7 @@ pub enum LengthToken {
     SelectedOptionUnderlineWidth,
     /// The line under a heading, 0 pixels in the base, so none is drawn.
     HeadingRuleWidth,
-    /// The lines of icons, 1.5 pixels.
+    /// The lines of icons, 1 pixel.
     IconLineWidth,
     /// The smallest text, such as axis labels, 10 pixels.
     TextXs,
