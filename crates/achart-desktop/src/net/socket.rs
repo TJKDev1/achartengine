@@ -116,7 +116,7 @@ enum Next {
     Read,
     /// The host closed the stream: send a close frame.
     HostClosed,
-    /// The server closed the connection.
+    /// The server closed the connection: send the answer to its close frame.
     ServerClosed,
 }
 
@@ -229,7 +229,12 @@ impl Thread {
                 Ok(message) => match self.pass_on(message) {
                     Next::Read => {}
                     Next::HostClosed => return self.close(&mut socket),
-                    Next::ServerClosed => return Ending::Quiet,
+                    Next::ServerClosed => {
+                        // tungstenite only queued the answer to the server's close frame. The
+                        // close is reported already, so a server that is gone changes nothing.
+                        let _gone = socket.flush();
+                        return Ending::Quiet;
+                    }
                 },
                 Err(error) => match classify(&error) {
                     ReadFailure::NothingYet => {

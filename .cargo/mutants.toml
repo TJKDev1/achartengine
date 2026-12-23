@@ -155,6 +155,8 @@ exclude_globs = [
   "crates/achart-desktop/src/dev_channel/windows.rs",
   "crates/achart-desktop/src/net/link/windows.rs",
   "crates/achart-desktop/src/dev_channel/unix/getpeereid.rs",
+  # Builds only on Windows too, where its tests send real windows the session's messages.
+  "crates/achart-desktop/src/window/session_end.rs",
   "web/package/src/exports.rs",
   "web/package/src/canvas.rs",
   "crates/achart-frontend-wgpu/src/renderer.rs",
