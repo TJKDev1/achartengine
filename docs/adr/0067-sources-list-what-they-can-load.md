@@ -1,6 +1,7 @@
 # 0067: Sources list and search what they can load
 
-- Status: accepted, amended by #481 (the app offers to review a plugin's grants only after the
+- Status: accepted, amended by [ADR 0104](0104-where-a-plugins-keys-go.md) (a key that isn't saved
+  is Failed, and the app then offers the key entry screen), by #481 (the app offers to review a plugin's grants only after the
   host refused a call, not after any `Denied`), by #958 (an entry opened on a chart that shares its
   source gets a copy) and by [ADR 0102](0102-quotes-from-a-source.md)
   (a source's quotes name entries by their ids and share the catalog's store)

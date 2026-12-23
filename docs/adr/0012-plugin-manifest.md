@@ -1,6 +1,6 @@
 # 0012: A plugin's manifest is a custom section of its module
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0104](0104-where-a-plugins-keys-go.md) (the `secrets` permission gives each key's kind and servers)
 - Date: 2026-12-01
 - Issue: #107
 

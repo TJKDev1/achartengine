@@ -1,6 +1,6 @@
 # 0059: Installing plugins and keeping the user's grants
 
-- Status: accepted, amended by [ADR 0063](0063-panel-role-and-achart-ui.md) (the screens measure their text with `achart-ui`), [ADR 0071](0071-compiled-module-cache.md) (an install compiles the plugin ahead of the next launch), [ADR 0074](0074-developer-control-channel.md) (a developer tool's install opens a labelled prompt that ignores early clicks and never offers live orders) and [ADR 0079](0079-changing-a-loaded-plugins-grants.md) (a review applies to the loaded plugin at once), and by its own [amendment](#amendment-removing-a-bundled-plugin-keeps-the-users-work-693) (removing a bundled plugin keeps the user's work)
+- Status: accepted, amended by [ADR 0063](0063-panel-role-and-achart-ui.md) (the screens measure their text with `achart-ui`), [ADR 0071](0071-compiled-module-cache.md) (an install compiles the plugin ahead of the next launch), [ADR 0074](0074-developer-control-channel.md) (a developer tool's install opens a labelled prompt that ignores early clicks and never offers live orders), [ADR 0079](0079-changing-a-loaded-plugins-grants.md) (a review applies to the loaded plugin at once) and [ADR 0104](0104-where-a-plugins-keys-go.md) (a plugin also asks for more when it adds a server to a key or changes the key's kind), and by its own [amendment](#amendment-removing-a-bundled-plugin-keeps-the-users-work-693) (removing a bundled plugin keeps the user's work)
 - Date: 2026-12-10
 - Issue: #59
 

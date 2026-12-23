@@ -98,4 +98,5 @@
   - [0101: The wgpu frontend smooths edges with coverage in the mesh](adr/0101-smooth-edges.md)
   - [0102: One source gives many symbols' prices, outside the graph](adr/0102-quotes-from-a-source.md)
   - [0103: Raised panels are lighter than the window in light mode](adr/0103-raised-panels-in-light-mode.md)
+  - [0104: A plugin says where its keys go and what for](adr/0104-where-a-plugins-keys-go.md)
   - [Template](adr/0000-template.md)

@@ -1,6 +1,6 @@
 # 0075: The host draws the command palette, and plugins feed it through contracts
 
-- Status: accepted, amended by [ADR 0078](0078-toggle-command-state.md) (a plugin's toggle reports its state, and the palette marks it), [ADR 0103](0103-raised-panels-in-light-mode.md) (its surface in light mode) and below (a plugin's toggle as a plan step, #512; the app hears of a linked symbol before it applies, #670; an intent opens a symbol or a workspace, adds a plugin or sets a setting, #711; the `@` scope's sources, pins and prices, #708), and by [ADR 0095](0095-series-commands.md) (a series' setting row writes the series' own layer that wins)
+- Status: accepted, amended by [ADR 0078](0078-toggle-command-state.md) (a plugin's toggle reports its state, and the palette marks it), [ADR 0103](0103-raised-panels-in-light-mode.md) (its surface in light mode), [ADR 0104](0104-where-a-plugins-keys-go.md) (a refused key offers the entry screen, for a bundled plugin too) and below (a plugin's toggle as a plan step, #512; the app hears of a linked symbol before it applies, #670; an intent opens a symbol or a workspace, adds a plugin or sets a setting, #711; the `@` scope's sources, pins and prices, #708), and by [ADR 0095](0095-series-commands.md) (a series' setting row writes the series' own layer that wins)
 - Date: 2026-12-14
 - Issue: #492
 - Amends: [ADR 0052](0052-commands-and-shared-topics.md) (a command may carry aliases, keywords,
