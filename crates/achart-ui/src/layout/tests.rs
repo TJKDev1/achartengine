@@ -58,6 +58,7 @@ fn number(key: u64, unit: &'static str) -> Widget<'static, Message> {
     Widget::NumberField(NumberField {
         key: Key(key),
         value: 14.0,
+        sends_shown: false,
         min: 1.0,
         max: 500.0,
         step: 1.0,
@@ -75,6 +76,7 @@ fn choices(key: u64, options: &[&'static str]) -> Choices<'static, Message> {
             .map(|&option| Cow::Borrowed(option))
             .collect(),
         selected: 0,
+        sends_shown: false,
         label: "Source".into(),
         on_select: Some(Handler::new(Message::Chose)),
     }

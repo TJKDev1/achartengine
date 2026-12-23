@@ -17,7 +17,7 @@ use achart_core::Setting;
 use achart_draw::input::{Input, Key as KeyName, KeyState, NamedKey, TextEvent};
 use achart_draw::text::Measure;
 use achart_draw::theme::{ColorToken, LengthToken, Lengths, Theme};
-use achart_draw::{Color, Command, Paint, Point, Rect};
+use achart_draw::{Color, Command, Dash, Paint, Point, Rect};
 use achart_host::{FormEntry, SettingsForm, Source, TargetState};
 use achart_ui::{
     Area, Axis, CardPlace, CheckLook, Checkbox, Choices, Dot, FieldLook, Gap, Grid, Handler, Key,
@@ -310,7 +310,7 @@ impl SettingsScreen {
             // The picker has the focus while it is open.
             focused: self.picker.is_none(),
         };
-        let tree = tree(context, &self.kept, self.height);
+        let tree = tree(context, &self.kept, theme, self.height);
         let frame = self.ui.view(&tree, area, &lengths, measure);
         let mut commands = vec![Command::Clip {
             offset: Point::new(self.origin.0, self.origin.1),
@@ -401,7 +401,7 @@ impl SettingsScreen {
         let input = self.local(input);
         let focus = self.ui.focus();
         let response = {
-            let tree = tree(context, &self.kept, height);
+            let tree = tree(context, &self.kept, theme, height);
             let response = self.ui.input(&tree, &input, &lengths, measure);
             let mut place = |key| self.ui.rect_of(&tree, key, &lengths, measure);
             Applied::new(response, &mut place)
@@ -459,7 +459,7 @@ impl SettingsScreen {
         let lengths = Lengths::from_theme(theme);
         let height = self.height;
         let response = {
-            let tree = tree(context, &self.kept, height);
+            let tree = tree(context, &self.kept, theme, height);
             let response = self.ui.text(&tree, event, &lengths, measure);
             // Text presses no dot.
             Applied::new(response, &mut |_| None)
@@ -690,7 +690,12 @@ fn entries<'f, 'a>(form: &'f SettingsForm<'a>) -> impl Iterator<Item = &'f FormE
 
 /// The form's tree: a scroll area `height` pixels tall holding its [`header`], a grid of every
 /// section's primary fields, then a grid for each section's other fields, headed by its name.
-fn tree<'f>(context: &'f FormContext<'_>, kept: &'f Kept, height: f32) -> Widget<'f, Message<'f>> {
+fn tree<'f>(
+    context: &'f FormContext<'_>,
+    kept: &'f Kept,
+    theme: &Theme,
+    height: f32,
+) -> Widget<'f, Message<'f>> {
     let form = context.form;
     let editable = form.target == TargetState::Editable;
     let mut column = Vec::new();
@@ -701,7 +706,7 @@ fn tree<'f>(context: &'f FormContext<'_>, kept: &'f Kept, height: f32) -> Widget
     let is_primary = |entry: &FormEntry<'_>| entry.field.importance == Importance::Primary;
     let primary: Vec<_> = entries(form)
         .filter(|entry| is_primary(entry))
-        .flat_map(|entry| row(entry, context, kept, editable))
+        .flat_map(|entry| row(entry, context, kept, theme, editable))
         .collect();
     if !primary.is_empty() {
         column.push(grid(primary));
@@ -723,7 +728,7 @@ fn tree<'f>(context: &'f FormContext<'_>, kept: &'f Kept, height: f32) -> Widget
         let heading = Widget::styled(section.label, TextStyle::SmallStrong);
         let mut cells = vec![Widget::text(""), heading, Widget::text("")];
         for entry in shown {
-            cells.extend(row(entry, context, kept, editable));
+            cells.extend(row(entry, context, kept, theme, editable));
         }
         sections.push(grid(cells));
     }
@@ -784,6 +789,7 @@ fn header_controls<'f>(
                 .map(|label| label.as_str().into())
                 .collect(),
             selected: context.target,
+            sends_shown: false,
             label: "Layer".into(),
             on_select: Some(Handler::new(Message::Target)),
         }));
@@ -806,6 +812,7 @@ fn row<'f>(
     entry: &'f FormEntry<'_>,
     context: &'f FormContext<'_>,
     kept: &'f Kept,
+    theme: &Theme,
     editable: bool,
 ) -> Vec<Widget<'f, Message<'f>>> {
     let field = entry.field;
@@ -831,7 +838,7 @@ fn row<'f>(
     let mut cells = vec![
         dot,
         Widget::styled(field.label.as_str(), label_style),
-        control(entry, kept, enabled),
+        control(entry, kept, theme, enabled),
     ];
     let label_of = |index: usize| context.targets.get(index).map(String::as_str);
     let problem = kept
@@ -855,7 +862,12 @@ fn row<'f>(
 
 /// The widget that edits `entry`'s value: a number field, a switch, a text field, a dropdown,
 /// a segmented control, or a colour that opens a picker.
-fn control<'f>(entry: &'f FormEntry<'_>, kept: &'f Kept, enabled: bool) -> Widget<'f, Message<'f>> {
+fn control<'f>(
+    entry: &'f FormEntry<'_>,
+    kept: &'f Kept,
+    theme: &Theme,
+    enabled: bool,
+) -> Widget<'f, Message<'f>> {
     match &entry.field.kind {
         FieldKind::Int {
             min,
@@ -882,7 +894,7 @@ fn control<'f>(entry: &'f FormEntry<'_>, kept: &'f Kept, enabled: bool) -> Widge
                 Widget::Dropdown(choices)
             }
         }
-        FieldKind::LineStyle { .. } => line_style(entry, enabled),
+        FieldKind::LineStyle { .. } => line_style(entry, theme, enabled),
         FieldKind::Column { .. } if !entry.columns.is_empty() => {
             let labels = entry.columns.iter().map(|column| in_words(column).into());
             let choices = choices(entry, labels.collect(), entry.columns.clone(), enabled);
@@ -908,6 +920,7 @@ fn int_field<'f>(
     Widget::NumberField(NumberField {
         key: key_of(name, Part::Control),
         value: int_to_f64(value),
+        sends_shown: !is_held(entry),
         min: int_to_f64(min),
         max: int_to_f64(max),
         step: u64_to_f64(step),
@@ -936,6 +949,7 @@ fn f64_field<'f>(
     Widget::NumberField(NumberField {
         key: key_of(name, Part::Control),
         value,
+        sends_shown: !is_held(entry),
         min,
         max,
         step,
@@ -988,6 +1002,7 @@ fn choices<'f>(
         key: key_of(name, Part::Control),
         options: labels,
         selected,
+        sends_shown: !is_held(entry),
         label: entry.field.label.as_str().into(),
         on_select: enabled.then(|| {
             Handler::new(move |index: usize| {
@@ -998,13 +1013,25 @@ fn choices<'f>(
     }
 }
 
-/// A segmented control of the line styles.
-fn line_style<'f>(entry: &'f FormEntry<'_>, enabled: bool) -> Widget<'f, Message<'f>> {
+/// A segmented control of the line styles. A theme token shows the style `theme` gives it, or none
+/// if its pattern isn't one of the three.
+fn line_style<'f>(
+    entry: &'f FormEntry<'_>,
+    theme: &Theme,
+    enabled: bool,
+) -> Widget<'f, Message<'f>> {
     let name = entry.field.name.as_str();
+    let value = match &entry.value {
+        Setting::Str(value) => value.as_str(),
+        Setting::Bool(_) | Setting::Int(_) | Setting::F64(_) => "",
+    };
+    let pattern = |value: &str| Dash::from_setting(value).map(|dash| theme.dash(dash));
+    let shown = pattern(value);
     let selected = LineStyle::ALL
         .iter()
-        .position(|style| matches!(&entry.value, Setting::Str(held) if held == style.name()))
+        .position(|style| shown.is_some() && pattern(style.name()) == shown)
         .unwrap_or(LineStyle::ALL.len());
+    let is_named_style = LineStyle::ALL.iter().any(|style| style.name() == value);
     Widget::Segmented(Choices {
         key: key_of(name, Part::Control),
         options: LineStyle::ALL
@@ -1012,6 +1039,9 @@ fn line_style<'f>(entry: &'f FormEntry<'_>, enabled: bool) -> Widget<'f, Message
             .map(|&style| line_style_label(style).into())
             .collect(),
         selected,
+        // Picking the style a token resolves to replaces the token, so the style no longer follows
+        // the theme.
+        sends_shown: !is_named_style || !is_held(entry),
         label: entry.field.label.as_str().into(),
         on_select: enabled.then(|| {
             Handler::new(move |index: usize| {

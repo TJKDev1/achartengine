@@ -394,6 +394,7 @@ fn place_control<M: 'static>(place: PanePlace, wrap: fn(FormMessage) -> M) -> Wi
         key: FORM_PLACE,
         options: vec![Cow::Borrowed("Price pane"), Cow::Borrowed("New pane")],
         selected,
+        sends_shown: false,
         label: Cow::Borrowed("Pane"),
         on_select: Some(Handler::new(move |index| {
             let next = if index == 1 {
@@ -457,6 +458,7 @@ fn int_widget<'a, M: 'static>(
     Widget::NumberField(NumberField {
         key,
         value: i64_to_f64(current),
+        sends_shown: false,
         min: i64_to_f64(min),
         max: i64_to_f64(max),
         step: u64_to_f64(step),
@@ -486,6 +488,7 @@ fn f64_widget<'a, M: 'static>(
     Widget::NumberField(NumberField {
         key,
         value: current,
+        sends_shown: false,
         min,
         max,
         step,
@@ -536,6 +539,7 @@ fn choice_widget<'a, M: 'static>(
             .map(|opt| Cow::Borrowed(opt.label.as_str()))
             .collect(),
         selected,
+        sends_shown: false,
         label: Cow::Borrowed(field.label.as_str()),
         on_select: Some(Handler::new(move |index: usize| {
             let chosen = values.get(index).cloned().unwrap_or_default();
@@ -562,6 +566,7 @@ fn line_style_widget<'a, M: 'static>(
             .map(|style| Cow::Borrowed(style.name()))
             .collect(),
         selected,
+        sends_shown: false,
         label: Cow::Borrowed(field.label.as_str()),
         on_select: Some(Handler::new(move |index: usize| {
             let chosen = LineStyle::ALL

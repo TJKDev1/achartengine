@@ -467,6 +467,7 @@ fn source_tabs(palette: &PaletteState) -> Option<Widget<'_, UiMessage>> {
         options,
         // One past the last chooses none: All sources shows every source.
         selected: palette.tab_index().unwrap_or(palette.tabs.len() + 1),
+        sends_shown: false,
         label: Cow::Borrowed("Sources"),
         on_select: Some(Handler::new(UiMessage::SymbolTab)),
     })];

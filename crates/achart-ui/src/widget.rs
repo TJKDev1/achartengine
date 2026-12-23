@@ -332,6 +332,9 @@ pub struct NumberField<'a, M> {
     pub key: Key,
     /// The value.
     pub value: f64,
+    /// Whether Enter on the value already shown sends it, as a settings form needs when the edited
+    /// layer doesn't hold that value. Otherwise only a new value is sent.
+    pub sends_shown: bool,
     /// The smallest value.
     pub min: f64,
     /// The largest value.
@@ -357,6 +360,10 @@ pub struct Choices<'a, M> {
     pub options: Vec<Cow<'a, str>>,
     /// The index of the chosen option. One past the end chooses none.
     pub selected: usize,
+    /// Whether picking the option already chosen sends it, as a settings form needs when the edited
+    /// layer doesn't hold that value. Enter or Space on a segmented control picks it too. Otherwise
+    /// only another option is sent.
+    pub sends_shown: bool,
     /// What a screen reader calls the control.
     pub label: Cow<'a, str>,
     /// Makes the message for a choice from the option's index, or `None` to disable it.
@@ -1180,6 +1187,7 @@ impl<'a, M> Widget<'a, M> {
             key,
             options,
             selected,
+            sends_shown: false,
             label: label.into(),
             on_select: Some(Handler::new(on_select)),
         })
@@ -1198,6 +1206,7 @@ impl<'a, M> Widget<'a, M> {
             key,
             options,
             selected,
+            sends_shown: false,
             label: label.into(),
             on_select: Some(Handler::new(on_select)),
         })
@@ -1216,6 +1225,7 @@ impl<'a, M> Widget<'a, M> {
         Self::NumberField(NumberField {
             key,
             value,
+            sends_shown: false,
             min,
             max,
             step,

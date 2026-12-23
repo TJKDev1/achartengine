@@ -954,6 +954,7 @@ fn dropdown(key: u64, enabled: bool) -> Widget<'static, Message> {
         key: Key(key),
         options: options(&["close", "open"]),
         selected: 1,
+        sends_shown: false,
         label: "Source".into(),
         on_select: enabled.then(|| Handler::new(Message::Chose)),
     })
@@ -1005,6 +1006,7 @@ fn a_disabled_segmented_control_draws_its_options_faint() {
             key: Key(1),
             options: options(&["a", "b"]),
             selected: 0,
+            sends_shown: false,
             label: "S".into(),
             on_select: None,
         })
@@ -1061,6 +1063,7 @@ fn number_field(key: u64, enabled: bool, unit: &'static str) -> Widget<'static, 
     Widget::NumberField(NumberField {
         key: Key(key),
         value: 2.5,
+        sends_shown: false,
         min: 0.0,
         max: 10.0,
         step: 0.5,
