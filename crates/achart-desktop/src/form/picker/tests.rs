@@ -57,7 +57,7 @@ fn click_at(app: &mut App, point: Point) {
     }
 }
 
-/// Empties the hex field and types `text` in it.
+/// Goes to the hex field and types `text` over what it shows.
 fn type_hex(app: &mut App, text: &str) {
     app.key(NamedKey::Tab);
     assert_eq!(
@@ -65,11 +65,19 @@ fn type_hex(app: &mut App, text: &str) {
         Some(HEX),
         "Tab goes from the colours to the field"
     );
-    app.key(NamedKey::End);
-    for _ in 0..9 {
-        app.key(NamedKey::Backspace);
-    }
     app.text(text);
+}
+
+#[test]
+fn tab_selects_the_hex_value_so_that_typing_replaces_it() {
+    for modifiers in [Modifiers::default(), Modifiers::SHIFT] {
+        let mut app = open("#2962FF");
+        app.key_with(NamedKey::Tab, modifiers);
+        assert_eq!(focus(&app), Some(HEX), "{modifiers:?}");
+        app.text("3a7bd5");
+        app.key(NamedKey::Enter);
+        assert_eq!(app.edits, [set("#3a7bd5")], "{modifiers:?}");
+    }
 }
 
 #[test]
@@ -311,6 +319,7 @@ fn an_edit_taken_back_leaves_the_colour_as_it_is() {
     for value in ["{color.series-1}", "#2962ff"] {
         let mut app = open(value);
         app.key(NamedKey::Tab);
+        app.key(NamedKey::End);
         app.text("x");
         app.key(NamedKey::Backspace);
         app.key(NamedKey::Enter);

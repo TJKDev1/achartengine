@@ -244,7 +244,7 @@ impl App {
         self.key_with(key, Modifiers::default())
     }
 
-    fn key_with(&mut self, key: NamedKey, modifiers: Modifiers) -> super::FormResponse {
+    pub(super) fn key_with(&mut self, key: NamedKey, modifiers: Modifiers) -> super::FormResponse {
         let event = |state| {
             Input::Key(KeyEvent {
                 key: KeyName::Named(key),

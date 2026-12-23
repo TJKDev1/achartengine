@@ -1,7 +1,7 @@
 //! The colour picker a settings form opens beside a colour: the field's default, the theme's
 //! series colours and a field for a hex value.
 
-use achart_draw::input::{Input, Key as KeyName, KeyState, NamedKey, TextEvent};
+use achart_draw::input::{Input, Key as KeyName, KeyState, Modifiers, NamedKey, TextEvent};
 use achart_draw::text::Measure;
 use achart_draw::theme::{ColorToken, Lengths, Theme};
 use achart_draw::{Color, Paint, Rect};
@@ -138,6 +138,7 @@ impl Picker {
                 cursor: Cursor::Arrow,
             };
         }
+        self.leave_colours(input, colours);
         let tree = self.tree(colours, theme);
         let lengths = Lengths::from_theme(theme);
         let card = self.card.input(&tree, input, &lengths, measure);
@@ -209,32 +210,36 @@ impl Picker {
         (Color::parse(&typed) != colours.in_use(theme)).then_some(typed)
     }
 
-    /// The widget that `input` moves the focus to. The arrows move through the colours, which are
-    /// one stop for Tab, and Tab moves between them and the hex field.
-    fn moved_to(&self, input: &Input, colours: Colours<'_>) -> Option<Key> {
-        let Input::Key(event) = input else {
-            return None;
-        };
-        let KeyName::Named(named) = event.key else {
-            return None;
-        };
-        let is_plain = !(event.modifiers.control || event.modifiers.alt || event.modifiers.meta);
-        if event.state == KeyState::Released || !is_plain {
-            return None;
+    /// Before Tab leaves the colours, puts the focus on the one at that end, since they are one
+    /// stop. The card then moves it on to the hex field, whose text it selects.
+    fn leave_colours(&mut self, input: &Input, colours: Colours<'_>) {
+        let last = colours.offered().len().saturating_sub(1);
+        if self.focused_tile(colours).is_some()
+            && let Some((NamedKey::Tab, modifiers)) = plain_key(input)
+        {
+            let end = if modifiers.shift { 0 } else { last };
+            self.card.ui_mut().set_focus(Some(tile(end)));
         }
-        let offered = colours.offered();
+    }
+
+    /// Which of the colours on offer has the focus.
+    fn focused_tile(&self, colours: Colours<'_>) -> Option<usize> {
         let focus = self.card.ui().focus();
-        let at = (0..offered.len()).find(|&index| focus == Some(tile(index)));
-        if named == NamedKey::Tab {
-            if self.card.ui().is_composing() {
-                return None;
-            }
+        (0..colours.offered().len()).find(|&index| focus == Some(tile(index)))
+    }
+
+    /// The colour that `input` moves the focus to: the arrows move through the colours, and Tab
+    /// goes from the hex field to the one in use.
+    fn moved_to(&self, input: &Input, colours: Colours<'_>) -> Option<Key> {
+        let (named, _) = plain_key(input)?;
+        let offered = colours.offered();
+        let Some(at) = self.focused_tile(colours) else {
             let used = offered
                 .iter()
                 .position(|colour| is_same(colour, colours.value));
-            return Some(at.map_or_else(|| tile(used.unwrap_or(0)), |_| HEX));
-        }
-        let at = at?;
+            let leaves = named == NamedKey::Tab && !self.card.ui().is_composing();
+            return leaves.then(|| tile(used.unwrap_or(0)));
+        };
         let last = offered.len().saturating_sub(1);
         // A default that isn't a series colour has a row of its own above them.
         let first_series = offered.len().saturating_sub(SERIES.len());
@@ -327,6 +332,21 @@ impl Picker {
             on_submit: Some(Message::Submit),
         })
     }
+}
+
+/// The named key that `input` presses or repeats without Control, Alt or Meta.
+fn plain_key(input: &Input) -> Option<(NamedKey, Modifiers)> {
+    let Input::Key(event) = input else {
+        return None;
+    };
+    let KeyName::Named(named) = event.key else {
+        return None;
+    };
+    let Modifiers {
+        control, alt, meta, ..
+    } = event.modifiers;
+    let is_plain = event.state != KeyState::Released && !(control || alt || meta);
+    is_plain.then_some((named, event.modifiers))
 }
 
 /// Reads `text` as a colour in the form a setting holds. The user may leave out the `#`.
