@@ -496,7 +496,7 @@ fn the_pointer_over_a_control_fills_its_rounded_shape() {
 }
 
 #[test]
-fn an_outline_runs_past_a_square_corner_so_that_no_notch_shows() {
+fn an_outline_turns_once_at_each_square_corner() {
     let mut panel = rounded(|| segmented(&["a", "b", "c"], 1), 2.0);
     let commands = panel.view().commands;
     let edge = commands.iter().find_map(|command| match command {
@@ -509,17 +509,12 @@ fn an_outline_runs_past_a_square_corner_so_that_no_notch_shows() {
         | Command::Shadow { .. }
         | Command::Clip { .. } => None,
     });
-    // The chosen option is 22 by 20 from x 22. Its line's middle is half a pixel inside, and
-    // each run into a corner goes half a pixel past it, then turns.
+    // The chosen option is 22 by 20 from x 22. Its line's middle is half a pixel inside.
     let expected = [
         (22.5, 10.0),
-        (22.5, 0.0),
         (22.5, 0.5),
-        (44.0, 0.5),
         (43.5, 0.5),
-        (43.5, 20.0),
         (43.5, 19.5),
-        (22.0, 19.5),
         (22.5, 19.5),
         (22.5, 10.0),
     ]

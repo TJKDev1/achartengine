@@ -59,7 +59,11 @@ pub enum Command {
         rects: Vec<Rect>,
     },
     /// Fills each triangle with `color`. Series build filled areas, such as the space under a
-    /// line, out of triangles, and a frontend hands them to the GPU as they are.
+    /// line, out of triangles.
+    ///
+    /// The triangles of one command make up one shape, and frontends smooth its outline.
+    /// Triangles side by side have to share whole edges, corner for corner: where one's corner
+    /// lies partway along another's edge, a faint seam may show.
     FillTriangles {
         /// The fill colour.
         color: Paint,

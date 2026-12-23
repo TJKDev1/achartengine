@@ -22,7 +22,7 @@ use achart_draw::Paint;
 use achart_draw::theme::ColorToken;
 use achart_ui::{
     Axis, Button, ButtonIcon, ButtonKind, CheckLook, Checkbox, Choices, FieldLook, Gap, Grid,
-    Handler, Key, NumberField, Scroll, Stack, Swatch, TextField, TextStyle, Widget,
+    Handler, Key, NumberField, RowHeight, Scroll, Stack, Swatch, TextField, TextStyle, Widget,
 };
 
 use crate::query::FieldScope;
@@ -330,6 +330,8 @@ pub(crate) fn form_tree<M: Clone + 'static>(
         height: scroll_height.max(60.0),
         child: Box::new(Widget::Grid(Grid {
             columns: 2,
+            widths: Vec::new(),
+            rows: RowHeight::Fit,
             gap: Gap::Small,
             children: cells,
         })),

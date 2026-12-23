@@ -1,4 +1,6 @@
-use achart_abi::settings_schema::{Choice, Field, FieldKind, Group, GroupRole, Importance, When};
+use achart_abi::settings_schema::{
+    Choice, Field, FieldKind, Group, GroupRole, Importance, Problem, When,
+};
 use achart_abi::{Setting, Settings, SettingsCodec, SettingsSchema};
 use achart_chart::testing::leaves;
 use achart_core::{ChartId, ColumnSpec, ColumnType, NodeId, Schema, WindowId};
@@ -548,8 +550,11 @@ fn text_is_sent_on_enter_or_when_the_field_is_left_and_only_if_it_fits() {
     app.key(NamedKey::Tab);
     assert_eq!(app.edits, [], "a colour that isn't one isn't sent");
     let shown = app.texts();
+    // The note wraps in the controls' column.
     assert!(
-        shown.contains(&"Must be a colour or a colour token".to_owned()),
+        shown
+            .join(" ")
+            .contains("Must be a colour or a colour token"),
         "says why: {shown:?}"
     );
     assert!(
@@ -983,7 +988,8 @@ fn a_form_in_a_page_draws_only_its_sections() {
         );
     };
     let shown = texts(&frame.commands);
-    assert_eq!(shown.first().map(String::as_str), Some("Inputs"));
+    let first = shown.iter().find(|text| !text.is_empty());
+    assert_eq!(first.map(String::as_str), Some("Inputs"));
     for left_out in ["Moving average", "Your defaults", "Advanced"] {
         assert!(!shown.iter().any(|text| text == left_out), "{left_out}");
     }
@@ -1056,6 +1062,91 @@ fn a_form_keeps_room_for_its_themes_focus_ring() {
     );
     assert!((frame.height - 80.0).abs() < 0.01, "{}", frame.height);
     assert!((screen.height - 86.0).abs() < 0.01, "{}", screen.height);
+}
+
+#[test]
+fn labels_and_controls_start_at_the_same_place_in_every_section() {
+    let app = App::new();
+    let form = app.form();
+    let screen = SettingsScreen::new();
+    // Wide enough that no label has to wrap.
+    let page = Rect {
+        width: 500.0,
+        ..drawn_page()
+    };
+    let tree = semantic_in(&screen, &plain(&form), &app.theme, page);
+    let near = |a: f32, b: f32| (a - b).abs() < 0.01;
+    // A mark, a label of 15.4 text sizes of 12 pixels, and two gaps.
+    let controls = PAGE.x + 16.0 + 185.0 + 2.0 * 4.0;
+    let mut last_middle = None;
+    for name in ["period", "source", "price", "bands", "width"] {
+        let rect = find(&tree, control(name).0).expect("drawn").rect;
+        assert!(near(rect.x, controls), "{name}: {rect:?}");
+        let middle = rect.y + rect.height / 2.0;
+        if let Some(last) = last_middle.replace(middle) {
+            assert!(near(middle - last, 40.0), "{name}: {last} to {middle}");
+        }
+    }
+    let line = find(&tree, control("line").0).expect("in the next section");
+    assert!(near(line.rect.x, controls), "{:?}", line.rect);
+}
+
+#[test]
+fn a_reset_or_a_note_moves_no_control_in_a_narrow_form() {
+    let mut app = App::new();
+    let page = Rect {
+        width: 440.0,
+        ..PAGE
+    };
+    // One in each section, beside controls of different widths.
+    app.settings = Settings::new()
+        .with("period", 15_i64)
+        .with("line", "dotted");
+    let form = app.form();
+    let tree = semantic_in(&app.screen, &plain(&form), &app.theme, page);
+    let x_of = |key: achart_ui::Key| find(&tree, key.0).expect("drawn").rect.x;
+    let near = |a: f32, b: f32| (a - b).abs() < 0.01;
+    for name in ["bands", "line"] {
+        assert!(near(x_of(control(name)), x_of(control("period"))), "{name}");
+    }
+    // A note wider than the controls' column wraps in it.
+    let mut noted = app.screen.clone();
+    noted
+        .kept
+        .refused
+        .insert("period".into(), Problem::NotAColour);
+    let with_note = semantic_in(&noted, &plain(&form), &app.theme, page);
+    let period = find(&with_note, control("period").0).expect("drawn").rect.x;
+    assert!(near(period, x_of(control("line"))), "with a note: {period}");
+    let without = Settings::new();
+    let form = SettingsForm::new(&app.schema, &without, app.input.as_ref());
+    let plainly = semantic_in(&app.screen, &plain(&form), &app.theme, page);
+    let period = find(&plainly, control("period").0).expect("drawn").rect.x;
+    assert!(near(period, x_of(control("period"))), "{period}");
+}
+
+#[test]
+fn resets_line_up_from_section_to_section() {
+    let mut app = App::new();
+    app.settings = Settings::new()
+        .with("period", 15_i64)
+        .with("line", "dotted");
+    let form = app.form();
+    let page = Rect {
+        width: 500.0,
+        ..PAGE
+    };
+    let tree = semantic_in(&app.screen, &plain(&form), &app.theme, page);
+    let reset = |name| {
+        let key = key_of(name, Part::Reset);
+        find(&tree, key.0).expect("a reset").rect.x
+    };
+    assert!(
+        (reset("period") - reset("line")).abs() < 0.01,
+        "{} and {}",
+        reset("period"),
+        reset("line")
+    );
 }
 
 #[test]
