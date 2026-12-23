@@ -80,6 +80,13 @@ pub trait Plugin {
     /// [`PluginError::Trap`] if the backend can't meter fuel.
     fn fuel(&self) -> Result<u64, PluginError>;
 
+    /// Whether the latest call was refused memory past [`Limits::memory_bytes`], and has neither
+    /// got more nor called the host since. It is a call into the plugin that a host call makes
+    /// too. A backend that can't tell answers `false`.
+    fn memory_refused(&self) -> bool {
+        false
+    }
+
     /// Sets the deadline of the next calls, in ticks from the start of each, in place of
     /// [`Limits::deadline_ticks`]: `None` for none. Returns the deadline it replaced, so a
     /// caller that tightens it for one call, as a panel's View does (ADR 0063), can put it
@@ -161,8 +168,8 @@ pub enum PluginError {
     OutOfFuel,
     /// The call passed its wall-clock deadline.
     DeadlineExceeded,
-    /// The plugin needed more memory than [`Limits::memory_bytes`] and couldn't go on: its
-    /// `alloc` had no room, or it trapped because it was refused more.
+    /// The plugin was refused memory past [`Limits::memory_bytes`] and couldn't go on: its
+    /// `alloc` returned 0, or the call trapped and the backend takes the refusal for the cause.
     OutOfMemory,
     /// The plugin trapped, or the host's `host_call` failed.
     Trap(String),

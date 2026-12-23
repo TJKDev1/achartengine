@@ -17,9 +17,7 @@ use super::{
 };
 use crate::link::Caller;
 use crate::test_runtime::{TestPlugin, TestRuntime};
-use crate::{
-    Grants, HostServices, Limits, LogAuthor, LogLine, Logs, NodeLink, Plugin, Runtime, StopReason,
-};
+use crate::{Grants, HostServices, Limits, LogAuthor, LogLine, Logs, NodeLink, Plugin, Runtime};
 
 const FUEL: u64 = 50;
 
@@ -311,8 +309,8 @@ fn an_update_must_answer_with_changes_for_no_outputs() {
     for (response, message) in cases {
         let mut catalog = open(&[source(), no_ports(), response]).unwrap();
         assert_eq!(catalog.update(Timestamp(1)), Err(error(message)));
-        let stopped = catalog.link().stop_record().stopped().unwrap();
-        assert_eq!(stopped.reason, StopReason::Crashed, "it runs no more");
+        let stopped = catalog.link().stop_record().stopped();
+        assert_eq!(stopped, None, "the call ran to its end, as for a node");
     }
 }
 

@@ -632,31 +632,37 @@ fn spent_fuel(plugin: &dyn Plugin, fuel: u64) -> Option<u64> {
 /// Sets the fuel, runs `request` through the plugin's `call` export, and decodes the response.
 ///
 /// Also returns the fuel the request spent. That is `None` if the fuel couldn't be set, since
-/// the plugin's gauge then still shows what the previous request left. Notes in `stops` whether
-/// the plugin ran the request to its end.
+/// the plugin's gauge then still shows what the previous request left. Notes in `stop_record` a
+/// call that failed or an answer that doesn't decode, and clears it after any other answer.
 pub(crate) fn exchange(
     plugin: &mut dyn Plugin,
-    stops: &StopRecord,
+    stop_record: &StopRecord,
     fuel: u64,
     request: &[u8],
 ) -> (Result<Response, NodeError>, Option<u64>) {
     if let Err(error) = plugin.set_fuel(fuel) {
-        stops.note(StopReason::from(&error));
+        stop_record.note_error(&error);
         return (Err(node_error(&error)), None);
     }
-    let response = match call_export(plugin, request) {
+    let answer = call_export(plugin, request);
+    let spent = spent_fuel(plugin, fuel);
+    let response = match answer {
+        Ok(response) => response,
         Err(error) => {
-            stops.note(StopReason::from(&error));
-            Err(node_error(&error))
+            stop_record.note_error(&error);
+            return (Err(node_error(&error)), spent);
         }
-        Ok(response) => Response::decode(&response)
-            .inspect(|_| stops.clear())
-            .map_err(|error| {
-                stops.note(StopReason::Crashed);
-                node_error(&format!("couldn't decode the plugin's response: {error}"))
-            }),
     };
-    (response, spent_fuel(plugin, fuel))
+    let response = match Response::decode(&response) {
+        Ok(response) => response,
+        Err(error) => {
+            stop_record.note(StopReason::Crashed);
+            let error = node_error(&format!("couldn't decode the plugin's response: {error}"));
+            return (Err(error), spent);
+        }
+    };
+    stop_record.clear();
+    (Ok(response), spent)
 }
 
 /// Copies `request` into the plugin, calls `call` with it, and copies the response out.

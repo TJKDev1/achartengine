@@ -259,6 +259,10 @@ impl<H: HostCall + 'static> Plugin for WasmtimePlugin<H> {
         write_memory(&mut self.store, self.memory, ptr, bytes)
     }
 
+    fn memory_refused(&self) -> bool {
+        self.store.data().limits.memory_refused
+    }
+
     fn set_fuel(&mut self, fuel: u64) -> Result<(), PluginError> {
         self.store.set_fuel(fuel).map_err(from_wasmtime)
     }
@@ -285,14 +289,14 @@ struct State<H> {
     limits: WatchedLimits,
 }
 
-/// The caps on what the instance may allocate, which note a refusal.
+/// The caps on what the instance may allocate, which note when it was refused memory.
 ///
-/// A refused `memory.grow` returns -1 and the plugin runs on, so a refusal alone stops nothing.
-/// The next trap may come from it or have a cause of its own, which [`is_out_of_memory`] tells.
+/// A refusal stops nothing by itself: `memory.grow` returns -1 and the plugin runs on. It only
+/// helps [`call_error`] to explain a trap that follows.
 struct WatchedLimits {
     limits: StoreLimits,
-    /// Whether the plugin was refused memory in this call and has neither got more nor made a
-    /// host call since, either of which shows that it went on without.
+    /// Whether the plugin was refused memory in this call, with nothing since to show that it got
+    /// by without: it hasn't got more memory or called the host.
     memory_refused: bool,
 }
 
@@ -381,6 +385,7 @@ impl<H: 'static> Plugin for CallerPlugin<'_, '_, H> {
             .get_export(name)
             .and_then(Extern::into_func)
             .ok_or_else(|| PluginError::NoSuchExport(name.into()))?;
+        self.caller.data_mut().limits.memory_refused = false;
         call_func(&mut *self.caller, func, name, args)
     }
 
@@ -392,6 +397,10 @@ impl<H: 'static> Plugin for CallerPlugin<'_, '_, H> {
     fn write(&mut self, ptr: u32, bytes: &[u8]) -> Result<(), PluginError> {
         let memory = self.memory()?;
         write_memory(&mut *self.caller, memory, ptr, bytes)
+    }
+
+    fn memory_refused(&self) -> bool {
+        self.caller.data().limits.memory_refused
     }
 
     fn set_fuel(&mut self, fuel: u64) -> Result<(), PluginError> {
@@ -500,7 +509,8 @@ fn from_wasmtime(error: wasmtime::Error) -> PluginError {
     }
 }
 
-/// The error of a call that failed with `error`, `memory_refused` as [`WatchedLimits`] has it.
+/// Converts the `error` of a failed call. A trap after the plugin was refused memory becomes
+/// [`PluginError::OutOfMemory`] if the refusal looks like its cause.
 fn call_error(error: wasmtime::Error, memory_refused: bool) -> PluginError {
     if memory_refused && is_out_of_memory(&error) {
         PluginError::OutOfMemory
@@ -509,13 +519,14 @@ fn call_error(error: wasmtime::Error, memory_refused: bool) -> PluginError {
     }
 }
 
-/// Whether the trap `error` of a call in which the plugin was refused memory came from that.
+/// Whether the trap `error`, which followed a refusal of memory, looks like it came from that.
 ///
-/// An allocation that can't fail, as Rust's collections make, aborts with `unreachable` when it
-/// is refused. A plugin that handles the refusal and then panics ends in the same trap, and only
-/// the names of the functions it ran tell the two apart. A plugin built without names counts as
-/// out of memory, since code that handles a refusal is rare. Every other trap, such as a
-/// division by zero, has a cause of its own.
+/// Rust's collections can't report a refusal, so they abort with `unreachable`. A panic ends in
+/// the same trap, also that of a plugin that handled the refusal and failed later for another
+/// reason. The names of the functions that ran tell the two apart. A plugin built without names
+/// counts as out of memory. Any other trap, such as a division by zero, has a cause of its own.
+///
+/// It is a best guess, and ADR 0014 lists the cases it gets wrong.
 fn is_out_of_memory(error: &wasmtime::Error) -> bool {
     if error.downcast_ref::<Trap>() != Some(&Trap::UnreachableCodeReached) {
         return false;

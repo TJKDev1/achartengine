@@ -14,7 +14,7 @@ use core::fmt;
 
 use crate::link::PanelMessage;
 use crate::node::call_export;
-use crate::{NodeLink, Plugin, PluginError, StopReason};
+use crate::{NodeLink, Plugin, PluginError};
 
 /// One plugin instance that a panel's [`PluginNode`](crate::PluginNode) and its
 /// [`PluginPanel`] share. Clones share the instance. It holds an `Rc`, so the node and the
@@ -100,6 +100,13 @@ impl<P: Plugin> Plugin for SharedPlugin<P> {
 
     fn fuel(&self) -> Result<u64, PluginError> {
         self.with(|plugin| plugin.fuel())
+    }
+
+    fn memory_refused(&self) -> bool {
+        self.0
+            .plugin
+            .try_borrow()
+            .is_ok_and(|plugin| plugin.memory_refused())
     }
 
     fn set_deadline(&mut self, ticks: Option<u64>) -> Result<Option<u64>, PluginError> {
@@ -318,10 +325,11 @@ impl<P: Plugin> PluginPanel<P> {
             }
             Err(error) => Err(error),
         };
+        // A plugin that is busy refuses the message too, but no call into it failed.
         if let Err(error) = &answer
             && self.plugin.failed().is_some()
         {
-            self.link.stop_record().note(StopReason::from(error));
+            self.link.stop_record().note_error(error);
         }
         match PanelResponse::decode(&answer.map_err(PanelCallError::Failed)?) {
             Ok(PanelResponse::Error(message)) => Err(PanelCallError::Plugin(message)),

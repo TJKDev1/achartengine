@@ -11,12 +11,12 @@ use achart_core::{NodeError, Timestamp};
 use achart_host::manifest::{Manifest, Permission};
 use achart_host::palette::{ASK_SERVICE, SEARCH_SERVICE};
 use achart_host::{
-    Grants, HostServices, Limits, MemoryStorage, NetBackend, PaletteStorage, PluginPalette,
-    Runtime, StorageBackend,
+    Grants, HostServices, InstanceRole, Limits, MemoryStorage, NetBackend, PaletteStorage,
+    PluginPalette, Runtime, StorageBackend,
 };
 use achart_host_wasmtime::WasmtimePlugin;
 
-use super::{FUEL_PER_REQUEST, Host, MEMORY_BYTES, Outside, YourDefaults};
+use super::{FUEL_PER_REQUEST, Host, MEMORY_BYTES, YourDefaults, note_start};
 use crate::DesktopError;
 use crate::net::Network;
 
@@ -191,6 +191,8 @@ impl Host {
             match open.instance.update(now) {
                 Ok(()) => true,
                 Err(error) => {
+                    let record = open.instance.link().stop_record();
+                    record.keep(InstanceRole::Palette);
                     failed.push(PaletteProviderFailed {
                         plugin: plugin.clone(),
                         error,
@@ -258,19 +260,18 @@ impl Host {
             memory_bytes: MEMORY_BYTES,
             deadline_ticks: None,
         };
-        let instance = self.runtime.instantiate(&loaded.module, limits, services)?;
-        self.outside.insert(
-            (Outside::Palette, plugin.to_owned()),
-            link.stop_record().clone(),
-        );
+        let record = link.stop_record().clone();
         let seed = self.catalog_seeds.next_u64();
-        Ok(PluginPalette::open(
-            instance,
-            settings,
-            FUEL_PER_REQUEST,
-            seed,
-            link,
-        )?)
+        note_start(&record, InstanceRole::Palette, || {
+            let instance = self.runtime.instantiate(&loaded.module, limits, services)?;
+            Ok(PluginPalette::open(
+                instance,
+                settings,
+                FUEL_PER_REQUEST,
+                seed,
+                link,
+            )?)
+        })
     }
 }
 

@@ -7,8 +7,8 @@ use achart_core::{
     Graph, HistoryDropped, NodeError, NodeMigration, SavedHistory, SavedNode, SeriesId,
     SettingsLayer, Unbuilt,
 };
-use achart_host::Runtime;
 use achart_host::settings_schema::SettingsSchema;
+use achart_host::{Runtime, StopRecord, Trial};
 use achart_host_wasmtime::WasmtimeRuntime;
 
 use crate::host::series::start_plugin;
@@ -115,8 +115,9 @@ impl Host {
         // Drop even instances with newer saved settings. They have no prepared
         // replacement, so the next frame tries their untouched bytes on the new module.
         self.series.drop_kind(plugin);
-        for replacement in prepared {
+        for (replacement, record) in prepared {
             replacement.install(&mut self.graph, &mut self.series);
+            record.end_trial();
         }
         Ok(crate::Reloaded {
             migrated_layers: upgraded.changes,
@@ -130,10 +131,16 @@ impl Host {
         (id, plugin): (SeriesId, &str),
         settings: &[u8],
         module: &<WasmtimeRuntime as Runtime>::Module,
-    ) -> Result<PreparedSeries, NodeError> {
-        start_plugin(&self.runtime, module, plugin, &self.logs)
+    ) -> Result<(PreparedSeries, StopRecord), NodeError> {
+        let record = self
+            .logs
+            .written_by(plugin)
+            .on_trial(Trial::NewBuild)
+            .stop_record();
+        start_plugin(&self.runtime, module, plugin, record.clone())
             .map_err(Problem::Start)
             .and_then(|instance| PreparedSeries::bind(&self.graph, id, settings, instance))
+            .map(|prepared| (prepared, record))
             .map_err(|problem| NodeError {
                 message: format!("series {id:?} of {plugin}: {problem}"),
             })

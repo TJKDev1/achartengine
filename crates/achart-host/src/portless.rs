@@ -6,7 +6,7 @@ use achart_core::{Context, Licence, NodeError, Rng, Timestamp};
 use alloc::format;
 
 use crate::node::{exchange, node_error};
-use crate::{NodeLink, Plugin, StopReason};
+use crate::{NodeLink, Plugin};
 
 /// The instance, which gets updates with no inputs and answers them with no outputs.
 #[derive(Debug)]
@@ -83,11 +83,11 @@ impl<P: Plugin> Portless<P> {
         &self.link
     }
 
-    /// Ends the instance's streams and requests if `outcome` is a failure, and passes it on.
+    /// Ends the instance's streams and requests if `outcome` is a failure, and passes it on. A
+    /// failed call has noted a stop by now. An error the plugin answered with is none, as for a
+    /// node.
     fn note_failure(&mut self, outcome: Result<(), NodeError>) -> Result<(), NodeError> {
         if let Err(error) = &outcome {
-            // The plugin's own error stops the instance too, where nothing noted a reason yet.
-            self.link.stop_record().note(StopReason::Crashed);
             let kind = self.link.kind_name();
             self.link
                 .inbox()

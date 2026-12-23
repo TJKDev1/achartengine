@@ -8,6 +8,8 @@ use achart_core::{
     NodeFactory, NodeId, NodeMigration, Unconnected,
 };
 
+use achart_host::Trial;
+
 use super::{
     DesktopError, Host, Loaded, ReadPlugin, ReloadRefused, Reloaded, Role, settings_version,
 };
@@ -71,24 +73,29 @@ impl Host {
         };
         report.restarted.restarted = plan.replace.iter().map(|node| node.id).collect();
         let staged = self
-            .stage_plugin(candidate, |id, graph, factory, pending| {
-                let mut ready = Prepared::build_nodes(&plan, factory)?;
-                let restored = ready.plan_wires(graph, &mut plan, pending.unconnected())?;
-                report.history_dropped =
-                    graph.migrate_nodes(&plan, &mut ready, |original, history| {
-                        Self::upgrade_history(original, history, pending.unbuilt(), id, version)
-                    })?;
-                let (nodes, wires) = pending.parts_mut();
-                let activated: BTreeSet<_> = report.activated.iter().copied().collect();
-                nodes.retain(|entry| !activated.contains(&entry.node.id));
-                wires.retain(|entry| !restored.contains(&entry.connection));
-                Ok::<_, MigrationError>(())
-            })
+            .stage_plugin(
+                candidate,
+                Some(Trial::NewBuild),
+                |id, graph, factory, pending| {
+                    let mut ready = Prepared::build_nodes(&plan, factory)?;
+                    let restored = ready.plan_wires(graph, &mut plan, pending.unconnected())?;
+                    report.history_dropped =
+                        graph.migrate_nodes(&plan, &mut ready, |original, history| {
+                            Self::upgrade_history(original, history, pending.unbuilt(), id, version)
+                        })?;
+                    let (nodes, wires) = pending.parts_mut();
+                    let activated: BTreeSet<_> = report.activated.iter().copied().collect();
+                    nodes.retain(|entry| !activated.contains(&entry.node.id));
+                    wires.retain(|entry| !restored.contains(&entry.connection));
+                    Ok::<_, MigrationError>(())
+                },
+            )
             .map_err(DesktopError::Migration)?;
         // A saved layer can return through history. Remember losses under both schemas.
         self.remember_workspace_losses(&staged.candidate.manifest.id);
         self.workspace_file.record_upgrade(&report.migrated_layers);
         self.register_plugin(&staged.candidate);
+        self.logs.forget_stops(&staged.candidate.manifest.id);
         let id = self.publish_plugin(staged);
         self.remember_workspace_losses(&id);
         Ok(report)

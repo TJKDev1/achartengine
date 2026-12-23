@@ -32,11 +32,12 @@ use crate::recording::{HostCallKind, host_call_kind};
 use crate::secrets::{Keyring, Target};
 use crate::shell_role::{ShellActions, answer_shell_call};
 use crate::socket::check_connect;
+use crate::stop::stop_line;
 use crate::{
-    Bus, Completion, Delivered, Grants, HostCall, HttpRequest, MAX_SOCKETS_PER_NODE,
+    Bus, Completion, Delivered, Grants, HostCall, HttpRequest, InstanceRole, MAX_SOCKETS_PER_NODE,
     MAX_STORAGE_KEY_BYTES, NetBackend, NodeLink, Plugin, PluginError, Region, SecretBackend,
     SentMessage, ServerEvents, SocketEvents, SocketId, SocketRequest, StopReason, StopRecord,
-    Stopped, StorageBackend, StorageCall, copy_in, copy_out,
+    Stopped, StorageBackend, StorageCall, Trial, copy_in, copy_out,
 };
 
 pub use achart_abi::MAX_HOST_CALL_BYTES;
@@ -62,8 +63,16 @@ pub const MAX_LOG_BYTES: usize = 1024 * 1024;
 pub const MAX_PLUGIN_LOG_LINES: usize = 500;
 
 /// How many bytes of one plugin's messages a [`Logs`] keeps for [`Logs::plugin_lines`], counted
-/// as for [`MAX_LOG_BYTES`]. With 100 plugins loaded, their messages take at most 6.25 MiB.
+/// as for [`MAX_LOG_BYTES`].
 pub const MAX_PLUGIN_LOG_BYTES: usize = 64 * 1024;
+
+/// How many of the host's lines about one plugin a [`Logs`] keeps for [`Logs::plugin_lines`],
+/// apart from the plugin's own, so a plugin can't push out what the host says of it.
+const MAX_HOST_LOG_LINES: usize = 50;
+
+/// How many bytes of the host's messages about one plugin a [`Logs`] keeps. With
+/// [`MAX_PLUGIN_LOG_BYTES`] that makes at most 72 KiB for each plugin.
+const MAX_HOST_LOG_BYTES: usize = 8 * 1024;
 
 /// Answers a plugin's host calls. Give each plugin instance its own, which makes it one per
 /// node, since a [`PluginNode`](crate::PluginNode) runs one instance.
@@ -401,7 +410,7 @@ impl HostServices {
             .permissions()
             .iter()
             .any(|permission| matches!(permission, Permission::Net(_)));
-        let link = NodeLink::new(journaled, orders, networked).with_stops(logs.stop_record());
+        let link = NodeLink::new(journaled, orders, networked).with_stop_record(logs.stop_record());
         Self {
             logs,
             grants,
@@ -1867,21 +1876,30 @@ fn refuse(kind: ErrorKind, message: String) -> HostResponse {
 /// under the same limits, which [`history_after`](Self::history_after) reads without taking.
 ///
 /// Beside both, the log keeps the newest lines of each plugin apart, at most
-/// [`MAX_PLUGIN_LOG_LINES`] and [`MAX_PLUGIN_LOG_BYTES`] of each, so one that logs a lot never
-/// pushes out why another one stopped. [`plugin_lines`](Self::plugin_lines) reads them without
+/// [`MAX_PLUGIN_LOG_LINES`] and [`MAX_PLUGIN_LOG_BYTES`] of each, and the host's lines about a
+/// plugin apart from its own, so none that logs a lot pushes out why it or another one stopped. [`plugin_lines`](Self::plugin_lines) reads them without
 /// taking, and [`stopped`](Self::stopped) says whether and why the host stopped a plugin.
 ///
 /// The app may print a message to a terminal or show it in a window, so the log replaces with
-/// U+FFFD each control character, such as escape, carriage return or NUL, and each bidi
-/// embedding, override and isolate character (U+202A to U+202E, U+2066 to U+2069). A plugin
-/// then can't move a terminal's cursor, overwrite earlier output or reverse the text after its
-/// message. A newline is a control character too, so each line stays one line.
+/// U+FFFD each control character, such as escape, carriage return or NUL, each line and
+/// paragraph separator (U+2028 and U+2029), and each bidi embedding, override and isolate
+/// character (U+202A to U+202E, U+2066 to U+2069). A plugin then can't move a terminal's cursor,
+/// overwrite earlier output or reverse the text after its message. A newline is a control
+/// character too, so each line stays one line and none can look like two.
 #[derive(Clone, Debug, Default)]
 pub struct Logs {
     book: Rc<RefCell<LogBook>>,
     /// Who writes through this clone, which each line it writes names. Shared with the clones
     /// of this clone, so naming the node reaches the instance's services.
-    source: Option<Rc<RefCell<LogSource>>>,
+    writer: Option<Rc<RefCell<Writer>>>,
+}
+
+/// Who writes through a log.
+#[derive(Debug)]
+struct Writer {
+    source: LogSource,
+    /// Whether the instance is a trial, whose stop doesn't count for the plugin.
+    trial: Option<Trial>,
 }
 
 /// A line of a node's log.
@@ -1959,31 +1977,52 @@ struct LogBook {
     dropped: u64,
     /// The numbered copy, while a reader asked for one.
     history: Option<History>,
-    /// Each plugin's own lines, by id.
-    plugins: BTreeMap<String, NewestLines<MAX_PLUGIN_LOG_LINES, MAX_PLUGIN_LOG_BYTES>>,
-    clock: Clock,
+    /// The lines from and about each plugin, by its id.
+    plugins: BTreeMap<String, PluginLines>,
+    /// How many lines went into `lines` and `plugins`, which numbers the next.
+    written: u64,
+    clock: AppClock,
     /// How many instances have a [`StopRecord`], which numbers the next.
     instances: u64,
     /// The instances that are stopped, in the order they stopped.
     stops: Vec<Stop>,
 }
 
+/// The newest lines from and about one plugin.
+#[derive(Debug, Default)]
+struct PluginLines {
+    from_plugin: NewestLines<MAX_PLUGIN_LOG_LINES, MAX_PLUGIN_LOG_BYTES>,
+    from_host: NewestLines<MAX_HOST_LOG_LINES, MAX_HOST_LOG_BYTES>,
+}
+
 /// A stopped instance of a plugin.
 #[derive(Debug)]
 struct Stop {
     instance: u64,
-    /// The plugin's id, or `None` for a log that names no plugin.
-    plugin: Option<String>,
+    /// Who the instance is, or `None` for a log that names no plugin.
+    writer: Option<Rc<RefCell<Writer>>>,
     stopped: Stopped,
+    /// What the instance ran as, if the stop outlives it.
+    kept: Option<InstanceRole>,
+}
+
+impl Stop {
+    /// Whether `plugin` counts as stopped for this instance.
+    fn is_of(&self, plugin: &str) -> bool {
+        self.writer.as_ref().is_some_and(|writer| {
+            let writer = writer.borrow();
+            writer.trial.is_none() && writer.source.plugin == plugin
+        })
+    }
 }
 
 /// The app's clock, if it gave one, wrapped so that `LogBook` can derive `Debug`.
 #[derive(Clone, Default)]
-struct Clock(Option<LogClock>);
+struct AppClock(Option<LogClock>);
 
-impl fmt::Debug for Clock {
+impl fmt::Debug for AppClock {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("Clock").field(&self.0.is_some()).finish()
+        f.debug_tuple("AppClock").field(&self.0.is_some()).finish()
     }
 }
 
@@ -1997,29 +2036,29 @@ struct History {
 /// The newest lines of those pushed, at most `LINES` of them and `BYTES` of messages.
 #[derive(Debug, Default)]
 struct NewestLines<const LINES: usize, const BYTES: usize> {
-    lines: VecDeque<LogLine>,
-    /// The bytes of the messages in `lines`.
+    kept: VecDeque<NumberedLine>,
+    /// The bytes of the messages in `kept`.
     bytes: usize,
 }
 
 impl<const LINES: usize, const BYTES: usize> NewestLines<LINES, BYTES> {
     /// Adds `line` and returns how many lines that dropped. A line longer than `BYTES` on its
     /// own is dropped itself, since keeping it would push out every other line.
-    fn push(&mut self, line: LogLine) -> u64 {
-        let len = line.message.len();
+    fn push(&mut self, line: NumberedLine) -> u64 {
+        let len = line.line.message.len();
         if len > BYTES {
             return 1;
         }
         let mut dropped = 0;
-        while self.lines.len() == LINES || self.bytes + len > BYTES {
-            let Some(oldest) = self.lines.pop_front() else {
+        while self.kept.len() == LINES || self.bytes + len > BYTES {
+            let Some(oldest) = self.kept.pop_front() else {
                 break;
             };
-            self.bytes -= oldest.message.len();
+            self.bytes -= oldest.line.message.len();
             dropped += 1;
         }
         self.bytes += len;
-        self.lines.push_back(line);
+        self.kept.push_back(line);
         dropped
     }
 }
@@ -2038,27 +2077,41 @@ impl Logs {
     pub fn written_by(&self, plugin: &str) -> Self {
         Self {
             book: Rc::clone(&self.book),
-            source: Some(Rc::new(RefCell::new(LogSource {
-                plugin: plugin.into(),
-                node: None,
+            writer: Some(Rc::new(RefCell::new(Writer {
+                source: LogSource {
+                    plugin: plugin.into(),
+                    node: None,
+                },
+                trial: None,
             }))),
         }
+    }
+
+    /// This log, for an instance that runs as a `trial`. The plugin doesn't count as stopped when
+    /// the instance stops, and the host's line says what stopped, until
+    /// [`StopRecord::end_trial`]. A log not made with [`written_by`](Self::written_by) names no
+    /// plugin, and stays as it was.
+    #[must_use]
+    pub fn on_trial(self, trial: Trial) -> Self {
+        if let Some(writer) = &self.writer {
+            writer.borrow_mut().trial = Some(trial);
+        }
+        self
     }
 
     /// Names `node` in the lines written from now on through this log and its clones. A log
     /// not made with [`written_by`](Self::written_by) names no source, and this does nothing.
     pub fn name_node(&self, node: NodeId) {
-        if let Some(source) = &self.source {
-            source.borrow_mut().node = Some(node);
+        if let Some(writer) = &self.writer {
+            writer.borrow_mut().source.node = Some(node);
         }
     }
 
     /// Removes and returns the lines written since the last `take`, oldest first.
     #[must_use]
     pub fn take(&self) -> Vec<LogLine> {
-        core::mem::take(&mut self.book.borrow_mut().lines)
-            .lines
-            .into()
+        let taken = core::mem::take(&mut self.book.borrow_mut().lines);
+        taken.kept.into_iter().map(|line| line.line).collect()
     }
 
     /// How many lines were dropped to keep the log within [`MAX_LOG_LINES`] and
@@ -2088,18 +2141,20 @@ impl Logs {
     pub fn history_after(&self, after: u64) -> Option<HistoryPage> {
         let book = self.book.borrow();
         let history = book.history.as_ref()?;
-        // The lines are numbered in a row up to the newest.
-        let before_oldest = history.newest - history.lines.lines.len() as u64;
+        let oldest = history
+            .lines
+            .kept
+            .front()
+            .map_or(history.newest + 1, |line| line.number);
         Some(HistoryPage {
-            lines: (before_oldest + 1..)
-                .zip(&history.lines.lines)
-                .filter(|&(number, _)| number > after)
-                .map(|(number, line)| NumberedLine {
-                    number,
-                    line: line.clone(),
-                })
+            lines: history
+                .lines
+                .kept
+                .iter()
+                .filter(|line| line.number > after)
+                .cloned()
                 .collect(),
-            dropped: before_oldest.saturating_sub(after),
+            dropped: oldest.saturating_sub(after.saturating_add(1)),
             newest: history.newest,
         })
     }
@@ -2108,35 +2163,53 @@ impl Logs {
     /// other readers take stays here.
     #[must_use]
     pub fn plugin_lines(&self, plugin: &str) -> Vec<LogLine> {
-        self.book
-            .borrow()
-            .plugins
-            .get(plugin)
-            .map(|lines| lines.lines.iter().cloned().collect())
-            .unwrap_or_default()
+        let book = self.book.borrow();
+        let Some(lines) = book.plugins.get(plugin) else {
+            return Vec::new();
+        };
+        let mut kept: Vec<&NumberedLine> = lines
+            .from_plugin
+            .kept
+            .iter()
+            .chain(&lines.from_host.kept)
+            .collect();
+        kept.sort_unstable_by_key(|line| line.number);
+        kept.into_iter().map(|line| line.line.clone()).collect()
     }
 
-    /// Frees the lines [`plugin_lines`](Self::plugin_lines) keeps of `plugin`. The host calls it
-    /// when it unloads the plugin, so the log holds only those of loaded plugins.
+    /// Forgets the lines [`plugin_lines`](Self::plugin_lines) keeps of `plugin` and its
+    /// [kept](StopRecord::keep) stops. The host calls it when it unloads the plugin, so the log
+    /// holds only what is about loaded plugins.
     pub fn forget_plugin(&self, plugin: &str) {
         self.book.borrow_mut().plugins.remove(plugin);
+        self.forget_stops(plugin);
+    }
+
+    /// Forgets the [kept](StopRecord::keep) stops of `plugin`. The host calls it when the plugin
+    /// gets a new module, about which they say nothing.
+    pub fn forget_stops(&self, plugin: &str) {
+        self.book
+            .borrow_mut()
+            .stops
+            .retain(|stop| stop.kept.is_none() || !stop.is_of(plugin));
     }
 
     /// Stamps each line written from now on with the time `clock` gives. The log reads no clock
     /// of its own, and no plugin sees the time.
     pub fn set_clock(&self, clock: LogClock) {
-        self.book.borrow_mut().clock = Clock(Some(clock));
+        self.book.borrow_mut().clock = AppClock(Some(clock));
     }
 
-    /// Why and when the host stopped `plugin`, or `None` if none of its instances is stopped. If
-    /// several are, it is the one that stopped last.
+    /// Why and when the host stopped `plugin`, or `None` if none of its instances is stopped and
+    /// no stop of an earlier one is [kept](StopRecord::keep). If several are, it is the one that
+    /// stopped last.
     #[must_use]
     pub fn stopped(&self, plugin: &str) -> Option<Stopped> {
         self.book
             .borrow()
             .stops
             .iter()
-            .rfind(|stop| stop.plugin.as_deref() == Some(plugin))
+            .rfind(|stop| stop.is_of(plugin))
             .map(|stop| stop.stopped)
     }
 
@@ -2160,23 +2233,73 @@ impl Logs {
         if self.stop_of(instance).is_some() {
             return;
         }
-        self.write(LogLevel::Error, &format!("Stopped: {reason}"));
-        let stop = Stop {
+        let trial = self
+            .writer
+            .as_ref()
+            .and_then(|writer| writer.borrow().trial);
+        let message = stop_line(trial, reason);
+        let line = self.line(LogLevel::Error, &message, LogAuthor::Host, None);
+        // The line and the stop have the same time.
+        let at = line.written_at;
+        self.add(line);
+        self.book.borrow_mut().stops.push(Stop {
             instance,
-            plugin: self.source().map(|source| source.plugin),
-            stopped: Stopped {
-                reason,
-                at: self.now(),
-            },
-        };
-        self.book.borrow_mut().stops.push(stop);
+            writer: self.writer.clone(),
+            stopped: Stopped { reason, at },
+            kept: None,
+        });
     }
 
+    /// Ends the stop of `instance`, which runs again.
     pub(crate) fn clear_stop(&self, instance: u64) {
         self.book
             .borrow_mut()
             .stops
             .retain(|stop| stop.instance != instance);
+    }
+
+    /// Ends the stop of `instance`, which is gone, unless it is kept.
+    pub(crate) fn drop_stop(&self, instance: u64) {
+        self.book
+            .borrow_mut()
+            .stops
+            .retain(|stop| stop.instance != instance || stop.kept.is_some());
+    }
+
+    /// Keeps the stop of `instance`, which ran as `role`, in place of the one kept for the role
+    /// before. Does nothing if it isn't stopped or is a trial.
+    pub(crate) fn keep_stop(&self, instance: u64, role: InstanceRole) {
+        if self.is_on_trial() || self.stop_of(instance).is_none() {
+            return;
+        }
+        self.end_kept_stop(role);
+        let mut book = self.book.borrow_mut();
+        if let Some(stop) = book.stops.iter_mut().find(|stop| stop.instance == instance) {
+            stop.kept = Some(role);
+        }
+    }
+
+    /// Ends the stop kept for `role` of the plugin this log names, unless it is a trial's log.
+    pub(crate) fn end_kept_stop(&self, role: InstanceRole) {
+        let Some(source) = self.source().filter(|_| !self.is_on_trial()) else {
+            return;
+        };
+        self.book
+            .borrow_mut()
+            .stops
+            .retain(|stop| stop.kept != Some(role) || !stop.is_of(&source.plugin));
+    }
+
+    pub(crate) fn end_trial(&self) {
+        if let Some(writer) = &self.writer {
+            writer.borrow_mut().trial = None;
+        }
+    }
+
+    fn is_on_trial(&self) -> bool {
+        self.writer
+            .as_ref()
+            .is_some_and(|writer| writer.borrow().trial.is_some())
     }
 
     pub(crate) fn stop_of(&self, instance: u64) -> Option<Stopped> {
@@ -2186,7 +2309,9 @@ impl Logs {
     }
 
     fn source(&self) -> Option<LogSource> {
-        self.source.as_ref().map(|source| source.borrow().clone())
+        self.writer
+            .as_ref()
+            .map(|writer| writer.borrow().source.clone())
     }
 
     fn now(&self) -> Option<Timestamp> {
@@ -2211,30 +2336,51 @@ impl Logs {
     }
 
     fn push(&self, level: LogLevel, message: &str, author: LogAuthor, step: Option<Timestamp>) {
-        let line = LogLine {
+        self.add(self.line(level, message, author, step));
+    }
+
+    /// The line for `message`, written now by who writes through this log.
+    fn line(
+        &self,
+        level: LogLevel,
+        message: &str,
+        author: LogAuthor,
+        step: Option<Timestamp>,
+    ) -> LogLine {
+        LogLine {
             level,
             message: replace_unsafe_characters(message),
             step,
             written_at: self.now(),
             author,
             source: self.source(),
-        };
-        let mut book = self.book.borrow_mut();
-        if let Some(source) = &line.source {
-            // Looked up first, because an entry takes the id by value.
-            if !book.plugins.contains_key(&source.plugin) {
-                book.plugins
-                    .insert(source.plugin.clone(), NewestLines::default());
-            }
-            if let Some(lines) = book.plugins.get_mut(&source.plugin) {
-                lines.push(line.clone());
-            }
         }
+    }
+
+    fn add(&self, line: LogLine) {
+        let mut book = self.book.borrow_mut();
+        // The history never holds a line that is too long on its own, so that gets no number: a
+        // reader would take the gap for a line it missed.
         if let Some(history) = &mut book.history
             && line.message.len() <= MAX_LOG_BYTES
         {
-            history.lines.push(line.clone());
             history.newest += 1;
+            history.lines.push(NumberedLine {
+                number: history.newest,
+                line: line.clone(),
+            });
+        }
+        book.written += 1;
+        let line = NumberedLine {
+            number: book.written,
+            line,
+        };
+        if let Some(source) = &line.line.source {
+            let lines = book.plugins.entry(source.plugin.clone()).or_default();
+            match line.line.author {
+                LogAuthor::Plugin => lines.from_plugin.push(line.clone()),
+                LogAuthor::Host => lines.from_host.push(line.clone()),
+            };
         }
         book.dropped += book.lines.push(line);
     }
@@ -2256,7 +2402,7 @@ fn replace_unsafe_characters(message: &str) -> String {
 }
 
 fn is_unsafe_to_show(c: char) -> bool {
-    c.is_control() || matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+    c.is_control() || matches!(c, '\u{2028}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
 }
 
 #[cfg(test)]

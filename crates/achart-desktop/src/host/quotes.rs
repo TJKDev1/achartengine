@@ -10,13 +10,13 @@ use achart_abi::services::VersionRange;
 use achart_core::{NodeError, Timestamp};
 use achart_host::quotes::{MAX_ENTRIES, QuoteAnswer, SERVICE, valid_entry_id};
 use achart_host::{
-    Grants, HostServices, Limits, LogLevel, NetBackend, PluginQuotes, Quoted, Runtime,
-    StorageBackend,
+    Grants, HostServices, InstanceRole, Limits, LogLevel, NetBackend, PluginQuotes, Quoted,
+    Runtime, StorageBackend,
 };
 use achart_host_wasmtime::WasmtimePlugin;
 
 use super::factory::node_error;
-use super::{FUEL_PER_REQUEST, Host, Loaded, MEMORY_BYTES, Outside, YourDefaults};
+use super::{FUEL_PER_REQUEST, Host, Loaded, MEMORY_BYTES, YourDefaults, note_start};
 use crate::DesktopError;
 use crate::net::Network;
 use crate::storage::FileStorage;
@@ -391,19 +391,18 @@ impl Host {
             memory_bytes: MEMORY_BYTES,
             deadline_ticks: None,
         };
-        let instance = self.runtime.instantiate(&loaded.module, limits, services)?;
-        self.outside.insert(
-            (Outside::Quotes, plugin.to_owned()),
-            link.stop_record().clone(),
-        );
+        let record = link.stop_record().clone();
         let seed = self.catalog_seeds.next_u64();
-        Ok(PluginQuotes::open(
-            instance,
-            settings,
-            FUEL_PER_REQUEST,
-            seed,
-            link,
-        )?)
+        note_start(&record, InstanceRole::Quotes, || {
+            let instance = self.runtime.instantiate(&loaded.module, limits, services)?;
+            Ok(PluginQuotes::open(
+                instance,
+                settings,
+                FUEL_PER_REQUEST,
+                seed,
+                link,
+            )?)
+        })
     }
 }
 
@@ -436,7 +435,10 @@ impl Running {
         let idle_for = now.0.saturating_sub(self.updated_at.0);
         if self.instance.has_work() || idle_for >= UPDATE_EVERY {
             self.updated_at = now;
-            self.instance.update(now)?;
+            self.instance.update(now).inspect_err(|_| {
+                let record = self.instance.link().stop_record();
+                record.keep(InstanceRole::Quotes);
+            })?;
         }
         Ok(self)
     }

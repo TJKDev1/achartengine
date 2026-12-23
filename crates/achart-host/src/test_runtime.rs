@@ -36,6 +36,7 @@ impl Runtime for TestRuntime {
             next_free: 8,
             freed: Vec::new(),
             memory_full: false,
+            memory_refused: false,
             largest_read: 0,
             requests: Vec::new(),
             responses: VecDeque::new(),
@@ -62,6 +63,8 @@ pub(crate) struct TestPlugin<H> {
     pub(crate) freed: Vec<Region>,
     /// Makes `alloc` return 0, as a plugin out of memory does.
     pub(crate) memory_full: bool,
+    /// Whether the latest `alloc` returned 0 because of the memory limit or `memory_full`.
+    memory_refused: bool,
     /// Length of the largest buffer a `read` was asked to fill.
     pub(crate) largest_read: usize,
     /// The requests `call` got, oldest first.
@@ -104,7 +107,8 @@ impl<H: HostCall> TestPlugin<H> {
             return 0;
         };
         let end_usize = end as usize;
-        if self.memory_full || end_usize > self.memory_limit {
+        self.memory_refused = self.memory_full || end_usize > self.memory_limit;
+        if self.memory_refused {
             return 0;
         }
         if end_usize > self.memory.len() {
@@ -202,6 +206,10 @@ impl<H: HostCall> Plugin for TestPlugin<H> {
     fn set_fuel(&mut self, fuel: u64) -> Result<(), PluginError> {
         self.fuel = fuel;
         Ok(())
+    }
+
+    fn memory_refused(&self) -> bool {
+        self.memory_refused
     }
 
     fn fuel(&self) -> Result<u64, PluginError> {

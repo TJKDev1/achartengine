@@ -151,7 +151,7 @@ fn the_plugins_error_comes_back_and_leaves_the_tool_working() {
 fn a_failed_call_breaks_the_tool_for_good() {
     // The test plugin traps once its responses run out.
     let record = StopRecord::default();
-    let tool = tool_answering(&[], FUEL).with_stops(record.clone());
+    let tool = tool_answering(&[], FUEL).with_stop_record(record.clone());
     let trap = failed("plugin trapped: no response left");
     assert_eq!(
         tool.draw(&[], &frame(), Look::Plain),

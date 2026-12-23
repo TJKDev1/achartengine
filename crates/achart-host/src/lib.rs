@@ -208,7 +208,7 @@ pub use socket::{
     MAX_SOCKETS_PER_NODE, MAX_UNREAD_SOCKET_BYTES, MAX_UNREAD_SOCKET_EVENTS, SocketEvents,
     SocketId, SocketRequest, StreamEnded,
 };
-pub use stop::{StopReason, StopRecord, Stopped};
+pub use stop::{InstanceRole, StopReason, StopRecord, Stopped, Trial};
 pub use storage::{
     Completion, MAX_STORAGE_KEY_BYTES, MemoryStorage, ModuleDigest, PaletteStorage, StorageBackend,
     StorageCall,

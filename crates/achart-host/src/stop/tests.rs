@@ -3,7 +3,7 @@ use alloc::rc::Rc;
 use alloc::string::{String, ToString as _};
 use alloc::vec::Vec;
 
-use super::{StopReason, Stopped};
+use super::{InstanceRole, StopReason, StopRecord, Stopped, Trial};
 use crate::{LogAuthor, Logs, PluginError};
 
 const PLUGIN: &str = "ind.sma";
@@ -61,7 +61,7 @@ fn a_plugin_is_stopped_while_any_of_its_instances_is() {
         plugin.stop_record(),
         plugin.stop_record(),
     );
-    let reason = || logs.stopped(PLUGIN).map(|stopped| stopped.reason);
+    let reason = || reason(&logs);
     first.note(StopReason::OutOfMemory);
     second.note(StopReason::Crashed);
     running.clear();
@@ -78,4 +78,100 @@ fn a_plugin_is_stopped_while_any_of_its_instances_is() {
     assert_eq!(reason(), Some(StopReason::OutOfMemory), "that one is gone");
     drop(first);
     assert_eq!(reason(), None);
+}
+
+/// The reason the plugin counts as stopped for, if it does.
+fn reason(logs: &Logs) -> Option<StopReason> {
+    logs.stopped(PLUGIN).map(|stopped| stopped.reason)
+}
+
+/// Drops an instance that stopped for `reason` as `role`, with its stop kept.
+fn close(logs: &Logs, role: InstanceRole, reason: StopReason) {
+    let record = logs.written_by(PLUGIN).stop_record();
+    record.note(reason);
+    record.keep(role);
+}
+
+fn start(logs: &Logs, role: InstanceRole) -> StopRecord {
+    let record = logs.written_by(PLUGIN).stop_record();
+    record.note_started(role);
+    record
+}
+
+#[test]
+fn a_kept_stop_holds_until_the_plugin_starts_that_role_again() {
+    let logs = Logs::new();
+    close(&logs, InstanceRole::Catalog, StopReason::RanTooLong);
+    close(&logs, InstanceRole::Catalog, StopReason::Crashed);
+    assert_eq!(reason(&logs), Some(StopReason::Crashed), "it outlives both");
+    let _node = start(&logs, InstanceRole::Node);
+    assert_eq!(reason(&logs), Some(StopReason::Crashed), "another role");
+    let other = logs.written_by("ind.other").stop_record();
+    other.note_started(InstanceRole::Catalog);
+    assert_eq!(reason(&logs), Some(StopReason::Crashed), "another plugin");
+    let _catalog = start(&logs, InstanceRole::Catalog);
+    assert_eq!(reason(&logs), None, "the newer took the older one's place");
+
+    let running = logs.written_by(PLUGIN).stop_record();
+    running.keep(InstanceRole::Quotes);
+    drop(running);
+    assert_eq!(reason(&logs), None, "it wasn't stopped");
+}
+
+#[test]
+fn forgetting_a_plugins_stops_leaves_those_of_its_instances_and_of_others() {
+    let logs = Logs::new();
+    let other = logs.written_by("ind.other").stop_record();
+    other.note(StopReason::Crashed);
+    other.keep(InstanceRole::Node);
+    let live = logs.written_by(PLUGIN).stop_record();
+    live.note(StopReason::OutOfMemory);
+    close(&logs, InstanceRole::Node, StopReason::Crashed);
+
+    logs.forget_stops(PLUGIN);
+    assert_eq!(reason(&logs), Some(StopReason::OutOfMemory), "it still is");
+    drop(live);
+    assert_eq!(reason(&logs), None);
+    assert!(logs.stopped("ind.other").is_some());
+
+    close(&logs, InstanceRole::Node, StopReason::Crashed);
+    logs.forget_plugin(PLUGIN);
+    assert_eq!(reason(&logs), None);
+    assert!(logs.plugin_lines(PLUGIN).is_empty());
+}
+
+#[test]
+fn a_trials_stop_says_what_stopped_and_doesnt_count_for_the_plugin() {
+    let logs = Logs::new();
+    close(&logs, InstanceRole::Node, StopReason::RanTooLong);
+    let _before = messages(&logs);
+    let on_trial = |trial| logs.written_by(PLUGIN).on_trial(trial).stop_record();
+
+    let check = on_trial(Trial::Check);
+    check.note_started(InstanceRole::Node);
+    assert_eq!(
+        reason(&logs),
+        Some(StopReason::RanTooLong),
+        "its start ends no kept stop"
+    );
+    check.note(StopReason::OutOfMemory);
+    check.keep(InstanceRole::Node);
+    assert!(check.stopped().is_some(), "its own record knows");
+    drop(check);
+    let build = on_trial(Trial::NewBuild);
+    build.note(StopReason::Crashed);
+    assert_eq!(reason(&logs), Some(StopReason::RanTooLong), "the old one's");
+    assert_eq!(
+        messages(&logs),
+        [
+            "Stopped in a check: ran out of memory",
+            "The new build stopped: crashed",
+        ]
+    );
+
+    build.end_trial();
+    assert_eq!(reason(&logs), Some(StopReason::Crashed), "it is the plugin");
+    build.clear();
+    build.note(StopReason::RanTooLong);
+    assert_eq!(messages(&logs), ["Stopped: ran too long"]);
 }

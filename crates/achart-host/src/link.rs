@@ -84,7 +84,7 @@ pub struct NodeLink {
     /// may open and the commands it may run (ADR 0064). `None` before the first Installed.
     shell_installed: Rc<RefCell<Option<Installed>>>,
     /// Whether the host stopped the instance, and why.
-    stops: StopRecord,
+    stop_record: StopRecord,
 }
 
 /// Which kind of plugin instance a [`NodeLink`] connects to its services.
@@ -178,16 +178,19 @@ impl NodeLink {
         }
     }
 
-    /// This link, for the instance whose stops `stops` notes.
-    pub(crate) fn with_stops(self, stops: StopRecord) -> Self {
-        Self { stops, ..self }
+    /// This link, for the instance whose stops `stop_record` notes.
+    pub(crate) fn with_stop_record(self, stop_record: StopRecord) -> Self {
+        Self {
+            stop_record,
+            ..self
+        }
     }
 
     /// Whether the host stopped the plugin's instance, and why. A node that the graph runs again
     /// after a failure counts as running once a call succeeds.
     #[must_use]
     pub fn stop_record(&self) -> &StopRecord {
-        &self.stops
+        &self.stop_record
     }
 
     /// Whether the node's live orders pass on, or `None` if it has no input that needs

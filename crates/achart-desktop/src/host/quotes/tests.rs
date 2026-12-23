@@ -222,6 +222,7 @@ fn each_reason_a_plugin_stops_for_is_known() {
     for (id, reason) in [
         ("trap", StopReason::Crashed),
         ("spin", StopReason::RanTooLong),
+        // The test plugins are built without function names, as the guide recommends.
         ("hoard", StopReason::OutOfMemory),
     ] {
         show(&mut host, &[id], 7);
@@ -236,6 +237,16 @@ fn each_reason_a_plugin_stops_for_is_known() {
         assert!(line.written_at.is_some() && stopped.at.is_some(), "{id}");
         show(&mut host, &[], 8);
     }
+}
+
+#[test]
+fn a_source_that_answers_with_an_error_isnt_stopped() {
+    let folder = empty_folder("quotes-clean-error");
+    let mut host = host(&folder);
+    show(&mut host, &["fail"], 7);
+    let (error, _) = failure(&host);
+    assert_eq!(error, "the entry asks for an error");
+    assert_eq!(host.logs().stopped(QUOTES), None);
 }
 
 #[test]

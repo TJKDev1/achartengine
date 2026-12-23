@@ -7,8 +7,8 @@ use alloc::vec::Vec;
 use core::cell::Cell;
 
 use super::{
-    HostServices, LogAuthor, LogLine, Logs, MAX_HOST_CALL_BYTES, MAX_LOG_BYTES, MAX_LOG_LINES,
-    MAX_PLUGIN_LOG_BYTES, MAX_PLUGIN_LOG_LINES,
+    HostServices, LogAuthor, LogLine, Logs, MAX_HOST_CALL_BYTES, MAX_HOST_LOG_LINES, MAX_LOG_BYTES,
+    MAX_LOG_LINES, MAX_PLUGIN_LOG_BYTES, MAX_PLUGIN_LOG_LINES,
 };
 use crate::test_runtime::{TestPlugin, TestRuntime};
 use crate::{Grants, Limits, Plugin, PluginError, Region, Runtime, copy_in, copy_out};
@@ -356,10 +356,14 @@ fn control_and_bidi_characters_are_replaced() {
             "\u{202A}\u{202E}\u{2066}\u{2069}",
             "\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}",
         ),
-        // Just outside the bidi ranges, and ordinary text.
         (
-            "\u{2029}\u{202F}\u{2065}\u{206A} é ✓",
-            "\u{2029}\u{202F}\u{2065}\u{206A} é ✓",
+            "one\u{2028}Stopped: crashed\u{2029}",
+            "one\u{FFFD}Stopped: crashed\u{FFFD}",
+        ),
+        // Just outside the ranges, and ordinary text.
+        (
+            "\u{2027}\u{202F}\u{2065}\u{206A} é ✓",
+            "\u{2027}\u{202F}\u{2065}\u{206A} é ✓",
         ),
     ];
     for (message, shown) in cases {
@@ -643,26 +647,37 @@ fn kept(logs: &Logs, plugin: &str) -> Vec<alloc::string::String> {
 }
 
 #[test]
-fn a_plugin_that_logs_a_lot_keeps_another_ones_lines() {
+fn a_plugin_that_logs_a_lot_pushes_out_no_lines_of_others_or_the_host() {
     let logs = Logs::new();
     let quiet = logs.written_by("ind.quiet");
-    quiet.write(LogLevel::Error, "why it stopped");
+    quiet.write_plugin_text(LogLevel::Info, "hello");
     let loud = logs.written_by("ind.loud");
+    loud.write(LogLevel::Warn, "the host's line");
     for line in 0..MAX_LOG_LINES {
-        loud.write(LogLevel::Info, &alloc::format!("{line}"));
+        loud.write_plugin_text(LogLevel::Info, &alloc::format!("{line}"));
     }
+    loud.write(LogLevel::Error, "the host's last line");
     logs.write(LogLevel::Info, "about no plugin");
 
     let _taken = logs.take();
-    assert_eq!(kept(&logs, "ind.quiet"), ["why it stopped"]);
-    let loud_lines = kept(&logs, "ind.loud");
-    assert_eq!(loud_lines.len(), MAX_PLUGIN_LOG_LINES);
-    assert_eq!(loud_lines.first().unwrap(), "500", "the newest are kept");
-    assert_eq!(loud_lines.last().unwrap(), "999");
+    assert_eq!(kept(&logs, "ind.quiet"), ["hello"]);
+    let lines = kept(&logs, "ind.loud");
+    assert_eq!(lines.len(), MAX_PLUGIN_LOG_LINES + 2);
+    assert_eq!(lines[0], "the host's line", "in the order written");
+    assert_eq!(lines[1], "500", "the newest are kept");
+    assert_eq!(lines[MAX_PLUGIN_LOG_LINES], "999");
+    assert_eq!(lines[MAX_PLUGIN_LOG_LINES + 1], "the host's last line");
+
+    for line in 0..=MAX_HOST_LOG_LINES {
+        loud.write(LogLevel::Info, &alloc::format!("host {line}"));
+    }
+    let lines = kept(&logs, "ind.loud");
+    assert_eq!(lines.len(), MAX_PLUGIN_LOG_LINES + MAX_HOST_LOG_LINES);
+    assert_eq!(lines[MAX_PLUGIN_LOG_LINES], "host 1", "its newest too");
 
     logs.forget_plugin("ind.loud");
     assert!(kept(&logs, "ind.loud").is_empty());
-    assert_eq!(kept(&logs, "ind.quiet"), ["why it stopped"]);
+    assert_eq!(kept(&logs, "ind.quiet"), ["hello"]);
 }
 
 #[test]
@@ -670,15 +685,15 @@ fn a_plugins_lines_stay_within_its_bytes() {
     let logs = Logs::new();
     let written = logs.written_by("ind.sma");
     let half = "x".repeat(MAX_PLUGIN_LOG_BYTES / 2);
-    written.write(LogLevel::Info, "first");
-    written.write(LogLevel::Info, &half);
-    written.write(LogLevel::Info, &half);
+    written.write_plugin_text(LogLevel::Info, "first");
+    written.write_plugin_text(LogLevel::Info, &half);
+    written.write_plugin_text(LogLevel::Info, &half);
     assert_eq!(
         kept(&logs, "ind.sma"),
         [half.clone(), half.clone()],
         "two halves fit once the first line is gone"
     );
-    written.write(LogLevel::Info, &"y".repeat(MAX_PLUGIN_LOG_BYTES + 1));
+    written.write_plugin_text(LogLevel::Info, &"y".repeat(MAX_PLUGIN_LOG_BYTES + 1));
     assert_eq!(
         kept(&logs, "ind.sma").len(),
         2,

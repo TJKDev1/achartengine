@@ -1,3 +1,3 @@
-- **host:** `LogLine` has the new fields `author` and `written_at`, and `PluginError` the new
-  variant `OutOfMemory`, for a plugin whose `alloc` has no room or that traps because it was
-  refused more memory. Both were `Abi` or `Trap` before (#983).
+- **host:** `LogLine` has the new fields `author` and `written_at` (#983).
+- **host:** `PluginError` has the new variant `OutOfMemory`. A plugin that was refused memory
+  used to end in `Abi` if its `alloc` returned 0, and in `Trap` if it trapped (#983).

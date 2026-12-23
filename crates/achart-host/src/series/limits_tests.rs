@@ -764,7 +764,7 @@ fn three_reloads_allowed_then_stopped_until_user_reload() {
     let schema = f64_schema(&["close"]);
     let (mut graph, id, runtime, series) = reload_fixture();
     let logs = Logs::new();
-    let mut series = series.with_stops(logs.written_by("example.line").stop_record());
+    let mut series = series.with_stop_record(logs.written_by("example.line").stop_record());
     let counts_as_stopped = || logs.stopped("example.line").is_some();
 
     for reload_num in 1..=MAX_SERIES_RELOADS {

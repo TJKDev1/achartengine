@@ -519,7 +519,9 @@ const REFUSED: &str = r#"
 (module
   (import "achart" "host_call" (func $host_call (param i32 i32) (result i64)))
   (memory (export "memory") 1)
-  (func (export "alloc") (param i32) (result i32) (i32.const 0))
+  (func (export "alloc") (param $len i32) (result i32)
+    (if (i32.gt_u (local.get $len) (i32.const 8)) (then (call $refused)))
+    (i32.const 0))
   (func (export "free") (param i32 i32))
   (func $refused (drop (memory.grow (i32.const 2))))
   (func (export "refused") (call $refused))
@@ -575,10 +577,87 @@ fn a_trap_is_out_of_memory_only_if_a_refusal_caused_it() {
         "the refusal was in an earlier call: {later}"
     );
     assert_eq!(
-        copy_in(&mut plugin, b"abc"),
+        copy_in(&mut plugin, b"more than 8 bytes"),
         Err(PluginError::OutOfMemory),
-        "`alloc` had no room"
+        "`alloc` was refused memory"
     );
+    let unasked = copy_in(&mut plugin, b"abc").unwrap_err();
+    assert!(
+        matches!(unasked, PluginError::Abi(_)),
+        "a plugin can't choose the reason by returning 0: {unasked}"
+    );
+}
+
+/// Ways a Rust plugin meets a refusal of 1 GiB.
+const RUST_REFUSED: &str = r#"
+use std::hint::black_box;
+const GIB: usize = 1 << 30;
+#[unsafe(no_mangle)] pub extern "C" fn collection() {
+    drop(black_box(vec![1u8; black_box(GIB)]));
+}
+#[unsafe(no_mangle)] pub extern "C" fn handled_then_panic() {
+    assert!(Vec::<u8>::new().try_reserve_exact(black_box(GIB)).is_err());
+    let list = black_box([1, 2]);
+    black_box(list[black_box(9)]);
+}
+#[unsafe(no_mangle)] pub extern "C" fn unwrapped() {
+    Vec::<u8>::new().try_reserve_exact(black_box(GIB)).unwrap();
+}
+"#;
+
+/// [`RUST_REFUSED`] as `rustc` builds it with `strip`.
+fn rust_refused(strip: &str) -> Vec<u8> {
+    let folder =
+        std::env::temp_dir().join(format!("achart-refused-{strip}-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let source = folder.join("refused.rs");
+    std::fs::write(&source, RUST_REFUSED).unwrap();
+    let rustc = std::path::Path::new(env!("CARGO"))
+        .with_file_name(format!("rustc{}", std::env::consts::EXE_SUFFIX));
+    let built = std::process::Command::new(rustc)
+        .args(["--edition=2024", "--crate-type=cdylib", "-Copt-level=1"])
+        .args([
+            "--target=wasm32-unknown-unknown",
+            &format!("-Cstrip={strip}"),
+        ])
+        .arg("--out-dir")
+        .arg(&folder)
+        .arg(&source)
+        .status()
+        .unwrap();
+    assert!(built.success());
+    let wasm = std::fs::read(folder.join("refused.wasm")).unwrap();
+    std::fs::remove_dir_all(folder).unwrap();
+    wasm
+}
+
+#[test]
+fn rusts_own_functions_tell_a_refusal_from_a_later_panic_unless_stripped() {
+    let runtime = WasmtimeRuntime::new().unwrap();
+    // ADR 0014 lists the guesses that are wrong: a stripped plugin that handled the refusal, and
+    // a refusal that the plugin turned into a panic itself.
+    for (strip, handled_then_panic, unwrapped) in [("none", false, false), ("symbols", true, true)]
+    {
+        let module = runtime.load(&rust_refused(strip)).unwrap();
+        let limits = Limits {
+            fuel: u64::MAX,
+            memory_bytes: 256 * PAGE,
+            deadline_ticks: None,
+        };
+        let mut plugin = runtime.instantiate(&module, limits, Silent).unwrap();
+        for (export, out_of_memory) in [
+            ("collection", true),
+            ("handled_then_panic", handled_then_panic),
+            ("unwrapped", unwrapped),
+        ] {
+            let error = plugin.call(export, &[]).unwrap_err();
+            assert_eq!(
+                error == PluginError::OutOfMemory,
+                out_of_memory,
+                "{export}, strip = {strip}: {error}"
+            );
+        }
+    }
 }
 
 #[test]

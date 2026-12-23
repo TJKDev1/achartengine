@@ -9,14 +9,15 @@ use achart_draw::text::Measure;
 use achart_host::manifest::{Manifest, Role};
 use achart_host::settings_schema::SettingsSchema;
 use achart_host::{
-    Limits, Logs, NoHostCalls, PluginSeries, Runtime, read_manifest, read_settings_schema,
+    InstanceRole, Limits, Logs, NoHostCalls, PluginSeries, Runtime, StopRecord, Trial,
+    read_manifest, read_settings_schema,
 };
 use achart_host_wasmtime::{WasmtimePlugin, WasmtimeRuntime};
 use achart_series::{Bound, Drawn, Series};
 use achart_view::Frame;
 use std::collections::BTreeMap;
 
-use super::{FUEL_PER_REQUEST, Host, MEMORY_BYTES};
+use super::{FUEL_PER_REQUEST, Host, MEMORY_BYTES, note_start};
 use crate::{DesktopError, LoadUpgrade};
 
 /// A kind of series the host can start.
@@ -175,6 +176,7 @@ impl Host {
             runtime: &self.runtime,
             kinds: &self.series_kinds,
             logs: &self.logs,
+            trial: None,
         };
         self.series
             .before_frame(&mut self.graph, &mut kinds, charts);
@@ -258,6 +260,8 @@ pub(super) struct HostKinds<'a> {
     pub(super) runtime: &'a WasmtimeRuntime,
     pub(super) kinds: &'a BTreeMap<String, SeriesKind>,
     pub(super) logs: &'a Logs,
+    /// What the instances are started for, if not to draw the graph's series.
+    pub(super) trial: Option<Trial>,
 }
 
 impl SeriesKinds for HostKinds<'_> {
@@ -267,28 +271,40 @@ impl SeriesKinds for HostKinds<'_> {
                 Ok(Box::new(NativeSeries::new(start(), decode_settings)))
             }
             SeriesKind::Plugin { module, .. } => {
-                start_plugin(self.runtime, module, kind, self.logs)
+                let mut logs = self.logs.written_by(kind);
+                if let Some(trial) = self.trial {
+                    logs = logs.on_trial(trial);
+                }
+                start_plugin(self.runtime, module, kind, logs.stop_record())
             }
         };
         Some(started)
     }
 }
 
+/// Starts an instance of the series plugin `kind`, which notes in `record` why it stops.
 pub(super) fn start_plugin(
     runtime: &WasmtimeRuntime,
     module: &<WasmtimeRuntime as Runtime>::Module,
     kind: &str,
-    logs: &Logs,
+    record: StopRecord,
 ) -> Result<Box<dyn SeriesInstance>, String> {
     let limits = Limits {
         fuel: FUEL_PER_REQUEST,
         memory_bytes: MEMORY_BYTES,
         deadline_ticks: None,
     };
-    let series = PluginSeries::start_with_limits(runtime, module, limits, kind, FUEL_PER_REQUEST)
-        .map_err(|error| error.to_string())?
-        .with_stops(logs.written_by(kind).stop_record());
-    Ok(Box::new(PluginInstance(series)))
+    let series = note_start(&record, InstanceRole::Series, || {
+        Ok(PluginSeries::start_with_limits(
+            runtime,
+            module,
+            limits,
+            kind,
+            FUEL_PER_REQUEST,
+        )?)
+    })
+    .map_err(|error| error.to_string())?;
+    Ok(Box::new(PluginInstance(series.with_stop_record(record))))
 }
 
 /// Decodes a series' settings as the graph holds them, a MessagePack map.

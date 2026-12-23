@@ -14,14 +14,17 @@ use achart_core::{
 };
 use achart_host::manifest::Role;
 use achart_host::{
-    Bus, Clipboard, Grants, HostServices, InvokedBy, Limits, Logs, Measure, NetBackend, NodeLink,
-    PluginNode, PluginPanel, Runtime, SharedPlugin, StorageBackend, check_settings_for,
+    Bus, Clipboard, Grants, HostServices, InstanceRole, InvokedBy, Limits, Logs, Measure,
+    NetBackend, NodeLink, PluginNode, PluginPanel, Runtime, SharedPlugin, StorageBackend, Trial,
+    check_settings_for,
 };
 use achart_host_wasmtime::{WasmtimePlugin, WasmtimeRuntime};
 
 use super::older::OlderRows;
 use super::panel::HostedPanel;
-use super::{FUEL_PER_REQUEST, Host, LeftOut, Loaded, MEMORY_BYTES, StackError, settings_version};
+use super::{
+    FUEL_PER_REQUEST, Host, LeftOut, Loaded, MEMORY_BYTES, StackError, note_start, settings_version,
+};
 use crate::DesktopError;
 use crate::net::Network;
 use crate::storage::FileStorage;
@@ -57,11 +60,13 @@ impl Host {
     }
 
     /// Builds against the candidate without replacing the live plugin or its links.
+    /// With a `trial`, the nodes count as the plugin's only once the candidate is published.
     /// On error the candidate and its links drop here. The edit must leave the graph
     /// and left-out lists intact on error. Init can still call external services.
     pub(super) fn stage_plugin<E>(
         &mut self,
         candidate: Loaded,
+        trial: Option<Trial>,
         edit: impl FnOnce(&str, &mut Graph, &mut dyn NodeFactory, &mut LeftOut) -> Result<(), E>,
     ) -> Result<StagedPlugin, E> {
         let mut factory = Factory {
@@ -72,6 +77,7 @@ impl Host {
             network: &self.network,
             bus: &self.bus,
             logs: &self.logs,
+            trial,
             measurer: self.measurer.as_ref(),
             clipboard: &self.clipboard,
             built: Vec::new(),
@@ -108,6 +114,7 @@ impl Host {
             network: &self.network,
             bus: &self.bus,
             logs: &self.logs,
+            trial: None,
             measurer: self.measurer.as_ref(),
             clipboard: &self.clipboard,
             built: Vec::new(),
@@ -189,6 +196,7 @@ impl Host {
             network: &self.network,
             bus: &self.bus,
             logs: &self.logs,
+            trial: None,
             measurer: self.measurer.as_ref(),
             clipboard: &self.clipboard,
             built: Vec::new(),
@@ -211,6 +219,7 @@ impl Host {
             network: &self.network,
             bus: &self.bus,
             logs: &self.logs,
+            trial: None,
             measurer: self.measurer.as_ref(),
             clipboard: &self.clipboard,
             built: Vec::new(),
@@ -250,6 +259,7 @@ impl Host {
             network: &self.network,
             bus: &self.bus,
             logs: &self.logs,
+            trial: None,
             measurer: self.measurer.as_ref(),
             clipboard: &self.clipboard,
             built: Vec::new(),
@@ -292,6 +302,7 @@ pub(super) fn keep_links(links: &mut BTreeMap<NodeId, Linked>, built: Vec<(NodeI
     for (node, linked) in built {
         if linked.is_alive() {
             linked.logs.name_node(node);
+            linked.link.stop_record().end_trial();
             links.insert(node, linked);
         }
     }
@@ -354,6 +365,8 @@ struct Factory<'a> {
     network: &'a Rc<RefCell<Network>>,
     bus: &'a Bus,
     logs: &'a Logs,
+    /// What the nodes are built for, if not for the user yet.
+    trial: Option<Trial>,
     /// What answers a panel's measure calls, if the host has it.
     measurer: Option<&'a Rc<TextMeasurer>>,
     /// Where a panel's copies go (ADR 0009).
@@ -425,7 +438,10 @@ impl Factory<'_> {
         if let Some(schema) = &loaded.schema {
             check_settings_for(schema, &description.settings, Some(&loaded.manifest.id))?;
         }
-        let logs = node_logs(self.logs, &loaded.manifest.id, node);
+        let mut logs = node_logs(self.logs, &loaded.manifest.id, node);
+        if let Some(trial) = self.trial {
+            logs = logs.on_trial(trial);
+        }
         let services = self.services(loaded, logs.clone());
         let link = services.link();
         let limits = Limits {
@@ -435,8 +451,10 @@ impl Factory<'_> {
             // Fuel stops a plugin that never returns, at the same point on every machine.
             deadline_ticks: None,
         };
-        let plugin = self.runtime.instantiate(&loaded.module, limits, services)?;
-        let (node, panel) = node_of(plugin, loaded, &description.settings, &link)?;
+        let (node, panel) = note_start(link.stop_record(), InstanceRole::Node, || {
+            let plugin = self.runtime.instantiate(&loaded.module, limits, services)?;
+            node_of(plugin, loaded, &description.settings, &link)
+        })?;
         let alive = Rc::new(());
         let linked = Linked {
             link,

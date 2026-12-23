@@ -37,8 +37,10 @@ impl Region {
 ///
 /// # Errors
 ///
-/// [`PluginError::Abi`] if `bytes` is longer than `u32::MAX`, and [`PluginError::OutOfMemory`] if
-/// `alloc` returns 0, its answer when it has no room. Otherwise any error from calling `alloc` or writing the buffer.
+/// [`PluginError::Abi`] if `bytes` is longer than `u32::MAX`. If `alloc` returns 0, which says
+/// that it has no room, [`PluginError::OutOfMemory`] if the plugin was refused memory and
+/// [`PluginError::Abi`] if it wasn't. Otherwise any error from calling `alloc` or writing the
+/// buffer.
 pub fn copy_in(plugin: &mut dyn Plugin, bytes: &[u8]) -> Result<Region, PluginError> {
     let len = u32::try_from(bytes.len()).map_err(|error| {
         PluginError::Abi(format!("{} bytes don't fit in a u32: {error}", bytes.len()))
@@ -108,7 +110,10 @@ fn call_alloc(plugin: &mut dyn Plugin, len: u32) -> Result<u32, PluginError> {
         )));
     };
     match u32::try_from(ptr) {
-        Ok(0) => Err(PluginError::OutOfMemory),
+        Ok(0) if plugin.memory_refused() => Err(PluginError::OutOfMemory),
+        Ok(0) => Err(PluginError::Abi(format!(
+            "`alloc` has no room for {len} bytes, though it was refused no memory"
+        ))),
         Ok(ptr) => Ok(ptr),
         Err(error) => Err(PluginError::Abi(format!("`alloc` returned {ptr}: {error}"))),
     }

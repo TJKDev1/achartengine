@@ -13,8 +13,9 @@ use achart_core::{
 use achart_host::manifest::{Manifest, Permission, Role};
 use achart_host::settings_schema::SettingsSchema;
 use achart_host::{
-    Bus, Clipboard, Commands, Grants, Logs, ModuleDigest, NodeLink, Runtime, Services, StopRecord,
-    Unreached, read_commands, read_manifest, read_services, read_settings_schema,
+    Bus, Clipboard, Commands, Grants, InstanceRole, Logs, ModuleDigest, NodeLink, Runtime,
+    Services, StopRecord, Unreached, read_commands, read_manifest, read_services,
+    read_settings_schema,
 };
 use achart_host_wasmtime::{ModuleCompiler, WasmtimeRuntime};
 use achart_palette::previews_before_a_pick;
@@ -98,9 +99,6 @@ pub struct Host {
     runtime: WasmtimeRuntime,
     bus: Bus,
     logs: Logs,
-    /// Whether the latest instance of each kind outside the graph is stopped, by plugin. The host
-    /// closes one that fails, and without its record the log would forget why.
-    outside: BTreeMap<(Outside, String), StopRecord>,
     pub(crate) storage: Rc<RefCell<FileStorage>>,
     /// Each plugin's catalog's store, apart from its nodes' and outside every workspace.
     catalog_storage: Rc<RefCell<FileStorage>>,
@@ -208,12 +206,26 @@ fn logs_with_wall_clock() -> Logs {
     logs
 }
 
-/// A kind of plugin instance that runs outside the graph and that the host closes when it fails.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Outside {
-    Catalog,
-    Palette,
-    Quotes,
+/// Runs `start`, which starts an instance of a plugin as `role`, and notes in `record` how that
+/// went. If it failed in a call into the plugin, the plugin counts as stopped until an instance
+/// of the role starts, though this one is gone.
+fn note_start<T>(
+    record: &StopRecord,
+    role: InstanceRole,
+    start: impl FnOnce() -> Result<T, DesktopError>,
+) -> Result<T, DesktopError> {
+    let started = start();
+    match &started {
+        Ok(_) => record.note_started(role),
+        Err(error) => {
+            // A module that didn't start made no call that could note it.
+            if let DesktopError::Plugin(error) = error {
+                record.note_error(error);
+            }
+            record.keep(role);
+        }
+    }
+    started
 }
 
 /// What a load reads from a plugin's module before compiling it: its manifest, the role its
@@ -324,7 +336,6 @@ impl Host {
             runtime,
             bus: Bus::new(),
             logs: logs_with_wall_clock(),
-            outside: BTreeMap::new(),
             storage: Rc::new(RefCell::new(storage)),
             catalog_storage: Rc::new(RefCell::new(catalog_storage)),
             // ureq reads the proxy from the environment, as `ALL_PROXY`, `HTTPS_PROXY` or
@@ -504,10 +515,12 @@ impl Host {
     }
 
     fn install_compiled(&mut self, candidate: Loaded) -> String {
+        // What stopped the module before says nothing about this one.
+        self.logs.forget_stops(&candidate.manifest.id);
         // Ordinary loads and same-version reloads make services and commands available
         // during Init. A migration must wait until the graph accepts the new nodes.
         self.register_plugin(&candidate);
-        let Ok(staged) = self.stage_plugin(candidate, |id, graph, factory, left_out| {
+        let Ok(staged) = self.stage_plugin(candidate, None, |id, graph, factory, left_out| {
             let (unbuilt, unconnected) = left_out.parts_mut();
             // Each failed node stays unbuilt with its error. The install still succeeds.
             let _rebuilt = graph.rebuild_unbuilt(id, factory, unbuilt, unconnected);
@@ -654,10 +667,11 @@ impl Host {
     /// stopped those it did.
     ///
     /// [`Logs::plugin_lines`] gives one plugin's newest lines, and [`Logs::stopped`] says
-    /// whether and why it stopped: a node, panel, series, tool, shell, catalog, palette instance
-    /// or quotes instance of it. That holds until the instance runs again, another takes its
-    /// place, or the app takes its node or series out of the graph. Unloading the plugin
-    /// forgets both.
+    /// whether and why it stopped: a node, panel, series, tool, shell, catalog, palette provider
+    /// or quotes of it. That holds until the instance runs again, another takes its place, or the
+    /// app takes its node or series out of the graph. The stop of an instance that didn't start,
+    /// or that the host closed because it failed, holds until the plugin starts one like it.
+    /// A new module forgets such stops, and unloading the plugin its lines too.
     #[must_use]
     pub fn logs(&self) -> &Logs {
         &self.logs
@@ -761,7 +775,6 @@ impl Host {
             runtime: self.runtime.clone(),
             bus: self.bus.clone(),
             logs: self.logs.clone(),
-            outside: BTreeMap::new(),
             storage: Rc::clone(&self.storage),
             catalog_storage: Rc::clone(&self.catalog_storage),
             network: Rc::clone(&self.network),
