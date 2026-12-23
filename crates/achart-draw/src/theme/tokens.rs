@@ -14,9 +14,9 @@ pub enum ColorToken {
     Background,
     /// Step 1 of the ladder: behind panels.
     Surface1,
-    /// Step 2: behind menus and popovers.
+    /// Step 2: behind menus and popovers, and in light mode every raised panel (ADR 0103).
     Surface2,
-    /// Step 3: behind dialogs.
+    /// Step 3: behind dialogs in dark mode.
     Surface3,
     /// Step 4. No draw list is drawn on it: it is what `{surface+1}` gives on step 3, such as a
     /// control's fill in a dialog.
@@ -161,7 +161,8 @@ pub enum ColorToken {
     HandleFill,
     /// The edge of a selected drawing's handles.
     HandleOutline,
-    /// The command palette's background: [`Surface1`](Self::Surface1) in the base (ADR 0075).
+    /// The command palette's background: in the base [`Surface2`](Self::Surface2) in light mode and
+    /// [`Surface1`](Self::Surface1) in dark mode (ADR 0075, ADR 0103).
     PaletteSurface,
     /// The command palette's selected row fill: [`SelectedRow`](Self::SelectedRow) in the base
     /// (ADR 0075).

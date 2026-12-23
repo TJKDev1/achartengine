@@ -10,8 +10,8 @@ use achart_view::ControlId;
 
 use super::decor::{Band, Toast};
 use super::{
-    ButtonSpec, Edges, Footer, Laid, MAX_CARD_WIDTH, Panel, Span, Tree, button_row, fill, moved,
-    row, translated,
+    ButtonSpec, Edges, Footer, Laid, MAX_CARD_WIDTH, Panel, Span, Tree, button_row, moved, row,
+    translated,
 };
 use crate::LogicalSize;
 use crate::trust::mark::TrustMark;
@@ -361,31 +361,6 @@ impl<'t> Panel<'t> {
         }
     }
 
-    /// What the panel draws under everything else.
-    pub(super) fn frame_commands(&self) -> Vec<Command> {
-        if !self.is_card {
-            return vec![
-                fill(self.frame, Paint::Surface(0)),
-                super::outline(self.frame, ColorToken::Border),
-            ];
-        }
-        let radius = self.theme.length(LengthToken::LargeRadius);
-        let mut commands = vec![Command::Shadow {
-            rect: self.frame,
-            radius: Length::Pixels(radius),
-            color: Paint::Token(ColorToken::Shadow),
-            offset: Length::Token(LengthToken::ShadowOffset),
-            blur: Length::Token(LengthToken::ShadowBlur),
-        }];
-        commands.extend(rounded(
-            self.frame,
-            radius,
-            Paint::Surface(0),
-            ColorToken::Divider.into(),
-        ));
-        commands
-    }
-
     /// The lines under the title and above `footer`.
     pub(super) fn card_lines(&self, footer: &Footer) -> Vec<Command> {
         let line = self.line_width();
@@ -456,6 +431,26 @@ impl<'t> Panel<'t> {
     fn button_height(&self) -> f32 {
         self.theme.length(LengthToken::ControlHeight) - self.theme.length(LengthToken::SmallSpace)
     }
+}
+
+/// What a panel that floats over the window draws under everything else: its shadow, its surface and
+/// its edge.
+pub(crate) fn raised_panel(theme: &Theme, rect: Rect) -> Vec<Command> {
+    let radius = theme.length(LengthToken::LargeRadius);
+    let mut commands = vec![Command::Shadow {
+        rect,
+        radius: Length::Pixels(radius),
+        color: ColorToken::Shadow.into(),
+        offset: Length::Token(LengthToken::ShadowOffset),
+        blur: Length::Token(LengthToken::ShadowBlur),
+    }];
+    commands.extend(rounded(
+        rect,
+        radius,
+        Paint::Surface(0),
+        ColorToken::Divider.into(),
+    ));
+    commands
 }
 
 /// `rect` filled with `color`, its corners rounded by `radius` pixels.

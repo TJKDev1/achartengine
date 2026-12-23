@@ -281,7 +281,8 @@ impl Painter<'_, '_> {
                     };
                     let start = self.out.len();
                     self.switch(track, *on, true);
-                    // The fill of a selected row is a step up from the list's own surface.
+                    // The selected row's fill stands apart from the list's own surface, by a step in
+                    // dark mode, so the outline needs the contrast of the next step.
                     if look.selected
                         && let Some(switch) = self.out.get_mut(start..)
                     {

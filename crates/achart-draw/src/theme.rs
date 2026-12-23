@@ -80,6 +80,19 @@ impl Theme {
     /// [`Theme::TOP_STEP`].
     const LAST_STEP: u8 = Self::TOP_STEP + 1;
 
+    /// The step to draw a floating panel on, such as a dialog, given its step in dark mode.
+    ///
+    /// Dark mode returns `dark_step`, since panels get lighter as they rise. Light mode always
+    /// returns 2, the surface of raised panels. Steps 3 and 4 are for what stands out on one
+    /// (ADR 0103). Pass the result to [`raise`](crate::raise()) or [`Theme::resolve_tokens`].
+    #[must_use]
+    pub const fn raised_step(&self, dark_step: u8) -> u8 {
+        match self.mode {
+            Mode::Light => 2,
+            Mode::Dark => dark_step,
+        }
+    }
+
     /// The base alone, in `mode`.
     #[must_use]
     pub fn new(mode: Mode) -> Self {
@@ -434,7 +447,9 @@ impl Theme {
         warnings.extend(resolved);
         warnings.extend(mark_warnings);
         warnings.extend(contrast::ladder(&self.table));
-        warnings.extend(contrast::check(|token, step| self.color_on(token, step)));
+        warnings.extend(contrast::check(self.raised_step(1), |token, step| {
+            self.color_on(token, step)
+        }));
         self.warnings = warnings;
     }
 }

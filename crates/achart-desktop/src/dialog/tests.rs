@@ -3,7 +3,7 @@ use achart_draw::input::{
     Button, Input, Key, KeyEvent, KeyState, Modifiers, NamedKey, PointerAction, PointerEvent,
     TouchEvent, TouchPhase, WheelDelta, WheelEvent,
 };
-use achart_draw::theme::{ColorToken, Knob, Layer, LengthToken, Theme, Value};
+use achart_draw::theme::{ColorToken, Knob, Layer, LengthToken, Mode, Theme, Value};
 use achart_draw::{Command, Paint, Point, Rect};
 use achart_view::{ControlId, Shape, Target};
 
@@ -162,13 +162,15 @@ fn filled(screen: &Screen, color: ColorToken) -> Vec<Rect> {
         .collect()
 }
 
-/// The cards of `screen`: the fills in the dialog's own surface.
+/// The cards of `screen`: the fills in the dialog's own surface, with rounded corners.
 fn cards(screen: &Screen) -> Vec<Rect> {
     leaves(&screen.commands)
         .into_iter()
         .filter_map(|command| match command {
-            Command::FillRects { color, rects } if *color == Paint::Surface(SURFACE_STEP) => {
-                Some(rects.clone())
+            Command::FillTriangles { color, triangles }
+                if *color == Paint::Surface(SURFACE_STEP) =>
+            {
+                Some(bounds(triangles.as_flattened()))
             }
             Command::FillRects { .. }
             | Command::FillTriangles { .. }
@@ -179,7 +181,6 @@ fn cards(screen: &Screen) -> Vec<Rect> {
             | Command::Shadow { .. }
             | Command::Clip { .. } => None,
         })
-        .flatten()
         .collect()
 }
 
@@ -477,8 +478,16 @@ fn a_dialog_sits_centred_on_a_surface_over_the_scrim() {
     assert!(card.height < 300.0, "as tall as its text: {card:?}");
     assert_eq!(
         outlined(&screen, ColorToken::Border).len(),
-        2,
-        "card and Cancel button"
+        1,
+        "the Cancel button"
+    );
+    assert_eq!(outlined(&screen, ColorToken::Divider), [card], "its edge");
+    let light = dialogs.draw(&Theme::new(Mode::Light), window(), measure());
+    let on_white = |command: &&Command| matches!(command, Command::FillTriangles { color, .. } if *color == Paint::Surface(2));
+    assert_eq!(
+        leaves(&light.commands).into_iter().filter(on_white).count(),
+        1,
+        "the raised surface in light mode"
     );
     assert_eq!(
         texts(&screen),
@@ -1372,7 +1381,7 @@ fn a_window_too_small_shows_a_readable_note_on_surface3() {
         height: 12.0 + 2.0 * margin,
     };
     assert_eq!(cards(&screen), vec![card]);
-    assert_eq!(outlined(&screen, ColorToken::Border).len(), 1);
+    assert_eq!(outlined(&screen, ColorToken::Divider), [card]);
     // With Halves, 12 px text has ascent 9 px, so baseline sits at top + 9 inside card.
     let origin = *text_origins(&screen, note_text).first().expect("note");
     assert!((origin.x - margin).abs() < 0.01, "{origin:?}");

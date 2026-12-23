@@ -23,8 +23,8 @@ use crate::{Color, DashPattern, Oklab, Oklch};
 /// `{color.up}` is the value of another token, and `below({color.up})` its value from the layers
 /// under the one that wrote it. `{surface}` is the step of the ladder of surfaces the value is
 /// drawn on, and `{surface+1}` to `{surface+4}` the steps above it (ADR 0061). The functions are
-/// `mix(a, b, t)`, which blends colour `a` toward `b` by `t` in OKLab, and `alpha(c, t)`, which
-/// multiplies a colour's opacity by `t`. Spaces may go between the parts.
+/// `mix(a, b, t)`, which blends colour `a` toward `b` by `t` in OKLab, or away from `b` when `t` is
+/// below 0, and `alpha(c, t)`, which multiplies a colour's opacity by `t`. Spaces may go between the parts.
 ///
 /// A value is at most [`Value::MAX_LENGTH`] bytes long, and its calls nest at most
 /// [`Value::MAX_DEPTH`] deep.
@@ -803,11 +803,20 @@ fn call<E>(function: &str, values: &[Operand]) -> Result<Operand, Failure<E>> {
     }
 }
 
-/// `a` blended toward `b` by `t`, which is clamped to 0 to 1, in OKLab with premultiplied
+/// `a` blended toward `b` by `t`, which is clamped to -1 to 1, in OKLab with premultiplied
 /// opacity, as CSS's `color-mix` blends. Without the premultiplying, a see-through black end
 /// would pull the colour toward black.
+///
+/// Below 0, `a` moves away from `b`, which can lead out of sRGB. That result is cut off at the
+/// nearest channels sRGB has, so a value mixed from it starts at the colour that is drawn.
 pub(super) fn mix(a: Oklab, b: Oklab, t: f64) -> Oklab {
-    let t = unit(t);
+    if t < 0.0 {
+        return Color::from_oklab(blend(a, b, t.max(-1.0))).to_oklab();
+    }
+    blend(a, b, unit(t))
+}
+
+fn blend(a: Oklab, b: Oklab, t: f64) -> Oklab {
     let between = |x: f64, y: f64| x + (y - x) * t;
     let alpha = between(a.alpha, b.alpha);
     if alpha <= 0.0 {
