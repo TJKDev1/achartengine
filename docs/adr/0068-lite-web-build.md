@@ -12,6 +12,7 @@
   - #527 (size): `wasm-opt` caps one-caller inlining at 20, converges and strips metadata
     sections, and the lite `.wasm` budget moves from 120,000 to 157,000 bytes gzipped (149,502
     bytes measured plus 5 %)
+  - [ADR 0101](0101-smooth-edges.md): the wgpu frontend smooths the edges it doesn't snap
 - Date: 2026-12-12
 - Issue: #228, and #227 for the way up
 - Work: #341 to #349 build the lite build (milestone M6), #350 to #355 the way up and the npm

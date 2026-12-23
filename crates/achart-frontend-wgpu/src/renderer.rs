@@ -1,4 +1,4 @@
-//! The wgpu side: the device, the window's surface and the pipeline that fills triangles.
+//! The wgpu side: the device, the window's surface and the pipelines that fill triangles.
 
 use std::fmt::Debug;
 use std::sync::Arc;
@@ -13,7 +13,7 @@ use wgpu::util::DeviceExt as _;
 use crate::RendererError;
 use crate::Tessellator;
 use crate::frame::{self, Attempt, Device, NoFrame, Recovery};
-use crate::mesh;
+use crate::mesh::{self, BlendStep};
 
 mod texture;
 
@@ -23,7 +23,8 @@ pub use texture::{ReadbackError, TextureReadback, TextureRenderer};
 const LABEL: &str = "achart-frontend-wgpu";
 
 /// Fills each triangle with the colour of its vertices, which are already in clip space. The
-/// alpha is scaled by the coverage at the vertices' place in the glyph atlas.
+/// alpha is scaled by the coverage at the vertices' place in the glyph atlas or, on a smooth shape
+/// ([`mesh::Vertex::uv`]), by how much of the pixel lies between the edges of the line.
 const SHADER: &str = "
 @group(0) @binding(0) var atlas: texture_2d<f32>;
 @group(0) @binding(1) var nearest: sampler;
@@ -45,7 +46,12 @@ fn vertex(
 
 @fragment
 fn fragment(corner: Corner) -> @location(0) vec4<f32> {
-    let coverage = textureSample(atlas, nearest, corner.uv).r;
+    // Sampled for every pixel, since WGSL allows no sampling in a branch that pixels take
+    // differently.
+    let masked = textureSample(atlas, nearest, corner.uv).r;
+    let half_width = -corner.uv.x;
+    let smooth_edge = clamp(half_width + 0.5 - abs(corner.uv.y), 0.0, 1.0);
+    let coverage = select(masked, smooth_edge, half_width > 0.0);
     return vec4<f32>(corner.color.rgb, corner.color.a * coverage);
 }
 ";
@@ -96,23 +102,32 @@ pub struct WindowRenderer {
     painter: Painter,
 }
 
-/// What draws a draw list on the GPU into a target: the pipeline, the tessellator with its
+/// What draws a draw list on the GPU into a target: the pipelines, the tessellator with its
 /// glyph atlas, and the GPU's copy of the atlas. Each window, or texture, has its own, since
 /// each lays out its own frames.
 #[derive(Debug)]
 pub(crate) struct Painter {
     pub(crate) gpu: Gpu,
-    /// The format the pipeline writes, which stores sRGB bytes unchanged.
+    /// The format the pipelines write, which stores sRGB bytes unchanged.
     pub(crate) view_format: wgpu::TextureFormat,
-    pipeline: wgpu::RenderPipeline,
+    pipelines: Pipelines,
     /// Turns the draw list into triangles, and holds the glyph atlas.
     tessellator: Tessellator,
     /// The GPU's copy of the glyph atlas, made again when the atlas grows.
     atlas_texture: wgpu::Texture,
     /// The layout of `bind_group`, for binding a new atlas texture.
     bind_group_layout: wgpu::BindGroupLayout,
-    /// Binds the atlas and its sampler for the pipeline.
+    /// Binds the atlas and its sampler for the pipelines.
     bind_group: wgpu::BindGroup,
+}
+
+/// A pipeline for each way a batch goes onto the target ([`BlendStep`]).
+#[derive(Debug)]
+struct Pipelines {
+    direct: wgpu::RenderPipeline,
+    erase: wgpu::RenderPipeline,
+    cover: wgpu::RenderPipeline,
+    reveal: wgpu::RenderPipeline,
 }
 
 impl WindowRenderer {
@@ -190,7 +205,7 @@ impl WindowRenderer {
         Self::on_surface(gpu, window, surface, width, height)
     }
 
-    /// Sets up the pipeline and the glyph atlas to draw into `surface` with `gpu`.
+    /// Sets up the pipelines and the glyph atlas to draw into `surface` with `gpu`.
     fn on_surface(
         gpu: Gpu,
         window: Arc<dyn SurfaceWindow>,
@@ -312,7 +327,7 @@ impl WindowRenderer {
 
     /// Makes a new surface for the window after wgpu lost the old one, and configures it.
     ///
-    /// The new surface may offer other formats, so the pipeline is made again for its format
+    /// The new surface may offer other formats, so the pipelines are made again for its format
     /// if that changed.
     fn remake_surface(&mut self) -> Result<(), RendererError> {
         let gpu = &self.painter.gpu;
@@ -376,7 +391,7 @@ impl Gpu {
 }
 
 impl Painter {
-    /// A painter on `gpu` whose pipeline writes `view_format`.
+    /// A painter on `gpu` whose pipelines write `view_format`.
     ///
     /// # Errors
     ///
@@ -387,11 +402,11 @@ impl Painter {
         let atlas_texture = create_atlas(device, tessellator.atlas().size());
         let bind_group_layout = create_bind_group_layout(device);
         let bind_group = create_bind_group(device, &bind_group_layout, &atlas_texture);
-        let pipeline = create_pipeline(device, &bind_group_layout, view_format);
+        let pipelines = Pipelines::new(device, &bind_group_layout, view_format);
         Ok(Self {
             gpu,
             view_format,
-            pipeline,
+            pipelines,
             tessellator,
             atlas_texture,
             bind_group_layout,
@@ -399,11 +414,11 @@ impl Painter {
         })
     }
 
-    /// Makes the pipeline again for `view_format`, if it writes another.
+    /// Makes the pipelines again for `view_format`, if they write another.
     fn set_view_format(&mut self, view_format: wgpu::TextureFormat) {
         if view_format != self.view_format {
             self.view_format = view_format;
-            self.pipeline = create_pipeline(&self.gpu.device, &self.bind_group_layout, view_format);
+            self.pipelines = Pipelines::new(&self.gpu.device, &self.bind_group_layout, view_format);
         }
     }
 
@@ -541,10 +556,9 @@ impl Painter {
                 ..Default::default()
             });
             if let Some(buffer) = &buffer {
-                pass.set_pipeline(&self.pipeline);
                 pass.set_bind_group(0, &self.bind_group, &[]);
                 pass.set_vertex_buffer(0, buffer.slice(..));
-                draw_batches(&mut pass, &triangles.batches);
+                draw_batches(&mut pass, &self.pipelines, &triangles.batches);
             }
         }
         self.gpu.queue.submit([encoder.finish()]);
@@ -567,8 +581,8 @@ fn create_surface(
     }
 }
 
-/// The configuration of `surface` at `width` by `height` pixels, and the format the pipeline
-/// writes to it ([`plain_format`]).
+/// The configuration of `surface` at `width` by `height` pixels, and the format the pipelines
+/// write to it ([`plain_format`]).
 fn surface_config(
     gpu: &Gpu,
     surface: &wgpu::Surface<'_>,
@@ -583,9 +597,10 @@ fn surface_config(
     Ok((config, view_format))
 }
 
-/// Draws each of `batches` with its scissor rectangle. The caller has checked that the vertex
-/// count fits a `u32`, so every batch's range does too.
-fn draw_batches(pass: &mut wgpu::RenderPass<'_>, batches: &[mesh::Batch]) {
+/// Draws each of `batches` with its step's pipeline and its scissor rectangle. The caller has
+/// checked that the vertex count fits a `u32`, so every batch's range does too.
+fn draw_batches(pass: &mut wgpu::RenderPass<'_>, pipelines: &Pipelines, batches: &[mesh::Batch]) {
+    let mut current = None;
     for batch in batches {
         let range = &batch.vertices;
         let (Ok(start), Ok(end)) = (u32::try_from(range.start), u32::try_from(range.end)) else {
@@ -597,20 +612,33 @@ fn draw_batches(pass: &mut wgpu::RenderPass<'_>, batches: &[mesh::Batch]) {
             width,
             height,
         } = batch.scissor;
+        if current != Some(batch.step) {
+            pass.set_pipeline(pipelines.of(batch.step));
+            current = Some(batch.step);
+        }
         pass.set_scissor_rect(x, y, width, height);
         pass.draw(start..end, 0..1);
     }
 }
 
 /// Picks the format the renderer draws in, one that stores sRGB bytes unchanged, and sets up
-/// `config` for it. A surface format without sRGB encoding is the first choice. Otherwise the
-/// surface keeps its format, and the renderer draws through a view without the encoding.
+/// `config` for it. A surface format without sRGB encoding is the first choice, unless its alpha
+/// has only 2 bits, too few for the coverage [`BlendStep::Cover`] keeps there. Otherwise the surface
+/// keeps its format, and the renderer draws through a view without the encoding.
 fn plain_format(
     config: &mut wgpu::SurfaceConfiguration,
     available: &[wgpu::TextureFormat],
 ) -> wgpu::TextureFormat {
-    if let Some(plain) = available.iter().find(|format| !format.has_srgb_suffix()) {
+    // Whether the alpha has 8 bits or more.
+    let is_deep = |format: &wgpu::TextureFormat| *format != wgpu::TextureFormat::Rgb10a2Unorm;
+    let plain = available
+        .iter()
+        .find(|format| !format.has_srgb_suffix() && is_deep(format));
+    let deep = available.iter().find(|format| is_deep(format));
+    if let Some(plain) = plain {
         config.format = *plain;
+    } else if let (false, Some(deep)) = (is_deep(&config.format), deep) {
+        config.format = *deep;
     }
     let view_format = config.format.remove_srgb_suffix();
     if view_format != config.format {
@@ -692,28 +720,91 @@ fn create_bind_group(
     })
 }
 
-/// The pipeline that fills triangles of [`mesh::Vertex`]es into a `format` target, blending
-/// with straight alpha.
+impl Pipelines {
+    /// The pipelines that fill triangles of [`mesh::Vertex`]es into a `format` target.
+    fn new(
+        device: &wgpu::Device,
+        bind_group_layout: &wgpu::BindGroupLayout,
+        format: wgpu::TextureFormat,
+    ) -> Self {
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some(LABEL),
+            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some(LABEL),
+            bind_group_layouts: &[Some(bind_group_layout)],
+            immediate_size: 0,
+        });
+        let create = |step| create_pipeline(device, &shader, &layout, color_target(format, step));
+        Self {
+            direct: create(BlendStep::Direct),
+            erase: create(BlendStep::Erase),
+            cover: create(BlendStep::Cover),
+            reveal: create(BlendStep::Reveal),
+        }
+    }
+
+    const fn of(&self, step: BlendStep) -> &wgpu::RenderPipeline {
+        match step {
+            BlendStep::Direct => &self.direct,
+            BlendStep::Erase => &self.erase,
+            BlendStep::Cover => &self.cover,
+            BlendStep::Reveal => &self.reveal,
+        }
+    }
+}
+
+/// How `step` writes to a target of `format`. Colours have straight alpha.
+const fn color_target(format: wgpu::TextureFormat, step: BlendStep) -> wgpu::ColorTargetState {
+    let (blend, write_mask) = match step {
+        BlendStep::Direct => (wgpu::BlendState::ALPHA_BLENDING, wgpu::ColorWrites::ALL),
+        BlendStep::Erase => (wgpu::BlendState::REPLACE, wgpu::ColorWrites::ALPHA),
+        BlendStep::Cover => {
+            let highest = wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Max,
+            };
+            let blend = wgpu::BlendState {
+                color: highest,
+                alpha: highest,
+            };
+            (blend, wgpu::ColorWrites::ALPHA)
+        }
+        BlendStep::Reveal => {
+            let by_target_alpha = wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::DstAlpha,
+                dst_factor: wgpu::BlendFactor::OneMinusDstAlpha,
+                operation: wgpu::BlendOperation::Add,
+            };
+            let blend = wgpu::BlendState {
+                color: by_target_alpha,
+                alpha: wgpu::BlendComponent::REPLACE,
+            };
+            (blend, wgpu::ColorWrites::ALL)
+        }
+    };
+    wgpu::ColorTargetState {
+        format,
+        blend: Some(blend),
+        write_mask,
+    }
+}
+
+/// The pipeline that fills triangles with `shader` and writes them as `target` says.
 fn create_pipeline(
     device: &wgpu::Device,
-    bind_group_layout: &wgpu::BindGroupLayout,
-    format: wgpu::TextureFormat,
+    shader: &wgpu::ShaderModule,
+    layout: &wgpu::PipelineLayout,
+    target: wgpu::ColorTargetState,
 ) -> wgpu::RenderPipeline {
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some(LABEL),
-        source: wgpu::ShaderSource::Wgsl(SHADER.into()),
-    });
-    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some(LABEL),
-        bind_group_layouts: &[Some(bind_group_layout)],
-        immediate_size: 0,
-    });
     let attributes = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Unorm8x4];
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(LABEL),
-        layout: Some(&layout),
+        layout: Some(layout),
         vertex: wgpu::VertexState {
-            module: &shader,
+            module: shader,
             entry_point: Some("vertex"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             buffers: &[Some(wgpu::VertexBufferLayout {
@@ -726,14 +817,10 @@ fn create_pipeline(
         depth_stencil: None,
         multisample: wgpu::MultisampleState::default(),
         fragment: Some(wgpu::FragmentState {
-            module: &shader,
+            module: shader,
             entry_point: Some("fragment"),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
-            targets: &[Some(wgpu::ColorTargetState {
-                format,
-                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
+            targets: &[Some(target)],
         }),
         multiview_mask: None,
         cache: None,
@@ -748,5 +835,80 @@ fn clear_color(color: Color) -> wgpu::Color {
         g: channel(color.g),
         b: channel(color.b),
         a: channel(color.a),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use wgpu::TextureFormat::{Bgra8Unorm, Bgra8UnormSrgb, Rgb10a2Unorm, Rgba8Unorm};
+
+    use super::{BlendStep, color_target, plain_format};
+
+    /// The format a surface of `format` that offers `available` ends up with, and the one the
+    /// pipelines write.
+    fn picked(
+        format: wgpu::TextureFormat,
+        available: &[wgpu::TextureFormat],
+    ) -> (wgpu::TextureFormat, wgpu::TextureFormat) {
+        let mut config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format,
+            color_space: wgpu::SurfaceColorSpace::Auto,
+            width: 1,
+            height: 1,
+            present_mode: wgpu::PresentMode::Fifo,
+            desired_maximum_frame_latency: 2,
+            alpha_mode: wgpu::CompositeAlphaMode::Auto,
+            view_formats: Vec::new(),
+        };
+        let view_format = plain_format(&mut config, available);
+        (config.format, view_format)
+    }
+
+    #[test]
+    fn the_surface_stores_plain_bytes_with_a_whole_alpha() {
+        for (available, expected, case) in [
+            (
+                &[Bgra8UnormSrgb, Rgba8Unorm, Bgra8Unorm][..],
+                (Rgba8Unorm, Rgba8Unorm),
+                "the first plain one",
+            ),
+            (
+                &[Rgb10a2Unorm, Bgra8Unorm],
+                (Bgra8Unorm, Bgra8Unorm),
+                "not the one with 2 bits of alpha",
+            ),
+            (
+                &[Bgra8UnormSrgb, Rgb10a2Unorm],
+                (Bgra8UnormSrgb, Bgra8Unorm),
+                "or a view without the encoding",
+            ),
+            (
+                &[Rgb10a2Unorm, Bgra8UnormSrgb],
+                (Bgra8UnormSrgb, Bgra8Unorm),
+                "also when the first has 2 bits of alpha",
+            ),
+            (
+                &[Rgb10a2Unorm],
+                (Rgb10a2Unorm, Rgb10a2Unorm),
+                "2 bits when there is nothing else",
+            ),
+        ] {
+            assert_eq!(picked(available[0], available), expected, "{case}");
+        }
+    }
+
+    #[test]
+    fn only_the_steps_that_keep_coverage_leave_the_colour_alone() {
+        for (step, writes) in [
+            (BlendStep::Direct, wgpu::ColorWrites::ALL),
+            (BlendStep::Erase, wgpu::ColorWrites::ALPHA),
+            (BlendStep::Cover, wgpu::ColorWrites::ALPHA),
+            (BlendStep::Reveal, wgpu::ColorWrites::ALL),
+        ] {
+            let target = color_target(Bgra8Unorm, step);
+            assert_eq!(target.write_mask, writes, "{step:?}");
+            assert_eq!(target.format, Bgra8Unorm, "{step:?}");
+        }
     }
 }

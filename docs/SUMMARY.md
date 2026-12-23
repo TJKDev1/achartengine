@@ -92,4 +92,5 @@
   - [0095: The host derives a series' commands from its settings schema](adr/0095-series-commands.md)
   - [0096: A save is one rename, and `workspace.json` names the folder of its stores](adr/0096-one-rename-per-save.md)
   - [0099: The app's last call when the session ends](adr/0099-the-last-call-when-a-session-ends.md)
+  - [0101: The wgpu frontend smooths edges with coverage in the mesh](adr/0101-smooth-edges.md)
   - [Template](adr/0000-template.md)

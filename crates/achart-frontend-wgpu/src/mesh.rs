@@ -1,18 +1,23 @@
 //! Turning draw commands into triangles the GPU can fill.
 //!
-//! Every shape becomes triangles, filled triangles as they are and everything else as quads split
-//! in two, so the whole draw list draws with one pipeline and one draw call. A line is a quad
-//! around each segment, as wide as the stroke, or around each dash of a dashed line, and a dash
-//! of length 0 is a dot. Polylines have no joins yet, which shows as a notch at the corners of
-//! thick lines. A solid rectangle outline is four bands inside its edges, so it has none.
+//! Every shape becomes triangles, so the whole draw list draws from one vertex buffer. A line is a
+//! quad around each segment, as wide as the stroke, or around each dash of a dashed line, and a
+//! dash of length 0 is a dot. A polyline's quads are joined at its corners ([`stroke`]), and
+//! filled triangles that share an edge draw as one shape ([`fill`]).
+//!
+//! A sloped edge fades over the pixel it runs through, so it looks smooth (ADR 0101). The edges
+//! of rectangles and of single horizontal and vertical lines lie on whole device pixels
+//! (ADR 0068), where there is nothing to fade, and draw as plain quads.
 //!
 //! A clip moves the shapes inside it and cuts the vertex list into batches, each drawn with a
 //! scissor rectangle, the intersection of the clips around it rounded to whole pixels. Lists
-//! without clips stay one batch, so one draw call.
+//! without clips stay one batch, so one draw call. A translucent line of several pieces takes
+//! three batches of its own ([`BlendStep`]), so it is no darker where they overlap.
 //!
-//! Every vertex also points into the glyph atlas, and the pipeline multiplies the alpha of its
-//! colour by the coverage there. A glyph's quad points at the glyph's mask. A solid shape points
-//! at the atlas's one fully covered texel, so it keeps its colour.
+//! The shader multiplies the alpha of a vertex's colour by a coverage, which [`Vertex::uv`]
+//! gives in one of two ways. A glyph's quad points at the glyph's mask in the atlas, and a shape
+//! with sharp edges at the atlas's one fully covered texel. A smooth shape says how far across
+//! it the vertex lies, and the shader works out how much of each pixel it covers.
 
 use core::ops::Range;
 
@@ -20,8 +25,12 @@ use achart_draw::text::Run as TextRun;
 use achart_draw::theme::Theme;
 use achart_draw::{Color, Command, DashPattern, Length, Paint, Point, Rect, Stroke, shadow};
 
+use self::stroke::Ends;
 use crate::grid::Grid;
 use crate::text::{AtlasRect, SOLID_TEXEL, Text};
+
+mod fill;
+mod stroke;
 
 /// One corner of a triangle.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -29,6 +38,10 @@ pub(crate) struct Vertex {
     /// The position in clip space: -1 to 1 from left to right and from bottom to top.
     pub(crate) position: [f32; 2],
     /// Where the vertex samples the atlas: 0 to 1 from left to right and from top to bottom.
+    ///
+    /// On a smooth shape, the first number is minus half the width of the line, always below 0,
+    /// and the second is how far the vertex lies from the line's middle, in device pixels. A fill
+    /// is drawn as a line [`FILL_LINE_WIDTH`] wide.
     pub(crate) uv: [f32; 2],
     /// The colour as sRGB bytes with straight alpha, as in [`Color`].
     pub(crate) color: [u8; 4],
@@ -47,13 +60,32 @@ pub(crate) struct Triangles {
     pub(crate) batches: Vec<Batch>,
 }
 
-/// Vertices drawn with one scissor rectangle.
+/// How a batch's triangles go onto the surface.
+///
+/// A translucent shape whose triangles overlap would be darker there if each one blended onto the
+/// surface. Instead the surface's alpha, which is 1 everywhere otherwise, holds the shape's
+/// coverage while it is drawn: `Erase` sets it to 0 around the shape, `Cover` keeps the most any
+/// triangle covers of each pixel, and `Reveal` blends the colour in by it and sets it back to 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BlendStep {
+    /// Blends each triangle's colour over what is there.
+    Direct,
+    /// Writes the vertices' alpha, which is 0, to the surface's alpha.
+    Erase,
+    /// Raises the surface's alpha to the triangle's where that is higher.
+    Cover,
+    /// Blends the vertices' colour in by the surface's alpha, and sets that to 1.
+    Reveal,
+}
+
+/// Vertices drawn with one scissor rectangle and in one way.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Batch {
     /// The vertices, as indices into [`Triangles::vertices`].
     pub(crate) vertices: Range<usize>,
     /// Where on the surface they may draw.
     pub(crate) scissor: Scissor,
+    pub(crate) step: BlendStep,
 }
 
 /// A rectangle of whole pixels on the surface, as wgpu's `set_scissor_rect` takes it. It lies
@@ -103,6 +135,7 @@ pub(crate) fn triangles(
             right: f64::from(surface.width).floor(),
             bottom: f64::from(surface.height).floor(),
         },
+        step: BlendStep::Direct,
         vertices: Vec::new(),
         batch_starts: Vec::new(),
     };
@@ -184,6 +217,8 @@ impl Line {
 struct Run {
     /// Where the run starts, in device pixels.
     from: (f64, f64),
+    /// Where it ends, in device pixels.
+    to: (f64, f64),
     /// The unit vector from `from` toward the line's end.
     direction: (f64, f64),
     /// In device pixels.
@@ -191,12 +226,135 @@ struct Run {
 }
 
 impl Run {
-    /// The point `distance` device pixels along the run.
+    /// The point `distance` device pixels along the run. At its length that is exactly `to`, so
+    /// that a dash which ends there meets the one the next run starts with.
     fn at(&self, distance: f64) -> (f64, f64) {
+        if distance >= self.length {
+            return self.to;
+        }
         (
             self.from.0 + self.direction.0 * distance,
             self.from.1 + self.direction.1 * distance,
         )
+    }
+}
+
+/// A corner of a smooth shape's triangle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Corner {
+    /// In device pixels.
+    at: Point,
+    /// How far the corner lies from the middle of the line, in device pixels, below 0 on one
+    /// side.
+    across: f32,
+    /// What the colour's alpha is multiplied by, from 0 to 1.
+    opacity: f32,
+}
+
+impl Corner {
+    /// The corner at `at` with its fields rounded from `f64`, which shapes are worked out in.
+    const fn new(at: (f64, f64), across: f64, opacity: f64) -> Self {
+        Self {
+            at: point_f32(at.0, at.1),
+            across: to_f32(across),
+            opacity: to_f32(opacity),
+        }
+    }
+
+    /// A corner where a fill covers the whole pixel, as in the middle of a line.
+    const fn inside(at: Point) -> Self {
+        Self {
+            at,
+            across: 0.0,
+            opacity: 1.0,
+        }
+    }
+
+    /// A corner where a fill's fading band ends, as at the edge of a line.
+    const fn outside(at: Point) -> Self {
+        Self {
+            across: to_f32(FILL_LINE_WIDTH / 2.0 + FADE),
+            ..Self::inside(at)
+        }
+    }
+}
+
+/// How far a smooth edge fades to either side of where it lies, in device pixels. An edge
+/// through the middle of a pixel covers half of it, and one half a pixel away all or none.
+const FADE: f64 = 0.5;
+
+/// The line width a fill is drawn with, in device pixels. The shader only knows lines, so a
+/// fill's inside counts as the middle of a line this wide, and its band as that line's fading
+/// edge.
+const FILL_LINE_WIDTH: f64 = 2.0 * FADE;
+
+/// What draws a dashed line, and how far it has got.
+struct Pen {
+    line: Line,
+    /// How far into the dash pattern the next segment starts, in device pixels: the length of
+    /// the segments so far. It isn't wrapped to one repeat, as an `f64` holds it exactly enough.
+    phase: f64,
+    /// The points of the last dash, which isn't drawn yet: two, or more if it runs around a
+    /// corner.
+    open_dash: Vec<(f64, f64)>,
+    /// The triangles of the dashes and dots so far.
+    corners: Vec<Corner>,
+}
+
+impl Pen {
+    /// A pen at the start of the dash pattern of `line`.
+    const fn new(line: Line) -> Self {
+        Self {
+            line,
+            phase: 0.0,
+            open_dash: Vec::new(),
+            corners: Vec::new(),
+        }
+    }
+
+    /// Carries the open dash on along the part of `run` from `start` to `end` device pixels, cut
+    /// to the run. If the open dash doesn't end at `start`, it is finished and a new one begins.
+    fn extend_dash(&mut self, run: &Run, (start, end): (f64, f64)) {
+        let (start, end) = (start.max(0.0), end.min(run.length));
+        // Nothing is left of a dash outside the run.
+        if start >= end {
+            return;
+        }
+        let from = run.at(start);
+        if self.open_dash.last() != Some(&from) {
+            self.finish_dash();
+            self.open_dash.push(from);
+        }
+        self.open_dash.push(run.at(end));
+    }
+
+    /// Adds the triangles of the open dash, if there is one, and closes it.
+    fn finish_dash(&mut self) {
+        stroke::stroke(
+            &self.open_dash,
+            self.line.width,
+            Ends::Dash,
+            &mut self.corners,
+        );
+        self.open_dash.clear();
+    }
+
+    /// Adds a dot as wide as the line, centred on `center` (in device pixels). It fades from its
+    /// middle outwards in every direction, as a line does to either side.
+    fn push_dot(&mut self, center: (f64, f64)) {
+        let reach = self.line.width / 2.0 + FADE;
+        let middle = Corner::new(center, 0.0, 1.0);
+        let rim = |(x, y): (f32, f32)| {
+            let at = (
+                center.0 + f64::from(x) * reach,
+                center.1 + f64::from(y) * reach,
+            );
+            Corner::new(at, reach, 1.0)
+        };
+        for (index, &point) in DOT.iter().enumerate() {
+            let next = DOT.get(index + 1).copied().unwrap_or(DOT[0]);
+            self.corners.extend([middle, rim(point), rim(next)]);
+        }
     }
 }
 
@@ -243,9 +401,12 @@ struct Mesh<'t> {
     /// Where the current command may draw: the surface, cut down by the clips around it. Its
     /// edges are whole device pixels.
     clip: Bounds,
+    /// How the vertices added now go onto the surface.
+    step: BlendStep,
     vertices: Vec<Vertex>,
-    /// Where each batch starts in `vertices`, with its clip. A batch ends where the next starts.
-    batch_starts: Vec<(usize, Bounds)>,
+    /// Where each batch starts in `vertices`, with its clip and step. A batch ends where the
+    /// next starts.
+    batch_starts: Vec<(usize, Bounds, BlendStep)>,
 }
 
 impl Mesh<'_> {
@@ -340,12 +501,16 @@ impl Mesh<'_> {
     }
 
     fn push_fill_triangles(&mut self, color: Paint, triangles: &[[Point; 3]]) {
-        let fill = self.theme.paint(color, Theme::BACKGROUND_STEP);
-        for &[a, b, c] in triangles {
-            if [a, b, c].into_iter().all(is_finite) {
-                let corners = [a, b, c].map(|point| self.device_point(point));
-                self.push_solid(&corners, fill);
-            }
+        let color = self.theme.paint(color, Theme::BACKGROUND_STEP);
+        let placed = triangles
+            .iter()
+            .filter(|corners| corners.iter().copied().all(is_finite))
+            .map(|corners| corners.map(|point| self.device_point(point)));
+        let filled = fill::fill(placed.filter(|corners| corners.iter().copied().all(is_finite)));
+        if filled.overlaps && color.a < u8::MAX {
+            self.push_covered_once(&filled.corners, FILL_LINE_WIDTH, color);
+        } else {
+            self.push_smooth(&filled.corners, FILL_LINE_WIDTH, color);
         }
     }
 
@@ -357,33 +522,63 @@ impl Mesh<'_> {
             // Non-finite ends produce non-finite directions or lengths, which `push_line` drops.
             let start = self.snap_point(from, [Some(to), None], line.width);
             let end = self.snap_point(to, [Some(from), None], line.width);
-            let _phase = self.push_line(start, end, line, 0.0);
+            if line.dash.is_solid() {
+                self.push_segment(start, end, line);
+            } else {
+                let mut pen = Pen::new(line);
+                self.push_dashes_along(&[start, end], &mut pen);
+                self.push_smooth(&pen.corners, line.width, line.color);
+            }
         }
     }
 
+    /// Strokes the line through `points`, which a point that isn't finite breaks in two. A dash
+    /// pattern runs on across the break.
     fn push_polyline(&mut self, stroke: Stroke, points: &[Point]) {
         let Some(line) = self.line(stroke) else {
             return;
         };
-        let mut phase = 0.0_f64;
-        let mut previous: Option<(f64, f64)> = None;
-        for (index, &point) in points.iter().enumerate() {
-            if !is_finite(point) {
-                previous = None;
-                continue;
+        let mut pen = Pen::new(line);
+        for points in points.split(|&point| !is_finite(point)) {
+            // Fewer than four points close no shape: the line only runs back.
+            let ends = match points {
+                [first, _, _, .., last] if first == last => Ends::Joined,
+                _ => Ends::Faded,
+            };
+            let snapped = self.snap_points(points, ends, line.width);
+            if line.dash.is_solid() {
+                stroke::stroke(&snapped, line.width, ends, &mut pen.corners);
+            } else {
+                self.push_dashes_along(&snapped, &mut pen);
             }
-            let prev_point = index
-                .checked_sub(1)
-                .and_then(|i| points.get(i))
-                .copied()
-                .filter(|p| is_finite(*p));
-            let next_point = points.get(index + 1).copied().filter(|p| is_finite(*p));
-            let snapped = self.snap_point(point, [prev_point, next_point], line.width);
-            if let Some(from) = previous {
-                phase = self.push_line(from, snapped, line, phase);
-            }
-            previous = Some(snapped);
         }
+        // A line of one piece covers nothing twice.
+        if points.len() > 2 && line.color.a < u8::MAX {
+            self.push_covered_once(&pen.corners, line.width, line.color);
+        } else {
+            self.push_smooth(&pen.corners, line.width, line.color);
+        }
+    }
+
+    /// Where the logical `points` of a line `line_width` device pixels wide land in device pixels
+    /// ([`Self::snap_point`]).
+    fn snap_points(&self, points: &[Point], ends: Ends, line_width: f64) -> Vec<(f64, f64)> {
+        // The first and last points of a joined line are the same, so the one before the first is
+        // the last but one, and the one after the last is the second.
+        let (before, after) = match (ends, points) {
+            (Ends::Joined, [_, second, .., last_but_one, _]) => {
+                (Some(*last_but_one), Some(*second))
+            }
+            (Ends::Joined | Ends::Faded | Ends::Dash, _) => (None, None),
+        };
+        let mut previous = before;
+        let mut snapped = Vec::with_capacity(points.len());
+        for (index, &point) in points.iter().enumerate() {
+            let next = points.get(index + 1).copied().or(after);
+            snapped.push(self.snap_point(point, [previous, next], line_width));
+            previous = Some(point);
+        }
+        snapped
     }
 
     fn push_stroke_rects(&mut self, stroke: Stroke, rects: &[Rect]) {
@@ -441,25 +636,25 @@ impl Mesh<'_> {
         self.start_batch();
     }
 
-    /// Starts a batch with the current clip. A batch with no vertices goes, so the batch before
-    /// it can carry on if it has the same clip.
+    /// Starts a batch with the current clip and step. Drops the last batch if it is empty, and
+    /// carries on the one before if its clip and step match.
     fn start_batch(&mut self) {
         let start = self.vertices.len();
         if self
             .batch_starts
             .last()
-            .is_some_and(|&(last, _)| last == start)
+            .is_some_and(|&(last, ..)| last == start)
         {
             self.batch_starts.pop();
         }
         if self
             .batch_starts
             .last()
-            .is_some_and(|&(_, clip)| clip == self.clip)
+            .is_some_and(|&(_, clip, step)| clip == self.clip && step == self.step)
         {
             return;
         }
-        self.batch_starts.push((start, self.clip));
+        self.batch_starts.push((start, self.clip, self.step));
     }
 
     /// The triangles and their batches, leaving out a batch with no vertices.
@@ -469,16 +664,17 @@ impl Mesh<'_> {
             .batch_starts
             .iter()
             .skip(1)
-            .map(|&(start, _)| start)
+            .map(|&(start, ..)| start)
             .chain([end]);
         let batches = self
             .batch_starts
             .iter()
             .zip(ends)
-            .filter(|((start, _), end)| start < end)
-            .map(|(&(start, clip), end)| Batch {
+            .filter(|((start, ..), end)| start < end)
+            .map(|(&(start, clip, step), end)| Batch {
                 vertices: start..end,
                 scissor: scissor(clip),
+                step,
             })
             .collect();
         Triangles {
@@ -542,68 +738,37 @@ impl Mesh<'_> {
         Some(line)
     }
 
-    /// Adds the line from `from` to `to` (in device pixels), `phase` device pixels into its dash
-    /// pattern, and returns how far into the pattern its end is, which is where a polyline's next
-    /// segment starts. That is `phase` plus the line's length, not wrapped to one repeat:
-    /// [`Self::push_dashes`] wraps it, and an `f64` holds it exactly enough.
-    fn push_line(&mut self, from: (f64, f64), to: (f64, f64), line: Line, phase: f64) -> f64 {
-        if line.dash.is_solid() {
-            self.push_segment(from, to, line);
-            return 0.0;
+    /// Lays the dashes of the line through `points` (in device pixels) with `pen`, as far as they
+    /// may show. A dash runs on around the line's corners.
+    fn push_dashes_along(&self, points: &[(f64, f64)], pen: &mut Pen) {
+        for pair in points.windows(2) {
+            if let &[from, to] = pair {
+                self.push_dashed(from, to, pen);
+            }
         }
+        pen.finish_dash();
+    }
+
+    /// Lays the dashes from `from` to `to` (in device pixels) with `pen`, except for the last,
+    /// which a next segment may carry on.
+    fn push_dashed(&self, from: (f64, f64), to: (f64, f64), pen: &mut Pen) {
         let (dx, dy) = (to.0 - from.0, to.1 - from.1);
         let length = (dx * dx + dy * dy).sqrt();
         // A length that isn't finite can't be dashed. A length of 0 gets through, but its
         // direction is NaN, and `visible` finds none of it on the surface.
         if !length.is_finite() {
-            return phase;
+            return;
         }
         let run = Run {
             from,
+            to,
             direction: (dx / length, dy / length),
             length,
         };
-        if let Some(visible) = self.visible(&run, line.width) {
-            self.push_dashes(&run, visible, line, phase);
+        if let Some(visible) = self.visible(&run, pen.line.width) {
+            push_dashes(&run, visible, pen);
         }
-        phase + length
-    }
-
-    /// Adds the repeats of the dash pattern that reach between `start` and `end` device pixels
-    /// from the start of `run`, which lies `phase` device pixels into the pattern. Only these are
-    /// drawn, so a line that runs far off the surface costs no more than one that stops near its
-    /// edge.
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "period is in device pixels (at least MIN_PERIOD logical pixels) and repeats is \
-                  capped at MAX_REPEATS"
-    )]
-    fn push_dashes(&mut self, run: &Run, (start, end): (f64, f64), line: Line, phase: f64) {
-        let period = line.period();
-        // The start of the repeat `start` lies in, in device pixels from the run's start. The
-        // repeats from there cover up to `end` and at most one past it.
-        let first = start - (start + phase) % period;
-        let repeats = (((end - start) / period).ceil() as u32)
-            .saturating_add(1)
-            .min(MAX_REPEATS);
-        for repeat in 0..repeats {
-            let mut offset = first + f64::from(repeat) * period;
-            for (index, &dash) in line.dash.lengths().iter().enumerate() {
-                let pixels = f64::from(dash) * line.width;
-                let drawn = index % 2 == 0;
-                if drawn && pixels == 0.0 && (0.0..run.length).contains(&offset) {
-                    self.push_dot(run.at(offset), line);
-                } else if drawn {
-                    // Cut to the run. A dash outside it is cut to no length, and
-                    // `push_segment` draws nothing for that.
-                    let from = offset.max(0.0);
-                    let to = (offset + pixels).min(run.length).max(from);
-                    self.push_segment(run.at(from), run.at(to), line);
-                }
-                offset += pixels;
-            }
-        }
+        pen.phase += length;
     }
 
     /// The part of `run` that lies inside the current clip, or within `margin` device pixels of
@@ -630,11 +795,9 @@ impl Mesh<'_> {
 
     /// Adds the outline of `rect` inside its snapped device-pixel edges, as wide as `line`.
     ///
-    /// A solid outline is four bands along the edges, which meet at the corners without the notch
-    /// that quads around a polyline leave there. A dashed one runs clockwise from the top-left
-    /// corner along the middle of those bands, as a polyline. Its dashes have butt ends, so a
-    /// corner where two dashes meet has the notch a polyline has, where Canvas2D's miter join
-    /// fills it. A rectangle at most twice the line's width across either way has no inside left,
+    /// A solid outline is four bands along the edges, which meet at the corners. A dashed one runs
+    /// clockwise from the top-left corner along the middle of those bands, as a polyline. A
+    /// rectangle at most twice the line's width across either way has no inside left,
     /// and is filled in the line's colour. A rectangle with no area or with a field that isn't
     /// finite draws nothing, as in Canvas2D.
     fn push_inner_outline(&mut self, rect: Rect, line: Line) {
@@ -720,39 +883,26 @@ impl Mesh<'_> {
             (left, bottom),
             (left, top),
         ];
-        let mut phase = 0.0;
-        for pair in around.windows(2) {
-            if let &[from, to] = pair {
-                phase = self.push_line(from, to, line, phase);
-            }
-        }
+        let mut pen = Pen::new(line);
+        self.push_dashes_along(&around, &mut pen);
+        self.push_smooth(&pen.corners, line.width, line.color);
     }
 
-    /// Adds a dot as wide as `line`, centred on `center` (in device pixels).
-    fn push_dot(&mut self, center: (f64, f64), line: Line) {
-        let radius = line.width / 2.0;
-        let mid = point_f32(center.0, center.1);
-        let corner = |(x, y): (f32, f32)| {
-            point_f32(
-                center.0 + f64::from(x) * radius,
-                center.1 + f64::from(y) * radius,
-            )
-        };
-        let mut corners = Vec::with_capacity(DOT.len() * 3);
-        for (index, &point) in DOT.iter().enumerate() {
-            let next = DOT.get(index + 1).copied().unwrap_or(DOT[0]);
-            corners.extend([mid, corner(point), corner(next)]);
-        }
-        self.push_solid(&corners, line.color);
-    }
-
-    /// Adds a quad as wide as `line`, centred on the line from `from` to `to` (in device pixels).
+    /// Adds the straight line from `from` to `to` (in device pixels). One with no length, or
+    /// with an end that isn't finite, has no direction, so it draws nothing.
     ///
-    /// A segment with no length, or with an end that isn't finite, has no direction to widen it
-    /// in. Dividing by its length then gives NaN corners, which [`Self::push_vertices`] drops,
-    /// so it draws nothing.
+    /// A horizontal or vertical one is a quad with sharp edges on every side. Its long edges lie
+    /// on whole pixels, and its ends round to them, as the edges of a candle's body do where its
+    /// wick meets it.
     fn push_segment(&mut self, from: (f64, f64), to: (f64, f64), line: Line) {
         let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+        if dx != 0.0 && dy != 0.0 {
+            let mut corners = Vec::new();
+            stroke::stroke(&[from, to], line.width, Ends::Faded, &mut corners);
+            self.push_smooth(&corners, line.width, line.color);
+            return;
+        }
+        // Without a length these are NaN, and `push_vertices` drops the quad.
         let length = (dx * dx + dy * dy).sqrt();
         let half = line.width / 2.0;
         let (nx, ny) = (-dy / length * half, dx / length * half);
@@ -765,6 +915,51 @@ impl Mesh<'_> {
             ],
             line.color,
         );
+    }
+
+    /// Adds a smooth shape whose triangles may overlap, so that each pixel takes the colour once
+    /// ([`BlendStep`]).
+    fn push_covered_once(&mut self, corners: &[Corner], width: f64, color: Color) {
+        let Some(area) = bounds_of(corners).and_then(|bounds| bounds.intersect(self.clip)) else {
+            return;
+        };
+        self.start_step(BlendStep::Erase);
+        self.push_bounds(area, Color { a: 0, ..color });
+        self.start_step(BlendStep::Cover);
+        self.push_smooth(corners, width, color);
+        // The surface's alpha holds the colour's own by now, so the colour itself is opaque.
+        self.start_step(BlendStep::Reveal);
+        self.push_bounds(
+            area,
+            Color {
+                a: u8::MAX,
+                ..color
+            },
+        );
+        self.start_step(BlendStep::Direct);
+    }
+
+    fn start_step(&mut self, step: BlendStep) {
+        self.step = step;
+        self.start_batch();
+    }
+
+    /// Adds the triangles of a smooth shape, three `corners` each, in the coverage of a line
+    /// `width` device pixels wide.
+    fn push_smooth(&mut self, corners: &[Corner], width: f64, color: Color) {
+        let half = to_f32(-width / 2.0);
+        self.vertices.reserve(corners.len());
+        for triangle in corners.as_chunks::<3>().0 {
+            let vertices = triangle.map(|corner| Vertex {
+                position: self.clip_space(corner.at),
+                uv: [half, corner.across],
+                color: [color.r, color.g, color.b, faded(color.a, corner.opacity)],
+            });
+            let is_placed = |vertex: &Vertex| vertex.position.iter().all(|at| at.is_finite());
+            if vertices.iter().all(is_placed) {
+                self.vertices.extend(vertices);
+            }
+        }
     }
 
     /// Adds two triangles filling `bounds` (in device pixels) in one solid colour.
@@ -826,16 +1021,12 @@ impl Mesh<'_> {
         corners: impl Iterator<Item = (Point, Point)> + Clone,
         color: Color,
     ) {
-        let finite = |(point, _): (Point, Point)| point.x.is_finite() && point.y.is_finite();
-        if !corners.clone().all(finite) {
+        if !corners.clone().all(|(corner, _)| is_finite(corner)) {
             return;
         }
         let color = [color.r, color.g, color.b, color.a];
         for (corner, sample) in corners {
-            let position = [
-                corner.x / self.width * 2.0 - 1.0,
-                1.0 - corner.y / self.height * 2.0,
-            ];
+            let position = self.clip_space(corner);
             self.vertices.push(Vertex {
                 position,
                 uv: [sample.x, sample.y],
@@ -843,6 +1034,84 @@ impl Mesh<'_> {
             });
         }
     }
+
+    /// Where `point` (in device pixels) lies in clip space.
+    fn clip_space(&self, point: Point) -> [f32; 2] {
+        [
+            point.x / self.width * 2.0 - 1.0,
+            1.0 - point.y / self.height * 2.0,
+        ]
+    }
+}
+
+/// Lays the repeats of the dash pattern that reach between `start` and `end` device pixels
+/// from the start of `run`. Only these are drawn, so a line that runs far off the surface
+/// costs no more than one that stops near its edge.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "period is in device pixels (at least MIN_PERIOD logical pixels) and repeats is \
+              capped at MAX_REPEATS"
+)]
+fn push_dashes(run: &Run, (start, end): (f64, f64), pen: &mut Pen) {
+    let line = pen.line;
+    let period = line.period();
+    // The start of the repeat `start` lies in, in device pixels from the run's start. The
+    // repeats from there cover up to `end` and at most one past it.
+    let first = start - (start + pen.phase) % period;
+    let repeats = (((end - start) / period).ceil() as u32)
+        .saturating_add(1)
+        .min(MAX_REPEATS);
+    for repeat in 0..repeats {
+        let mut offset = first + f64::from(repeat) * period;
+        for (index, &dash) in line.dash.lengths().iter().enumerate() {
+            let pixels = f64::from(dash) * line.width;
+            let drawn = index % 2 == 0;
+            if drawn && pixels == 0.0 && (0.0..run.length).contains(&offset) {
+                pen.finish_dash();
+                pen.push_dot(run.at(offset));
+            } else if drawn {
+                pen.extend_dash(run, (offset, offset + pixels));
+            }
+            offset += pixels;
+        }
+    }
+}
+
+/// The whole pixels `corners` reach into, or `None` if there are no corners.
+fn bounds_of(corners: &[Corner]) -> Option<Bounds> {
+    let mut corners = corners
+        .iter()
+        .map(|corner| (f64::from(corner.at.x), f64::from(corner.at.y)));
+    let (x, y) = corners.next()?;
+    let mut bounds = Bounds {
+        left: x,
+        top: y,
+        right: x,
+        bottom: y,
+    };
+    for (x, y) in corners {
+        bounds.left = bounds.left.min(x);
+        bounds.top = bounds.top.min(y);
+        bounds.right = bounds.right.max(x);
+        bounds.bottom = bounds.bottom.max(y);
+    }
+    Some(Bounds {
+        left: bounds.left.floor(),
+        top: bounds.top.floor(),
+        right: bounds.right.ceil(),
+        bottom: bounds.bottom.ceil(),
+    })
+}
+
+/// `alpha` times `opacity`, which is from 0 to 1.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the product is from 0 to 255"
+)]
+fn faded(alpha: u8, opacity: f32) -> u8 {
+    (f32::from(alpha) * opacity + 0.5) as u8
 }
 
 /// `clip` as wgpu takes it. Its edges are whole device pixels inside the surface, at or above 0.
@@ -911,10 +1180,11 @@ const fn texels(count: u32) -> f32 {
 mod dash_tests;
 
 #[cfg(test)]
+mod smooth_tests;
+
+#[cfg(test)]
 mod tests {
-    use super::{
-        Batch, Scissor, Surface, Triangles, VERTEX_SIZE, Vertex, texels, to_bytes, triangles,
-    };
+    use super::{Scissor, Surface, Triangles, VERTEX_SIZE, Vertex, texels, to_bytes, triangles};
     use crate::text::{MAX_ATLAS_SIZE, SOLID_TEXEL, Text};
     use achart_draw::theme::{
         ColorToken, FontToken, Layer, LengthToken, Mode, Theme, Value, WeightToken,
@@ -1111,11 +1381,11 @@ mod tests {
     }
 
     #[test]
-    fn a_triangle_becomes_three_vertices_in_clip_space() {
+    fn a_triangle_draws_with_a_fading_band_around_it() {
         let triangle = [
-            Point::new(0.0, 0.0),
-            Point::new(50.0, 0.0),
-            Point::new(0.0, 25.0),
+            Point::new(32.0, 32.0),
+            Point::new(64.0, 32.0),
+            Point::new(32.0, 64.0),
         ];
         let off_surface = [
             Point::new(0.0, 0.0),
@@ -1126,12 +1396,16 @@ mod tests {
             color: SEE_THROUGH,
             triangles: vec![triangle, off_surface],
         };
-        let vertices = draw(&[command], 100.0, 100.0);
+        let vertices = draw(&[command], 128.0, 128.0);
         assert_eq!(
-            positions(&vertices),
-            [[-1.0, 1.0], [0.0, 1.0], [-1.0, 0.5]],
-            "the corners in order, y flipped, without the triangle that has a NaN corner"
+            vertices.len(),
+            3 + 3 * 6 + 2 * 3,
+            "with a band along each side"
         );
+        let (left, top, ..) = device_bounds(&vertices[..3], 128.0);
+        assert_eq!((left, top), (32.5, 32.5), "half a pixel inside its sides");
+        let (left, top, ..) = device_bounds(&vertices, 128.0);
+        assert_eq!((left, top), (31.5, 31.5), "and a band half a pixel outside");
         assert!(
             vertices.iter().all(|vertex| vertex.color == [1, 2, 3, 4]),
             "every corner has the fill colour"
@@ -1139,37 +1413,13 @@ mod tests {
     }
 
     #[test]
-    fn a_polyline_draws_each_pair_of_points() {
-        let stroke = Stroke {
-            color: RED,
-            width: Length::Pixels(2.0),
-            dash: Dash::SOLID,
-        };
-        let points = vec![
-            Point::new(0.0, 0.0),
-            Point::new(10.0, 0.0),
-            Point::new(10.0, 10.0),
-        ];
-        let polyline = draw(
-            &[Command::Polyline {
-                stroke,
-                points: points.clone(),
-            }],
-            100.0,
-            100.0,
-        );
-        let pairs = draw(
-            &[Command::Segments {
-                stroke,
-                segments: vec![[points[0], points[1]], [points[1], points[2]]],
-            }],
-            100.0,
-            100.0,
-        );
-        assert_eq!(polyline, pairs, "the same quads as its segments");
-
+    fn a_polyline_needs_two_points() {
         let lone = Command::Polyline {
-            stroke,
+            stroke: Stroke {
+                color: RED,
+                width: Length::Pixels(2.0),
+                dash: Dash::SOLID,
+            },
             points: vec![Point::new(1.0, 1.0)],
         };
         assert!(draw(&[lone], 100.0, 100.0).is_empty(), "one point");
@@ -1656,7 +1906,7 @@ mod tests {
         triangles
             .batches
             .iter()
-            .map(|Batch { vertices, scissor }| (vertices.clone(), *scissor))
+            .map(|batch| (batch.vertices.clone(), batch.scissor))
             .collect()
     }
 
@@ -1945,7 +2195,11 @@ mod tests {
         ];
         for (scale, horiz_y, vert_x) in cases {
             let vertices = draw_scaled(core::slice::from_ref(&command), 256.0, scale).vertices;
-            assert_eq!(vertices.len(), 18, "three valid segments at scale {scale}");
+            assert_eq!(
+                vertices.len(),
+                6 + 6 + 18,
+                "three valid segments at scale {scale}, the sloped one with fading ends"
+            );
             let h = device_bounds(&vertices[..6], 256.0);
             assert_eq!((h.1, h.3), horiz_y, "horizontal band at scale {scale}");
             let v = device_bounds(&vertices[6..12], 256.0);
@@ -1984,11 +2238,16 @@ mod tests {
         // At scale 2, 1 logical px is 2 device px: horizontal y=10.25 snaps to centre 21 (20..22),
         // vertical x=20 snaps to centre 40 (39..41), and the diagonal after NaN scales to (120,2)..(128,10).
         let vertices = draw_scaled(&[command], 256.0, 2.0).vertices;
-        assert_eq!(vertices.len(), 18, "three segments across the NaN break");
+        assert_eq!(
+            vertices.len(),
+            3 * 6 + 4 * 6,
+            "three segments across the NaN break, with four ends"
+        );
+        // Each is half a pixel wider on either side, where the shader covers nothing.
         let first = device_bounds(&vertices[..6], 256.0);
-        assert_eq!((first.1, first.3), (20.0, 22.0), "horizontal piece");
-        let second = device_bounds(&vertices[6..12], 256.0);
-        assert_eq!((second.0, second.2), (39.0, 41.0), "vertical piece");
+        assert_eq!((first.1, first.3), (19.5, 22.5), "horizontal piece");
+        let second = device_bounds(&vertices[12..18], 256.0);
+        assert_eq!((second.0, second.2), (38.5, 41.5), "vertical piece");
     }
 
     #[test]
@@ -2060,10 +2319,11 @@ mod tests {
             ]],
         };
         let verts = draw_scaled(&[tri], 256.0, 2.0).vertices;
+        let (left, top, ..) = device_bounds(&verts, 256.0);
         assert_eq!(
-            device_bounds(&verts, 256.0),
-            (2.5, 5.0, 20.0, 17.5),
-            "scaled triangle corners"
+            (left + 0.5, top + 0.5),
+            (2.5, 5.0),
+            "the scaled corner, inside the fading band"
         );
     }
 
@@ -2194,11 +2454,21 @@ mod tests {
             ],
         };
         let verts = draw_scaled(&[cmd], 256.0, 2.0).vertices;
-        assert_eq!(verts.len(), 18, "three segments");
-        let (min_x, min_y, max_x, max_y) = device_bounds(&verts[12..18], 256.0);
-        assert!((min_x - 40.6).abs() < 1e-3, "min_x unsnapped: {min_x}");
-        assert!((max_x - 80.6).abs() < 1e-3, "max_x unsnapped: {max_x}");
-        assert_eq!((min_y, max_y), (50.0, 52.0), "horizontal segment snapped");
+        assert_eq!(verts.len(), 3 * 6 + 2 * 6, "three segments and two ends");
+        // The corners where the last segment starts lie on either side of its point, and its
+        // fading end lies around the last point.
+        let middle = |corners: [usize; 2]| {
+            let (left, top, right, bottom) = device_bounds(&corners.map(|at| verts[at]), 256.0);
+            (f32::midpoint(left, right), f32::midpoint(top, bottom))
+        };
+        let [last_piece_start, fading_end] = [[18, 23], [24, 26]];
+        let (start_x, start_y) = middle(last_piece_start);
+        assert!((start_x - 40.6).abs() < 1e-3, "x unsnapped: {start_x}");
+        let (end_x, end_y) = middle(fading_end);
+        assert!((end_x - 80.6).abs() < 1e-3, "x unsnapped: {end_x}");
+        for y in [start_y, end_y] {
+            assert!((y - 51.0).abs() < 1e-3, "horizontal segment snapped: {y}");
+        }
     }
 
     #[test]
@@ -2223,6 +2493,7 @@ mod tests {
                 right: 256.0,
                 bottom: 256.0,
             },
+            step: super::BlendStep::Direct,
             vertices: Vec::new(),
             batch_starts: Vec::new(),
         };
