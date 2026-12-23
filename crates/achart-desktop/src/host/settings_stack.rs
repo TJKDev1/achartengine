@@ -4,8 +4,9 @@
 //! For a node of plugin P owned by chart C in window W, the stack is, from the bottom: P's
 //! defaults, the workspace's copy of your defaults for P, the workspace's values for P, W's, C's,
 //! the preset the node follows and the node's own. Each layer except the base and preset has
-//! variants for C's timeframe, its symbol and both, just above it in that order. A node owned by a window skips C and every variant,
-//! and one with no owner skips W too. A series resolves the same way by its owner:
+//! variants for C's timeframe, its symbol and both, just above it in that order, but none for a
+//! symbol or timeframe C doesn't have. A node owned by a window skips C and every variant, and
+//! one with no owner skips W too. A series resolves the same way by its owner:
 //! [`LayerScope::owner_chain`] gives the chain for both.
 //!
 //! A node's own layer holds the values the rest of its stack doesn't give it, so an edit of
@@ -120,6 +121,28 @@ impl From<&DefaultsVariant> for Variant {
             },
         }
     }
+}
+
+/// The variants for what `chart` shows, from the broadest. A chart with no symbol or no timeframe,
+/// such as one of a plugin's sample data, has none for the part it lacks.
+fn variants_of(chart: &ChartState) -> Vec<Variant> {
+    let ChartState {
+        symbol, timeframe, ..
+    } = chart;
+    let mut variants = vec![Variant::All];
+    if !timeframe.is_empty() {
+        variants.push(Variant::Timeframe(timeframe.clone()));
+    }
+    if !symbol.is_empty() {
+        variants.push(Variant::Symbol(symbol.clone()));
+    }
+    if !symbol.is_empty() && !timeframe.is_empty() {
+        variants.push(Variant::Both {
+            symbol: symbol.clone(),
+            timeframe: timeframe.clone(),
+        });
+    }
+    variants
 }
 
 /// A node or a series, whose settings resolve from a stack.
@@ -1084,20 +1107,7 @@ impl Host {
             Some(Owner::Chart(chart)) => chart_of(chart),
             Some(Owner::Window(_) | Owner::Node(_)) | None => None,
         };
-        let variants = chart.map_or_else(
-            || vec![Variant::All],
-            |state| {
-                vec![
-                    Variant::All,
-                    Variant::Timeframe(state.timeframe.clone()),
-                    Variant::Symbol(state.symbol.clone()),
-                    Variant::Both {
-                        symbol: state.symbol.clone(),
-                        timeframe: state.timeframe.clone(),
-                    },
-                ]
-            },
-        );
+        let variants = chart.map_or_else(|| vec![Variant::All], variants_of);
         let scopes = std::iter::once(TargetScope::Defaults)
             .chain(chain.into_iter().rev().map(target_scope))
             .chain(preset)

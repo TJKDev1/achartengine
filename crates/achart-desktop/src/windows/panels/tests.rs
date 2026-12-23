@@ -14,7 +14,7 @@ use crate::host::Estimate;
 use achart_draw::theme::{ColorToken, LengthToken, Mode, Theme};
 use achart_draw::{Command, Paint, Point, Rect};
 use achart_host::read_manifest;
-use achart_view::{Chart, PaneLayout};
+use achart_view::{Chart, ChartRange, PaneLayout};
 use winit::dpi::LogicalSize;
 
 use super::{
@@ -320,7 +320,7 @@ impl App {
         let new = NewChart {
             view: ChartView::new(),
             chart: Chart {
-                viewport: None,
+                range: ChartRange::All,
                 panes: PaneLayout::default(),
                 link: None,
             },

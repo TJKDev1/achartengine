@@ -10,8 +10,8 @@ use alloc::vec::Vec;
 
 use achart_core::{DrawingPlacement, Timestamp, WindowId};
 use achart_view::{
-    AxisId, AxisMargins, AxisScale, AxisSide, ChartId, ChartLayout, Pane, PaneId, PaneLayout, Span,
-    Viewport, YAxis, YRange,
+    AxisId, AxisMargins, AxisScale, AxisSide, ChartId, ChartLayout, ChartRange, Latest, Pane,
+    PaneId, PaneLayout, Span, Viewport, YAxis, YRange,
 };
 
 use super::{BASE, clean, read_clean, with, written_workspace};
@@ -26,7 +26,7 @@ const CHART_0_VIEWPORT: &str = r#""viewport": {
               }"#;
 
 /// Looks up `chart`'s viewport inside `window`'s layout in `workspace`.
-fn chart_viewport(workspace: &Workspace, window: u64, chart: u64) -> Option<Viewport> {
+fn chart_range(workspace: &Workspace, window: u64, chart: u64) -> ChartRange {
     workspace
         .windows
         .iter()
@@ -37,7 +37,7 @@ fn chart_viewport(workspace: &Workspace, window: u64, chart: u64) -> Option<View
         .unwrap()
         .chart(ChartId(chart))
         .unwrap()
-        .viewport
+        .range
 }
 
 /// [`written_workspace`]'s JSON with chart 0's viewport replaced by `viewport`.
@@ -50,7 +50,7 @@ fn version_7_with_viewport(viewport: &str) -> String {
     text.replacen(CHART_0_VIEWPORT, &format!(r#""viewport": {viewport}"#), 1)
 }
 
-/// Bad viewport objects in version 7: the JSON, the warning's path, the problem and the case.
+/// Bad viewport objects: the JSON, the warning's path, the problem and the case.
 const BAD_VIEWPORTS: &[(&str, &str, ViewportProblem, &str)] = &[
     (
         r#"{"start": 2, "end": 2, "y": "auto"}"#,
@@ -184,7 +184,11 @@ fn bad_viewport_values_read_as_none_with_warning_in_version_7() {
             }],
             "{case}"
         );
-        assert_eq!(chart_viewport(&read.workspace, 4, 0), None, "{case}");
+        assert_eq!(
+            chart_range(&read.workspace, 4, 0),
+            ChartRange::All,
+            "{case}"
+        );
         assert_eq!(
             read.workspace.graph, expected_workspace.graph,
             "{case}: graph stays intact"
@@ -199,8 +203,8 @@ fn bad_viewport_values_read_as_none_with_warning_in_version_7() {
         );
         let round_trip = read_clean(&read.workspace.to_json());
         assert_eq!(
-            chart_viewport(&round_trip, 4, 0),
-            None,
+            chart_range(&round_trip, 4, 0),
+            ChartRange::All,
             "{case}: saved again with null viewport and no warnings"
         );
     }
@@ -223,9 +227,54 @@ fn valid_extreme_viewports_load_without_warnings() {
     for (viewport, expected, case) in cases {
         let workspace = read_clean(&version_7_with_viewport(viewport));
         assert_eq!(
-            chart_viewport(&workspace, 4, 0),
-            Some(expected),
+            chart_range(&workspace, 4, 0),
+            ChartRange::Fixed(expected),
             "{case}: viewport loads identically"
+        );
+    }
+}
+
+#[test]
+fn the_newest_rows_at_a_bar_width_save_and_open() {
+    let mut workspace = written_workspace();
+    let latest = ChartRange::Latest(Latest::new(7.5, 4.0).unwrap());
+    let layout = workspace.windows[0].layout.as_mut().unwrap();
+    layout.chart_mut(ChartId(0)).unwrap().range = latest;
+    let text = workspace.to_json();
+    let written = r#""viewport": {
+                "bar_width": 7.5,
+                "room": 4.0
+              }"#;
+    assert!(text.contains(written), "{text}");
+    assert_eq!(chart_range(&read_clean(&text), 4, 0), latest);
+}
+
+#[test]
+fn a_bad_bar_width_or_room_shows_every_row_with_a_warning() {
+    const NODE: &str = "layouts[0].layout.children[0].node.viewport";
+    let (width, room) = ("a number above zero", "a number, at least zero");
+    let cases = [
+        (r#"{"bar_width": 0, "room": 4}"#, "bar_width", width),
+        (r#"{"bar_width": "7", "room": 4}"#, "bar_width", width),
+        (r#"{"bar_width": 7, "room": -1}"#, "room", room),
+        (r#"{"bar_width": 7}"#, "room", room),
+    ];
+    for (viewport, field, expected) in cases {
+        let read = Workspace::from_json(&version_7_with_viewport(viewport)).unwrap();
+        assert_eq!(
+            chart_range(&read.workspace, 4, 0),
+            ChartRange::All,
+            "{viewport}"
+        );
+        assert_eq!(
+            read.warnings,
+            [ReadWarning::Viewport {
+                window: WindowId(4),
+                chart: ChartId(0),
+                path: format!("{NODE}.{field}"),
+                reason: ViewportProblem::Field { expected },
+            }],
+            "{viewport}"
         );
     }
 }
@@ -236,11 +285,11 @@ fn multiple_charts_keep_valid_viewports_and_report_bad_ones_in_order() {
     let mut fixed = Viewport::new(Timestamp(100), Timestamp(200)).unwrap();
     fixed.y = YRange::Fixed(Span::new(10.0, 20.0));
     let layout = workspace.windows[0].layout.as_mut().unwrap();
-    layout.chart_mut(ChartId(0)).unwrap().viewport =
-        Some(Viewport::new(Timestamp(10), Timestamp(20)).unwrap());
-    layout.chart_mut(ChartId(2)).unwrap().viewport = Some(fixed);
-    layout.chart_mut(ChartId(3)).unwrap().viewport =
-        Some(Viewport::new(Timestamp(30), Timestamp(40)).unwrap());
+    layout.chart_mut(ChartId(0)).unwrap().range =
+        ChartRange::Fixed(Viewport::new(Timestamp(10), Timestamp(20)).unwrap());
+    layout.chart_mut(ChartId(2)).unwrap().range = ChartRange::Fixed(fixed);
+    layout.chart_mut(ChartId(3)).unwrap().range =
+        ChartRange::Fixed(Viewport::new(Timestamp(30), Timestamp(40)).unwrap());
 
     let before = workspace.to_json();
     let text = before
@@ -249,18 +298,18 @@ fn multiple_charts_keep_valid_viewports_and_report_bad_ones_in_order() {
     assert_ne!(text, before, "both viewports were damaged");
     let read = Workspace::from_json(&text).unwrap();
     assert_eq!(
-        chart_viewport(&read.workspace, 4, 0),
-        None,
+        chart_range(&read.workspace, 4, 0),
+        ChartRange::All,
         "inverted chart 0 reads as None"
     );
     assert_eq!(
-        chart_viewport(&read.workspace, 4, 2),
-        Some(fixed),
+        chart_range(&read.workspace, 4, 2),
+        ChartRange::Fixed(fixed),
         "valid chart 2 keeps its viewport"
     );
     assert_eq!(
-        chart_viewport(&read.workspace, 4, 3),
-        None,
+        chart_range(&read.workspace, 4, 3),
+        ChartRange::All,
         "equal chart 3 reads as None"
     );
     assert_eq!(
@@ -352,7 +401,11 @@ fn versions_1_to_3_keep_the_chart_and_panes_on_a_bad_viewport() {
                 .unwrap()
                 .chart(ChartId(0))
                 .unwrap();
-            assert_eq!(chart.viewport, None, "version {version}, {case}: viewport");
+            assert_eq!(
+                chart.range,
+                ChartRange::All,
+                "version {version}, {case}: viewport"
+            );
             assert_eq!(chart.panes, saved_panes, "version {version}, {case}: panes");
             assert_eq!(
                 read.workspace.graph.drawings[0].placement,
@@ -384,18 +437,18 @@ fn version_4_adopts_chart_ids_for_bad_viewport_warnings() {
         );
     let read = Workspace::from_json(&text).unwrap();
     assert_eq!(
-        chart_viewport(&read.workspace, 0, 0),
-        Some(Viewport::new(Timestamp(0), Timestamp(3_600_000_000_000)).unwrap()),
+        chart_range(&read.workspace, 0, 0),
+        ChartRange::Fixed(Viewport::new(Timestamp(0), Timestamp(3_600_000_000_000)).unwrap()),
         "chart 0 keeps its valid viewport"
     );
     assert_eq!(
-        chart_viewport(&read.workspace, 0, 1),
-        None,
+        chart_range(&read.workspace, 0, 1),
+        ChartRange::All,
         "chart 1's empty range reads as None"
     );
     assert_eq!(
-        chart_viewport(&read.workspace, 0, 2),
-        None,
+        chart_range(&read.workspace, 0, 2),
+        ChartRange::All,
         "chart 2's bad y reads as None"
     );
     assert_eq!(
@@ -424,13 +477,13 @@ fn version_5_adopts_chart_ids_and_keeps_valid_viewports() {
     let text = with(r#""end": 9"#, r#""end": 5"#);
     let read = Workspace::from_json(&text).unwrap();
     assert_eq!(
-        chart_viewport(&read.workspace, 2, 0),
-        Some(Viewport::new(Timestamp(0), Timestamp(1)).unwrap()),
+        chart_range(&read.workspace, 2, 0),
+        ChartRange::Fixed(Viewport::new(Timestamp(0), Timestamp(1)).unwrap()),
         "first chart keeps its valid viewport"
     );
     assert_eq!(
-        chart_viewport(&read.workspace, 2, 1),
-        None,
+        chart_range(&read.workspace, 2, 1),
+        ChartRange::All,
         "second chart's empty viewport reads as None"
     );
     assert_eq!(
@@ -446,13 +499,13 @@ fn version_5_adopts_chart_ids_and_keeps_valid_viewports() {
     let inverted = with(r#""end": 1"#, r#""end": 0"#);
     let read = Workspace::from_json(&inverted).unwrap();
     assert_eq!(
-        chart_viewport(&read.workspace, 2, 0),
-        None,
+        chart_range(&read.workspace, 2, 0),
+        ChartRange::All,
         "first chart reads as None"
     );
     assert_eq!(
-        chart_viewport(&read.workspace, 2, 1),
-        Some(Viewport::new(Timestamp(5), Timestamp(9)).unwrap()),
+        chart_range(&read.workspace, 2, 1),
+        ChartRange::Fixed(Viewport::new(Timestamp(5), Timestamp(9)).unwrap()),
         "second chart keeps its valid viewport"
     );
     assert_eq!(
@@ -495,18 +548,18 @@ fn version_6_maps_warnings_for_paired_and_fresh_charts_in_key_order() {
         "shells": {}}"#;
     let read = Workspace::from_json(text).unwrap();
     assert_eq!(
-        chart_viewport(&read.workspace, 1, 8),
-        Some(Viewport::new(Timestamp(1), Timestamp(2)).unwrap()),
+        chart_range(&read.workspace, 1, 8),
+        ChartRange::Fixed(Viewport::new(Timestamp(1), Timestamp(2)).unwrap()),
         "window 1's valid viewport stays"
     );
     assert_eq!(
-        chart_viewport(&read.workspace, 2, 3),
-        None,
+        chart_range(&read.workspace, 2, 3),
+        ChartRange::All,
         "paired chart 3 reads as None"
     );
     assert_eq!(
-        chart_viewport(&read.workspace, 4, 9),
-        None,
+        chart_range(&read.workspace, 4, 9),
+        ChartRange::All,
         "fresh chart 9 reads as None"
     );
     assert_eq!(
@@ -538,8 +591,8 @@ fn layout_from_json_reads_a_bad_viewport_as_none() {
         "link": null}"#;
     let layout = layout_from_json(text).unwrap();
     assert_eq!(
-        layout.chart(ChartId(4)).unwrap().viewport,
-        None,
+        layout.chart(ChartId(4)).unwrap().range,
+        ChartRange::All,
         "an inverted viewport reads as None"
     );
     let non_object = r#"{"chart": 4, "viewport": [],
@@ -561,7 +614,7 @@ fn layout_from_json_reads_a_bad_viewport_as_none() {
     let empty_layout = ChartLayout::single(
         ChartId(4),
         achart_view::Chart {
-            viewport: None,
+            range: ChartRange::All,
             panes: PaneLayout::default(),
             link: None,
         },

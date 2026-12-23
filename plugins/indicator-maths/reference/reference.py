@@ -6,15 +6,22 @@ no code with the kernels. `None` is a missing value, written as an empty cell.
 """
 
 import csv
+import math
 import random
+from decimal import Decimal, getcontext
 from fractions import Fraction
 from pathlib import Path
+
+# Digits kept by the square roots, which have no exact fraction.
+getcontext().prec = 50
 
 BAR_COUNT = 60
 # Bars with every field missing: one before the first windows are full, and a gap of two later.
 MISSING_BARS = {3, 30, 31}
 # A bar that has prices but no volume.
 MISSING_VOLUME = 45
+# The first bars of VWAP's anchor periods. One is inside the gap.
+PERIOD_STARTS = {0, 17, 31, 50}
 
 
 def make_bars():
@@ -70,12 +77,213 @@ def spread(values, series):
     return [None if value is None else next(values) for value in series]
 
 
+def rma(series, length):
+    known = [value for value in series if value is not None]
+    averages = [None] * (length - 1)
+    for index in range(length - 1, len(known)):
+        if index == length - 1:
+            averages.append(mean(known[:length]))
+        else:
+            averages.append((known[index] + (length - 1) * averages[-1]) / length)
+    return spread(averages, series)
+
+
+def wma(series, length):
+    def weighted_mean(values):
+        weights = range(1, length + 1)
+        return sum(w * v for w, v in zip(weights, values)) / Fraction(sum(weights))
+
+    return over_windows(series, length, weighted_mean)
+
+
+def combine(function, *series):
+    """`function` of each bar's values, or None where one is missing or it divides by 0."""
+
+    def at_bar(values):
+        try:
+            return None if None in values else function(*values)
+        except ZeroDivisionError:
+            return None
+
+    return [at_bar(values) for values in zip(*series)]
+
+
+def total(series, length):
+    return over_windows(series, length, sum)
+
+
+def vwma(src, volume, length):
+    weighted = combine(lambda s, v: s * v, src, volume)
+    return combine(lambda w, v: w / v, total(weighted, length), total(volume, length))
+
+
+def hma(series, length):
+    half, full = wma(series, length // 2), wma(series, length)
+    difference = combine(lambda half, full: 2 * half - full, half, full)
+    return wma(difference, math.isqrt(length))
+
+
+def vwap(src, volume, starts):
+    means = []
+    for index, (price, weight) in enumerate(zip(src, volume)):
+        first = max(start for start in starts if start <= index)
+        period = list(zip(src, volume))[first : index + 1]
+        period = [(s, v) for s, v in period if s is not None and v is not None]
+        traded = sum(v for _, v in period)
+        missing = price is None or weight is None or traded == 0
+        means.append(None if missing else sum(s * v for s, v in period) / traded)
+    return means
+
+
+def change(series, length):
+    return over_windows(series, length + 1, lambda values: values[-1] - values[0])
+
+
+def linreg(series, length, offset):
+    def height(ys):
+        xs = range(length)
+        slope = Fraction(
+            length * sum(x * y for x, y in zip(xs, ys)) - sum(xs) * sum(ys),
+            length * sum(x * x for x in xs) - sum(xs) ** 2,
+        )
+        intercept = (sum(ys) - slope * sum(xs)) / length
+        return intercept + slope * (length - 1 - offset)
+
+    return over_windows(series, length, height)
+
+
+def bars_since(conditions):
+    counts = []
+    for index in range(len(conditions)):
+        true_bars = [bar for bar in range(index + 1) if conditions[bar]]
+        counts.append(Fraction(index - true_bars[-1]) if true_bars else None)
+    return counts
+
+
+def later(series, bars):
+    """`series` moved `bars` bars later."""
+    return [None] * bars + series[: len(series) - bars]
+
+
+def rsi(series, length):
+    known = [value for value in series if value is not None]
+    changes = [b - a for a, b in zip(known, known[1:])]
+    gains = rma([max(change, 0) for change in changes], length)
+    losses = rma([max(-change, 0) for change in changes], length)
+    # gain / (gain + loss) is the same number as 1 - 1 / (1 + gain / loss).
+    shares = combine(lambda gain, loss: 100 * gain / (gain + loss), gains, losses)
+    return spread([None, *shares], series)
+
+
+def stoch(high, low, close, length, k, d):
+    top, bottom = over_windows(high, length, max), over_windows(low, length, min)
+    place = combine(lambda c, t, b: 100 * (c - b) / (t - b), close, top, bottom)
+    return sma(place, k), sma(sma(place, k), d)
+
+
+def macd(series, fast, slow, signal):
+    difference = combine(lambda f, s: f - s, ema(series, fast), ema(series, slow))
+    smoothed = ema(difference, signal)
+    return difference, smoothed, combine(lambda m, s: m - s, difference, smoothed)
+
+
+def cci(series, length):
+    def index(values):
+        distance = mean([abs(value - mean(values)) for value in values])
+        return (values[-1] - mean(values)) / (Fraction(15, 1000) * distance)
+
+    return over_windows(series, length, index)
+
+
+def mfi(high, low, close, volume, length):
+    price = combine(lambda h, l, c: (h + l + c) / 3, high, low, close)
+    before = later(price, 1)
+    rising = combine(lambda p, q, v: p * v if p > q else 0, price, before, volume)
+    falling = combine(lambda p, q, v: p * v if p < q else 0, price, before, volume)
+    return combine(lambda r, f: 100 * r / (r + f), total(rising, length), total(falling, length))
+
+
+def roc(series, length):
+    return over_windows(series, length + 1, lambda values: 100 * (values[-1] / values[0] - 1))
+
+
+def true_range(high, low, close):
+    ranges = []
+    for h, l, before in zip(high, low, later(close, 1)):
+        if h is None:
+            ranges.append(None)
+        elif before is None:
+            ranges.append(h - l)
+        else:
+            ranges.append(max(h, before) - min(l, before))
+    return ranges
+
+
+def atr(high, low, close, length):
+    return rma(true_range(high, low, close), length)
+
+
+def stdev(series, length):
+    def deviation(values):
+        variance = mean([(value - mean(values)) ** 2 for value in values])
+        return Fraction((Decimal(variance.numerator) / variance.denominator).sqrt())
+
+    return over_windows(series, length, deviation)
+
+
+def bands(mid, distance, mult):
+    """The columns `upper`, `mid` and `lower`."""
+    return (
+        combine(lambda m, d: m + mult * d, mid, distance),
+        mid,
+        combine(lambda m, d: m - mult * d, mid, distance),
+    )
+
+
+def donchian(high, low, length):
+    top, bottom = over_windows(high, length, max), over_windows(low, length, min)
+    return top, combine(lambda t, b: (t + b) / 2, top, bottom), bottom
+
+
+def named(prefix, names, columns):
+    return {f"{prefix}_{name}": column for name, column in zip(names, columns)}
+
+
+BANDS = ["upper", "mid", "lower"]
+
+
 def reference_columns(bars):
     """Each column of values.csv after the bars, by name."""
-    _, _, _, close, _ = map(list, zip(*bars))
+    open_, high, low, close, volume = map(list, zip(*bars))
+    # Only rises of more than 1, so the count gets past a bar or two.
+    rose = [None not in (o, c) and c > o + 1 for o, c in zip(open_, close)]
     return {
+        "starts_period": [Fraction(index in PERIOD_STARTS) for index in range(len(bars))],
         "sma_5": sma(close, 5),
         "ema_5": ema(close, 5),
+        "rma_5": rma(close, 5),
+        "wma_5": wma(close, 5),
+        "vwma_5": vwma(close, volume, 5),
+        "hma_9": hma(close, 9),
+        "vwap": vwap(close, volume, PERIOD_STARTS),
+        "highest_5": over_windows(close, 5, max),
+        "lowest_5": over_windows(close, 5, min),
+        "sum_5": total(close, 5),
+        "change_3": change(close, 3),
+        "linreg_6_0": linreg(close, 6, 0),
+        "linreg_6_2": linreg(close, 6, 2),
+        "bars_since_rose": bars_since(rose),
+        "rsi_5": rsi(close, 5),
+        **named("stoch", ["k", "d"], stoch(high, low, close, 5, 2, 3)),
+        **named("macd", ["macd", "signal", "hist"], macd(close, 3, 7, 4)),
+        "cci_5": cci(close, 5),
+        "mfi_5": mfi(high, low, close, volume, 5),
+        "roc_3": roc(close, 3),
+        "atr_5": atr(high, low, close, 5),
+        "stdev_5": stdev(close, 5),
+        **named("bbands", BANDS, bands(sma(close, 5), stdev(close, 5), 2)),
+        **named("keltner", BANDS, bands(ema(close, 6), atr(high, low, close, 4), 2)),
+        **named("donchian", BANDS, donchian(high, low, 5)),
     }
 
 

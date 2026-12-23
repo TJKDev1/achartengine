@@ -329,7 +329,7 @@ x86_64 counts.
 #411 adds a `bench` job to CI. It runs on pull requests that change code (`scripts/ci-changes.sh`),
 on `ubuntu-latest`, with Valgrind from the runner's packages and `gungraun-runner` at the version
 `Cargo.lock` pins. It counts the commit CI checks out for a PR, GitHub's merge of the PR into its
-base (`refs/pull/N/merge`), against `github.event.pull_request.base.sha`. It builds and runs the
+base (`refs/pull/N/merge`), against that merge's first parent. It builds and runs the
 counts at the base with `--save-baseline=main`, then at the merge with `--baseline=main`, in the
 same checkout so that cargo rebuilds only the crates that changed.
 

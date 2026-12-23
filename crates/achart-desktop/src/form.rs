@@ -33,7 +33,8 @@ pub struct FormContext<'a> {
     /// The form, from [`Host::settings_form`](crate::Host::settings_form) or
     /// [`Preferences::pages`](crate::Preferences::pages).
     pub form: &'a SettingsForm<'a>,
-    /// What the form is for, such as the plugin's name.
+    /// What the form is for, such as the plugin's name. [`draw_in`](SettingsScreen::draw_in)
+    /// doesn't show it, because the app's page has its own title.
     pub title: &'a str,
     /// Each layer of the stack the form was built from, from the bottom, named as
     /// [`target_label`] names them: the targets the user may pick. Empty for a form of one
@@ -81,6 +82,11 @@ pub struct FormFrame {
     /// The focused text field and its caret, in the window's pixels, where the input method's
     /// window goes.
     pub text_area: Option<TextArea>,
+    /// The height the form takes, in pixels, up to the height it was given, which it fills once
+    /// it scrolls. An app that [draws a short form in its page](SettingsScreen::draw_in) can put
+    /// something right below it. For [`draw`](SettingsScreen::draw), it is the height inside the
+    /// panel's padding.
+    pub height: f32,
 }
 
 /// What an input event did to a settings form.
@@ -130,6 +136,18 @@ struct Kept {
     refused: BTreeMap<String, Problem>,
     /// The target the drafts were typed for, so another target's form starts without them.
     target: usize,
+    /// What the last draw put around the fields, which input lays out the same way.
+    chrome: Chrome,
+}
+
+/// What a form draws around its fields.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Chrome {
+    /// A panel with the title, the target picker and the advanced switch, for a form on its own.
+    #[default]
+    Panel,
+    /// Nothing: the form is part of an app's page, and the app draws the title and the controls.
+    Page,
 }
 
 /// What a form's widgets send.
@@ -175,6 +193,15 @@ impl SettingsScreen {
         self.kept.advanced
     }
 
+    /// Shows or hides the advanced fields, for an app that [draws the form in its
+    /// page](Self::draw_in) and has its own control for them.
+    ///
+    /// Pass the press on that control to [`input`](Self::input) too, before this: a press outside
+    /// the form leaves the field the user was typing in, which sends its value.
+    pub fn set_advanced(&mut self, shown: bool) {
+        self.kept.advanced = shown;
+    }
+
     /// The form of `context` in a window of `size`, centred as the trust screens are, with the
     /// colours and lengths of `theme` and its text measured by `measure`, such as
     /// [`Host::measurer`](crate::Host::measurer).
@@ -185,33 +212,79 @@ impl SettingsScreen {
         size: LogicalSize<u32>,
         measure: &dyn Measure,
     ) -> FormFrame {
-        self.kept.follow(context.target);
+        self.kept.chrome = Chrome::Panel;
         let panel = panel_rect(theme, size);
-        let inner = inside(theme, panel);
+        let mut frame = self.draw_widgets(context, theme, inside(theme, panel), measure);
+        let behind = [
+            fill(panel, ColorToken::Surface1),
+            outline(panel, ColorToken::Border),
+        ];
+        frame.commands.splice(0..0, behind);
+        frame
+    }
+
+    /// The form of `context` as part of an app's page: only the sections and their fields, in
+    /// `area` of the window, on whatever the app drew there. The app draws the title, the target
+    /// picker and a control for the advanced fields, which [`set_advanced`](Self::set_advanced)
+    /// shows. A layer that can't be edited still says why above the fields.
+    ///
+    /// The fields line up with the edges of `area`, so a focus ring there reaches a few pixels
+    /// past them. What doesn't fit the height scrolls, so give the form all the height the page
+    /// has for it. A dropdown's list may reach past `area` when it fits neither above nor below
+    /// its button, so draw the form after the rest of the page and pass it every pointer event.
+    pub fn draw_in(
+        &mut self,
+        context: &FormContext<'_>,
+        theme: &Theme,
+        area: Rect,
+        measure: &dyn Measure,
+    ) -> FormFrame {
+        self.kept.chrome = Chrome::Page;
+        // The widgets keep room for a focus ring at the edges of the form, and again at those of
+        // its scroll area, so the form is drawn this much larger than `area` on each side.
+        let margin = 2.0 * theme.length(LengthToken::FocusWidth).max(0.0);
+        let around = Rect {
+            x: area.x - margin,
+            y: area.y - margin,
+            width: area.width + 2.0 * margin,
+            height: area.height + 2.0 * margin,
+        };
+        let mut frame = self.draw_widgets(context, theme, around, measure);
+        frame.height = (frame.height - 2.0 * margin).max(0.0);
+        frame
+    }
+
+    /// The form's widgets in `inner` of the window, clipped to it.
+    fn draw_widgets(
+        &mut self,
+        context: &FormContext<'_>,
+        theme: &Theme,
+        inner: Rect,
+        measure: &dyn Measure,
+    ) -> FormFrame {
+        self.kept.follow(context.target);
         self.origin = (inner.x, inner.y);
-        self.height = inner.height;
+        // The scroll area sits inside the room the widgets keep for a focus ring.
+        let ring = theme.length(LengthToken::FocusWidth).max(0.0);
+        self.height = (inner.height - 2.0 * ring).max(0.0);
         let lengths = Lengths::from_theme(theme);
-        let tree = tree(context, &self.kept, inner.height);
         let area = Area {
             width: inner.width,
             height: inner.height,
             focused: true,
         };
+        let tree = tree(context, &self.kept, self.height);
         let frame = self.ui.view(&tree, area, &lengths, measure);
-        let mut commands = vec![
-            fill(panel, ColorToken::Surface1),
-            outline(panel, ColorToken::Border),
-            Command::Clip {
-                offset: Point::new(self.origin.0, self.origin.1),
-                rect: Rect {
-                    x: 0.0,
-                    y: 0.0,
-                    width: inner.width,
-                    height: inner.height,
-                },
-                commands: frame.commands,
+        let mut commands = vec![Command::Clip {
+            offset: Point::new(self.origin.0, self.origin.1),
+            rect: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: inner.width,
+                height: inner.height,
             },
-        ];
+            commands: frame.commands,
+        }];
         if let Some(popover) = frame.popover {
             commands.extend(translated(popover.commands, self.origin.0, self.origin.1));
         }
@@ -226,11 +299,12 @@ impl SettingsScreen {
                 field: moved(area.field),
                 caret: moved(area.caret),
             }),
+            height: frame.height,
         }
     }
 
-    /// Applies `input`, in the window's pixels, to the form as [`draw`](Self::draw) last drew
-    /// it, and returns the changes the user asked for.
+    /// Applies `input`, in the window's pixels, to the form as [`draw`](Self::draw) or
+    /// [`draw_in`](Self::draw_in) last drew it, and returns the changes the user asked for.
     pub fn input(
         &mut self,
         context: &FormContext<'_>,
@@ -470,8 +544,8 @@ fn entries<'f, 'a>(form: &'f SettingsForm<'a>) -> impl Iterator<Item = &'f FormE
     form.sections.iter().flat_map(|section| &section.entries)
 }
 
-/// The form's tree: a scroll area `height` pixels tall holding the title, the target picker,
-/// the advanced switch, and a grid of each section's fields.
+/// The form's tree: a scroll area `height` pixels tall holding its [`header`] and a grid of
+/// each section's fields.
 fn tree<'f>(context: &'f FormContext<'_>, kept: &'f Kept, height: f32) -> Widget<'f, Message<'f>> {
     let form = context.form;
     let editable = form.target == TargetState::Editable;
@@ -503,11 +577,32 @@ fn tree<'f>(context: &'f FormContext<'_>, kept: &'f Kept, height: f32) -> Widget
     })
 }
 
-/// What the form shows above its fields: the title, the target picker and the advanced
-/// switch when there is more than one target or an advanced field, and why the target can't
-/// be edited if it can't.
+/// What the form shows above its fields: in a panel of its own, the title and the controls, and
+/// in either case a note saying why the target can't be edited, if it can't.
 fn header<'f>(context: &'f FormContext<'_>, kept: &'f Kept) -> Vec<Widget<'f, Message<'f>>> {
-    let mut column = vec![Widget::styled(context.title, TextStyle::Heading)];
+    let mut column = Vec::new();
+    if kept.chrome == Chrome::Panel {
+        column.push(Widget::styled(context.title, TextStyle::Heading));
+        let controls = header_controls(context, kept);
+        if !controls.is_empty() {
+            column.push(stack(Axis::Row, Gap::Medium, controls));
+        }
+    }
+    let note = match context.form.target {
+        TargetState::Editable => None,
+        TargetState::Newer(_) => Some("Needs a newer version of the plugin"),
+        TargetState::Unreadable => Some("Can't read this layer"),
+    };
+    column.extend(note.map(|note| Widget::styled(note, TextStyle::Warning)));
+    column
+}
+
+/// The target picker if there are targets, and the advanced switch if there is an
+/// advanced field.
+fn header_controls<'f>(
+    context: &'f FormContext<'_>,
+    kept: &'f Kept,
+) -> Vec<Widget<'f, Message<'f>>> {
     let mut controls = Vec::new();
     if !context.targets.is_empty() {
         controls.push(Widget::Dropdown(Choices {
@@ -532,16 +627,7 @@ fn header<'f>(context: &'f FormContext<'_>, kept: &'f Kept) -> Vec<Widget<'f, Me
             on_toggle: Some(Handler::new(Message::Advanced)),
         }));
     }
-    if !controls.is_empty() {
-        column.push(stack(Axis::Row, Gap::Medium, controls));
-    }
-    let note = match context.form.target {
-        TargetState::Editable => None,
-        TargetState::Newer(_) => Some("Needs a newer version of the plugin"),
-        TargetState::Unreadable => Some("Can't read this layer"),
-    };
-    column.extend(note.map(|note| Widget::styled(note, TextStyle::Warning)));
-    column
+    controls
 }
 
 /// The cells of `entry`'s row of the grid: its label, its control, and its reset or where its

@@ -154,8 +154,8 @@ fn a_dash_of_length_0_is_a_dot_as_wide_as_the_line() {
     );
     assert_eq!(
         (left, right, top, bottom),
-        (14.0, 18.0, 62.0, 66.0),
-        "4 pixels across"
+        (13.5, 18.5, 61.5, 66.5),
+        "4 pixels across, and half a pixel of fading around them"
     );
     assert!(
         vertices
@@ -243,7 +243,7 @@ fn a_polyline_keeps_its_phase_off_the_surface() {
     assert_eq!(
         spans,
         [(-6.0, 0.0), (0.0, 2.0), (8.0, 16.0), (22.0, 30.0)],
-        "a dash across a corner is drawn on both sides of it"
+        "one dash runs over a point, with sharp ends"
     );
 }
 
@@ -321,7 +321,8 @@ fn a_dot_is_a_round_polygon_around_its_centre() {
             ((b.0 - a.0) * (c.1 - a.1) - (c.0 - a.0) * (b.1 - a.1)) / 2.0
         })
         .sum();
-    assert!((area - 12.0).abs() < 1e-3, "{area}");
+    // 2 pixels, and half a pixel more to fade over.
+    assert!((area - 3.0 * 2.5 * 2.5).abs() < 1e-3, "{area}");
 }
 
 #[test]
@@ -396,7 +397,11 @@ fn dashes_and_dots_scale_with_scale_factor() {
     let xs = verts.iter().map(|vertex| pixels(vertex).0);
     let left = xs.clone().fold(f32::MAX, f32::min);
     let right = xs.fold(f32::MIN, f32::max);
-    assert_eq!((left, right), (28.0, 36.0), "8 device px dot centred at 32");
+    assert_eq!(
+        (left, right),
+        (27.5, 36.5),
+        "8 device px dot centred at 32, and the pixel it fades over"
+    );
     // MIN_PERIOD is checked in logical pixels, matching Canvas2D at scale 2.
     let fine = segments(stroke(1.0, &[1.0, 0.5]), &[[(0.0, 32.0), (40.0, 32.0)]]);
     assert_eq!(

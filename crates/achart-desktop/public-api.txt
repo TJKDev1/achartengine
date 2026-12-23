@@ -921,6 +921,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PaletteAddError
 pub enum achart_desktop::PaletteAdded
 pub achart_desktop::PaletteAdded::Abandoned
 pub achart_desktop::PaletteAdded::Added(achart_desktop::AddedToChart)
+pub achart_desktop::PaletteAdded::NotPreviewed
 pub achart_desktop::PaletteAdded::Previewed(achart_desktop::AddedToChart)
 impl core::clone::Clone for achart_desktop::PaletteAdded
 pub fn achart_desktop::PaletteAdded::clone(&self) -> Self
@@ -1945,6 +1946,7 @@ pub enum achart_desktop::UnloadError
 pub achart_desktop::UnloadError::InRepair
 pub achart_desktop::UnloadError::Needed(alloc::vec::Vec<achart_host::service_registry::Dependent>)
 pub achart_desktop::UnloadError::NotLoaded(alloc::string::String)
+pub achart_desktop::UnloadError::Previewing
 pub achart_desktop::UnloadError::RunningShell(alloc::string::String)
 impl core::clone::Clone for achart_desktop::UnloadError
 pub fn achart_desktop::UnloadError::clone(&self) -> Self
@@ -2031,6 +2033,7 @@ pub achart_desktop::WorkspaceError::Io::path: std::path::PathBuf
 pub achart_desktop::WorkspaceError::Load(achart_core::graph::saved::LoadError)
 pub achart_desktop::WorkspaceError::Newer
 pub achart_desktop::WorkspaceError::Newer::version: u64
+pub achart_desktop::WorkspaceError::Previewing
 pub achart_desktop::WorkspaceError::Read(achart_workspace::ReadError)
 pub achart_desktop::WorkspaceError::Windows(achart_workspace::WindowsError)
 impl core::error::Error for achart_desktop::WorkspaceError
@@ -2690,6 +2693,7 @@ impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_desktop::FormContext
 impl<'a> core::panic::unwind_safe::UnwindSafe for achart_desktop::FormContext<'a>
 pub struct achart_desktop::FormFrame
 pub achart_desktop::FormFrame::commands: alloc::vec::Vec<achart_draw::Command>
+pub achart_desktop::FormFrame::height: f32
 pub achart_desktop::FormFrame::text_area: core::option::Option<achart_abi::panel::TextArea>
 impl core::clone::Clone for achart_desktop::FormFrame
 pub fn achart_desktop::FormFrame::clone(&self) -> Self
@@ -3699,8 +3703,10 @@ impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PaletteKeys
 impl<'a> core::panic::unwind_safe::UnwindSafe for achart_desktop::PaletteKeys<'a>
 pub struct achart_desktop::PaletteLayer
 impl achart_desktop::PaletteLayer
+pub fn achart_desktop::PaletteLayer::after_step(&mut self, &mut achart_desktop::Windows, &mut achart_desktop::Host, &core::result::Result<(), achart_desktop::DesktopError>) -> core::result::Result<bool, achart_desktop::PaletteAddError>
 pub fn achart_desktop::PaletteLayer::apply_add(&mut self, &mut achart_desktop::Windows, &mut achart_desktop::Host, &achart_palette::view::PaletteEffect, &achart_desktop::PaletteAdd<'_>) -> core::option::Option<core::result::Result<achart_desktop::PaletteAdded, achart_desktop::PaletteAddError>>
 pub fn achart_desktop::PaletteLayer::before_outside_edit(&mut self, &mut achart_desktop::Windows, &mut achart_desktop::Host) -> core::result::Result<bool, achart_desktop::PaletteAddError>
+pub fn achart_desktop::PaletteLayer::content_revision(&self, &achart_desktop::Host) -> u64
 pub const fn achart_desktop::PaletteLayer::is_previewing(&self) -> bool
 impl achart_desktop::PaletteLayer
 pub fn achart_desktop::PaletteLayer::apply_plan(&mut self, &mut achart_desktop::Windows, &mut achart_desktop::Host, &achart_palette::view::PaletteEffect, &mut achart_desktop::PalettePlan<'_, '_>) -> core::option::Option<core::result::Result<achart_desktop::PlanRan, achart_desktop::PlanError>>
@@ -4577,8 +4583,10 @@ pub struct achart_desktop::SettingsScreen
 impl achart_desktop::SettingsScreen
 pub fn achart_desktop::SettingsScreen::advanced(&self) -> bool
 pub fn achart_desktop::SettingsScreen::draw(&mut self, &achart_desktop::FormContext<'_>, &achart_draw::theme::Theme, dpi::LogicalSize<u32>, &dyn achart_draw::text::Measure) -> achart_desktop::FormFrame
+pub fn achart_desktop::SettingsScreen::draw_in(&mut self, &achart_desktop::FormContext<'_>, &achart_draw::theme::Theme, achart_draw::Rect, &dyn achart_draw::text::Measure) -> achart_desktop::FormFrame
 pub fn achart_desktop::SettingsScreen::input(&mut self, &achart_desktop::FormContext<'_>, &achart_draw::input::Input, &achart_draw::theme::Theme, &dyn achart_draw::text::Measure) -> achart_desktop::FormResponse
 pub fn achart_desktop::SettingsScreen::new() -> Self
+pub fn achart_desktop::SettingsScreen::set_advanced(&mut self, bool)
 pub fn achart_desktop::SettingsScreen::text(&mut self, &achart_desktop::FormContext<'_>, &achart_draw::input::TextEvent, &achart_draw::theme::Theme, &dyn achart_draw::text::Measure) -> achart_desktop::FormResponse
 impl core::clone::Clone for achart_desktop::SettingsScreen
 pub fn achart_desktop::SettingsScreen::clone(&self) -> Self
@@ -5089,8 +5097,10 @@ pub fn achart_desktop::Windows::set_chart_theme(&mut self, &mut achart_desktop::
 pub fn achart_desktop::Windows::set_frame(&mut self, achart_desktop::WindowKey, achart_workspace::WindowFrame)
 pub fn achart_desktop::Windows::set_link_group(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, achart_core::chart::ChartId, core::option::Option<achart_view::layout::LinkGroup>) -> core::result::Result<bool, achart_desktop::WindowError>
 pub fn achart_desktop::Windows::set_primary_modifier(&mut self, achart_desktop::PrimaryModifier)
+pub fn achart_desktop::Windows::set_range(&mut self, achart_desktop::WindowKey, achart_core::chart::ChartId, achart_view::range::ChartRange) -> core::result::Result<bool, achart_desktop::WindowError>
 pub fn achart_desktop::Windows::set_reserved_chords(&mut self, achart_desktop::ReservedChords)
 pub fn achart_desktop::Windows::set_shell_chord(&mut self, achart_abi::commands::chord::Chord)
+pub fn achart_desktop::Windows::set_starting_range(&mut self, achart_view::range::ChartRange)
 pub fn achart_desktop::Windows::set_symbol(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, achart_core::chart::ChartId, &str) -> core::result::Result<alloc::vec::Vec<achart_desktop::SymbolChanged>, achart_desktop::WindowError>
 pub fn achart_desktop::Windows::set_theme(&mut self, achart_desktop::ThemeStack)
 pub fn achart_desktop::Windows::set_timeframe(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, achart_core::chart::ChartId, &str) -> core::result::Result<core::option::Option<alloc::string::String>, achart_desktop::WindowError>

@@ -13,7 +13,7 @@ use achart_core::{
     ChartState, Drawing, DrawingPlacement, DroppedDrawing, LayerScope, Missing, Placement,
     SeriesId, Unplaced, WindowId,
 };
-use achart_view::{AxisId, ChartId, ChartLayout, ChartLayoutError, LayoutNode, PaneId};
+use achart_view::{AxisId, ChartId, ChartLayout, ChartLayoutError, ChartRange, LayoutNode, PaneId};
 
 use super::{clean, read_clean, written_layout, written_workspace};
 use crate::{
@@ -581,7 +581,7 @@ fn a_layout_reads_back_from_its_json() {
     let root = LayoutNode::Chart {
         id: ChartId(4),
         chart: achart_view::Chart {
-            viewport: None,
+            range: ChartRange::All,
             panes: achart_view::PaneLayout::default(),
             link: None,
         },

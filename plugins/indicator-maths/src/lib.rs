@@ -29,7 +29,7 @@
 //!
 //! # Memory and work
 //!
-//! A kernel reserves its memory in `new`. Its docs say how many values its windows hold, at 16
+//! A kernel reserves its memory in `new`. Its docs say how many values its windows hold, at 8
 //! bytes each, and how many of them one `peek` or `push` reads. If they say neither, the kernel
 //! holds a few numbers and does a few operations, whatever its lengths.
 //!
@@ -42,12 +42,22 @@ extern crate alloc;
 use core::fmt;
 
 mod averages;
+mod bar;
 mod length;
 mod number;
+mod oscillators;
+mod volatility;
 mod window;
+mod windows;
 
-pub use averages::{Ema, Sma};
+pub use averages::{Ema, Hma, Rma, Sma, Vwap, VwapInput, Vwma, VwmaInput, Wma};
+pub use bar::Bar;
 pub use length::{LengthError, MAX_LENGTH};
+pub use oscillators::{Cci, Macd, MacdOutput, Mfi, Roc, Rsi, Stoch, StochOutput};
+pub use volatility::{
+    Atr, BandsOutput, Bbands, Donchian, Keltner, KeltnerInput, Stdev, true_range,
+};
+pub use windows::{BarsSince, Change, Highest, Linreg, Lowest, Sum};
 
 #[cfg(test)]
 mod test_support;

@@ -1,6 +1,6 @@
 //! What the kernels' tests share: series to feed them, and the checks every kernel must pass.
 
-use crate::Indicator;
+use crate::{Bar, Indicator, LengthError, MAX_LENGTH};
 use alloc::format;
 use alloc::vec::Vec;
 use core::{any, fmt};
@@ -33,6 +33,11 @@ impl Random {
     fn below(&mut self, n: u32) -> u32 {
         u32::try_from(self.next() % u64::from(n)).unwrap()
     }
+
+    /// A number from `least` to `least + span` with an uneven binary fraction.
+    fn uneven(&mut self, least: f64, span: u32) -> f64 {
+        least + f64::from(self.below(span * 1000)) / 999.0
+    }
 }
 
 /// `count` prices from 90 to 110 with uneven binary fractions, one in ten missing.
@@ -44,6 +49,119 @@ pub(crate) fn prices(seed: u64, count: usize) -> Vec<Option<f64>> {
             (random.below(10) > 0).then_some(price)
         })
         .collect()
+}
+
+/// `count` bars whose highs and lows lie up to 5 around their open and close. One in ten is
+/// missing, and one in ten lacks a single field.
+pub(crate) fn bars(seed: u64, count: usize) -> Vec<Bar> {
+    let mut random = Random(seed);
+    (0..count)
+        .map(|_| {
+            let (open, close) = (random.uneven(90.0, 20), random.uneven(90.0, 20));
+            let bar = Bar {
+                open: Some(open),
+                high: Some(open.max(close) + random.uneven(0.0, 5)),
+                low: Some(open.min(close) - random.uneven(0.0, 5)),
+                close: Some(close),
+                volume: Some(random.uneven(1.0, 900)),
+            };
+            match random.below(50) {
+                0..=4 => Bar::default(),
+                5 => Bar { open: None, ..bar },
+                6 => Bar { high: None, ..bar },
+                7 => Bar { low: None, ..bar },
+                8 => Bar { close: None, ..bar },
+                9 => Bar {
+                    volume: None,
+                    ..bar
+                },
+                _ => bar,
+            }
+        })
+        .collect()
+}
+
+/// The bars of `reference/values.csv`.
+pub(crate) fn reference_bars() -> Vec<Bar> {
+    let columns = ["open", "high", "low", "close", "volume"].map(reference);
+    (0..columns[0].len())
+        .map(|bar| {
+            let [open, high, low, close, volume] = [0, 1, 2, 3, 4].map(|field| columns[field][bar]);
+            Bar {
+                open,
+                high,
+                low,
+                close,
+                volume,
+            }
+        })
+        .collect()
+}
+
+/// The mean of `values`.
+pub(crate) fn mean(values: &[f64]) -> f64 {
+    values.iter().sum::<f64>() / f64::from(u32::try_from(values.len()).unwrap())
+}
+
+/// A running average written out as a weighted sum of `first` and the values after it: the newest
+/// has weight `alpha`, each older one `1 - alpha` times the next, and `first` the weight left.
+pub(crate) fn running_average(first: f64, rest: &[f64], alpha: f64) -> f64 {
+    let mut weight_left = 1.0;
+    let mut average = 0.0;
+    for value in rest.iter().rev() {
+        average += alpha * weight_left * value;
+        weight_left *= 1.0 - alpha;
+    }
+    average + weight_left * first
+}
+
+/// The EMA at the last bar of `history`.
+pub(crate) fn ema(history: &[Option<f64>], length: u32) -> Option<f64> {
+    // A bar with a missing input has no average.
+    (*history.last()?)?;
+    let known: Vec<f64> = history.iter().copied().flatten().collect();
+    let (first, rest) = known.split_first()?;
+    Some(running_average(
+        *first,
+        rest,
+        2.0 / (f64::from(length) + 1.0),
+    ))
+}
+
+/// Wilder's average at the last bar of `history`.
+pub(crate) fn rma(history: &[Option<f64>], length: u32) -> Option<f64> {
+    (*history.last()?)?;
+    let known: Vec<f64> = history.iter().copied().flatten().collect();
+    let (first, rest) = known.split_at_checked(usize::try_from(length).unwrap())?;
+    Some(running_average(mean(first), rest, 1.0 / f64::from(length)))
+}
+
+/// The last `count` values of `history`, or `None` if there are fewer or one is missing.
+pub(crate) fn last(history: &[Option<f64>], count: usize) -> Option<Vec<f64>> {
+    let start = history.len().checked_sub(count)?;
+    history[start..].iter().copied().collect()
+}
+
+/// Checks that `new` takes lengths from `min` to [`MAX_LENGTH`], and says so when it refuses one.
+pub(crate) fn check_lengths<K>(min: u32, new: impl Fn(u32) -> Result<K, LengthError>)
+where
+    K: fmt::Debug,
+{
+    let name = any::type_name::<K>();
+    for length in [min, MAX_LENGTH] {
+        assert!(new(length).is_ok(), "{name} with {length}");
+    }
+    for got in [min.checked_sub(1), Some(MAX_LENGTH + 1)]
+        .into_iter()
+        .flatten()
+    {
+        let refused = LengthError {
+            min,
+            max: MAX_LENGTH,
+            got,
+        };
+        assert_eq!(new(got).unwrap_err(), refused, "{name} with {got}");
+    }
 }
 
 /// What `kernel` gives for each of `inputs`, checking on the way that a tick changes nothing and

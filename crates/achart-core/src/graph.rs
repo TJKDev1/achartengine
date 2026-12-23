@@ -1152,6 +1152,10 @@ impl Graph {
     /// replay from an empty graph ends with the recorded graph's history. If the step on top
     /// of this history isn't the one a recorded undo took back, the history is cleared.
     ///
+    /// A journal cut off inside a group, as a crash leaves it, replays with that group open.
+    /// Take it back with [`abandon_group`](Self::abandon_group) before using the graph, so that
+    /// what the group only tried, such as the palette's preview of a plugin, isn't kept.
+    ///
     /// # Errors
     ///
     /// The first edit that can't be applied, in which case the edits before it stay applied and

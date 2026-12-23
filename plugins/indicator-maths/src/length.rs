@@ -5,7 +5,7 @@ use core::fmt;
 
 /// The largest length a kernel takes, in bars.
 ///
-/// It bounds a kernel's memory: a window of this many values takes 160 kB.
+/// It bounds a kernel's memory: a window of this many values takes 80 kB.
 pub const MAX_LENGTH: u32 = 10_000;
 
 /// A length outside the range its kernel takes.
@@ -33,7 +33,7 @@ pub(crate) fn check(length: u32) -> Result<u32, LengthError> {
     check_from(1, length)
 }
 
-/// `length`, if it is from `min` to [`MAX_LENGTH`]. A Hull average needs a `min` of 2.
+/// `length`, if it is from `min` to [`MAX_LENGTH`].
 pub(crate) fn check_from(min: u32, length: u32) -> Result<u32, LengthError> {
     if (min..=MAX_LENGTH).contains(&length) {
         Ok(length)

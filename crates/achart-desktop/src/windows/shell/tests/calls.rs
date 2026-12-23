@@ -570,6 +570,40 @@ fn chart_link(app: &App, key: WindowKey, chart: ChartId) -> Option<LinkGroup> {
     app.windows.window(key)?.layout()?.chart(chart)?.link
 }
 
+/// The range of `chart`, wherever it is.
+fn range(app: &App, chart: ChartId) -> achart_view::ChartRange {
+    let windows = app.windows.saved();
+    let mut layouts = windows.iter().filter_map(|window| window.layout.as_ref());
+    layouts
+        .find_map(|layout| layout.chart(chart))
+        .unwrap()
+        .range
+}
+
+#[test]
+fn charts_the_shell_makes_start_on_the_apps_range() {
+    use achart_view::{ChartRange, Latest};
+
+    let mut app = App::new("shell-starting-range", false);
+    let (_key, first) = app.chart_window();
+    let latest = ChartRange::Latest(Latest::new(7.5, 4.0).unwrap());
+    app.windows.set_starting_range(latest);
+    let split = ShellCall::SplitChart {
+        chart: first,
+        direction: Direction::LeftToRight,
+        place: Place::After,
+    };
+    let Ok(ShellCallAnswer::Chart(beside)) = act(&mut app, split) else {
+        panic!("a chart");
+    };
+    assert_eq!(range(&app, beside), latest, "split off");
+    assert_eq!(range(&app, first), ChartRange::All, "the open one stays");
+    act(&mut app, ShellCall::OpenWindow).unwrap();
+    let opened = app.windows.keys().pop().unwrap();
+    let opened = app.windows.shown_charts(opened)[0];
+    assert_eq!(range(&app, opened), latest, "in a new window");
+}
+
 fn act_done(app: &mut App, call: ShellCall<'_>) {
     assert_eq!(act(app, call), Ok(ShellCallAnswer::Done));
 }

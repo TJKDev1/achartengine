@@ -10,7 +10,7 @@ use achart_core::{
 use achart_draw::input::{Button, PointerAction};
 use achart_host::read_manifest;
 use achart_series::Line;
-use achart_view::{Beside, Direction, LinkGroup, Place};
+use achart_view::{Beside, ChartRange, Direction, LinkGroup, Place};
 
 use super::{App, SIZE, moved, new_chart, press, rect, release, secondary};
 use crate::YourDefaults;
@@ -337,14 +337,9 @@ fn chart_pan_drag_past_divider_is_not_aborted_and_secondary_release_over_panel_k
         Cursor::Arrow,
         "chart drag kept arrow"
     );
-    assert!(
-        app.windows
-            .window(key)
-            .unwrap()
-            .chart(left)
-            .unwrap()
-            .viewport
-            .is_some(),
+    assert_ne!(
+        app.windows.window(key).unwrap().chart(left).unwrap().range,
+        ChartRange::All,
         "chart pan continued across divider"
     );
     app.input(key, &release(398.0, 200.0));

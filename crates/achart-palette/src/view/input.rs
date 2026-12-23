@@ -57,14 +57,17 @@ impl Palette {
         if !self.state.open {
             return PaletteResponse::default();
         }
-        match event {
+        let preview = self.state.row_preview.take();
+        let mut response = match event {
             Input::Pointer(pointer) => self.handle_pointer(*pointer, ctx, draw),
             Input::Touch(touch) => self.handle_touch(*touch, ctx, draw),
             Input::Wheel(wheel) => {
                 self.dispatch_ui(&self.local_wheel(*wheel), ctx, draw, DispatchKind::Normal)
             }
             Input::Key(key) => self.handle_key(key, ctx, draw),
-        }
+        };
+        response.effects = self.follow_selection(preview, response.effects, ctx);
+        response
     }
 
     /// Handles an IME preedit, commit or focus event (ADR 0009).
@@ -101,7 +104,10 @@ impl Palette {
             let widget_tree = build_tree(&self.state, self.state.room);
             self.ui.text(&widget_tree, event, &lengths, draw.measure)
         };
-        self.apply_ui_response(ui_response, ctx, DispatchKind::Normal)
+        let preview = self.state.row_preview.take();
+        let mut response = self.apply_ui_response(ui_response, ctx, DispatchKind::Normal);
+        response.effects = self.follow_selection(preview, response.effects, ctx);
+        response
     }
 
     /// Runs the first eligible row after an Enter wait resolves.

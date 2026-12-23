@@ -13,7 +13,7 @@ use alloc::vec::Vec;
 use achart_core::{
     ChartState, Drawing, DrawingId, DrawingPlacement, SavedEdit, SavedGraph, WindowId,
 };
-use achart_view::{Chart, ChartId, ChartLayout, PaneId, PaneLayout};
+use achart_view::{Chart, ChartId, ChartLayout, ChartRange, PaneId, PaneLayout};
 
 use super::ID_BOUND;
 use crate::{ReadError, SavedWindow};
@@ -158,7 +158,7 @@ fn chart_for_drawings(
     let layout = ChartLayout::single(
         chart,
         Chart {
-            viewport: None,
+            range: ChartRange::All,
             panes,
             link: None,
         },

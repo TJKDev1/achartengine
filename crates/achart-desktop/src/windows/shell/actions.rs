@@ -271,7 +271,7 @@ const fn valid_anchor(rect: Rect) -> bool {
 
 fn open_window_call(windows: &mut Windows, host: &mut Host) -> Result<ShellCallAnswer, HostError> {
     let (key, chart) = windows
-        .open(host, empty_chart(String::new(), String::new()))
+        .open(host, empty_chart(windows, String::new(), String::new()))
         .map_err(|error| window_error(&error))?;
     windows
         .effects
@@ -435,7 +435,7 @@ fn split_chart_call(
         place,
     };
     let added = windows
-        .split(host, key, beside, empty_chart(symbol, timeframe))
+        .split(host, key, beside, empty_chart(windows, symbol, timeframe))
         .map_err(|error| window_error(&error))?;
     windows.effects.push(ShellEffect::ChartSplit {
         window: key,
@@ -813,11 +813,11 @@ fn command_menus(host: &Host, command: CommandName<'_>) -> Vec<MenuContext> {
         .unwrap_or_default()
 }
 
-fn empty_chart(symbol: String, timeframe: String) -> NewChart {
+fn empty_chart(windows: &Windows, symbol: String, timeframe: String) -> NewChart {
     NewChart {
         view: ChartView::new(),
         chart: Chart {
-            viewport: None,
+            range: windows.starting_range,
             panes: PaneLayout::default(),
             link: None,
         },

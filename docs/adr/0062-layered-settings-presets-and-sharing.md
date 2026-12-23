@@ -247,7 +247,8 @@ For a node of plugin P owned by chart C in window W, the desktop host stacks, fr
 
 Each layer from 2 to 5, and 7, may have **variants** for the chart's timeframe, for its symbol,
 and for both, which sit just above it in that order. The host includes a variant only while C
-shows that symbol or timeframe, and matches the strings exactly. "RSI 9 on BTC" set on one
+shows that symbol or timeframe, and matches the strings exactly. A chart with no symbol or no
+timeframe has no variant for it (#904). "RSI 9 on BTC" set on one
 indicator is the node's symbol variant, and set for every chart it is the workspace's. A scope
 wins over a variant of a broader scope: a value set on this chart beats the workspace's value for
 BTC, since the user set it while looking at this chart. A node owned by a window skips layer 5 and
