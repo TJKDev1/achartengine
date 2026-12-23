@@ -1,13 +1,14 @@
 //! How styled widgets, bands, toasts and footer labels fit the panel.
 
 use achart_draw::theme::{ColorToken, LengthToken, Theme, ThemeFile, WeightToken};
-use achart_draw::{Command, Length, Paint, Point, Rect, Weight};
+use achart_draw::{Color, Command, Length, Paint, Point, Rect, Weight};
 use achart_ui::{Gap, TextStyle, Widget};
-use achart_view::ControlId;
+use achart_view::{ControlId, Shape};
 
 use super::super::tests::{Halves, bounds};
 use super::super::{ButtonKind, Panel, RowLines, Tree, row};
 use crate::LogicalSize;
+use crate::trust::mark::TrustMark;
 
 const ID: ControlId = ControlId(9);
 
@@ -801,4 +802,36 @@ fn a_control_lower_than_a_button_is_hit_where_a_card_draws_it() {
     assert!((hit.y - 6.0).abs() < 1e-4, "{hit:?}");
     let (label, ..) = text_of(&last(&card), "Ask").unwrap();
     assert!((label.y - hit.y - 9.0).abs() < 1e-4, "{label:?} in {hit:?}");
+}
+
+#[test]
+fn a_card_shows_its_title_buttons_whole_or_not_at_all() {
+    let theme = Theme::default();
+    let mark = TrustMark::new("▲", Color::rgb(0x38, 0x82, 0xf6)).unwrap();
+    let buttons = [
+        (ID, "Install", ButtonKind::Quiet),
+        (ControlId(10), "Close", ButtonKind::Close),
+    ];
+    let mut shown = Vec::new();
+    for width in 80..240 {
+        let size = LogicalSize::new(width, 600);
+        let mut card = Panel::card(&theme, &Halves, size, 0.0, Some(&mark));
+        card.heading_with_buttons("Plugins", &buttons);
+        // Narrower than the title, so only the title can be too wide.
+        card.custom_row(&words(&["a"]), &[]);
+        let column = card.left + card.width;
+        let screen = card.finish(&[]);
+        for control in &screen.controls {
+            let Shape::Rect(rect) = control.shape else {
+                panic!("a button is a rectangle");
+            };
+            assert!(
+                rect.x + rect.width <= column + 0.01,
+                "{width} px wide: {rect:?} ends past {column}"
+            );
+        }
+        shown.push(screen.controls.len());
+    }
+    assert_eq!(shown.first(), Some(&0), "too narrow for the buttons");
+    assert_eq!(shown.last(), Some(&2), "wide enough for both");
 }
