@@ -273,14 +273,32 @@ fn the_base_parses_and_resolves_alone() {
 }
 
 #[test]
+fn the_divider_stands_out_from_the_grid_in_every_built_in_theme() {
+    for (name, theme) in every_built_in() {
+        let on_background = |token| {
+            let background = theme.color(ColorToken::Background);
+            contrast(theme.color(token), background) - 1.0
+        };
+        let (grid, divider) = (
+            on_background(ColorToken::Grid),
+            on_background(ColorToken::Divider),
+        );
+        let mode = theme.mode();
+        assert!(grid > 0.07, "{name} in {mode}: the grid shows: {grid:.3}");
+        assert!(
+            divider > 1.5 * grid,
+            "{name} in {mode}: {divider:.3} against {grid:.3}"
+        );
+    }
+}
+
+#[test]
 fn the_greys_land_near_the_old_palettes() {
-    // ADR 0039's surface and grid. The border and muted text are darker in light mode and
-    // lighter in dark, to reach their contrast on every step of the ladder (ADR 0061).
-    let old = [
-        (Mode::Light, [0xf3_f4_f6, 0xee_f0_f3]),
-        (Mode::Dark, [0x1e_22_2d, 0x2a_2e_39]),
-    ];
-    let greys = [ColorToken::Surface1, ColorToken::Grid];
+    // ADR 0039's surface. The border and muted text are darker in light mode and lighter in
+    // dark, to reach their contrast on every step of the ladder (ADR 0061), and the grid is
+    // fainter, to stand back from the divider (#875).
+    let old = [(Mode::Light, [0xf3_f4_f6]), (Mode::Dark, [0x1e_22_2d])];
+    let greys = [ColorToken::Surface1];
     for (mode, colors) in old {
         let theme = Theme::new(mode);
         for (token, old) in greys.into_iter().zip(colors) {
@@ -708,7 +726,7 @@ fn the_source_of_a_base_value_is_as_written() {
     assert_eq!(source.origin, Origin::Base, "origin");
     assert_eq!(
         source.value.to_string(),
-        "mix({knob.canvas}, {knob.ink}, 0.14 * {knob.contrast})",
+        "mix({knob.canvas}, {knob.ink}, 0.07 * {knob.contrast})",
         "value"
     );
     let source = Theme::new(Mode::Light).source(Token::Knob(Knob::Canvas));

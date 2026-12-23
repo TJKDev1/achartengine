@@ -20,6 +20,7 @@ use achart_view::{
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::cell::RefCell;
 use core::mem;
 
 use crate::series::{LegendTitle, SeriesInstances, SeriesVersion};
@@ -30,12 +31,14 @@ use grid::KeptGrid;
 use inspect::DrawList;
 pub use inspect::{Inspected, Part, naming_settings};
 pub use last_values::LastValues;
-use last_values::{AxisColumns, PaneMarks, ValueTag};
+use last_values::{AxisColumns, PaneMarks, ValueTag, line_height};
+use legend_room::{LegendRoom, legend_backing};
 
 mod fingers;
 mod grid;
 mod inspect;
 mod last_values;
+mod legend_room;
 
 /// Pixels left free above and below the plot, and beside it on a side without axis labels.
 const MARGIN: f64 = 24.0;
@@ -99,7 +102,7 @@ const CROSSHAIR_STROKE: Stroke = Stroke {
     dash: Dash::Token(DashToken::Crosshair),
 };
 const DIVIDER_STROKE: Stroke = Stroke {
-    color: Paint::Token(ColorToken::Grid),
+    color: Paint::Token(ColorToken::Divider),
     width: Length::Token(LengthToken::ThinLineWidth),
     dash: Dash::SOLID,
 };
@@ -156,6 +159,8 @@ pub struct ChartView {
     /// How often this view built its grid, for cache hit tests.
     #[cfg(test)]
     grids_built: usize,
+    /// What each pane's legend covered on the last measured draw.
+    legend_rooms: Vec<LegendRoom>,
     last_values: LastValues,
     /// The time left in the forming bar as the main series' tag writes it, if the app gave it.
     bar_time_left: Option<String>,
@@ -169,7 +174,7 @@ pub struct ChartView {
     followed: Option<Timestamp>,
     /// The last draw of each placement, in draw order.
     kept: Vec<Kept>,
-    /// Fitted value spans of auto-scaled axes from the last frame, reused while the viewport,
+    /// Fitted value extents of auto-scaled axes from the last frame, reused while the viewport,
     /// axis scale, placed series, bound fits and input datasets stay unchanged.
     axis_fits: Vec<KeptAxisFit>,
     /// How many auto-scaled axes ran `YAxis::y_span` on this view, for cache hit tests.
@@ -230,7 +235,8 @@ struct FittedSeries {
     inputs: usize,
 }
 
-/// Fitted value span of one auto-scaled axis from the last frame, and what it was fitted from.
+/// The values one auto-scaled axis fitted over one time range on the last frame, and what they were
+/// fitted from. An axis has a second one for the bars under the legend.
 #[derive(Clone, Debug)]
 struct KeptAxisFit {
     pane: PaneId,
@@ -242,7 +248,8 @@ struct KeptAxisFit {
     series: Vec<FittedSeries>,
     /// Output dataset versions of every bound series' inputs, flattened in `series` order.
     inputs: Vec<Option<OutputVersion>>,
-    span: Option<Span>,
+    /// The lowest to the highest value, which are equal when there is one.
+    extent: Option<Span>,
 }
 
 impl KeptAxisFit {
@@ -256,7 +263,7 @@ impl KeptAxisFit {
             end: Timestamp(0),
             series: Vec::new(),
             inputs: Vec::new(),
-            span: None,
+            extent: None,
         };
         kept.refit(reading, axis, viewport);
         kept
@@ -304,10 +311,10 @@ impl KeptAxisFit {
                 inputs,
             });
         }
-        self.span = axis.y_span(viewport, &fits);
+        self.extent = axis.y_extent(viewport, &fits);
     }
 
-    /// Whether this kept span was fitted from the same axis scale, viewport range, bound series
+    /// Whether this kept extent was fitted from the same axis scale, viewport range, bound series
     /// versions and input dataset versions.
     fn matches(&self, reading: Reading<'_>, axis: &YAxis, viewport: &Viewport) -> bool {
         if self.scale != axis.scale || self.start != viewport.start() || self.end != viewport.end()
@@ -468,18 +475,39 @@ impl AxisWidths {
 struct LabelMeasure<'a> {
     theme: &'a Theme,
     measure: &'a dyn Measure,
+    /// The labels this draw has measured. Leaving room for the legend can lay the same labels out
+    /// twice, and shaping them is much of a draw's work.
+    kept: &'a RefCell<Vec<(String, Metrics)>>,
 }
 
 impl LabelMeasure<'_> {
     /// Measures a label in the chart's label font, weight and resolved pixel size.
     fn measure(self, content: &str) -> Metrics {
-        self.measure.measure(&Run {
+        let mut kept = self.kept.borrow_mut();
+        if let Some((_, metrics)) = kept.iter().find(|(known, _)| known == content) {
+            return metrics.clone();
+        }
+        let metrics = self.measure.measure(&Run {
             content,
             size: self.theme.pixels(LABEL_SIZE),
             font: self.theme.font(LABEL_FONT),
             weight: Weight::Number(self.theme.weight(LABEL_WEIGHT)),
-        })
+        });
+        kept.push((content.into(), metrics.clone()));
+        metrics
     }
+}
+
+/// One series' row in a pane's legend.
+struct LegendRow {
+    series: SeriesId,
+    /// Whether the row has a [title](SeriesInstances::set_legend_titles), and so starts with a
+    /// mark in the series' colour.
+    is_titled: bool,
+    /// The title's texts and then the values', each in its paint.
+    pieces: Vec<(String, Paint)>,
+    /// The paint of the mark, and of the whole row when the pieces can't be placed apart.
+    paint: Paint,
 }
 
 /// A pane's plot and axis frames in window pixels, for drawing and hit testing.
@@ -631,6 +659,7 @@ impl ChartView {
             kept_grid: None,
             #[cfg(test)]
             grids_built: 0,
+            legend_rooms: Vec::new(),
             last_values: LastValues::default(),
             bar_time_left: None,
             pointer: None,
@@ -993,7 +1022,12 @@ impl ChartView {
         area: Area,
         (theme, measure): (&Theme, &dyn Measure),
     ) -> Result<Vec<Command>, ChartError> {
-        let labels = LabelMeasure { theme, measure };
+        let kept = RefCell::default();
+        let labels = LabelMeasure {
+            theme,
+            measure,
+            kept: &kept,
+        };
         let mut out = DrawList::drawing();
         self.draw_frame(
             (graph, series),
@@ -1018,7 +1052,12 @@ impl ChartView {
         (theme, measure): (&Theme, &dyn Measure),
         overlay: &mut dyn FnMut(DrawingPane) -> Vec<Command>,
     ) -> Result<Vec<Command>, ChartError> {
-        let labels = LabelMeasure { theme, measure };
+        let kept = RefCell::default();
+        let labels = LabelMeasure {
+            theme,
+            measure,
+            kept: &kept,
+        };
         let mut out = DrawList::drawing();
         // Keep frame construction in the callback so hosts without drawing tools, including
         // the lite web build, don't link it. All panes share the same horizontal scale.
@@ -1162,8 +1201,9 @@ impl ChartView {
             if y.end <= y.start {
                 return None;
             }
-            let laid_out = self.prepare_panes(reading, chart, (y, &viewport), Some(labels));
-            let (left, right) = side_measures(panes, &laid_out);
+            let measured = Some((labels, area));
+            let laid_out = self.prepare_panes(reading, chart, (y, &viewport), measured);
+            let (left, right) = side_measures(&laid_out);
             self.axis_widths.left.update(left);
             self.axis_widths.right.update(right);
             prepared = Some(laid_out);
@@ -1225,10 +1265,13 @@ impl ChartView {
             }
             tags.append(&mut pane.marks.tags);
         }
-        labels_and_tags((prepared, tags), (plot, &columns), theme, out);
+        let spans = chart.panes.pane_spans(plot.y);
+        labels_and_tags((prepared, tags), (plot, &columns, &spans), theme, out);
         out.mark(Part::PaneDividers);
-        out.commands
-            .extend(pane_dividers(plot, &chart.panes.pane_spans(plot.y)));
+        out.commands.extend(pane_dividers(
+            (plot.x.min() - columns.left, plot.x.max() + columns.right),
+            &spans,
+        ));
         out.mark(Part::TimeLabels);
         out.commands.extend(time_labels(time_ticks, plot, labels));
         let crosshair = self.crosshair(graph_chart, chart, plot);
@@ -1255,29 +1298,29 @@ impl ChartView {
         Ok(plot.scale.clone())
     }
 
-    /// Computes each pane's y scales and formatted value-axis ticks, measuring each label when
-    /// `labels` is given.
+    /// Computes each pane's y scales and formatted value-axis ticks. With a measurer and the
+    /// chart's area it measures each label and leaves room for the legend.
     fn prepare_panes<'a>(
         &mut self,
         reading: Reading<'_>,
         chart: &'a Chart,
         (plot_y, viewport): (Span, &Viewport),
-        labels: Option<LabelMeasure<'_>>,
+        measured: Option<(LabelMeasure<'_>, Area)>,
     ) -> Vec<PreparedPane<'a>> {
+        let labels = measured.map(|(labels, _)| labels);
         let panes = chart.panes.panes();
         let spans = chart.panes.pane_spans(plot_y);
         // The main series is main in the top pane alone, which the loop starts with.
         let mut main = main_series(reading, panes).map(|main| main.id);
+        let top_main = main;
         let mut used = 0;
         let mut prepared = Vec::with_capacity(panes.len());
         self.axis_decimals.clear();
+        self.legend_rooms.clear();
         for (pane, span) in panes.iter().zip(spans) {
             let scales = self.pane_y_scales(reading, (pane, span), viewport, &mut used);
             let axis_ticks = self.pane_axis_ticks(reading, pane, &scales, labels);
-            for ticks in &axis_ticks {
-                self.axis_decimals
-                    .push((pane.id, ticks.axis, ticks.decimals));
-            }
+            self.keep_decimals(pane.id, &axis_ticks);
             let marks = self.pane_marks((reading, main.take()), (pane, span), &scales, labels);
             prepared.push(PreparedPane {
                 pane,
@@ -1286,6 +1329,14 @@ impl ChartView {
                 axis_ticks,
                 marks,
             });
+        }
+        if let Some((labels, area)) = measured {
+            self.leave_legend_room(
+                (reading, top_main),
+                (area, plot_y, viewport),
+                labels,
+                (&mut prepared, &mut used),
+            );
         }
         self.axis_fits.truncate(used);
         prepared
@@ -1305,7 +1356,9 @@ impl ChartView {
         for axis in &pane.axes {
             let values = match axis.y {
                 YRange::Fixed(fixed) => Some(fixed),
-                YRange::Auto => self.auto_axis_span(reading, (pane.id, axis), viewport, used),
+                YRange::Auto => self
+                    .auto_axis_extent(reading, (pane.id, axis), viewport, used)
+                    .map(Span::widened),
             };
             if let Some(scale) =
                 values.and_then(|values| scale_for_span(axis.scale, values, axis.pixels(span)))
@@ -1316,9 +1369,9 @@ impl ChartView {
         scales
     }
 
-    /// Reuses a matching kept auto-fit span for `axis` in `self.axis_fits[*used..]`, or refits it
+    /// Reuses a matching kept auto-fit extent for `axis` in `self.axis_fits[*used..]`, or refits it
     /// in place and advances `*used`.
-    fn auto_axis_span(
+    fn auto_axis_extent(
         &mut self,
         reading: Reading<'_>,
         (pane, axis): (PaneId, &YAxis),
@@ -1327,7 +1380,7 @@ impl ChartView {
     ) -> Option<Span> {
         let slot = *used;
         *used += 1;
-        let span = if let Some(offset) = self
+        let extent = if let Some(offset) = self
             .axis_fits
             .get(slot..)
             .and_then(|rest| rest.iter().position(|kept| kept.is_axis(pane, axis.id)))
@@ -1337,13 +1390,13 @@ impl ChartView {
             }
             let kept = self.axis_fits.get_mut(slot)?;
             if kept.matches(reading, axis, viewport) {
-                return kept.span;
+                return kept.extent;
             }
             kept.refit(reading, axis, viewport);
-            kept.span
+            kept.extent
         } else {
             let kept = KeptAxisFit::fit(reading, pane, axis, viewport);
-            let span = kept.span;
+            let extent = kept.extent;
             let last = self.axis_fits.len();
             self.axis_fits.push(kept);
             // Move any unvisited entry at `slot` past `*used` so later panes can still match
@@ -1351,13 +1404,13 @@ impl ChartView {
             if slot != last {
                 self.axis_fits.swap(slot, last);
             }
-            span
+            extent
         };
         #[cfg(test)]
         {
             self.axis_fits_computed += 1;
         }
-        span
+        extent
     }
 
     /// The kept auto-fit for `axis` if it still matches `reading` and `viewport`.
@@ -1384,12 +1437,39 @@ impl ChartView {
     ) -> Option<YScale> {
         let values = match axis.y {
             YRange::Fixed(fixed) => Some(fixed),
-            YRange::Auto => match self.cached_axis_fit(reading, pane, axis, viewport) {
-                Some(kept) => kept.span,
-                None => KeptAxisFit::fit(reading, pane, axis, viewport).span,
-            },
+            YRange::Auto => {
+                let fitted = self.fitted_extent(reading, (pane, axis), viewport)?;
+                let highest = self
+                    .under_legend(pane, viewport)
+                    .and_then(|under| self.fitted_extent(reading, (pane, axis), &under))
+                    .map(|extent| extent.end);
+                let values = fitted.widened();
+                Some(self.with_legend_room((pane, axis), (values, highest), axis.pixels(span)))
+            }
         }?;
         scale_for_span(axis.scale, values, axis.pixels(span))
+    }
+
+    /// The lowest to the highest value `axis` of `pane` fits over `viewport`, from the last draw's
+    /// fits if they have it.
+    fn fitted_extent(
+        &self,
+        reading: Reading<'_>,
+        (pane, axis): (PaneId, &YAxis),
+        viewport: &Viewport,
+    ) -> Option<Span> {
+        match self.cached_axis_fit(reading, pane, axis, viewport) {
+            Some(kept) => kept.extent,
+            None => KeptAxisFit::fit(reading, pane, axis, viewport).extent,
+        }
+    }
+
+    /// Keeps the decimals of the labels of `pane`'s axes, for [`axis_decimals`](Self::axis_decimals).
+    fn keep_decimals(&mut self, pane: PaneId, axis_ticks: &[AxisTicks]) {
+        self.axis_decimals.retain(|&(on_pane, ..)| on_pane != pane);
+        for ticks in axis_ticks {
+            self.axis_decimals.push((pane, ticks.axis, ticks.decimals));
+        }
     }
 
     /// The decimals of the tick labels of `axis` in `pane` on the last draw, or 0 if the axis
@@ -1807,6 +1887,8 @@ impl ChartView {
     /// own paint, spaced by the measured width of [`LEGEND_SEPARATOR`]. Without a measurer, or when
     /// the measurer gives no positive finite width, the pieces are one text in the paint of the
     /// first value, or of the main one after a title.
+    ///
+    /// Each row has a see-through backing where an axis can't keep its bars from under the legend.
     fn legend(
         &self,
         reading: Reading<'_>,
@@ -1814,51 +1896,84 @@ impl ChartView {
         draw: LegendDraw<'_>,
         out: &mut DrawList,
     ) {
-        let Reading {
-            graph,
-            series,
-            chart,
-        } = reading;
-        let mut shown: Vec<SeriesId> = Vec::new();
-        let line = draw.labels.map_or(LEGEND_LINE, |labels| {
-            labels.theme.pixels(LABEL_SIZE) + labels.theme.length(LengthToken::SmallSpace)
-        });
+        let line = legend_line(draw.labels);
+        let backing = draw.labels.zip(self.backing_width(pane));
         let mut origin = Point::new(first.x, first.y + line * LEGEND_ASCENT);
-        for (id, on, placed) in graph.series_in_pane(chart, pane) {
-            // A series placed on two axes of the pane gets one line, with the decimals of the
-            // first.
-            let Some(bound) = series.bound(id).filter(|_| !shown.contains(&id)) else {
-                continue;
-            };
-            shown.push(id);
-            let min_decimals = self.axis_decimals(pane, on);
-            // A series without values, such as markers, has no row.
-            let Some(main) = bound.main_value() else {
-                continue;
-            };
-            let at = (draw.crosshair, min_decimals);
-            let mut pieces = self.legend_pieces(reading, (id, placed), &bound.legend, at);
-            let Some(mut paint) = pieces.first().map(|&(_, paint)| paint) else {
-                continue;
-            };
-            out.mark(Part::Legend(id));
+        for row in self.legend_rows(reading, pane, (draw.crosshair, 0)) {
+            out.mark(Part::Legend(row.series));
+            if let Some((labels, width)) = backing {
+                let top = origin.y - line * LEGEND_ASCENT;
+                let fill = legend_backing(labels.theme, (origin.x, width), (top, line));
+                out.commands.push(fill);
+            }
             let mut text = origin;
-            if let Some(title) = series.legend_title(id) {
+            if row.is_titled {
                 // The mark is in the middle of the text.
                 let rise = draw.labels.map_or(LABEL_DROP, |labels| {
                     label_drop(Some(&labels.measure(LEGEND_SEPARATOR)))
                 });
                 let mark = Point::new(origin.x, origin.y - rise);
-                out.commands.push(legend_mark(mark, line, main.paint));
+                out.commands.push(legend_mark(mark, line, row.paint));
                 text.x += line * LEGEND_TITLE_INDENT;
+            }
+            push_legend_line(
+                &mut out.commands,
+                text,
+                (row.pieces, row.paint),
+                draw.labels,
+            );
+            origin.y += line;
+        }
+    }
+
+    /// The rows of `pane`'s legend from top to bottom, with the values at `crosshair`, or the last
+    /// ones without it, in at least `least_decimals` decimals.
+    fn legend_rows(
+        &self,
+        reading: Reading<'_>,
+        pane: PaneId,
+        (crosshair, least_decimals): (Option<Crosshair>, u8),
+    ) -> Vec<LegendRow> {
+        let Reading {
+            graph,
+            series,
+            chart,
+        } = reading;
+        let mut rows: Vec<LegendRow> = Vec::new();
+        for (id, on, placed) in graph.series_in_pane(chart, pane) {
+            // A series placed on two axes of the pane gets one row, with the decimals of the
+            // first.
+            if rows.iter().any(|row| row.series == id) {
+                continue;
+            }
+            // A series without values, such as markers, has no row.
+            let Some((bound, main)) = series
+                .bound(id)
+                .and_then(|bound| Some((bound, bound.main_value()?)))
+            else {
+                continue;
+            };
+            let min_decimals = self.axis_decimals(pane, on).max(least_decimals);
+            let at = (crosshair, min_decimals);
+            let mut pieces = self.legend_pieces(reading, (id, placed), &bound.legend, at);
+            let Some(mut paint) = pieces.first().map(|&(_, paint)| paint) else {
+                continue;
+            };
+            let title = series.legend_title(id);
+            if let Some(title) = title {
                 paint = main.paint;
                 let mut titled = title_pieces(title);
                 titled.append(&mut pieces);
                 pieces = titled;
             }
-            push_legend_line(&mut out.commands, text, (pieces, paint), draw.labels);
-            origin.y += line;
+            rows.push(LegendRow {
+                series: id,
+                is_titled: title.is_some(),
+                pieces,
+                paint,
+            });
         }
+        rows
     }
 
     /// Formatted `(content, paint)` pieces for `legend`, leaving out any entry whose label and
@@ -2645,9 +2760,13 @@ fn has_axis(panes: &[Pane], wanted: AxisSide) -> bool {
 }
 
 /// Summarizes the widest measured width of a label or a tag on each side across all panes.
-fn side_measures(panes: &[Pane], prepared: &[PreparedPane<'_>]) -> (SideMeasure, SideMeasure) {
-    let mut left = SideAcc::new(has_axis(panes, AxisSide::Left));
-    let mut right = SideAcc::new(has_axis(panes, AxisSide::Right));
+fn side_measures(prepared: &[PreparedPane<'_>]) -> (SideMeasure, SideMeasure) {
+    let has = |side| {
+        let mut axes = prepared.iter().flat_map(|shown| &shown.pane.axes);
+        axes.any(|axis| axis.side == side)
+    };
+    let mut left = SideAcc::new(has(AxisSide::Left));
+    let mut right = SideAcc::new(has(AxisSide::Right));
     for pane in prepared {
         for axis in &pane.axis_ticks {
             let acc = match axis.side {
@@ -2677,7 +2796,7 @@ fn side_measures(panes: &[Pane], prepared: &[PreparedPane<'_>]) -> (SideMeasure,
 /// The stepped axis gutter width for a widest measured label of `widest` pixels: at least
 /// [`MARGIN`], rounded up to [`GUTTER_STEP`].
 fn stepped_gutter(widest: f64) -> f64 {
-    round_up_step(MARGIN.max(widest + 2.0 * f64::from(LABEL_GAP)))
+    round_up_step(MARGIN.max(widest + 2.0 * f64::from(LABEL_GAP)), GUTTER_STEP)
 }
 
 /// Fallback y-axis gutter width when a measured draw has no positive label measurements yet:
@@ -2687,38 +2806,39 @@ fn fallback_axis_width(label_size: f32) -> f64 {
     let Some(size) = positive_finite(label_size) else {
         return AXIS_WIDTH;
     };
-    round_up_step(MARGIN.max(AXIS_WIDTH * (f64::from(size) / BASE_LABEL_SIZE)))
+    round_up_step(
+        MARGIN.max(AXIS_WIDTH * (f64::from(size) / BASE_LABEL_SIZE)),
+        GUTTER_STEP,
+    )
 }
 
-/// Rounds a positive finite pixel width up to a multiple of [`GUTTER_STEP`].
+/// Rounds a positive finite pixel width up to a multiple of `step`.
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
     reason = "capped at u32::MAX steps; wider gutters exceed any chart area"
 )]
-fn round_up_step(width: f64) -> f64 {
-    let steps = width / GUTTER_STEP;
+fn round_up_step(width: f64, step: f64) -> f64 {
+    let steps = width / step;
     let whole = steps as u32;
     let rounded = if steps > f64::from(whole) {
         whole.saturating_add(1)
     } else {
         whole
     };
-    f64::from(rounded) * GUTTER_STEP
+    f64::from(rounded) * step
 }
 
-/// Draws the value-axis labels of each pane and the `tags` of all of them into `out`. A label at
-/// a pane's edge reaches into the next pane, so every tag has its place before any label is
-/// drawn.
+/// Draws the value-axis labels of each pane and then the `tags` of all of them into `out`.
 fn labels_and_tags(
     (panes, tags): (Vec<PreparedPane<'_>>, Vec<ValueTag>),
-    (plot, columns): (&Plot, &AxisColumns),
+    (plot, columns, spans): (&Plot, &AxisColumns, &[Span]),
     theme: Option<&Theme>,
     out: &mut DrawList,
 ) {
     for pane in panes {
         out.mark(Part::ValueLabels(pane.pane.id));
-        let labels = value_labels_of(pane.axis_ticks, plot, columns.left, &tags);
+        let labels = value_labels_of(pane.axis_ticks, plot, columns.left, (&tags, spans));
         out.commands.extend(labels);
     }
     for tag in tags {
@@ -2728,7 +2848,8 @@ fn labels_and_tags(
 }
 
 /// The draw commands for a pane's value-axis labels, placed using `plot` and each label's measured
-/// metrics when present. A label under one of the `tags` is left out.
+/// metrics when present. A label under one of the `tags` is left out, and so is one that a line
+/// between two panes, which are at `spans` down the plot, would strike through.
 #[expect(
     clippy::cast_possible_truncation,
     reason = "pixel positions fit an f32 to well under a pixel"
@@ -2737,17 +2858,21 @@ fn value_labels_of(
     axis_ticks: Vec<AxisTicks>,
     plot: &Plot,
     left_width: f64,
-    tags: &[ValueTag],
+    (tags, spans): (&[ValueTag], &[Span]),
 ) -> Vec<Command> {
     let mut labels = Vec::new();
     for axis in axis_ticks {
         for (tick, metrics) in axis.ticks {
             let metrics = metrics.as_ref();
             let tick_y = axis.scale.pixel_of(tick.value);
-            if tags
+            let is_tagged = tags
                 .iter()
-                .any(|tag| tag.covers(axis.side, tick_y, metrics))
-            {
+                .any(|tag| tag.covers(axis.side, tick_y, metrics));
+            let is_struck = spans
+                .iter()
+                .skip(1)
+                .any(|span| (span.min() - tick_y).abs() < line_height(metrics) / 2.0);
+            if is_tagged || is_struck {
                 continue;
             }
             let x = value_label_x(axis.side, plot.x, left_width, metrics);
@@ -2821,21 +2946,16 @@ fn clip(x: Span, y: Span, commands: Vec<Command>) -> Command {
     }
 }
 
-/// A line along each edge two panes share.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "pixel positions fit an f32 to well under a pixel"
-)]
-fn pane_dividers(plot: &Plot, spans: &[Span]) -> Option<Command> {
+/// A line along each edge two panes share, from `left` to `right`: across the plot and the value
+/// labels beside it.
+fn pane_dividers((left, right): (f64, f64), spans: &[Span]) -> Option<Command> {
     let (_, rest) = spans.split_first()?;
     if rest.is_empty() {
         return None;
     }
-    let (left, right) = (plot.x.min() as f32, plot.x.max() as f32);
     let mut segments = Vec::with_capacity(rest.len());
     for span in rest {
-        let y = span.min() as f32;
-        segments.push([Point::new(left, y), Point::new(right, y)]);
+        segments.push([point(left, span.min()), point(right, span.min())]);
     }
     Some(Command::Segments {
         stroke: DIVIDER_STROKE,
@@ -2896,6 +3016,13 @@ fn has_own_title(reading: Reading<'_>, id: SeriesId) -> bool {
     };
     !reading.graph.series_in_order().any(|(other, series)| {
         other != id && on_chart(series) && reading.series.legend_title(other) == Some(title)
+    })
+}
+
+/// The height of a legend line, in pixels.
+fn legend_line(labels: Option<LabelMeasure<'_>>) -> f32 {
+    labels.map_or(LEGEND_LINE, |labels| {
+        labels.theme.pixels(LABEL_SIZE) + labels.theme.length(LengthToken::SmallSpace)
     })
 }
 

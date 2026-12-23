@@ -6,7 +6,7 @@ use achart_chart::testing::{AXIS, PANE, leaves};
 use achart_core::{Placement, Series, SeriesId};
 use achart_draw::Point;
 use achart_draw::theme::{Layer, LengthToken, Mode, Origin, Theme, Token};
-use achart_draw::{Color, Dash, Rect};
+use achart_draw::{Color, Rect};
 use achart_series::{Histogram, Line, Series as _};
 
 use super::*;
@@ -156,13 +156,14 @@ fn on_a_bar(commands: &[Command]) -> Point {
         .unwrap()
 }
 
-/// A point halfway along the first segment of the first line `commands` draw in `color`.
+/// A point halfway along the middle segment of the first line `commands` draw in `color`, away from
+/// the pane's edges.
 fn on_a_line(commands: &[Command], color: ColorToken) -> Point {
     leaves(commands)
         .into_iter()
         .find_map(|command| match command {
             Command::Polyline { stroke, points } if stroke.color == color.into() => {
-                match points.as_slice() {
+                match points.get(points.len() / 2 - 1..).unwrap() {
                     [a, b, ..] => {
                         Some(Point::new(f32::midpoint(a.x, b.x), f32::midpoint(a.y, b.y)))
                     }
@@ -187,7 +188,7 @@ fn on_the_divider(commands: &[Command]) -> Point {
         .iter()
         .find_map(|command| match command {
             Command::Segments { stroke, segments }
-                if stroke.color == ColorToken::Grid.into() && stroke.dash == Dash::SOLID =>
+                if stroke.color == ColorToken::Divider.into() =>
             {
                 segments
                     .first()
@@ -391,7 +392,7 @@ fn the_background_and_the_divider_name_their_tokens_and_no_setting() {
             divider,
             Part::PaneDividers,
             vec![
-                Token::Color(ColorToken::Grid),
+                Token::Color(ColorToken::Divider),
                 Token::Length(LengthToken::ThinLineWidth),
             ],
             "the line between the panes",

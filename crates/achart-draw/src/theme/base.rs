@@ -74,10 +74,11 @@ const fn color(token: ColorToken, mode: Mode) -> &'static str {
         ColorToken::Scrim => by_mode(mode, "alpha(#000000, 0.4)", "alpha(#000000, 0.6)"),
         // The palette mock's raised shadow: faint on a light canvas, deep on a dark one.
         ColorToken::Shadow => by_mode(mode, "alpha({knob.ink}, 0.16)", "alpha(#000000, 0.7)"),
+        // Fainter than the divider, so the line between two panes stands apart (#875).
         ColorToken::Grid => by_mode(
             mode,
-            "mix({knob.canvas}, {knob.ink}, 0.06 * {knob.contrast})",
-            "mix({knob.canvas}, {knob.ink}, 0.14 * {knob.contrast})",
+            "mix({knob.canvas}, {knob.ink}, 0.05 * {knob.contrast})",
+            "mix({knob.canvas}, {knob.ink}, 0.07 * {knob.contrast})",
         ),
         // 3 to 1 on every step of the ladder; step 4 gives the least contrast.
         ColorToken::Border => by_mode(
