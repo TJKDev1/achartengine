@@ -35,6 +35,7 @@ impl Rows for Commands {
                     RowEnd::Selected("Shell".into()),
                 ],
                 chevron: true,
+                muted: false,
             }
         } else {
             RowParts {
@@ -346,6 +347,76 @@ fn a_change_takes_the_colour_of_its_direction() {
     assert!(
         line(&fall, "-1%").is_some_and(|line| line.ends_with("SelectedRowDown/Text")),
         "{fall}"
+    );
+}
+
+/// Two rows with an on-dot, the first muted.
+struct Pages;
+
+impl Rows for Pages {
+    fn len(&self) -> usize {
+        2
+    }
+
+    fn row(&self, index: usize) -> Cow<'_, str> {
+        Cow::Borrowed(if index == 0 { "Muted" } else { "Plain" })
+    }
+
+    fn parts(&self, index: usize) -> RowParts<'_> {
+        RowParts {
+            end: vec![RowEnd::Dot(true)],
+            muted: index == 0,
+            ..RowParts::default()
+        }
+    }
+}
+
+#[test]
+fn a_muted_row_mutes_its_text_alone_unless_it_is_selected() {
+    let draw = |selected: Option<usize>, enabled: bool| {
+        let mut panel = Panel::new(
+            (selected, enabled),
+            |&(selected, enabled): &(Option<usize>, bool)| {
+                let mut list = Widget::list(Key(1), "Pages", &Pages, selected, Message::Selected);
+                if let Widget::List(list) = &mut list
+                    && !enabled
+                {
+                    list.on_select = None;
+                }
+                list
+            },
+            |_, _| {},
+        );
+        render(&panel.view().commands)
+    };
+    let ink = |drawn: &str, text: &str| {
+        let line = drawn.lines().find(|line| line.contains(text));
+        line.and_then(|line| line.rsplit(' ').next())
+            .map(alloc::string::String::from)
+    };
+    let plain = draw(None, true);
+    assert_eq!(
+        ink(&plain, "Muted").as_deref(),
+        Some("TextMuted/Text"),
+        "muted"
+    );
+    assert_eq!(ink(&plain, "Plain").as_deref(), Some("Text/Text"), "plain");
+    let dots = plain
+        .lines()
+        .filter(|line| line.contains("triangles Text "))
+        .count();
+    assert_eq!(dots, 2, "both dots keep the text's colour: {plain}");
+    let selected = draw(Some(0), true);
+    assert_eq!(
+        ink(&selected, "Muted").as_deref(),
+        Some("SelectedRowText/Selected"),
+        "selected"
+    );
+    let disabled = draw(None, false);
+    assert_eq!(
+        ink(&disabled, "Muted").as_deref(),
+        Some("TextFaint/Text"),
+        "disabled"
     );
 }
 

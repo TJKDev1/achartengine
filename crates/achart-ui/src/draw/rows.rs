@@ -89,7 +89,12 @@ impl Painter<'_, '_> {
             look: self.look,
             out: &mut text,
         };
-        painter.row_text((content, &parts.hint), rect, left, look);
+        let mut text_look = look;
+        // A selected row keeps its own ink, which reads on its fill.
+        if parts.muted && !look.selected {
+            text_look.ink.0 = look.muted;
+        }
+        painter.row_text((content, &parts.hint), rect, left, text_look);
         if right < rect.x + rect.width - self.ctx.pad_x() {
             self.push(Command::Clip {
                 offset: Point::new(0.0, 0.0),

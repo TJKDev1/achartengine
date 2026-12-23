@@ -544,6 +544,9 @@ pub struct RowParts<'a> {
     pub end: Vec<RowEnd<'a>>,
     /// Whether a chevron at the far right says the row opens a level of its own.
     pub chevron: bool,
+    /// Draws the row's text in `color.text-muted`, for a row that matters less but still opens, such
+    /// as a settings page with no search results. A selected or disabled row keeps its usual colour.
+    pub muted: bool,
 }
 
 /// The widest a row's why badge gets, in pixels; longer text is cut at its edge.
