@@ -1,16 +1,16 @@
 //! Chart layouts: several charts in one window, as a tree of splits whose leaves are charts.
-//! Each chart has its own viewport and panes, and charts in one link group follow each other's
+//! Each chart has its own range and panes, and charts in one link group follow each other's
 //! crosshair and symbol (ADR 0051). A chart is named by the graph's id for it, and its symbol is
 //! the graph's (ADR 0062). The layout is app state the journal records only as an app edit, and
-//! its viewports stay out of the history (ADR 0065, ADR 0066).
+//! its ranges stay out of the history (ADR 0065, ADR 0066).
 
 use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
 
 use crate::panes::PaneLayout;
+use crate::range::ChartRange;
 use crate::scale::Span;
-use crate::viewport::Viewport;
 
 // A chart's id is graph state, so it lives in the core (ADR 0062). A layout names each chart by
 // the graph's id for it, which stays the same when the chart moves to another window.
@@ -30,9 +30,8 @@ pub struct LinkGroup(pub u64);
 /// One chart's state: what it shows and how.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Chart {
-    /// Which keys the chart shows, or `None` to show every row, from the first row of what it
-    /// plots to the last, so rows that come in later come into view (ADR 0066).
-    pub viewport: Option<Viewport>,
+    /// Which rows the chart shows (ADR 0066).
+    pub range: ChartRange,
     /// The chart's panes and their y-axes.
     pub panes: PaneLayout,
     /// The link group the chart is in, or `None` if it follows no other chart.
@@ -117,7 +116,7 @@ pub struct Divider {
 /// An area of the window in pixels: its horizontal and its vertical span.
 ///
 /// The spans run from left to right and from top to bottom, so a chart's `x` goes to
-/// [`Viewport::x_scale`] and its `y` to [`PaneLayout::pane_spans`].
+/// [`Viewport::x_scale`](crate::Viewport::x_scale) and its `y` to [`PaneLayout::pane_spans`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Area {
     /// From the left edge to the right one.
@@ -271,7 +270,7 @@ impl ChartLayout {
             .map(|(_, chart)| chart)
     }
 
-    /// The chart named `id`, to change its viewport, panes or link group.
+    /// The chart named `id`, to change its range, panes or link group.
     pub fn chart_mut(&mut self, id: ChartId) -> Option<&mut Chart> {
         self.root.chart_mut(id)
     }

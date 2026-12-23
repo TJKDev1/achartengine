@@ -3,7 +3,7 @@ use achart_chart::ChartView;
 use achart_chart::testing::{self, AXIS, PANE};
 use achart_core::{ChartId, Connection, NodeId, Placement, SeriesId, Timestamp, Walked};
 use achart_series::Line;
-use achart_view::{Chart, ChartLayout, PaneLayout};
+use achart_view::{Chart, ChartLayout, ChartRange, PaneLayout};
 
 use crate::host::tests::{host, wasm};
 use crate::tests::empty_folder;
@@ -39,7 +39,7 @@ impl App {
         let new = NewChart {
             view: ChartView::new(),
             chart: Chart {
-                viewport: None,
+                range: ChartRange::All,
                 panes: PaneLayout::default(),
                 link: None,
             },
@@ -669,7 +669,7 @@ fn an_overlay_goes_where_this_chart_shows_the_data_it_reads() {
     let other = NewChart {
         view: ChartView::new(),
         chart: Chart {
-            viewport: None,
+            range: ChartRange::All,
             panes: PaneLayout::default(),
             link: None,
         },

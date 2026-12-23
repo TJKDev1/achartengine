@@ -1,0 +1,1 @@
+- **desktop:** `FormFrame` has a new field, `height` (#899).

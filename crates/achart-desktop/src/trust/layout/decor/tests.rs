@@ -783,3 +783,22 @@ fn a_card_is_square_in_a_theme_that_rounds_nothing() {
         2
     );
 }
+
+#[test]
+fn a_control_lower_than_a_button_is_hit_where_a_card_draws_it() {
+    let theme = Theme::default();
+    let mut card = Panel::card(&theme, &Halves, LogicalSize::new(534, 600), 0.0, None);
+    let tick = Widget::Checkbox(achart_ui::Checkbox {
+        key: super::super::key_of(1),
+        label: "Ask".into(),
+        checked: false,
+        look: achart_ui::CheckLook::Box,
+        on_toggle: Some(achart_ui::Handler::new(|_| ID)),
+    });
+    card.custom_row(&tick, &[ID]);
+    let (_, hit) = card.rows[0].laid.controls[0];
+    // A line of 12 px in a row as tall as a 24 px button.
+    assert!((hit.y - 6.0).abs() < 1e-4, "{hit:?}");
+    let (label, ..) = text_of(&last(&card), "Ask").unwrap();
+    assert!((label.y - hit.y - 9.0).abs() < 1e-4, "{label:?} in {hit:?}");
+}

@@ -3,7 +3,7 @@ use achart_draw::input::PointerAction;
 use achart_draw::text::{Measure, Metrics, Run};
 use achart_draw::theme::{ColorToken, DashToken, LengthToken, Mode, Theme, Token};
 use achart_draw::{Command, Point, Rect};
-use achart_view::{Chart, PaneLayout};
+use achart_view::{Chart, ChartRange, PaneLayout};
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -68,7 +68,7 @@ impl Inspecting {
             series: SeriesInstances::new(),
             id,
             chart: Chart {
-                viewport: None,
+                range: ChartRange::All,
                 panes,
                 link: None,
             },

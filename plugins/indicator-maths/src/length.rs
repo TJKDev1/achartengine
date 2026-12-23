@@ -33,7 +33,7 @@ pub(crate) fn check(length: u32) -> Result<u32, LengthError> {
     check_from(1, length)
 }
 
-/// `length`, if it is from `min` to [`MAX_LENGTH`]. A Hull average needs a `min` of 2.
+/// `length`, if it is from `min` to [`MAX_LENGTH`].
 pub(crate) fn check_from(min: u32, length: u32) -> Result<u32, LengthError> {
     if (min..=MAX_LENGTH).contains(&length) {
         Ok(length)

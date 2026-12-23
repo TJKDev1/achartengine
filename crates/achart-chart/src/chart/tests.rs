@@ -13,8 +13,8 @@ use achart_draw::{Command, Paint, Point, Rect};
 use achart_series::{Bound, Drawn, LegendValue};
 use achart_view::{
     Area, AxisFit, AxisMargins, AxisScale, AxisSide, ChangeDirection, ChangeSince, Chart,
-    FitColumn, Frame, Hit, Locale, LogScale, Pane, PaneLayout, Readout, Session, Span, Target,
-    Viewport, YAxis, YRange, ZoneOffsets,
+    ChartRange, FitColumn, Frame, Hit, Locale, LogScale, Pane, PaneLayout, Readout, Session, Span,
+    Target, Viewport, YAxis, YRange, ZoneOffsets,
 };
 use alloc::boxed::Box;
 use alloc::string::{String, ToString};
@@ -33,6 +33,7 @@ use crate::{
 
 mod grid;
 mod last_values;
+mod latest;
 
 /// A window 280 pixels wide, so the plot spans pixels 24 to 224, with the right axis' labels
 /// beside it: 200 pixels for the 90 ns from the first row to the last. It is 148 pixels tall,
@@ -47,6 +48,8 @@ struct ShownChart {
     chart: Chart,
     series: SeriesInstances,
     kinds: CountingKinds,
+    /// The range of times it showed after the last input, for [`moved_range`](Self::moved_range).
+    moved_to: Option<Viewport>,
 }
 
 /// A view that draws no last values.
@@ -71,22 +74,40 @@ impl ShownChart {
             view: without_last_values(),
             id: chart,
             chart: Chart {
-                viewport: None,
+                range: ChartRange::All,
                 panes,
                 link: None,
             },
             series: SeriesInstances::new(),
             kinds: CountingKinds::default(),
+            moved_to: None,
         }
     }
 
-    fn viewport(&self) -> Option<Viewport> {
-        self.chart.viewport
+    /// The range the last input left, or `None` if the chart shows every row. Rows that came in
+    /// since don't change it; [`shown`](Self::shown) gives the range now.
+    fn moved_range(&self) -> Option<Viewport> {
+        match self.chart.range {
+            ChartRange::All => None,
+            ChartRange::Fixed(viewport) => Some(viewport),
+            ChartRange::Latest(_) => self.moved_to,
+        }
+    }
+
+    /// The range of times it shows in a window of [`SIZE`].
+    fn shown(&self, graph: &Graph) -> Option<Viewport> {
+        self.view
+            .viewport(graph, (self.id, &self.chart), SIZE.area())
     }
 
     fn input(&mut self, graph: &Graph, input: &Input, size: Size) -> Result<bool, ChartError> {
-        self.view
-            .input(graph, (self.id, &mut self.chart), input, size)
+        let changed = self
+            .view
+            .input(graph, (self.id, &mut self.chart), input, size)?;
+        self.moved_to = self
+            .view
+            .viewport(graph, (self.id, &self.chart), size.area());
+        Ok(changed)
     }
 
     /// Gets the series ready and draws, as a host does each frame.
@@ -426,14 +447,14 @@ fn a_window_too_small_for_the_margins_gets_the_legend_alone() {
 fn the_wheel_zooms_around_the_pointer() {
     let (graph, chart_id) = one_chart();
     let mut chart = ShownChart::new(chart_id);
-    assert_eq!(chart.viewport(), None, "every row shows at first");
+    assert_eq!(chart.moved_range(), None, "every row shows at first");
     // Pixel 124 is the middle of the plot, at 45 ns.
     assert!(
         chart.input(&graph, &wheel(1.0, 124.0), SIZE).unwrap(),
         "zoomed in"
     );
     assert_eq!(
-        range(chart.viewport()),
+        range(chart.moved_range()),
         Some((9, 81)),
         "a range 1.25 times narrower"
     );
@@ -441,14 +462,18 @@ fn the_wheel_zooms_around_the_pointer() {
         chart.input(&graph, &wheel(-1.0, 124.0), SIZE).unwrap(),
         "zoomed out"
     );
-    assert_eq!(range(chart.viewport()), Some((0, 90)), "back to every row");
+    assert_eq!(
+        range(chart.moved_range()),
+        Some((0, 90)),
+        "back to every row"
+    );
     // At the left edge, the first row stays where it is.
     assert!(
         chart.input(&graph, &wheel(-1.0, 24.0), SIZE).unwrap(),
         "zoomed out"
     );
     assert_eq!(
-        range(chart.viewport()),
+        range(chart.moved_range()),
         Some((0, 113)),
         "wider to the right: 112.5 ns, rounded"
     );
@@ -468,7 +493,7 @@ fn a_touchpad_zooms_by_how_far_it_scrolls() {
         "zoomed in"
     );
     assert_eq!(
-        range(chart.viewport()),
+        range(chart.moved_range()),
         Some((9, 81)),
         "100 pixels zoom as far as a notch"
     );
@@ -478,14 +503,14 @@ fn a_touchpad_zooms_by_how_far_it_scrolls() {
         "zoomed in"
     );
     assert_eq!(
-        range(chart.viewport()),
+        range(chart.moved_range()),
         Some((1, 89)),
         "10 pixels zoom a tenth as far: 1.025 times narrower"
     );
     for y in [f32::NAN, f32::INFINITY] {
         assert!(!chart.input(&graph, &pixels(y), SIZE).unwrap(), "{y}");
     }
-    assert_eq!(range(chart.viewport()), Some((1, 89)), "unchanged");
+    assert_eq!(range(chart.moved_range()), Some((1, 89)), "unchanged");
 }
 
 #[test]
@@ -500,7 +525,7 @@ fn dragging_pans_and_home_shows_every_row_again() {
     // 200 pixels are 90 ns, so 20 pixels to the right is 9 ns earlier.
     let moved = pointer(PointerAction::Moved, 144.0, 50.0);
     assert!(chart.input(&graph, &moved, SIZE).unwrap(), "a drag");
-    assert_eq!(range(chart.viewport()), Some((-9, 81)), "panned earlier");
+    assert_eq!(range(chart.moved_range()), Some((-9, 81)), "panned earlier");
     let released = pointer(PointerAction::Released(Button::Primary), 144.0, 50.0);
     assert!(!chart.input(&graph, &released, SIZE).unwrap(), "a release");
     let moved = pointer(PointerAction::Moved, 184.0, 50.0);
@@ -509,7 +534,7 @@ fn dragging_pans_and_home_shows_every_row_again() {
         "the crosshair moved"
     );
     assert_eq!(
-        range(chart.viewport()),
+        range(chart.moved_range()),
         Some((-9, 81)),
         "no pan without the button"
     );
@@ -522,7 +547,7 @@ fn dragging_pans_and_home_shows_every_row_again() {
     let moved = pointer(PointerAction::Moved, 24.0, 50.0);
     chart.input(&graph, &moved, SIZE).unwrap();
     assert_eq!(
-        range(chart.viewport()),
+        range(chart.moved_range()),
         Some((-9, 81)),
         "only the primary button drags"
     );
@@ -534,10 +559,10 @@ fn dragging_pans_and_home_shows_every_row_again() {
     );
     let other = key(Key::Named(NamedKey::End), KeyState::Pressed);
     assert!(!chart.input(&graph, &other, SIZE).unwrap(), "another key");
-    assert!(chart.viewport().is_some(), "still panned");
+    assert!(chart.moved_range().is_some(), "still panned");
     let home = key(Key::Named(NamedKey::Home), KeyState::Pressed);
     assert!(chart.input(&graph, &home, SIZE).unwrap(), "Home");
-    assert_eq!(chart.viewport(), None, "every row again");
+    assert_eq!(chart.moved_range(), None, "every row again");
 }
 
 #[test]
@@ -555,7 +580,7 @@ fn leaving_the_window_ends_a_drag() {
     chart
         .input(&graph, &pointer(PointerAction::Moved, 144.0, 50.0), SIZE)
         .unwrap();
-    assert_eq!(chart.viewport(), None, "no drag after the pointer left");
+    assert_eq!(chart.moved_range(), None, "no drag after the pointer left");
 }
 
 #[test]
@@ -826,7 +851,7 @@ fn a_view_panned_past_the_data_draws_no_lines_and_can_come_back() {
         .input(&graph, &pointer(PointerAction::Moved, 24.0, 50.0), SIZE)
         .unwrap();
     assert_eq!(
-        range(chart.viewport()),
+        range(chart.moved_range()),
         Some((90, 180)),
         "the last row at the left edge"
     );
@@ -834,7 +859,7 @@ fn a_view_panned_past_the_data_draws_no_lines_and_can_come_back() {
         .input(&graph, &pointer(PointerAction::Moved, 0.0, 50.0), SIZE)
         .unwrap();
     assert_eq!(
-        range(chart.viewport()),
+        range(chart.moved_range()),
         Some((101, 191)),
         "past the last row"
     );
@@ -844,7 +869,7 @@ fn a_view_panned_past_the_data_draws_no_lines_and_can_come_back() {
     chart
         .input(&graph, &pointer(PointerAction::Moved, 224.0, 50.0), SIZE)
         .unwrap();
-    assert_eq!(range(chart.viewport()), Some((0, 90)), "dragged back");
+    assert_eq!(range(chart.moved_range()), Some((0, 90)), "dragged back");
 }
 
 /// A source of two rows whose `close` is the lowest and the highest finite `f64`.
@@ -1049,33 +1074,20 @@ fn a_series_whose_outputs_dont_fit_draws_nothing_and_is_reported() {
     );
 }
 
-/// What the view of `chart` reads its rows from.
-fn graph_chart<'a>(graph: &'a Graph, chart: &ShownChart) -> super::GraphChart<'a> {
-    super::GraphChart {
-        graph,
-        chart: chart.id,
-    }
-}
-
 #[test]
 fn every_row_shows_until_the_user_moves_the_view() {
-    let (graph, chart, _) = shown(10, &["close"]);
-    let viewport = ChartView::current_viewport(graph_chart(&graph, &chart), None);
-    assert_eq!(range(viewport), Some((0, 90)), "every row");
+    let (graph, mut chart, _) = shown(10, &["close"]);
+    assert_eq!(range(chart.shown(&graph)), Some((0, 90)), "every row");
     let moved = Viewport::new(Timestamp(20), Timestamp(40)).unwrap();
-    assert_eq!(
-        ChartView::current_viewport(graph_chart(&graph, &chart), Some(moved)),
-        Some(moved),
-        "the user's range"
-    );
+    chart.chart.range = ChartRange::Fixed(moved);
+    assert_eq!(chart.shown(&graph), Some(moved), "the user's range");
 }
 
 #[test]
 fn one_row_gets_a_nanosecond_of_room() {
     let (mut graph, mut chart, _) = shown(1, &["close"]);
-    let viewport = ChartView::current_viewport(graph_chart(&graph, &chart), None);
     assert_eq!(
-        range(viewport),
+        range(chart.shown(&graph)),
         Some((0, 1)),
         "the row's time and a nanosecond after"
     );
@@ -1118,7 +1130,7 @@ fn the_legend_and_readout_show_at_least_the_axis_decimals() {
 #[test]
 fn the_view_shows_and_moves_the_charts_range() {
     let (mut graph, mut chart, _) = shown(10, &["close"]);
-    chart.chart.viewport = Some(Viewport::new(Timestamp(20), Timestamp(40)).unwrap());
+    chart.chart.range = ChartRange::Fixed(Viewport::new(Timestamp(20), Timestamp(40)).unwrap());
     let commands = chart.draw(&mut graph, SIZE).unwrap();
     assert_eq!(legend(&commands), ["close 10"], "the last value");
     let first_point = lines(&commands)
@@ -1135,7 +1147,7 @@ fn the_view_shows_and_moves_the_charts_range() {
     let moved = pointer(PointerAction::Moved, 144.0, 50.0);
     chart.input(&graph, &moved, SIZE).unwrap();
     assert_eq!(
-        range(chart.viewport()),
+        range(chart.moved_range()),
         Some((18, 38)),
         "panned from the range"
     );
@@ -1274,12 +1286,12 @@ fn a_chart_on_sessions_leaves_out_the_closed_time() {
     let moved = pointer(PointerAction::Moved, 149.0, 50.0);
     chart.input(&graph, &moved, SIZE).unwrap();
     assert_eq!(
-        range(chart.viewport()),
+        range(chart.moved_range()),
         Some((-10, 1030)),
         "panned by open time"
     );
     chart.input(&graph, &wheel(-1.0, 24.0), SIZE).unwrap();
-    let shown = chart.viewport().unwrap();
+    let shown = chart.moved_range().unwrap();
     let sessions = chart.view.sessions().unwrap();
     let open = sessions.session_time(shown.end()) - sessions.session_time(shown.start());
     assert_eq!(open, 100, "zoomed out by open time: 80 ns times 1.25");
@@ -1334,7 +1346,7 @@ fn drawing_frames_map_loaded_rows_on_both_sides_of_the_visible_session() {
         .view
         .set_sessions(sessions(&[(0, 20), (100, 120), (200, 220)]))
         .unwrap();
-    shown.chart.viewport = Some(Viewport::new(Timestamp(100), Timestamp(110)).unwrap());
+    shown.chart.range = ChartRange::Fixed(Viewport::new(Timestamp(100), Timestamp(110)).unwrap());
     shown
         .series
         .before_frame(&mut graph, &mut shown.kinds, &[id]);
@@ -1455,10 +1467,10 @@ fn a_click_doesnt_stop_a_chart_following_new_rows() {
     chart.input(&graph, &pressed, SIZE).unwrap();
     let still = pointer(PointerAction::Moved, 124.0, 50.0);
     chart.input(&graph, &still, SIZE).unwrap();
-    assert_eq!(chart.viewport(), None, "a move to the same point");
+    assert_eq!(chart.moved_range(), None, "a move to the same point");
     let moved = pointer(PointerAction::Moved, 144.0, 50.0);
     chart.input(&graph, &moved, SIZE).unwrap();
-    assert!(chart.viewport().is_some(), "a drag stops it");
+    assert!(chart.moved_range().is_some(), "a drag stops it");
 }
 
 /// Touches in order, each with whether it changed the chart, and the range shown after them.
@@ -1603,7 +1615,7 @@ fn touches_pan_and_pinch() {
                 case.name
             );
         }
-        assert_eq!(range(chart.viewport()), case.range, "{}", case.name);
+        assert_eq!(range(chart.moved_range()), case.range, "{}", case.name);
     }
 }
 
@@ -1631,7 +1643,7 @@ fn fingers_zoom_from_a_spread_of_sixteen_pixels() {
         ] {
             chart.input(&graph, &input, SIZE).unwrap();
         }
-        let shown = range(chart.viewport()).map(|(start, end)| end - start);
+        let shown = range(chart.moved_range()).map(|(start, end)| end - start);
         assert!(
             shown.is_some_and(|shown| shown.abs_diff(width) <= 1),
             "{name}: {shown:?} ns shown"
@@ -1667,7 +1679,7 @@ fn a_pinch_that_moves_nothing_keeps_a_chart_following_new_rows() {
             !chart.input(&graph, &moved, SIZE).unwrap(),
             "{name} changed the chart"
         );
-        assert_eq!(chart.viewport(), None, "{name} set a viewport");
+        assert_eq!(chart.moved_range(), None, "{name} set a viewport");
     }
 }
 
@@ -2030,7 +2042,7 @@ fn a_point_on_a_chart_without_series_reads_the_time_under_it() {
         None,
         "no rows to show, so no plot"
     );
-    chart.chart.viewport = Some(Viewport::new(Timestamp(0), Timestamp(100)).unwrap());
+    chart.chart.range = ChartRange::Fixed(Viewport::new(Timestamp(0), Timestamp(100)).unwrap());
     chart.draw(&mut graph, SIZE).unwrap();
     assert_eq!(
         point_at(&graph, &chart, 124.0, 74.0),
@@ -2082,7 +2094,7 @@ fn arrow_keys_pan_and_repeat_while_held() {
             changed,
             "{case}"
         );
-        assert_eq!(range(chart.viewport()), Some(expected), "{case}");
+        assert_eq!(range(chart.moved_range()), Some(expected), "{case}");
     }
 }
 
@@ -2116,14 +2128,14 @@ fn plus_equals_and_minus_zoom_around_the_middle() {
             changed,
             "{case}"
         );
-        assert_eq!(range(chart.viewport()), Some(expected), "{case}");
+        assert_eq!(range(chart.moved_range()), Some(expected), "{case}");
     }
     let mut fresh = ShownChart::new(chart_id);
     assert!(
         fresh.input(&graph, &ch("-", Pressed), SIZE).unwrap(),
         "- zooms out from every row"
     );
-    assert_eq!(range(fresh.viewport()), Some((-11, 101)), "1.25x wider");
+    assert_eq!(range(fresh.moved_range()), Some((-11, 101)), "1.25x wider");
 }
 
 #[test]
@@ -2135,19 +2147,19 @@ fn home_resets_only_on_press_when_a_viewport_is_set() {
         !chart.input(&graph, &home(KeyState::Pressed), SIZE).unwrap(),
         "Home with no viewport changes nothing"
     );
-    chart.chart.viewport = Some(Viewport::new(Timestamp(16), Timestamp(74)).unwrap());
+    chart.chart.range = ChartRange::Fixed(Viewport::new(Timestamp(16), Timestamp(74)).unwrap());
     assert!(
         !chart
             .input(&graph, &home(KeyState::Repeated), SIZE)
             .unwrap(),
         "repeating Home does nothing"
     );
-    assert_eq!(range(chart.viewport()), Some((16, 74)), "still zoomed");
+    assert_eq!(range(chart.moved_range()), Some((16, 74)), "still zoomed");
     assert!(
         chart.input(&graph, &home(KeyState::Pressed), SIZE).unwrap(),
         "Home resets"
     );
-    assert_eq!(chart.viewport(), None, "every row again");
+    assert_eq!(chart.moved_range(), None, "every row again");
     assert!(
         !chart.input(&graph, &home(KeyState::Pressed), SIZE).unwrap(),
         "Home again changes nothing"
@@ -2158,7 +2170,7 @@ fn home_resets_only_on_press_when_a_viewport_is_set() {
 fn key_modifiers_and_other_keys_are_ignored() {
     let (graph, chart_id) = one_chart();
     let mut chart = ShownChart::new(chart_id);
-    chart.chart.viewport = Some(Viewport::new(Timestamp(20), Timestamp(70)).unwrap());
+    chart.chart.range = ChartRange::Fixed(Viewport::new(Timestamp(20), Timestamp(70)).unwrap());
 
     let all_keys = [
         Key::Named(NamedKey::Home),
@@ -2203,7 +2215,7 @@ fn key_modifiers_and_other_keys_are_ignored() {
         );
     }
     assert_eq!(
-        range(chart.viewport()),
+        range(chart.moved_range()),
         Some((20, 70)),
         "the viewport didn't move"
     );
@@ -2229,7 +2241,7 @@ fn keys_on_an_empty_or_one_row_chart() {
             "empty chart ignores {pressed:?}"
         );
     }
-    assert_eq!(empty.viewport(), None, "still no viewport");
+    assert_eq!(empty.moved_range(), None, "still no viewport");
 
     let (one_graph, mut one, _) = shown(1, &["close"]);
     let plus = key(Key::Character("+".into()), KeyState::Pressed);
@@ -2238,7 +2250,7 @@ fn keys_on_an_empty_or_one_row_chart() {
         "a 1 ns range can't zoom in further"
     );
     assert_eq!(
-        one.viewport(),
+        one.moved_range(),
         None,
         "a no-op zoom keeps following new rows"
     );
@@ -2247,7 +2259,11 @@ fn keys_on_an_empty_or_one_row_chart() {
         one.input(&one_graph, &left, SIZE).unwrap(),
         "a 1 ns range pans by at least 1 ns"
     );
-    assert_eq!(range(one.viewport()), Some((-1, 0)), "panned 1 ns earlier");
+    assert_eq!(
+        range(one.moved_range()),
+        Some((-1, 0)),
+        "panned 1 ns earlier"
+    );
 }
 
 #[test]
@@ -2283,9 +2299,10 @@ fn keys_stop_at_the_viewport_bounds() {
         ((min, max), &right, false, (min, max), "full range right"),
     ];
     for ((start, end), input, changed, expected, case) in cases {
-        chart.chart.viewport = Some(Viewport::new(Timestamp(start), Timestamp(end)).unwrap());
+        chart.chart.range =
+            ChartRange::Fixed(Viewport::new(Timestamp(start), Timestamp(end)).unwrap());
         assert_eq!(chart.input(&graph, input, SIZE).unwrap(), changed, "{case}");
-        assert_eq!(range(chart.viewport()), Some(expected), "{case}");
+        assert_eq!(range(chart.moved_range()), Some(expected), "{case}");
     }
 }
 
@@ -2306,24 +2323,24 @@ fn keys_pan_and_zoom_in_open_time_on_sessions() {
     let right = key(Key::Named(NamedKey::ArrowRight), KeyState::Pressed);
     // 80 ns of open time, so one step is 8 ns of open time.
     assert!(chart.input(&graph, &left, SIZE).unwrap(), "Left");
-    assert_eq!(range(chart.viewport()), Some((-8, 1032)), "8 ns earlier");
+    assert_eq!(range(chart.moved_range()), Some((-8, 1032)), "8 ns earlier");
     assert!(chart.input(&graph, &left, SIZE).unwrap(), "Left again");
     assert_eq!(
-        range(chart.viewport()),
+        range(chart.moved_range()),
         Some((-16, 1024)),
         "another 8 ns from a non-zero start"
     );
     assert!(chart.input(&graph, &right, SIZE).unwrap(), "Right");
-    assert_eq!(range(chart.viewport()), Some((-8, 1032)), "8 ns later");
+    assert_eq!(range(chart.moved_range()), Some((-8, 1032)), "8 ns later");
 
     // Open time 10..70 (60 ns) starts above zero, so a tenth is 6 ns of open time.
-    chart.chart.viewport = Some(Viewport::new(Timestamp(10), Timestamp(1030)).unwrap());
+    chart.chart.range = ChartRange::Fixed(Viewport::new(Timestamp(10), Timestamp(1030)).unwrap());
     assert!(
         chart.input(&graph, &right, SIZE).unwrap(),
         "Right from positive start"
     );
     assert_eq!(
-        range(chart.viewport()),
+        range(chart.moved_range()),
         Some((16, 1036)),
         "6 ns of open time later"
     );
@@ -2335,7 +2352,8 @@ fn keys_pan_and_zoom_in_open_time_on_sessions() {
         .view
         .set_sessions(sessions(&[(0, 10), (1000, 1070)]))
         .unwrap();
-    asymmetric.chart.viewport = Some(Viewport::new(Timestamp(0), Timestamp(1070)).unwrap());
+    asymmetric.chart.range =
+        ChartRange::Fixed(Viewport::new(Timestamp(0), Timestamp(1070)).unwrap());
     let plus = key(Key::Character("+".into()), KeyState::Pressed);
     let minus = key(Key::Character("-".into()), KeyState::Pressed);
     assert!(
@@ -2343,7 +2361,7 @@ fn keys_pan_and_zoom_in_open_time_on_sessions() {
         "+ zooms in around open middle"
     );
     assert_eq!(
-        range(asymmetric.viewport()),
+        range(asymmetric.moved_range()),
         Some((8, 1062)),
         "64 ns of open time around 1030 ns"
     );
@@ -2352,7 +2370,7 @@ fn keys_pan_and_zoom_in_open_time_on_sessions() {
         "- zooms back out"
     );
     assert_eq!(
-        range(asymmetric.viewport()),
+        range(asymmetric.moved_range()),
         Some((0, 1070)),
         "back to 80 ns of open time"
     );
@@ -3051,7 +3069,7 @@ impl LegendHarness {
             view: without_last_values(),
             id,
             chart: Chart {
-                viewport: None,
+                range: ChartRange::All,
                 panes: PaneLayout::default(),
                 link: None,
             },
@@ -3866,7 +3884,7 @@ fn long_labels_widen_immediately_and_short_labels_stay_compact() {
     };
 
     // Short labels ("1", "5", 1 char = 8px -> 20px -> clamped to MARGIN = 24px, below 56px).
-    chart.chart.viewport = Some(Viewport::new(Timestamp(0), Timestamp(10)).unwrap());
+    chart.chart.range = ChartRange::Fixed(Viewport::new(Timestamp(0), Timestamp(10)).unwrap());
     let short_cmds = chart
         .draw_measured(&mut graph, SIZE, &theme, &measure)
         .unwrap();
@@ -3877,7 +3895,7 @@ fn long_labels_widen_immediately_and_short_labels_stay_compact() {
     );
 
     // Pan to long labels ("1,000,000" / "1,200,000", 9 chars = 72px -> 84px -> stepped 88px).
-    chart.chart.viewport = Some(Viewport::new(Timestamp(20), Timestamp(30)).unwrap());
+    chart.chart.range = ChartRange::Fixed(Viewport::new(Timestamp(20), Timestamp(30)).unwrap());
     let long_cmds = chart
         .draw_measured(&mut graph, SIZE, &theme, &measure)
         .unwrap();
@@ -3910,7 +3928,7 @@ fn panning_across_varying_label_widths_does_not_jump_and_aligns_input() {
 
     // Oscillate between narrow and wide regions: gutter stays locked at 64px (plot right = 216).
     for cycle in 0..4 {
-        chart.chart.viewport = Some(wide_view);
+        chart.chart.range = ChartRange::Fixed(wide_view);
         let wide_cmds = chart
             .draw_measured(&mut graph, SIZE, &theme, &TEN_PX)
             .unwrap();
@@ -3919,7 +3937,7 @@ fn panning_across_varying_label_widths_does_not_jump_and_aligns_input() {
             "cycle {cycle} wide pan stays steady at 64px: right={}",
             plot_right(&wide_cmds)
         );
-        chart.chart.viewport = Some(narrow_view);
+        chart.chart.range = ChartRange::Fixed(narrow_view);
         for _ in 0..10 {
             let narrow_cmds = chart
                 .draw_measured(&mut graph, SIZE, &theme, &TEN_PX)
@@ -3977,7 +3995,7 @@ fn gutter_shrinks_after_sustained_narrower_frames_to_window_max() {
     let mid = Viewport::new(Timestamp(20), Timestamp(30)).unwrap();
     let wide = Viewport::new(Timestamp(40), Timestamp(50)).unwrap();
 
-    chart.chart.viewport = Some(wide);
+    chart.chart.range = ChartRange::Fixed(wide);
     let cmds = chart
         .draw_measured(&mut graph, SIZE, &theme, &TEN_PX)
         .unwrap();
@@ -3988,7 +4006,7 @@ fn gutter_shrinks_after_sustained_narrower_frames_to_window_max() {
 
     // 29 narrower frames mixing `mid` (48px) and `tiny` (24px): stays at 88px.
     for frame in 0..(super::GUTTER_SHRINK_FRAMES - 1) {
-        chart.chart.viewport = Some(if frame == 5 { mid } else { tiny });
+        chart.chart.range = ChartRange::Fixed(if frame == 5 { mid } else { tiny });
         let cmds = chart
             .draw_measured(&mut graph, SIZE, &theme, &TEN_PX)
             .unwrap();
@@ -3998,7 +4016,7 @@ fn gutter_shrinks_after_sustained_narrower_frames_to_window_max() {
         );
     }
     // 30th narrower frame (`tiny`) shrinks to window max `mid` (48px -> right 232), not 24px.
-    chart.chart.viewport = Some(tiny);
+    chart.chart.range = ChartRange::Fixed(tiny);
     let shrunk = chart
         .draw_measured(&mut graph, SIZE, &theme, &TEN_PX)
         .unwrap();
@@ -4036,23 +4054,23 @@ fn matching_current_gutter_resets_the_shrink_countdown() {
     let tiny = Viewport::new(Timestamp(0), Timestamp(10)).unwrap();
     let wide = Viewport::new(Timestamp(20), Timestamp(30)).unwrap();
 
-    chart.chart.viewport = Some(wide);
+    chart.chart.range = ChartRange::Fixed(wide);
     chart
         .draw_measured(&mut graph, SIZE, &theme, &TEN_PX)
         .unwrap();
 
     // 15 narrow frames, 1 frame back at current (88px), then 29 narrow frames -> still 88px.
-    chart.chart.viewport = Some(tiny);
+    chart.chart.range = ChartRange::Fixed(tiny);
     for _ in 0..15 {
         chart
             .draw_measured(&mut graph, SIZE, &theme, &TEN_PX)
             .unwrap();
     }
-    chart.chart.viewport = Some(wide);
+    chart.chart.range = ChartRange::Fixed(wide);
     chart
         .draw_measured(&mut graph, SIZE, &theme, &TEN_PX)
         .unwrap();
-    chart.chart.viewport = Some(tiny);
+    chart.chart.range = ChartRange::Fixed(tiny);
     for frame in 0..(super::GUTTER_SHRINK_FRAMES - 1) {
         let cmds = chart
             .draw_measured(&mut graph, SIZE, &theme, &TEN_PX)
@@ -4185,7 +4203,7 @@ fn panning_past_data_holds_measured_gutters() {
     );
 
     // Pan past all rows: no value ticks draw, yet gutters stay held instead of jumping to 56px.
-    chart.chart.viewport = Some(Viewport::new(Timestamp(200), Timestamp(300)).unwrap());
+    chart.chart.range = ChartRange::Fixed(Viewport::new(Timestamp(200), Timestamp(300)).unwrap());
     chart
         .draw_measured(&mut graph, SIZE, &theme, &wide)
         .unwrap();
@@ -4534,8 +4552,7 @@ fn point_at_uses_cached_axis_fit_after_draw_and_falls_back_before_draw() {
     assert!(cold_point.and_then(|p| p.value).is_some(), "cold point_at");
 
     chart.draw(&mut graph, SIZE).unwrap();
-    let viewport =
-        ChartView::current_viewport(graph_chart(&graph, &chart), chart.viewport()).unwrap();
+    let viewport = chart.shown(&graph).unwrap();
     let pane = &chart.chart.panes.panes()[0];
     let reading = super::Reading {
         graph: &graph,
@@ -4584,12 +4601,12 @@ fn viewport_changes_invalidate_cached_axis_fits() {
     chart.draw(&mut graph, SIZE).unwrap();
     assert_eq!(chart.view.axis_fits_computed, 1);
 
-    chart.chart.viewport = Some(Viewport::new(Timestamp(20), Timestamp(90)).unwrap());
+    chart.chart.range = ChartRange::Fixed(Viewport::new(Timestamp(20), Timestamp(90)).unwrap());
     let start_only = chart.draw(&mut graph, SIZE).unwrap();
     assert_eq!(chart.view.axis_fits_computed, 2, "start changed");
     assert_matches_fresh(&graph, &mut chart, SIZE, &start_only, "start changed");
 
-    chart.chart.viewport = Some(Viewport::new(Timestamp(20), Timestamp(60)).unwrap());
+    chart.chart.range = ChartRange::Fixed(Viewport::new(Timestamp(20), Timestamp(60)).unwrap());
     let end_only = chart.draw(&mut graph, SIZE).unwrap();
     assert_eq!(chart.view.axis_fits_computed, 3, "end changed");
     assert_matches_fresh(&graph, &mut chart, SIZE, &end_only, "end changed");
@@ -4699,7 +4716,7 @@ fn scripted_chart(
     graph.step(Timestamp(0)).unwrap();
     let (chart_id, _) = chart(&mut graph, node, &["close"]).unwrap();
     let mut shown = ShownChart::new(chart_id);
-    shown.chart.viewport = Some(Viewport::new(Timestamp(0), Timestamp(30)).unwrap());
+    shown.chart.range = ChartRange::Fixed(Viewport::new(Timestamp(0), Timestamp(30)).unwrap());
     (graph, node, pending, schema, shown)
 }
 

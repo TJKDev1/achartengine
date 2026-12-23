@@ -45,9 +45,11 @@ mod averages;
 mod length;
 mod number;
 mod window;
+mod windows;
 
-pub use averages::{Ema, Sma};
+pub use averages::{Ema, Hma, Rma, Sma, Vwap, VwapInput, Vwma, VwmaInput, Wma};
 pub use length::{LengthError, MAX_LENGTH};
+pub use windows::{BarsSince, Change, Highest, Linreg, Lowest, Sum};
 
 #[cfg(test)]
 mod test_support;

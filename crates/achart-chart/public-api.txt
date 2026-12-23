@@ -110,6 +110,7 @@ pub const fn achart_chart::ChartView::show_legend(&self) -> bool
 pub fn achart_chart::ChartView::snap_to(&mut self, core::option::Option<achart_core::series::SeriesId>) -> bool
 pub fn achart_chart::ChartView::snapshot(&self) -> (Self, core::option::Option<achart_view::layout::Area>)
 pub fn achart_chart::ChartView::touched(&self) -> bool
+pub fn achart_chart::ChartView::viewport(&self, &achart_core::graph::Graph, (achart_core::chart::ChartId, &achart_view::layout::Chart), achart_view::layout::Area) -> core::option::Option<achart_view::viewport::Viewport>
 impl achart_chart::ChartView
 pub const fn achart_chart::ChartView::grid_lines(&self) -> achart_chart::GridLines
 pub fn achart_chart::ChartView::set_grid_lines(&mut self, achart_chart::GridLines) -> bool
