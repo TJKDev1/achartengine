@@ -260,14 +260,18 @@ fn tab_goes_between_the_colours_and_the_field() {
     app.key(NamedKey::Tab);
     app.key(NamedKey::ArrowLeft);
     assert_eq!(focus(&app), Some(HEX));
-    let control_tab = Input::Key(KeyEvent {
-        key: KeyName::Named(NamedKey::Tab),
-        unmodified: KeyName::Named(NamedKey::Tab),
-        state: KeyState::Pressed,
-        modifiers: Modifiers::CONTROL,
-    });
-    app.input(&control_tab);
-    assert_eq!(focus(&app), Some(HEX), "Ctrl+Tab isn't the picker's");
+    let meta = Modifiers {
+        meta: true,
+        ..Modifiers::default()
+    };
+    let alt = Modifiers {
+        alt: true,
+        ..Modifiers::default()
+    };
+    for modifiers in [Modifiers::CONTROL, alt, meta] {
+        app.key_with(NamedKey::Tab, modifiers);
+        assert_eq!(focus(&app), Some(HEX), "{modifiers:?} isn't the picker's");
+    }
 }
 
 #[test]
