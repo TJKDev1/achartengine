@@ -722,6 +722,108 @@ fn a_swatch_field_shows_its_colour_its_name_and_an_arrow() {
     );
 }
 
+/// A dot, one that is faint and one that is disabled, 16 square and 8 apart.
+#[cfg(feature = "decorations")]
+fn dots() -> Widget<'static, Message> {
+    let dot = |key, faint, enabled: bool| {
+        Widget::Dot(crate::Dot {
+            key: Key(key),
+            label: "Length, changed".into(),
+            faint,
+            on_press: enabled.then_some(Message::Pressed(1)),
+        })
+    };
+    Widget::column(vec![
+        dot(1, false, true),
+        dot(2, true, true),
+        dot(3, false, false),
+    ])
+}
+
+#[cfg(feature = "decorations")]
+#[test]
+fn a_dot_grows_under_the_pointer_and_with_focus() {
+    // Drawn square, which the list can show: a radius of 0.
+    let shown = |events: &[Input]| {
+        let mut panel = fixed(dots);
+        panel.lengths.set_length(LengthToken::LargeRadius, 0.0);
+        panel.inputs(events);
+        render(&panel.view().commands)
+    };
+    let rest = lines(
+        "
+        |fill TextMuted 5,5 6x6
+        |fill TextFaint 5,29 6x6
+        |fill TextFaint 5,53 6x6
+        ",
+    );
+    assert_eq!(shown(&[]), rest);
+    let hovered = lines(
+        "
+        |fill Hover 0,0 16x16
+        |fill Text 4,4 8x8
+        |fill TextFaint 5,29 6x6
+        |fill TextFaint 5,53 6x6
+        ",
+    );
+    assert_eq!(shown(&[moved(1.0, 1.0)]), hovered);
+    let focused = lines(
+        "
+        |fill Text 4,4 8x8
+        |outline Focus/FocusWidth 0,0 16x16
+        |fill TextFaint 5,29 6x6
+        |fill TextFaint 5,53 6x6
+        ",
+    );
+    assert_eq!(shown(&[key(NamedKey::Tab)]), focused);
+    assert_eq!(shown(&[moved(1.0, 49.0)]), rest, "a disabled one stays");
+}
+
+#[cfg(feature = "decorations")]
+#[test]
+fn a_faint_dot_takes_a_press_and_a_disabled_one_does_not() {
+    let mut panel = fixed(dots);
+    let click = |y| [press(1.0, y), crate::testing::release(1.0, y)];
+    assert_eq!(panel.inputs(&click(25.0)), [Message::Pressed(1)], "faint");
+    assert_eq!(panel.inputs(&click(49.0)), [], "disabled");
+    let tree = panel.tree();
+    let states: Vec<_> = tree
+        .children
+        .iter()
+        .flat_map(|column| &column.children)
+        .map(|node| (node.role, node.name.as_str(), node.states.disabled))
+        .collect();
+    let button = achart_draw::semantic::Role::Button;
+    let name = "Length, changed";
+    assert_eq!(
+        states,
+        [
+            (button, name, false),
+            (button, name, false),
+            (button, name, true)
+        ]
+    );
+}
+
+#[test]
+fn a_widget_is_found_where_it_is_drawn() {
+    let tree = Widget::column(vec![
+        Widget::button(Key(1), "a", Message::Pressed(1)),
+        Widget::button(Key(2), "b", Message::Pressed(2)),
+    ]);
+    let mut panel = fixed(|| Widget::text(""));
+    panel.view();
+    let mut place = |key| panel.ui.rect_of(&tree, key, &panel.lengths, &panel.measure);
+    let second = Rect {
+        x: 0.0,
+        y: 28.0,
+        width: 22.0,
+        height: 20.0,
+    };
+    assert_eq!(place(Key(2)), Some(second));
+    assert_eq!(place(Key(3)), None);
+}
+
 #[cfg(feature = "decorations")]
 #[test]
 fn a_swatch_field_opens_its_picker_and_says_its_colour() {

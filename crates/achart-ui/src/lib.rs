@@ -77,13 +77,13 @@ mod widget;
 pub use icon::Icon;
 pub use key::Key;
 pub use ui::{Area, Cursor, Frame, Popover, Response, Roles, TextArea, Ui};
-#[cfg(feature = "decorations")]
-pub use widget::SwatchField;
 pub use widget::{
     Axis, Button, ButtonIcon, ButtonKind, CheckLook, Checkbox, Choices, Column, FieldLook, Gap,
     Grid, Handler, List, Menu, MenuAction, MenuItem, MenuTrigger, NumberField, Picture, RowHeight,
     Rows, Scroll, Stack, Swatch, Table, TableRows, Text, TextField, TextStyle, Track, Widget,
 };
+#[cfg(feature = "decorations")]
+pub use widget::{Dot, SwatchField};
 #[cfg(feature = "row-parts")]
 pub use widget::{KeyHint, MAX_WHY_WIDTH, RowEnd, RowParts};
 

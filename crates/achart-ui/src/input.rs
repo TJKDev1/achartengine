@@ -955,7 +955,7 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
             #[cfg(feature = "button-shortcuts")]
             Widget::ButtonWithShortcut(..) => {}
             #[cfg(feature = "decorations")]
-            Widget::SwatchField(_) => {}
+            Widget::SwatchField(_) | Widget::Dot(_) => {}
             Widget::Text(_)
             | Widget::Icon(_)
             | Widget::Button(_)
@@ -2218,7 +2218,7 @@ fn contains(rect: Rect, point: Point) -> bool {
         && point.y < rect.y + rect.height
 }
 
-/// Buttons, swatches and swatch fields send the same message on click, Enter or Space.
+/// Buttons, swatches, swatch fields and dots send the same message on click, Enter or Space.
 fn press_message<'a, M>(widget: &'a Widget<'_, M>) -> Option<&'a M> {
     if let Widget::Button(button) = widget {
         return button.on_press.as_ref();
@@ -2233,6 +2233,10 @@ fn press_message<'a, M>(widget: &'a Widget<'_, M>) -> Option<&'a M> {
     #[cfg(feature = "decorations")]
     if let Widget::SwatchField(field) = widget {
         return field.on_press.as_ref();
+    }
+    #[cfg(feature = "decorations")]
+    if let Widget::Dot(dot) = widget {
+        return dot.on_press.as_ref();
     }
     None
 }

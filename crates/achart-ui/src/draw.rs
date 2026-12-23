@@ -24,13 +24,13 @@ use crate::layout::{
 use crate::ui::{Hover, MenuAnchor, Open, Popover, Roles, Spot, field_box};
 #[cfg(feature = "row-parts")]
 use crate::widget::KeyHint;
-#[cfg(feature = "decorations")]
-use crate::widget::SwatchField;
 use crate::widget::{
     Button, ButtonIcon, ButtonKind, CheckLook, Checkbox, Choices, FieldLook, Gap, List, Menu,
     MenuAction, MenuItem, MenuTrigger, NumberField, Picture, Swatch, Table, Text, TextField,
     TextStyle, Widget,
 };
+#[cfg(feature = "decorations")]
+use crate::widget::{Dot, SwatchField};
 
 use shapes::{
     Corners, fill, focus_ring, outline, rounded_fill, rounded_outline, square_focus_ring, stroke,
@@ -388,6 +388,8 @@ impl Painter<'_, '_> {
             Widget::Swatch(swatch) => self.swatch(swatch, rect),
             #[cfg(feature = "decorations")]
             Widget::SwatchField(field) => self.swatch_field(field, rect),
+            #[cfg(feature = "decorations")]
+            Widget::Dot(dot) => self.dot(dot, rect),
             Widget::Segmented(choices) => {
                 if let Part::Options(widths) = &laid.part {
                     self.segmented(choices, rect, widths);
@@ -865,6 +867,41 @@ impl Painter<'_, '_> {
         self.label(&field.name, rect, indent, ink);
         self.down_chevron(rect);
         self.ring(field.key, rect, Corners::All);
+    }
+
+    /// A dot in the middle of `rect`. Its focus ring lies inside `rect`, because a form puts dots
+    /// at its edge.
+    #[cfg(feature = "decorations")]
+    fn dot<M>(&mut self, dot: &Dot<'_, M>, rect: Rect) {
+        let round = (LengthToken::LargeRadius, Corners::All);
+        let enabled = dot.on_press.is_some();
+        let hovered = enabled && self.look.hovered(dot.key).is_some();
+        let focused = self.look.focused(dot.key);
+        if hovered {
+            self.push(rounded_fill(self.ctx, ColorToken::Hover, rect, round));
+        }
+        let grown = self.ctx.length(LengthToken::MediumSpace);
+        let (side, color) = if hovered || focused {
+            (grown, self.look.roles.text)
+        } else {
+            (grown * 0.75, ColorToken::TextMuted)
+        };
+        let color = if enabled && !dot.faint {
+            color
+        } else {
+            ColorToken::TextFaint
+        };
+        let mark = Rect {
+            x: rect.x + (rect.width - side) / 2.0,
+            y: rect.y + (rect.height - side) / 2.0,
+            width: side,
+            height: side,
+        };
+        self.push(rounded_fill(self.ctx, color, mark, round));
+        if focused {
+            let ring = (ColorToken::Focus, LengthToken::FocusWidth);
+            self.push(rounded_outline(self.ctx, ring, rect, round));
+        }
     }
 
     fn segmented<M>(&mut self, choices: &Choices<'_, M>, rect: Rect, widths: &[f32]) {

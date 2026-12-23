@@ -9,7 +9,7 @@ use achart_draw::input::{
     PointerAction, PointerEvent, TextEvent,
 };
 use achart_draw::semantic::{Node, Role};
-use achart_draw::theme::{Lengths, Mode, Theme, ThemeFile};
+use achart_draw::theme::{ColorToken, Lengths, Mode, Theme, ThemeFile};
 use achart_draw::{Command, Paint, Point, Rect};
 use achart_host::{Layer, SettingsForm, View, resolve};
 use achart_ui::Area;
@@ -205,7 +205,7 @@ impl App {
                 FormEdit::Set { field, value } => {
                     self.settings = self.settings.clone().with(field.as_str(), value.clone());
                 }
-                FormEdit::Reset { field } => {
+                FormEdit::Origin { field, .. } => {
                     self.settings = self
                         .settings
                         .iter()
@@ -724,7 +724,7 @@ fn layer_form<'a>(
 }
 
 #[test]
-fn a_layer_shows_its_own_values_with_a_reset_and_the_layers_around_it() {
+fn a_layer_marks_each_value_a_layer_set_and_names_the_one_above_it() {
     let schema = schema();
     let values = stack();
     let targets: Vec<String> = NAMES.iter().map(|&name| name.into()).collect();
@@ -742,9 +742,7 @@ fn a_layer_shows_its_own_values_with_a_reset_and_the_layers_around_it() {
     for expected in [
         "This chart",
         "Must be from 1 to 500",
-        "Workspace",
         "Overridden by This one",
-        "Reset",
     ] {
         assert!(
             shown.contains(&expected.to_owned()),
@@ -756,35 +754,34 @@ fn a_layer_shows_its_own_values_with_a_reset_and_the_layers_around_it() {
         "a value from above is named once, in its note"
     );
     let tree = semantic_of(&screen, &context, &theme);
-    let resets: Vec<&str> = ["period", "price", "bands"]
+    let dots: Vec<&str> = ["period", "source", "price", "bands", "colour", "line"]
         .into_iter()
-        .filter(|name| find(&tree, key_of(name, Part::Reset).0).is_some())
+        .filter(|name| find(&tree, key_of(name, Part::Origin).0).is_some())
         .collect();
     assert_eq!(
-        resets,
-        ["period", "price"],
-        "a reset for each value of its own"
+        dots,
+        ["period", "price", "bands", "line"],
+        "a dot for a value of its own, or of the layer above or below"
     );
 
-    let reset = find(&tree, key_of("price", Part::Reset).0).expect("drawn");
-    let point = Point::new(reset.rect.x + 2.0, reset.rect.y + 2.0);
+    let dot = find(&tree, key_of("price", Part::Origin).0).expect("drawn");
+    assert_eq!(dot.name, "Price, changed");
+    let point = Point::new(dot.rect.x + 2.0, dot.rect.y + 2.0);
     let mut edits = Vec::new();
     for action in [
         PointerAction::Pressed(MouseButton::Primary),
         PointerAction::Released(MouseButton::Primary),
     ] {
-        let input = Input::Pointer(PointerEvent {
-            action,
-            point,
-            modifiers: Modifiers::default(),
-        });
+        let input = pointer(action, point);
         edits.extend(screen.input(&context, &input, &theme, measure()).edits);
     }
     assert_eq!(
         edits,
-        [FormEdit::Reset {
-            field: "price".into()
-        }]
+        [FormEdit::Origin {
+            field: "price".into(),
+            anchor: dot.rect,
+        }],
+        "with where the dot is in the window"
     );
 }
 
@@ -1119,10 +1116,10 @@ fn labels_and_controls_start_at_the_same_place_in_every_section() {
 }
 
 #[test]
-fn a_reset_or_a_note_moves_no_control_in_a_narrow_form() {
+fn a_dot_or_a_note_moves_no_control_in_a_narrow_form() {
     let mut app = App::new();
     let page = Rect {
-        width: 440.0,
+        width: 400.0,
         ..PAGE
     };
     // One in each section, beside controls of different widths.
@@ -1153,27 +1150,139 @@ fn a_reset_or_a_note_moves_no_control_in_a_narrow_form() {
 }
 
 #[test]
-fn resets_line_up_from_section_to_section() {
+fn a_dot_sits_before_its_control_in_the_middle_of_the_row() {
+    let mut app = App::new();
+    app.settings = Settings::new().with("line", "dotted");
+    let tree = app.semantic();
+    let rect = |key: achart_ui::Key| find(&tree, key.0).expect("drawn").rect;
+    let dot = rect(key_of("line", Part::Origin));
+    let line = rect(control("line"));
+    assert!(dot.x < line.x, "{dot:?} and {line:?}");
+    let middle = |rect: Rect| rect.y + rect.height / 2.0;
+    assert!((middle(dot) - middle(line)).abs() < 0.01);
+}
+
+#[test]
+fn a_dot_on_a_field_that_doesnt_apply_is_faint_and_still_opens_its_card() {
+    let mut app = App::new();
+    app.settings = Settings::new().with("width", 1.0);
+    let faint = Paint::Token(ColorToken::TextFaint);
+    assert!(has_fill(&app.draw().commands, faint));
+    app.settings = app.settings.clone().with("bands", true);
+    assert!(!has_fill(&app.draw().commands, faint), "it applies now");
+    app.settings = Settings::new().with("width", 1.0);
+    let edits = app.click(key_of("width", Part::Origin));
+    assert!(
+        matches!(edits.as_slice(), [FormEdit::Origin { field, .. }] if field == "width"),
+        "{edits:?}"
+    );
+}
+
+#[test]
+fn a_tap_on_a_dot_sends_what_was_typed_first() {
+    let mut app = App::new();
+    app.input = None;
+    app.settings = Settings::new().with("source", "high");
+    let form = SettingsForm::new(&app.schema, &app.settings, None);
+    let context = plain(&form);
+    // Low enough that the form scrolls, so the tap acts when the finger lifts.
+    let low = Rect {
+        height: 120.0,
+        ..PAGE
+    };
+    let mut screen = SettingsScreen::new();
+    screen.ui.set_focus(Some(control("source")));
+    screen.kept.drafts.insert("source".into(), "low".into());
+    screen.draw_in(&context, &app.theme, low, measure());
+    let drawn = Rect {
+        height: low.height + 8.0,
+        ..drawn_page()
+    };
+    let tree = semantic_in(&screen, &context, &app.theme, drawn);
+    let dot = find(&tree, key_of("source", Part::Origin).0)
+        .expect("drawn")
+        .rect;
+    let mut edits = Vec::new();
+    for phase in [
+        achart_draw::input::TouchPhase::Started,
+        achart_draw::input::TouchPhase::Ended,
+    ] {
+        let touch = Input::Touch(achart_draw::input::TouchEvent {
+            phase,
+            finger: 1,
+            point: Point::new(dot.x + 4.0, dot.y + 4.0),
+        });
+        edits.extend(screen.input(&context, &touch, &app.theme, measure()).edits);
+    }
+    assert!(
+        matches!(edits.as_slice(), [FormEdit::Set { value, .. }, FormEdit::Origin { .. }]
+            if *value == Setting::Str("low".into())),
+        "{edits:?}"
+    );
+}
+
+#[test]
+fn the_anchor_of_a_dot_scrolled_away_is_at_the_forms_edge() {
     let mut app = App::new();
     app.settings = Settings::new()
         .with("period", 15_i64)
         .with("line", "dotted");
     let form = app.form();
-    let page = Rect {
-        width: 500.0,
+    let context = plain(&form);
+    let low = Rect {
+        height: 120.0,
         ..PAGE
     };
-    let tree = semantic_in(&app.screen, &plain(&form), &app.theme, page);
-    let reset = |name| {
-        let key = key_of(name, Part::Reset);
-        find(&tree, key.0).expect("a reset").rect.x
+    let mut screen = SettingsScreen::new();
+    let mut anchor_of = |name, scrolled: f32| {
+        screen.draw_in(&context, &app.theme, low, measure());
+        let wheel = Input::Wheel(achart_draw::input::WheelEvent {
+            point: Point::new(low.x + 50.0, low.y + 50.0),
+            delta: achart_draw::input::WheelDelta::Pixels {
+                x: 0.0,
+                y: -scrolled,
+            },
+            modifiers: Modifiers::default(),
+        });
+        screen.input(&context, &wheel, &app.theme, measure());
+        screen.ui.set_focus(Some(key_of(name, Part::Origin)));
+        let enter = Input::Key(KeyEvent {
+            key: KeyName::Named(NamedKey::Enter),
+            unmodified: KeyName::Named(NamedKey::Enter),
+            state: KeyState::Pressed,
+            modifiers: Modifiers::default(),
+        });
+        let edits = screen.input(&context, &enter, &app.theme, measure()).edits;
+        let [FormEdit::Origin { anchor, .. }] = edits.as_slice() else {
+            panic!("the dot of {name}: {edits:?}");
+        };
+        *anchor
     };
-    assert!(
-        (reset("period") - reset("line")).abs() < 0.01,
-        "{} and {}",
-        reset("period"),
-        reset("line")
-    );
+    // The form is drawn from 4 above the page's area to 4 below it, and its scroll area ends 4
+    // before that.
+    let below = anchor_of("line", 0.0);
+    let bottom = PAGE.y - 4.0 + 120.0 + 4.0;
+    assert!((below.y + below.height - bottom).abs() < 0.01, "{below:?}");
+    let above = anchor_of("period", 500.0);
+    assert!((above.y - (PAGE.y - 4.0)).abs() < 0.01, "{above:?}");
+}
+
+#[test]
+fn a_dot_drops_what_was_typed_and_refused() {
+    let mut app = App::new();
+    app.input = None;
+    app.settings = Settings::new().with("source", "high");
+    app.click(control("source"));
+    app.key(NamedKey::End);
+    for _ in 0.."high".len() {
+        app.key(NamedKey::Backspace);
+    }
+    app.key(NamedKey::Enter);
+    assert!(app.texts().contains(&"Must name a column".to_owned()));
+    app.click(key_of("source", Part::Origin));
+    let shown = app.texts();
+    assert!(shown.contains(&"close".to_owned()), "{shown:?}");
+    assert!(!shown.contains(&"Must name a column".to_owned()));
 }
 
 #[test]
@@ -1347,7 +1456,7 @@ fn refused_edits(app: &App) -> Vec<FormEdit> {
                 .flat_map(|group| &group.fields)
                 .find(|known| known.name == *field)
                 .is_none_or(|known| known.check(Some(value)).is_err()),
-            FormEdit::Reset { .. }
+            FormEdit::Origin { .. }
             | FormEdit::Target(_)
             | FormEdit::PickColour { .. }
             | FormEdit::Close => false,
@@ -1548,10 +1657,7 @@ fn colour_and_line_style_fields_accept_oklch_engine_tokens_and_own_plugin_tokens
         .screen
         .draw(&plain(&form), &app.theme, window(), measure());
     assert!(
-        has_fill(
-            &drawn.commands,
-            Paint::Token(achart_draw::theme::ColorToken::Series2)
-        ),
+        has_fill(&drawn.commands, Paint::Token(ColorToken::Series2)),
         "swatch renders colour token paint"
     );
 
@@ -1601,13 +1707,16 @@ fn response_cursors_map_to_abi_cursors() {
         ),
     ];
     for (ui_cursor, expected) in cases {
-        let applied = super::Applied::from(achart_ui::Response {
-            messages: Vec::new(),
-            used: false,
-            redraw: false,
-            cursor: ui_cursor,
-            copied: None,
-        });
+        let applied = super::Applied::new(
+            achart_ui::Response {
+                messages: Vec::new(),
+                used: false,
+                redraw: false,
+                cursor: ui_cursor,
+                copied: None,
+            },
+            &mut |_| None,
+        );
         assert_eq!(applied.cursor, expected, "{ui_cursor:?}");
     }
 }
