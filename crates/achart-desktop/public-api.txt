@@ -1367,6 +1367,33 @@ impl core::marker::Unpin for achart_desktop::RowState
 impl core::marker::UnsafeUnpin for achart_desktop::RowState
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::RowState
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::RowState
+pub enum achart_desktop::SeriesCommandError
+pub achart_desktop::SeriesCommandError::DoesNotApply
+pub achart_desktop::SeriesCommandError::DoesNotApply::field: alloc::string::String
+pub achart_desktop::SeriesCommandError::DoesNotApply::series: achart_core::series::SeriesId
+pub achart_desktop::SeriesCommandError::NoSeries
+pub achart_desktop::SeriesCommandError::NoSeries::chart: achart_core::chart::ChartId
+pub achart_desktop::SeriesCommandError::NoSeries::kind: alloc::string::String
+pub achart_desktop::SeriesCommandError::Stack(achart_desktop::StackError)
+impl core::clone::Clone for achart_desktop::SeriesCommandError
+pub fn achart_desktop::SeriesCommandError::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_desktop::SeriesCommandError
+pub fn achart_desktop::SeriesCommandError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_desktop::SeriesCommandError
+impl core::fmt::Debug for achart_desktop::SeriesCommandError
+pub fn achart_desktop::SeriesCommandError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_desktop::SeriesCommandError
+pub fn achart_desktop::SeriesCommandError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::SeriesCommandError
+impl core::marker::Forget for achart_desktop::SeriesCommandError
+impl core::marker::Freeze for achart_desktop::SeriesCommandError
+impl core::marker::Move for achart_desktop::SeriesCommandError
+impl core::marker::Send for achart_desktop::SeriesCommandError
+impl core::marker::Sync for achart_desktop::SeriesCommandError
+impl core::marker::Unpin for achart_desktop::SeriesCommandError
+impl core::marker::UnsafeUnpin for achart_desktop::SeriesCommandError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::SeriesCommandError
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::SeriesCommandError
 pub enum achart_desktop::SetupError
 pub achart_desktop::SetupError::FileTooLarge(alloc::string::String)
 pub achart_desktop::SetupError::Io
@@ -2787,7 +2814,7 @@ pub fn achart_desktop::Host::chart_types(&self) -> alloc::vec::Vec<&str>
 pub fn achart_desktop::Host::price_series(&self, achart_core::chart::ChartId) -> core::option::Option<(achart_core::series::SeriesId, &achart_core::series::Series)>
 pub fn achart_desktop::Host::run_chart_type_command(&mut self, achart_core::chart::ChartId, &str) -> core::option::Option<core::result::Result<bool, achart_desktop::ChartTypeError>>
 pub fn achart_desktop::Host::set_chart_type(&mut self, achart_core::chart::ChartId, &str) -> core::result::Result<bool, achart_desktop::ChartTypeError>
-pub fn achart_desktop::Host::show_chart_type(&mut self, core::option::Option<achart_core::chart::ChartId>)
+pub fn achart_desktop::Host::set_command_chart(&mut self, core::option::Option<achart_core::chart::ChartId>)
 impl achart_desktop::Host
 pub fn achart_desktop::Host::close_palette_providers(&mut self)
 pub fn achart_desktop::Host::open_palette_provider(&mut self, &str, achart_desktop::YourDefaults<'_>) -> core::result::Result<(), achart_desktop::DesktopError>
@@ -2879,6 +2906,11 @@ impl achart_desktop::Host
 pub fn achart_desktop::Host::redo_with_preferences(&mut self) -> core::result::Result<achart_core::graph::history::Walked, achart_desktop::PreferencesUndoError>
 pub fn achart_desktop::Host::set_your_defaults(&mut self, &str, &achart_desktop::Variant, &[(&str, core::option::Option<achart_core::settings::Setting>)]) -> core::result::Result<(), achart_desktop::DefaultsError>
 pub fn achart_desktop::Host::undo_with_preferences(&mut self) -> core::result::Result<achart_core::graph::history::Walked, achart_desktop::PreferencesUndoError>
+impl achart_desktop::Host
+pub fn achart_desktop::Host::run_series_command(&mut self, achart_core::chart::ChartId, &str) -> core::option::Option<core::result::Result<(), achart_desktop::SeriesCommandError>>
+pub fn achart_desktop::Host::series_commands(&self) -> alloc::vec::Vec<achart_abi::commands::Command>
+pub fn achart_desktop::Host::set_command_series(&mut self, core::option::Option<achart_core::series::SeriesId>)
+pub fn achart_desktop::Host::set_series_value(&mut self, achart_core::series::SeriesId, &str, achart_core::settings::Setting) -> core::result::Result<(), achart_desktop::StackError>
 impl achart_desktop::Host
 pub fn achart_desktop::Host::set_approval(&mut self, &str, &[achart_abi::manifest::Permission]) -> core::result::Result<achart_desktop::Regranted, achart_desktop::DesktopError>
 impl achart_desktop::Host
@@ -5132,6 +5164,7 @@ pub const achart_desktop::PLUGINS_FOLDER: &str
 pub const achart_desktop::PRESETS_FOLDER: &str
 pub const achart_desktop::SEARCH_AS_YOU_TYPE_SETTING: &str
 pub const achart_desktop::SEARCH_DEBOUNCE_NANOS: i64
+pub const achart_desktop::SERIES_COMMAND: &str
 pub const achart_desktop::SETUP_MANIFEST: &str
 pub const achart_desktop::SHARE_EXTENSION: &str
 pub const achart_desktop::SHELL: achart_core::settings::schema::StaticGroup

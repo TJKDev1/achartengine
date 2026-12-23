@@ -71,6 +71,11 @@ fn bad_input_is_refused() {
         "no bars"
     );
     assert_eq!(chart().add_sma(0), Err(ChartError::Period), "a period of 0");
+    assert_eq!(
+        chart().add_sma(10_001),
+        Err(ChartError::Period),
+        "a period past the cap"
+    );
     let empty = Size::new(0, 10);
     assert_eq!(
         chart().render(empty, Mode::Dark).unwrap_err(),
@@ -97,7 +102,7 @@ fn errors_explain_themselves() {
         ),
         (
             ChartError::Period,
-            "an average needs a period of at least 1 bar".to_owned(),
+            "an average needs a period from 1 to 10000 bars".to_owned(),
         ),
         (
             ChartError::Graph("no window".into()),

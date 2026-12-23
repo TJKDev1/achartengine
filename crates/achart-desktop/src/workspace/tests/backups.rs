@@ -4,18 +4,21 @@ use std::path::Path;
 use achart_abi::settings_schema::Preset;
 use achart_abi::{Setting, Settings};
 use achart_core::{ColumnType, LayerScope, NodeId};
+use achart_host::LayerValues;
 use achart_host::settings_schema::{
     StaticField, StaticGroup, StaticSettingsSchema, StaticStep, ToSchema,
 };
 
 use super::{
-    PLUGINS, PLUGINS_FOLDER, WORKSPACE_FILE, WorkspaceError, empty_folder, reopening_host,
+    PLUGINS, PLUGINS_FOLDER, SMA_1, WORKSPACE_FILE, WorkspaceError, empty_folder, reopening_host,
+    sma_version_1,
 };
 use crate::{Host, LayerTarget, PresetId, TargetScope, UserShareFolders, Variant, YourDefaults};
 
 const SMA: &str = "achart.sma";
 const BACKUP: &str = "workspace.achart.sma-v1.json";
 
+/// A version 2 made up for these tests, whose lower cap drops a longer period.
 const SMA_2: StaticSettingsSchema = StaticSettingsSchema::new(&[StaticGroup::inputs(
     "Inputs",
     &[
@@ -276,7 +279,7 @@ fn replacing_a_saved_layer_forgets_losses_for_its_previous_values() {
     let folder = empty_folder("workspace-backup-replaced-layer");
     let mut host = open_old(&folder);
     host.unload_plugin_keeping(SMA).unwrap();
-    host.load_plugin(&super::wasm(PLUGINS[1]), &[]).unwrap();
+    host.load_plugin(&sma_version_1(), &[]).unwrap();
     // The original plugin writes a valid period at version 1.
     edit(&mut host, "BTC");
     host.save_workspace(&folder, &[]).unwrap();
@@ -314,6 +317,32 @@ fn only_a_saved_version_change_that_loses_values_needs_a_copy() {
     fs::write(&backup, &original).unwrap();
     host.save_workspace(&folder, &[]).unwrap();
     assert_eq!(host.workspace_migration_backups(), &[backup]);
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_saved_sma_with_too_long_a_period_opens_at_the_longest() {
+    let folder = empty_folder("workspace-sma-period");
+    let mut host = reopening_host(&folder.join("stores"), &[PLUGINS[1]]);
+    host.set_schema_for_test(SMA, SMA_1.to_schema());
+    host.set_settings_layer(&rule("BTC"), &Settings::new().with("period", 20_000_i64))
+        .unwrap();
+    host.save_workspace(&folder, &[]).unwrap();
+
+    let shipped = achart_host::read_settings_schema(&super::wasm(PLUGINS[1]));
+    host.set_schema_for_test(SMA, shipped.unwrap().unwrap());
+    let opened = host.open_workspace(&folder).unwrap();
+    let [migrated] = opened.migrated_layers.as_slice() else {
+        panic!("one layer is saved: {:?}", opened.migrated_layers);
+    };
+    assert_eq!((migrated.from, migrated.to), (1, 2), "settings versions");
+    assert_eq!(migrated.dropped, [], "a clamped value isn't a dropped one");
+    let longest = Settings::new().with("period", 10_000_i64);
+    assert_eq!(
+        host.settings_layer(&rule("BTC")).unwrap(),
+        Some(LayerValues::Applied(longest)),
+        "the period the plugin gets"
+    );
     fs::remove_dir_all(folder).unwrap();
 }
 

@@ -25,7 +25,7 @@ use achart_host::{
 use achart_host_wasmtime::WasmtimePlugin;
 
 use super::panel::{HUNG_VIEW_TICKS, LateViews, PanelTheme, ViewWatch};
-use super::{CHART_TYPE_COMMAND, FUEL_PER_REQUEST, Host, MEMORY_BYTES};
+use super::{CHART_TYPE_COMMAND, FUEL_PER_REQUEST, Host, MEMORY_BYTES, SERIES_COMMAND};
 use crate::DesktopError;
 use crate::keymap::{CommandRef, Keymap, Owner, Platform, chord_label};
 use crate::shell::{ShellChoice, ShellContext};
@@ -718,10 +718,9 @@ impl Host {
             .plugins
             .iter()
             .filter(|(_, loaded)| loaded.role == Role::Panel)
-            .map(|(id, _)| PanelPlugin {
+            .map(|(id, loaded)| PanelPlugin {
                 plugin: id.clone(),
-                // A manifest has no display name yet, so the shell shows the id.
-                name: id.clone(),
+                name: loaded.manifest.display_name().to_owned(),
             })
             .collect();
         let app_commands = app
@@ -769,8 +768,9 @@ impl Host {
     /// `None` if its state is unknown or, for a plugin's command, it isn't a toggle (ADR 0078).
     /// A plugin's state is its latest report while the instance that made it runs, from
     /// [`Bus::command_state`](achart_host::Bus::command_state). An app command's is what the
-    /// app set with [`set_app_command_state`](Self::set_app_command_state), except a chart
-    /// type's, which the host keeps: see [`chart_type_commands`](Self::chart_type_commands).
+    /// app set with [`set_app_command_state`](Self::set_app_command_state), except those the
+    /// host keeps: a chart type's ([`chart_type_commands`](Self::chart_type_commands)) and a
+    /// series setting's ([`series_commands`](Self::series_commands)).
     /// The palette's command rows take their marks from it.
     #[must_use]
     pub fn command_state(&self, plugin: Option<&str>, command: &str) -> Option<bool> {
@@ -778,6 +778,7 @@ impl Host {
             Some(plugin) => self.bus.command_state(plugin, command),
             None => match command.strip_prefix(CHART_TYPE_COMMAND) {
                 Some(kind) => self.chart_type_state(kind),
+                None if command.starts_with(SERIES_COMMAND) => self.series_command_state(command),
                 None => self.app_command_states.get(command).copied(),
             },
         }
@@ -856,8 +857,9 @@ impl Host {
 
     /// Whether the user can see and run `command` of `plugin`, or of the app with `None`, as
     /// [`Bus::command_availability`](achart_host::Bus::command_availability) says (ADR 0078).
-    /// The app's `tool.use.<plugin>` command is hidden without its tool. The app leaves
-    /// other commands that don't apply out of its `Commands`.
+    /// The app's `tool.use.<plugin>` command is hidden without its tool, and a
+    /// [series command](Self::series_commands) is disabled without a series to act on. The app
+    /// leaves other commands that don't apply out of its `Commands`.
     #[must_use]
     pub fn command_availability(&self, plugin: Option<&str>, command: &str) -> Availability {
         if let Some(plugin) = plugin {
@@ -867,6 +869,9 @@ impl Host {
             && !self.drawings.plugins.contains_key(tool)
         {
             return Availability::Hidden;
+        }
+        if command.starts_with(SERIES_COMMAND) {
+            return self.series_command_availability(command);
         }
         Availability::Enabled
     }

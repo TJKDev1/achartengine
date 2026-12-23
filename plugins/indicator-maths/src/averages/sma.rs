@@ -1,6 +1,6 @@
 //! The simple moving average.
 
-use crate::window::{Window, sum};
+use crate::window::Window;
 use crate::{Indicator, LengthError, length};
 
 /// Simple moving average: the mean of the last `length` values (BUILTINS.md §6).
@@ -34,7 +34,7 @@ impl Indicator for Sma {
     type Output = Option<f64>;
 
     fn peek(&self, input: Option<f64>) -> Option<f64> {
-        Some(sum(self.window.after_push(input))? / self.divisor)
+        Some(self.window.after_push(input)?.sum()? / self.divisor)
     }
 
     fn push(&mut self, input: Option<f64>) -> Option<f64> {

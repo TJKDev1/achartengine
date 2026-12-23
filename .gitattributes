@@ -2,5 +2,6 @@
 *.png binary
 *.jpg binary
 *.wasm binary
+*.der binary
 *.snap text eol=lf
 fuzz/corpus/** binary

@@ -92,14 +92,12 @@ exclude_re = [
   # a test must not touch. Its only logic is connecting on first use and again after a failed
   # call. The host's tests use `MemoryClipboard`, behind the same `Clipboard` trait.
   'achart-desktop/src/clipboard\.rs:.* SystemClipboard',
+  # `SA_RESETHAND` and `SA_RESTART` are different bits, so `^` joins them as `|` does.
+  'achart-desktop/src/window/terminate\.rs:.* replace \| with \^ in sigaction',
   # `Network`'s `NetBackend` methods pass each call on to the methods that take any sink, which
   # the network's tests run against local servers. They need `achart-host`'s `Completion`,
   # `SocketEvents` and `ServerEvents`, which only `HostServices` makes.
   '<impl NetBackend for Network>::',
-  # A wss connection needs a TLS server whose certificate the platform verifier trusts, which a
-  # test can't make, so no test opens one and reaches the arm that finds TCP under TLS. The ws
-  # tests run the plain arm, and the timeouts it sets are the same.
-  'achart-desktop/src/net/socket\.rs:.* delete match arm MaybeTlsStream::Rustls\(tls\) in tcp_of',
   # `ChartView::wheel` returns early when the scroll is zero, so `notches > 0.0` and
   # `notches >= 0.0` pick the same factor for every scroll that reaches them.
   'achart-chart/src/chart\.rs:.* replace > with >= in ChartView::wheel',
@@ -149,11 +147,13 @@ exclude_re = [
 # pass untested. The test jobs run them: `client/windows/tests.rs` on Windows, and the client's
 # tests against a real socket on macOS. The same holds for the desktop host's channel server
 # (`dev_channel/windows.rs` and `dev_channel/unix/getpeereid.rs`): its Windows code is checked by
-# the Windows build, and its tests run against real sockets on macOS.
+# the Windows build, and its tests run against real sockets on macOS. `net/link/windows.rs`, which
+# ends a WebSocket's blocked read, is tested by the network's tests on Windows.
 exclude_globs = [
   "crates/achart-dev-channel/src/client/windows.rs",
   "crates/achart-dev-channel/src/client/unix/getpeereid.rs",
   "crates/achart-desktop/src/dev_channel/windows.rs",
+  "crates/achart-desktop/src/net/link/windows.rs",
   "crates/achart-desktop/src/dev_channel/unix/getpeereid.rs",
   "web/package/src/exports.rs",
   "web/package/src/canvas.rs",

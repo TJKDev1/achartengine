@@ -12,7 +12,9 @@ use achart_abi::{Setting, Settings, SettingsCodec as _};
 use achart_core::{ColumnType, HistoryDropped, NodeId, Walked};
 use achart_host::with_section;
 
-use super::{PLUGINS, WORKSPACE_FILE, add, add_sma, empty_folder, reopening_host, wasm};
+use super::{
+    PLUGINS, WORKSPACE_FILE, add, add_sma, empty_folder, reopening_host, sma_version_1, wasm,
+};
 use crate::host::loading::tests::{finish_after_wakes, rings};
 use crate::install::fixtures::encoded;
 use crate::{Approval, DesktopError, Host, LayerTarget, LoadUpgrade, TargetScope, Variant};
@@ -270,7 +272,7 @@ fn the_same_version_and_other_plugins_start_without_an_upgrade() {
     host.unload_plugin_keeping(SMA).unwrap();
     // Loading another plugin must not upgrade the average's waiting node.
     add(&mut host, PLUGINS[2]);
-    host.load_plugin(&wasm(PLUGINS[1]), &[]).unwrap();
+    host.load_plugin(&sma_version_1(), &[]).unwrap();
     assert!(host.take_load_upgrades().is_empty());
     assert_eq!(period_and_version(&host, sma), (Some(Setting::Int(3)), 1));
     assert!(matches!(host.undo().unwrap(), Walked::Step { .. }));
@@ -283,7 +285,7 @@ fn an_undo_step_at_the_same_version_survives_a_load() {
     let (mut host, _, sma) = saved(&folder);
     assert!(host.graph_mut().remove(sma));
     host.unload_plugin(SMA).unwrap();
-    host.load_plugin(&wasm(PLUGINS[1]), &[]).unwrap();
+    host.load_plugin(&sma_version_1(), &[]).unwrap();
     assert!(host.take_load_upgrades().is_empty());
     assert!(matches!(host.undo().unwrap(), Walked::Step { .. }));
     assert_eq!(period_and_version(&host, sma), (Some(Setting::Int(3)), 1));

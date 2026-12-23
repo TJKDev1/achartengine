@@ -194,6 +194,7 @@ name = "achart-indicators"
 version = "0.0.0"
 dependencies = [
  "achart-core",
+ "achart-indicator-maths",
 ]
 
 [[package]]

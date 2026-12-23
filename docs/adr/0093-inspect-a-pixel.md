@@ -53,7 +53,8 @@ Option 3, with settings found by value instead of option 4's tags.
 area and theme, with a table of marks: each mark is the index of the first top-level command a
 part emitted, and the part. The parts are the background, a series (its clipped list), the value
 labels of a pane, the dividers between panes, the time labels and the legend line of a series.
-(Amended by #826: the grid behind the series is a part too.)
+(Amended by #826 and #827: the grid behind the series, the last-price line and each series' value
+tag are parts too.)
 The marks are pushed only when a table is passed, so `draw` and its variants keep their cost.
 The inspect draw leaves out the crosshair: it follows the pointer, so it lies under every point a
 user right-clicks and would hide what they point at. The inspect draw also moves the view's

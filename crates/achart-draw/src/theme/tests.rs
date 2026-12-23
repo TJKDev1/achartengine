@@ -13,6 +13,7 @@ use alloc::vec::Vec;
 
 mod commands;
 mod file;
+mod ink;
 mod marks;
 mod surface;
 mod typed;

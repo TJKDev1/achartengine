@@ -113,8 +113,8 @@ pub use host::{
     FormWithoutNode, Host, Kept, LayerTarget, LoadUpgrade, MEMORY_BYTES, MissingPlugin, Narrower,
     NotRestarted, OpenEntry, OpenedEntry, PaletteProvider, PaletteProviderFailed, PaletteReview,
     PaneChoice, PluginForm, PluginLoaded, PreferencesUndoError, Regranted, ReloadRefused, Reloaded,
-    ReviewOutcome, StackError, Subject, TargetScope, UnloadError, Unloaded, Variant,
-    WATCH_INTERVAL, YourDefaults, decode_settings,
+    ReviewOutcome, SERIES_COMMAND, SeriesCommandError, StackError, Subject, TargetScope,
+    UnloadError, Unloaded, Variant, WATCH_INTERVAL, YourDefaults, decode_settings,
 };
 pub use install::{
     InstallError, InstalledPlugin, Listed, MAX_PLUGIN_BYTES, MAX_VERSION_LEN, PluginFile,
