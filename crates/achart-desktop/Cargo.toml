@@ -87,6 +87,10 @@ ureq = { version = "3.6", default-features = false, features = [
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# The key that signs the compiled-module cache, kept in the keychain (ADR 0071).
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = { version = "3.7", default-features = false }
+
 # The developer control channel's named pipe, its access list and each client's user (ADR 0074),
 # cancelling a WebSocket's blocked read (ADR 0072), and hearing that the session ends (ADR 0099).
 [target.'cfg(windows)'.dependencies]
