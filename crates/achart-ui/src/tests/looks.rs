@@ -17,10 +17,10 @@ use achart_draw::text::{Measure, Metrics, Run};
 use achart_draw::theme::Lengths;
 use achart_draw::{Command, Length, Paint, Point, Rect, Stroke, Weight};
 
-use achart_draw::input::{Input, NamedKey};
+use achart_draw::input::{Input, Modifiers, NamedKey};
 use achart_draw::theme::{ColorToken, LengthToken, WeightToken};
 
-use crate::testing::{Message, fixed, key, moved, press, wheel};
+use crate::testing::{Message, fixed, key, key_with, moved, press, wheel};
 use crate::widget::{
     Button, ButtonKind, CheckLook, Checkbox, Choices, Handler, List, NumberField, Scroll, Swatch,
 };
@@ -1117,7 +1117,8 @@ fn a_text_field_clips_its_text_and_draws_the_selection_and_caret_while_focused()
         |outline Border/ThinLineWidth 0,0 300x20
         |clip 4,0 292x20 by 0,0
         |  fill SelectedRow 8,4 18x12
-        |  text "abc" 8,13 12px Text/Text
+        |  clip 0,0 300x20 by 0,0
+        |    text "abc" 8,13 12px SelectedRowText/Text
         |  fill Text 26,4 1x12
         |outline Focus/FocusWidth 0,0 300x20
         |outline Divider/ThinLineWidth 0,28 300x20
@@ -1129,6 +1130,100 @@ fn a_text_field_clips_its_text_and_draws_the_selection_and_caret_while_focused()
         looks(fields, &[key(NamedKey::Tab), moved(5.0, 5.0)]),
         expected
     );
+}
+
+/// What a focused field 300 wide that holds `abcd` draws inside its box, after `inputs`. Its text
+/// starts at 8, and a character is 6 wide.
+fn field_text(inputs: &[Input]) -> String {
+    let field = || {
+        Widget::column(vec![Widget::text_field(
+            Key(1),
+            "A",
+            "abcd",
+            Message::Typed,
+        )])
+    };
+    let drawn = looks(field, inputs);
+    let mut inside = String::new();
+    for line in drawn.lines().filter_map(|line| line.strip_prefix("  ")) {
+        inside.push_str(line);
+        inside.push('\n');
+    }
+    inside
+}
+
+#[test]
+fn only_the_selected_part_of_a_fields_text_takes_the_selected_rows_colour() {
+    let left = || key(NamedKey::ArrowLeft);
+    let extend = |named| key_with(named, Modifiers::SHIFT);
+    let home = || key(NamedKey::Home);
+    // From after `a` to before `d`. Every part is the whole text at the same place.
+    let middle = field_text(&[
+        key(NamedKey::Tab),
+        home(),
+        key(NamedKey::ArrowRight),
+        extend(NamedKey::ArrowRight),
+        extend(NamedKey::ArrowRight),
+    ]);
+    assert_eq!(
+        middle,
+        lines(
+            r#"
+            |fill SelectedRow 14,4 12x12
+            |clip 0,0 14x20 by 0,0
+            |  text "abcd" 8,13 12px Text/Text
+            |clip 14,0 12x20 by 0,0
+            |  text "abcd" 8,13 12px SelectedRowText/Text
+            |clip 26,0 274x20 by 0,0
+            |  text "abcd" 8,13 12px Text/Text
+            |fill Text 26,4 1x12
+            "#
+        )
+    );
+    // Backwards from the end, so the caret is at the start, on the highlight.
+    let backwards = field_text(&[
+        key(NamedKey::Tab),
+        key(NamedKey::End),
+        extend(NamedKey::ArrowLeft),
+        extend(NamedKey::ArrowLeft),
+    ]);
+    assert_eq!(
+        backwards,
+        lines(
+            r#"
+            |fill SelectedRow 20,4 12x12
+            |clip 0,0 20x20 by 0,0
+            |  text "abcd" 8,13 12px Text/Text
+            |clip 20,0 280x20 by 0,0
+            |  text "abcd" 8,13 12px SelectedRowText/Text
+            |fill SelectedRowText 20,4 1x12
+            "#
+        )
+    );
+    // The arrow leaves the caret at the start, with nothing selected.
+    let nothing = field_text(&[key(NamedKey::Tab), left()]);
+    assert_eq!(
+        nothing,
+        lines(
+            r#"
+            |text "abcd" 8,13 12px Text/Text
+            |fill Text 8,4 1x12
+            "#
+        )
+    );
+}
+
+#[test]
+fn a_selected_number_leaves_its_unit_alone() {
+    let mut panel = fixed(|| Widget::column(vec![number_field(1, true, "%")]));
+    panel.input(&key(NamedKey::Tab));
+    let drawn = render(&panel.view().commands);
+    let ink = |text: &str| {
+        let line = drawn.lines().find(|line| line.contains(text));
+        line.and_then(|line| line.rsplit(' ').next())
+    };
+    assert_eq!(ink("text \"2.5\""), Some("SelectedRowText/Text"), "{drawn}");
+    assert_eq!(ink("text \"%\""), Some("TextMuted/Text"), "{drawn}");
 }
 
 fn number_field(key: u64, enabled: bool, unit: &'static str) -> Widget<'static, Message> {
