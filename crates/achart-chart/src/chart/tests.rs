@@ -3313,25 +3313,71 @@ fn an_untitled_row_has_its_label_and_no_mark() {
     assert_eq!(legend_marks(&harness.draw(SIZE)), []);
 }
 
-#[test]
-fn series_that_share_a_title_keep_their_labels() {
-    let mut harness = close_lines(2);
-    let title = |detail: &str| LegendTitle {
+/// The title `MACD` and `detail`.
+fn macd(detail: &str) -> LegendTitle {
+    LegendTitle {
         name: "MACD".into(),
         detail: detail.into(),
-    };
-    let ids: Vec<_> = harness.graph.series_in_order().map(|(id, _)| id).collect();
-    let same = vec![(ids[0], title("9")), (ids[1], title("9"))];
-    harness.series.set_legend_titles(same);
+    }
+}
+
+/// A chart of a node's `columns`, each drawn as a line titled `MACD 9`.
+fn macd_lines(columns: &[&str]) -> LegendHarness {
+    let dataset = ohlc_dataset(&[(0, [1.0; 4]), (10, [100.0, 105.0, 98.0, 103.0])], None);
+    let lines: Vec<_> = columns
+        .iter()
+        .map(|name| ("line", name.as_bytes()))
+        .collect();
+    let mut harness = LegendHarness::new(dataset, Vec::new(), &lines);
+    title_all(&mut harness);
+    harness
+}
+
+/// Titles every series of `harness` `MACD 9`.
+fn title_all(harness: &mut LegendHarness) {
+    let ids = harness.graph.series_in_order().map(|(id, _)| id);
+    let titles = ids.map(|id| (id, macd("9"))).collect();
+    harness.series.set_legend_titles(titles);
+}
+
+/// Adds a second node to `harness` with the same outputs, each of its `columns` drawn as a line
+/// with the title of the others.
+fn add_same_indicator(harness: &mut LegendHarness, columns: &[&str]) -> Vec<SeriesId> {
+    let (_, first) = harness.graph.series_in_order().next().unwrap();
+    let first = first.clone();
+    let dataset = harness.graph.output(first.inputs[0]).unwrap().clone();
+    let description = harness.graph.description(first.inputs[0].node).unwrap();
+    let node = harness
+        .graph
+        .add_node(Box::new(FixedDataset(dataset)), description.clone());
+    harness.graph.step(Timestamp(0)).unwrap();
+    let added = columns.iter().map(|column| {
+        let series = Series {
+            settings: column.as_bytes().to_vec(),
+            inputs: vec![node.output(0)],
+            ..first.clone()
+        };
+        harness.graph.add_series(series).unwrap()
+    });
+    let added = added.collect();
+    title_all(harness);
+    added
+}
+
+#[test]
+fn the_lines_of_one_indicator_keep_their_labels() {
+    let mut harness = macd_lines(&["close", "high"]);
     assert_eq!(
         legend_contents(&mut harness),
-        ["MACD", "9", "close 103", "MACD", "9", "close 103"]
+        ["MACD", "9", "close 103", "MACD", "9", "high 105"]
     );
-    let apart = vec![(ids[0], title("9")), (ids[1], title("20"))];
+    let ids: Vec<_> = harness.graph.series_in_order().map(|(id, _)| id).collect();
+    let apart = vec![(ids[0], macd("9")), (ids[1], macd("20"))];
     harness.series.set_legend_titles(apart);
     assert_eq!(
         legend_contents(&mut harness),
-        ["MACD", "9", "103", "MACD", "20", "103"]
+        ["MACD", "9", "103", "MACD", "20", "105"],
+        "titles that tell the lines apart"
     );
 
     // The second line moves to another chart, with the first one's title.
@@ -3347,13 +3393,69 @@ fn series_that_share_a_title_keep_their_labels() {
     let mut moved = harness.graph.series(ids[1]).unwrap().clone();
     moved.placements[0].chart = other;
     harness.graph.set_series(ids[1], moved).unwrap();
-    let same = vec![(ids[0], title("9")), (ids[1], title("9"))];
-    harness.series.set_legend_titles(same);
+    title_all(&mut harness);
     assert_eq!(
         legend_contents(&mut harness),
         ["MACD", "9", "103"],
         "a series on another chart doesn't count"
     );
+}
+
+#[test]
+fn a_preview_of_the_same_indicator_leaves_the_rows_of_the_first_as_they_were() {
+    for (columns, rows) in [
+        (&["close"][..], &["MACD", "9", "103"][..]),
+        (
+            &["close", "high"],
+            &["MACD", "9", "close 103", "MACD", "9", "high 105"],
+        ),
+    ] {
+        let mut harness = macd_lines(columns);
+        assert_eq!(legend_contents(&mut harness), rows, "before the preview");
+        let preview = add_same_indicator(&mut harness, columns);
+        assert_eq!(
+            legend_contents(&mut harness),
+            [rows, rows].concat(),
+            "both have the same rows while the preview shows"
+        );
+        for id in preview {
+            harness.graph.remove_series(id).unwrap();
+        }
+        assert_eq!(legend_contents(&mut harness), rows, "after the preview");
+    }
+}
+
+#[test]
+fn a_column_drawn_twice_has_no_label_because_both_rows_would_have_the_same() {
+    let mut harness = macd_lines(&["close", "close"]);
+    assert_eq!(
+        legend_contents(&mut harness),
+        ["MACD", "9", "103", "MACD", "9", "103"]
+    );
+    let mut harness = macd_lines(&["close", "close", "high"]);
+    assert_eq!(
+        legend_contents(&mut harness),
+        [
+            "MACD",
+            "9",
+            "close 103",
+            "MACD",
+            "9",
+            "close 103",
+            "MACD",
+            "9",
+            "high 105"
+        ],
+        "a third line with another label"
+    );
+}
+
+#[test]
+fn untitled_rows_of_two_nodes_keep_their_labels() {
+    let mut harness = macd_lines(&["close"]);
+    add_same_indicator(&mut harness, &["close"]);
+    harness.series.set_legend_titles(Vec::new());
+    assert_eq!(legend_contents(&mut harness), ["close 103", "close 103"]);
 }
 
 #[test]

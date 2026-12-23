@@ -374,9 +374,10 @@ impl SeriesInstances {
     /// none. Call it again when a setting that a title is made from changes; the desktop host
     /// does so before each frame.
     ///
-    /// A titled row starts with a mark in the series' colour, the name and the detail, and leaves
-    /// out the label of a single value unless another series on the chart has the same title. An
-    /// untitled row has only the labels and values its Bind gave.
+    /// A titled row starts with a mark in the series' colour, the name and the detail. It leaves out
+    /// the label of a single value, unless another series on the chart reads the same node and has
+    /// the same title and another label, as the lines of one indicator do. An untitled row has only
+    /// the labels and values its Bind gave.
     pub fn set_legend_titles(&mut self, titles: Vec<(SeriesId, LegendTitle)>) {
         self.legend_titles = titles;
     }
