@@ -5089,8 +5089,10 @@ pub fn achart_desktop::Windows::set_chart_theme(&mut self, &mut achart_desktop::
 pub fn achart_desktop::Windows::set_frame(&mut self, achart_desktop::WindowKey, achart_workspace::WindowFrame)
 pub fn achart_desktop::Windows::set_link_group(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, achart_core::chart::ChartId, core::option::Option<achart_view::layout::LinkGroup>) -> core::result::Result<bool, achart_desktop::WindowError>
 pub fn achart_desktop::Windows::set_primary_modifier(&mut self, achart_desktop::PrimaryModifier)
+pub fn achart_desktop::Windows::set_range(&mut self, achart_desktop::WindowKey, achart_core::chart::ChartId, achart_view::range::ChartRange) -> core::result::Result<bool, achart_desktop::WindowError>
 pub fn achart_desktop::Windows::set_reserved_chords(&mut self, achart_desktop::ReservedChords)
 pub fn achart_desktop::Windows::set_shell_chord(&mut self, achart_abi::commands::chord::Chord)
+pub fn achart_desktop::Windows::set_starting_range(&mut self, achart_view::range::ChartRange)
 pub fn achart_desktop::Windows::set_symbol(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, achart_core::chart::ChartId, &str) -> core::result::Result<alloc::vec::Vec<achart_desktop::SymbolChanged>, achart_desktop::WindowError>
 pub fn achart_desktop::Windows::set_theme(&mut self, achart_desktop::ThemeStack)
 pub fn achart_desktop::Windows::set_timeframe(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, achart_core::chart::ChartId, &str) -> core::result::Result<core::option::Option<alloc::string::String>, achart_desktop::WindowError>

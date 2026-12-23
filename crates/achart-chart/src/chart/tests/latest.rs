@@ -4,7 +4,7 @@ use achart_core::{Change, Timestamp};
 use achart_draw::Command;
 use achart_draw::input::{Button, Key, KeyState, NamedKey, PointerAction, TouchPhase};
 use achart_draw::theme::Theme;
-use achart_view::{ChartRange, Latest};
+use achart_view::{AxisMargins, AxisSide, ChartRange, Latest, YAxis};
 use alloc::boxed::Box;
 use alloc::rc::Rc;
 use alloc::vec;
@@ -15,7 +15,7 @@ use super::{
     Context, Dataset, Graph, Node, NodeDescription, NodeError, NodeInput, SIZE, Schema, ShownChart,
     Size, TEN_PX, lines, plot_right, sessions,
 };
-use crate::testing::{chart, key, line, pointer, range, touch, wheel};
+use crate::testing::{PANE, chart, key, line, pointer, range, touch, wheel};
 
 /// A source that sends the changes a test queues.
 #[derive(Debug)]
@@ -325,6 +325,48 @@ fn closed_time_takes_no_bars() {
     assert_eq!(live.shown(), Some((20, 1030)));
     live.drag(100.0, 60.0);
     assert_eq!(live.chart.chart.range, latest(40.0, 2.0), "panned a bar");
+}
+
+#[test]
+fn an_axis_with_margins_keeps_its_place_as_the_range_moves() {
+    let mut live = LiveChart::new();
+    // As volume under the price: a hidden axis over the lowest fifth of the pane.
+    let panes = &mut live.chart.chart.panes;
+    let volume = panes.add_axis(PANE, AxisSide::Hidden).unwrap();
+    let margins = AxisMargins {
+        top: 0.8,
+        bottom: 0.0,
+    };
+    let axis = *panes.axis(volume).unwrap();
+    panes.set_axis(YAxis { margins, ..axis }).unwrap();
+    let mut series = line(live.source, "close", live.chart.id);
+    series.placements[0].axis = volume;
+    live.graph.add_series(series).unwrap();
+
+    for newest in [90, 100, 110, 120] {
+        if newest > 90 {
+            live.append(newest);
+        }
+        let commands = live.chart.draw(&mut live.graph, SIZE).unwrap();
+        let spans: Vec<(f32, f32)> = lines(&commands)
+            .into_iter()
+            .map(|line| {
+                let in_view = line
+                    .iter()
+                    .filter(|point| (24.0..=224.0).contains(&point.x));
+                in_view.fold((f32::MAX, f32::MIN), |(top, bottom), point| {
+                    (top.min(point.y), bottom.max(point.y))
+                })
+            })
+            .collect();
+        // The plot runs from pixel 24 down to 124.
+        assert_eq!(spans.len(), 2, "both series at {newest}");
+        assert!(spans[0].0 < 25.0, "the price fills the pane: {spans:?}");
+        assert!(
+            (spans[1].0 - 104.0).abs() < 1e-3 && spans[1].1 <= 124.0,
+            "volume keeps to the lowest fifth at {newest}: {spans:?}"
+        );
+    }
 }
 
 #[test]
