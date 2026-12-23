@@ -649,8 +649,8 @@ fn lay_out(
         return too_small_screen(theme, measure, commands, window, margin);
     }
     let card = Rect {
-        x: (window.width - width) / 2.0,
-        y: (window.height - height) / 2.0,
+        x: ((window.width - width) / 2.0).floor(),
+        y: ((window.height - height) / 2.0).floor(),
         width,
         height,
     };

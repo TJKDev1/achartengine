@@ -847,9 +847,12 @@ pub fn palette_rect(placement: Placement, box_width: f32, box_height: f32, margi
             && anchor.width.is_finite()
             && anchor.height.is_finite()
     });
+    let centred = (win_w - width) / 2.0;
+    // Half a pixel to the side would blur every icon in the palette, so it goes on a whole one.
+    // `core` has no `f32::floor`.
     let (raw_x, raw_y) = match finite_anchor {
         Some(anchor) => (anchor.x, anchor.y + anchor.height + (margin / 2.0).min(8.0)),
-        None => ((win_w - width) / 2.0, margin),
+        None => (centred - centred % 1.0, margin),
     };
     Rect {
         x: raw_x.max(0.0).min((win_w - width).max(0.0)),

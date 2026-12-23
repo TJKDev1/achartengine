@@ -446,11 +446,13 @@ fn a_dialog_sits_centred_on_a_surface_over_the_scrim() {
         .first()
         .expect("a surface-3 card");
     assert!((card.width - MAX_WIDTH).abs() < 0.01, "{card:?}");
-    assert!((card.x + card.width / 2.0 - 400.0).abs() < 0.01, "{card:?}");
+    // Its corner is on a whole pixel, up to half of one from the exact middle.
+    assert!((card.x + card.width / 2.0 - 400.0).abs() <= 0.5, "{card:?}");
     assert!(
-        (card.y + card.height / 2.0 - 300.0).abs() < 0.01,
+        (card.y + card.height / 2.0 - 300.0).abs() <= 0.5,
         "{card:?}"
     );
+    assert!(card.x % 1.0 == 0.0 && card.y % 1.0 == 0.0, "{card:?}");
     assert!(card.height < 300.0, "as tall as its text: {card:?}");
     assert_eq!(
         outlined(&screen, ColorToken::Border).len(),
