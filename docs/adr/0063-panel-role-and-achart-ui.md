@@ -514,6 +514,11 @@ advanced switch. An app with a settings page of its own calls `draw_in`, which d
 sections. The app then draws the title, the picker and the switch itself, and passes the switch's
 state to `set_advanced`.
 
+(Amended by #900.) A `Grid` column can be set to a theme length, a number of text sizes or a share
+of the width left, and its rows can have a least height. Each section of a settings form is a grid
+of its own, so columns as wide as their content moved the controls from section to section. Every
+section now sets the same columns.
+
 ## Amendment: what the watchlist settles (#18)
 
 The watchlist and the sparkline of T7 are test plugins, `achart-test-plugin-watchlist` and

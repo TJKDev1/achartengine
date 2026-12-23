@@ -33,7 +33,7 @@ use achart_host::{
     with_section,
 };
 use achart_series::Line;
-use achart_view::{Direction, LinkGroup, Place};
+use achart_view::{Direction, LinkGroup, PaneLayout, Place};
 use winit::dpi::PhysicalSize;
 
 use super::{App, SHELL, key_press, moved, new_chart, press, secondary, texts};
@@ -92,7 +92,7 @@ fn secondary_release(point: Point) -> Input {
     achart_chart::testing::pointer(PointerAction::Released(Button::Secondary), point.x, point.y)
 }
 
-fn undo(app: &mut App) {
+pub(super) fn undo(app: &mut App) {
     let Walked::Step { app_edits, .. } = app.host.undo().unwrap() else {
         panic!("expected an undo step");
     };
@@ -102,7 +102,7 @@ fn undo(app: &mut App) {
     assert!(rest.is_empty(), "windows handled its own layout edits");
 }
 
-fn redo(app: &mut App) {
+pub(super) fn redo(app: &mut App) {
     let Walked::Step { app_edits, .. } = app.host.redo().unwrap() else {
         panic!("expected a redo step");
     };
@@ -185,8 +185,24 @@ fn wasm_shell_clicks_and_commands_carry_out_host_calls_live() {
         ),
         "the panel emitted effects: {effects:?}"
     );
+    let mut panes = PaneLayout::default();
+    panes.add_pane(1, 0.25).unwrap();
+    app.windows.set_new_chart_panes(panes.clone());
     app.click(key, "Split");
     assert_eq!(app.windows.shown_charts(key).len(), 2);
+    let panes_of = |app: &App, key| {
+        let layout = app.windows.window(key).unwrap().layout().unwrap();
+        let charts = layout.charts();
+        charts
+            .iter()
+            .map(|(_, chart)| chart.panes.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        panes_of(&app, key),
+        [PaneLayout::default(), panes.clone()],
+        "the new chart has the app's panes"
+    );
     let effects = app.windows.take_shell_effects();
     assert!(
         matches!(effects.as_slice(), [ShellEffect::ChartSplit { from, .. }] if *from == chart),
@@ -201,6 +217,8 @@ fn wasm_shell_clicks_and_commands_carry_out_host_calls_live() {
         ),
         "open window emitted effect"
     );
+    let opened = *app.windows.keys().last().unwrap();
+    assert_eq!(panes_of(&app, opened), [panes], "and so has a new window's");
 }
 
 #[test]

@@ -22,7 +22,7 @@ use achart_sdk::host::{LogLevel, log, write_clipboard};
 use achart_sdk::panel::{self, Cursor, Handled, Popover, TextArea, View, Viewed};
 use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
 use achart_sdk::{Panel, Permission, Settings};
-use achart_ui::{Area, Gap, Grid, Handler, Key, NumberField, Response, Ui, Widget};
+use achart_ui::{Area, Gap, Grid, Handler, Key, NumberField, Response, RowHeight, Ui, Widget};
 
 /// What the form holds.
 #[derive(Clone, Debug, PartialEq)]
@@ -93,6 +93,8 @@ fn tree(values: &Values) -> Widget<'_, Message> {
     Widget::column(vec![
         Widget::Grid(Grid {
             columns: 2,
+            widths: Vec::new(),
+            rows: RowHeight::Fit,
             gap: Gap::Medium,
             children: rows.into_iter().flatten().collect(),
         }),

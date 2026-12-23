@@ -781,6 +781,7 @@ impl Windows {
         size: LogicalSize<u32>,
         theme: &Theme,
     ) -> Result<Vec<Command>, DesktopError> {
+        self.forget_gone_panes(host);
         let mut charts = {
             let (graph, series, measure, drawings) = host.window_draw_parts();
             self.draw_charts(
