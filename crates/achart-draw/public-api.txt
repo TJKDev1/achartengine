@@ -2025,3 +2025,4 @@ impl core::marker::Unpin for achart_draw::Stroke
 impl core::marker::UnsafeUnpin for achart_draw::Stroke
 impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::Stroke
 impl core::panic::unwind_safe::UnwindSafe for achart_draw::Stroke
+pub fn achart_draw::raise(&mut [achart_draw::Command], u8)

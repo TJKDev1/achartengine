@@ -19,7 +19,7 @@ pub use describe::{PermissionText, describe, describe_host};
 pub use layout::Screen;
 #[cfg(test)]
 pub(crate) use layout::tests;
-pub(crate) use layout::{Span, fill, outline, panel_rect, translated, visit};
+pub(crate) use layout::{SURFACE_STEP, Span, fill, outline, panel_rect, translated, visit};
 pub use manager::{
     BundledRow, BundledState, ConfirmLevel, ManagerRequest, ManagerResponse, ManagerRow,
     ManagerStage, PluginManager, RowState,

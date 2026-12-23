@@ -33,12 +33,14 @@ extern crate alloc;
 pub mod input;
 pub mod inspect;
 mod oklch;
+mod raise;
 pub mod semantic;
 pub mod shadow;
 pub mod text;
 pub mod theme;
 
 pub use oklch::{Oklab, Oklch};
+pub use raise::raise;
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -251,7 +253,8 @@ pub enum Paint {
     /// The theme's colour for this token, on the list's step.
     Token(ColorToken),
     /// The theme's colour for this token `n` steps above the list's, for a part of the list that
-    /// is itself raised, such as a menu a panel draws over its own content. It stops at step 3.
+    /// is itself raised, such as a menu a panel draws over its own content or a control on a
+    /// selected row. It stops at step 4, the surface of a selected row on step 3.
     Raised(ColorToken, u8),
     /// The surface `n` steps above the list's, which is how a panel fills a menu it draws. It
     /// stops at step 3, so a menu a panel draws in a dialog shares the dialog's surface.

@@ -80,11 +80,12 @@ const fn color(token: ColorToken, mode: Mode) -> &'static str {
             "mix({knob.canvas}, {knob.ink}, 0.05 * {knob.contrast})",
             "mix({knob.canvas}, {knob.ink}, 0.07 * {knob.contrast})",
         ),
-        // 3 to 1 on every step of the ladder; step 4 gives the least contrast.
+        // At least 3 to 1 on the surface it's drawn on. In dark mode the ink is dim, so step 4
+        // needs all of 0.55. In light mode 0.52 is the weight of the approved designs, 4 to 1.
         ColorToken::Border => by_mode(
             mode,
-            "mix({knob.canvas}, {knob.ink}, 0.54 * {knob.contrast})",
-            "mix({knob.canvas}, {knob.ink}, 0.68 * {knob.contrast})",
+            "mix({surface}, {color.text}, 0.52 * {knob.contrast})",
+            "mix({surface}, {color.text}, 0.55 * {knob.contrast})",
         ),
         // Between the muted text and the canvas, at 3 to 1 on every step.
         ColorToken::TextFaint => by_mode(

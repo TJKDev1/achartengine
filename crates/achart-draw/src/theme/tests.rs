@@ -108,8 +108,8 @@ fn every_built_in_theme_meets_wcag_aa() {
             minimum,
         } in pairs()
         {
-            let front_color = theme.paint(Paint::Token(front), step);
-            let back_color = theme.paint(Paint::Token(back), step);
+            let front_color = theme.paint(Paint::Raised(front, step), 0);
+            let back_color = theme.paint(Paint::Raised(back, step), 0);
             assert_eq!(front_color.a, 255, "{name} in {mode}: {front:?} is opaque");
             assert_eq!(back_color.a, 255, "{name} in {mode}: {back:?} is opaque");
             let ratio = contrast(front_color, back_color);
@@ -121,8 +121,8 @@ fn every_built_in_theme_meets_wcag_aa() {
     }
     assert_eq!(
         pairs().len(),
-        170,
-        "6 colours on steps 0 to 4, 31 on steps 0 to 3, 6 on steps 0 and 1, 2 on the chrome, and 2 on the palette"
+        171,
+        "6 colours on steps 0 to 4, 31 on steps 0 to 3, 6 on steps 0 and 1, 2 on the chrome, and 3 on the palette"
     );
 }
 

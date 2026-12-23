@@ -28,8 +28,6 @@ const BLOCK_BAR: f32 = 1.5;
 /// What a card's footer says while there is more of the column below, short enough to fit beside
 /// the buttons of a narrow card.
 pub(super) const MORE_BELOW: &str = "More below";
-/// The card's lines, in the divider's colour for the card's own surface, a step up.
-const DIVIDER: Paint = Paint::Raised(ColorToken::Divider, 1);
 
 /// How a card's rows lie: a button and its text on one line, or on several in a narrow card.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -367,7 +365,7 @@ impl<'t> Panel<'t> {
     pub(super) fn frame_commands(&self) -> Vec<Command> {
         if !self.is_card {
             return vec![
-                fill(self.frame, ColorToken::Surface1),
+                fill(self.frame, Paint::Surface(0)),
                 super::outline(self.frame, ColorToken::Border),
             ];
         }
@@ -382,8 +380,8 @@ impl<'t> Panel<'t> {
         commands.extend(rounded(
             self.frame,
             radius,
-            Paint::Token(ColorToken::Surface1),
-            DIVIDER,
+            Paint::Surface(0),
+            ColorToken::Divider.into(),
         ));
         commands
     }
@@ -400,7 +398,7 @@ impl<'t> Panel<'t> {
         let title = self.frame.y + self.title_height() - line;
         let foot = self.frame.y + self.frame.height - self.foot_height(footer);
         vec![Command::FillRects {
-            color: DIVIDER,
+            color: ColorToken::Divider.into(),
             rects: vec![across(title), across(foot)],
         }]
     }
