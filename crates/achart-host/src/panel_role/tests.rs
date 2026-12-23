@@ -1,6 +1,6 @@
 use achart_abi::manifest::{Manifest, Permission, Role};
 use achart_abi::panel::{
-    Cursor, Event, Handled, PanelRequest, PanelResponse, ThemeValues, View, Viewed,
+    AppData, Cursor, Event, Handled, PanelRequest, PanelResponse, ThemeValues, View, Viewed,
 };
 use achart_abi::{CallValue, ErrorKind, HostError, HostRequest, HostResponse, LogLevel, Response};
 use achart_core::{Context, Licence, LicenceRule, Node, Rng, Timestamp};
@@ -79,14 +79,14 @@ pub(super) fn refusal(kind: ErrorKind, message: &str) -> Vec<u8> {
 pub(super) fn panel_refusal() -> Vec<u8> {
     refusal(
         ErrorKind::Denied,
-        "a panel makes only log and measure calls while it lays out and draws",
+        "a panel makes only log and measure calls while it lays out, draws or takes app data",
     )
 }
 
 fn outside_refusal() -> Vec<u8> {
     refusal(
         ErrorKind::Denied,
-        "the host measures text only for a panel's Theme, View and Input",
+        "the host measures text only for a panel's Theme, View, Input and App data",
     )
 }
 
@@ -235,6 +235,44 @@ fn each_message_crosses_as_its_request_and_returns_its_answer() {
     assert_eq!(
         fixture.last_request(),
         PanelRequest::Input(click()).encode().unwrap()
+    );
+}
+
+#[test]
+fn app_data_crosses_with_the_licence_the_panel_then_holds() {
+    let keep = Licence {
+        export: LicenceRule::Forbidden,
+        redistribute: LicenceRule::Allowed,
+    };
+    let data = AppData {
+        name: "test.rows.1".into(),
+        data: b"rows".to_vec(),
+    };
+    let answers = [p(&PanelResponse::Done), p(&PanelResponse::Viewed(viewed()))];
+    let mut fixture = Fixture::new(&answers, 100);
+    let storage = HostRequest::StorageKeys.encode().unwrap();
+    fixture.calls(vec![vec![storage, measure_call()]]);
+    let free = fixture.panel.link.received_licence();
+    assert_eq!(free, Licence::default());
+    assert_eq!(fixture.panel.app_data(data.clone(), keep), Ok(()));
+    assert_eq!(
+        fixture.last_request(),
+        PanelRequest::AppData(data.clone()).encode().unwrap()
+    );
+    assert_eq!(fixture.host_answers(), [panel_refusal(), measured()]);
+    assert_eq!(fixture.panel.link.received_licence(), keep);
+    let usage = fixture.panel.link.meter().take_panel().unwrap();
+    assert_eq!((usage.app_data.count, usage.themes.count), (1, 0));
+    assert_eq!(
+        fixture.panel.app_data(data, Licence::default()),
+        Err(PanelCallError::Answer(
+            "the plugin answered App data with a view".into()
+        ))
+    );
+    assert_eq!(
+        fixture.panel.link.received_licence(),
+        keep,
+        "a licence never relaxes"
     );
 }
 

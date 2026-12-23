@@ -86,8 +86,8 @@ declare -A allowed=(
   # series and its next build, a button that counts its clicks as a panel drawn on its canvas, a
   # settings form as a panel built with achart-ui, a watchlist built with achart-ui and a
   # sparkline drawn on its canvas, a contained plugin whose toggle may be a plan step, and the
-  # minimal shell of T10, which docks the watchlist beside the charts, and a source that quotes
-  # many symbols outside the graph.
+  # minimal shell of T10, which docks the watchlist beside the charts, a source that quotes
+  # many symbols outside the graph, and a panel that lists the rows an app hands it.
   [achart-test-plugin-bar-replay]="achart-transforms achart-sdk"
   [achart-test-plugin-catalog]="achart-sdk"
   [achart-test-plugin-counter]="achart-sdk"
@@ -102,6 +102,7 @@ declare -A allowed=(
   [achart-test-plugin-history]="achart-sdk"
   [achart-test-plugin-palette]="achart-sdk"
   [achart-test-plugin-panel]="achart-sdk"
+  [achart-test-plugin-quote-list]="achart-sdk"
   [achart-test-plugin-quotes]="achart-sdk"
   [achart-test-plugin-shell]="achart-sdk"
   [achart-test-plugin-sparkline]="achart-sdk"
@@ -175,6 +176,7 @@ declare -A forbidden=(
   [achart-plugin-line]="$engine_forbidden"
   [achart-test-plugin-bar-replay]="$engine_forbidden"
   [achart-test-plugin-catalog]="$engine_forbidden"
+  [achart-test-plugin-quote-list]="$engine_forbidden"
   [achart-test-plugin-quotes]="$engine_forbidden"
   [achart-test-plugin-counter]="$engine_forbidden"
   [achart-test-plugin-counter-next]="$engine_forbidden"

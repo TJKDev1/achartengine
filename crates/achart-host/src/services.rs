@@ -199,13 +199,13 @@ pub const MAX_LOG_BYTES: usize = 1024 * 1024;
 ///
 /// A panel's text-measure call ([`HostRequest::MeasureText`]) is answered at once with the
 /// run's metrics from the measurer [`with_measure`](Self::with_measure) gives, during the
-/// panel's Theme, View and Input (ADR 0063). A size that isn't a positive number is refused as
+/// panel's Theme, View, Input and App data (ADR 0063). A size that isn't positive is refused as
 /// Malformed, and text longer than [`MAX_MEASURED_BYTES`] as Too large. It is answered during
 /// the shell's messages too, and refused as Denied during Init, an Update or an `OutputsFor`,
 /// and from any plugin that isn't answering a panel or shell message, so a node's
 /// outputs can't come to depend on the fonts of the machine, and as Failed if the app gave
-/// plugins no measurer. While a panel answers a Theme or a View, the services refuse every call
-/// but a log and a measure as Denied, since the host asks for a View whenever it needs a
+/// plugins no measurer. While a panel answers a Theme, a View or an App data, the services refuse
+/// every call but a log and a measure as Denied, since the host asks for a View whenever it needs a
 /// frame. During an Input the panel may make any call its grants allow, with the licence of
 /// what its node read by its last Update.
 ///
@@ -655,8 +655,8 @@ impl HostServices {
 
     /// The refusal of `call` for the panel message the plugin is answering, or `None` for a
     /// call it may make then: a measure only during a panel message, a clipboard write only
-    /// during an Input, and only a log or a measure during a Theme or a View (ADR 0063,
-    /// ADR 0009).
+    /// during an Input, and only a log or a measure during a Theme, a View or an App data
+    /// (ADR 0063, ADR 0009, ADR 0102).
     fn refuse_for_panel_message(&self, call: &HostRequest<'_>) -> Option<HostResponse> {
         let measure = matches!(call, HostRequest::MeasureText(_));
         let copy = matches!(call, HostRequest::WriteClipboard { .. });
@@ -669,15 +669,18 @@ impl HostServices {
             None => measure.then(|| {
                 refuse(
                     ErrorKind::Denied,
-                    "the host measures text only for a panel's Theme, View and Input".into(),
+                    "the host measures text only for a panel's Theme, View, Input and App data".into(),
                 )
             }),
-            Some(PanelMessage::Theme | PanelMessage::View) => (!measure && !log).then(|| {
-                refuse(
-                    ErrorKind::Denied,
-                    "a panel makes only log and measure calls while it lays out and draws".into(),
-                )
-            }),
+            Some(PanelMessage::Theme | PanelMessage::View | PanelMessage::AppData) => {
+                (!measure && !log).then(|| {
+                    refuse(
+                        ErrorKind::Denied,
+                        "a panel makes only log and measure calls while it lays out, draws or takes app data"
+                            .into(),
+                    )
+                })
+            }
             Some(PanelMessage::Input) => None,
         }
     }

@@ -37,8 +37,8 @@ pub struct Usage {
 ///
 /// A [`PluginNode`](crate::PluginNode) records into the meter of its
 /// [`NodeLink`](crate::NodeLink), and [`Metered`] records for any other node. A panel's
-/// [`PluginPanel`](crate::PluginPanel) records its Theme, View and Input messages into its node's
-/// meter too, apart from the updates: [`take_panel`](Self::take_panel) gives them.
+/// [`PluginPanel`](crate::PluginPanel) records its messages between steps into its node's meter
+/// too, apart from the updates: [`take_panel`](Self::take_panel) gives them.
 ///
 /// The wall time it measures stays here, as a diagnostic: no node, journal or output sees it,
 /// so a replay gives the same results with or without a clock. A meter holds one usage, so it
@@ -109,6 +109,8 @@ pub struct PanelUsage {
     pub views: MessageUsage,
     /// The Input messages.
     pub inputs: MessageUsage,
+    /// The App data messages.
+    pub app_data: MessageUsage,
 }
 
 impl Meter {
@@ -178,6 +180,7 @@ impl Meter {
             PanelMessage::Theme => &mut panel.themes,
             PanelMessage::View => &mut panel.views,
             PanelMessage::Input => &mut panel.inputs,
+            PanelMessage::AppData => &mut panel.app_data,
         };
         kind.add(fuel, ticks);
     }

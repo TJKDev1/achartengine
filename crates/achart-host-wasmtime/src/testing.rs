@@ -400,7 +400,7 @@ pub fn plugin_node_in(
 pub struct TestPanel {
     /// The panel's node, which a test updates as a graph would, or puts in a graph.
     pub node: PluginNode<SharedPlugin<WasmtimePlugin<HostServices>>>,
-    /// The panel's side between steps: Theme, View and Input.
+    /// The panel's side between steps: Theme, View, Input and App data.
     pub panel: PluginPanel<WasmtimePlugin<HostServices>>,
     /// The node's link, which says when the results of its host calls wait for it.
     pub link: NodeLink,

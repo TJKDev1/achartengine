@@ -61,8 +61,8 @@ pub enum Role {
     /// series, and keeps a copy of its inputs' rows between them (ADR 0065).
     Series,
     /// A UI surface in a window, such as a watchlist: a graph node that speaks the compute
-    /// messages and, between steps, answers the panel messages, Theme, View and Input
-    /// (ADR 0063).
+    /// messages and, between steps, answers the panel messages, Theme, View, Input
+    /// and App data (ADR 0063, ADR 0102).
     Panel,
     /// The app's whole interface: one instance outside the graph that arranges every window and
     /// answers the shell messages (ADR 0064). A plugin with it may ask for no permissions and

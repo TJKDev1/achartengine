@@ -1,7 +1,7 @@
 #![expect(clippy::float_cmp, reason = "the values compared are exact in f32")]
 
 use achart_abi::panel::{
-    Cursor, Event, Handled, PanelRequest, PanelResponse, ThemeValues, View, Viewed,
+    AppData, Cursor, Event, Handled, PanelRequest, PanelResponse, ThemeValues, View, Viewed,
 };
 use achart_abi::{
     Request, Response, Settings, SettingsCodec, encode_init, encode_init_catalog,
@@ -95,6 +95,11 @@ impl Panel for Note {
             wake: lengths.plugin_length("wake").is_some(),
             cursor: Cursor::Text,
         })
+    }
+
+    fn app_data(&mut self, data: &AppData) -> Result<(), String> {
+        self.text = String::from_utf8(data.data.clone()).map_err(|_error| "not text")?;
+        Ok(())
     }
 }
 
@@ -334,4 +339,39 @@ fn a_plugin_shows_its_panel_its_inputs_and_its_lengths() {
         "{shown}"
     );
     assert!(shown.ends_with(", .. }"), "{shown}");
+}
+
+#[test]
+fn app_data_reaches_the_panel_and_its_error_the_host() {
+    let request = |data: &[u8]| {
+        PanelRequest::AppData(AppData {
+            name: "test.text.1".into(),
+            data: data.to_vec(),
+        })
+    };
+    let mut plugin = PanelPlugin::new(make).with_measure(TwoPerByte);
+    assert_eq!(
+        answer(&mut plugin, &request(b"")),
+        PanelResponse::Error("App data came before Init".into())
+    );
+    let mut plugin = initialized();
+    let width = |plugin: &mut PanelPlugin| {
+        let view = PanelRequest::View(View {
+            width: 100.0,
+            height: 50.0,
+            step: 0,
+            focused: true,
+        });
+        let PanelResponse::Viewed(viewed) = answer(plugin, &view) else {
+            panic!("a view");
+        };
+        viewed.title.split(' ').nth(1).unwrap().to_owned()
+    };
+    assert_eq!(answer(&mut plugin, &request(b"four")), PanelResponse::Done);
+    assert_eq!(width(&mut plugin), "8", "the panel draws the text");
+    assert_eq!(
+        answer(&mut plugin, &request(&[0xff])),
+        PanelResponse::Error("not text".into())
+    );
+    assert_eq!(width(&mut plugin), "8", "it keeps what it had");
 }

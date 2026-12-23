@@ -546,6 +546,7 @@ impl core::marker::UnsafeUnpin for achart_sdk::ShellPlugin
 impl !core::panic::unwind_safe::RefUnwindSafe for achart_sdk::ShellPlugin
 impl !core::panic::unwind_safe::UnwindSafe for achart_sdk::ShellPlugin
 pub trait achart_sdk::Panel: achart_core::graph::Node
+pub fn achart_sdk::Panel::app_data(&mut self, &achart_abi::panel::AppData) -> core::result::Result<(), alloc::string::String>
 pub fn achart_sdk::Panel::input(&mut self, &achart_abi::panel::Event, &achart_draw::theme::lengths::Lengths, &dyn achart_draw::text::Measure) -> core::result::Result<achart_abi::panel::Handled, alloc::string::String>
 pub fn achart_sdk::Panel::view(&mut self, &achart_abi::panel::View, &achart_draw::theme::lengths::Lengths, &dyn achart_draw::text::Measure) -> core::result::Result<achart_abi::panel::Viewed, alloc::string::String>
 pub trait achart_sdk::Shell

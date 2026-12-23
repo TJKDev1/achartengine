@@ -181,18 +181,26 @@ a catalog's do.
 
 ### Handing rows to a panel
 
-This part comes in a second pull request, and no code does it yet.
+`Host::set_panel_data(node, data, licence)` keeps an `AppData` for a panel's node: bytes and a
+name that says what they are, such as `watchlist.rows.1`, by the rule for topics. The app that
+defines a name defines its layout, and a layout an older reader can't decode gets another name.
+The host sends them as **App data**, `[20, name: str, data: bin]`, before the next View or Input
+if they changed, and again to a new instance of the node, such as after a restart. The panel
+answers Done and keeps what it needs, and may make only the calls a Theme allows, a log and a
+measure. The data holds at most 256 KiB, and the message gets the fuel of any other.
 
-`Host::set_panel_data(node, name, data, licence)` keeps bytes for a panel's node. The host sends
-them to the panel as **App data**, `[20, name: str, data: bin]`, before the next View or Input if
-they changed, and again to a new instance of the node, such as after a restart. The panel answers
-Done and keeps what it needs, and may make only the calls a Theme allows, a log and a measure.
-`name` says what the bytes are, such as `watchlist.rows.1`, by the rule for topics, and the app
-that defines it defines the layout. Data holds at most 256 KiB.
+A panel has one set of data, and another name replaces it: an app with two things to show puts
+both in its layout. A hidden panel gets nothing until it shows. The host forgets the data once
+the graph no longer holds the node or another workspace opens, and a node replaced with another
+plugin's doesn't get it. `ABI_VERSION` stays 11: a panel built before the message
+answers it with an error, which fails only that message, and the SDK's default ignores it.
 
 The licence joins the record of what the node has received, as a bus message's does
-([ADR 0029](0029-bus-and-sinks.md)). So a panel with `net` that was handed rows whose licence
-forbids redistribution can't send them out.
+([ADR 0029](0029-bus-and-sinks.md)), before the message goes out. So a panel with `net` that was
+handed rows whose licence forbids redistribution can't send them out, whatever it is handed
+later, until its instance is built anew. If the app gives bytes the panel already has a stricter
+licence, that one joins at once. As for a bus message, the graph's own record doesn't see the
+licence, so a panel that writes such rows to an output has to mark the columns itself (#152).
 
 The message suits whatever an app knows and the graph doesn't: the workspaces for a start page,
 headlines the app fetched, the account's name for an order ticket, or the state of a download. It
@@ -211,4 +219,5 @@ journaled, as everything a panel returns is, so a replay doesn't need the data.
   empty one when its last list closes.
 - A source past 500 entries on show leaves the later ones without a quote. The limit can rise with
   a set sent in parts.
-- The work comes in two pull requests: the source side, then App data.
+- An app and the panels it feeds share a layout the engine doesn't check. A panel by someone else
+  can show an app's rows only if the app documents its layout.

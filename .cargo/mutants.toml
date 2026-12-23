@@ -29,9 +29,9 @@ exclude_re = [
   # The greeter test plugin has no tests of its own: the visitor test plugin's tests, in another
   # package, are what run it, and cargo-mutants runs only the mutated package's tests.
   "<impl Node for Greeter>::",
-  # The quotes test plugin has no tests of its own either: the desktop host's tests
-  # (`achart-desktop/src/host/quotes/tests.rs`) run it.
-  'test-plugins/quotes/src/lib\.rs',
+  # The quotes and quote list test plugins have no tests of their own either: the desktop host's
+  # tests (`achart-desktop/src/host/quotes/tests.rs` and `host/panel/data_tests.rs`) run them.
+  'test-plugins/(quotes|quote-list)/src/lib\.rs',
   # `Graph::current_outputs` only lets `rederive` skip the topological sort when no schema
   # changed. Returning an empty list makes it sort anyway, which gives the same graph.
   'achart-core/src/graph/derive\.rs:.* Graph::current_outputs( |$)',

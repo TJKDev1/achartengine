@@ -10,10 +10,10 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use super::{AppData, MAX_APP_DATA_BYTES, PanelRequest, PanelResponse};
 use super::{
     Cursor, Event, Handled, NAMED_KEYS, Popover, TextArea, ThemeValues, View, Viewed, named_key_tag,
 };
-use super::{PanelRequest, PanelResponse};
 use crate::{DecodeError, Request, Response};
 
 pub(crate) fn rect(x: f32) -> Rect {
@@ -133,6 +133,7 @@ fn requests() -> Vec<PanelRequest> {
         }),
     ];
     requests.extend(events().into_iter().map(PanelRequest::Input));
+    requests.push(PanelRequest::AppData(app_data(b"rows".to_vec())));
     requests
 }
 
@@ -654,7 +655,7 @@ fn only_the_panel_tags_are_panel_requests() {
 
 #[test]
 fn messages_of_the_wrong_shape_are_refused() {
-    let request = "a panel request: tag 9 to 11, with its fields";
+    let request = "a panel request: tag 9 to 11 or 20, with its fields";
     for bytes in [
         &[0x92, 9, 0x90][..], // a theme of 2 fields
         &[0x93, 10, 0x90, 0], // a view of 3 fields
@@ -706,5 +707,43 @@ fn neither_compute_decoder_reads_a_panel_message() {
         Response::decode(&error),
         Ok(Response::Error("no".into())),
         "an error is the same on both"
+    );
+}
+
+fn app_data(data: Vec<u8>) -> AppData {
+    AppData {
+        name: "a.1".into(),
+        data,
+    }
+}
+
+#[test]
+fn the_app_data_layout_is_fixed() {
+    let request = PanelRequest::AppData(app_data(vec![7]));
+    let bytes = [0x93, 20, 0xa3, b'a', b'.', b'1', 0xc4, 1, 7];
+    assert_eq!(request.encode().unwrap(), bytes);
+    assert_eq!(PanelRequest::decode(&bytes), Ok(request));
+    let bad_name = [0x93, 20, 0xa1, b'A', 0xc4, 0];
+    assert_eq!(
+        PanelRequest::decode(&bad_name),
+        Err(DecodeError::Malformed {
+            expected: "a name of app data: 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'",
+            at: 2,
+        })
+    );
+}
+
+#[test]
+fn app_data_holds_up_to_256_kib() {
+    assert_eq!(MAX_APP_DATA_BYTES, 262_144);
+    let full = PanelRequest::AppData(app_data(vec![0; MAX_APP_DATA_BYTES]));
+    assert_eq!(PanelRequest::decode(&full.encode().unwrap()), Ok(full));
+    let over = PanelRequest::AppData(app_data(vec![0; MAX_APP_DATA_BYTES + 1]));
+    assert_eq!(
+        PanelRequest::decode(&over.encode().unwrap()),
+        Err(DecodeError::Malformed {
+            expected: "app data: a bin of at most 256 KiB",
+            at: 6,
+        })
     );
 }

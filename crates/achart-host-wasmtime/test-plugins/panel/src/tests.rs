@@ -248,11 +248,12 @@ fn probed(host: &TestHost) -> String {
 #[test]
 fn which_calls_a_panel_may_make_in_each_message() {
     let host = TestHost::default();
-    let view_refusal = "a panel makes only log and measure calls while it lays out and draws";
+    let view_refusal =
+        "a panel makes only log and measure calls while it lays out, draws or takes app data";
     assert_eq!(
         probed(&host),
         format!(
-            "update: the host measures text only for a panel's Theme, View and Input; \
+            "update: the host measures text only for a panel's Theme, View, Input and App data; \
              update copy: the host writes the clipboard only while a panel handles an Input; \
              input: took the call; \
              input copy: copied; \

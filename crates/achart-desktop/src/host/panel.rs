@@ -2,13 +2,15 @@
 //! last gave and when to ask for another, and the watch that notes a late View and stops a hung
 //! one (ADR 0063).
 
+use std::fmt;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use super::Fonts;
-use achart_abi::panel::{Event, Handled, ThemeValues, View, Viewed};
-use achart_core::{NodeDescription, NodeId, Owner, WindowId};
+use achart_abi::manifest::valid_id;
+use achart_abi::panel::{AppData, Event, Handled, MAX_APP_DATA_BYTES, ThemeValues, View, Viewed};
+use achart_core::{Licence, NodeDescription, NodeId, Owner, WindowId};
 use achart_draw::text::{Boundary, Measure, Metrics, Run};
 use achart_draw::theme::Theme;
 use achart_host::{HostServices, LogLevel, Logs, Meter, PanelCallError, PluginError, PluginPanel};
@@ -63,6 +65,8 @@ pub(crate) struct HostedPanel {
     meter: Meter,
     /// What the panel was last sent as a Theme, or `None` before the first.
     themed: Option<PanelTheme>,
+    /// The [`PanelData::version`] it was last sent, or `None` before the first.
+    data_sent: Option<u64>,
     cache: ViewCache,
     /// Whether the panel's Views stop at the host's [`ViewWatch`].
     watched: bool,
@@ -81,12 +85,50 @@ impl HostedPanel {
             plugin,
             meter,
             themed: None,
+            data_sent: None,
             cache: ViewCache::default(),
             watched: false,
             late_views: LateViews::default(),
         }
     }
 }
+
+/// What the app set for a panel to show, which the host keeps while the graph holds the panel's
+/// node, so an instance built anew gets it again (ADR 0102).
+#[derive(Clone, Debug)]
+pub(super) struct PanelData {
+    data: AppData,
+    licence: Licence,
+    /// The plugin the app set it for. A node replaced with another plugin's doesn't get it.
+    plugin: String,
+    /// Another number for each change of `data`.
+    version: u64,
+}
+
+/// Why [`Host::set_panel_data`] refused the data.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PanelDataError {
+    /// The node isn't a panel the graph holds.
+    NotAPanel,
+    /// The name isn't 1 to 64 bytes of `a-z`, `0-9`, `.`, `-` and `_`.
+    BadName,
+    /// The data is longer than [`MAX_APP_DATA_BYTES`](achart_host::panel::MAX_APP_DATA_BYTES).
+    TooLarge,
+}
+
+impl fmt::Display for PanelDataError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotAPanel => f.write_str("the node isn't a panel of the graph"),
+            Self::BadName => {
+                f.write_str("a name of app data is 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'")
+            }
+            Self::TooLarge => write!(f, "app data holds at most {MAX_APP_DATA_BYTES} bytes"),
+        }
+    }
+}
+
+impl std::error::Error for PanelDataError {}
 
 /// What a panel's Theme message is made of: the lengths and durations it carries, and what
 /// else makes text measure differently, the font and weight tokens and the measurer's
@@ -321,7 +363,10 @@ impl Host {
             let _fonts = self.measurer.as_ref().map(|m| m.enter(&theme.fonts));
             let logs = self.logs.written_by(&hosted.plugin);
             logs.name_node(node);
-            refresh(hosted, theme, view, watch, &logs);
+            let data = self.panel_data.get(&node);
+            send_theme(hosted, theme);
+            send_data(hosted, data);
+            refresh(hosted, view, watch, &logs);
         }
         Some(if hosted.panel.failed().is_some() {
             PanelFrame::Failed {
@@ -334,6 +379,80 @@ impl Host {
                 version: hosted.cache.version,
             }
         })
+    }
+
+    /// Hands the panel `node` `data` to show, such as a watchlist's rows with the prices from
+    /// [`quote`](Self::quote), without an edit of the graph (ADR 0102). Returns whether the data
+    /// differs from what the app set last.
+    ///
+    /// Call it in [`delivered`](crate::MultiWindowApp::delivered), after
+    /// [`take_quotes_changed`](Self::take_quotes_changed), and return `true` from there if this
+    /// does, so the window draws again. Setting the same data again costs only a comparison.
+    ///
+    /// The panel gets it as [`AppData`] before its next View or Input, so a hidden panel gets it
+    /// once it shows. A panel holds one: another name replaces it too. The host sends it again
+    /// to an instance built anew, as after a restart. It forgets the data once the graph no
+    /// longer holds the node or another workspace opens, so the app sets it again for a panel
+    /// an undo brings back.
+    ///
+    /// `licence` covers what `data` holds: for rows of several quotes, their licences joined
+    /// with [`Licence::and`]. It joins what the panel has read, and later data doesn't relax it
+    /// (ADR 0016). If it forbids redistribution, the panel can make no more network calls, and
+    /// if it forbids export, no more clipboard writes. An instance built anew starts free of it
+    /// until it gets data again. Like a bus message's, the licence doesn't follow what the panel
+    /// writes to its outputs, so the panel has to mark those columns itself.
+    ///
+    /// # Errors
+    ///
+    /// The [`PanelDataError`] that says why the panel keeps what it had.
+    pub fn set_panel_data(
+        &mut self,
+        node: NodeId,
+        data: AppData,
+        licence: Licence,
+    ) -> Result<bool, PanelDataError> {
+        let hosted = self
+            .links
+            .get(&node)
+            .filter(|linked| linked.is_alive())
+            .and_then(|linked| linked.panel.as_ref())
+            .ok_or(PanelDataError::NotAPanel)?;
+        if !valid_id(&data.name) {
+            return Err(PanelDataError::BadName);
+        }
+        if data.data.len() > MAX_APP_DATA_BYTES {
+            return Err(PanelDataError::TooLarge);
+        }
+        let plugin = &hosted.plugin;
+        match self.panel_data.get_mut(&node) {
+            Some(kept) if kept.data == data && kept.plugin == *plugin => {
+                kept.licence = licence;
+                if hosted.data_sent == Some(kept.version) {
+                    // The panel holds these bytes already, so the licence can't wait for the
+                    // next message.
+                    hosted.panel.hold_licence(licence);
+                }
+                Ok(false)
+            }
+            kept => {
+                let version = kept.map_or(0, |kept| kept.version.wrapping_add(1));
+                let changed = PanelData {
+                    data,
+                    licence,
+                    plugin: plugin.clone(),
+                    version,
+                };
+                self.panel_data.insert(node, changed);
+                Ok(true)
+            }
+        }
+    }
+
+    /// Forgets the data of panels the graph no longer holds.
+    pub(super) fn forget_panel_data(&mut self) {
+        let graph = &self.graph;
+        self.panel_data
+            .retain(|&node, _| graph.description(node).is_some());
     }
 
     /// The last list the panel `node` gave, with its popover and text area, without asking
@@ -361,7 +480,7 @@ impl Host {
     }
 
     /// The meter of the plugin node `node`, which records the fuel and time of its updates
-    /// and, for a panel, of its Theme, View and Input messages apart from them (ADR 0034,
+    /// and, for a panel, of its messages between steps apart from them (ADR 0034,
     /// #455). The app gives it a clock to measure time. A node the graph builds again has a new
     /// meter, so the app gets it again after a restart, a replace or a reload. `None` if the
     /// node doesn't run a plugin.
@@ -404,6 +523,7 @@ impl Host {
             .as_ref()
             .zip(hosted.themed.as_ref())
             .map(|(m, t)| m.enter(&t.fonts));
+        send_data(hosted, self.panel_data.get(&node));
         let handled = match hosted.panel.input(event) {
             Ok(handled) => handled,
             Err(error) => Handled {
@@ -422,22 +542,34 @@ impl Host {
     }
 }
 
-/// Sends `hosted` a Theme if `theme` differs from the one it has, and asks for a View if its
-/// last list may be stale. If the host has a `watch`, it stops a hung View and logs a late one.
-fn refresh(
-    hosted: &mut HostedPanel,
-    theme: &PanelTheme,
-    view: View,
-    watch: Option<&ViewWatch>,
-    logs: &Logs,
-) {
-    if hosted.themed.as_ref() != Some(theme) {
-        // A Theme the plugin answers with an error fails only that message, and the host sends
-        // the next one when the theme changes again rather than on every frame.
-        let _sent = hosted.panel.theme(theme.values.clone());
-        hosted.themed = Some(theme.clone());
-        hosted.cache.invalidate();
+/// Sends `hosted` a Theme if `theme` differs from the one it has.
+fn send_theme(hosted: &mut HostedPanel, theme: &PanelTheme) {
+    if hosted.themed.as_ref() == Some(theme) {
+        return;
     }
+    // A Theme the plugin answers with an error fails only that message, and the host sends the
+    // next one when the theme changes again rather than on every frame.
+    let _sent = hosted.panel.theme(theme.values.clone());
+    hosted.themed = Some(theme.clone());
+    hosted.cache.invalidate();
+}
+
+/// Sends `hosted` what the app set for it, `data`, unless it has it already.
+fn send_data(hosted: &mut HostedPanel, data: Option<&PanelData>) {
+    let unsent =
+        data.filter(|data| data.plugin == hosted.plugin && hosted.data_sent != Some(data.version));
+    let Some(data) = unsent else {
+        return;
+    };
+    // As for a Theme, an error answer fails only this message.
+    let _sent = hosted.panel.app_data(data.data.clone(), data.licence);
+    hosted.data_sent = Some(data.version);
+    hosted.cache.invalidate();
+}
+
+/// Asks `hosted` for a View if its last list may be stale. If the host has a `watch`, it stops a
+/// hung View and logs a late one.
+fn refresh(hosted: &mut HostedPanel, view: View, watch: Option<&ViewWatch>, logs: &Logs) {
     if watch.is_some() && !hosted.watched {
         hosted.watched = hosted.panel.set_view_deadline(HUNG_VIEW_TICKS).is_ok();
     }
@@ -654,5 +786,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+#[cfg(test)]
+mod data_tests;
 #[cfg(test)]
 mod tests;

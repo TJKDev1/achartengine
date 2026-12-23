@@ -990,6 +990,31 @@ impl core::marker::Unpin for achart_desktop::PaneChoice
 impl core::marker::UnsafeUnpin for achart_desktop::PaneChoice
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PaneChoice
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PaneChoice
+pub enum achart_desktop::PanelDataError
+pub achart_desktop::PanelDataError::BadName
+pub achart_desktop::PanelDataError::NotAPanel
+pub achart_desktop::PanelDataError::TooLarge
+impl core::clone::Clone for achart_desktop::PanelDataError
+pub fn achart_desktop::PanelDataError::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::PanelDataError
+impl core::cmp::PartialEq for achart_desktop::PanelDataError
+pub fn achart_desktop::PanelDataError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_desktop::PanelDataError
+impl core::fmt::Debug for achart_desktop::PanelDataError
+pub fn achart_desktop::PanelDataError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_desktop::PanelDataError
+pub fn achart_desktop::PanelDataError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_desktop::PanelDataError
+impl core::marker::StructuralPartialEq for achart_desktop::PanelDataError
+impl core::marker::Forget for achart_desktop::PanelDataError
+impl core::marker::Freeze for achart_desktop::PanelDataError
+impl core::marker::Move for achart_desktop::PanelDataError
+impl core::marker::Send for achart_desktop::PanelDataError
+impl core::marker::Sync for achart_desktop::PanelDataError
+impl core::marker::Unpin for achart_desktop::PanelDataError
+impl core::marker::UnsafeUnpin for achart_desktop::PanelDataError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PanelDataError
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PanelDataError
 pub enum achart_desktop::PlanError
 pub achart_desktop::PlanError::Failed
 pub achart_desktop::PlanError::Failed::app_edits: alloc::vec::Vec<alloc::vec::Vec<u8>>
@@ -2903,6 +2928,7 @@ pub fn achart_desktop::Host::measurer(&self) -> &dyn achart_draw::text::Measure
 pub fn achart_desktop::Host::meter(&self, achart_core::graph::NodeId) -> core::option::Option<achart_host::meter::Meter>
 pub fn achart_desktop::Host::panel_failed(&self, achart_core::graph::NodeId) -> bool
 pub fn achart_desktop::Host::panel_title(&self, achart_core::graph::NodeId) -> core::option::Option<&str>
+pub fn achart_desktop::Host::set_panel_data(&mut self, achart_core::graph::NodeId, achart_abi::panel::AppData, achart_core::meta::Licence) -> core::result::Result<bool, achart_desktop::PanelDataError>
 pub fn achart_desktop::Host::set_scale_factor(&self, f64)
 pub fn achart_desktop::Host::use_scale_factor(&self, f64)
 pub fn achart_desktop::Host::watch_views(&mut self)

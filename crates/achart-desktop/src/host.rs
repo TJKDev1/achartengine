@@ -53,6 +53,7 @@ pub(crate) use older::Shown;
 pub(crate) use panel::Estimate;
 #[cfg(test)]
 pub(crate) use panel::HUNG_VIEW_TICKS;
+pub use panel::PanelDataError;
 use panel::ViewWatch;
 pub(crate) use panel::{PanelFrame, PanelTheme};
 use series::SeriesKind;
@@ -108,6 +109,8 @@ pub struct Host {
     palettes: BTreeMap<String, palette::OpenPalette>,
     /// The entries the app shows and the instances that quote them (ADR 0102).
     quotes: quotes::Quotes,
+    /// What the app set for its panels to show, by node (ADR 0102).
+    panel_data: BTreeMap<NodeId, panel::PanelData>,
     /// Each palette instance's store, apart from its nodes' and its catalog's.
     palette_storage: palette::PaletteStores,
     /// Seeds the generator of each catalog, palette instance and quotes instance as it opens.
@@ -315,6 +318,7 @@ impl Host {
             catalogs: BTreeMap::new(),
             palettes: BTreeMap::new(),
             quotes: quotes::Quotes::default(),
+            panel_data: BTreeMap::new(),
             palette_storage: palette::palette_stores(),
             catalog_seeds: Rng::new(seed),
             links: BTreeMap::new(),
@@ -561,6 +565,7 @@ impl Host {
         self.note_answers(now, &failed);
         self.note_fuel(now, &failed);
         self.step_quotes(now);
+        self.forget_panel_data();
         self.stepped_at = Some(now);
         self.record_dev_usage(now);
         self.deliver();
@@ -736,6 +741,7 @@ impl Host {
             catalogs: BTreeMap::new(),
             palettes: BTreeMap::new(),
             quotes: quotes::Quotes::default(),
+            panel_data: BTreeMap::new(),
             palette_storage: Rc::clone(&self.palette_storage),
             catalog_seeds: Rng::new(0),
             links: BTreeMap::new(),

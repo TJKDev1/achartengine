@@ -673,9 +673,10 @@ fn abi_11_numbers_every_request_and_response_once() {
         super::INIT_CATALOG,
         super::INIT_PALETTE,
         super::INIT_QUOTES,
+        panel::APP_DATA,
     ];
     requests.sort_unstable();
-    assert_eq!(requests, (0..=19).collect::<Vec<u64>>(), "requests");
+    assert_eq!(requests, (0..=20).collect::<Vec<u64>>(), "requests");
     let mut responses = vec![
         super::PORTS,
         super::CHANGES,
