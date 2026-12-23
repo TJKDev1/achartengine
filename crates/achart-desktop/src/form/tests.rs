@@ -979,8 +979,8 @@ fn the_form_sits_inside_the_panels_padding_and_its_caret_in_the_window() {
     let theme = Theme::default();
     let panel = panel_rect(&theme, window());
     let padding = theme.length(LengthToken::LargeSpace);
-    let Some(Command::Clip { offset, rect, .. }) = frame.commands.get(2) else {
-        panic!("the form's widgets in a clip: {:?}", frame.commands.get(2));
+    let Some(Command::Clip { offset, rect, .. }) = frame.commands.get(3) else {
+        panic!("the form's widgets in a clip: {:?}", frame.commands.get(3));
     };
     assert_eq!(
         (offset.x, offset.y, rect.width, rect.height),
@@ -1233,6 +1233,10 @@ fn a_form_and_its_lists_follow_the_surface_under_them() {
     let open = app.draw();
     assert!(has_fill(&open.commands, Paint::Surface(2)), "the list");
     assert_eq!(border_steps(&open), [1, 2], "the fields and the list");
+
+    app.theme.set_mode(Mode::Light);
+    let light = app.draw();
+    assert_eq!(border_steps(&light), [2], "the same white surface for both");
 
     let form = SettingsForm::new(&app.schema, &app.settings, app.input.as_ref());
     let mut screen = SettingsScreen::new();

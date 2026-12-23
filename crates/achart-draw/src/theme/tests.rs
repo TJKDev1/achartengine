@@ -1,6 +1,6 @@
 #![expect(clippy::float_cmp, reason = "the lengths compared are exact in f32")]
 
-use super::contrast::{Pair, below_minimum, contrast, pairs};
+use super::contrast::{Pair, below_minimum, contrast, over, pairs};
 use super::{
     BuiltIn, ColorToken, DashToken, FontToken, Kind, Knob, Layer, LengthToken, Mode, MotionToken,
     Origin, Reason, Resolved, Source, Theme, Token, Value, Warning, WeightToken, base,
@@ -106,13 +106,13 @@ fn every_built_in_theme_meets_wcag_aa() {
             back,
             step,
             minimum,
-        } in pairs()
+        } in pairs(theme.raised_step(1))
         {
             let front_color = theme.paint(Paint::Raised(front, step), 0);
             let back_color = theme.paint(Paint::Raised(back, step), 0);
             assert_eq!(front_color.a, 255, "{name} in {mode}: {front:?} is opaque");
-            assert_eq!(back_color.a, 255, "{name} in {mode}: {back:?} is opaque");
-            let ratio = contrast(front_color, back_color);
+            let fill = theme.color(ColorToken::surface(step));
+            let ratio = contrast(front_color, over(back_color, fill));
             assert!(
                 ratio >= minimum,
                 "{name} in {mode}: {front:?} on {back:?} on step {step} has contrast {ratio:.2}"
@@ -120,7 +120,7 @@ fn every_built_in_theme_meets_wcag_aa() {
         }
     }
     assert_eq!(
-        pairs().len(),
+        pairs(1).len(),
         171,
         "6 colours on steps 0 to 4, 31 on steps 0 to 3, 6 on steps 0 and 1, 2 on the chrome, and 3 on the palette"
     );
@@ -141,7 +141,7 @@ fn text_needs_4_5_and_marks_3() {
         ColorToken::OnAccent,
         ColorToken::PaletteText,
     ];
-    for pair in pairs() {
+    for pair in pairs(1) {
         let minimum = if text.contains(&pair.front) {
             4.5
         } else if pair.front == ColorToken::Divider {
@@ -187,7 +187,7 @@ fn low_contrast_is_a_warning() {
         [
             (ColorToken::Text, ColorToken::Background, 0, 2.3, 4.5),
             (ColorToken::Text, ColorToken::Surface1, 1, 2.09, 4.5),
-            (ColorToken::Text, ColorToken::Surface2, 2, 1.91, 4.5),
+            (ColorToken::Text, ColorToken::Surface2, 2, 2.3, 4.5),
         ],
         "grey text on white and the surfaces"
     );
@@ -247,7 +247,7 @@ fn see_through_colours_are_laid_over_what_is_behind_them() {
         &[(Token::Color(ColorToken::Surface1), "#00000000")],
     );
     assert_eq!(
-        Theme::from_layers(Mode::Light, vec![glass]).warnings(),
+        Theme::from_layers(Mode::Dark, vec![glass]).warnings(),
         [Warning::FlatLadder { step: 1 }],
         "a clear surface shows the background"
     );
@@ -945,6 +945,35 @@ fn references_read_values_of_their_kind() {
 }
 
 #[test]
+fn a_mix_below_0_moves_away_and_stays_in_srgb() {
+    let resolve = |text: &str| {
+        Theme::new(Mode::Light)
+            .with(layer("user", &[(UP, text)]))
+            .color(ColorToken::Up)
+    };
+    assert_eq!(
+        resolve("mix(#808080, #000000, -0.2)"),
+        hex(0xa4_a4_a4),
+        "away from the second colour below 0"
+    );
+    assert_eq!(
+        resolve("mix(#808080, #000000, -7)"),
+        resolve("mix(#808080, #000000, -1)"),
+        "t from -1"
+    );
+    assert_eq!(
+        resolve("mix(mix(#ffffff, #000000, -1), #000000, 0.5)"),
+        resolve("mix(#ffffff, #000000, 0.5)"),
+        "white can't get lighter, and what follows mixes from white"
+    );
+    assert_eq!(
+        resolve("alpha(mix(oklch(0.6 0.1 200 / 0.3), #000000, 0), 0.5)").a,
+        38,
+        "at 0 the first colour stays unrounded"
+    );
+}
+
+#[test]
 fn colour_functions_blend_in_oklab_and_round_at_the_end() {
     let resolve = |text: &str| {
         Theme::new(Mode::Light)
@@ -964,11 +993,7 @@ fn colour_functions_blend_in_oklab_and_round_at_the_end() {
     );
     assert_eq!(resolve("alpha(#ff0000, 2)").a, 255, "t is at most 1");
     assert_eq!(resolve("alpha(#ff0000, -1)").a, 0, "and at least 0");
-    assert_eq!(
-        resolve("mix(#ff0000, #0000ff, -1)"),
-        hex(0xff_00_00),
-        "t from 0"
-    );
+    assert_eq!(resolve("mix(#ff0000, #0000ff, 0)"), hex(0xff_00_00), "at 0");
     assert_eq!(resolve("mix(#ff0000, #0000ff, 7)"), hex(0x00_00_ff), "to 1");
     let grey = resolve("mix(#ffffff, #000000, 0.5)");
     assert_eq!(
@@ -1311,8 +1336,8 @@ fn reasons_explain_themselves() {
 fn assert_palette_defaults_match_base(base: &Theme, mode: Mode) {
     assert_eq!(
         base.color(ColorToken::PaletteSurface),
-        base.color(ColorToken::Surface1),
-        "{mode}: surface follows Surface1"
+        base.color(ColorToken::surface(base.raised_step(1))),
+        "{mode}: the surface of a raised panel"
     );
     for step in 0..=Theme::TOP_STEP {
         assert_eq!(
@@ -1347,10 +1372,6 @@ fn assert_palette_defaults_match_base(base: &Theme, mode: Mode) {
 fn palette_tokens_default_to_trust_screen_roles_in_both_modes() {
     let expected_sources = [
         (
-            Token::Color(ColorToken::PaletteSurface),
-            "{color.surface-1}",
-        ),
-        (
             Token::Color(ColorToken::PaletteSelectedRow),
             "{color.selected-row}",
         ),
@@ -1365,7 +1386,12 @@ fn palette_tokens_default_to_trust_screen_roles_in_both_modes() {
     for mode in Mode::ALL {
         let base = Theme::new(mode);
         assert_eq!(base.warnings(), [], "{mode}");
-        for (token, written) in expected_sources {
+        let surface = match mode {
+            Mode::Light => "{color.surface-2}",
+            Mode::Dark => "{color.surface-1}",
+        };
+        let surface = (Token::Color(ColorToken::PaletteSurface), surface);
+        for (token, written) in expected_sources.into_iter().chain([surface]) {
             let source = base.source(token);
             assert_eq!(source.origin, Origin::Base, "{mode} {token:?}");
             assert_eq!(source.value.to_string(), written, "{mode} {token:?}");
@@ -1380,7 +1406,10 @@ fn overriding_base_roles_propagates_to_palette_tokens() {
         let base_override = layer(
             "roles",
             &[
-                (Token::Color(ColorToken::Surface1), "#202428"),
+                (
+                    Token::Color(ColorToken::surface(Theme::new(mode).raised_step(1))),
+                    "#202428",
+                ),
                 (Token::Color(ColorToken::SelectedRow), "#303840"),
                 (Token::Color(ColorToken::Text), "#f0f4f8"),
                 (Token::Length(LengthToken::LargeRadius), "12"),
@@ -1391,7 +1420,7 @@ fn overriding_base_roles_propagates_to_palette_tokens() {
         assert_eq!(
             themed.color(ColorToken::PaletteSurface),
             hex(0x20_24_28),
-            "{mode}: surface follows Surface1 override"
+            "{mode}: surface follows the raised surface"
         );
         assert_eq!(
             themed.paint(Paint::Token(ColorToken::PaletteSelectedRow), 1),
@@ -1519,7 +1548,7 @@ fn palette_contrast_checks_text_on_surface_and_selected_row() {
             Warning::LowContrast {
                 front: ColorToken::PaletteText,
                 back: ColorToken::PaletteSurface,
-                step: 1,
+                step: 2,
                 minimum,
                 ..
             } if *minimum == 4.5
@@ -1560,47 +1589,70 @@ fn palette_contrast_checks_text_on_surface_and_selected_row() {
 }
 
 #[test]
-fn partial_palette_override_warns_when_inherited_selected_row_clashes() {
-    // Dark palette surface with white text on a Light theme, leaving color.palette-selected-row
-    // to inherit Light mode's pale surface-2 selected row fill.
-    let partial = layer(
-        "dark-palette-on-light",
-        &[
-            (Token::Color(ColorToken::PaletteSurface), "#101014"),
-            (Token::Color(ColorToken::PaletteText), "#ffffff"),
-        ],
-    );
-    let themed = Theme::new(Mode::Light).with(partial);
-    let has_selected_warning = themed.warnings().iter().any(|warning| {
-        matches!(
-            warning,
-            Warning::LowContrast {
-                front: ColorToken::PaletteText,
-                back: ColorToken::PaletteSelectedRow,
-                step: 1,
-                minimum,
-                ..
-            } if *minimum == 4.5
-        )
-    });
-    let has_surface_warning = themed.warnings().iter().any(|warning| {
-        matches!(
-            warning,
-            Warning::LowContrast {
-                front: ColorToken::PaletteText,
-                back: ColorToken::PaletteSurface,
-                ..
-            }
-        )
-    });
+fn a_palettes_selected_row_is_measured_on_the_palettes_own_surface() {
+    let own = [
+        (Token::Color(ColorToken::PaletteSurface), "#101014"),
+        (Token::Color(ColorToken::PaletteText), "#ffffff"),
+    ];
+    let clashes = |theme: &Theme| {
+        theme.warnings().iter().any(|warning| {
+            matches!(
+                warning,
+                Warning::LowContrast {
+                    front: ColorToken::PaletteText,
+                    back: ColorToken::PaletteSelectedRow,
+                    ..
+                }
+            )
+        })
+    };
+    let washed = Theme::new(Mode::Light).with(layer("dark palette", &own));
     assert!(
-        has_selected_warning,
-        "omitting color.palette-selected-row on an inverted palette warns on step 1: {:?}",
-        themed.warnings()
+        !clashes(&washed),
+        "a wash of ink over the dark palette keeps its white text"
     );
+    let mut opaque = layer("opaque row", &own);
+    opaque.set(
+        ColorToken::SelectedRow,
+        Value::parse("{color.surface-3}").unwrap(),
+    );
+    let pale = Theme::new(Mode::Light).with(opaque);
     assert!(
-        !has_surface_warning,
-        "white text on dark palette surface itself passes contrast: {:?}",
-        themed.warnings()
+        clashes(&pale),
+        "the row the palette inherits is pale: {:?}",
+        pale.warnings()
     );
+}
+
+#[test]
+fn a_see_through_surface_is_laid_over_the_background_once() {
+    let ratio_on = |back: ColorToken, glass: &str| {
+        let layer = layer(
+            "glass",
+            &[
+                (Token::Color(ColorToken::Surface1), glass),
+                (Token::Color(ColorToken::Text), "#ffffff"),
+            ],
+        );
+        let theme = Theme::from_layers(Mode::Light, vec![layer]);
+        theme.warnings().iter().find_map(|warning| {
+            let Warning::LowContrast {
+                front: ColorToken::Text,
+                back: measured,
+                ratio,
+                ..
+            } = warning
+            else {
+                return None;
+            };
+            (*measured == back).then_some(*ratio)
+        })
+    };
+    let white = Color::rgb(255, 255, 255);
+    // Black at half opacity over white is a mid grey.
+    let grey = white.contrast(Color::rgb(127, 127, 127));
+    for back in [ColorToken::Surface1, ColorToken::Chrome] {
+        let ratio = ratio_on(back, "#00000080").unwrap_or_default();
+        assert!((ratio - grey).abs() < 1e-9, "{back:?}: {ratio}");
+    }
 }

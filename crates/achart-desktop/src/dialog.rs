@@ -15,17 +15,17 @@ use achart_draw::input::{
 use achart_draw::semantic::Role;
 use achart_draw::text::Measure;
 use achart_draw::theme::{ColorToken, LengthToken, Lengths, Theme};
-use achart_draw::{Paint, Rect, raise};
+use achart_draw::{Rect, raise};
 use achart_ui::{Area, ButtonKind, Gap, Stack, TextStyle, Ui, Widget};
 use achart_view::{ControlId, HitShape, Shape, Target};
 
 use crate::LogicalSize;
-use crate::trust::{Screen, Span, fill, outline, translated, visit};
+use crate::trust::{Screen, Span, fill, raised_panel, translated, visit};
 
 /// The widest a dialog gets, in pixels: narrower than the trust screens' 640, so it can't pass
 /// for one.
 const MAX_WIDTH: f32 = 400.0;
-/// The step of the ladder of surfaces a dialog is on.
+/// The step of the ladder of surfaces a dialog is on in dark mode.
 const SURFACE_STEP: u8 = 3;
 /// What a window too small for the dialog shows in its place.
 const TOO_SMALL: &str = "Make the window larger to see this";
@@ -656,13 +656,12 @@ fn lay_out(
         width,
         height,
     };
-    commands.push(fill(card, Paint::Surface(0)));
-    commands.push(outline(card, ColorToken::Border));
+    commands.extend(raised_panel(theme, card));
     let at = (card.x + padding, card.y + padding);
     commands.extend(translated(body.commands, at.0, at.1));
     let buttons = shift(buttons, at.0, at.1 + body.height + gap);
     commands.extend(buttons.commands);
-    raise(&mut commands, SURFACE_STEP);
+    raise(&mut commands, theme.raised_step(SURFACE_STEP));
     let controls = buttons
         .controls
         .into_iter()
@@ -768,7 +767,7 @@ fn shift(laid: Laid, dx: f32, dy: f32) -> Laid {
     }
 }
 
-/// The note asking for a larger window, on `color.surface-3` over `commands`'s scrim so it keeps
+/// The note asking for a larger window, on the dialog's surface over `commands`'s scrim so it keeps
 /// its contrast in light mode too, with no controls to hit.
 fn too_small_screen(
     theme: &Theme,
@@ -785,10 +784,9 @@ fn too_small_screen(
         height: (note.height + 2.0 * margin).min(window.height),
     };
     let top = ((card.height - note.height) / 2.0).max(0.0);
-    commands.push(fill(card, Paint::Surface(0)));
-    commands.push(outline(card, ColorToken::Border));
+    commands.extend(raised_panel(theme, card));
     commands.extend(translated(note.commands, margin, top));
-    raise(&mut commands, SURFACE_STEP);
+    raise(&mut commands, theme.raised_step(SURFACE_STEP));
     Screen {
         commands,
         controls: Vec::new(),

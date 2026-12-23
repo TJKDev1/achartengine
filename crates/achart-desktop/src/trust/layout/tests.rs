@@ -115,20 +115,29 @@ pub(crate) fn outside_the_column(
 ) -> Vec<(String, f32, f32)> {
     let large = theme.length(LengthToken::LargeSpace);
     let medium = theme.length(LengthToken::MediumSpace);
-    let (frame, left, right) = match screen.commands.first() {
-        Some(Command::FillRects { rects, .. }) => (rects[0], large, large),
-        // A card casts a shadow first, and has less space around its column.
-        Some(Command::Shadow { rect, .. }) => {
-            let small = theme.length(LengthToken::SmallSpace);
-            (*rect, medium + small, medium)
-        }
-        _ => return vec![("no panel".into(), 0.0, 0.0)],
+    let Some(Command::Shadow { rect: frame, .. }) = screen.commands.first() else {
+        return vec![("no panel".into(), 0.0, 0.0)];
+    };
+    // A card parts its title and footer with lines, and has less space around its column.
+    let is_card = screen.commands.iter().any(|command| {
+        matches!(
+            command,
+            Command::FillRects {
+                color: Paint::Raised(ColorToken::Divider, _),
+                ..
+            }
+        )
+    });
+    let (left, right) = if is_card {
+        (medium + theme.length(LengthToken::SmallSpace), medium)
+    } else {
+        (large, large)
     };
     // The panel whose padding gives this column.
     let around = Rect {
         x: frame.x + left - large,
         width: frame.width - left - right + 2.0 * large,
-        ..frame
+        ..*frame
     };
     outside_the_column_of(&screen.commands, around, theme, measure)
 }
@@ -407,7 +416,7 @@ fn find_symbol_text(commands: &[&Command], symbol: &str) -> Option<(Point, Color
 
 /// Checks that `screen` draws `mark`'s badge with its fill colour, border stroke, and symbol
 /// text in an ink that meets WCAG AA (4.5:1) against the badge fill, while `color.border`
-/// meets WCAG 3:1 against `color.surface-1` in `theme`.
+/// meets WCAG 3:1 against the panel in `theme`.
 pub(crate) fn assert_draws_trust_mark(
     screen: &Screen,
     mark: &TrustMark,
@@ -421,17 +430,18 @@ pub(crate) fn assert_draws_trust_mark(
         badge_rect.width > 0.0 && badge_rect.height > 0.0,
         "{case}: badge has non-empty area: {badge_rect:?}"
     );
+    let border = Paint::Raised(ColorToken::Border, theme.raised_step(SURFACE_STEP));
     let has_border = leaves.iter().any(|command| {
         matches!(
             command,
             Command::StrokeRects { stroke, rects }
-                if stroke.color == on_panel(ColorToken::Border)
+                if stroke.color == border
                     && stroke.width == Length::Token(LengthToken::ThinLineWidth)
                     && rects.contains(&badge_rect)
         ) || matches!(
             command,
             Command::Polyline { stroke, points }
-                if stroke.color == on_panel(ColorToken::Border)
+                if stroke.color == border
                     && bounds(points.iter().copied()) == badge_rect
         )
     });
@@ -452,11 +462,11 @@ pub(crate) fn assert_draws_trust_mark(
         "{case}: symbol contrast {text_contrast} < 4.5"
     );
     let border_contrast = theme
-        .paint(on_panel(ColorToken::Border), Theme::BACKGROUND_STEP)
-        .contrast(theme.color(ColorToken::Surface1));
+        .paint(border, Theme::BACKGROUND_STEP)
+        .contrast(theme.color(ColorToken::surface(theme.raised_step(SURFACE_STEP))));
     assert!(
         border_contrast >= 3.0,
-        "{case}: badge border contrast against surface-1 {border_contrast} < 3.0"
+        "{case}: badge border contrast against the panel {border_contrast} < 3.0"
     );
 }
 
@@ -804,7 +814,8 @@ fn a_panel_lays_out_rows_and_buttons_by_the_themes_lengths() {
         let value = achart_draw::theme::Value::parse(ring).expect("a length");
         layer.set(LengthToken::FocusWidth, value);
         let square = achart_draw::theme::Value::parse("0").expect("a length");
-        layer.set(LengthToken::SmallRadius, square);
+        layer.set(LengthToken::SmallRadius, square.clone());
+        layer.set(LengthToken::LargeRadius, square);
         lays_out_by_the_lengths(&Theme::default().with(layer));
     }
 }
@@ -836,12 +847,11 @@ fn lays_out_by_the_lengths(theme: &Theme) {
     let text = |color: &str, x: &str, y: &str, content: &str| {
         format!("text Raised({color}, 1) Pixels(12.0) {x},{y} {content}")
     };
-    let outline = |x0: &str, y0: &str, x1: &str, y1: &str| {
-        format!("line Raised(Border, 1) {x0},{y0} {x1},{y0} {x1},{y1} {x0},{y1} {x0},{y0}")
-    };
     let expected = [
+        // The panel's shadow, its surface and its edge.
+        "other".to_owned(),
         "fill Surface(1) 16.0 16.0 368.0 268.0".to_owned(),
-        outline("16.0", "16.0", "384.0", "284.0"),
+        "stroke Raised(Divider, 1) 16.0 16.0 368.0 268.0".to_owned(),
         // The toggle: a ticked box, its label on two lines, and its state at the right.
         "fill Raised(Accent, 1) 32.0 32.0 12.0 12.0".to_owned(),
         "line Raised(OnAccent, 1) 35.0,38.0 37.0,40.2 41.0,35.8".to_owned(),
@@ -1047,7 +1057,7 @@ fn trust_mark_stands_at_the_start_of_the_heading_and_aligns_baselines() {
         "badge fill rect: {lines:?}"
     );
     assert!(
-        lines.contains(&"stroke Raised(Border, 1) 32.0 32.0 18.0 18.0".to_owned()),
+        lines.contains(&"stroke Raised(Border, 2) 32.0 32.0 18.0 18.0".to_owned()),
         "badge border rect: {lines:?}"
     );
     assert!(
@@ -1058,13 +1068,13 @@ fn trust_mark_stands_at_the_start_of_the_heading_and_aligns_baselines() {
         "badge symbol centred with matching baseline: {lines:?}"
     );
     assert!(
-        lines.contains(&"text Raised(Text, 1) Pixels(14.0) 58.0,44.5 Confirm".to_owned()),
+        lines.contains(&"text Raised(Text, 2) Pixels(14.0) 58.0,44.5 Confirm".to_owned()),
         "heading shifted right with matching baseline: {lines:?}"
     );
     // Body sits `SmallSpace` (4 px) below the 18 px badge: top = 32 + 18 + 4 = 54,
     // TextMd = 12 (ascent 9) -> baseline = 63.0.
     assert!(
-        lines.contains(&"text Raised(Text, 1) Pixels(12.0) 32.0,63.0 Body".to_owned()),
+        lines.contains(&"text Raised(Text, 2) Pixels(12.0) 32.0,63.0 Body".to_owned()),
         "body starts below header plus small space: {lines:?}"
     );
 
@@ -1073,7 +1083,7 @@ fn trust_mark_stands_at_the_start_of_the_heading_and_aligns_baselines() {
     plain.heading("Confirm");
     let plain_lines = layout(&plain.finish(&[(ControlId(1), "OK", ButtonKind::Primary)]));
     assert!(
-        plain_lines.contains(&"text Raised(Text, 1) Pixels(14.0) 32.0,42.5 Confirm".to_owned()),
+        plain_lines.contains(&"text Raised(Text, 2) Pixels(14.0) 32.0,42.5 Confirm".to_owned()),
         "no gap when trust mark is None: {plain_lines:?}"
     );
 
@@ -1090,7 +1100,7 @@ fn trust_mark_stands_at_the_start_of_the_heading_and_aligns_baselines() {
         "wide badge stretches horizontally: {wide_lines:?}"
     );
     assert!(
-        wide_lines.contains(&"text Raised(Text, 1) Pixels(14.0) 69.0,44.5 Title".to_owned()),
+        wide_lines.contains(&"text Raised(Text, 2) Pixels(14.0) 69.0,44.5 Title".to_owned()),
         "heading shifts past wide badge + gap: {wide_lines:?}"
     );
 }

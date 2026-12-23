@@ -5,9 +5,10 @@ use alloc::string::ToString;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::super::contrast::{distance, too_close};
+use super::super::contrast::{distance, over, too_close};
 use super::super::{
-    ColorToken, Kind, Layer, LengthToken, Mode, Reason, Theme, ThemeFile, Token, Value, Warning,
+    ColorToken, Kind, Knob, Layer, LengthToken, Mode, Reason, Theme, ThemeFile, Token, Value,
+    Warning,
 };
 use super::{dropped, dropped_warning, layer};
 use crate::{Color, Oklab, Paint};
@@ -41,14 +42,70 @@ fn the_ladder_climbs_from_the_background() {
         let theme = Theme::new(mode);
         let canvas = surface(&theme, 0).to_oklab().lightness;
         let ink = theme.color(ColorToken::Text).to_oklab().lightness;
-        let lightness: Vec<f64> = (0..=4)
+        let toward_ink: Vec<f64> = (0..=4)
             .map(|step| (surface(&theme, step).to_oklab().lightness - canvas) * (ink - canvas))
             .collect();
-        assert!(
-            lightness.windows(2).all(|pair| pair.first() < pair.last()),
-            "{mode}: each step moves toward the ink: {lightness:?}"
-        );
+        // In light mode the ladder starts again at step 2, the raised panels'.
+        let start = match mode {
+            Mode::Light => 2,
+            Mode::Dark => 0,
+        };
+        let (docked, raised) = toward_ink.split_at(start);
+        for run in [docked, raised] {
+            assert!(
+                run.windows(2).all(|pair| pair.first() < pair.last()),
+                "{mode}: each step moves toward the ink: {toward_ink:?}"
+            );
+        }
     }
+}
+
+/// The base in `mode` with a canvas and an ink of its own.
+fn on_canvas(mode: Mode, canvas: &str, ink: &str) -> Theme {
+    let knobs = [
+        (Token::Knob(Knob::Canvas), canvas),
+        (Token::Knob(Knob::Ink), ink),
+    ];
+    Theme::from_layers(mode, vec![layer("canvas", &knobs)])
+}
+
+#[test]
+fn raised_panels_share_a_white_step_in_light_mode_and_climb_in_dark_mode() {
+    let steps = |theme: &Theme| [0, 1, 2, 3].map(|step| theme.raised_step(step));
+    let light = on_canvas(Mode::Light, "#f3f9fa", "#121718");
+    assert_eq!(steps(&light), [2, 2, 2, 2]);
+    assert_eq!(surface(&light, 2), Color::rgb(255, 255, 255));
+    assert_eq!(steps(&Theme::new(Mode::Dark)), [0, 1, 2, 3]);
+}
+
+#[test]
+fn tracks_and_selected_rows_are_darker_than_any_light_surface() {
+    let light = Theme::new(Mode::Light);
+    for token in [ColorToken::Track, ColorToken::SelectedRow] {
+        for step in 0..=Theme::TOP_STEP {
+            let ground = surface(&light, step);
+            let shown = over(light.color(token), ground);
+            assert!(
+                shown.r < ground.r && ground.contrast(shown) > 1.1,
+                "{token:?} doesn't stand out on step {step}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_dark_canvas_in_light_mode_keeps_text_and_outlines_readable() {
+    let night = on_canvas(Mode::Light, "#101418", "#e6e6e6");
+    let failing = night.warnings().iter().filter(|warning| {
+        matches!(
+            warning,
+            Warning::LowContrast {
+                front: ColorToken::Text | ColorToken::PaletteText | ColorToken::Border,
+                ..
+            }
+        )
+    });
+    assert_eq!(failing.count(), 0, "{:?}", night.warnings());
 }
 
 #[test]
@@ -393,15 +450,18 @@ fn values_list_the_names_they_refer_to() {
 }
 
 #[test]
-fn the_base_has_eight_surface_relative_colours() {
+fn the_base_has_five_surface_relative_colours_and_three_more_in_dark_mode() {
     let relative = [
         ColorToken::Border,
         ColorToken::SelectedOptionEdge,
         ColorToken::Divider,
-        ColorToken::Track,
-        ColorToken::SelectedRow,
         ColorToken::SelectedOption,
         ColorToken::HeadingRule,
+    ];
+    // Washes of ink in light mode.
+    let in_dark = [
+        ColorToken::Track,
+        ColorToken::SelectedRow,
         ColorToken::PaletteSelectedRow,
     ];
     for mode in Mode::ALL {
@@ -412,28 +472,29 @@ fn the_base_has_eight_surface_relative_colours() {
                 .collect();
             let moves = steps.windows(2).all(|pair| pair.first() != pair.last());
             let still = steps.windows(2).all(|pair| pair.first() == pair.last());
-            if relative.contains(&token) {
+            if relative.contains(&token) || (mode == Mode::Dark && in_dark.contains(&token)) {
                 assert!(moves, "{mode} {token:?}: {steps:?}");
             } else {
                 assert!(still, "{mode} {token:?}: {steps:?}");
             }
         }
         assert_eq!(
-            theme.paint(Paint::Token(ColorToken::SelectedRow), 2),
-            surface(&theme, 3),
-            "{mode}: a selected row is a step up"
-        );
-        assert_eq!(
-            theme.paint(Paint::Token(ColorToken::PaletteSelectedRow), 1),
-            surface(&theme, 2),
-            "{mode}: the palette's selected row is a step up"
-        );
-        assert_eq!(
             theme.paint(Paint::Token(ColorToken::SelectedOption), 2),
             surface(&theme, 2),
             "{mode}: a selected option is cut out of the track"
         );
     }
+    let theme = Theme::new(Mode::Dark);
+    assert_eq!(
+        theme.paint(Paint::Token(ColorToken::SelectedRow), 2),
+        surface(&theme, 3),
+        "a selected row is a step up"
+    );
+    assert_eq!(
+        theme.paint(Paint::Token(ColorToken::PaletteSelectedRow), 1),
+        surface(&theme, 2),
+        "the palette's selected row is a step up"
+    );
 }
 
 #[test]

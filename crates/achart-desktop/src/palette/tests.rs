@@ -7,7 +7,7 @@ use achart_draw::input::{
     Button, Input, Key, KeyEvent, KeyState, Modifiers, NamedKey, PointerAction, PointerEvent,
     TextEvent, TouchEvent, TouchPhase,
 };
-use achart_draw::theme::{Mode, Theme};
+use achart_draw::theme::{ColorToken, Mode, Theme};
 use achart_draw::{Command, Paint, Point, Rect};
 use achart_host::{Command as AbiCommand, Commands, Keybinding, PluginCommands, SettingsForm};
 use achart_palette::{
@@ -849,22 +849,33 @@ fn draws_with_the_themes_values_on_the_surface_steps() {
             })
             .sum()
     }
-    let fixture = Fixture::new();
-    let mut layer = opened(&fixture, None);
-    let frame = with_context(&fixture, |context| layer.draw(WINDOW, SIZE, context)).unwrap();
-    assert_eq!(tokens(&frame.commands), 0, "every colour is resolved");
-    let Some(Command::FillTriangles { color, .. }) = frame.commands.get(1) else {
-        panic!("the box is a filled rounded rectangle");
-    };
-    let surface = fixture.theme.paint(
-        Paint::Token(achart_draw::theme::ColorToken::PaletteSurface),
-        1,
-    );
-    assert_eq!(
-        *color,
-        Paint::Color(surface),
-        "the box is on surface step 1"
-    );
+    for (mode, step) in [(Mode::Dark, 1), (Mode::Light, 2)] {
+        let mut fixture = Fixture::new();
+        fixture.theme = Theme::new(mode);
+        let mut layer = opened(&fixture, None);
+        let frame = with_context(&fixture, |context| layer.draw(WINDOW, SIZE, context)).unwrap();
+        assert_eq!(tokens(&frame.commands), 0, "every colour is resolved");
+        let [
+            _,
+            Command::FillTriangles { color, .. },
+            Command::Polyline { stroke, .. },
+            ..,
+        ] = frame.commands.as_slice()
+        else {
+            panic!("the box is a filled rounded rectangle with an edge");
+        };
+        let painted = |token| Paint::Color(fixture.theme.paint(Paint::Token(token), step));
+        assert_eq!(
+            *color,
+            Paint::Color(fixture.theme.color(ColorToken::surface(step))),
+            "{mode}"
+        );
+        assert_eq!(
+            stroke.color,
+            painted(ColorToken::Divider),
+            "{mode}: on its own step"
+        );
+    }
 }
 
 #[test]

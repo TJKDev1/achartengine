@@ -1,6 +1,6 @@
 # 0060: A theme is a stack of layers, and tokens can derive from knobs
 
-- Status: accepted, amended by [ADR 0061](0061-theme-roles-surfaces-fonts-dashes.md) (several overlays, `color.surface` and `size.text*` renamed, font tokens, and `about.` names in theme files) and [ADR 0066](0066-windows-in-workspace-json.md) (the layers are graph settings layers, #458)
+- Status: accepted, amended by [ADR 0061](0061-theme-roles-surfaces-fonts-dashes.md) (several overlays, `color.surface` and `size.text*` renamed, font tokens, and `about.` names in theme files), [ADR 0103](0103-raised-panels-in-light-mode.md) (`mix` below 0) and [ADR 0066](0066-windows-in-workspace-json.md) (the layers are graph settings layers, #458)
 - Date: 2026-12-12
 - Issue: #252
 
@@ -109,8 +109,9 @@ colour's lightness and hue are. Contrast stays WCAG's, which is defined on sRGB.
 There are two functions. `mix(a, b, t)` blends colour `a` toward `b` by `t` in OKLab, which is
 OKLCH with the hue written as a direction, so a mix between two greys never swings through
 another hue, and equal steps look equal to the eye. It blends premultiplied colours, as CSS
-`color-mix` does, so a see-through end doesn't pull the colour toward black. `alpha(c, t)`
-multiplies a colour's opacity by `t`. `*` multiplies numbers, or a length or duration by a number.
+`color-mix` does, so a see-through end doesn't pull the colour toward black. Below 0, `t`
+moves `a` away from `b` ([ADR 0103](0103-raised-panels-in-light-mode.md)). `alpha(c, t)` multiplies
+a colour's opacity by `t`. `*` multiplies numbers, or a length or duration by a number.
 
 Each token has a type: colour, length, duration or number. A value's result has to match it,
 except that a number counts as pixels for a length and milliseconds for a duration, so
@@ -285,7 +286,7 @@ A base value can fail on top of the layers only because of a layer's value it re
 token then takes the value the base gives with no layers, which the tests check, and a warning
 names the layer and the token it set.
 `Theme::warnings()` covers the current mode; values for the other mode are checked when the theme
-switches to it. The contrast check lays a see-through colour behind over `color.background`, and
+switches to it. The contrast check lays a see-through colour behind over what it is drawn on, and
 counts the background as opaque.
 
 The base's greys are mixes from `knob.canvas` toward `knob.ink` by these amounts times

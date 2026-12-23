@@ -85,7 +85,8 @@ const ON_FILLS: [(ColorToken, ColorToken, f64); 8] = [
 const ON_CHROME: [ColorToken; 2] = [ColorToken::Text, ColorToken::TextMuted];
 
 /// The command palette's text and outlines on its own surface, which may be no step of the ladder,
-/// and its text on a selected row. It is on step 1, as trust screens are (ADR 0075).
+/// and its text on a selected row. The palette is on the step trust screens are on (ADR 0075,
+/// ADR 0103).
 const ON_PALETTE: [(ColorToken, ColorToken, f64); 3] = [
     (ColorToken::PaletteText, ColorToken::PaletteSurface, 4.5),
     (ColorToken::PaletteText, ColorToken::PaletteSelectedRow, 4.5),
@@ -105,8 +106,8 @@ pub(super) struct Pair {
     pub(super) minimum: f64,
 }
 
-/// Each pair the check measures.
-pub(super) fn pairs() -> Vec<Pair> {
+/// Each pair the check measures, with the command palette on step `palette_step`.
+pub(super) fn pairs(palette_step: u8) -> Vec<Pair> {
     let mut pairs = Vec::new();
     for step in 0..=4 {
         let back = ColorToken::surface(step);
@@ -161,19 +162,20 @@ pub(super) fn pairs() -> Vec<Pair> {
         pairs.push(Pair {
             front,
             back,
-            step: 1,
+            step: palette_step,
             minimum,
         });
     }
     pairs
 }
 
-/// A warning for each pair below its ratio, with `color` giving a token's colour on a step. A
-/// see-through colour behind is laid over the background first, and one in front over the
-/// colour behind it; the background counts as opaque. A pair whose two colours are the same on
-/// a higher step as on a lower one, such as the text on the accent, is warned about once.
-pub(super) fn check(color: impl Fn(ColorToken, u8) -> Color) -> Vec<Warning> {
-    let canvas = color(ColorToken::Background, 0);
+/// A warning for each pair below its ratio, with `color` giving a token's colour on a step and the
+/// command palette on step `palette_step`.
+///
+/// A see-through colour behind is laid over what it is drawn on ([`ground`]) first, and one in front
+/// over the colour behind it. A pair whose two colours are the same on a higher step as on a lower
+/// one, such as the text on the accent, is warned about once.
+pub(super) fn check(palette_step: u8, color: impl Fn(ColorToken, u8) -> Color) -> Vec<Warning> {
     let mut measured = Vec::new();
     let mut warnings = Vec::new();
     for Pair {
@@ -181,15 +183,15 @@ pub(super) fn check(color: impl Fn(ColorToken, u8) -> Color) -> Vec<Warning> {
         back,
         step,
         minimum,
-    } in pairs()
+    } in pairs(palette_step)
     {
-        let (front_color, back_color) = (color(front, step), color(back, step));
-        let seen = (front, back, front_color, back_color);
+        let front_color = color(front, step);
+        let behind = over(color(back, step), ground(back, step, &color));
+        let seen = (front, back, front_color, behind);
         if measured.contains(&seen) {
             continue;
         }
         measured.push(seen);
-        let behind = over(back_color, canvas);
         let ratio = contrast(over(front_color, behind), behind);
         if below_minimum(ratio, minimum) {
             warnings.push(Warning::LowContrast {
@@ -202,6 +204,21 @@ pub(super) fn check(color: impl Fn(ColorToken, u8) -> Color) -> Vec<Warning> {
         }
     }
     warnings
+}
+
+/// What `back` is drawn on when it is on `step`, as an opaque colour, with `color` giving a token's
+/// colour on a step. A surface lies on the background, which counts as opaque, the palette's selected row
+/// on the palette, and any other fill on the surface of its step.
+fn ground(back: ColorToken, step: u8, color: &impl Fn(ColorToken, u8) -> Color) -> Color {
+    let canvas = color(ColorToken::Background, 0);
+    let is_panel = matches!(back, ColorToken::Chrome | ColorToken::PaletteSurface);
+    if back.is_surface() || is_panel {
+        canvas
+    } else if back == ColorToken::PaletteSelectedRow {
+        over(color(ColorToken::PaletteSurface, step), canvas)
+    } else {
+        over(color(ColorToken::surface(step), step), canvas)
+    }
 }
 
 /// The paint for text on `fill`, which lies over `surface`, with `color` giving a token's colour:
@@ -373,7 +390,7 @@ fn luminance(color: Color) -> f64 {
     clippy::cast_sign_loss,
     reason = "a blend of two bytes lies from 0 to 255 and is rounded"
 )]
-fn over(front: Color, back: Color) -> Color {
+pub(super) fn over(front: Color, back: Color) -> Color {
     let opacity = f64::from(front.a) / 255.0;
     let blend =
         |f: u8, b: u8| libm::round(f64::from(f) * opacity + f64::from(b) * (1.0 - opacity)) as u8;

@@ -166,11 +166,11 @@ pub struct PaletteFrame {
     /// Draw commands in window pixels: the shadow, the surface, the border and the clipped
     /// widgets.
     ///
-    /// Commands sit on surface step 1 (`color.surface-1`, matching `achart-draw`'s palette
-    /// contrast checks), so hosts must resolve [`Paint::Token`]s at step 1 (for example via
-    /// [`Theme::resolve_tokens`] or [`Theme::paint`]). Resolving at step 0 collapses
-    /// [`ColorToken::PaletteSelectedRow`] (`{surface+1}` -> `color.surface-1`) onto
-    /// [`ColorToken::PaletteSurface`].
+    /// Commands sit on the step [`Theme::raised_step`] gives for 1, matching `achart-draw`'s
+    /// palette contrast checks, so hosts must resolve [`Paint::Token`]s there (for example via
+    /// [`Theme::resolve_tokens`] or [`Theme::paint`]). In dark mode, resolving a step lower
+    /// collapses
+    /// [`ColorToken::PaletteSelectedRow`] (`{surface+1}`) onto [`ColorToken::PaletteSurface`].
     pub commands: Vec<Command>,
     /// An open dropdown's list in window pixels, drawn after
     /// [`commands`](Self::commands) on surface step 2, or empty when none is open.
@@ -770,10 +770,8 @@ impl Palette {
 
     /// Lays out and draws the palette box inside `placement` using `achart-ui`.
     ///
-    /// The returned [`PaletteFrame::commands`] sit on surface step 1 (matching `achart-draw`'s
-    /// contrast checks): hosts must resolve [`Paint::Token`]s at step 1, because step 0 collapses
-    /// [`ColorToken::PaletteSelectedRow`] to [`ColorToken::PaletteSurface`]. An open dropdown's
-    /// list is in [`PaletteFrame::popover`], on step 2.
+    /// The host resolves the commands on the step [`PaletteFrame::commands`] names. An open
+    /// dropdown's list is in [`PaletteFrame::popover`], on step 2.
     ///
     /// Returns an empty [`PaletteFrame`] when the palette is closed.
     pub fn draw(&mut self, placement: Placement, draw: &DrawContext<'_>) -> PaletteFrame {

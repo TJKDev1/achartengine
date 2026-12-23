@@ -48,8 +48,10 @@ const fn color(token: ColorToken, mode: Mode) -> &'static str {
     match token {
         ColorToken::Background => "{knob.canvas}",
         ColorToken::Text => "{knob.ink}",
-        // The ladder: step n is n * 0.04 of the way to the ink in light mode and n * 0.07 in
-        // dark, so step 1 is the surface of ADR 0039's palettes.
+        // The ladder. In dark mode step n is n * 0.07 of the way to the ink. In light mode step 1
+        // is 0.04 of the way, for docked panels, and step 2, for raised ones, is as far from the
+        // canvas on its other side, near white (ADR 0103). Steps 3 and 4 go toward the ink again,
+        // for what stands out on a raised panel.
         ColorToken::Surface1 => by_mode(
             mode,
             "mix({knob.canvas}, {knob.ink}, 0.04 * {knob.contrast})",
@@ -57,20 +59,22 @@ const fn color(token: ColorToken, mode: Mode) -> &'static str {
         ),
         ColorToken::Surface2 => by_mode(
             mode,
-            "mix({knob.canvas}, {knob.ink}, 0.08 * {knob.contrast})",
+            "mix({knob.canvas}, {knob.ink}, -0.04 * {knob.contrast})",
             "mix({knob.canvas}, {knob.ink}, 0.14 * {knob.contrast})",
         ),
         ColorToken::Surface3 => by_mode(
             mode,
-            "mix({knob.canvas}, {knob.ink}, 0.12 * {knob.contrast})",
+            "mix({color.surface-2}, {knob.ink}, 0.06 * {knob.contrast})",
             "mix({knob.canvas}, {knob.ink}, 0.21 * {knob.contrast})",
         ),
         ColorToken::Surface4 => by_mode(
             mode,
-            "mix({knob.canvas}, {knob.ink}, 0.16 * {knob.contrast})",
+            "mix({color.surface-2}, {knob.ink}, 0.1 * {knob.contrast})",
             "mix({knob.canvas}, {knob.ink}, 0.28 * {knob.contrast})",
         ),
-        ColorToken::Chrome | ColorToken::PaletteSurface => "{color.surface-1}",
+        ColorToken::Chrome => "{color.surface-1}",
+        // The surface of `Theme::raised_step(1)`.
+        ColorToken::PaletteSurface => by_mode(mode, "{color.surface-2}", "{color.surface-1}"),
         ColorToken::Scrim => by_mode(mode, "alpha(#000000, 0.4)", "alpha(#000000, 0.6)"),
         // The palette mock's raised shadow: faint on a light canvas, deep on a dark one.
         ColorToken::Shadow => by_mode(mode, "alpha({knob.ink}, 0.16)", "alpha(#000000, 0.7)"),
@@ -109,7 +113,10 @@ const fn color(token: ColorToken, mode: Mode) -> &'static str {
         ColorToken::HeadingRule => "{color.divider}",
         ColorToken::ListRule => "#00000000",
         ColorToken::Hover | ColorToken::Watermark => "alpha({color.text}, 0.06)",
-        ColorToken::Track | ColorToken::SelectedRow => "{surface+1}",
+        // A wash of ink in light mode, because a step above a docked panel is lighter than it there
+        // (ADR 0103).
+        ColorToken::Track => by_mode(mode, "alpha({color.text}, 0.07)", "{surface+1}"),
+        ColorToken::SelectedRow => by_mode(mode, "alpha({color.text}, 0.08)", "{surface+1}"),
         ColorToken::SelectedOption => "{surface}",
         ColorToken::SelectedOptionEdge => "{color.border}",
         ColorToken::SelectedRowText
