@@ -17,7 +17,7 @@ use crate::recording::{
     InitSnapshot, PendingStep, RawStepOutcome, RecordedCallResult, check_pre_update_licence,
     redact_call_result,
 };
-use crate::{NodeLink, Plugin, PluginError, Region, copy_in};
+use crate::{NodeLink, Plugin, PluginError, Region, StopReason, StopRecord, copy_in};
 
 /// A graph node that a WASM plugin computes, using the compute messages from `achart-abi`.
 ///
@@ -114,7 +114,7 @@ impl<P: Plugin> PluginNode<P> {
         // The default licence allows everything, and the plugin has read nothing yet.
         read_licence.set(Some(Licence::default()));
         let init_guard = link.recorder().enter_init();
-        let (response, _spent) = exchange(&mut plugin, fuel, &request);
+        let (response, _spent) = exchange(&mut plugin, link.stop_record(), fuel, &request);
         let (init_host_calls, init_overflowed) = init_guard.finish();
         read_licence.set(None);
         let (mut inputs, outputs) = decode_init_ports(response?, role)?;
@@ -173,11 +173,13 @@ impl<P: Plugin> PluginNode<P> {
         let recording = self.link.recorder().is_active();
         let (response, host_calls) = if recording {
             let guard = self.link.recorder().enter_recorded_call();
-            let (response, _spent) = exchange(&mut *plugin, self.fuel, &request);
+            let (response, _spent) =
+                exchange(&mut *plugin, self.link.stop_record(), self.fuel, &request);
             let (calls, _overflowed) = guard.finish();
             (response, calls)
         } else {
-            let (response, _spent) = exchange(&mut *plugin, self.fuel, &request);
+            let (response, _spent) =
+                exchange(&mut *plugin, self.link.stop_record(), self.fuel, &request);
             (response, Vec::new())
         };
         let derived = self.interpret_outputs_for(response);
@@ -301,7 +303,12 @@ impl<P: Plugin> PluginNode<P> {
         read_licence.set(context.read_licence());
         let (response, spent) = {
             let _step = self.link.enter_step(context.now());
-            exchange(self.plugin.get_mut(), self.fuel, &request)
+            exchange(
+                self.plugin.get_mut(),
+                self.link.stop_record(),
+                self.fuel,
+                &request,
+            )
         };
         read_licence.set(None);
         self.link.tighten_last_read(context.read_licence());
@@ -397,11 +404,21 @@ impl<P: Plugin> PluginNode<P> {
             let _step = self.link.enter_step(context.now());
             if capture_calls {
                 let guard = self.link.recorder().enter_recorded_call();
-                let (response, spent) = exchange(self.plugin.get_mut(), self.fuel, request);
+                let (response, spent) = exchange(
+                    self.plugin.get_mut(),
+                    self.link.stop_record(),
+                    self.fuel,
+                    request,
+                );
                 let (calls, _overflowed) = guard.finish();
                 (response, spent, calls)
             } else {
-                let (response, spent) = exchange(self.plugin.get_mut(), self.fuel, request);
+                let (response, spent) = exchange(
+                    self.plugin.get_mut(),
+                    self.link.stop_record(),
+                    self.fuel,
+                    request,
+                );
                 (response, spent, Vec::new())
             }
         };
@@ -615,22 +632,30 @@ fn spent_fuel(plugin: &dyn Plugin, fuel: u64) -> Option<u64> {
 /// Sets the fuel, runs `request` through the plugin's `call` export, and decodes the response.
 ///
 /// Also returns the fuel the request spent. That is `None` if the fuel couldn't be set, since
-/// the plugin's gauge then still shows what the previous request left.
+/// the plugin's gauge then still shows what the previous request left. Notes in `stops` whether
+/// the plugin ran the request to its end.
 pub(crate) fn exchange(
     plugin: &mut dyn Plugin,
+    stops: &StopRecord,
     fuel: u64,
     request: &[u8],
 ) -> (Result<Response, NodeError>, Option<u64>) {
     if let Err(error) = plugin.set_fuel(fuel) {
+        stops.note(StopReason::from(&error));
         return (Err(node_error(&error)), None);
     }
-    let response = call_export(plugin, request)
-        .map_err(|error| node_error(&error))
-        .and_then(|response| {
-            Response::decode(&response).map_err(|error| {
+    let response = match call_export(plugin, request) {
+        Err(error) => {
+            stops.note(StopReason::from(&error));
+            Err(node_error(&error))
+        }
+        Ok(response) => Response::decode(&response)
+            .inspect(|_| stops.clear())
+            .map_err(|error| {
+                stops.note(StopReason::Crashed);
                 node_error(&format!("couldn't decode the plugin's response: {error}"))
-            })
-        });
+            }),
+    };
     (response, spent_fuel(plugin, fuel))
 }
 

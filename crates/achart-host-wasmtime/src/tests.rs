@@ -512,3 +512,91 @@ fn debug_output_hides_wasmtime_internals() {
         "plugin"
     );
 }
+
+/// Exports that are refused memory and trap in one way or another. It starts with one page, and
+/// [`limits`] allows a second.
+const REFUSED: &str = r#"
+(module
+  (import "achart" "host_call" (func $host_call (param i32 i32) (result i64)))
+  (memory (export "memory") 1)
+  (func (export "alloc") (param i32) (result i32) (i32.const 0))
+  (func (export "free") (param i32 i32))
+  (func $refused (drop (memory.grow (i32.const 2))))
+  (func (export "refused") (call $refused))
+  (func (export "trap") unreachable)
+  (func (export "abort") (call $refused) unreachable)
+  (func $alloc_error (export "alloc_error") (call $refused) (call $panicking))
+  (func $panicking unreachable)
+  (func (export "panic") (call $refused) (call $panicking))
+  (func (export "divide") (param i32) (result i32)
+    (call $refused)
+    (i32.div_u (i32.const 1) (local.get 0)))
+  (func (export "grow_again") (call $refused) (drop (memory.grow (i32.const 1))) unreachable)
+  (func (export "ask_host") (call $refused)
+    (drop (call $host_call (i32.const 0) (i32.const 0)))
+    unreachable))
+"#;
+
+/// Answers every host call with nothing.
+struct Silent;
+
+impl HostCall for Silent {
+    fn host_call(&mut self, _: &mut dyn Plugin, _: u32, _: u32) -> Result<u64, PluginError> {
+        Ok(0)
+    }
+}
+
+#[test]
+fn a_trap_is_out_of_memory_only_if_a_refusal_caused_it() {
+    let runtime = WasmtimeRuntime::new().unwrap();
+    let module = runtime.load(REFUSED.as_bytes()).unwrap();
+    let mut plugin = runtime.instantiate(&module, limits(), Silent).unwrap();
+    for (export, out_of_memory, why) in [
+        ("abort", true, "nothing shows that it went on"),
+        ("alloc_error", true, "Rust's handler, which may panic"),
+        ("panic", false, "it handled the refusal and panicked later"),
+        ("grow_again", false, "it got memory after the refusal"),
+        ("ask_host", false, "it called the host after the refusal"),
+        ("trap", false, "it wasn't refused anything"),
+    ] {
+        let error = plugin.call(export, &[]).unwrap_err();
+        assert_eq!(
+            error == PluginError::OutOfMemory,
+            out_of_memory,
+            "{export}: {why}: {error}"
+        );
+    }
+    let divided = plugin.call("divide", &[0]).unwrap_err();
+    assert!(matches!(divided, PluginError::Trap(_)), "{divided}");
+    assert_eq!(plugin.call("refused", &[]), Ok(vec![]));
+    let later = plugin.call("trap", &[]).unwrap_err();
+    assert!(
+        matches!(later, PluginError::Trap(_)),
+        "the refusal was in an earlier call: {later}"
+    );
+    assert_eq!(
+        copy_in(&mut plugin, b"abc"),
+        Err(PluginError::OutOfMemory),
+        "`alloc` had no room"
+    );
+}
+
+#[test]
+fn a_start_function_can_run_out_of_memory() {
+    let runtime = WasmtimeRuntime::new().unwrap();
+    let start = |body: &str| {
+        let wat = format!(
+            "(module (memory (export \"memory\") 1) (func $start {body} unreachable) (start $start))"
+        );
+        let module = runtime.load(wat.as_bytes()).unwrap();
+        runtime
+            .instantiate(&module, limits(), Silent)
+            .err()
+            .unwrap()
+    };
+    assert_eq!(
+        start("(drop (memory.grow (i32.const 2)))"),
+        PluginError::OutOfMemory
+    );
+    assert!(matches!(start(""), PluginError::Trap(_)));
+}

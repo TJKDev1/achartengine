@@ -199,6 +199,8 @@ fn logs_read_pages_through_the_lines_with_their_source() {
     let lines = items(get(&first, "lines"));
     assert_eq!(lines.len(), 1, "the limit");
     assert_eq!(text(get(&lines[0], "plugin")), "test.logger", "its plugin");
+    assert_eq!(text(get(&lines[0], "author")), "plugin");
+    assert!(number(get(&lines[0], "written_at")) > 0, "the wall clock");
     assert_eq!(
         get(&lines[0], "node"),
         &Json::Null,

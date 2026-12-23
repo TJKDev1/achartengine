@@ -161,6 +161,9 @@ pub enum PluginError {
     OutOfFuel,
     /// The call passed its wall-clock deadline.
     DeadlineExceeded,
+    /// The plugin needed more memory than [`Limits::memory_bytes`] and couldn't go on: its
+    /// `alloc` had no room, or it trapped because it was refused more.
+    OutOfMemory,
     /// The plugin trapped, or the host's `host_call` failed.
     Trap(String),
 }
@@ -178,6 +181,7 @@ impl fmt::Display for PluginError {
             Self::Abi(reason) => write!(f, "plugin broke the ABI: {reason}"),
             Self::OutOfFuel => f.write_str("plugin ran out of fuel"),
             Self::DeadlineExceeded => f.write_str("plugin passed its deadline"),
+            Self::OutOfMemory => f.write_str("plugin ran out of memory"),
             Self::Trap(reason) => write!(f, "plugin trapped: {reason}"),
         }
     }

@@ -16,7 +16,7 @@ use achart_host::{
 use achart_host_wasmtime::WasmtimePlugin;
 
 use super::factory::node_error;
-use super::{FUEL_PER_REQUEST, Host, Loaded, MEMORY_BYTES, YourDefaults};
+use super::{FUEL_PER_REQUEST, Host, Loaded, MEMORY_BYTES, Outside, YourDefaults};
 use crate::DesktopError;
 use crate::net::Network;
 use crate::storage::FileStorage;
@@ -328,13 +328,13 @@ impl Host {
         // Or the string would keep the room of the whole error.
         error.message.shrink_to_fit();
         let wait = wait_after(failures);
-        self.logs.written_by(plugin).write(
+        let logs = self.logs.written_by(plugin);
+        // The error may be in the plugin's words, so it isn't part of the host's line.
+        logs.write_plugin_text(LogLevel::Warn, &error.message);
+        let seconds = wait / SECOND;
+        logs.write(
             LogLevel::Warn,
-            &format!(
-                "the quotes stopped, and start again in {} s: {}",
-                wait / SECOND,
-                error.message
-            ),
+            &format!("the quotes stopped, and start again in {seconds} s"),
         );
         SourceState::Failed {
             error,
@@ -392,6 +392,10 @@ impl Host {
             deadline_ticks: None,
         };
         let instance = self.runtime.instantiate(&loaded.module, limits, services)?;
+        self.outside.insert(
+            (Outside::Quotes, plugin.to_owned()),
+            link.stop_record().clone(),
+        );
         let seed = self.catalog_seeds.next_u64();
         Ok(PluginQuotes::open(
             instance,

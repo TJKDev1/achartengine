@@ -12,7 +12,7 @@ use achart_host::{
 };
 use achart_host_wasmtime::WasmtimePlugin;
 
-use super::{FUEL_PER_REQUEST, Host, MEMORY_BYTES, YourDefaults};
+use super::{FUEL_PER_REQUEST, Host, MEMORY_BYTES, Outside, YourDefaults};
 use crate::DesktopError;
 use crate::net::Network;
 use crate::storage::FileStorage;
@@ -201,6 +201,10 @@ impl Host {
             deadline_ticks: None,
         };
         let instance = self.runtime.instantiate(&loaded.module, limits, services)?;
+        self.outside.insert(
+            (Outside::Catalog, plugin.to_owned()),
+            link.stop_record().clone(),
+        );
         let seed = self.catalog_seeds.next_u64();
         Ok(PluginCatalog::open(
             instance,

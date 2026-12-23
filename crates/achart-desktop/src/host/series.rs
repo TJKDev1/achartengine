@@ -9,7 +9,7 @@ use achart_draw::text::Measure;
 use achart_host::manifest::{Manifest, Role};
 use achart_host::settings_schema::SettingsSchema;
 use achart_host::{
-    Limits, NoHostCalls, PluginSeries, Runtime, read_manifest, read_settings_schema,
+    Limits, Logs, NoHostCalls, PluginSeries, Runtime, read_manifest, read_settings_schema,
 };
 use achart_host_wasmtime::{WasmtimePlugin, WasmtimeRuntime};
 use achart_series::{Bound, Drawn, Series};
@@ -174,6 +174,7 @@ impl Host {
         let mut kinds = HostKinds {
             runtime: &self.runtime,
             kinds: &self.series_kinds,
+            logs: &self.logs,
         };
         self.series
             .before_frame(&mut self.graph, &mut kinds, charts);
@@ -256,6 +257,7 @@ impl Host {
 pub(super) struct HostKinds<'a> {
     pub(super) runtime: &'a WasmtimeRuntime,
     pub(super) kinds: &'a BTreeMap<String, SeriesKind>,
+    pub(super) logs: &'a Logs,
 }
 
 impl SeriesKinds for HostKinds<'_> {
@@ -264,7 +266,9 @@ impl SeriesKinds for HostKinds<'_> {
             SeriesKind::Native { start, .. } => {
                 Ok(Box::new(NativeSeries::new(start(), decode_settings)))
             }
-            SeriesKind::Plugin { module, .. } => start_plugin(self.runtime, module, kind),
+            SeriesKind::Plugin { module, .. } => {
+                start_plugin(self.runtime, module, kind, self.logs)
+            }
         };
         Some(started)
     }
@@ -274,6 +278,7 @@ pub(super) fn start_plugin(
     runtime: &WasmtimeRuntime,
     module: &<WasmtimeRuntime as Runtime>::Module,
     kind: &str,
+    logs: &Logs,
 ) -> Result<Box<dyn SeriesInstance>, String> {
     let limits = Limits {
         fuel: FUEL_PER_REQUEST,
@@ -281,7 +286,8 @@ pub(super) fn start_plugin(
         deadline_ticks: None,
     };
     let series = PluginSeries::start_with_limits(runtime, module, limits, kind, FUEL_PER_REQUEST)
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| error.to_string())?
+        .with_stops(logs.written_by(kind).stop_record());
     Ok(Box::new(PluginInstance(series)))
 }
 

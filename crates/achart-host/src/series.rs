@@ -15,7 +15,9 @@ use core::fmt;
 
 use crate::memory::check_inside_memory;
 use crate::node::call_export_into;
-use crate::{HostCall, Limits, Plugin, PluginError, Region, Runtime, copy_in};
+use crate::{
+    HostCall, Limits, Plugin, PluginError, Region, Runtime, StopReason, StopRecord, copy_in,
+};
 use chunk::{
     ResetTarget, encode_input_changes, encode_reset_chunk, has_reset, next_reset_chunk, project,
     rows_after,
@@ -75,6 +77,7 @@ pub struct PluginSeries<P> {
     stopped: bool,
     /// Scratch buffer reused across calls so 200+ KiB Draw responses don't allocate every frame.
     response_buf: Vec<u8>,
+    stops: StopRecord,
 }
 
 /// Settings and output schemas read from a graph's series before a reload mutates state.
@@ -141,7 +144,14 @@ impl<P: Plugin> PluginSeries<P> {
             reloads: 0,
             stopped: false,
             response_buf: Vec::new(),
+            stops: StopRecord::default(),
         })
+    }
+
+    /// The same series, noting in `stops` why it stopped, until a reload runs it again.
+    #[must_use]
+    pub fn with_stops(self, stops: StopRecord) -> Self {
+        Self { stops, ..self }
     }
 
     /// The kind of series the plugin draws: its id.
@@ -426,8 +436,10 @@ impl<P: Plugin> PluginSeries<P> {
             Ok(plugin) => {
                 self.plugin = plugin;
                 self.failed = None;
+                self.stops.clear();
             }
             Err(error) => {
+                self.stops.note(StopReason::from(&error));
                 self.failed = Some(error.clone());
                 return Err(SeriesCallError::Failed(error));
             }
@@ -542,6 +554,7 @@ impl<P: Plugin> PluginSeries<P> {
             return Err(SeriesCallError::Failed(error.clone()));
         }
         self.call_into(request).map_err(|error| {
+            self.stops.note(StopReason::from(&error));
             self.failed = Some(error.clone());
             SeriesCallError::Failed(error)
         })?;

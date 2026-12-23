@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 
 use crate::node::call_export;
-use crate::{Plugin, PluginError};
+use crate::{Plugin, PluginError, StopReason, StopRecord};
 
 /// A [`Tool`] that a WASM plugin with the `tool` role answers (ADR 0048).
 ///
@@ -28,6 +28,7 @@ pub struct PluginTool<P> {
     fuel: u64,
     /// The error of the call that failed, after which the plugin isn't called again.
     broken: RefCell<Option<String>>,
+    stops: StopRecord,
 }
 
 impl<P: Plugin> PluginTool<P> {
@@ -42,7 +43,14 @@ impl<P: Plugin> PluginTool<P> {
             kind: kind.into(),
             fuel,
             broken: RefCell::new(None),
+            stops: StopRecord::default(),
         }
+    }
+
+    /// The same tool, noting in `stops` why it stopped, once it does.
+    #[must_use]
+    pub fn with_stops(self, stops: StopRecord) -> Self {
+        Self { stops, ..self }
     }
 
     /// Sends `request` and returns the plugin's answer, or why there is none.
@@ -51,6 +59,7 @@ impl<P: Plugin> PluginTool<P> {
             return Err(ToolError::Plugin(why.clone()));
         }
         let answer = self.call(request).map_err(|error| {
+            self.stops.note(StopReason::from(&error));
             let why = error.to_string();
             *self.broken.borrow_mut() = Some(why.clone());
             ToolError::Plugin(why)

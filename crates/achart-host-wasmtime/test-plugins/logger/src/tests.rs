@@ -1,4 +1,4 @@
-use achart_host_wasmtime::testing::{LogLine, TestHost, compare, plugin_node_in};
+use achart_host_wasmtime::testing::{LogAuthor, LogLine, TestHost, compare, plugin_node_in};
 use achart_sdk::Settings;
 use achart_sdk::SettingsCodec;
 use achart_sdk::core::{Graph, Node, NodeDescription, Timestamp};
@@ -12,6 +12,8 @@ fn line(level: LogLevel, message: &str, step: Option<Timestamp>) -> LogLine {
         level,
         message: message.into(),
         step,
+        written_at: None,
+        author: LogAuthor::Plugin,
         source: None,
     }
 }

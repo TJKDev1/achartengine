@@ -22,7 +22,7 @@ use core::fmt;
 
 use crate::node::exchange;
 use crate::services::read_request;
-use crate::{HostCall, Limits, Plugin, PluginError, Region, Runtime, copy_in};
+use crate::{HostCall, Limits, Plugin, PluginError, Region, Runtime, StopRecord, copy_in};
 
 use super::hash::{changes_hash, dataset_hash, outputs_hash};
 use super::{
@@ -478,7 +478,7 @@ fn run_init<P: Plugin>(
         encode_init(&recording.description.settings, recording.orders).map_err(|error| {
             NodeReplayError::Recording(format!("couldn't encode Init request: {error}"))
         })?;
-    let (response, _spent) = exchange(plugin, recording.fuel, &request);
+    let (response, _spent) = exchange(plugin, &StopRecord::default(), recording.fuel, &request);
     take_host_error(host)?;
     let response = response.map_err(|error| NodeReplayError::Plugin {
         phase: ReplayPhase::Init,
@@ -576,7 +576,12 @@ impl<P: Plugin> ReplayLoop<'_, P> {
         let request = encode_outputs_for(&entry.inputs).map_err(|error| {
             NodeReplayError::Recording(format!("couldn't encode OutputsFor request: {error}"))
         })?;
-        let (response, _spent) = exchange(self.plugin, self.recording.fuel, &request);
+        let (response, _spent) = exchange(
+            self.plugin,
+            &StopRecord::default(),
+            self.recording.fuel,
+            &request,
+        );
         take_host_error(self.host)?;
         let response = response.map_err(|error| NodeReplayError::Plugin {
             phase,
@@ -623,7 +628,12 @@ impl<P: Plugin> ReplayLoop<'_, P> {
         .map_err(|error| {
             NodeReplayError::Recording(format!("couldn't encode Update request: {error}"))
         })?;
-        let (response, _spent) = exchange(self.plugin, self.recording.fuel, &request);
+        let (response, _spent) = exchange(
+            self.plugin,
+            &StopRecord::default(),
+            self.recording.fuel,
+            &request,
+        );
         take_host_error(self.host)?;
         self.verify_step_response(step_index, step, response)
     }

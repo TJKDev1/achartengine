@@ -16,7 +16,7 @@ use achart_host::{
 };
 use achart_host_wasmtime::WasmtimePlugin;
 
-use super::{FUEL_PER_REQUEST, Host, MEMORY_BYTES, YourDefaults};
+use super::{FUEL_PER_REQUEST, Host, MEMORY_BYTES, Outside, YourDefaults};
 use crate::DesktopError;
 use crate::net::Network;
 
@@ -244,7 +244,7 @@ impl Host {
             Rc::<RefCell<PaletteStorage<MemoryStorage>>>::clone(&self.palette_storage);
         let network: Rc<RefCell<dyn NetBackend>> = Rc::<RefCell<Network>>::clone(&self.network);
         let services = HostServices::new(
-            self.logs.clone(),
+            self.logs.written_by(id),
             Grants::new(&loaded.manifest, &loaded.approved),
         )
         .with_storage(id, storage)
@@ -259,6 +259,10 @@ impl Host {
             deadline_ticks: None,
         };
         let instance = self.runtime.instantiate(&loaded.module, limits, services)?;
+        self.outside.insert(
+            (Outside::Palette, plugin.to_owned()),
+            link.stop_record().clone(),
+        );
         let seed = self.catalog_seeds.next_u64();
         Ok(PluginPalette::open(
             instance,

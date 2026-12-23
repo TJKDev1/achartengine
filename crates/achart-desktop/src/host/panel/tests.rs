@@ -7,7 +7,7 @@ use achart_core::{NodeDescription, NodeId, Owner, Timestamp, WindowId};
 use achart_draw::input::{Button, Input, PointerAction, PointerEvent};
 use achart_draw::theme::{FontToken, Layer, LengthToken, Mode, Theme, Token, Value, WeightToken};
 use achart_draw::{Color, Point, input::Modifiers};
-use achart_host::{LogLevel, Logs, read_manifest};
+use achart_host::{LogLevel, Logs, StopReason, read_manifest};
 
 use super::{HUNG_VIEW_TICKS, LateViews, PanelFrame, PanelTheme, ViewCache, ViewWatch, WatchState};
 use crate::host::tests::{add, host, no_settings, wasm};
@@ -382,6 +382,30 @@ fn a_panel_that_is_always_late_is_logged_less_and_less_often() {
 }
 
 #[test]
+fn a_restart_or_a_removal_forgets_why_a_panel_stopped() {
+    let (mut host, window) = panel_host("panel-stopped");
+    let stopped = |host: &Host| {
+        let stopped = host.logs().stopped("test.panel");
+        stopped.map(|stopped| stopped.reason)
+    };
+    let theme = Theme::new(Mode::Dark);
+    let node = host
+        .add_panel("test.panel", failing("trap"), window)
+        .unwrap();
+    assert_eq!(stopped(&host), None);
+    let _failed = frame(&mut host, node, &theme, 300.0);
+    assert_eq!(stopped(&host), Some(StopReason::Crashed));
+    host.restart(node).unwrap();
+    assert_eq!(stopped(&host), None, "a new instance");
+
+    let _failed = frame(&mut host, node, &theme, 300.0);
+    assert_eq!(stopped(&host), Some(StopReason::Crashed));
+    assert!(host.graph_mut().remove(node));
+    host.step(Timestamp(9)).unwrap();
+    assert_eq!(stopped(&host), None, "no instance is left");
+}
+
+#[test]
 fn a_hung_view_fails_the_panel_and_a_restart_builds_it_again() {
     let (mut host, window) = panel_host("panel-deadline");
     // The View measures text until something stops it.
@@ -412,10 +436,20 @@ fn a_hung_view_fails_the_panel_and_a_restart_builds_it_again() {
         Some(achart_host::PluginError::DeadlineExceeded),
         "the watch stopped it, not its fuel"
     );
-    let line = "the host stopped the plugin: a View ran past its deadline of 2000 ms";
     assert_eq!(
         logged(&host),
-        [(LogLevel::Error, Some(node), line.to_owned())],
+        [
+            (
+                LogLevel::Error,
+                Some(node),
+                "Stopped: ran too long".to_owned()
+            ),
+            (
+                LogLevel::Warn,
+                Some(node),
+                "a View ran past its deadline of 2000 ms".to_owned()
+            ),
+        ],
         "the log says why"
     );
     host.view_watch = None;

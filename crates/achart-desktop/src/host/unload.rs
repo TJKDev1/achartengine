@@ -372,6 +372,8 @@ impl Host {
     fn drop_plugin(&mut self, id: &str, (has_plugin, has_series_plugin): (bool, bool)) {
         self.remember_workspace_losses(id);
         keep_links(&mut self.links, Vec::new());
+        self.outside.retain(|(_, plugin), _| plugin != id);
+        self.logs.forget_plugin(id);
         if has_plugin {
             self.catalogs.remove(id);
             self.palettes.remove(id);

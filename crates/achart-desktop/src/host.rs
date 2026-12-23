@@ -13,8 +13,8 @@ use achart_core::{
 use achart_host::manifest::{Manifest, Permission, Role};
 use achart_host::settings_schema::SettingsSchema;
 use achart_host::{
-    Bus, Clipboard, Commands, Grants, Logs, ModuleDigest, NodeLink, Runtime, Services, Unreached,
-    read_commands, read_manifest, read_services, read_settings_schema,
+    Bus, Clipboard, Commands, Grants, Logs, ModuleDigest, NodeLink, Runtime, Services, StopRecord,
+    Unreached, read_commands, read_manifest, read_services, read_settings_schema,
 };
 use achart_host_wasmtime::{ModuleCompiler, WasmtimeRuntime};
 use achart_palette::previews_before_a_pick;
@@ -44,6 +44,7 @@ use crate::folder_dialog::FileDialogs;
 use crate::net::{Network, Tuning, Wake};
 use crate::storage::FileStorage;
 use crate::trust::TrustMark;
+use crate::window::wall_clock_nanos;
 use crate::workspace::{LeftOut, WorkspaceFile};
 use crate::{DesktopError, Preferences, PreferencesError};
 use factory::Linked;
@@ -97,6 +98,9 @@ pub struct Host {
     runtime: WasmtimeRuntime,
     bus: Bus,
     logs: Logs,
+    /// Whether the latest instance of each kind outside the graph is stopped, by plugin. The host
+    /// closes one that fails, and without its record the log would forget why.
+    outside: BTreeMap<(Outside, String), StopRecord>,
     pub(crate) storage: Rc<RefCell<FileStorage>>,
     /// Each plugin's catalog's store, apart from its nodes' and outside every workspace.
     catalog_storage: Rc<RefCell<FileStorage>>,
@@ -195,6 +199,21 @@ pub struct Host {
     pub(crate) loads: Loads,
     /// Where panels' copies go and the paste chord reads from (ADR 0009).
     clipboard: Rc<RefCell<dyn Clipboard>>,
+}
+
+/// An empty log that stamps its lines with the wall clock's time.
+fn logs_with_wall_clock() -> Logs {
+    let logs = Logs::new();
+    logs.set_clock(Rc::new(|| Timestamp(wall_clock_nanos())));
+    logs
+}
+
+/// A kind of plugin instance that runs outside the graph and that the host closes when it fails.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Outside {
+    Catalog,
+    Palette,
+    Quotes,
 }
 
 /// What a load reads from a plugin's module before compiling it: its manifest, the role its
@@ -304,7 +323,8 @@ impl Host {
             graph: Graph::with_seed(seed),
             runtime,
             bus: Bus::new(),
-            logs: Logs::new(),
+            logs: logs_with_wall_clock(),
+            outside: BTreeMap::new(),
             storage: Rc::new(RefCell::new(storage)),
             catalog_storage: Rc::new(RefCell::new(catalog_storage)),
             // ureq reads the proxy from the environment, as `ALL_PROXY`, `HTTPS_PROXY` or
@@ -630,7 +650,14 @@ impl Host {
         &self.bus
     }
 
-    /// The log lines of every plugin's node.
+    /// The log lines of every plugin, each stamped with the wall clock's time, and why the host
+    /// stopped those it did.
+    ///
+    /// [`Logs::plugin_lines`] gives one plugin's newest lines, and [`Logs::stopped`] says
+    /// whether and why it stopped: a node, panel, series, tool, shell, catalog, palette instance
+    /// or quotes instance of it. That holds until the instance runs again, another takes its
+    /// place, or the app takes its node or series out of the graph. Unloading the plugin
+    /// forgets both.
     #[must_use]
     pub fn logs(&self) -> &Logs {
         &self.logs
@@ -734,6 +761,7 @@ impl Host {
             runtime: self.runtime.clone(),
             bus: self.bus.clone(),
             logs: self.logs.clone(),
+            outside: BTreeMap::new(),
             storage: Rc::clone(&self.storage),
             catalog_storage: Rc::clone(&self.catalog_storage),
             network: Rc::clone(&self.network),

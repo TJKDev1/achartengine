@@ -81,6 +81,8 @@ mod window;
 mod windows;
 mod workspace;
 
+/// How the connection stands that a source's quotes come from, in [`QuotesStatus::Running`].
+pub use achart_abi::ConnectionState;
 /// What a panel asks the pointer to show, and where its focused text field is, which
 /// [`Windows::cursor`] and [`Windows::text_area`] give (ADR 0063).
 pub use achart_abi::panel::{Cursor, TextArea};

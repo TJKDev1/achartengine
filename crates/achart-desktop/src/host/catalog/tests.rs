@@ -8,15 +8,16 @@ use achart_abi::Settings;
 use achart_core::{NodeError, Timestamp};
 use achart_host::catalog::{CatalogAnswer, CatalogRequest, Problem, SERVICE};
 use achart_host::manifest::Permission;
-use achart_host::{Reply, read_manifest};
+use achart_host::{Reply, StopReason, read_manifest};
 
 use super::CatalogFailed;
+use crate::host::loading::tests::{finish_after_wakes, rings};
 use crate::host::tests::{cached_host, wasm};
 use crate::host::{LayerTarget, TargetScope, Variant, YourDefaults};
 use crate::net::tests::{http_server, reply, silent_server, wait_for_hang_up};
 use crate::storage::FileStorage;
 use crate::tests::empty_folder;
-use crate::{DesktopError, Host};
+use crate::{Approval, DesktopError, Host};
 
 const CATALOG: &str = "test.catalog";
 
@@ -158,15 +159,49 @@ fn a_catalog_that_traps_is_closed_and_reported() {
     assert_eq!(plugin, CATALOG);
     assert!(error.message.contains("trapped"), "{error:?}");
     assert_eq!(host.open_catalogs().count(), 0, "it was closed");
+    let stopped = host.logs().stopped(CATALOG).unwrap();
+    assert_eq!(stopped.reason, StopReason::Crashed, "the log knows why");
     assert_eq!(
         reply.take().expect("a failure").unwrap_err().message,
         format!("the catalog failed: {}", error.message)
     );
     host.open_catalog(CATALOG, yours(&defaults("symbols")))
         .unwrap();
+    assert_eq!(host.logs().stopped(CATALOG), None, "it runs again");
     let reply = ask(&host, "");
     let _failed = host.step_catalogs(Timestamp(6));
     assert_eq!(page_len(&reply), 50, "it opens again");
+}
+
+#[test]
+fn a_new_build_and_an_unload_forget_why_a_catalog_stopped() {
+    let folder = empty_folder("catalog-forget");
+    let mut host = host(&folder);
+    let rings = rings(&host);
+    let trap = |host: &mut Host, now| {
+        host.open_catalog(CATALOG, yours(&defaults("symbols")))
+            .unwrap();
+        let _reply = ask(host, "trap");
+        assert_eq!(host.step_catalogs(Timestamp(now)).len(), 1);
+        assert!(host.logs().stopped(CATALOG).is_some());
+    };
+    trap(&mut host, 5);
+    let wasm = wasm("achart-test-plugin-catalog");
+    let permissions = read_manifest(&wasm).unwrap().permissions;
+    let approval = Approval {
+        asked: permissions.clone(),
+        approved: permissions,
+    };
+    host.begin_reload(CATALOG, wasm, &approval).unwrap();
+    let finished = finish_after_wakes(&mut host, &rings, 1);
+    assert!(finished[0].result.is_ok(), "{finished:?}");
+    assert_eq!(host.logs().stopped(CATALOG), None, "the new build");
+    assert!(!host.logs().plugin_lines(CATALOG).is_empty());
+
+    trap(&mut host, 6);
+    host.unload_plugin(CATALOG).unwrap();
+    assert_eq!(host.logs().stopped(CATALOG), None, "unloaded");
+    assert!(host.logs().plugin_lines(CATALOG).is_empty());
 }
 
 #[test]

@@ -259,6 +259,7 @@ impl Host {
         let mut kinds = HostKinds {
             runtime: &self.runtime,
             kinds: &self.series_kinds,
+            logs: &self.logs,
         };
         let mut instance = kinds.start(kind)?.ok()?;
         instance.bind(settings, &[]).ok()

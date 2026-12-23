@@ -17,7 +17,9 @@ use super::{
 };
 use crate::link::Caller;
 use crate::test_runtime::{TestPlugin, TestRuntime};
-use crate::{Grants, HostServices, Limits, LogLine, Logs, NodeLink, Plugin, Runtime};
+use crate::{
+    Grants, HostServices, Limits, LogAuthor, LogLine, Logs, NodeLink, Plugin, Runtime, StopReason,
+};
 
 const FUEL: u64 = 50;
 
@@ -309,6 +311,8 @@ fn an_update_must_answer_with_changes_for_no_outputs() {
     for (response, message) in cases {
         let mut catalog = open(&[source(), no_ports(), response]).unwrap();
         assert_eq!(catalog.update(Timestamp(1)), Err(error(message)));
+        let stopped = catalog.link().stop_record().stopped().unwrap();
+        assert_eq!(stopped.reason, StopReason::Crashed, "it runs no more");
     }
 }
 
@@ -539,6 +543,8 @@ fn catalog_logs_carry_the_step_time_during_update_and_none_during_open() {
         level: LogLevel::Info,
         message: message.into(),
         step,
+        written_at: None,
+        author: LogAuthor::Plugin,
         source: None,
     };
     assert_eq!(
@@ -548,6 +554,11 @@ fn catalog_logs_carry_the_step_time_during_update_and_none_during_open() {
             entry("init-catalog", None),
             entry("update-40", Some(Timestamp(40))),
             entry("before-trap", Some(Timestamp(41))),
+            LogLine {
+                level: LogLevel::Error,
+                author: LogAuthor::Host,
+                ..entry("Stopped: crashed", None)
+            },
         ]
     );
 }

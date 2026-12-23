@@ -131,7 +131,7 @@ impl Host {
         settings: &[u8],
         module: &<WasmtimeRuntime as Runtime>::Module,
     ) -> Result<PreparedSeries, NodeError> {
-        start_plugin(&self.runtime, module, plugin)
+        start_plugin(&self.runtime, module, plugin, &self.logs)
             .map_err(Problem::Start)
             .and_then(|instance| PreparedSeries::bind(&self.graph, id, settings, instance))
             .map_err(|problem| NodeError {

@@ -15,7 +15,10 @@ use alloc::vec::Vec;
 
 use super::{PanelCallError, PluginPanel, SharedPlugin};
 use crate::test_runtime::{TestPlugin, TestRuntime};
-use crate::{Grants, HostServices, Limits, LogLine, Logs, PluginError, PluginNode, Runtime};
+use crate::{
+    Grants, HostServices, Limits, LogAuthor, LogLine, Logs, PluginError, PluginNode, Runtime,
+    StopReason,
+};
 
 /// Fuel for each message: `alloc`, `call` and `free` cost one each, and each host call two more
 /// (`free` for the call, `alloc` for the answer).
@@ -366,6 +369,7 @@ fn an_answer_that_doesnt_decode_fails_only_its_message() {
         "{message}"
     );
     assert_eq!(fixture.panel.view(view()), Ok(viewed()));
+    assert_eq!(fixture.panel.link.stop_record().stopped(), None);
 }
 
 #[test]
@@ -377,6 +381,8 @@ fn a_trap_fails_the_panel_and_its_node() {
         Err(PanelCallError::Failed(trap.clone()))
     );
     assert_eq!(fixture.panel.failed(), Some(trap.clone()));
+    let stopped = fixture.panel.link.stop_record().stopped();
+    assert_eq!(stopped.unwrap().reason, StopReason::Crashed);
     fixture.plugin(|plugin| {
         plugin
             .responses
@@ -864,6 +870,8 @@ fn info_line(message: &str, step: Option<Timestamp>) -> LogLine {
         level: LogLevel::Info,
         message: message.into(),
         step,
+        written_at: None,
+        author: LogAuthor::Plugin,
         source: None,
     }
 }

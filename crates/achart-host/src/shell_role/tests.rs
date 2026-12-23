@@ -25,7 +25,9 @@ use core::cell::RefCell;
 
 use super::{MAX_SHELL_STATE_BYTES, PluginShell, ShellActions, ShellCallError, ShellFailure};
 use crate::test_runtime::{TestPlugin, TestRuntime};
-use crate::{Grants, HostServices, InvokedBy, Limits, Logs, Plugin, PluginError, Runtime};
+use crate::{
+    Grants, HostServices, InvokedBy, Limits, Logs, Plugin, PluginError, Runtime, StopReason,
+};
 
 /// Fuel for each message and its host calls: `alloc`, `call` and `free` cost one each, and each
 /// host call two more.
@@ -383,6 +385,8 @@ fn an_error_to_start_theme_installed_or_view_fails_the_shell() {
             "{name}"
         );
         assert_eq!(fixture.shell.failed(), Some(&failure), "{name}");
+        let stopped = fixture.shell.link.stop_record().stopped().unwrap();
+        assert_eq!(stopped.reason, StopReason::Crashed, "{name}");
         assert_eq!(
             fixture.shell.start(None),
             Err(ShellCallError::Failed(failure)),
@@ -527,6 +531,8 @@ fn a_trap_or_running_out_of_fuel_fails_the_shell() {
             PluginError::OutOfFuel
         )))
     );
+    let stopped = fixture.shell.link.stop_record().stopped().unwrap();
+    assert_eq!(stopped.reason, StopReason::RanTooLong);
 }
 
 #[test]

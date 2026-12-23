@@ -14,7 +14,7 @@ use core::fmt;
 
 use crate::link::PanelMessage;
 use crate::node::call_export;
-use crate::{NodeLink, Plugin, PluginError};
+use crate::{NodeLink, Plugin, PluginError, StopReason};
 
 /// One plugin instance that a panel's [`PluginNode`](crate::PluginNode) and its
 /// [`PluginPanel`] share. Clones share the instance. It holds an `Rc`, so the node and the
@@ -318,6 +318,11 @@ impl<P: Plugin> PluginPanel<P> {
             }
             Err(error) => Err(error),
         };
+        if let Err(error) = &answer
+            && self.plugin.failed().is_some()
+        {
+            self.link.stop_record().note(StopReason::from(error));
+        }
         match PanelResponse::decode(&answer.map_err(PanelCallError::Failed)?) {
             Ok(PanelResponse::Error(message)) => Err(PanelCallError::Plugin(message)),
             Ok(response) => Ok(response),

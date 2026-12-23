@@ -17,7 +17,7 @@ use core::mem;
 use crate::quote_board::QuoteBoard;
 use crate::recording::{RecordConfig, RecordError, RecorderSlot, Recording};
 use crate::socket::{MAX_UNREAD_SOCKET_BYTES, MAX_UNREAD_SOCKET_EVENTS, StreamEnded};
-use crate::{InvokedBy, MAX_UNANSWERED_REQUESTS, MAX_UNREAD_INVOCATIONS, Meter};
+use crate::{InvokedBy, MAX_UNANSWERED_REQUESTS, MAX_UNREAD_INVOCATIONS, Meter, StopRecord};
 
 /// The connection between a plugin's [`HostServices`](crate::HostServices) and its
 /// [`PluginNode`](crate::PluginNode). Get it with
@@ -83,6 +83,8 @@ pub struct NodeLink {
     /// The panel plugins and commands the app last sent the shell, which bound the panels it
     /// may open and the commands it may run (ADR 0064). `None` before the first Installed.
     shell_installed: Rc<RefCell<Option<Installed>>>,
+    /// Whether the host stopped the instance, and why.
+    stops: StopRecord,
 }
 
 /// Which kind of plugin instance a [`NodeLink`] connects to its services.
@@ -174,6 +176,18 @@ impl NodeLink {
             networked,
             ..Self::default()
         }
+    }
+
+    /// This link, for the instance whose stops `stops` notes.
+    pub(crate) fn with_stops(self, stops: StopRecord) -> Self {
+        Self { stops, ..self }
+    }
+
+    /// Whether the host stopped the plugin's instance, and why. A node that the graph runs again
+    /// after a failure counts as running once a call succeeds.
+    #[must_use]
+    pub fn stop_record(&self) -> &StopRecord {
+        &self.stops
     }
 
     /// Whether the node's live orders pass on, or `None` if it has no input that needs

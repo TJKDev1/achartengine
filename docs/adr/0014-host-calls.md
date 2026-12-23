@@ -116,3 +116,48 @@ new call must say so in its manifest or ABI version.
 - **The caps.** 64 KiB a call, and 1000 lines and 1 MiB a node, are guesses. They are
   constants in `achart-host`, so an app can't change them yet. Options: keep them; or make them
   fields of `HostServices`. Proposed: keep them until an app needs others.
+
+## Amendment: who wrote a line, when, and why a plugin stopped (#983)
+
+The plugin manager shows one plugin's log and why it stopped (#921). A `Logs` answers both.
+
+**Who.** `LogLine::author` is `Plugin` or `Host`. The host's code sets it where it writes a line,
+and nothing a plugin sends does, so a trust screen can show a host line as the app's (ADR 0059).
+A plugin that logs the host's words gets a `Plugin` line. A host line must hold no text from the
+plugin, not even an error it answered with, or a trap's message, which names its functions. The
+host writes such text as a line of its own with `Logs::write_plugin_text`, which counts as the
+plugin's.
+
+**When.** `LogLine::written_at` comes from a clock the app gives with `Logs::set_clock`.
+`achart-desktop` gives the wall clock. `achart-core` and `achart-host` still read none, no plugin
+sees the time, and nothing of the log reaches the graph or its journal. A time passed in with each
+step, as `Host::step` has it, would give none to what a plugin logs in Init or a panel or shell
+message. `step` keeps its meaning: the step's time, or `None` outside one.
+
+**One plugin's lines.** Beside the lines that `take` gives and the numbered history of the
+developer channel, a `Logs` keeps the newest lines of each plugin, at most `MAX_PLUGIN_LOG_LINES`
+(500) and `MAX_PLUGIN_LOG_BYTES` (64 KiB) of messages, so one that logs a lot never pushes out
+another one's. `plugin_lines` reads them and takes nothing from another reader. Limits per plugin
+inside the history would leave its numbers with gaps, and the channel counts dropped lines from
+them. The host forgets a plugin's lines when it unloads it, so their messages take at most
+64 KiB for each loaded plugin.
+
+**Why it stopped.** `Logs::stopped` gives a plugin's `Stopped`: a `StopReason` and the time.
+The reason is `RanTooLong` for fuel or a deadline, `OutOfMemory`, or `Crashed` for everything else
+that keeps an instance from running on: a trap, a broken ABI, or an error answer to a message it
+can't run without. A node that answers an Update with an error isn't stopped, since the call ran
+to its end. Each instance has a `StopRecord`, which the calls into it set with one host line,
+`Stopped: ran too long`, and clear once a call succeeds again. The record goes with the instance,
+so a restart or a reload clears it too. A plugin with several instances is stopped while any of
+them is.
+
+**Out of memory.** A refused `memory.grow` returns -1 and the plugin runs on, so the runtime notes
+the refusal and looks at how the call ends. An allocation that can't fail, as Rust's collections
+make, then aborts with an `unreachable` trap, and `PluginError::OutOfMemory` replaces that trap.
+The note is dropped once the plugin gets more memory, calls the host or returns, each of which
+shows that it went on without. A plugin that handles the refusal and panics later in the same
+call ends in the same trap. The names of the functions in the trace tell the two apart: Rust's
+panic code against its handler for a failed allocation. A plugin built without names has none, and
+then counts as out of memory, which is wrong only if it handled a refusal and panicked right
+after. Any other trap, such as a division by zero, is never put down to memory. A plugin's
+`alloc` that returns 0 is out of memory too.

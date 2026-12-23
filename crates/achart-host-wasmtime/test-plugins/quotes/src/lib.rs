@@ -7,8 +7,8 @@
 //!   set again with the update's time, at the price in the setting `price`, up 1 since the day
 //!   before. Some ids do something else: `gone` is unknown, `keyed` is refused, `silent` gets no
 //!   answer, `other` is answered under another id, `drop` gives up the entries, `loud` fails with
-//!   an error of 2 MiB, and `trap`, `spin` and `fail` do what they say. When it's built, it
-//!   stores `quotes`.
+//!   an error of 2 MiB, and `trap`, `spin`, `hoard` (memory) and `fail` do what they say.
+//!   When it's built, it stores `quotes`.
 //! - `online`: over one WebSocket to the setting `url`. It sends `+` and an id for each entry
 //!   that comes into the set and `-` and an id for each that leaves it. The server answers with
 //!   messages of an id, a space and a price. A second after the connection closes, it connects
@@ -197,10 +197,15 @@ fn from_table(id: &str, price: f64, now: Timestamp) -> Result<Option<EntryAnswer
     Ok(Some(EntryAnswer::new(named, answer)))
 }
 
-/// Does what the ids `trap`, `spin`, `loud` and `fail` say.
+/// Does what the ids `trap`, `spin`, `hoard`, `loud` and `fail` say.
 fn misbehave(id: &str) -> Result<(), NodeError> {
     match id {
         "trap" => trap(),
+        "hoard" => {
+            // 1 GiB on wasm32, more than a host gives a plugin.
+            std::hint::black_box(vec![1_u8; usize::MAX / 4]);
+            Ok(())
+        }
         "spin" => loop {
             std::hint::black_box(());
         },

@@ -2147,9 +2147,10 @@ fn last_call<A: MultiWindowApp>(app: &mut A, host: &mut Host, failure: &mut Opti
 /// The wall clock, in nanoseconds since the Unix epoch, saturating at the ends of `i64`.
 #[expect(
     clippy::disallowed_methods,
-    reason = "the host gives the graph its time from the wall clock (DESIGN §7); the journal records it"
+    reason = "the host gives the graph and the log their time from the wall clock (DESIGN §7); the \
+              journal records the graph's"
 )]
-fn wall_clock_nanos() -> i64 {
+pub(crate) fn wall_clock_nanos() -> i64 {
     match SystemTime::now().duration_since(UNIX_EPOCH) {
         Ok(since) => i64::try_from(since.as_nanos()).unwrap_or(i64::MAX),
         Err(before) => i64::try_from(before.duration().as_nanos()).map_or(i64::MIN, |nanos| -nanos),

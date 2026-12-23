@@ -20,7 +20,7 @@ use super::{
     PluginSeries, SeriesCallError,
 };
 use crate::test_runtime::{TestPlugin, TestRuntime};
-use crate::{HostCall, Limits, PluginError, Runtime};
+use crate::{HostCall, Limits, Logs, PluginError, Runtime};
 
 /// Fuel for one call (`alloc`, `call`, `free`).
 const FUEL: u64 = 3;
@@ -762,18 +762,22 @@ fn reload_fixture() -> (Graph, SeriesId, ScriptedRuntime, TestSeries) {
 #[test]
 fn three_reloads_allowed_then_stopped_until_user_reload() {
     let schema = f64_schema(&["close"]);
-    let (mut graph, id, runtime, mut series) = reload_fixture();
+    let (mut graph, id, runtime, series) = reload_fixture();
+    let logs = Logs::new();
+    let mut series = series.with_stops(logs.written_by("example.line").stop_record());
+    let counts_as_stopped = || logs.stopped("example.line").is_some();
 
     for reload_num in 1..=MAX_SERIES_RELOADS {
         assert!(matches!(
             series.draw(SETTINGS, &frame()),
             Err(SeriesCallError::Failed(_))
         ));
-        assert!(series.failed().is_some());
+        assert!(series.failed().is_some() && counts_as_stopped());
         let binding = series.reload(&runtime, &(), &mut graph, id).unwrap();
         assert!(binding.new_inputs && binding.outputs_fit.is_ok());
         assert_eq!(series.reloads(), reload_num);
         assert!(!series.is_stopped() && series.failed().is_none());
+        assert!(!counts_as_stopped(), "it runs again");
         assert_eq!(
             series.draw(SETTINGS, &frame()).map(|d| d.shapes),
             Ok(vec![shape(0), shape(2)])
@@ -790,6 +794,7 @@ fn three_reloads_allowed_then_stopped_until_user_reload() {
         Err(SeriesCallError::ReloadLimit)
     );
     assert_eq!(runtime.instantiations(), instantiations_before);
+    assert!(counts_as_stopped(), "it stays stopped");
     assert!(series.is_stopped() && series.bound().is_none() && series.failed().is_some());
     assert_eq!(
         series.draw(SETTINGS, &frame()),
@@ -965,6 +970,6 @@ fn custom_memory_limit_is_enforced_and_kept_across_reloads() {
     assert!(tight.bind(SETTINGS, &[label_schema]).is_ok());
     assert!(matches!(
         tight.feed(&[vec![Change::Reset(too_big)]]),
-        Err(SeriesCallError::Failed(PluginError::Abi(_)))
+        Err(SeriesCallError::Failed(PluginError::OutOfMemory))
     ));
 }

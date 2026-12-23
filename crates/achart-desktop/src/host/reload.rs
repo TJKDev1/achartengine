@@ -245,6 +245,8 @@ impl Host {
         if let Some((read, approved)) = reload.node {
             let label = format!("Reload {}", read.manifest.display_name());
             self.install_plugin(read, module, approved);
+            // What stopped the old build says nothing about the new one.
+            self.outside.retain(|(_, stopped), _| stopped != plugin);
             reloaded.restarted = self.restart_plugin(plugin, label);
             let is_shell = self.shell() == Some(plugin);
             reloaded.shell = is_shell && self.restart_shell_on_new_module();
@@ -260,8 +262,8 @@ impl Host {
         schema: &SettingsSchema,
         module: &<WasmtimeRuntime as Runtime>::Module,
     ) -> Result<bool, NodeError> {
-        let mut instance =
-            start_plugin(&self.runtime, module, plugin).map_err(|message| NodeError { message })?;
+        let mut instance = start_plugin(&self.runtime, module, plugin, &self.logs)
+            .map_err(|message| NodeError { message })?;
         let defaults = schema.defaults().encode().map_err(|error| NodeError {
             message: error.to_string(),
         })?;

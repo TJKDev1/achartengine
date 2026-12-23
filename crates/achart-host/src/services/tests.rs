@@ -1,10 +1,15 @@
 use achart_abi::manifest::{Manifest, Permission, Role};
 use achart_abi::{ErrorKind, HostError, HostRequest, HostResponse, LogLevel};
 use achart_core::{Licence, LicenceRule, Timestamp};
+use alloc::rc::Rc;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::cell::Cell;
 
-use super::{HostServices, LogLine, Logs, MAX_HOST_CALL_BYTES, MAX_LOG_BYTES, MAX_LOG_LINES};
+use super::{
+    HostServices, LogAuthor, LogLine, Logs, MAX_HOST_CALL_BYTES, MAX_LOG_BYTES, MAX_LOG_LINES,
+    MAX_PLUGIN_LOG_BYTES, MAX_PLUGIN_LOG_LINES,
+};
 use crate::test_runtime::{TestPlugin, TestRuntime};
 use crate::{Grants, Limits, Plugin, PluginError, Region, Runtime, copy_in, copy_out};
 
@@ -79,6 +84,8 @@ fn a_log_line_reaches_the_nodes_log() {
             level: LogLevel::Warn,
             message: "slow input".into(),
             step: None,
+            written_at: None,
+            author: LogAuthor::Plugin,
             source: None,
         }],
         "the line is in the log"
@@ -241,7 +248,7 @@ fn an_answer_that_doesnt_fit_in_the_plugin_stops_the_call() {
     plugin.memory_full = true;
     assert_eq!(
         plugin.call("ask_host", &[region.ptr.into(), region.len.into()]),
-        Err(PluginError::Abi("`alloc` has no room for 2 bytes".into())),
+        Err(PluginError::OutOfMemory),
         "the host can't place its answer"
     );
     assert_eq!(
@@ -256,7 +263,12 @@ fn the_log_keeps_its_newest_lines() {
     let logs = Logs::new();
     let shared = logs.clone();
     for line in 0..=MAX_LOG_LINES {
-        shared.push(LogLevel::Debug, &alloc::format!("line {line}"), None);
+        shared.push(
+            LogLevel::Debug,
+            &alloc::format!("line {line}"),
+            LogAuthor::Plugin,
+            None,
+        );
     }
     let lines = logs.take();
     assert_eq!(lines.len(), MAX_LOG_LINES, "the log is full");
@@ -268,17 +280,17 @@ fn the_log_keeps_its_newest_lines() {
 fn the_log_keeps_its_newest_bytes() {
     let logs = Logs::new();
     let half = "a".repeat(MAX_LOG_BYTES / 2);
-    logs.push(LogLevel::Info, &half, None);
-    logs.push(LogLevel::Info, &half, None);
+    logs.push(LogLevel::Info, &half, LogAuthor::Plugin, None);
+    logs.push(LogLevel::Info, &half, LogAuthor::Plugin, None);
     assert_eq!(logs.dropped(), 0, "two halves fill the log exactly");
-    logs.push(LogLevel::Info, "b", None);
+    logs.push(LogLevel::Info, "b", LogAuthor::Plugin, None);
     assert_eq!(
         logs.dropped(),
         1,
         "one more byte drops the oldest line, and only it"
     );
     // The log now holds half the cap and one byte, so another half drops the older half.
-    logs.push(LogLevel::Info, &half, None);
+    logs.push(LogLevel::Info, &half, LogAuthor::Plugin, None);
     assert_eq!(
         logs.dropped(),
         2,
@@ -289,7 +301,7 @@ fn the_log_keeps_its_newest_bytes() {
     assert_eq!(messages, ["b", half.as_str()], "the newest lines are kept");
 
     let full = "c".repeat(MAX_LOG_BYTES);
-    logs.push(LogLevel::Info, &full, None);
+    logs.push(LogLevel::Info, &full, LogAuthor::Plugin, None);
     assert_eq!(logs.dropped(), 2, "`take` frees the log's bytes");
     assert_eq!(logs.take().len(), 1, "a line of exactly the cap is kept");
 }
@@ -297,8 +309,13 @@ fn the_log_keeps_its_newest_bytes() {
 #[test]
 fn a_line_longer_than_the_byte_cap_is_dropped_whole() {
     let logs = Logs::new();
-    logs.push(LogLevel::Info, "earlier", None);
-    logs.push(LogLevel::Info, &"a".repeat(MAX_LOG_BYTES + 1), None);
+    logs.push(LogLevel::Info, "earlier", LogAuthor::Plugin, None);
+    logs.push(
+        LogLevel::Info,
+        &"a".repeat(MAX_LOG_BYTES + 1),
+        LogAuthor::Plugin,
+        None,
+    );
     assert_eq!(logs.dropped(), 1, "the long line is counted as dropped");
     assert_eq!(
         logs.take(),
@@ -306,6 +323,8 @@ fn a_line_longer_than_the_byte_cap_is_dropped_whole() {
             level: LogLevel::Info,
             message: "earlier".into(),
             step: None,
+            written_at: None,
+            author: LogAuthor::Plugin,
             source: None,
         }],
         "the long line didn't push out the earlier one"
@@ -316,7 +335,12 @@ fn a_line_longer_than_the_byte_cap_is_dropped_whole() {
 fn the_byte_cap_counts_the_message_after_replacing_characters() {
     // Each NUL becomes U+FFFD, three bytes, so the message grows past the cap.
     let logs = Logs::new();
-    logs.push(LogLevel::Info, &"\0".repeat(MAX_LOG_BYTES / 3 + 1), None);
+    logs.push(
+        LogLevel::Info,
+        &"\0".repeat(MAX_LOG_BYTES / 3 + 1),
+        LogAuthor::Plugin,
+        None,
+    );
     assert_eq!(logs.dropped(), 1, "the replaced message is too long");
     assert!(logs.take().is_empty(), "and isn't kept");
 }
@@ -339,7 +363,7 @@ fn control_and_bidi_characters_are_replaced() {
         ),
     ];
     for (message, shown) in cases {
-        logs.push(LogLevel::Info, message, None);
+        logs.push(LogLevel::Info, message, LogAuthor::Plugin, None);
         let lines = logs.take();
         let Some(line) = lines.first() else {
             panic!("{message:?} wasn't logged");
@@ -391,7 +415,7 @@ fn services_show_whether_they_measure_without_showing_how() {
     }
     let services = HostServices::new(Logs::new(), Grants::default());
     assert!(alloc::format!("{services:?}").contains("measure: None"));
-    let measuring = services.with_measure(alloc::rc::Rc::new(Nothing));
+    let measuring = services.with_measure(Rc::new(Nothing));
     assert!(alloc::format!("{measuring:?}").contains("measure: Some(Measurer)"));
 }
 
@@ -427,6 +451,8 @@ fn log_lines_carry_the_links_step_time_and_restore_it_on_drop() {
         level: LogLevel::Info,
         message: message.into(),
         step,
+        written_at: None,
+        author: LogAuthor::Plugin,
         source: None,
     };
     assert_eq!(
@@ -447,11 +473,11 @@ fn a_log_from_a_source_names_it_in_each_line() {
     let logs = Logs::new();
     let node = achart_core::NodeId::from_index(3);
     let written = logs.written_by("ind.sma");
-    written.push(LogLevel::Info, "before its id", None);
+    written.push(LogLevel::Info, "before its id", LogAuthor::Plugin, None);
     written.clone().name_node(node);
-    written.push(LogLevel::Info, "tagged", None);
+    written.push(LogLevel::Info, "tagged", LogAuthor::Plugin, None);
     logs.name_node(node);
-    logs.push(LogLevel::Info, "untagged", None);
+    logs.push(LogLevel::Info, "untagged", LogAuthor::Plugin, None);
     written.write(LogLevel::Error, "by the host");
     let sources: Vec<_> = logs.take().into_iter().map(|line| line.source).collect();
     assert_eq!(
@@ -478,11 +504,11 @@ fn a_log_from_a_source_names_it_in_each_line() {
 #[test]
 fn the_history_numbers_lines_and_survives_a_take() {
     let logs = Logs::new();
-    logs.push(LogLevel::Info, "before", None);
+    logs.push(LogLevel::Info, "before", LogAuthor::Plugin, None);
     assert_eq!(logs.history_after(0), None, "no history until asked");
     logs.keep_history();
     for message in ["one", "two", "three"] {
-        logs.push(LogLevel::Info, message, None);
+        logs.push(LogLevel::Info, message, LogAuthor::Plugin, None);
     }
     let _taken = logs.take();
     let page = logs.history_after(1).unwrap();
@@ -509,7 +535,7 @@ fn the_history_keeps_the_newest_lines_and_counts_the_dropped() {
     let logs = Logs::new();
     logs.keep_history();
     for _ in 0..MAX_LOG_LINES + 5 {
-        logs.push(LogLevel::Info, "x", None);
+        logs.push(LogLevel::Info, "x", LogAuthor::Plugin, None);
     }
     let page = logs.history_after(2).unwrap();
     assert_eq!(page.lines.len(), MAX_LOG_LINES, "at most MAX_LOG_LINES");
@@ -529,8 +555,8 @@ fn the_history_keeps_the_newest_lines_and_counts_the_dropped() {
     );
 
     let big = "y".repeat(MAX_LOG_BYTES / 2 + 1);
-    logs.push(LogLevel::Info, &big, None);
-    logs.push(LogLevel::Info, &big, None);
+    logs.push(LogLevel::Info, &big, LogAuthor::Plugin, None);
+    logs.push(LogLevel::Info, &big, LogAuthor::Plugin, None);
     let page = logs.history_after(0).unwrap();
     assert_eq!(page.lines.len(), 1, "two halves don't fit in MAX_LOG_BYTES");
     assert_eq!(
@@ -541,7 +567,7 @@ fn the_history_keeps_the_newest_lines_and_counts_the_dropped() {
     // The bytes of the line that went are counted out, so a line that brings the history to
     // exactly MAX_LOG_BYTES still fits beside the second.
     let rest = "z".repeat(MAX_LOG_BYTES - big.len());
-    logs.push(LogLevel::Info, &rest, None);
+    logs.push(LogLevel::Info, &rest, LogAuthor::Plugin, None);
     let kept: Vec<usize> = logs
         .history_after(MAX_LOG_LINES as u64 + 6)
         .unwrap()
@@ -554,4 +580,109 @@ fn the_history_keeps_the_newest_lines_and_counts_the_dropped() {
         [big.len(), rest.len()],
         "the second long line and the one that fills the history"
     );
+}
+
+#[test]
+fn only_the_hosts_own_lines_count_as_the_hosts() {
+    let logs = Logs::new();
+    let written = logs.written_by("ind.sma");
+    let services = HostServices::new(written.clone(), Grants::default());
+    let limits = Limits {
+        fuel: 100,
+        memory_bytes: 2 * 64 * 1024,
+        deadline_ticks: None,
+    };
+    let mut plugin = TestRuntime.instantiate(&(), limits, services).unwrap();
+    call(&mut plugin, &log(LogLevel::Error, "Stopped: crashed"));
+    written.write_plugin_text(LogLevel::Error, "Stopped: crashed");
+    written.write(LogLevel::Error, "Stopped: crashed");
+
+    let authors: Vec<_> = logs.take().into_iter().map(|line| line.author).collect();
+    assert_eq!(
+        authors,
+        [LogAuthor::Plugin, LogAuthor::Plugin, LogAuthor::Host]
+    );
+}
+
+#[test]
+fn a_line_has_the_time_of_the_logs_clock() {
+    let logs = Logs::new();
+    logs.write(LogLevel::Info, "before the clock");
+    let now = Rc::new(Cell::new(7));
+    let clock = Rc::clone(&now);
+    logs.set_clock(Rc::new(move || Timestamp(clock.get())));
+    let written = logs.written_by("ind.sma");
+    written.push(
+        LogLevel::Info,
+        "step",
+        LogAuthor::Plugin,
+        Some(Timestamp(3)),
+    );
+    now.set(9);
+    written.write(LogLevel::Info, "later");
+
+    let times: Vec<_> = logs
+        .take()
+        .into_iter()
+        .map(|line| (line.written_at, line.step))
+        .collect();
+    assert_eq!(
+        times,
+        [
+            (None, None),
+            (Some(Timestamp(7)), Some(Timestamp(3))),
+            (Some(Timestamp(9)), None),
+        ]
+    );
+}
+
+/// The messages [`Logs::plugin_lines`] keeps of `plugin`.
+fn kept(logs: &Logs, plugin: &str) -> Vec<alloc::string::String> {
+    let lines = logs.plugin_lines(plugin);
+    lines.into_iter().map(|line| line.message).collect()
+}
+
+#[test]
+fn a_plugin_that_logs_a_lot_keeps_another_ones_lines() {
+    let logs = Logs::new();
+    let quiet = logs.written_by("ind.quiet");
+    quiet.write(LogLevel::Error, "why it stopped");
+    let loud = logs.written_by("ind.loud");
+    for line in 0..MAX_LOG_LINES {
+        loud.write(LogLevel::Info, &alloc::format!("{line}"));
+    }
+    logs.write(LogLevel::Info, "about no plugin");
+
+    let _taken = logs.take();
+    assert_eq!(kept(&logs, "ind.quiet"), ["why it stopped"]);
+    let loud_lines = kept(&logs, "ind.loud");
+    assert_eq!(loud_lines.len(), MAX_PLUGIN_LOG_LINES);
+    assert_eq!(loud_lines.first().unwrap(), "500", "the newest are kept");
+    assert_eq!(loud_lines.last().unwrap(), "999");
+
+    logs.forget_plugin("ind.loud");
+    assert!(kept(&logs, "ind.loud").is_empty());
+    assert_eq!(kept(&logs, "ind.quiet"), ["why it stopped"]);
+}
+
+#[test]
+fn a_plugins_lines_stay_within_its_bytes() {
+    let logs = Logs::new();
+    let written = logs.written_by("ind.sma");
+    let half = "x".repeat(MAX_PLUGIN_LOG_BYTES / 2);
+    written.write(LogLevel::Info, "first");
+    written.write(LogLevel::Info, &half);
+    written.write(LogLevel::Info, &half);
+    assert_eq!(
+        kept(&logs, "ind.sma"),
+        [half.clone(), half.clone()],
+        "two halves fit once the first line is gone"
+    );
+    written.write(LogLevel::Info, &"y".repeat(MAX_PLUGIN_LOG_BYTES + 1));
+    assert_eq!(
+        kept(&logs, "ind.sma").len(),
+        2,
+        "one too long pushes none out"
+    );
+    assert_eq!(logs.take().len(), 4, "the whole log has room for it");
 }

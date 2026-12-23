@@ -16,8 +16,8 @@ use core::cell::RefCell;
 use super::PluginNode;
 use crate::test_runtime::{RefuseHostCalls, TestPlugin, TestRuntime};
 use crate::{
-    ArmState, Grants, HostServices, Limits, LogLine, Logs, NodeLink, Plugin, PluginError, Runtime,
-    Usage,
+    ArmState, Grants, HostServices, Limits, LogAuthor, LogLine, Logs, NodeLink, Plugin,
+    PluginError, Runtime, StopReason, Usage,
 };
 
 /// Fuel for each request. The test plugin starts with 100, so finding less than 50 left
@@ -1500,6 +1500,8 @@ fn log_line(level: LogLevel, message: &str, step: Option<Timestamp>) -> LogLine 
         level,
         message: message.into(),
         step,
+        written_at: None,
+        author: LogAuthor::Plugin,
         source: None,
     }
 }
@@ -1590,7 +1592,13 @@ fn a_trapping_or_failing_update_clears_the_step_time() {
     assert_eq!(link.step_time(), None, "cleared after a trap");
     assert_eq!(
         logs.take(),
-        [log_line(LogLevel::Warn, "before-trap", Some(Timestamp(42)))],
+        [
+            log_line(LogLevel::Warn, "before-trap", Some(Timestamp(42))),
+            LogLine {
+                author: LogAuthor::Host,
+                ..log_line(LogLevel::Error, "Stopped: crashed", None)
+            },
+        ],
         "the line logged before the trap kept its step time"
     );
 
@@ -1778,4 +1786,51 @@ fn a_link_awaits_results_until_the_node_takes_them() {
     assert!(!link.awaits_results(), "the plugin forgot the call");
     inbox.open_stream(2);
     assert!(!link.awaits_results(), "a stream stays open");
+}
+
+#[test]
+fn a_node_is_stopped_after_a_failed_call_until_one_succeeds() {
+    let changed = || Response::Changes {
+        outputs: vec![Vec::new()],
+        rng: Rng::new(1),
+        update_again: false,
+    };
+    let (mut node, logs, link) = logging_node(
+        &[ports(), Response::Error("no such symbol".into())],
+        Vec::new(),
+    );
+    let dataset = bars(&[1.0]);
+    let input = [Input {
+        dataset: &dataset,
+        changes: &[],
+    }];
+    let mut rng = Rng::new(1);
+    let mut update = |node: &mut PluginNode<_>| {
+        node.update(&mut Context::new(Timestamp(1), &mut rng, true), &input)
+            .is_ok()
+    };
+    let reason = || link.stop_record().stopped().map(|stopped| stopped.reason);
+
+    assert!(!update(&mut node), "the plugin's own error");
+    assert_eq!(reason(), None, "it ran to its end");
+    assert!(!update(&mut node), "no response left traps");
+    assert!(!update(&mut node));
+    assert_eq!(reason(), Some(StopReason::Crashed));
+    let logged: Vec<_> = logs.take().into_iter().map(|l| l.message).collect();
+    assert_eq!(logged, ["Stopped: crashed"], "once for both");
+
+    let plugin = node.plugin.get_mut();
+    plugin.responses = [vec![0xc1], changed().encode().unwrap()].into();
+    assert!(!update(&mut node), "an answer that doesn't decode");
+    assert_eq!(reason(), Some(StopReason::Crashed));
+    assert!(update(&mut node));
+    assert_eq!(reason(), None, "it runs again");
+    node.plugin.get_mut().responses = [vec![0xc1]].into();
+    assert!(!update(&mut node));
+    assert_eq!(reason(), Some(StopReason::Crashed), "noted by itself");
+
+    node.fuel = 0;
+    node.link.stop_record().clear();
+    assert!(!update(&mut node));
+    assert_eq!(reason(), Some(StopReason::RanTooLong));
 }
