@@ -1,0 +1,282 @@
+# 0105: Orders placed by hand reach a broker through the host
+
+- Status: accepted
+- Date: 2026-12-24
+- Issue: #1012
+- Work: #1016, #1017, #1018 and #1019, in that order
+- Amends: [ADR 0031](0031-order-ports-and-arming.md) (two more port tags, and what a reset or a
+  disarm touches), [ADR 0049](0049-resting-orders-stops-and-cancels.md) (new columns and outputs,
+  and what a paper broker does with an order placed during a bar) and
+  [ADR 0063](0063-panel-role-and-achart-ui.md) (how a panel asks for an order)
+
+## Context
+
+Orders come from strategies: a node writes rows to an orders dataset, and a wire takes them to a
+broker ([ADR 0027](0027-orders-as-datasets.md)). A user who fills in an order ticket has no way to
+send that order.
+
+The gate on a live broker's orders passes a row only if it isn't dated before the last row it saw
+([ADR 0031](0031-order-ports-and-arming.md)). A strategy dates a row by the bar it decided on, so an
+hourly strategy's row at 13:00 carries the time 12:00. If an order placed by hand at 12:30 went
+through the same gate, the strategy's row would be dropped, and it might be a stop-loss.
+
+A strategy also works out what it holds from its broker's fills
+([ADR 0042](0042-feedback-edges.md)). A fill of the user's own order must not look like one of its
+own.
+
+## Options
+
+How the order travels:
+
+1. **The host calls the broker** with a message of its own. The broker learns a second way to get an
+   order, and the journal and the paper broker each have to handle both.
+2. **A row in the strategy's orders dataset**, added by a node between the strategy and the broker.
+   The two kinds of row share the gate's time and the strategy's fills. A dataset's times can't go
+   back, so the strategy's row of 12:00 couldn't even be added after 12:30.
+3. **A second pair of datasets**: an input for the orders placed by hand, and an output for their
+   fills.
+
+Who confirms:
+
+1. **The panel**, with a button of its own. A panel is a plugin, so it could send an order the user
+   never saw.
+2. **The host**, on a screen it draws.
+
+How an order is changed:
+
+1. **Two rows**, a cancel and a new order, with the host waiting for the answer to the first. Each
+   point at which this can stop leaves two orders at the exchange or none.
+2. **One row that replaces an order.** The broker knows how its exchange does that best, and many
+   change an order in place.
+
+## Decision
+
+Orders travel in a second pair of datasets, the host confirms them, and one row replaces an order.
+
+### Terms
+
+This page and [ADR 0106](0106-live-orders-are-the-hosts.md) use these words in one sense only:
+
+- An **opening order** can open a position or make it larger. On a spot market that is every buy.
+- A **closing order** can only make a position smaller. On a spot market that is every sale, whether
+  or not its `closes` column is set.
+- A **resting order** is with the broker or the exchange and can still fill.
+- An **ended order** has filled, expired, or been cancelled or refused.
+- A **closing price** is the `close` of a bar, which changes while the bar forms.
+
+What kind an order is follows from the market and its side. On a spot market a buy with `closes` set
+is refused.
+
+### Ports and columns
+
+| Port | Kind | What it holds |
+|------|------|---------------|
+| `orders` | input, optional | A strategy's orders, as before |
+| `hand_orders` | input, optional | Orders placed by hand |
+| `fills` | output | Answers to `orders`, as before |
+| `hand_fills` | output | Answers to `hand_orders`, with the columns of `fills` |
+| `open_orders` | output | A row for each resting order |
+| `positions` | output | The whole account, whoever placed the order |
+
+A strategy is wired to `fills`. The host reads the other outputs from the graph and draws its lists
+and lines from them. A broker without the three new ports takes no orders by hand.
+
+These columns join the orders. A broker reads the first three if they are there, so an older
+strategy still connects.
+
+| Column | Found in | Meaning |
+|--------|----------|---------|
+| `closes: bool` | both inputs | This is a closing order. The broker cuts it down to what is held, and refuses it if nothing is. |
+| `replaces: timestamp` | both inputs | The order replaces the resting one placed at that time with the row's id, as `cancels` names one. Its quantity is what may still fill at the row's time. |
+| `stop_loss: f64` | both inputs | A price at which what this order buys or sells is closed again. |
+| `strategy: bool` | `hand_orders` | The order that `cancels` names came from `orders`. The broker answers in `fills`. |
+
+`open_orders` has for each order its name (the input as `strategy: bool`, `time` and `id`), the size
+left, the limit, the stop, `until`, `closes` and `stop_loss`.
+
+**Optional inputs.** An input of any node may now be optional. While nothing is connected to it, or
+its source has no dataset yet, it reads as an empty dataset with its declared columns, as an input
+fed back does before its source's first reset. So a broker runs without a strategy, and beside one
+that has failed. An optional input's schema names its key column.
+
+### Names
+
+An order's name is its input, its time and its id.
+
+| Order | Time | Id |
+|-------|------|----|
+| New, by hand | that of the step in which the user confirmed it | 0 |
+| New, from a strategy | the bar it decided on | from 0 up to 2^32, chosen by the strategy |
+| Replacement | the row's | that of the order it replaces |
+| The stop of an order | its order's | its order's id + 2^32 |
+| The next stop, once that one has ended | its order's | its order's id + 2 × 2^32, and so on |
+
+If the name of a stop the broker makes is taken, it uses the next free multiple of 2^32. A replaced
+stop hasn't ended: its replacement is the order's stop from then on, and grows with later fills. A
+row that only cancels uses up no name.
+
+If the clock went back, a row by hand is dated just after the row before it, or after the start of
+the host's node if there is none. Rows of `fills` are dated by the bar, as before, and rows of
+`hand_fills` and `open_orders` by the step. None is dated before the last row of its output.
+
+### The host's node and its gate
+
+The host owns the node that writes `hand_orders`, one for each broker node. The input needs the tag
+`orders-by-hand`, or `orders-by-hand-live` on a broker that trades for real. The host drops both
+tags from any plugin's output, and gives its own node the tag of its own broker. So no plugin can
+feed the input, and a node for paper can't be wired to a live broker. The node has no inputs. It
+declares a live window, so its rows count as live ([ADR
+0047](0047-history-a-source-fetches-and-untimed-feedback.md)).
+
+`hand_orders` has a gate of its own, so its times don't touch the strategy's. The gate passes an
+append's rows and never a reset's. It doesn't wait for the broker to be armed: arming is how the
+user approves a strategy's orders, and the user has confirmed each of these rows. A reset or a
+disarm of `orders` concerns only the orders that came from `orders`. A broker never cancels an order
+placed by hand because something about the strategy changed.
+
+### Replacing
+
+A broker replaces an order in one step where it can. It never leaves two opening orders resting
+where there was one. It takes off what the old order filled at or after the row's time. If that
+leaves nothing, or the old order has ended, it places nothing and answers that the row was refused,
+with the reason.
+
+### The stop of an order
+
+An order with `stop_loss` gets a stop order, with `closes` set, that the broker makes itself:
+
+1. It places the stop as soon as a part of the order fills, and makes the same stop larger as more
+   fills. A part below the market's smallest order waits for the next one.
+2. If the price is already past the stop when the broker sees the fill, it closes at the market.
+3. If the order is cancelled, the part that filled keeps its stop.
+4. If more fills after the stop has ended, that part gets a new stop at the last price the user set.
+   If it ended because the user cancelled it, later parts get none.
+
+The host refuses a `stop_loss` on the wrong side of the order's price, or on a closing order. An
+order has no take-profit attached: on a spot market it would claim the same coins as the stop. The
+user can move the stop, or place a limit order that replaces it.
+
+### Closing while a stop rests
+
+A closing order may need coins that resting orders claim. If it fills or ends at once, the broker
+**sets those orders aside**: it cancels them, sends the closing order, and places them again, under
+their names, for what stays unsold. A closing order that may rest, such as a limit above the market,
+is cut down to what is free, unless it names the stop in `replaces`. The screen then says that the
+position has no stop. A row of `orders` never sets aside an order placed by hand.
+
+When a position reaches zero or changes side, the broker cancels every resting closing order. An old
+stop would otherwise sell the next position.
+
+### Asking
+
+The user connects a panel to a broker node on a control the host draws. The panel then asks with a
+host call, which gives the side, the kind and the numbers of an order. It needs the `orders`
+permission, and `orders: live` for a broker that trades for real. It may ask only while it handles a
+press or a key ([ADR 0064](0064-shell-role.md)). A request opens the host's screen and does nothing
+else.
+
+A broker node trades one market, fixed with its account. Its prices come from a source fixed there
+too, whatever the panel or a chart shows.
+
+One screen is open at a time. The user can block a panel's requests on it. Something the user asks
+of the host itself, such as closing a position, takes the screen over.
+
+### The screen
+
+It says in the host's words what the broker will get: the exchange and account, paper or live, the
+market, the side, the size, the kind of order and its prices, its stop and the loss there, how long
+it lives, its value, which panel asked, and whether an armed strategy trades the same market. If the
+host has no price from the last 10 seconds, it shows no value and doesn't let through a live opening
+order.
+
+The press on the confirm button counts only if
+
+- it starts and ends on the button;
+- a second has passed since the screen opened, since the last press anywhere, and since the last
+  number changed;
+- it isn't the press that brought the window to the front.
+
+The button isn't where the pointer was when the screen opened. From the keyboard, the user moves the
+focus from Cancel, where it starts, to the button and presses Enter. Commands, the palette's plans
+and the developer channel can't press it.
+
+The screen counts once, and closes a minute after it opened, on a clock that doesn't go back and
+counts time asleep. If the value has changed by more than 1 % from the one shown, it shows the new
+one and the second starts again. It is void as soon as
+
+- the broker node, its wires, its account or its market changed;
+- the panel lost the permission it asked with;
+- the host's node feeds anything but its one broker.
+
+After the press, the host shows the order as not sent, sent, or unknown until the broker answers. If
+no answer comes, it says so and never sends the order again. The user may turn the screen off for
+paper. Nothing turns it off for a live order.
+
+### Cancelling, changing and closing
+
+| The user | What happens |
+|----------|--------------|
+| clicks the host's cancel control | The order is cancelled at once, a strategy's too. If it is a stop, the screen opens first. |
+| asks through a panel to cancel | The screen opens. |
+| moves a line, or edits an order | The screen shows the old and the new. One row with `replaces` is written. |
+| closes a position | The screen opens. The host works out the side and the size and sets `closes`. |
+
+The screen for a stop says that the position is left without one, and that parts of its order that
+fill later get none. A strategy's order can be cancelled by hand and not moved, since the strategy
+would place its own again. If that strategy is armed, the screen says that it may.
+
+### Paper brokers and bars
+
+[ADR 0049](0049-resting-orders-stops-and-cancels.md)'s table fills an order from the first bar after
+it. An order placed during a bar can't wait for that, and the bar's high and low may come from
+before it. So a broker that keeps an account between runs, as a paper broker does, follows these
+rules:
+
+1. It takes in a row of `hand_orders` in the step that brings it, and answers placing, replacing and
+   cancelling in that step.
+2. Until the bar ends, it fills the order only at a closing price that arrives in a later step, if
+   the order's prices allow it. From the next bar the table applies.
+3. The stop of an order counts as placed when the order fills, so rule 2 holds for it from then on.
+4. After a gap in the feed, or a reset or revise of the bars, it goes on from the first price that
+   arrives, and uses only closing prices until the next bar.
+
+`BacktestBroker` keeps no account and works out its fills from the bars alone, whichever way they
+arrive. There an order's stop acts from the bar after the fill.
+
+### After a restart
+
+The host's node starts with no rows, so an order that was confirmed but didn't reach the broker
+isn't sent then. The broker keeps its resting orders, its position and the names it has seen. For a
+paper broker the account has a name in the node's settings, and the store holds its state under that
+name. Such a broker takes from `orders` only rows that are appended, as the gate does for a live
+one. Otherwise a strategy's whole history, which arrives as a reset, would trade again.
+
+The host's node is journaled, and so is every broker that trades for real, so a replay shows the
+orders and sends none. Placing an order isn't an edit, and undo doesn't touch it.
+
+## Consequences
+
+A ticket is an ordinary panel plugin, and the worst a hostile one can do is to bring up a screen
+with a wrong order on it. The user still has to read that screen.
+
+A strategy that knows nothing of the new columns works as before.
+
+A strategy doesn't learn what the user trades by hand in its market. If the user sells coins, the
+strategy may still sell as many as it bought, as long as the account holds them. The screen warns
+when an armed strategy trades the same market.
+
+The stop of an order exists only once the broker has seen the fill, unless the exchange holds it
+together with the order. Without that, a resting order that fills while the app isn't running leaves
+a position with no stop. The screen says so for each such order, and the host marks every position
+that has none.
+
+In a backtest, a bar that reached both the entry and its stop fills only the entry, which can make
+the result look better than trading would have been.
+
+On a spot market the position is the whole balance of the coin, including what the user bought
+elsewhere. The screen for closing shows how much that is.
+
+Opening one workspace twice gives two broker nodes with one paper account. The host lets only the
+first use it, and the second says why it gets no orders.
+
+Paper trading needs nothing from the keys or from ADR 0106.

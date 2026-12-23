@@ -1,0 +1,301 @@
+# 0106: The host itself trades for real
+
+- Status: proposed (whether live brokers may stop being plugins is the user's decision)
+- Date: 2026-12-24
+- Issue: #1011
+- Amends, once accepted: [ADR 0026](0026-secrets.md) (plugins no longer sign),
+  [ADR 0104](0104-where-a-plugins-keys-go.md) (an exchange's keys belong to the host),
+  [ADR 0022](0022-http-host-calls.md) and [ADR 0024](0024-websocket-connections.md) (what a plugin
+  reaches on an exchange's servers), [ADR 0031](0031-order-ports-and-arming.md) (who may be a live
+  broker, and what the end of arming does) and [ADR 0049](0049-resting-orders-stops-and-cancels.md)
+  (names, lifetimes, and which orders a reset cancels)
+
+## Context
+
+A broker plugin builds its own requests, and the host signs whatever bytes the plugin gives it
+([ADR 0026](0026-secrets.md)). [ADR 0104](0104-where-a-plugins-keys-go.md) makes sure the signature
+goes to a server the user approved. The gate of [ADR 0031](0031-order-ports-and-arming.md) decides
+which orders reach the broker. After that the plugin is free: it can sign a withdrawal, an order in
+another market, or one ten times the size.
+
+The exchanges' own interfaces make this worse. Kraken, the first one we want, reads a price of `+5%`
+as relative to the market, has flags that change what the size means, takes orders that start later,
+and gives out a token with which a WebSocket connection places orders without any signature.
+
+A plugin doesn't even need the host's signature. It can compute one itself, with a key the user was
+asked to paste into its settings.
+
+## Options
+
+1. **The host reads the plugin's request** as the exchange would, and compares it with the order.
+   Everything the exchange understands has to be understood the same way, for good. A field the
+   exchange adds later is a hole.
+2. **The host writes the request**, and a broker plugin says when to send it and works out the fills
+   from the answer. The plugin can't change an order. It can still hold one back, keep a cancel for
+   itself, or say that an order was placed or ended when it wasn't, and whatever believes it, a
+   strategy or the host, then does the wrong thing with real money.
+3. **The host trades itself.** A live broker is a node of the host, not a plugin.
+
+Under each of them an app needs code for every exchange, which knows how its orders are written and
+signed. So a broker plugin alone never makes an exchange tradable, and under option 2 it adds
+nothing but the risk.
+
+## Decision
+
+Option 3. The words opening, closing, resting and ended order are those of [ADR
+0105](0105-orders-placed-by-hand.md#terms). The one principle behind the rules below: an opening
+order has to pass every check, and a closing order is held up as little as possible, since refusing
+it can cost the user more than letting it through.
+
+### Exchanges
+
+An app brings an `Exchange` for each one it supports: Rust code behind a trait of the host, compiled
+into the app. It isn't a file or a download, so changing it takes an app release. It names its
+domains and gives:
+
+- its markets and prices, read from public endpoints: each market's id, base, quote and venue, the
+  steps and minimums of its sizes and prices, and the best bid and ask;
+- its keys: their names, and which is sent and which signs;
+- how to place, change and cancel an order, how long an order may live, and whether it can hold a
+  stop together with the order it protects;
+- how to read the balances, the resting and the ended orders, and what the key is allowed to do;
+- what an answer means: placed, refused with a reason, or unknown;
+- how to sign a request, how to log in to its private feed, and what time its clock says.
+
+It returns a request as one of its listed endpoints, each a method and a path, and a list of named
+fields with exact decimals. The host encodes the fields once, and signs and sends the same bytes. A
+signed request carries the headers the `Exchange` names and no others. No redirect is followed. The
+host refuses
+
+- an endpoint that isn't listed;
+- a field given twice;
+- a path with a percent sign;
+- a path with one of the words `withdraw`, `deposit`, `transfer`, `address`, `subaccount`, `earn`,
+  `stake` or `allocate`, in any case, even if it is listed.
+
+A test network is an exchange of its own, and one that trades on the real books isn't a test
+network. No domain belongs to two exchanges.
+
+### Plugins
+
+**An exchange's domains are closed to plugins.** This covers every host and port under them,
+whatever a plugin's `net` grant says, except the methods, endpoints and feeds the `Exchange` lists
+as public. Names are compared in lower case and without a dot at the end. Only listed headers pass,
+no secret goes in, and a feed that takes a login isn't public. So a plugin can't trade there with a
+key the user pasted into its settings, or get the user's IP address locked out with made-up keys. It
+can still pass a pasted key on to a server of its own, which nothing here can stop.
+
+**No plugin is a live broker.** The host refuses an orders input on a plugin that asks for `net` or
+`user-hosts`, where ADR 0031 gave it a gate. Only the host's own broker has an input that needs
+`orders-live`.
+
+**No plugin signs.** A manifest can no longer ask for a signing key, and the Sign use leaves the
+secrets calls. The Insert use stays for servers that belong to no exchange. There the host can't
+check what a plugin does with a token, and the entry screen says so.
+
+### The live broker and its account
+
+A live broker is a native node with the ports of ADR 0105, one for each account and market.
+Strategies, tickets and paper brokers stay plugins. What the live broker writes to its outputs comes
+from what the host read at the exchange. After a start, and after the private feed dropped, it reads
+the resting orders and the balances before it takes a new order.
+
+The user sets up an account on a screen of the host: the exchange, the saved keys and the market.
+The account keeps a fingerprint of the key. If the key's value changes, trading on the account stops
+until the user sets it up again. The host reads what the key may do at setup and each time a
+strategy is armed, and refuses one that may withdraw or change withdrawal addresses, or whose rights
+it couldn't read. Where the exchange has no way to ask, it says so at setup.
+
+Accounts and limits are the app's own data. Workspaces, presets, share files and the developer
+channel hold none of it. The limits are kept with the key in the operating system's store.
+
+### The checks
+
+The host checks an order before it sends it. If a check fails, the order is refused with the reason.
+
+1. **Fresh.** The order passed its gate at most 10 seconds ago by both clocks: one that doesn't go
+   back and counts time asleep, and the wall clock.
+2. **Armed.** The broker has been armed without a break since then.
+3. **Unlocked.** The app isn't locked. It starts out locked.
+4. **Not sent before.** No order with its name was ever sent. A second row with a name that was used
+   is dropped with a line in the log, since an answer would be read as the first one's.
+5. **Its market.** The market is the one of the account, with the same id, base, quote and venue as
+   at setup, and nothing is borrowed.
+6. **Its steps.** The size and prices fit the market's steps, and the size its minimum. A strategy's
+   size is rounded down, a buy's limit down, a sale's limit up, and a stop to the nearest step. An
+   order by hand was rounded before the screen showed it, and is refused if it no longer fits.
+7. **A price.** The host asked for the bid and the ask at most 10 seconds ago, the answer names the
+   market, and the bid is below the ask.
+8. **Near the market.** This depends on the order:
+   - With a limit and no stop: a buy's limit is at most 2 % above the ask, a sale's at most 2 %
+     below the bid. In the other direction there is no bound.
+   - With a stop: the market hasn't reached it yet. The order also has a limit, at most 5 % from the
+     stop unless the user changes that. Without one it would fill at any price.
+   - With neither: the bid and the ask are at most 2 % apart.
+9. **Within the maximums.** The order's value, at the highest of its limit, its stop and the market,
+   is within the **order maximum**. A strategy's opening orders since it was armed are together
+   within the **arming maximum**, and there are at most 20 an hour, the **hourly order count**,
+   unless the user changes that. Both maximums are in the market's quote currency and shown with its
+   name. Neither starts out as unlimited.
+
+| Check | Opening, strategy | Opening, by hand | Closing, strategy | Closing, by hand | The host's own |
+|-------|:---:|:---:|:---:|:---:|:---:|
+| 1. Fresh | yes | yes | yes | yes | no |
+| 2. Armed | yes | – | yes | – | no |
+| 3. Unlocked | yes | yes | no | yes | no |
+| 4. Not sent before | yes | yes | yes | yes | no |
+| 5. Its market | yes | yes | yes | yes | yes |
+| 6. Its steps | yes | yes | yes | yes | yes |
+| 7. A price | yes | yes | no | no | no |
+| 8. Near the market | yes | yes | no | no | no |
+| 9. Within the maximums | yes | order maximum only | no | no | no |
+
+The host's own orders are a stop it makes, an order it places again, and a close because the price
+is past the stop. An order that was set aside, or whose replacement was refused, is placed again
+under its name with a new client id, whoever placed it first. That is why check 4 doesn't cover this
+column.
+
+A replacement has to pass the checks of the order it places. Of its value, what it adds to the old
+order's counts towards the arming maximum.
+
+**The size of a closing order** is cut down to what the account holds, less what orders that stay
+resting claim. The host reads the balance again after each order and fill, and once more before it
+refuses a sale because nothing is left.
+
+**How much a strategy may sell** has a second bound: what it bought through this broker node, less
+what it sold, less its closing orders that rest or whose outcome is unknown. The host counts this in
+its own record, across armings and restarts, and the arming screen shows it. If the strategy's
+resting closing orders would sell more than it has left, the host makes them smaller or cancels
+them. So a strategy can never sell more coins than it bought. If the user sold some by hand
+meanwhile, those may be coins the user held before.
+
+**Market orders.** An opening order with neither limit nor stop goes out as a limit order 2 % past
+the ask, or the bid for a sale, that ends at once, so a thin market can't fill it at any price. The
+screen says "Market, at most" with the price, or "at least". A closing one goes out as the
+exchange's own market order, since getting out matters more than the price. The screen says that
+too, and says when the host has no price to show.
+
+### Stops
+
+ADR 0105 says what the stop of an order does. A live broker adds:
+
+- Where the exchange can hold the stop together with the order, the host places it there, and it
+  works without the app.
+- The stop was confirmed or armed with its order, so it goes out while the app is locked, however
+  long after.
+- Before it sets a stop aside to close a position, and before it replaces an order, the host saves
+  what it is about to do. After a restart it reads both orders and finishes.
+- It replaces an order in the exchange's own way where there is one, as Kraken has. Otherwise it
+  cancels, reads what filled, and places the rest. For a stop it places the new one first, or, if
+  the exchange holds the coins for the old one, cancels first and places a stop at the old price
+  again if the new one is refused. The screen says when a position has no stop meanwhile.
+
+### Sending
+
+**How long an order lives.** The host works out the exchange's expiry from `until`. An order for one
+bar expires when the bar after it ends. The host refuses a lifetime the exchange can't hold, and
+tells the exchange to drop a request that arrives late, where it can.
+
+**One at a time.** The host sends one signed request at a time for each key, so its nonces arrive in
+order. Each nonce is higher than the last. Nonces, deadlines and expiry times follow the exchange's
+time, so a wrong clock on the computer blocks nothing. Requests go in this order:
+
+1. the user's cancels and closing orders, and stops the host makes;
+2. a strategy's cancels and closing orders;
+3. opening orders;
+4. reads for the lists.
+
+A replacement goes with the kind of order it places, and a read that an order needs has that order's
+place. A read is given up after 3 seconds, and at once if something with an earlier place waits.
+
+A strategy's cancels and replacements are at most 120 an hour, the **hourly change count**, unless
+the user changes that. Kraken counts them for each market and could otherwise refuse the user's.
+When it is used up, the strategy's closing orders still go out. They aren't counted, but after 120
+in an hour they go out at most one every 5 seconds, and the time one waits for this doesn't count
+for check 1.
+
+**The record.** Before an order goes out, the host writes its name, a random client id with a mark
+of this installation, and what it will send to the account's record on disk, and waits until it is
+there. The record holds no key. One running app on a computer holds the key's lock, and the setup
+screen advises a key that nothing else uses. The host sends no opening orders while the record can't
+be read or written, or while the exchange shows an order with this installation's mark that the
+record doesn't have. It goes on once the user has looked at the resting orders. Cancels and closing
+orders still go out.
+
+**Nothing is sent twice.** Kraken takes a client id a second time once the first order has ended, so
+sending again could buy twice. An answer counts as placed or refused only if the `Exchange` can tell
+for certain. An outcome is **unknown** after no answer in time, a redirect, a server error, or a
+body or a reason the `Exchange` can't be sure of, such as Kraken's `Deadline elapsed`. While one is
+unknown, the broker sends no opening orders, and goes on cancelling and closing. If it is a stop's,
+the host says that the position may be unprotected. The outcome becomes known in one of three ways
+(#1013):
+
+1. The host finds the client id among the resting or the ended orders.
+2. The id is in neither, and the time after which the exchange drops the request has passed. Then
+   the order doesn't exist.
+3. The exchange stays out of reach, and the user looks there and says what became of the order.
+
+### Arming, locking and stopping
+
+Arming shows the account, the market, the strategy's plugin, the sources that feed it, both
+maximums, both hourly counts and how much the strategy may sell. An armed strategy's orders have no
+screen of their own.
+
+| What happens | A strategy's opening orders | A strategy's closing orders | Orders by hand |
+|--------------|------|------|------|
+| Arming ends: the user disarms, `orders` resets, or the strategy stops | cancelled | stay | stay |
+| The app locks; arming goes on | cancelled, and no new ones | stay, and new ones go out | stay |
+| The app quits | cancelled before it ends | stay | stay |
+| The app crashed | cancelled first at the next start | stay | stay |
+| The panic button, which disarms every strategy | cancelled | stay | opening ones cancelled |
+
+#217 asked for every order to be cancelled when arming ends. Taking away a stop would leave the
+position without protection, so closing orders stay. After disarming and after the panic button, the
+host shows each position that has no stop, offers to close it, and says what it couldn't cancel.
+
+**Cancelling** needs no price. The host finds the client id in its record, or the id the exchange
+showed for an order it didn't place. While the app is locked, the user can cancel only opening
+orders, so nobody can take away a stop at a locked computer. A strategy and the host go on as if it
+weren't.
+
+## Consequences
+
+At an exchange the app knows, no plugin ever handles a trading key, a signed request or its answer.
+A hostile strategy can lose money only by trading: in the market it was armed for, within the arming
+maximum, at prices near the market when it buys, and by selling what it bought at a bad moment. A
+hostile ticket can only bring up a screen. A plugin with prices can lie to a strategy, but the host
+checks orders against the prices it reads itself.
+
+The host now holds code that trades, for each exchange, and a mistake in it is as bad as a hostile
+plugin was. That code is small, handles no text of a plugin's, and is tested against canned answers.
+No test calls an exchange, and the user places the first real order.
+
+Nobody can add an exchange that the host trades on without a release of the app. That was already
+so, since each needs its code there. A broker plugin fills orders on paper only, and can't reach the
+network.
+
+A stop without a limit, and a market order that closes, can fill at a bad price in a fast market.
+The other choice is to stay in the position.
+
+An exchange that lies about its prices, balances or orders deceives the host, and so does another
+program of the user's that can change the app's files. The system's store protects the limits as far
+as it protects the key (#988).
+
+If the app isn't running, a strategy does nothing, and a stop the exchange doesn't hold isn't there.
+
+A plugin that signs its requests to get data can't do so any more. No plugin does that today.
+
+The secrets calls lose the Sign use while `ABI_VERSION` 11 still gathers changes, so #990 goes in
+without it. The kinds in ADR 0104's manifest shrink to the token, and an exchange's keys have an
+entry for the host's broker instead of a plugin.
+
+## What came of the proposal
+
+This page is complete without #1011, which proposed 15 rules. Those about reading a request (1, 6,
+7, 8 and 13) are gone, because the host writes it. The others are kept, with four differences:
+
+- A closing order is cut down to what may be sold, where rule 11 refused it.
+- A cancel is the host's own (12).
+- An order goes out within 10 seconds of the press, not a minute (14).
+- While the app is locked, opening orders can be cancelled and a strategy can still close (15),
+  since a lock mustn't leave a position without protection.

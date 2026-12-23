@@ -1,6 +1,7 @@
 # 0031: Port tags for orders, and arming a live broker
 
-- Status: accepted, amended by [ADR 0037](0037-history-never-arrives-as-an-append.md)
+- Status: accepted, amended by [ADR 0037](0037-history-never-arrives-as-an-append.md) and
+  [ADR 0105](0105-orders-placed-by-hand.md) (orders placed by hand have tags and a gate of their own)
 - Date: 2026-12-06
 - Issue: #166, #127
 
