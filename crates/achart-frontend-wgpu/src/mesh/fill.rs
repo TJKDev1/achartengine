@@ -4,6 +4,10 @@
 //! edge that two of them share lies inside the shape and stays as it is, so no seam shows there.
 //! Along every other edge the triangles are drawn back by half a pixel, and a band one pixel wide
 //! fades from there to half a pixel outside.
+//!
+//! A triangle with no area covers nothing, but may join the ones beside it. Where two points of an
+//! area share an x, such a triangle lies along the upright line below them, and the triangles to
+//! its left and right share an edge with it and not with each other.
 
 use core::num::NonZeroU32;
 
@@ -32,11 +36,12 @@ pub(super) struct Fill {
 /// The triangles that fill `shape`, whose corners are finite, in device pixels. A triangle with
 /// no area draws nothing.
 pub(super) fn fill(shape: impl Iterator<Item = [Point; 3]>) -> Fill {
-    let corners: Vec<Point> = shape.filter_map(wound).flatten().collect();
-    let edges = Edges::new(&corners);
+    let edges = Edges::new(shape);
+    let corners = &edges.corners;
     let mut inner = corners.clone();
     let mut bands = vec![Band::UNPLACED; corners.len()];
-    let mut overlaps = false;
+    // Fading moves the corners of a flat triangle apart, and it then lies over its neighbours.
+    let mut overlaps = edges.joins_with_flat;
     for edge in edges.outline() {
         overlaps |= edges.fade_corner(edge, &mut inner, &mut bands) == Fit::Overlaps;
     }
@@ -101,63 +106,145 @@ fn wound([a, b, c]: [Point; 3]) -> Option<[Point; 3]> {
 }
 
 /// The edges of a shape's triangles, and which of them meet.
-struct Edges<'c> {
-    corners: &'c [Point],
+struct Edges {
+    /// The corners of each triangle, clockwise on the screen, three each. The triangles with no
+    /// area come last.
+    corners: Vec<Point>,
     /// For each edge, the edge of another triangle that runs between the same points the other
     /// way, or `None` for an edge on the outline.
     twins: Vec<Option<Index>>,
+    /// A hash table of the edges by the points they run between. A slot holds an edge's number
+    /// plus 1 in 4 bytes, so that the table of a wide area stays in the processor's cache.
+    table: Vec<Option<NonZeroU32>>,
+    /// Whether a triangle with no area joins others.
+    joins_with_flat: bool,
     /// How many slots of the table were looked at, which is what its speed depends on.
     #[cfg(test)]
     probes: core::cell::Cell<usize>,
 }
 
-impl<'c> Edges<'c> {
+impl Edges {
     /// Finds each edge's twin with a hash table, so the time grows with the number of edges, and a
     /// wide area has tens of thousands. Std's hash maps are ruled out: their order isn't
     /// deterministic.
-    fn new(corners: &'c [Point]) -> Self {
+    fn new(shape: impl Iterator<Item = [Point; 3]>) -> Self {
+        let (mut corners, mut flat) = (Vec::new(), Vec::new());
+        for triangle in shape {
+            match wound(triangle) {
+                Some(triangle) => corners.extend(triangle),
+                None => flat.push(triangle),
+            }
+        }
+        let edge_count = corners.len() + 3 * flat.len();
         let mut edges = Self {
-            corners,
             twins: vec![None; corners.len()],
+            // At most half full, so a free slot is always near.
+            table: vec![None; edge_count.saturating_mul(2).next_power_of_two()],
+            corners,
+            joins_with_flat: false,
             #[cfg(test)]
             probes: core::cell::Cell::new(0),
         };
-        // At most half full, so a free slot is always near. A slot holds an edge's number plus 1
-        // in 4 bytes, so that the table of a wide area stays in the processor's cache.
-        let size = corners.len().saturating_mul(2).next_power_of_two();
-        let mut table: Vec<Option<NonZeroU32>> = vec![None; size];
-        for edge in 0..corners.len() {
-            let Some((slot, found)) = edges.find(edge, &table) else {
-                continue;
-            };
-            match found {
-                Some(other) if edges.is_on_outline(other) => {
-                    // The same edge again, of a triangle that lies over the other's, has no
-                    // twin yet either.
-                    if edges.start(other) != edges.start(edge) {
-                        edges.pair(edge, other);
-                    }
-                }
-                Some(_) | None => {
-                    if let Some(entry) = table.get_mut(slot) {
-                        *entry = u32::try_from(edge + 1).ok().and_then(NonZeroU32::new);
-                    }
-                }
-            }
+        for edge in 0..edges.corners.len() {
+            edges.enter(edge);
         }
+        edges.join_with_flat(flat);
         edges
     }
 
-    /// The slot of `table` for `edge`: the one that holds an edge between the same points, with
-    /// that edge, or else a free one. So edges between the same two points share one slot,
-    /// however many there are.
-    fn find(&self, edge: Index, table: &[Option<NonZeroU32>]) -> Option<(usize, Option<Index>)> {
-        let [from, to] = self.ends(edge)?;
-        let mut slot = first_slot(from, to, table.len());
+    /// Pairs `edge` with its twin if the table holds one that is still alone, and else puts it in
+    /// the table to wait for one.
+    fn enter(&mut self, edge: Index) {
+        let Some(ends) = self.ends(edge) else {
+            return;
+        };
+        let Some((slot, found)) = self.find(ends) else {
+            return;
+        };
+        match found {
+            Some(other) if self.is_on_outline(other) => {
+                // The same edge again, of a triangle that lies over the other's, has no twin
+                // yet either.
+                if self.ends(other) != Some(ends) {
+                    self.set_twin(edge, Some(other));
+                    self.set_twin(other, Some(edge));
+                }
+            }
+            Some(_) | None => {
+                if let Some(entry) = self.table.get_mut(slot) {
+                    *entry = u32::try_from(edge + 1).ok().and_then(NonZeroU32::new);
+                }
+            }
+        }
+    }
+
+    /// Adds the triangles with no area that join others, so that an edge is no outline where one
+    /// lies between two triangles. Several in a row join up if they are listed in order.
+    fn join_with_flat(&mut self, flat: Vec<[Point; 3]>) {
+        let first = self.corners.len();
+        for triangle in flat {
+            self.add_flat(triangle);
+        }
+        // One that meets a single triangle joins nothing. The last added hang on the ones before
+        // them, so they go first.
+        for corner in (first..self.corners.len()).step_by(3).rev() {
+            let edges = corner..corner + 3;
+            let met = edges.clone().filter(|&edge| !self.is_on_outline(edge));
+            if met.count() > 1 {
+                self.joins_with_flat = true;
+                continue;
+            }
+            for edge in edges {
+                if let Some(Some(twin)) = self.twins.get(edge).copied() {
+                    self.set_twin(twin, None);
+                }
+                // Its own twin, so it isn't on the outline.
+                self.set_twin(edge, Some(edge));
+            }
+        }
+    }
+
+    /// Adds `triangle`, which has no area, wound the way that fits its neighbours, or
+    /// leaves it out if it meets none.
+    fn add_flat(&mut self, [a, b, c]: [Point; 3]) {
+        let [met, met_turned] = [[a, b, c], [a, c, b]].map(|[a, b, c]| {
+            let sides = [[a, b], [b, c], [c, a]];
+            sides.into_iter().filter(|&side| self.meets(side)).count()
+        });
+        let has_length = a != b && b != c && c != a;
+        if !has_length || met + met_turned == 0 {
+            return;
+        }
+        let first = self.corners.len();
+        let wound = if met >= met_turned {
+            [a, b, c]
+        } else {
+            [a, c, b]
+        };
+        self.corners.extend(wound);
+        self.twins.extend([None; 3]);
+        for edge in first..first + 3 {
+            self.enter(edge);
+        }
+    }
+
+    /// Whether an edge that is still alone runs from the end of `side` to its start.
+    fn meets(&self, [from, to]: [Point; 2]) -> bool {
+        let Some((_, Some(other))) = self.find([from, to]) else {
+            return false;
+        };
+        self.is_on_outline(other) && self.ends(other) == Some([to, from])
+    }
+
+    /// The slot of the table for an edge between two points: the one that holds an edge between
+    /// them, either way, with that edge, or else a free one. So edges between the same two points
+    /// share one slot, however many there are.
+    fn find(&self, [from, to]: [Point; 2]) -> Option<(usize, Option<Index>)> {
+        let mut slot = first_slot(from, to, self.table.len());
         loop {
             #[cfg(test)]
             self.probes.set(self.probes.get() + 1);
-            let Some(taken) = *table.get(slot)? else {
+            let Some(taken) = *self.table.get(slot)? else {
                 return Some((slot, None));
             };
             let other = taken.get() as Index - 1;
@@ -165,7 +252,7 @@ impl<'c> Edges<'c> {
             if ends == [from, to] || ends == [to, from] {
                 return Some((slot, Some(other)));
             }
-            slot = (slot + 1) & (table.len() - 1);
+            slot = (slot + 1) & (self.table.len() - 1);
         }
     }
 
@@ -174,15 +261,9 @@ impl<'c> Edges<'c> {
         self.twins.get(edge) == Some(&None)
     }
 
-    fn start(&self, edge: Index) -> Option<&Point> {
-        self.corners.get(edge)
-    }
-
-    fn pair(&mut self, edge: Index, other: Index) {
-        for (edge, twin) in [(edge, other), (other, edge)] {
-            if let Some(slot) = self.twins.get_mut(edge) {
-                *slot = Some(twin);
-            }
+    fn set_twin(&mut self, edge: Index, twin: Option<Index>) {
+        if let Some(place) = self.twins.get_mut(edge) {
+            *place = twin;
         }
     }
 
@@ -253,14 +334,15 @@ impl<'c> Edges<'c> {
     }
 
     /// How much of the move `by` triangle corner `corner` can make without passing halfway to the
-    /// side across from it, or `None` if it moves out of the triangle. A shape thinner than a
+    /// side across from it, or `None` if it moves out of the triangle or that has no area. A shape thinner than a
     /// pixel is drawn back to its middle this way, so it still shows.
     fn share_of_move(&self, corner: Index, by: Point) -> Option<f32> {
         let [point, after] = self.ends(corner)?;
         let before = *self.corners.get(previous(corner))?;
         let (left, right) = (to(point, after), to(point, before));
-        let is_inside = cross(left, by) >= 0.0 && cross(by, right) >= 0.0;
-        let to_side = cross(left, right) / cross(by, to(after, before));
+        let area = cross(left, right);
+        let is_inside = area > 0.0 && cross(left, by) >= 0.0 && cross(by, right) >= 0.0;
+        let to_side = area / cross(by, to(after, before));
         is_inside.then_some(to_side / 2.0)
     }
 }
@@ -360,18 +442,16 @@ fn cross(a: Point, b: Point) -> f32 {
 mod tests {
     use achart_draw::Point;
 
-    use super::{Edges, wound};
+    use super::Edges;
 
     /// How many slots the search looks at for each edge of `shape`, on average.
     fn probes_per_edge(shape: &[[(f32, f32); 3]]) -> f64 {
-        let corners: Vec<Point> = shape
+        let placed = shape
             .iter()
-            .map(|corners| corners.map(|(x, y)| Point::new(x, y)))
-            .filter_map(wound)
-            .flatten()
-            .collect();
-        let probes = Edges::new(&corners).probes.get();
-        f64::from(u32::try_from(probes).unwrap()) / f64::from(u32::try_from(corners.len()).unwrap())
+            .map(|corners| corners.map(|(x, y)| Point::new(x, y)));
+        let probes = Edges::new(placed).probes.get();
+        f64::from(u32::try_from(probes).unwrap())
+            / f64::from(u32::try_from(3 * shape.len()).unwrap())
     }
 
     /// The strip between `top` and y 900 over 8,000 points a quarter of a pixel apart.

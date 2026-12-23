@@ -1,7 +1,10 @@
 //! Smooth edges: how much of each pixel the triangles cover, worked out as the GPU does.
 
+use achart_core::{Column, ColumnValues, Dataset, Timestamp};
 use achart_draw::theme::Theme;
 use achart_draw::{Color, Command, Dash, DashPattern, Length, Point, Rect, Stroke};
+use achart_series::AreaStyle;
+use achart_view::{LinearScale, Session, SessionScale, Sessions, Span};
 
 use super::stroke::Ends;
 use super::{BlendStep, Surface, Triangles, Vertex, triangles};
@@ -624,6 +627,147 @@ fn a_translucent_shape_with_room_for_its_bands_draws_directly() {
         .to_vec(),
     };
     assert_eq!(draw(&[arrow]).batches.len(), 1);
+}
+
+/// The strip between `top` and `base`, as an area is built: two triangles for each pair of points.
+fn strip(top: &[(f32, f32)], base: f32) -> Vec<[(f32, f32); 3]> {
+    top.windows(2)
+        .flat_map(|pair| {
+            let (a, b) = (pair[0], pair[1]);
+            [[a, b, (b.0, base)], [a, (b.0, base), (a.0, base)]]
+        })
+        .collect()
+}
+
+/// Checks that the pixels in column `x` are whole from `top` down to `bottom`.
+fn assert_whole(drawn: &Triangles, x: u8, (top, bottom): (u8, u8), case: &str) {
+    for y in top..bottom {
+        let covered = opacity(drawn, (x, y));
+        assert_close(covered, 1.0, 1e-3, &format!("{case} at {x}, {y}"));
+    }
+}
+
+#[test]
+fn points_of_an_area_that_share_an_x_leave_no_seam() {
+    let cases = [
+        (
+            "a step down",
+            vec![(10.0, 10.0), (30.5, 12.0), (30.5, 20.0), (50.0, 22.0)],
+        ),
+        (
+            "a step up",
+            vec![(10.0, 22.0), (30.5, 20.0), (30.5, 12.0), (50.0, 10.0)],
+        ),
+        (
+            "four points",
+            vec![
+                (10.0, 10.0),
+                (30.5, 12.0),
+                (30.5, 14.0),
+                (30.5, 17.0),
+                (30.5, 20.0),
+                (50.0, 22.0),
+            ],
+        ),
+        (
+            "up and down again",
+            vec![
+                (10.0, 20.0),
+                (30.5, 20.0),
+                (30.5, 12.0),
+                (30.5, 20.0),
+                (50.0, 20.0),
+            ],
+        ),
+    ];
+    for (case, top) in cases {
+        let across: Vec<(f32, f32)> = top.iter().rev().copied().collect();
+        for (order, shape) in [
+            ("left to right", strip(&top, 50.0)),
+            ("right to left", strip(&across, 50.0)),
+        ] {
+            let drawn = draw(&[fill(&shape)]);
+            assert_whole(&drawn, 30, (23, 49), &format!("{case} {order}"));
+        }
+    }
+}
+
+#[test]
+fn the_side_of_a_step_in_an_area_is_smooth() {
+    let top = [(10.0, 10.0), (30.5, 10.0), (30.5, 30.0), (50.0, 30.0)];
+    let drawn = draw(&[fill(&strip(&top, 50.0))]);
+    for y in 12..28 {
+        assert_close(opacity(&drawn, (29, y)), 1.0, 1e-3, "left of the step");
+        assert_close(opacity(&drawn, (30, y)), 0.5, 1e-3, "on it");
+        assert_close(opacity(&drawn, (31, y)), 0.0, 1e-3, "right of it");
+    }
+}
+
+#[test]
+fn a_triangle_with_no_area_that_joins_nothing_draws_nothing() {
+    let alone = [(10.5, 10.0), (10.5, 20.0), (10.5, 50.0)];
+    let drawn = draw(&[fill(&[alone])]);
+    assert_eq!(drawn, Triangles::default(), "alone");
+    // At either end of an area, one meets a single triangle.
+    let level = [(20.0, 30.0), (40.0, 30.0)];
+    let spiked = [
+        (20.0, 10.0),
+        (20.0, 20.0),
+        (20.0, 30.0),
+        (40.0, 30.0),
+        (40.0, 20.0),
+        (40.0, 10.0),
+    ];
+    let [level, spiked] = [&level[..], &spiked].map(|top| draw(&[fill(&strip(top, 50.0))]));
+    for pixel in pixels() {
+        let (expected, covered) = (opacity(&level, pixel), opacity(&spiked, pixel));
+        assert_close(covered, expected, 1e-3, &format!("{pixel:?}"));
+    }
+}
+
+#[test]
+fn a_translucent_area_with_points_that_share_an_x_is_no_darker() {
+    let top = [(10.0, 10.0), (30.7, 12.0), (30.7, 40.0), (50.0, 42.0)];
+    let mut area = fill(&strip(&top, 50.0));
+    if let Command::FillTriangles { color, .. } = &mut area {
+        *color = see_through(1.0).color;
+    }
+    let drawn = draw(&[area]);
+    assert_eq!(drawn.batches.len(), 3, "drawn in steps");
+    assert_close(highest(&drawn), 128.0 / 255.0, 1e-3, "the darkest pixel");
+}
+
+#[test]
+fn an_area_has_no_seam_where_a_session_closes() {
+    let session = |open, close| Session {
+        open: Timestamp(open),
+        close: Timestamp(close),
+    };
+    let sessions = Sessions::new(vec![session(0, 205), session(600, 795)]).unwrap();
+    // Open time 0 to 400 is x 0 to 40, so the first session closes at x 20.5. The rows at its
+    // close and at the next open share that x.
+    let x = SessionScale::new(sessions, Timestamp(0), Timestamp(795), Span::new(0.0, 40.0));
+    let y = LinearScale::new(Span::new(0.0, 100.0), Span::new(60.0, 0.0)).unwrap();
+    let times = [5, 105, 205, 600, 700, 790].map(Timestamp).to_vec();
+    let closes = vec![50.0, 60.0, 70.0, 40.0, 50.0, 60.0];
+    let columns = vec![
+        Column::new("time", ColumnValues::Timestamp(times)),
+        Column::new("close", ColumnValues::F64(closes)),
+    ];
+    let rows = Dataset::new(columns, Some("time")).unwrap();
+    let style = AreaStyle {
+        line: Stroke {
+            color: Color::rgb(0, 0, 0).into(),
+            ..pen(1.0)
+        },
+        fill: Color::rgb(255, 0, 0).into(),
+        base: 0.0,
+    };
+    let commands = achart_series::area(&rows, "close", &x.unwrap().into(), &y, style).unwrap();
+    let drawn = draw(&commands[..1]);
+    for x in 1..39 {
+        assert_whole(&drawn, x, (40, 59), "below both sessions");
+    }
 }
 
 #[test]
