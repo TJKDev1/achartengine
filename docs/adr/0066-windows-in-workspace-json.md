@@ -1,6 +1,6 @@
 # 0066: Windows in workspace.json, and one viewport for the view and the save
 
-- Status: accepted, amended by #851 (a chart follows its newest rows at a fixed bar width, below), #331 (version 8, below), [ADR 0096](0096-one-rename-per-save.md) (version 9, below), [ADR 0060](0060-theme-layers-and-knobs.md) (a window and a chart may have an optional `theme` member in version 5), #296 (version 6, below), #357 (version 7, below), #421 (drawings on a chart and a pane, below) and #334 (each window's frame, below)
+- Status: accepted, amended by [ADR 0098](0098-nodes-own-nodes.md) (version 10, below), #851 (a chart follows its newest rows at a fixed bar width, below), #331 (version 8, below), [ADR 0096](0096-one-rename-per-save.md) (version 9, below), [ADR 0060](0060-theme-layers-and-knobs.md) (a window and a chart may have an optional `theme` member in version 5), #296 (version 6, below), #357 (version 7, below), #421 (drawings on a chart and a pane, below) and #334 (each window's frame, below)
 - Date: 2026-12-12
 - Issue: #243
 - Amends: [ADR 0035](0035-workspace-json.md), [ADR 0051](0051-chart-layouts-and-link-groups.md),
@@ -440,7 +440,11 @@ fixtures stay frozen.
 
 **Version 9 (#246).** A `stores` member names the folder with the plugins' stores
 ([ADR 0096](0096-one-rename-per-save.md)). An older engine would open the workspace with other
-stores or none, so the format version goes up. The writer writes `fixtures/version-9.json`.
+stores or none, so the format version goes up. `fixtures/version-9.json` stays frozen.
+
+**Version 10 (#865).** An owner may be `{"node": id}`
+([ADR 0098](0098-nodes-own-nodes.md)). An older engine would call the file damaged, so the format
+version goes up. The writer writes `fixtures/version-10.json`.
 
 ## Amendment: the newest rows at a fixed bar width (#851)
 

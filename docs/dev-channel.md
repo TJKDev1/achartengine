@@ -113,7 +113,7 @@ output hash as 16 lowercase hex digits. Any missing node fails the request with 
 ```
 
 No arguments. Returns `step` and `nodes` sorted by `id`. Each entry has `id`, `kind`,
-`plugin` (loaded plugin id or `null`), `owner` (`{"chart":1}`, `{"window":2}` or `null`),
+`plugin` (loaded plugin id or `null`), `owner` (`{"chart":1}`, `{"window":2}`, `{"node":3}` or `null`),
 `settings` and `inputs`. Each input names its destination `port`, source node `from`,
 `from_port` and `edge` (`forward` or `feedback`). No further errors.
 

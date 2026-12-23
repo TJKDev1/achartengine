@@ -1740,6 +1740,14 @@ pub achart_desktop::ShellEffect::OpenSettings::node: achart_core::graph::NodeId
 pub achart_desktop::ShellEffect::OpenSettings::target: achart_desktop::LayerTarget
 pub achart_desktop::ShellEffect::OpenSettings::view: achart_host::settings_form::View
 pub achart_desktop::ShellEffect::OpenSettings::window: achart_desktop::WindowKey
+pub achart_desktop::ShellEffect::PanelClosed
+pub achart_desktop::ShellEffect::PanelClosed::node: achart_core::graph::NodeId
+pub achart_desktop::ShellEffect::PanelClosed::plugin: alloc::string::String
+pub achart_desktop::ShellEffect::PanelClosed::window: achart_desktop::WindowKey
+pub achart_desktop::ShellEffect::PanelOpened
+pub achart_desktop::ShellEffect::PanelOpened::node: achart_core::graph::NodeId
+pub achart_desktop::ShellEffect::PanelOpened::plugin: alloc::string::String
+pub achart_desktop::ShellEffect::PanelOpened::window: achart_desktop::WindowKey
 pub achart_desktop::ShellEffect::PluginManager
 pub achart_desktop::ShellEffect::Reserved
 pub achart_desktop::ShellEffect::Reserved::action: achart_desktop::ReservedAction

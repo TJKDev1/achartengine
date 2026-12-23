@@ -102,11 +102,11 @@ fn a_version_5_file_opens_with_its_panels_as_owners() {
     );
     assert_eq!(check_workspace(&read), Ok(()));
     let again = read.to_json();
-    assert!(again.starts_with("{\n  \"version\": 9,"), "{again}");
+    assert!(again.starts_with("{\n  \"version\": 10,"), "{again}");
     assert_eq!(
         Workspace::from_json(&again),
         Ok(clean(read)),
-        "saved again, it is version 9 and reads back the same"
+        "saved again, it is version 10 and reads back the same"
     );
 }
 
@@ -282,19 +282,19 @@ const BAD_VALUES: &[(&str, &str, &str, &str)] = &[
         "\"owner\": {\n        \"window\": 4\n      }",
         "\"owner\": {\"window\": 4, \"chart\": 0}",
         "nodes[1].owner",
-        r#"{"chart": an id} or {"window": an id}"#,
+        r#"{"chart": an id}, {"window": an id} or {"node": an id}"#,
     ),
     (
         "\"owner\": {\n        \"window\": 4\n      }",
         "\"owner\": {\"window\": 9007199254740992}",
         "nodes[1].owner",
-        r#"{"chart": an id} or {"window": an id}"#,
+        r#"{"chart": an id}, {"window": an id} or {"node": an id}"#,
     ),
     (
         "\"owner\": {\n        \"window\": 4\n      }",
-        "\"owner\": {\"node\": 2}",
+        "\"owner\": {\"series\": 2}",
         "nodes[1].owner",
-        r#"{"chart": an id} or {"window": an id}"#,
+        r#"{"chart": an id}, {"window": an id} or {"node": an id}"#,
     ),
     (
         "\"scope\": \"workspace\"",
@@ -342,7 +342,7 @@ const BAD_VALUES: &[(&str, &str, &str, &str)] = &[
         "\"edit\": \"set-owner\",\n          \"node\": 2,\n          \"owner\": null",
         "\"edit\": \"set-owner\",\n          \"node\": 2",
         "history.undo[2][5].owner",
-        r#"{"chart": an id}, {"window": an id} or null"#,
+        r#"{"chart": an id}, {"window": an id}, {"node": an id} or null"#,
     ),
     (
         "\"edit\": \"app\",\n          \"apply\": \"01\"",

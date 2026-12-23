@@ -21,6 +21,7 @@ use super::Graph;
 use super::history::InverseEdit;
 use super::saved::{Named, SavedEdit, SavedHistory, SavedStep};
 use super::table::SortedSet;
+use crate::chart::Owner;
 use crate::journal::HostEdit;
 
 /// Indirects an open [`Repair`] behind a trait object so builds that never call
@@ -91,7 +92,8 @@ impl Graph {
     /// replace dropped, or removes something the repair's edits need, such as the chart a new
     /// series is placed on, wouldn't apply on top of it. Nor would a saved add or move of a
     /// series once the repair has removed or moved one, or a saved connection once the repair
-    /// has made one, which could close a cycle through it. The repair is the history's floor:
+    /// has made one, which could close a cycle through it, or a saved owner that would nest
+    /// under one the repair set (ADR 0098). The repair is the history's floor:
     /// the latest such step to undo and every one before it are dropped, and so are the next
     /// such step to redo and every one after it. The count includes steps the
     /// [undo limit](Self::set_undo_limit) trims.
@@ -272,8 +274,9 @@ impl Repair {
     }
 
     /// Whether `step` might not apply on top of the repair: one of its edits names something
-    /// the repair named or removes something it needs, adds or moves a series after the
-    /// repair removed or moved one, or makes a connection after the repair made one.
+    /// the repair named or removes something it needs, gives a node that the repair made an
+    /// owner to a node, adds or moves a series after the repair removed or moved one, or makes a
+    /// connection after the repair made one.
     fn clashes(&self, step: &[SavedEdit]) -> bool {
         let clashes = &self.clashes;
         step.iter().any(|edit| {
@@ -283,6 +286,12 @@ impl Repair {
                 || edit
                     .presence_after()
                     .is_some_and(|(named, there)| !there && clashes.needed.contains(&named))
+                // A node that a node owns can't own nodes (ADR 0098).
+                || matches!(
+                    edit,
+                    SavedEdit::SetOwner { node, owner: Some(Owner::Node(_)) }
+                        if clashes.needed.contains(&Named::Node(*node))
+                )
                 || (clashes.reordered
                     && matches!(
                         edit,
@@ -359,6 +368,7 @@ fn touched(edit: &HostEdit) -> (Vec<Named>, Vec<Named>) {
         | HostEdit::LoadOlder { .. }
         | HostEdit::Reserve { .. }
         | HostEdit::BeginGroup { .. }
+        | HostEdit::ReopenStep { .. }
         | HostEdit::EndGroup
         | HostEdit::AbandonGroup { .. }
         | HostEdit::Undo { .. }

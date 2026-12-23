@@ -10,8 +10,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use achart_core::{
-    ChartState, Drawing, DrawingPlacement, DroppedDrawing, LayerScope, Missing, Placement,
-    SeriesId, Unplaced, WindowId,
+    ChartState, Drawing, DrawingPlacement, DroppedDrawing, LayerScope, Missing, NodeId, Owner,
+    Placement, SavedEdit, SeriesId, Unplaced, WindowId,
 };
 use achart_view::{AxisId, ChartId, ChartLayout, ChartLayoutError, ChartRange, LayoutNode, PaneId};
 
@@ -36,6 +36,7 @@ const THEME_MEMBERS: &str = include_str!("../../fixtures/version-7.json");
 
 const VERSION_8: &str = include_str!("../../fixtures/version-8.json");
 const VERSION_9: &str = include_str!("../../fixtures/version-9.json");
+const VERSION_10: &str = include_str!("../../fixtures/version-10.json");
 
 #[test]
 fn version_8_keeps_each_series_settings_version() {
@@ -54,10 +55,10 @@ fn version_8_keeps_each_series_settings_version() {
         .iter_mut()
         .flat_map(|step| &mut step.edits)
     {
-        if let achart_core::SavedEdit::AddSeries { series, .. } = edit {
+        if let SavedEdit::AddSeries { series, .. } = edit {
             series.settings_version = Some(23);
         }
-        if let achart_core::SavedEdit::SetSeries { series, .. } = edit {
+        if let SavedEdit::SetSeries { series, .. } = edit {
             series.settings_version = Some(42);
         }
     }
@@ -67,11 +68,29 @@ fn version_8_keeps_each_series_settings_version() {
 }
 
 #[test]
-fn version_9_writes_and_reads_its_fixture() {
+fn version_9_still_opens() {
     let read = read_clean(VERSION_9);
     assert_eq!(read.stores, StoresFolder::Numbered(7));
     assert_eq!(read.graph, read_clean(VERSION_8).graph);
-    assert_eq!(read.to_json(), VERSION_9);
+}
+
+#[test]
+fn version_10_lets_a_node_own_a_node() {
+    let mut expected = read_clean(VERSION_9);
+    let (panel, note) = (NodeId::from_index(3), NodeId::from_index(5));
+    let owner = Owner::Node(panel);
+    expected.graph.owners.insert(note, owner);
+    let step = expected.graph.history.undo.last_mut().unwrap();
+    step.edits.push(SavedEdit::SetOwner {
+        node: note,
+        owner: Some(owner),
+    });
+    assert_eq!(expected.to_json(), VERSION_10);
+    assert_eq!(read_clean(VERSION_10).graph, expected.graph);
+    let bad = VERSION_10.replacen(r#""node": 3"#, r#""node": -3"#, 1);
+    assert!(
+        matches!(Workspace::from_json(&bad), Err(ReadError::Field { path, .. }) if path == "nodes[3].owner"),
+    );
 }
 
 #[test]
@@ -240,7 +259,7 @@ fn a_version_6_layout_becomes_its_graph_window_s() {
     );
     assert_eq!(check_workspace(&read), Ok(()));
     let again = read.to_json();
-    assert!(again.starts_with("{\n  \"version\": 9,"), "{again}");
+    assert!(again.starts_with("{\n  \"version\": 10,"), "{again}");
     let layouts = again.split("\"layouts\"").nth(1).unwrap();
     assert!(
         !layouts.contains("symbol"),
@@ -249,7 +268,7 @@ fn a_version_6_layout_becomes_its_graph_window_s() {
     assert_eq!(
         Workspace::from_json(&again),
         Ok(clean(read)),
-        "saved again, it is version 9 and reads back the same"
+        "saved again, it is version 10 and reads back the same"
     );
 }
 

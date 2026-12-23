@@ -826,6 +826,8 @@ impl Demo {
                 },
                 ShellEffect::SymbolChanged(_)
                 | ShellEffect::TimeframeChanged { .. }
+                | ShellEffect::PanelOpened { .. }
+                | ShellEffect::PanelClosed { .. }
                 | ShellEffect::PluginManager
                 | ShellEffect::RestorePlugin { .. }
                 | ShellEffect::Install

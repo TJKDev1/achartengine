@@ -347,6 +347,13 @@ impl Graph {
             .collect()
     }
 
+    /// Whether a series reads an output of `node`.
+    pub(super) fn has_series_reading(&self, node: super::NodeId) -> bool {
+        self.series
+            .iter()
+            .any(|kept| kept.series.inputs.iter().any(|input| input.node == node))
+    }
+
     /// Whether a series is owned by `chart` or placed on it.
     pub(super) fn chart_has_series(&self, chart: ChartId) -> bool {
         self.series.iter().any(|kept| {
@@ -366,8 +373,9 @@ impl Graph {
 
     /// Checks that the graph has `series`' owner and each of its placements' charts.
     fn check_series(&self, series: &Series) -> Result<(), SeriesError> {
+        // Only a chart or a window can own a series (ADR 0098).
         if let Some(owner) = series.owner
-            && !self.has_owner(owner)
+            && (matches!(owner, Owner::Node(_)) || !self.has_owner(owner))
         {
             return Err(SeriesError::NoSuchOwner(owner));
         }

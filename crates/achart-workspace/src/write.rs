@@ -141,11 +141,12 @@ fn settings_member(name: &str, bytes: &[u8]) -> (String, Json) {
     }
 }
 
-/// An owner: `{"chart": id}` or `{"window": id}`.
+/// An owner: `{"chart": id}`, `{"window": id}` or `{"node": id}`.
 fn owner_json(owner: Owner) -> Json {
     match owner {
         Owner::Chart(chart) => object([("chart", number(chart.0))]),
         Owner::Window(window) => object([("window", number(window.0))]),
+        Owner::Node(node) => object([("node", number(node.index()))]),
     }
 }
 

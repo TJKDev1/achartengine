@@ -76,11 +76,17 @@ impl Graph {
 
     /// Opens a group with normalized `label` and journals it.
     fn start_group(&mut self, label: Option<String>) {
+        self.open_group(label.clone());
+        self.edits.push(HostEdit::BeginGroup { label });
+    }
+
+    /// Opens a group with normalized `label` without journaling it.
+    fn open_group(&mut self, label: Option<String>) {
         self.history.group_depth = self.history.group_depth.saturating_add(1);
         let start = GroupStart {
             inverses: self.history.group.len(),
             recorded: self.history.recorded,
-            label: label.clone(),
+            label,
             redo: Vec::new(),
         };
         self.history.group_starts.push(start);
@@ -91,7 +97,48 @@ impl Graph {
         if let Some(repair) = &mut self.history.repair {
             repair.begin_group();
         }
-        self.edits.push(HostEdit::BeginGroup { label });
+    }
+
+    /// Reopens the latest undo step as a group, if that step added or removed `node`, and
+    /// returns whether it did. End it with [`end_group`](Self::end_group), as a
+    /// group [`begin_group`](Self::begin_group) starts.
+    ///
+    /// A host that learns only afterwards that a panel opened or closed adds its own edits this
+    /// way, such as the panel's sources, so one undo takes back all of them (ADR 0098).
+    /// [`abandon_group`](Self::abandon_group) takes back only the new edits.
+    ///
+    /// Changes nothing and returns `false` if a group or a repair is open, if the latest step to
+    /// undo is another one, or if there is a step to redo.
+    pub fn reopen_step(&mut self, node: NodeId) -> bool {
+        let history = &mut self.history;
+        if history.repair.is_some() || history.group_depth > 0 || !history.redo.is_empty() {
+            return false;
+        }
+        let Some(step) = history.undo.pop_if(|step| step.adds_or_removes(node)) else {
+            return false;
+        };
+        history.close_repair_window();
+        history.group = Inverse::of(step.edits);
+        history.group_depth = 1;
+        history.group_starts.push(GroupStart {
+            inverses: history.group.len(),
+            recorded: history.recorded,
+            label: step.label,
+            redo: Vec::new(),
+        });
+        self.edits.push(HostEdit::ReopenStep { node });
+        true
+    }
+
+    /// Replays a [`HostEdit::ReopenStep`]. A history with a limit of 0 has no step to reopen, so
+    /// there it opens a group for the recorded [`end_group`](Self::end_group) to end.
+    pub(super) fn replay_reopen_step(&mut self, node: NodeId) -> bool {
+        if self.history.limit > 0 {
+            return self.reopen_step(node);
+        }
+        self.open_group(None);
+        self.edits.push(HostEdit::ReopenStep { node });
+        true
     }
 
     /// Ends the group the latest [`begin_group`](Self::begin_group) or
@@ -177,7 +224,7 @@ impl Graph {
                 message: String::from("the abandon built fewer nodes than it puts in place"),
             })
         };
-        let made = self.make_abandon(&edits, &mut next_built);
+        let made = self.make_abandon(&edits, start.label.clone(), &mut next_built);
         made.map(|()| {
             self.history.put_back_redo(start.redo);
             if taken.is_empty() {
@@ -198,13 +245,15 @@ impl Graph {
     }
 
     /// Makes `edits`, which take back the innermost group's edits, without recording them in
-    /// the history, ends the group, and journals them as one [`HostEdit::AbandonGroup`].
+    /// the history, ends the group, and journals them as one [`HostEdit::AbandonGroup`]. The
+    /// edits left are those of a [reopened step](Self::reopen_step), which keeps `label`.
     ///
     /// If an edit fails, the edits before it stay made, the history is cleared, since it no
     /// longer matches the graph, and the group ends.
     fn make_abandon<'a>(
         &mut self,
         edits: &'a [HostEdit],
+        label: Option<String>,
         build: &mut dyn FnMut(NodeId, &NodeDescription) -> Result<Built, NodeError>,
     ) -> Result<(), (usize, &'a HostEdit, ReplayError)> {
         let start = self.edits.len();
@@ -217,7 +266,7 @@ impl Graph {
         if made.is_err() {
             self.set_history(SavedHistory::default());
         }
-        self.finish_group(None);
+        self.finish_group(label);
         let made_edits: Vec<HostEdit> = self.edits.drain(start.min(self.edits.len())..).collect();
         self.edits
             .push(HostEdit::AbandonGroup { edits: made_edits });
@@ -246,18 +295,17 @@ impl Graph {
             .into_iter()
             .map(InverseEdit::to_edit)
             .eq(edits.iter().cloned());
-        let redo = if matches {
+        let (label, redo) = if matches {
             self.history.group.split_off(at);
-            start.map(|start| start.redo)
+            start.map(|start| (start.label, start.redo))
         } else {
             self.history.clear();
             None
-        };
-        self.make_abandon(edits, build)
-            .map_err(|(_, _, error)| error)?;
-        if let Some(redo) = redo {
-            self.history.put_back_redo(redo);
         }
+        .unwrap_or_default();
+        self.make_abandon(edits, label, build)
+            .map_err(|(_, _, error)| error)?;
+        self.history.put_back_redo(redo);
         Ok(())
     }
 
@@ -1027,6 +1075,19 @@ pub(super) struct HistoryStep {
     pub(super) label: Option<String>,
 }
 
+impl HistoryStep {
+    /// Whether the step added `node` to the graph or removed it.
+    fn adds_or_removes(&self, node: NodeId) -> bool {
+        self.edits.iter().any(|edit| {
+            matches!(
+                edit,
+                InverseEdit::Remove { node: named } | InverseEdit::Restore { node: named, .. }
+                    if *named == node
+            )
+        })
+    }
+}
+
 /// Where the open group's edits stood when a group started, and the label it was opened with.
 #[derive(Debug)]
 struct GroupStart {
@@ -1351,6 +1412,16 @@ pub(super) struct Inverse {
 }
 
 impl Inverse {
+    /// What [`finish`](Self::finish) gave as `edits`, to add more to. The next edit can't be
+    /// folded into them.
+    fn of(mut edits: Vec<InverseEdit>) -> Self {
+        edits.reverse();
+        Self {
+            reversed: edits,
+            replaced: None,
+        }
+    }
+
     fn is_empty(&self) -> bool {
         self.reversed.is_empty()
     }

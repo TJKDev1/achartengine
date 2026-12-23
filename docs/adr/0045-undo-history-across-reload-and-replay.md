@@ -1,6 +1,6 @@
 # 0045: The undo history survives a reload and a replay
 
-- Status: accepted, amended by [ADR 0062](0062-layered-settings-presets-and-sharing.md) (the saved history holds chart and settings layer edits and each description's settings version), [ADR 0065](0065-series-plugins.md) (series edits and app edits) and [ADR 0075](0075-command-palette.md) (abandoning a group returns its app edits, #498), [ADR 0066](0066-windows-in-workspace-json.md) (a load cuts the steps that don't fit instead of dropping the history, #421), and below for repairs after a load (#465)
+- Status: accepted, amended by [ADR 0098](0098-nodes-own-nodes.md) (a host can reopen the latest step), [ADR 0062](0062-layered-settings-presets-and-sharing.md) (the saved history holds chart and settings layer edits and each description's settings version), [ADR 0065](0065-series-plugins.md) (series edits and app edits) and [ADR 0075](0075-command-palette.md) (abandoning a group returns its app edits, #498), [ADR 0066](0066-windows-in-workspace-json.md) (a load cuts the steps that don't fit instead of dropping the history, #421), and below for repairs after a load (#465)
 - Date: 2026-12-09
 - Issue: #155
 - Amends: [ADR 0035](0035-workspace-json.md)

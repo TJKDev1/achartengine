@@ -967,6 +967,7 @@ impl Host {
         match owner {
             Owner::Chart(chart) => self.graph.chart(chart).is_some(),
             Owner::Window(window) => self.graph.has_window(window),
+            Owner::Node(node) => self.graph.description(node).is_some(),
         }
     }
 
@@ -1104,7 +1105,7 @@ impl Host {
             LayerScope::owner_chain(owner, |chart| chart_of(chart).map(|state| state.window));
         let chart = match owner {
             Some(Owner::Chart(chart)) => chart_of(chart),
-            Some(Owner::Window(_)) | None => None,
+            Some(Owner::Window(_) | Owner::Node(_)) | None => None,
         };
         let variants = chart.map_or_else(|| vec![Variant::All], variants_of);
         let scopes = std::iter::once(TargetScope::Defaults)
@@ -1269,7 +1270,7 @@ impl Host {
                     .graph
                     .chart(chart)
                     .is_some_and(|state| state.window == window),
-                None => false,
+                Some(Owner::Node(_)) | None => false,
             },
             TargetScope::Chart(chart) => owner == Some(Owner::Chart(chart)),
             TargetScope::Preset(..) | TargetScope::Node(_) | TargetScope::Series(_) => false,

@@ -82,6 +82,7 @@ impl Graph {
         if self.layers.get(&key) == Some(&layer) {
             return true;
         }
+        self.remove_in_group = Some(Self::remove_in_group);
         let old = self.layers.insert(key.clone(), layer.clone());
         let inverse = match old {
             Some(old) => InverseEdit::SetLayer {

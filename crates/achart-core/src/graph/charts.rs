@@ -13,6 +13,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::history::InverseEdit;
+use super::table::SortedMap;
 use super::{Graph, Node, NodeId};
 use crate::chart::{
     AddOwnedError, ChartError, ChartId, ChartState, MAX_CHART_ID, MAX_WINDOW_ID, Owner, OwnerError,
@@ -41,11 +42,12 @@ impl Graph {
     /// Returns `false` if there is no such window.
     ///
     /// A window with charts, nodes, series or layers is removed in a group: the journal records
-    /// the remove of each chart in order of id, as [`remove_chart`](Self::remove_chart) does
-    /// it, then the removes of the window's nodes in order of id, then of its series in the
-    /// graph's order, then of its layers in order of key, then the remove of the window. An
-    /// undo puts each window, chart and node back before its layers, the window before its
-    /// charts, and each chart before its nodes and series.
+    /// the removes of the window's series in the graph's order and then of each chart's, so a
+    /// node owned by another goes with it once no series reads it (ADR 0098). Then come the
+    /// remove of each chart in order of id, as [`remove_chart`](Self::remove_chart) does it, the
+    /// removes of the window's nodes in order of id, then of its layers in order of key, then
+    /// the remove of the window. An undo puts each window, chart and node back before its
+    /// layers, the window before its charts, and each chart before its nodes and series.
     pub fn remove_window(&mut self, id: WindowId) -> bool {
         if !self.windows.contains(&id) {
             return false;
@@ -57,7 +59,10 @@ impl Graph {
             .map(|(&chart, _)| chart)
             .collect();
         let nodes = self.owned_by(Owner::Window(id));
-        let series = self.series_owned_by(Owner::Window(id));
+        let mut series = self.series_owned_by(Owner::Window(id));
+        for &chart in &charts {
+            series.extend(self.series_owned_by(Owner::Chart(chart)));
+        }
         let scope = LayerScope::Window(id);
         if charts.is_empty()
             && nodes.is_empty()
@@ -67,14 +72,14 @@ impl Graph {
             return self.remove_empty_window(id);
         }
         self.begin_group();
+        for series in series {
+            self.remove_series(series);
+        }
         for chart in charts {
             self.remove_chart(chart);
         }
         for node in nodes {
             self.remove(node);
-        }
-        for series in series {
-            self.remove_series(series);
         }
         self.remove_layers_scoped(scope);
         self.remove_empty_window(id);
@@ -206,17 +211,16 @@ impl Graph {
     ///
     /// # Errors
     ///
-    /// [`OwnerError::NoSuchOwner`] if the graph doesn't have the chart or window. The graph is
-    /// left unchanged.
+    /// [`OwnerError::NoSuchOwner`] if the graph doesn't have the owner, and
+    /// [`OwnerError::Nested`] if it is a node that another node owns. The graph is left
+    /// unchanged.
     pub fn add_owned(
         &mut self,
         node: Box<dyn Node>,
         description: NodeDescription,
         owner: Owner,
     ) -> Result<NodeId, OwnerError> {
-        if !self.has_owner(owner) {
-            return Err(OwnerError::NoSuchOwner(owner));
-        }
+        self.check_owner(None, owner)?;
         self.begin_group();
         let id = self.add_node(node, description);
         self.put_owner(id, Some(owner));
@@ -229,7 +233,7 @@ impl Graph {
     ///
     /// # Errors
     ///
-    /// [`AddOwnedError::Owner`] if the graph doesn't have the chart or window, and
+    /// [`AddOwnedError::Owner`] as [`add_owned`](Self::add_owned) refuses the owner, and
     /// [`AddOwnedError::Build`] with what the factory reports. The graph is left unchanged.
     pub fn add_described_owned(
         &mut self,
@@ -237,9 +241,8 @@ impl Graph {
         owner: Owner,
         factory: &mut dyn NodeFactory,
     ) -> Result<NodeId, AddOwnedError> {
-        if !self.has_owner(owner) {
-            return Err(AddOwnedError::Owner(OwnerError::NoSuchOwner(owner)));
-        }
+        self.check_owner(None, owner)
+            .map_err(AddOwnedError::Owner)?;
         let node = factory
             .build(NodeId(self.nodes.len()), &description)
             .map_err(AddOwnedError::Build)?;
@@ -252,19 +255,128 @@ impl Graph {
     ///
     /// # Errors
     ///
-    /// [`OwnerError::NoSuchNode`] if there is no such node, and [`OwnerError::NoSuchOwner`] if
-    /// the graph doesn't have the chart or window.
+    /// [`OwnerError::NoSuchNode`] if there is no such node, [`OwnerError::NoSuchOwner`] if the
+    /// graph doesn't have the owner, and [`OwnerError::Nested`] if that would nest owners: a
+    /// node that a node owns can't own nodes.
     pub fn set_owner(&mut self, node: NodeId, owner: Option<Owner>) -> Result<(), OwnerError> {
         if !self.exists(node) {
             return Err(OwnerError::NoSuchNode(node));
         }
-        if let Some(owner) = owner
-            && !self.has_owner(owner)
-        {
-            return Err(OwnerError::NoSuchOwner(owner));
+        if let Some(owner) = owner {
+            self.check_owner(Some(node), owner)?;
         }
         self.put_owner(node, owner);
         Ok(())
+    }
+
+    /// Whether `owner` may own `node`, or a new node for `None`.
+    fn check_owner(&self, node: Option<NodeId>, owner: Owner) -> Result<(), OwnerError> {
+        // `has_owner` also accepts a removed node, for the sources of an unbuilt panel.
+        let is_there = match owner {
+            Owner::Node(owning) => self.exists(owning),
+            Owner::Chart(_) | Owner::Window(_) => self.has_owner(owner),
+        };
+        if !is_there {
+            return Err(OwnerError::NoSuchOwner(owner));
+        }
+        match self.nested_by(node, owner) {
+            Some(nested) => Err(OwnerError::Nested(nested)),
+            None => Ok(()),
+        }
+    }
+
+    /// The node that would both own one and be owned by one if `owner` owned `node`, or a new
+    /// node for `None`.
+    pub(super) fn nested_by(&self, node: Option<NodeId>, owner: Owner) -> Option<NodeId> {
+        let Owner::Node(owning) = owner else {
+            return None;
+        };
+        if node == Some(owning) || matches!(self.owner(owning), Some(Owner::Node(_))) {
+            return Some(owning);
+        }
+        node.filter(|&node| !self.owned_by(Owner::Node(node)).is_empty())
+    }
+
+    /// Lets go of `owned`, the nodes `node` owns, before it is removed: gives each that
+    /// something else still reads to its next owner, and removes the others.
+    pub(super) fn release_owned(&mut self, node: NodeId, owned: &[NodeId]) {
+        let kept = self.kept_sources(node, owned);
+        for &source in owned {
+            match kept.get(&source) {
+                Some(&next_owner) => {
+                    self.put_owner(source, next_owner);
+                }
+                None => {
+                    self.remove(source);
+                }
+            }
+        }
+    }
+
+    /// Those of `owned` that something still reads once `node`, which owns them, is removed,
+    /// each with its next owner: the first node that reads it, or the node that owns that one,
+    /// or none if only series read it.
+    fn kept_sources(&self, node: NodeId, owned: &[NodeId]) -> SortedMap<NodeId, Option<Owner>> {
+        let mut kept = SortedMap::default();
+        self.keep_for_readers(node, owned, &mut kept);
+        // Only now, since a source that a node reads as well gets an owner.
+        for &source in owned {
+            if !kept.contains_key(&source) && self.has_series_reading(source) {
+                kept.insert(source, None);
+            }
+        }
+        self.keep_for_readers(node, owned, &mut kept);
+        kept
+    }
+
+    /// Adds to `kept` those of `owned` that a node other than `node` reads, unless the reader is
+    /// itself one of `owned` that isn't kept.
+    fn keep_for_readers(
+        &self,
+        node: NodeId,
+        owned: &[NodeId],
+        kept: &mut SortedMap<NodeId, Option<Owner>>,
+    ) {
+        // One of them may feed another that is kept, so look again until nothing is added. Each
+        // round but the last adds one, so there are at most as many as sources.
+        for _ in owned {
+            let mut added = false;
+            for &source in owned {
+                if !kept.contains_key(&source)
+                    && let Some((_, next_owner)) = self.kept_for_reader(source, node, owned, kept)
+                {
+                    kept.insert(source, next_owner);
+                    added = true;
+                }
+            }
+            if !added {
+                return;
+            }
+        }
+    }
+
+    /// `source` with its next owner, through the first node that keeps it, if one does.
+    fn kept_for_reader(
+        &self,
+        source: NodeId,
+        node: NodeId,
+        owned: &[NodeId],
+        kept: &SortedMap<NodeId, Option<Owner>>,
+    ) -> Option<(NodeId, Option<Owner>)> {
+        self.connections(source)
+            .iter()
+            .filter(|wire| wire.from.node == source && wire.to.node != node)
+            .map(|wire| wire.to.node)
+            .find_map(|reader| {
+                if owned.contains(&reader) {
+                    return kept.get(&reader).map(|&owner| (source, owner));
+                }
+                let next = match self.owner(reader) {
+                    Some(by_node @ Owner::Node(_)) => by_node,
+                    Some(Owner::Chart(_) | Owner::Window(_)) | None => Owner::Node(reader),
+                };
+                Some((source, Some(next)))
+            })
     }
 
     /// `node`'s owner, or `None` if it has none or there is no such node.
@@ -291,7 +403,10 @@ impl Graph {
             return false;
         }
         let old = match owner {
-            Some(owner) => self.owners.insert(node, owner),
+            Some(owner) => {
+                self.remove_in_group = Some(Self::remove_in_group);
+                self.owners.insert(node, owner)
+            }
             None => self.owners.remove(&node),
         };
         if old != owner {
@@ -303,11 +418,14 @@ impl Graph {
         true
     }
 
-    /// Whether the graph has the chart or window `owner`.
+    /// Whether the graph has the chart or window `owner`, or handed out the id of the node. A
+    /// panel whose plugin isn't loaded keeps its sources: the host holds the panel's description
+    /// and puts it back under its id (ADR 0098).
     pub(super) fn has_owner(&self, owner: Owner) -> bool {
         match owner {
             Owner::Chart(chart) => self.charts.contains_key(&chart),
             Owner::Window(window) => self.windows.contains(&window),
+            Owner::Node(node) => self.exists(node) || self.is_removed(node),
         }
     }
 

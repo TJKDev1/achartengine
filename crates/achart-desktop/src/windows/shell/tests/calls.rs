@@ -174,6 +174,17 @@ fn wasm_shell_clicks_and_commands_carry_out_host_calls_live() {
         app.windows.window(key).unwrap().panels().is_empty(),
         "panel closed"
     );
+    let effects = app.windows.take_shell_effects();
+    assert!(
+        matches!(
+            effects.as_slice(),
+            [
+                ShellEffect::PanelOpened { .. },
+                ShellEffect::PanelClosed { .. }
+            ]
+        ),
+        "the panel emitted effects: {effects:?}"
+    );
     let mut panes = PaneLayout::default();
     panes.add_pane(1, 0.25).unwrap();
     app.windows.set_new_chart_panes(panes.clone());
@@ -2191,4 +2202,182 @@ fn set_chart_type_switches_the_price_series_and_marks_it() {
     );
     let _undone = app.host.undo().unwrap();
     assert_eq!(kind(&app), "test.line", "undo takes the switch back");
+}
+
+/// What the app does in the step that opens or closes the panel `node`.
+fn in_step_of(app: &mut App, node: NodeId, edit: impl FnOnce(&mut App)) {
+    assert!(app.host.graph_mut().reopen_step(node));
+    edit(app);
+    app.host.graph_mut().end_group();
+}
+
+/// Opens a panel in a window from the shell, and adds a source it owns and the app's state in the
+/// same step.
+fn opened_with_source(app: &mut App) -> (WindowKey, NodeId, NodeId) {
+    load_plugin(app, "achart-test-plugin-marker");
+    let (key, _) = app.chart_window();
+    let open = ShellCall::OpenPanel {
+        window: WindowId(key.0),
+        plugin: "test.panel",
+    };
+    let Ok(ShellCallAnswer::Node(number)) = act(app, open) else {
+        panic!("the panel opens");
+    };
+    let effects = app.windows.take_shell_effects();
+    let [
+        ShellEffect::PanelOpened {
+            window,
+            node,
+            plugin,
+        },
+    ] = effects.as_slice()
+    else {
+        panic!("{effects:?}");
+    };
+    let panel = *node;
+    assert_eq!((*window, node_number(panel)), (key, number));
+    assert_eq!(plugin, "test.panel");
+    in_step_of(app, panel, |app| {
+        let source = add_marker(app);
+        let owner = Some(GraphOwner::Node(panel));
+        app.host.set_owner(Subject::Node(source), owner).unwrap();
+        app.host.set_app_state("test.list", 1, vec![1]).unwrap();
+    });
+    let owned = app.host.graph().owned_by(GraphOwner::Node(panel));
+    assert_eq!(owned.len(), 1);
+    assert_eq!(app.windows.window(key).unwrap().panels(), [panel]);
+    (key, panel, owned[0])
+}
+
+fn panel_closed(window: WindowKey, node: NodeId) -> ShellEffect {
+    ShellEffect::PanelClosed {
+        window,
+        node,
+        plugin: "test.panel".into(),
+    }
+}
+
+/// What an open panel brings that the graph and the host have.
+#[derive(Debug, PartialEq)]
+struct Present {
+    panel: bool,
+    source: bool,
+    app_state: bool,
+}
+
+impl Present {
+    const ALL: Self = Self {
+        panel: true,
+        source: true,
+        app_state: true,
+    };
+    const NOTHING: Self = Self {
+        panel: false,
+        source: false,
+        app_state: false,
+    };
+
+    fn of(app: &App, panel: NodeId, source: NodeId) -> Self {
+        let graph = app.host.graph();
+        Self {
+            panel: graph.description(panel).is_some(),
+            source: graph.owner(source) == Some(GraphOwner::Node(panel)),
+            app_state: app.host.app_state("test.list").is_some(),
+        }
+    }
+}
+
+#[test]
+fn one_undo_takes_back_a_panel_its_source_and_the_apps_state() {
+    let mut app = App::new("shell-panel-step", true);
+    let (key, panel, source) = opened_with_source(&mut app);
+    let node = node_number(panel);
+    let close = ShellCall::ClosePanel { node };
+    assert_eq!(act(&mut app, close), Ok(ShellCallAnswer::Done));
+    let effects = app.windows.take_shell_effects();
+    assert_eq!(effects, [panel_closed(key, panel)]);
+    in_step_of(&mut app, panel, |app| {
+        assert_eq!(app.host.remove_app_state("test.list", 1), Ok(true));
+    });
+    assert_eq!(Present::of(&app, panel, source), Present::NOTHING);
+    assert!(app.host.undo().unwrap().is_step());
+    assert_eq!(Present::of(&app, panel, source), Present::ALL, "one undo");
+    assert!(app.host.undo().unwrap().is_step());
+    assert_eq!(
+        Present::of(&app, panel, source),
+        Present::NOTHING,
+        "the open"
+    );
+    assert!(app.host.redo().unwrap().is_step());
+    assert_eq!(Present::of(&app, panel, source), Present::ALL);
+}
+
+#[test]
+fn the_app_hears_of_each_panel_in_a_window_the_shell_closes() {
+    let mut app = App::new("shell-panel-window", true);
+    let (key, panel, source) = opened_with_source(&mut app);
+    let close = ShellCall::CloseWindow(WindowId(key.0));
+    assert_eq!(act(&mut app, close), Ok(ShellCallAnswer::Done));
+    let effects = app.windows.take_shell_effects();
+    assert_eq!(
+        effects,
+        [panel_closed(key, panel)],
+        "the source is no panel"
+    );
+    assert!(app.host.graph().description(source).is_none());
+}
+
+#[test]
+fn a_panels_source_is_reached_through_its_window_with_no_charts_rules() {
+    let mut app = App::new("shell-panel-source", true);
+    let (key, _) = app.chart_window();
+    let panel = app.panel(key);
+    load_plugin(&mut app, "achart-plugin-sma");
+    let schema = app.host.schema_of("achart.sma").unwrap().defaults();
+    let source = app
+        .host
+        .add_node("achart.sma", schema.encode().unwrap(), YourDefaults::none())
+        .unwrap();
+    let open = |app: &mut App, target| {
+        let call = ShellCall::OpenSettings {
+            node: node_number(source),
+            target,
+            variant: SettingsVariant::All,
+            view: FormView::Full,
+        };
+        act(app, call).map_err(|error| error.kind)
+    };
+    assert_eq!(open(&mut app, SettingsTarget::Node), Err(ErrorKind::Denied));
+    let missing = Some(GraphOwner::Node(NodeId::from_index(99)));
+    assert!(app.host.set_owner(Subject::Node(source), missing).is_err());
+    let owner = Some(GraphOwner::Node(panel));
+    app.host.set_owner(Subject::Node(source), owner).unwrap();
+    assert_eq!(
+        open(&mut app, SettingsTarget::Node),
+        Ok(ShellCallAnswer::Done)
+    );
+    assert_eq!(
+        open(&mut app, SettingsTarget::Chart),
+        Err(ErrorKind::Malformed)
+    );
+
+    // A rule of the window reaches the panel's plugin there, and not the source.
+    let rule = LayerTarget {
+        plugin: "achart.sma".into(),
+        scope: TargetScope::Window(WindowId(key.0)),
+        variant: Variant::All,
+    };
+    let values = Settings::new().with("period", 7_i64);
+    app.host.set_settings_layer(&rule, &values).unwrap();
+    let period = |app: &App| {
+        let settings = &app.host.graph().description(source).unwrap().settings;
+        Settings::decode(settings).unwrap().get("period").cloned()
+    };
+    assert_ne!(period(&app), Some(Setting::Int(7)));
+    let everywhere = LayerTarget {
+        scope: TargetScope::Workspace,
+        ..rule
+    };
+    app.host.set_settings_layer(&everywhere, &values).unwrap();
+    assert_eq!(period(&app), Some(Setting::Int(7)));
 }
