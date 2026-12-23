@@ -80,27 +80,31 @@ The usual gap is the mean gap in the half of the rows, one after another, that t
 The plain mean would count a closed weekend between two days of one-minute bars, and a request for
 1,000 rows could bring 40,000. A single weekend always leaves a half without it. The median would
 count only the gaps inside bursts of trades, and requests would never get past the pause before a
-burst. Half of the rows hold some of those pauses. One gap alone says nothing, since it may be a
-weekend.
+burst. Half of the rows hold some of those pauses, unless one burst holds more than half of the rows.
+So the host has a second, wide gap for when the first finds nothing: the mean without the longest
+twentieth of the gaps. One gap alone says nothing, since it may be a weekend.
 
 A source answers with every row between the requested time and its first row. A longer request covers
-the earlier one's time again, and could bring all of its rows at once. So the host never asks for a
-longer time than the source's remaining room would fill at the usual gap.
+the earlier one's time again, and could bring all of its rows at once. So the host first
+asks for no longer than the source's remaining room would fill at the usual gap. Only if that brings
+nothing does it go on with 1,000 rows at the wide gap, up to the room there is.
 
-After an answer of fewer than 1,000 rows the next request keeps its length, so a market that closes
-each night costs a wait on the first night only. A fuller answer halves it.
+After an answer of 100 to 1,000 rows the next request keeps its length, so a market that closes each
+night costs a wait on the first night only. A fuller answer halves it, and a smaller one doubles it.
 
-A request goes to a node, not to one of its outputs, and brings rows on each. The host goes back from
-the first row of an output that a chart reads and starts before, the longest if there are several.
-It stays with that output until older rows come on it. The gap is that of the source's densest
-output, and the room is counted from its longest one, whether or not a chart reads them.
+A request goes to a node, not to one of its outputs, and brings rows on each. The host searches for the
+rows of each output that a chart reads and starts before, the longest first. When one has no more, it
+goes on with the next. A request that brings rows only on other outputs is followed by a longer one.
+Its length comes from the gap of the source's densest output, and the room is counted from its longest
+one, whether or not a chart reads them. If the source has trades and bars, and no trades come, the
+search goes on with the larger gaps, up to that of the bars.
 
-Rows that all have one time, such as a single bar, don't say how far apart others are, and neither do
+If almost all rows have one time, as a single bar does, they don't say how far apart others are, and neither do
 two bars. The first request then goes a 1024th of the way back to the chart's start, and each one
 after it four times as far. Once more rows say how far apart they are, the host starts again from
 1,000 rows.
 
-**One request at a time.** While the source's first row stays the same, the host asks again only
+**One request at a time.** Until a request brings older rows on some output, the host asks again only
 once all of these hold:
 
 - the source updated since the request;
@@ -108,8 +112,8 @@ once all of these hold:
 - 2 seconds have passed, by the times given to `Host::step`. A source waiting out its feed's rate
   limit has no call in flight, so the check above misses it.
 
-**When to stop.** Each request that brings nothing is followed by one for twice the time. Once a
-request went as far back as there is room for, the host takes the source to have no more rows. A
+**When to stop.** Each request that brings nothing is followed by a longer one. Once a request went as
+far back as there is room for at the largest gap, the host takes the output to have no more rows. A
 source that only logs a failed fetch looks the same, so if the user moves a chart further left a
 minute or more later, the host asks once more.
 
@@ -149,7 +153,7 @@ failed in its latest update doesn't count, since more rows can't hurt it.
 
 Panning left works in an app that calls `Windows::receive`, without a change to the app. An app that
 calls `receive_deferred` adds a call to `load_older_rows`. No ABI changes, and a source that ignores
-requests gets about six before the host stops. A request also wakes the source, so one that adds a row
+requests gets about six before the host stops, or a few more if its gaps differ a lot. A request also wakes the source, so one that adds a row
 on each update, as `RandomWalk` does, may add one early.
 
 How far back a chart goes depends on its indicators. The estimate can be too low for one whose
@@ -163,13 +167,15 @@ A gap longer than the time the room allows ends the search. With bars a second a
 are five and a half hours, so a chart of a market that closes overnight stops at the day's open
 unless the source looks further back itself. The closer a source is to the cap, the shorter its
 longest request, so the search can end at a weekend that an earlier request would have crossed. The
-same goes for a source that holds one burst of trades, whose rows say nothing of the pause before it.
+same goes for a source that holds little more than one burst of trades, whose rows say nothing of the
+pause before it.
 
 A source that always has a request open, such as one that polls its feed by HTTP and has the server
 hold each answer back, never looks done. It gets one request until its first row moves.
 
 The rows a request brings are an estimate. A source whose older rows are closer together than its
-newest ones sends more than the host counted on, and so does one that starts with one or two rows.
+newest ones sends more than the host counted on. So does one that starts with one or two rows, and one
+whose rows get dense again past a pause that only the wide gap crosses.
 
 The rows stay in memory until the source starts over. Dropping rows a chart no longer shows would
 need the source to load them again on the way back.

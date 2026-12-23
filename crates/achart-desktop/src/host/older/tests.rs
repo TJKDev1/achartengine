@@ -4,11 +4,12 @@ use std::net::TcpListener;
 use achart_abi::manifest::Permission;
 use achart_abi::{Settings, SettingsCodec};
 use achart_chart::testing;
-use achart_core::{Edge, HostEdit, NodeDescription, NodeId, Timestamp};
+use achart_core::{ChartId, Edge, HostEdit, NodeId, OutputPort, Timestamp};
+use achart_view::{ChartRange, Latest};
 
 use super::{
-    PluginCost, Request, RequestState, Shown, Source, Span, span_of_rows, span_without_gap,
-    usual_gap,
+    Gaps, Held, PluginCost, Request, RequestState, Search, Shown, Span, gaps_in, span_by_gaps,
+    span_without_gap,
 };
 use crate::host::tests::{add, host, no_settings, wake_and_step, wasm};
 use crate::net::{Network, Tuning, Wake};
@@ -99,7 +100,7 @@ fn a_page_leaves_the_indicators_behind_a_source_enough_fuel() {
     assert_eq!(measured.rows, 2_000, "the update that worked out every row");
     assert!(measured.fuel > 1_000_000, "{measured:?}");
     let mut asked_at = |fuel: u64| {
-        host.older.requests.clear();
+        host.older.asked.clear();
         host.older.costs.insert(
             sma,
             PluginCost {
@@ -124,7 +125,7 @@ fn a_page_leaves_the_indicators_behind_a_source_enough_fuel() {
         None,
         "fuel for 2,054 rows, so too few more to ask for"
     );
-    host.older.requests.clear();
+    host.older.asked.clear();
     host.graph_mut().remove(sma);
     assert_eq!(
         asked_from(&mut host, source),
@@ -190,34 +191,51 @@ fn rows_from(start: i64, count: i64, gap: i64) -> impl Iterator<Item = i64> {
 }
 
 #[test]
-fn the_usual_gap_is_that_of_the_densest_half_of_the_rows() {
+fn the_gaps_leave_out_a_weekend_and_count_the_pauses_between_trades() {
     let weekend = 40_000;
     let bursts = (0..10).flat_map(|burst| rows_from(burst * 10_000_000_000, 30, 1_000));
-    let cases: [(&str, Vec<i64>, Option<i128>); 9] = [
+    let gaps = |usual, wide| Some(Gaps { usual, wide });
+    let same = |gap| gaps(gap, gap);
+    let cases: [(&str, Vec<i64>, Option<Gaps>); 11] = [
         ("no rows", vec![], None),
         ("one row", vec![5], None),
         ("one gap, which may be a weekend", vec![0, weekend], None),
-        ("two gaps", vec![0, 10, 30], Some(10)),
-        ("a weekend first", vec![0, weekend, weekend + 10], Some(10)),
+        ("two gaps", vec![0, 10, 30], same(10)),
+        ("a weekend first", vec![0, weekend, weekend + 10], same(10)),
         (
             "a weekend in the middle",
             rows_from(0, 50, 10)
                 .chain(rows_from(weekend, 50, 10))
                 .collect(),
-            Some(10),
+            same(10),
         ),
         // 150 trades in a row take at least four pauses and 29 us.
-        ("bursts of 30 trades", bursts.collect(), Some(268_456_570)),
+        ("bursts of 30 trades", bursts.collect(), same(268_456_570)),
+        // The mean of 9 of its 10 gaps of 100 and its 10 of 1.
         (
-            "a burst at one time",
+            "a long burst",
+            rows_from(0, 11, 100)
+                .chain(rows_from(1_001, 10, 1))
+                .collect(),
+            gaps(1, 47),
+        ),
+        (
+            "a long burst at one time",
+            rows_from(0, 11, 100)
+                .chain(std::iter::repeat_n(1_000, 10))
+                .collect(),
+            same(47),
+        ),
+        (
+            "almost all at one time",
             std::iter::repeat_n(0, 40).chain([100]).collect(),
             None,
         ),
         ("all at one time", vec![7; 40], None),
     ];
-    for (case, times, gap) in cases {
+    for (case, times, expected) in cases {
         let times: Vec<Timestamp> = times.into_iter().map(Timestamp).collect();
-        assert_eq!(usual_gap(&times), gap, "{case}");
+        assert_eq!(gaps_in(&times), expected, "{case}");
     }
 }
 
@@ -228,12 +246,18 @@ fn a_span_grows_by_steps_up_to_its_limit() {
         from: Timestamp(from),
         at_limit,
     };
-    let by_gap = |step, room| span_of_rows(first, 10, step, room);
+    let by_gap = |step, room| span_by_gaps(first, &[10], step, room);
     assert_eq!(by_gap(0, 1_001), span(90_000, false), "a page");
     assert_eq!(by_gap(0, 1_000), span(90_000, true), "room for a page");
     assert_eq!(by_gap(0, 300), span(97_000, true), "room for less");
     assert_eq!(by_gap(2, 5_000), span(60_000, false), "four pages");
-    assert_eq!(by_gap(40, 5_000), span(50_000, true), "far more pages");
+    assert_eq!(by_gap(3, 5_000), span(50_000, true), "all the room");
+    assert_eq!(by_gap(40, 5_000), span(50_000, true), "no more than that");
+    let by_two = |step| span_by_gaps(first, &[10, 30], step, 2_500);
+    assert_eq!(by_two(2), span(75_000, false), "all the room by the first");
+    assert_eq!(by_two(3), span(70_000, false), "a page by the second");
+    assert_eq!(by_two(4), span(40_000, false), "two");
+    assert_eq!(by_two(5), span(25_000, true), "all the room by the second");
     let without_gap = |step| span_without_gap(first, step, Timestamp(100_000 - 10_240));
     assert_eq!(without_gap(0), span(99_990, false), "a 1024th");
     assert_eq!(without_gap(1), span(99_960, false), "four times as long");
@@ -247,51 +271,147 @@ fn a_span_grows_by_steps_up_to_its_limit() {
     );
 }
 
-/// A request at step 3 to no source, which updated since.
-fn request(by_gap: bool, at_limit: bool) -> Request {
-    let mut graph = achart_core::Graph::new();
-    let node = testing::rows(&mut graph, vec![0]).unwrap();
-    Request {
-        source: Source {
-            description: NodeDescription {
-                kind: "rows".into(),
-                settings: Vec::new(),
-                settings_version: 1,
-            },
-            meter: None,
-        },
-        port: node.output(0),
-        first: Timestamp(0),
-        shown: shown(node, -100),
-        span_step: 3,
-        rows: 1,
+/// A search whose latest request had the span of step 3.
+fn search(by_gap: bool, at_limit: bool) -> Search {
+    Search {
+        step: 3,
         by_gap,
         at_limit,
-        state: RequestState::Read(Timestamp(0)),
+        ended: None,
     }
 }
 
 #[test]
-fn the_next_span_is_longer_only_after_one_that_brought_nothing() {
-    let next = |request: &Request| request.next_span_step(Some(10));
-    assert_eq!(next(&request(true, false)), 4, "nothing came");
-    assert_eq!(next(&request(true, true)), 3, "it can't be longer");
-    let answered = Request {
-        state: RequestState::Answered(Timestamp(0)),
-        ..request(true, false)
+fn the_next_span_is_longer_after_one_that_brought_little() {
+    let at = Timestamp(7);
+    let answer = |state, came| Request {
+        state,
+        came,
+        found: true,
+        ..request(&[Some(0)])
     };
-    assert_eq!(next(&answered), 3, "rows came");
-    let by_time = request(false, true);
-    assert_eq!(next(&by_time), 0, "the gap is known now");
-    assert_eq!(request(false, false).next_span_step(None), 4, "it isn't");
+    let step = |search: Search, state, came| {
+        let after = search.after(&answer(state, came));
+        assert_eq!(after.ended, None);
+        after.step
+    };
+    let by_gap = search(true, false);
+    assert_eq!(step(by_gap, RequestState::Read(at), 0), 4, "nothing");
+    assert_eq!(step(by_gap, RequestState::Answered(at), 99), 4, "too few");
+    assert_eq!(step(by_gap, RequestState::Answered(at), 100), 3, "some");
+    assert_eq!(step(by_gap, RequestState::Answered(at), 999), 3, "some");
+    assert_eq!(step(by_gap, RequestState::Answered(at), 1_000), 2, "a page");
+    assert_eq!(step(by_gap, RequestState::Failed(at), 0), 3, "a failure");
+    let longest = search(true, true);
+    assert_eq!(step(longest, RequestState::Answered(at), 5), 3, "too few");
+    let by_time = search(false, true);
+    assert_eq!(step(by_time, RequestState::Answered(at), 5), 0, "any");
+    let elsewhere = Request {
+        found: false,
+        ..answer(RequestState::Answered(at), 5_000)
+    };
+    assert_eq!(by_gap.after(&elsewhere).step, 4, "on other outputs alone");
+    let ended = longest.after(&answer(RequestState::Read(at), 0));
+    let expected = Search {
+        ended: Some(at),
+        ..longest
+    };
+    assert_eq!(ended, expected, "the longest brought nothing");
+}
+
+/// A request to a source whose outputs held `firsts`, ten rows each.
+fn request(firsts: &[Option<i64>]) -> Request {
+    let mut graph = achart_core::Graph::new();
+    let node = testing::rows(&mut graph, vec![0]).unwrap();
+    Request {
+        port: node.output(0),
+        shown: shown(node, -100),
+        held: held(firsts, 10),
+        came: 0,
+        found: false,
+        state: RequestState::Sent,
+    }
+}
+
+fn held(firsts: &[Option<i64>], rows: usize) -> Vec<Held> {
+    let first = |&first: &Option<i64>| Held {
+        first: first.map(Timestamp),
+        rows,
+    };
+    firsts.iter().map(first).collect()
 }
 
 #[test]
-fn an_answer_of_a_page_shortens_the_next_span() {
-    let by_gap = request(true, false);
-    assert_eq!(by_gap.step_after_answer(1_000), 2, "a page");
-    assert_eq!(by_gap.step_after_answer(999), 3, "less than a page");
-    assert_eq!(request(false, false).step_after_answer(5), 0, "a new unit");
+fn rows_on_any_output_answer_a_request() {
+    // Charts read the first two outputs of three.
+    let mut request = request(&[Some(50), Some(80), Some(90)]);
+    let node = request.port.node;
+    request.shown.starts.insert(node.output(1), Timestamp(0));
+    // Whether the source got older rows, and whether it lost some.
+    let cases = [
+        ([Some(50), Some(80), Some(90)], (false, false)),
+        ([Some(50), Some(79), Some(90)], (true, false)),
+        ([Some(50), Some(80), Some(89)], (true, false)),
+        ([Some(49), Some(81), Some(90)], (true, true)),
+        ([Some(50), None, Some(90)], (false, true)),
+        ([Some(50), Some(80), Some(91)], (false, false)),
+        ([Some(50), Some(80), None], (false, false)),
+    ];
+    for (now, expected) in cases {
+        let now = held(&now, 10);
+        let found = (request.got_older(&now), request.lost_rows(&now));
+        assert_eq!(found, expected, "{now:?}");
+    }
+}
+
+#[test]
+fn an_answer_in_parts_counts_as_one() {
+    let mut request = request(&[Some(50), Some(80)]);
+    let mut part = held(&[Some(40), Some(80)], 14);
+    part[1].rows = 10;
+    request.note_rows(&part);
+    assert_eq!((request.came, request.found), (4, true));
+    assert!(!request.got_older(&part));
+    request.note_rows(&held(&[Some(30), Some(80)], 25));
+    assert_eq!(request.came, 15, "since the request");
+    assert!(request.found);
+    let mut other = self::request(&[Some(50), Some(80)]);
+    other.note_rows(&held(&[Some(50), Some(70)], 14));
+    assert_eq!((other.came, other.found), (4, false), "on the other output");
+}
+
+#[test]
+fn a_chart_pans_on_when_it_shows_earlier_times_in_another_range() {
+    let request = request(&[Some(0)]);
+    let node = request.port.node;
+    let shown_in_range = |from| Shown {
+        ranges: BTreeMap::from([(
+            ChartId(0),
+            ChartRange::Latest(Latest::new(1.0, 0.0).unwrap()),
+        )]),
+        ..shown(node, from)
+    };
+    assert!(request.was_panned_on(&shown_in_range(-101)));
+    assert!(!request.was_panned_on(&shown_in_range(-100)), "as early");
+    assert!(!request.was_panned_on(&shown(node, -101)), "the same range");
+}
+
+#[test]
+fn the_longest_output_a_chart_starts_before_is_searched_first() {
+    let mut host = host(&empty_folder("older-order"));
+    let mut add = |times| testing::rows(host.graph_mut(), times).unwrap().output(0);
+    let ports: [OutputPort; 4] = [
+        add(vec![10, 20]),
+        add(vec![10, 20, 30]),
+        add(vec![0, 10, 20, 30]),
+        add(vec![]),
+    ];
+    host.step(Timestamp(0)).unwrap();
+    let shown = Shown {
+        starts: ports.map(|port| (port, Timestamp(0))).into(),
+        ranges: BTreeMap::new(),
+    };
+    assert_eq!(host.ports_to_search(&shown), [ports[1], ports[0]]);
 }
 
 #[test]
