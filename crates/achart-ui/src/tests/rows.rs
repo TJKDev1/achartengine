@@ -254,17 +254,19 @@ impl Rows for Switches {
     }
 }
 
-fn switches() -> Panel<()> {
+fn switches(selected: Option<usize>) -> Panel<Option<usize>> {
     Panel::new(
-        (),
-        |()| Widget::list(Key(1), "Settings", &Switches, None, Message::Selected),
-        |(), _| {},
+        selected,
+        |selected: &Option<usize>| {
+            Widget::list(Key(1), "Settings", &Switches, *selected, Message::Selected)
+        },
+        |_, _| {},
     )
 }
 
 #[test]
 fn a_switch_at_a_rows_end_draws_as_a_checkbox_switch_and_reads_as_checked() {
-    let commands = render(&switches().view().commands);
+    let commands = render(&switches(None).view().commands);
     // A switch is twice a line wide at the row's end: 292 - 24 = 268. On fills the track in
     // the accent; off fills it in the track colour and outlines it.
     assert!(
@@ -273,7 +275,15 @@ fn a_switch_at_a_rows_end_draws_as_a_checkbox_switch_and_reads_as_checked() {
             && commands.contains("outline Border/ThinLineWidth 268,24 24x12"),
         "{commands}"
     );
-    let tree = switches().tree();
+    let selected = render(&switches(Some(1)).view().commands);
+    assert!(
+        selected.contains("fill Accent 268,4 24x12")
+            && selected.contains("fill Track+1 268,24 24x12")
+            && selected.contains("outline Border+1/ThinLineWidth 268,24 24x12")
+            && selected.contains("text \"Grid\" 8,33 12px SelectedRowText"),
+        "on the selected row's fill, a step up: {selected}"
+    );
+    let tree = switches(None).tree();
     let checked: Vec<(Option<bool>, &str)> = tree
         .children
         .iter()

@@ -244,6 +244,9 @@ const COLOURFUL: f64 = 0.04;
 /// each other and from every visible colour on steps 0 to 3, and a colourful live mark at least
 /// [`LEAST_MARK_HUE`] from every colourful hue (ADR 0061). A grey live mark has no hue to
 /// compare. `color` gives a token's colour on a step.
+///
+/// Paper may lie close to a control's outline. Both are greys between the surfaces and the text,
+/// where an outline at 3 to 1 leaves no room for a third, and paper is a filled, labelled mark.
 pub(super) fn marks_apart(color: impl Fn(ColorToken, u8) -> Color) -> bool {
     let live = color(ColorToken::Live, 0).to_oklab();
     let paper = color(ColorToken::Paper, 0).to_oklab();
@@ -262,7 +265,8 @@ pub(super) fn marks_apart(color: impl Fn(ColorToken, u8) -> Color) -> bool {
                 continue;
             }
             let other = raw.to_oklab();
-            if !far(live, other) || !far(paper, other) {
+            let outline = matches!(token, ColorToken::Border | ColorToken::SelectedOptionEdge);
+            if !far(live, other) || (!outline && !far(paper, other)) {
                 return false;
             }
             if let Some(live_lch) = live_hue {

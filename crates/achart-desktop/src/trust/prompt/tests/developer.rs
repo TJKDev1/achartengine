@@ -17,7 +17,7 @@ use crate::grants_file::Approval;
 use crate::install::Replaces;
 use crate::install::fixtures::{FEED_2, PLAIN, TRADER, encoded, plugin};
 use crate::trust::Screen;
-use crate::trust::layout::tests::{assert_draws_trust_mark, center_of, measure, texts};
+use crate::trust::layout::tests::{assert_draws_trust_mark, center_of, measure, on_panel, texts};
 use crate::trust::mark::TrustMark;
 
 fn from_tool(manifest: &[u8], tool: &str) -> PermissionPrompt {
@@ -277,7 +277,7 @@ fn label_colors(screen: &Screen, label: &str) -> Vec<Paint> {
 #[test]
 fn the_controls_are_drawn_disabled_until_the_delay_passes() {
     let theme = Theme::default();
-    let faint = Paint::Token(ColorToken::TextFaint);
+    let faint = on_panel(ColorToken::TextFaint);
     let mut prompt = from_tool(&encoded!(FEED_2), "tool");
 
     let early = prompt.draw(&theme, window(), measure());

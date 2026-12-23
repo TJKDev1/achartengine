@@ -61,7 +61,7 @@ pub struct Theme {
     table: TokenMap<Resolved>,
     /// Where each value in `table` came from.
     origins: TokenMap<Origin>,
-    /// Each surface-relative token's values on steps 1 to [`Theme::TOP_STEP`] of the ladder.
+    /// Each surface-relative token's values on steps 1 to 4 of the ladder.
     /// `table` holds its value on step 0.
     raised: TokenMap<Vec<Resolved>>,
     /// What resolving `layers` found wrong.
@@ -250,9 +250,10 @@ impl Theme {
     /// The colour to draw `paint` in, on step `step` of the ladder of surfaces: 0 for a chart on
     /// the background, 1 for one on a panel, and so on up to [`Theme::TOP_STEP`]; a higher step
     /// draws as [`Theme::TOP_STEP`]. A colour written in terms of `{surface}` follows the step;
-    /// any other is the same on every step.
+    /// any other is the same on every step. [`Paint::Raised`] reaches step 4, one above the top.
     #[must_use]
     pub fn paint(&self, paint: Paint, step: u8) -> Color {
+        let step = step.min(Self::TOP_STEP);
         match paint {
             Paint::Color(color) => color,
             Paint::Token(token) => self.color_on(token, step),
@@ -264,9 +265,9 @@ impl Theme {
         }
     }
 
-    /// The colour of `token` on step `step` of the ladder, at most [`Theme::TOP_STEP`].
+    /// The colour of `token` on step `step` of the ladder, at most step 4.
     fn color_on(&self, token: ColorToken, step: u8) -> Color {
-        let raised = usize::from(step.min(Self::TOP_STEP))
+        let raised = usize::from(step.min(Self::TOP_STEP + 1))
             .checked_sub(1)
             .and_then(|index| self.raised.get(token.into())?.get(index));
         match raised {

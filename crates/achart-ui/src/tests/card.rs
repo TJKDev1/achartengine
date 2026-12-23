@@ -7,6 +7,7 @@ use achart_draw::input::{Button as MouseButton, Input, NamedKey, PointerAction, 
 use achart_draw::theme::LengthToken;
 use achart_draw::{Command, Rect};
 
+use super::looks::render;
 use super::{flat, rect};
 use crate::testing::{
     HalfEm, Message, commit, key, lengths, moved, pointer, press, release, right_press, touch,
@@ -94,6 +95,27 @@ fn a_cards_focus_ring_lies_in_its_padding() {
     };
     assert_eq!((offset.x, offset.y), (110.0, 84.0));
     assert_eq!((rect.width, rect.height), (62.0, 52.0));
+}
+
+#[test]
+fn a_card_and_its_dropdowns_list_are_on_the_step_of_popovers() {
+    let mut card = opened();
+    let down = input(&mut card, &press(120.0, 125.0));
+    let up = input(&mut card, &release(120.0, 125.0));
+    assert!(down.closed.is_none() && up.closed.is_none());
+    let frame = view(&mut card, rect(100.0, 50.0, 40.0, 20.0), ROOM);
+    let looks = render(&frame.commands);
+    assert_eq!(
+        looks.matches(" surface+2 ").count(),
+        2,
+        "the card and the list: {looks}"
+    );
+    assert_eq!(
+        looks.matches("outline Border+2/").count(),
+        3,
+        "the button, the dropdown and the list: {looks}"
+    );
+    assert!(!looks.contains("outline Border/"), "{looks}");
 }
 
 #[test]

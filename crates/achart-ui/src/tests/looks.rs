@@ -400,14 +400,14 @@ fn buttons_stand_out_by_their_kind_and_go_faint_when_disabled() {
         |text "Go" 8,41 12px Text/Text
         |fill Hover 0,56 28x20
         |text "Go" 8,69 12px Text/Text
-        |outline TextFaint/ThinLineWidth 0,84 28x20
+        |outline Divider/ThinLineWidth 0,84 28x20
         |text "Go" 8,97 12px TextFaint/Text
-        |outline TextFaint/ThinLineWidth 0,112 28x20
+        |outline Divider/ThinLineWidth 0,112 28x20
         |text "Go" 8,125 12px TextFaint/Text
         |text "Go" 8,153 12px TextFaint/Text
         |outline Down/ThinLineWidth 0,168 28x20
         |text "Go" 8,181 12px DownText/Text
-        |outline TextFaint/ThinLineWidth 0,196 28x20
+        |outline Divider/ThinLineWidth 0,196 28x20
         |text "Go" 8,209 12px TextFaint/Text
         "#,
     );
@@ -443,7 +443,7 @@ fn a_button_that_is_on_looks_like_a_selected_option() {
         |fill SelectedOption 0,0 28x20
         |outline SelectedOptionEdge/ThinLineWidth 0,0 28x20
         |text "Go" 8,13 12px SelectedOptionText/Text
-        |outline TextFaint/ThinLineWidth 0,28 28x20
+        |outline Divider/ThinLineWidth 0,28 28x20
         |text "Go" 8,41 12px TextFaint/Text
         "#,
     );
@@ -467,7 +467,7 @@ fn the_theme_can_underline_only_the_enabled_on_button() {
         |text "Go" 8,13 12px Text/Text
         |fill SelectedOptionUnderline 0,46 28x2
         |text "Go" 8,41 12px SelectedOptionText/Text
-        |outline TextFaint/ThinLineWidth 0,56 28x20
+        |outline Divider/ThinLineWidth 0,56 28x20
         |text "Go" 8,69 12px TextFaint/Text
         "#,
     );
@@ -602,7 +602,7 @@ fn checkboxes_and_switches_show_their_state() {
         |fill Track 0,100 24x12
         |fill TextFaint 14,102 8x8
         |text "On" 28,109 12px TextFaint/Text
-        |outline TextFaint/ThinLineWidth 0,120 12x12
+        |outline Divider/ThinLineWidth 0,120 12x12
         |text "On" 16,129 12px TextFaint/Text
         "#,
     );
@@ -667,7 +667,7 @@ fn a_swatch_fills_its_square_with_its_colour() {
         |text "Series 2" 16,9 12px Text/Text
         |outline Focus/FocusWidth 0,0 64x12
         |fill Series2 0,20 12x12
-        |outline Border/ThinLineWidth 0,20 12x12
+        |outline Divider/ThinLineWidth 0,20 12x12
         |text "Series 2" 16,29 12px TextFaint/Text
         "#,
     );
@@ -722,7 +722,7 @@ fn a_swatch_field_shows_its_colour_its_name_and_an_arrow() {
         |text "Up" 24,13 12px Text/Text
         |line TextMuted/ThinLineWidth 73,8 77,12 81,8
         |outline Focus/FocusWidth 0,0 89x20
-        |outline TextFaint/ThinLineWidth 0,28 120x20
+        |outline Divider/ThinLineWidth 0,28 120x20
         |fill Series2 4,32 12x12
         |outline Hover/ThinLineWidth 4,32 12x12
         |text "Selected row" 24,41 12px TextFaint/Text
@@ -968,7 +968,7 @@ fn a_dropdown_shows_its_choice_and_an_arrow() {
         |outline Border/ThinLineWidth 0,0 58x20
         |text "open" 8,13 12px Text/Text
         |line TextMuted/ThinLineWidth 42,8 46,12 50,8
-        |outline TextFaint/ThinLineWidth 0,28 58x20
+        |outline Divider/ThinLineWidth 0,28 58x20
         |text "open" 8,41 12px TextFaint/Text
         |line TextMuted/ThinLineWidth 42,36 46,40 50,36
         "#,
@@ -1013,7 +1013,7 @@ fn a_disabled_segmented_control_draws_its_options_faint() {
         r#"
         |fill Track 0,0 44x20
         |fill SelectedOption 0,0 22x20
-        |outline SelectedOptionEdge/ThinLineWidth 0,0 22x20
+        |outline Divider/ThinLineWidth 0,0 22x20
         |text "a" 8,13 12px TextFaint/Selected
         |text "b" 30,13 12px TextFaint/Text
         "#,
@@ -1046,7 +1046,7 @@ fn a_text_field_clips_its_text_and_draws_the_selection_and_caret_while_focused()
         |  text "abc" 8,13 12px Text/Text
         |  fill Text 26,4 1x12
         |outline Focus/FocusWidth 0,0 300x20
-        |outline TextFaint/ThinLineWidth 0,28 300x20
+        |outline Divider/ThinLineWidth 0,28 300x20
         |clip 4,28 292x20 by 0,0
         |  text "off" 8,41 12px TextFaint/Text
         "#,
@@ -1089,7 +1089,7 @@ fn a_number_field_is_one_outline_round_its_buttons_number_and_unit() {
         |lines TextFaint/ThinLineWidth 3.5,38-12.5,38
         |lines TextFaint/ThinLineWidth 58.5,38-67.5,38 63,33.5-63,42.5
         |lines Divider/ThinLineWidth 16,28-16,48 55,28-55,48
-        |outline TextFaint/ThinLineWidth 0,28 71x20
+        |outline Divider/ThinLineWidth 0,28 71x20
         |clip 29,28 24x20 by 0,0
         |  text "2.5" 33,41 12px TextFaint/Text
         "#,
@@ -1412,7 +1412,7 @@ mod shortcuts {
         let mut panel = fixed(|| remove(ButtonIcon::Before(Icon::PLUS), "⌘⌫", None));
         let full = render(&panel.view().commands);
         assert!(
-            full.contains("outline TextFaint/ThinLineWidth 0,0 88x20"),
+            full.contains("outline Divider/ThinLineWidth 0,0 88x20"),
             "{full}"
         );
         assert!(full.contains(r#"text "Remove" 28,13 12px TextFaint/Text"#));
@@ -1432,7 +1432,7 @@ mod shortcuts {
         let mut empty = fixed(|| remove(ButtonIcon::None, "", None));
         let expected = lines(
             r#"
-            |outline TextFaint/ThinLineWidth 0,0 52x20
+            |outline Divider/ThinLineWidth 0,0 52x20
             |text "Remove" 8,13 12px TextFaint/Text
         "#,
         );
@@ -1440,7 +1440,7 @@ mod shortcuts {
         let mut icon = fixed(|| remove(ButtonIcon::Only(Icon::PLUS), "⌘⌫", None));
         let drawn = render(&icon.view().commands);
         assert!(
-            drawn.contains("outline TextFaint/ThinLineWidth 0,0 20x20"),
+            drawn.contains("outline Divider/ThinLineWidth 0,0 20x20"),
             "{drawn}"
         );
         assert!(!drawn.contains("text "));

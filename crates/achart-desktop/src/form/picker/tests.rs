@@ -325,7 +325,10 @@ fn a_series_default_leaves_one_row_of_colours() {
 fn only_the_colour_in_use_has_a_tick() {
     let ticks = |value| {
         let mut app = open(value);
-        let ink = app.theme.ink_on(Paint::from_setting(value).unwrap(), 0);
+        let mut ink = app.theme.ink_on(Paint::from_setting(value).unwrap(), 0);
+        if let Paint::Token(token) = ink {
+            ink = Paint::Raised(token, 2);
+        }
         leaves(&app.draw().commands)
             .into_iter()
             .filter(|command| {
@@ -535,7 +538,7 @@ fn only_the_picker_shows_focus_while_it_is_open() {
             .into_iter()
             .filter(|command| {
                 matches!(command, Command::Polyline { stroke, .. }
-                    if stroke.color == Paint::Token(ColorToken::Focus))
+                    if matches!(stroke.color, Paint::Raised(ColorToken::Focus, _)))
             })
             .count()
     };

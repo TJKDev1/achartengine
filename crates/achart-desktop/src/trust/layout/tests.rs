@@ -9,7 +9,9 @@ use achart_frontend_wgpu::TextMeasurer;
 use achart_view::{ControlId, HitShape, Shape, Target};
 
 use super::super::mark::TrustMark;
-use super::{ButtonKind, Laid, MORE_BELOW, Panel, Row, Screen, Tone, button_row, scroll_by};
+use super::{
+    ButtonKind, Laid, MORE_BELOW, Panel, Row, SURFACE_STEP, Screen, Tone, button_row, scroll_by,
+};
 use crate::LogicalSize;
 
 /// The renderer's measurer, which shapes with the font the window draws with.
@@ -63,6 +65,11 @@ pub(crate) fn texts(screen: &Screen) -> Vec<&str> {
         .collect()
 }
 
+/// `token` as a finished screen draws it, on the step of its panel.
+pub(crate) const fn on_panel(token: ColorToken) -> Paint {
+    Paint::Raised(token, SURFACE_STEP)
+}
+
 /// Whether every colour and line width in `screen` is a theme token, so a theme restyles all
 /// of it. Text sizes are pixels, which the layout read from the theme's lengths when it
 /// measured the text.
@@ -74,12 +81,12 @@ pub(crate) fn all_tokens(screen: &Screen) -> bool {
             | Command::FillTriangles { color, .. }
             | Command::Text { color, .. }
             | Command::Shadow { color, .. } => {
-                matches!(color, Paint::Token(_) | Paint::Raised(..))
+                matches!(color, Paint::Raised(..) | Paint::Surface(_))
             }
             Command::Segments { stroke, .. }
             | Command::Polyline { stroke, .. }
             | Command::StrokeRects { stroke, .. } => {
-                matches!(stroke.color, Paint::Token(_) | Paint::Raised(..))
+                matches!(stroke.color, Paint::Raised(..))
                     && matches!(stroke.width, Length::Token(_))
             }
             Command::Clip { .. } => true,
@@ -335,7 +342,7 @@ fn blocks(screen: &Screen) -> usize {
         .iter()
         .filter(|command| {
             matches!(command, Command::FillRects { color, .. }
-                if *color == Paint::Token(ColorToken::Text))
+                if *color == on_panel(ColorToken::Text))
         })
         .count()
 }
@@ -418,13 +425,13 @@ pub(crate) fn assert_draws_trust_mark(
         matches!(
             command,
             Command::StrokeRects { stroke, rects }
-                if stroke.color == Paint::Token(ColorToken::Border)
+                if stroke.color == on_panel(ColorToken::Border)
                     && stroke.width == Length::Token(LengthToken::ThinLineWidth)
                     && rects.contains(&badge_rect)
         ) || matches!(
             command,
             Command::Polyline { stroke, points }
-                if stroke.color == Paint::Token(ColorToken::Border)
+                if stroke.color == on_panel(ColorToken::Border)
                     && bounds(points.iter().copied()) == badge_rect
         )
     });
@@ -445,7 +452,7 @@ pub(crate) fn assert_draws_trust_mark(
         "{case}: symbol contrast {text_contrast} < 4.5"
     );
     let border_contrast = theme
-        .color(ColorToken::Border)
+        .paint(on_panel(ColorToken::Border), Theme::BACKGROUND_STEP)
         .contrast(theme.color(ColorToken::Surface1));
     assert!(
         border_contrast >= 3.0,
@@ -827,17 +834,17 @@ fn lays_out_by_the_lengths(theme: &Theme) {
         (ControlId(2), "Yes", ButtonKind::Primary),
     ]);
     let text = |color: &str, x: &str, y: &str, content: &str| {
-        format!("text Token({color}) Pixels(12.0) {x},{y} {content}")
+        format!("text Raised({color}, 1) Pixels(12.0) {x},{y} {content}")
     };
     let outline = |x0: &str, y0: &str, x1: &str, y1: &str| {
-        format!("line Token(Border) {x0},{y0} {x1},{y0} {x1},{y1} {x0},{y1} {x0},{y0}")
+        format!("line Raised(Border, 1) {x0},{y0} {x1},{y0} {x1},{y1} {x0},{y1} {x0},{y0}")
     };
     let expected = [
-        "fill Token(Surface1) 16.0 16.0 368.0 268.0".to_owned(),
+        "fill Surface(1) 16.0 16.0 368.0 268.0".to_owned(),
         outline("16.0", "16.0", "384.0", "284.0"),
         // The toggle: a ticked box, its label on two lines, and its state at the right.
-        "fill Token(Accent) 32.0 32.0 12.0 12.0".to_owned(),
-        "line Token(OnAccent) 35.0,38.0 37.0,40.2 41.0,35.8".to_owned(),
+        "fill Raised(Accent, 1) 32.0 32.0 12.0 12.0".to_owned(),
+        "line Raised(OnAccent, 1) 35.0,38.0 37.0,40.2 41.0,35.8".to_owned(),
         text(
             "Text",
             "48.0",
@@ -849,15 +856,15 @@ fn lays_out_by_the_lengths(theme: &Theme) {
         // The detail, in line with the label.
         text("TextMuted", "48.0", "65.0", "Under it"),
         // A gap, then a row of buttons in the column.
-        "stroke Token(Border) 32.0 76.0 28.0 28.0".to_owned(),
+        "stroke Raised(Border, 1) 32.0 76.0 28.0 28.0".to_owned(),
         text("Text", "40.0", "93.0", "Go"),
-        "stroke Token(Border) 68.0 76.0 28.0 28.0".to_owned(),
+        "stroke Raised(Border, 1) 68.0 76.0 28.0 28.0".to_owned(),
         text("Text", "76.0", "93.0", "Re"),
         text("DownText", "32.0", "113.0", "After"),
         // The footer's buttons, right-aligned.
-        "stroke Token(Border) 298.0 240.0 28.0 28.0".to_owned(),
+        "stroke Raised(Border, 1) 298.0 240.0 28.0 28.0".to_owned(),
         text("Text", "306.0", "257.0", "No"),
-        "fill Token(Accent) 334.0 240.0 34.0 28.0".to_owned(),
+        "fill Raised(Accent, 1) 334.0 240.0 34.0 28.0".to_owned(),
         text("OnAccent", "342.0", "257.0", "Yes"),
         "control Control(ControlId(5)) 32.0 32.0 278.0 24.0".to_owned(),
         "control Control(ControlId(6)) 32.0 76.0 28.0 28.0".to_owned(),
@@ -1040,7 +1047,7 @@ fn trust_mark_stands_at_the_start_of_the_heading_and_aligns_baselines() {
         "badge fill rect: {lines:?}"
     );
     assert!(
-        lines.contains(&"stroke Token(Border) 32.0 32.0 18.0 18.0".to_owned()),
+        lines.contains(&"stroke Raised(Border, 1) 32.0 32.0 18.0 18.0".to_owned()),
         "badge border rect: {lines:?}"
     );
     assert!(
@@ -1051,13 +1058,13 @@ fn trust_mark_stands_at_the_start_of_the_heading_and_aligns_baselines() {
         "badge symbol centred with matching baseline: {lines:?}"
     );
     assert!(
-        lines.contains(&"text Token(Text) Pixels(14.0) 58.0,44.5 Confirm".to_owned()),
+        lines.contains(&"text Raised(Text, 1) Pixels(14.0) 58.0,44.5 Confirm".to_owned()),
         "heading shifted right with matching baseline: {lines:?}"
     );
     // Body sits `SmallSpace` (4 px) below the 18 px badge: top = 32 + 18 + 4 = 54,
     // TextMd = 12 (ascent 9) -> baseline = 63.0.
     assert!(
-        lines.contains(&"text Token(Text) Pixels(12.0) 32.0,63.0 Body".to_owned()),
+        lines.contains(&"text Raised(Text, 1) Pixels(12.0) 32.0,63.0 Body".to_owned()),
         "body starts below header plus small space: {lines:?}"
     );
 
@@ -1066,7 +1073,7 @@ fn trust_mark_stands_at_the_start_of_the_heading_and_aligns_baselines() {
     plain.heading("Confirm");
     let plain_lines = layout(&plain.finish(&[(ControlId(1), "OK", ButtonKind::Primary)]));
     assert!(
-        plain_lines.contains(&"text Token(Text) Pixels(14.0) 32.0,42.5 Confirm".to_owned()),
+        plain_lines.contains(&"text Raised(Text, 1) Pixels(14.0) 32.0,42.5 Confirm".to_owned()),
         "no gap when trust mark is None: {plain_lines:?}"
     );
 
@@ -1083,7 +1090,7 @@ fn trust_mark_stands_at_the_start_of_the_heading_and_aligns_baselines() {
         "wide badge stretches horizontally: {wide_lines:?}"
     );
     assert!(
-        wide_lines.contains(&"text Token(Text) Pixels(14.0) 69.0,44.5 Title".to_owned()),
+        wide_lines.contains(&"text Raised(Text, 1) Pixels(14.0) 69.0,44.5 Title".to_owned()),
         "heading shifts past wide badge + gap: {wide_lines:?}"
     );
 }

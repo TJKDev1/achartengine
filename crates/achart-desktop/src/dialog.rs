@@ -8,7 +8,6 @@
 use std::collections::VecDeque;
 use std::fmt;
 
-use achart_draw::Rect;
 use achart_draw::input::{
     Button, Input, Key, KeyEvent, KeyState, NamedKey, PointerAction, PointerEvent, TouchEvent,
     TouchPhase,
@@ -16,6 +15,7 @@ use achart_draw::input::{
 use achart_draw::semantic::Role;
 use achart_draw::text::Measure;
 use achart_draw::theme::{ColorToken, LengthToken, Lengths, Theme};
+use achart_draw::{Paint, Rect, raise};
 use achart_ui::{Area, ButtonKind, Gap, Stack, TextStyle, Ui, Widget};
 use achart_view::{ControlId, HitShape, Shape, Target};
 
@@ -25,6 +25,8 @@ use crate::trust::{Screen, Span, fill, outline, translated, visit};
 /// The widest a dialog gets, in pixels: narrower than the trust screens' 640, so it can't pass
 /// for one.
 const MAX_WIDTH: f32 = 400.0;
+/// The step of the ladder of surfaces a dialog is on.
+const SURFACE_STEP: u8 = 3;
 /// What a window too small for the dialog shows in its place.
 const TOO_SMALL: &str = "Make the window larger to see this";
 /// A width wider than any window, for the note laid out on one line.
@@ -654,12 +656,13 @@ fn lay_out(
         width,
         height,
     };
-    commands.push(fill(card, ColorToken::Surface3));
+    commands.push(fill(card, Paint::Surface(0)));
     commands.push(outline(card, ColorToken::Border));
     let at = (card.x + padding, card.y + padding);
     commands.extend(translated(body.commands, at.0, at.1));
     let buttons = shift(buttons, at.0, at.1 + body.height + gap);
     commands.extend(buttons.commands);
+    raise(&mut commands, SURFACE_STEP);
     let controls = buttons
         .controls
         .into_iter()
@@ -782,9 +785,10 @@ fn too_small_screen(
         height: (note.height + 2.0 * margin).min(window.height),
     };
     let top = ((card.height - note.height) / 2.0).max(0.0);
-    commands.push(fill(card, ColorToken::Surface3));
+    commands.push(fill(card, Paint::Surface(0)));
     commands.push(outline(card, ColorToken::Border));
     commands.extend(translated(note.commands, margin, top));
+    raise(&mut commands, SURFACE_STEP);
     Screen {
         commands,
         controls: Vec::new(),

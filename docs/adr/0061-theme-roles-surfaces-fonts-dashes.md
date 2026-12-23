@@ -139,7 +139,7 @@ list on that step. The title bar's content is drawn on step 1 over `color.chrome
 token on the list's step, so the same panel draws correctly in a docked pane and in a popover.
 `Paint::Raised(token, n)` resolves it `n` steps higher, for a part of the list that is itself
 raised, such as a menu a panel draws over its own content. `Paint::Surface(n)` is the surface
-itself, `n` steps above the list's, which is how a panel fills such a menu. Both stop at step 3,
+itself, `n` steps above the list's, which is how a panel fills such a menu. It stops at step 3,
 so a menu a panel draws in a dialog shares the dialog's surface and stands apart by its border. Plugin tokens may be surface-relative too, and their `Paint` variant carries `n` the
 same way.
 
@@ -187,7 +187,7 @@ Consequences).
 |---|---|---|
 | `bg`, `surface`, `surface-raised` | `color.background`, `color.surface-1`, `color.surface-2` | The ladder |
 | `divider` | `color.divider` (new, surface-relative) | `mix({surface}, {color.text}, d)`, with `d` fitted to 1.2:1 against the surface |
-| `control-border` | `color.border` | Refitted to reach 3:1 on steps 0 to 4 |
+| `control-border` | `color.border` | Surface-relative and 3:1 on steps 0 to 4 (amended below) |
 | `text-muted` | `color.text-muted` | Refitted to reach 4.5:1 on steps 0 to 4 |
 | `scrim` | `color.scrim` (new) | `alpha(#000000, 0.4)` in light mode, `alpha(#000000, 0.6)` in dark |
 | `text-faint` | `color.text-faint` (new) | Fitted between `color.text-muted` and the canvas; for disabled controls only, 3:1 on steps 0 to 4 |
@@ -401,3 +401,25 @@ colour, which the host resolves after the plugin has drawn.
   fills for a few dozen bytes, so a list of thousands would stall the frame.
 - Inspect never finds a shadow: a user pointing at one means the surface above it or what lies
   under it.
+
+## Amendment: the border depends on the surface (#919)
+
+`color.border` was one colour at 3:1 on step 4, where the least contrast is left. On the lower steps
+it was much stronger than that: 6.2:1 on the plugin manager's card in AChart's dark theme, where the
+outlines of the buttons stood out more than the names beside them.
+
+- `color.border` is now `mix({surface}, {color.text}, b * {knob.contrast})`, as `color.divider` is.
+  `b` is 0.52 in light mode, which gives the designs' 4:1, and 0.55 in dark mode, the least that
+  reaches 3:1 on step 4 with the base's dim ink. A theme with a brighter ink can go lower.
+- The contrast check measures the border of each step, 0 to 4, on that step. For something drawn on
+  a selected row or a track of step 3, `Paint::Raised` reaches step 4. `Paint::Surface` and a draw
+  list still stop at step 3.
+- A host that draws a raised panel of its own into the window's draw list, such as a trust screen or
+  a dialog, raises the panel's commands to its step with `achart_draw::raise`. Every
+  surface-relative colour in it follows, so a segmented control's track shows there too.
+- A disabled control's outline is `color.divider`. It was `color.text-faint`, which is now stronger
+  than the border of an enabled one.
+- `color.paper` may lie closer than 0.1 in OKLab to `color.border` and `color.selected-option-edge`.
+  The borders of a dark theme's five steps take up the greys between its surfaces and its text, so
+  no grey is left that is 0.1 from all of them. A control's thin outline doesn't look like the
+  filled mark with its label. `color.live` still keeps its distance from both.

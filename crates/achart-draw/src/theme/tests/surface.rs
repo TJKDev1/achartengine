@@ -89,6 +89,12 @@ fn surface_references_follow_the_step_drawn_on() {
         top,
         "raised past the top"
     );
+    let below = layer("below", &[(GRID, "{surface}")]);
+    let theme = Theme::from_layers(Mode::Dark, vec![below]);
+    let grid = |raise, step| theme.paint(Paint::Raised(ColorToken::Grid, raise), step);
+    assert_eq!(grid(1, 3), top, "on a selected row of step 3");
+    assert_eq!(grid(1, u8::MAX), top, "a list's own step stops at 3");
+    assert_eq!(grid(0, 4), surface(&theme, 3), "so nothing is drawn on 4");
     // A colour written without `{surface}` is the same on every step.
     let text = theme.color(ColorToken::Text);
     for step in 0..=u8::MAX {
@@ -387,8 +393,10 @@ fn values_list_the_names_they_refer_to() {
 }
 
 #[test]
-fn the_base_has_six_surface_relative_colours() {
+fn the_base_has_eight_surface_relative_colours() {
     let relative = [
+        ColorToken::Border,
+        ColorToken::SelectedOptionEdge,
         ColorToken::Divider,
         ColorToken::Track,
         ColorToken::SelectedRow,

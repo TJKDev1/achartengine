@@ -9,7 +9,7 @@
 //!
 //! `{surface}` and `{surface+n}` read a step of the ladder of surfaces (ADR 0061), counted from
 //! the step the stack is resolved on. The stack is resolved on step 0 first, and a token whose
-//! value comes to depend on `{surface}` is surface-relative: it's resolved again on steps 1 to 3.
+//! value comes to depend on `{surface}` is surface-relative: it's resolved again on steps 1 to 4.
 //! A ladder token may not depend on `{surface}`. A chain by which one does drops its topmost value
 //! and starts the next round, as a cycle does, so no cycle runs through the ladder.
 
@@ -34,7 +34,7 @@ pub(super) struct Resolution {
     pub(super) origins: TokenMap<Origin>,
     /// The values dropped on the way.
     pub(super) warnings: Vec<Warning>,
-    /// Each surface-relative token's values on steps 1 to 3. `table` holds its value on step 0.
+    /// Each surface-relative token's values on steps 1 to 4. `table` holds its value on step 0.
     pub(super) raised: TokenMap<Vec<Resolved>>,
 }
 
@@ -44,8 +44,9 @@ pub(super) fn resolve(layers: &[Layer], mode: Mode, dropped: Vec<(Origin, Token)
     let ground = resolve_on(layers, mode, &base, 0, dropped);
     // The other steps drop what step 0 dropped. Nothing new can fail there: kinds and cycles
     // don't depend on the step, and step 0 found every chain from the ladder to `{surface}`.
-    let mut steps = Vec::with_capacity(usize::from(Theme::TOP_STEP));
-    for step in 1..=Theme::TOP_STEP {
+    // Step 4 is under what stands on a track or a selected row of step 3.
+    let mut steps = Vec::with_capacity(usize::from(Theme::TOP_STEP + 1));
+    for step in 1..=Theme::TOP_STEP + 1 {
         steps.push(resolve_on(layers, mode, &base, step, ground.dropped.clone()).values);
     }
     let mut raised = TokenMap::new();

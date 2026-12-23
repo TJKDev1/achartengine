@@ -42,7 +42,7 @@ pub enum ColorToken {
     TextFaint,
     /// The labels of a chart's axes.
     AxisText,
-    /// Outlines of controls and dividers between panes.
+    /// Outlines of controls and dividers between panes, at 3 to 1 on the surface under them.
     Border,
     /// Lines between the parts of a panel, faint against the surface they're drawn on.
     Divider,
