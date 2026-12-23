@@ -1,44 +1,10 @@
 use super::{Ema, Hma, Rma, Sma, Vwap, VwapInput, Vwma, VwmaInput, Wma};
 use crate::test_support::{
-    check_against, check_bits, check_lengths, check_reference, last, prices, reference, run,
+    check_against, check_bits, check_lengths, check_reference, ema, last, mean, prices, reference,
+    rma, run,
 };
 use crate::{Indicator, MAX_LENGTH};
 use alloc::vec::Vec;
-
-fn mean(values: &[f64]) -> f64 {
-    values.iter().sum::<f64>() / f64::from(u32::try_from(values.len()).unwrap())
-}
-
-/// A running average written out as a weighted sum of `first` and the values after it: the newest
-/// has weight `alpha`, each older one `1 - alpha` times the next, and `first` the weight left.
-fn running_average(first: f64, rest: &[f64], alpha: f64) -> f64 {
-    let mut weight_left = 1.0;
-    let mut average = 0.0;
-    for value in rest.iter().rev() {
-        average += alpha * weight_left * value;
-        weight_left *= 1.0 - alpha;
-    }
-    average + weight_left * first
-}
-
-fn ema(history: &[Option<f64>], length: u32) -> Option<f64> {
-    // A bar with a missing input has no average.
-    (*history.last()?)?;
-    let known: Vec<f64> = history.iter().copied().flatten().collect();
-    let (first, rest) = known.split_first()?;
-    Some(running_average(
-        *first,
-        rest,
-        2.0 / (f64::from(length) + 1.0),
-    ))
-}
-
-fn rma(history: &[Option<f64>], length: u32) -> Option<f64> {
-    (*history.last()?)?;
-    let known: Vec<f64> = history.iter().copied().flatten().collect();
-    let (first, rest) = known.split_at_checked(usize::try_from(length).unwrap())?;
-    Some(running_average(mean(first), rest, 1.0 / f64::from(length)))
-}
 
 /// The weighted mean as a mean of sums: the newest value is in all of them, the oldest in one.
 fn wma(history: &[Option<f64>], length: usize) -> Option<f64> {

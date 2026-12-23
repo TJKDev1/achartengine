@@ -25,6 +25,8 @@ use crate::{
 };
 use achart_view::Beside;
 
+mod range;
+
 /// A window of two charts side by side, each 248 pixels wide, as the chart tests' window is.
 const TWO: LogicalSize<u32> = LogicalSize::new(496, 148);
 /// A window of one chart.

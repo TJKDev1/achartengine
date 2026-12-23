@@ -18,6 +18,7 @@ use core::fmt;
 
 use achart_draw::Paint;
 use achart_draw::semantic::Sort;
+use achart_draw::theme::LengthToken;
 
 use crate::{Icon, Key};
 
@@ -939,18 +940,54 @@ pub enum Axis {
 /// Widgets in columns, filled row by row: a settings form puts a label and a control in each
 /// row of two columns.
 ///
-/// Each column is as wide as its widest widget, and the last takes the width left over. A grid
-/// too narrow for its columns takes the width it lacks from the columns that hold only texts
-/// and checkboxes, the widest first, so a long label wraps. Each row is as tall as its tallest
-/// widget, and the rest are centred in it.
+/// A grid too narrow for its columns first takes back what a set width gave a column beyond its
+/// controls. Then it narrows the columns that hold only texts and checkboxes, the widest
+/// first, so a long label wraps. Each row is as tall as its
+/// tallest widget, or as [`rows`](Self::rows) asks, and its widgets are centred in it.
 #[derive(Debug)]
 pub struct Grid<'a, M> {
     /// How many columns, at least 1.
     pub columns: usize,
+    /// How wide each column is, from the left. A column past the end is [`Track::Fit`]. To
+    /// line up grids one above the other, give them the same [`Track::Length`] and [`Track::Ems`]
+    /// columns.
+    pub widths: Vec<Track>,
+    /// How tall the rows are at least.
+    pub rows: RowHeight,
     /// The space between rows and between columns.
     pub gap: Gap,
     /// The widgets, row by row.
     pub children: Vec<Widget<'a, M>>,
+}
+
+/// How wide a column of a [`Grid`] is.
+///
+/// A column is never narrower than a widget in it whose text doesn't wrap, so a wide control in
+/// a column of a set width shows whole.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Track {
+    /// As wide as its widest widget.
+    #[default]
+    Fit,
+    /// A length of the theme.
+    Length(LengthToken),
+    /// This many times `size.text-md`, to the nearest pixel, so the column grows with its text.
+    Ems(f32),
+    /// As wide as its widest widget, plus an equal share of the width the grid has left. If no
+    /// column is `Fill`, the last takes all of it.
+    Fill,
+}
+
+/// How tall the rows of a [`Grid`] are at least.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RowHeight {
+    /// As tall as their tallest widget.
+    #[default]
+    Fit,
+    /// As tall as a control with this space above and below it, so a row of a switch is as tall
+    /// as one of a text field. A row of only texts, such as a note under a field, is as tall as
+    /// they are.
+    Control(Gap),
 }
 
 /// A space from the theme: `space.small`, `space.medium` or `space.large`, or none.
@@ -1223,6 +1260,8 @@ impl<'a, M> Widget<'a, M> {
     pub fn grid(columns: usize, children: Vec<Self>) -> Self {
         Self::Grid(Grid {
             columns,
+            widths: Vec::new(),
+            rows: RowHeight::Fit,
             gap: Gap::Medium,
             children,
         })

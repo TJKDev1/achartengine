@@ -8,8 +8,12 @@ no code with the kernels. `None` is a missing value, written as an empty cell.
 import csv
 import math
 import random
+from decimal import Decimal, getcontext
 from fractions import Fraction
 from pathlib import Path
+
+# Digits kept by the square roots, which have no exact fraction.
+getcontext().prec = 50
 
 BAR_COUNT = 60
 # Bars with every field missing: one before the first windows are full, and a gap of two later.
@@ -156,9 +160,101 @@ def bars_since(conditions):
     return counts
 
 
+def later(series, bars):
+    """`series` moved `bars` bars later."""
+    return [None] * bars + series[: len(series) - bars]
+
+
+def rsi(series, length):
+    known = [value for value in series if value is not None]
+    changes = [b - a for a, b in zip(known, known[1:])]
+    gains = rma([max(change, 0) for change in changes], length)
+    losses = rma([max(-change, 0) for change in changes], length)
+    # gain / (gain + loss) is the same number as 1 - 1 / (1 + gain / loss).
+    shares = combine(lambda gain, loss: 100 * gain / (gain + loss), gains, losses)
+    return spread([None, *shares], series)
+
+
+def stoch(high, low, close, length, k, d):
+    top, bottom = over_windows(high, length, max), over_windows(low, length, min)
+    place = combine(lambda c, t, b: 100 * (c - b) / (t - b), close, top, bottom)
+    return sma(place, k), sma(sma(place, k), d)
+
+
+def macd(series, fast, slow, signal):
+    difference = combine(lambda f, s: f - s, ema(series, fast), ema(series, slow))
+    smoothed = ema(difference, signal)
+    return difference, smoothed, combine(lambda m, s: m - s, difference, smoothed)
+
+
+def cci(series, length):
+    def index(values):
+        distance = mean([abs(value - mean(values)) for value in values])
+        return (values[-1] - mean(values)) / (Fraction(15, 1000) * distance)
+
+    return over_windows(series, length, index)
+
+
+def mfi(high, low, close, volume, length):
+    price = combine(lambda h, l, c: (h + l + c) / 3, high, low, close)
+    before = later(price, 1)
+    rising = combine(lambda p, q, v: p * v if p > q else 0, price, before, volume)
+    falling = combine(lambda p, q, v: p * v if p < q else 0, price, before, volume)
+    return combine(lambda r, f: 100 * r / (r + f), total(rising, length), total(falling, length))
+
+
+def roc(series, length):
+    return over_windows(series, length + 1, lambda values: 100 * (values[-1] / values[0] - 1))
+
+
+def true_range(high, low, close):
+    ranges = []
+    for h, l, before in zip(high, low, later(close, 1)):
+        if h is None:
+            ranges.append(None)
+        elif before is None:
+            ranges.append(h - l)
+        else:
+            ranges.append(max(h, before) - min(l, before))
+    return ranges
+
+
+def atr(high, low, close, length):
+    return rma(true_range(high, low, close), length)
+
+
+def stdev(series, length):
+    def deviation(values):
+        variance = mean([(value - mean(values)) ** 2 for value in values])
+        return Fraction((Decimal(variance.numerator) / variance.denominator).sqrt())
+
+    return over_windows(series, length, deviation)
+
+
+def bands(mid, distance, mult):
+    """The columns `upper`, `mid` and `lower`."""
+    return (
+        combine(lambda m, d: m + mult * d, mid, distance),
+        mid,
+        combine(lambda m, d: m - mult * d, mid, distance),
+    )
+
+
+def donchian(high, low, length):
+    top, bottom = over_windows(high, length, max), over_windows(low, length, min)
+    return top, combine(lambda t, b: (t + b) / 2, top, bottom), bottom
+
+
+def named(prefix, names, columns):
+    return {f"{prefix}_{name}": column for name, column in zip(names, columns)}
+
+
+BANDS = ["upper", "mid", "lower"]
+
+
 def reference_columns(bars):
     """Each column of values.csv after the bars, by name."""
-    open_, _, _, close, volume = map(list, zip(*bars))
+    open_, high, low, close, volume = map(list, zip(*bars))
     # Only rises of more than 1, so the count gets past a bar or two.
     rose = [None not in (o, c) and c > o + 1 for o, c in zip(open_, close)]
     return {
@@ -177,6 +273,17 @@ def reference_columns(bars):
         "linreg_6_0": linreg(close, 6, 0),
         "linreg_6_2": linreg(close, 6, 2),
         "bars_since_rose": bars_since(rose),
+        "rsi_5": rsi(close, 5),
+        **named("stoch", ["k", "d"], stoch(high, low, close, 5, 2, 3)),
+        **named("macd", ["macd", "signal", "hist"], macd(close, 3, 7, 4)),
+        "cci_5": cci(close, 5),
+        "mfi_5": mfi(high, low, close, volume, 5),
+        "roc_3": roc(close, 3),
+        "atr_5": atr(high, low, close, 5),
+        "stdev_5": stdev(close, 5),
+        **named("bbands", BANDS, bands(sma(close, 5), stdev(close, 5), 2)),
+        **named("keltner", BANDS, bands(ema(close, 6), atr(high, low, close, 4), 2)),
+        **named("donchian", BANDS, donchian(high, low, 5)),
     }
 
 

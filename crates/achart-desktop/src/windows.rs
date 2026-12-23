@@ -243,6 +243,18 @@ pub struct Windows {
     escape_generation: Option<u64>,
     /// The time zone the charts show times in and the shell's View names.
     zone: TimeZone,
+    /// The range charts start on, set by [`set_starting_range`](Self::set_starting_range).
+    starting_range: ChartRange,
+    /// The symbol and timeframe each open chart's range was picked for, once a draw or an input
+    /// saw them.
+    labels: BTreeMap<ChartId, Label>,
+}
+
+/// What a chart shows, as the graph labels it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Label {
+    symbol: String,
+    timeframe: String,
 }
 
 /// An active drag of one of a window's chart dividers, recorded as one app edit on release.
@@ -621,6 +633,8 @@ impl Windows {
             primary: PrimaryModifier::of_this_platform(),
             escape_generation: None,
             zone: TimeZone::utc(),
+            starting_range: ChartRange::All,
+            labels: BTreeMap::new(),
         }
     }
 
@@ -669,6 +683,8 @@ impl Windows {
             primary: PrimaryModifier::of_this_platform(),
             escape_generation: None,
             zone: TimeZone::utc(),
+            starting_range: ChartRange::All,
+            labels: BTreeMap::new(),
         }
     }
 
@@ -966,13 +982,16 @@ impl Windows {
     /// [`Host::save_workspace`]. Their theme layers are in the graph.
     ///
     /// A layout holds each chart's range, panes and link group; the graph holds its symbol.
-    /// A chart that follows the newest rows keeps its range as it is while rows come in. What this gives
-    /// changes with a pan, a zoom, Home, a layout edit, or the window moving or changing size
-    /// ([`set_frame`](Self::set_frame)); never with the pointer, the crosshair or new rows. To
-    /// tell whether the windows changed since a save, keep what this gave then and compare it
-    /// with what it gives now, with the graph's [revision](Graph::revision) for the rest: a chart is a range and a few panes, so a
-    /// handful of windows is a few kilobytes at most, however large the graph and its data grow
-    /// (ADR 0066).
+    /// A chart that follows the newest rows keeps its range as it is while rows come in. What this
+    /// gives changes with a pan, a zoom, Home, [`set_range`](Self::set_range), a new symbol or
+    /// timeframe on a chart that then goes to the [starting range](Self::set_starting_range), a
+    /// layout edit, or the window moving or changing size ([`set_frame`](Self::set_frame)); never
+    /// with the pointer, the crosshair or new rows.
+    ///
+    /// To tell whether the windows changed since a save, keep what this gave then and compare it
+    /// with what it gives now, with the graph's [revision](Graph::revision) for the rest: a chart
+    /// is a range and a few panes, so a handful of windows is a few kilobytes at most, however
+    /// large the graph and its data grow (ADR 0066).
     #[must_use]
     pub fn saved(&self) -> Vec<SavedWindow> {
         self.open
@@ -1015,6 +1034,8 @@ impl Windows {
         for key in self.keys() {
             self.close_view(key);
         }
+        // The new windows' charts may have the ids of the old ones'.
+        self.labels.clear();
         for window in windows {
             let key = WindowKey(window.key);
             let views = window
@@ -1042,11 +1063,13 @@ impl Windows {
     ///
     /// Each of the windows' app edits gives the windows it names their layouts. A chart that
     /// stays keeps its view and its range, and `view` gives what a chart that comes back
-    /// plots, from its window's key, its id and its state; it comes back showing every row
-    /// (ADR 0066). Then a window whose graph window is gone closes, one left with neither a chart
-    /// nor a panel closes, and a window of panels alone opens for each graph window that owns a
-    /// node and has no window. An edit of the windows from a later version of this crate, which
-    /// it can't read, is skipped.
+    /// plots, from its window's key, its id and its state; it comes back on the
+    /// [starting range](Self::set_starting_range) (ADR 0066).
+    ///
+    /// Then a window whose graph window is gone closes, one left with neither a chart nor a panel
+    /// closes, and a window of panels alone opens for each graph window that owns a node and has
+    /// no window. An edit of the windows from a later version of this crate, which it can't read,
+    /// is skipped.
     pub fn walked(
         &mut self,
         graph: &Graph,
@@ -1072,6 +1095,7 @@ impl Windows {
         layouts: Vec<(WindowKey, Option<ChartLayout>)>,
         view: &mut impl FnMut(WindowKey, ChartId, &Chart) -> ChartView,
     ) {
+        let starting = self.starting_range;
         let mut views = BTreeMap::new();
         let mut ranges = BTreeMap::new();
         for (key, _) in &layouts {
@@ -1096,7 +1120,7 @@ impl Windows {
                 let Some(chart) = layout.as_mut().and_then(|layout| layout.chart_mut(id)) else {
                     continue;
                 };
-                chart.range = ranges.remove(&id).unwrap_or_default();
+                chart.range = ranges.remove(&id).unwrap_or(starting);
                 let mut shown = views.remove(&id).unwrap_or_else(|| view(key, id, chart));
                 shown.forget_pointer();
                 window.views.insert(id, shown);
@@ -1363,9 +1387,55 @@ impl Windows {
         Ok(closed.then_some(from))
     }
 
+    /// Makes the chart `chart` of the window `key` show `range`, and returns whether that changed
+    /// it, so the window should draw again. A chart's range is view state, so this is no undo
+    /// step (ADR 0066). To show a new symbol or timeframe on a range, set the range last.
+    ///
+    /// # Errors
+    ///
+    /// [`WindowError::NoSuchWindow`] if the window isn't open, and [`WindowError::Layout`] if it
+    /// has no such chart.
+    pub fn set_range(
+        &mut self,
+        key: WindowKey,
+        chart: ChartId,
+        range: ChartRange,
+    ) -> Result<bool, WindowError> {
+        let window = self
+            .open
+            .get_mut(&key)
+            .ok_or(WindowError::NoSuchWindow(key))?;
+        let state = window
+            .layout
+            .as_mut()
+            .and_then(|layout| layout.chart_mut(chart))
+            .ok_or(ChartLayoutError::NoSuchChart(chart))?;
+        let changed = state.range != range;
+        state.range = range;
+        // The range was picked for what the chart shows now.
+        self.labels.remove(&chart);
+        Ok(changed)
+    }
+
+    /// Sets the range that charts start on: those the shell opens or splits off, and those an undo
+    /// or a redo brings back. It is [`ChartRange::All`] until the app sets it. Setting it doesn't
+    /// move the charts already open.
+    ///
+    /// An open chart goes to this range when its symbol or timeframe changes while it is on a
+    /// fixed range of times, whoever changed it: a call here, [`Host::open_entry`] or an undo. A
+    /// chart that follows its newest rows keeps its bar width, except when its timeframe changes
+    /// while its bars are less than a pixel apart, too close to tell one from the next. The
+    /// windows look for such a change, in all of them, when one draws or takes input. So an edit
+    /// that is taken back before then moves nothing, and until then [`saved`](Self::saved) and
+    /// [`window`](Self::window) give the range as it was.
+    pub fn set_starting_range(&mut self, range: ChartRange) {
+        self.starting_range = range;
+    }
+
     /// Sets the timeframe of the chart `chart` in the window `key` through the host
     /// ([`Host::set_chart_timeframe`]), in one undo group, and returns its previous timeframe if
-    /// it changed.
+    /// it changed. The next draw or input may move the chart to the
+    /// [starting range](Self::set_starting_range).
     ///
     /// # Errors
     ///
@@ -1472,6 +1542,7 @@ impl Windows {
         size: LogicalSize<u32>,
     ) -> Result<Routed, DesktopError> {
         self.sync_shell_state(host, None);
+        self.reset_stale_ranges(host.graph());
         if let Some(routed) = self.intercept_reserved_chord(host, key, input, size) {
             return Ok(routed);
         }
@@ -1889,6 +1960,36 @@ impl Windows {
         set_symbols(host, &charts, &symbol).map(Some)
     }
 
+    /// Moves each chart whose symbol or timeframe changed since the last call, and whose range
+    /// doesn't suit the new rows, to the starting range. It covers every window, so one that isn't
+    /// drawn doesn't save a stale range.
+    fn reset_stale_ranges(&mut self, graph: &Graph) {
+        let mut labels = BTreeMap::new();
+        for window in self.open.values_mut() {
+            let Some(layout) = &mut window.layout else {
+                continue;
+            };
+            for &chart in window.views.keys() {
+                let Some(state) = graph.chart(chart) else {
+                    continue;
+                };
+                let label = Label {
+                    symbol: state.symbol.clone(),
+                    timeframe: state.timeframe.clone(),
+                };
+                if let Some(old) = self.labels.get(&chart)
+                    && *old != label
+                    && let Some(shown) = layout.chart_mut(chart)
+                    && is_stale(shown.range, old, &label)
+                {
+                    shown.range = self.starting_range;
+                }
+                labels.insert(chart, label);
+            }
+        }
+        self.labels = labels;
+    }
+
     fn receive_crosshairs(&mut self) -> bool {
         let mut changed = false;
         for delivered in self.crosshairs.take() {
@@ -1986,6 +2087,7 @@ impl Windows {
         measured: Option<(&Theme, &dyn Measure)>,
         mut drawings: Option<&mut crate::host::tools::Drawings>,
     ) -> Result<Vec<Command>, DesktopError> {
+        self.reset_stale_ranges(graph);
         let zone = &self.zone.offsets;
         let Some(window) = self.open.get_mut(&key) else {
             return Ok(Vec::new());
@@ -2086,6 +2188,19 @@ fn any_shows_another(host: &Host, charts: &[(WindowKey, ChartId)], symbol: &str)
             .chart(chart)
             .is_some_and(|state| state.symbol != symbol)
     })
+}
+
+/// Whether `range`, picked for a chart of `old`, doesn't suit it as `new`.
+///
+/// A fixed range of times doesn't: the new rows may not reach those times, or may fill them with
+/// thousands of bars. Bars less than a pixel apart don't once the timeframe changes, since nobody
+/// picked that width to read bars at.
+fn is_stale(range: ChartRange, old: &Label, new: &Label) -> bool {
+    match range {
+        ChartRange::All => false,
+        ChartRange::Fixed(_) => true,
+        ChartRange::Latest(latest) => old.timeframe != new.timeframe && latest.bar_width() < 1.0,
+    }
 }
 
 /// Shows `symbol` on each of `charts` whose symbol differs, through the host, in one undo group,

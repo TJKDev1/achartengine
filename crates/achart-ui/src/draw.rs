@@ -36,7 +36,7 @@ use shapes::{
 
 #[cfg(feature = "row-parts")]
 mod rows;
-mod shapes;
+pub(crate) mod shapes;
 
 /// Without the `row-parts` feature, as a plugin links the crate, a list row is its text alone.
 #[cfg(not(feature = "row-parts"))]
