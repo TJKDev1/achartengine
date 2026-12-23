@@ -235,6 +235,9 @@ pub struct Windows {
     stack: Option<ThemeStack>,
     /// The panes of a chart the shell makes.
     new_chart_panes: PaneLayout,
+    /// The panes that went when the windows were laid out again, until the host's drawings forget
+    /// them at the next input or draw.
+    gone_panes: BTreeSet<(ChartId, PaneId)>,
     /// Actions the shell asked the app to perform during host calls, until the app takes them.
     effects: Vec<ShellEffect>,
     /// Chords the host intercepts before any shell receives key input (ADR 0064).
@@ -631,6 +634,7 @@ impl Windows {
             symbols: bus.listen(SymbolChange::TOPIC),
             stack: None,
             new_chart_panes: PaneLayout::default(),
+            gone_panes: BTreeSet::new(),
             effects: Vec::new(),
             reserved_chords: ReservedChords::default(),
             primary: PrimaryModifier::of_this_platform(),
@@ -682,6 +686,7 @@ impl Windows {
             bus,
             stack: None,
             new_chart_panes: PaneLayout::default(),
+            gone_panes: BTreeSet::new(),
             effects: Vec::new(),
             reserved_chords: ReservedChords::default(),
             primary: PrimaryModifier::of_this_platform(),
@@ -1102,14 +1107,28 @@ impl Windows {
         let starting = self.starting_range;
         let mut views = BTreeMap::new();
         let mut ranges = BTreeMap::new();
+        let mut gone = BTreeSet::new();
         for (key, _) in &layouts {
             let Some(window) = self.open.get_mut(key) else {
                 continue;
             };
             let charts = window.layout.iter().flat_map(ChartLayout::charts);
-            ranges.extend(charts.map(|(id, chart)| (id, chart.range)));
+            for (id, chart) in charts {
+                ranges.insert(id, chart.range);
+                gone.extend(chart.panes.panes().iter().map(|pane| (id, pane.id)));
+            }
             views.append(&mut window.views);
         }
+        for (id, chart) in layouts
+            .iter()
+            .filter_map(|(_, layout)| layout.as_ref())
+            .flat_map(ChartLayout::charts)
+        {
+            for pane in chart.panes.panes() {
+                gone.remove(&(id, pane.id));
+            }
+        }
+        self.gone_panes.append(&mut gone);
         for (key, mut layout) in layouts {
             let window = self
                 .open
@@ -1519,9 +1538,9 @@ impl Windows {
     /// The change is one step of the graph's undo history. If the app has a group open, the change
     /// joins it, so adding a pane and the series in it can be undone together.
     ///
-    /// If `panes` leaves out a pane the chart had, a drawing in progress on the chart is dropped,
-    /// and the graph removes that pane's drawings and takes the pane out of every series'
-    /// placements ([`Graph::remove_pane`]). An undo restores the drawings and the placements.
+    /// If `panes` leaves out a pane the chart had, a drawing in progress on that pane is dropped,
+    /// and the graph removes the pane's drawings and takes it out of every series' placements
+    /// ([`Graph::remove_pane`]). An undo restores the drawings and the placements.
     ///
     /// A drag of a divider between the window's charts ends where it is. It keeps an undo step of its
     /// own, unless the app has a group open, which it then joins.
@@ -1560,8 +1579,8 @@ impl Windows {
             .filter(|&id| panes.pane(id).is_none())
             .collect();
         let _ended = end_divider_drag(window, key, host.graph_mut());
-        if !gone.is_empty() {
-            host.cancel_drawing_drag(chart);
+        for &pane in &gone {
+            host.forget_drawing_pane(chart, pane);
         }
         let before = window.layout.clone();
         if let Some(state) = window
@@ -1627,6 +1646,7 @@ impl Windows {
         input: &Input,
         size: LogicalSize<u32>,
     ) -> Result<Routed, DesktopError> {
+        self.forget_gone_panes(host);
         self.sync_shell_state(host, None);
         self.reset_stale_ranges(host.graph());
         if let Some(routed) = self.intercept_reserved_chord(host, key, input, size) {
@@ -1683,6 +1703,14 @@ impl Windows {
         Ok(routed)
     }
 
+    /// Drops the frames and the drawings in progress of the panes that went since the last input or
+    /// draw. [`walked`](Self::walked) has no host to do it itself.
+    fn forget_gone_panes(&mut self, host: &mut Host) {
+        for (chart, pane) in std::mem::take(&mut self.gone_panes) {
+            host.forget_drawing_pane(chart, pane);
+        }
+    }
+
     /// Keep a drag on the starting pane even over a panel or divider.
     fn captured_drawing_input(&self, host: &mut Host, key: WindowKey, input: &Input) -> bool {
         if matches!(input, Input::Pointer(_) | Input::Key(_))
@@ -1693,7 +1721,7 @@ impl Windows {
                 .copied()
                 .find(|&id| host.drawing_captured(id))
         {
-            return chart_drawing_input(window, host, id, input);
+            return host.drawing_input(id, input);
         }
         false
     }
@@ -2461,7 +2489,7 @@ fn drawing_input(
     match input {
         Input::Pointer(event) if event.action == PointerAction::Pressed(Button::Primary) => {
             if let Some((id, _)) = window.chart_at(event.point, size)
-                && chart_drawing_input(window, host, id, input)
+                && host.drawing_input(id, input)
             {
                 // The editor routes the gesture itself, including its release. Don't leave
                 // the panel router waiting for a release it will never see.
@@ -2471,18 +2499,9 @@ fn drawing_input(
             }
             false
         }
-        Input::Key(_) => window
-            .focus
-            .is_some_and(|id| chart_drawing_input(window, host, id, input)),
+        Input::Key(_) => window.focus.is_some_and(|id| host.drawing_input(id, input)),
         Input::Pointer(_) | Input::Wheel(_) | Input::Touch(_) => false,
     }
-}
-
-/// Gives `input` to the drawings of the chart `id` in `window`, and returns whether they used it.
-fn chart_drawing_input(window: &ChartWindow, host: &mut Host, id: ChartId, input: &Input) -> bool {
-    window
-        .chart(id)
-        .is_some_and(|chart| host.drawing_input(id, &chart.panes, input))
 }
 
 /// Hands a pointer event to the chart under it. The chart it left gets

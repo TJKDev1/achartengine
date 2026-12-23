@@ -247,7 +247,6 @@ const fn valid_anchor(rect: Rect) -> bool {
 }
 
 fn open_window_call(windows: &mut Windows, host: &mut Host) -> Result<ShellCallAnswer, HostError> {
-    let new = empty_chart(windows, String::new(), String::new());
     let (key, chart) = windows
         .open(host, empty_chart(windows, String::new(), String::new()))
         .map_err(|error| window_error(&error))?;
@@ -372,7 +371,6 @@ fn split_chart_call(
         direction,
         place,
     };
-    let new = empty_chart(windows, symbol, timeframe);
     let added = windows
         .split(host, key, beside, empty_chart(windows, symbol, timeframe))
         .map_err(|error| window_error(&error))?;

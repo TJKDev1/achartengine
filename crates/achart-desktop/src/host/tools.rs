@@ -3,14 +3,13 @@
 
 use achart_abi::shell::ToolPlugin;
 use achart_chart::DrawingPane;
-use achart_core::{ChartId, Graph};
+use achart_core::{ChartId, Graph, PaneId};
 use achart_draw::Command;
 use achart_draw::input::{Input, Key, KeyState, NamedKey};
 use achart_host::manifest::Role;
 use achart_host::tools::{Editor, Plot, Response, Tool};
 use achart_host::{Limits, NoHostCalls, PluginTool, Runtime as _, read_manifest};
 use achart_host_wasmtime::WasmtimePlugin;
-use achart_view::PaneLayout;
 use std::collections::BTreeMap;
 
 use super::{FUEL_PER_REQUEST, Host, MEMORY_BYTES};
@@ -196,11 +195,8 @@ impl Host {
         }
     }
 
-    /// Drops the drawing in progress on the chart `id`, and returns whether there was one. The tool
-    /// stays active for a fresh press.
-    ///
-    /// This is for when the release may never come, as when the window loses focus, and for when the
-    /// drawing's pane may be gone.
+    /// A window that lost focus may never receive the release. Drop its draft but leave
+    /// the tool available for a fresh press.
     pub(crate) fn cancel_drawing_drag(&mut self, id: ChartId) -> bool {
         if let Some(chart) = self.drawings.charts.get_mut(&id)
             && chart.editor.captured().is_some()
@@ -211,12 +207,14 @@ impl Host {
         false
     }
 
-    /// Drops every draft, as [`cancel_drawing_drag`](Self::cancel_drawing_drag) does, after an undo
-    /// or a redo, which can remove the pane a drawing is in progress on.
-    pub(super) fn cancel_drawing_drags(&mut self) {
-        let charts: Vec<ChartId> = self.drawings.charts.keys().copied().collect();
-        for id in charts {
-            self.cancel_drawing_drag(id);
+    /// Drops what the drawings keep of a pane that went: its frame from the last draw, and a
+    /// drawing in progress on it. A pane that gets its id later starts without them.
+    pub(crate) fn forget_drawing_pane(&mut self, id: ChartId, pane: PaneId) {
+        if let Some(chart) = self.drawings.charts.get_mut(&id) {
+            chart.panes.retain(|frame| frame.pane != pane);
+            if chart.editor.captured() == Some((id, pane)) {
+                chart.editor = Editor::new(TOLERANCE);
+            }
         }
     }
 
@@ -227,12 +225,7 @@ impl Host {
             .is_some_and(|chart| chart.editor.captured().is_some())
     }
 
-    /// Gives `input` to the drawings of the chart `id`, which has the panes `panes`, and returns
-    /// whether they used it.
-    ///
-    /// The frames are those of the last draw. A pane that has gone since, as when an undo removes
-    /// it, takes no drawing.
-    pub(crate) fn drawing_input(&mut self, id: ChartId, panes: &PaneLayout, input: &Input) -> bool {
+    pub(crate) fn drawing_input(&mut self, id: ChartId, input: &Input) -> bool {
         if let Input::Key(event) = input
             && event.state == KeyState::Pressed
             && event.key == Key::Named(NamedKey::Escape)
@@ -245,11 +238,7 @@ impl Host {
             return false;
         };
         let captured = chart.editor.captured();
-        let mut shown = chart
-            .panes
-            .iter()
-            .filter(|frame| panes.pane(frame.pane).is_some());
-        let pane = shown.find(|pane| {
+        let pane = chart.panes.iter().find(|pane| {
             if let Some((_, start)) = captured {
                 return pane.pane == start;
             }

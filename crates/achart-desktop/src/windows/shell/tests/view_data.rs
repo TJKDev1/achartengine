@@ -6,13 +6,14 @@ use achart_abi::commands::{Availability, Command as AppCommand};
 use achart_abi::manifest::{Role, SECTION, StaticManifest};
 use achart_abi::shell::{ChartSource, Installed, ToolPlugin, ZoneLabel};
 use achart_abi::{ConnectionState, SettingsCodec as _};
-use achart_core::{ChartId, NodeId, PaneId, Timestamp, WindowId};
+use achart_chart::ChartView;
+use achart_core::{ChartId, NodeId, PaneId, Timestamp, Walked, WindowId};
 use achart_draw::Command;
 use achart_draw::input::{Key, Modifiers, NamedKey};
 use achart_draw::theme::ColorToken;
 use achart_host::{Chord, ChordKey, Commands, Keybinding, read_manifest, with_section};
 use achart_ui::Icon;
-use achart_view::{OffsetChange, PaneLayout, ZoneOffsets};
+use achart_view::{Chart, OffsetChange, PaneLayout, ZoneOffsets};
 
 use super::calls::{attach_price_series, redo, show_close, undo};
 use super::{App, SHELL, key_press, moved, press, release};
@@ -422,7 +423,7 @@ fn add_exchange(app: &mut App) -> NodeId {
 }
 
 /// The source of the View of the window `key`'s only chart.
-fn viewed_source(app: &mut App, key: crate::WindowKey) -> Option<ChartSource> {
+fn viewed_source(app: &mut App, key: WindowKey) -> Option<ChartSource> {
     app.view(key).charts[0].source.clone()
 }
 
@@ -611,7 +612,7 @@ fn add_merge(app: &mut App, kind: &str, inputs: Vec<achart_core::Schema>) -> Nod
 }
 
 /// The name of the source of the only chart's first pane.
-fn source_name(app: &App, chart: achart_core::ChartId) -> Option<String> {
+fn source_name(app: &App, chart: ChartId) -> Option<String> {
     app.host
         .chart_source(chart, PaneId(0))
         .map(|source| source.name)
@@ -727,17 +728,22 @@ impl SecondPane {
         let (key, chart) = app.chart_window();
         let walk = attach_price_series(&mut app, chart);
         let mut shown = Self { app, key, chart };
-        let mut two = PaneLayout::default();
-        let (pane, axis) = two.add_pane(1, 1.0).unwrap();
-        shown.set_panes(two);
         show_close(&mut shown.app, chart, walk);
-        let graph = shown.app.host.graph_mut();
-        let (id, _, series) = graph.series_in_pane(chart, PaneId(0)).last().unwrap();
-        let mut lower = series.clone();
-        (lower.placements[0].pane, lower.placements[0].axis) = (pane, axis);
-        graph.set_series(id, lower).unwrap();
+        shown.add_second();
         shown.app.draw(key);
         shown
+    }
+
+    /// Adds the second pane at the bottom, with a series.
+    fn add_second(&mut self) {
+        let mut two = PaneLayout::default();
+        let (pane, axis) = two.add_pane(1, 1.0).unwrap();
+        self.set_panes(two);
+        let graph = self.app.host.graph_mut();
+        let first = graph.series_in_pane(self.chart, PaneId(0)).last();
+        let mut lower = first.unwrap().2.clone();
+        (lower.placements[0].pane, lower.placements[0].axis) = (pane, axis);
+        graph.add_series(lower).unwrap();
     }
 
     fn set_panes(&mut self, panes: PaneLayout) {
@@ -749,8 +755,24 @@ impl SecondPane {
         assert!(changed.unwrap());
     }
 
+    fn panes(&self) -> PaneLayout {
+        let layout = self.app.windows.window(self.key).unwrap().layout();
+        layout.unwrap().chart(self.chart).unwrap().panes.clone()
+    }
+
     fn remove_second(&mut self) {
         self.set_panes(PaneLayout::default());
+    }
+
+    /// Takes back the graph's open group.
+    fn abandon_group(&mut self) {
+        let host = &mut self.app.host;
+        let walked = host.with_factory(|graph, factory| graph.abandon_group(factory));
+        let Walked::Step { app_edits, .. } = walked.unwrap() else {
+            panic!("expected a group");
+        };
+        let view = |_, _, _: &Chart| ChartView::new();
+        let _others = self.app.windows.walked(host.graph(), &app_edits, view);
     }
 
     /// Presses in the lower half with the trendline tool.
@@ -792,26 +814,82 @@ fn no_drawing_lands_on_a_removed_pane() {
     shown.start_drawing();
     shown.finish_drawing();
     assert_eq!(shown.drawings(), 0, "a redo removes both again");
+
+    undo(&mut shown.app);
+    redo(&mut shown.app);
+    undo(&mut shown.app);
+    shown.app.draw(shown.key);
+    shown.start_drawing();
+    shown.finish_drawing();
+    assert_eq!(shown.drawings(), 2, "the pane that came back takes a line");
+}
+
+#[test]
+fn a_new_pane_with_a_removed_pane_s_id_takes_no_drawing_before_it_is_drawn() {
+    let mut shown = SecondPane::new("shell-draw-on-reused-pane");
+    let removed = shown.panes().panes()[1].id;
+    shown.remove_second();
+    let mut on_top = PaneLayout::default();
+    assert_eq!(on_top.add_pane(0, 1.0).unwrap().0, removed);
+    shown.set_panes(on_top);
+    shown.start_drawing();
+    shown.finish_drawing();
+    assert_eq!(
+        shown.drawings(),
+        0,
+        "the lower half still shows the old pane"
+    );
 }
 
 #[test]
 fn a_drawing_in_progress_ends_when_its_pane_goes() {
     let mut shown = SecondPane::new("shell-draft-on-removed-pane");
-    let removals: [(&str, fn(&mut SecondPane)); 2] = [
-        ("set_panes", SecondPane::remove_second),
-        ("a redo", |shown| redo(&mut shown.app)),
-    ];
-    for (removal, remove) in removals {
-        shown.start_drawing();
-        assert!(shown.is_drawing(), "{removal}: a line is being drawn");
-        remove(&mut shown);
-        assert!(!shown.is_drawing(), "{removal} ends the line");
-        // The pane comes back, and the line must not.
-        undo(&mut shown.app);
+    let check = |shown: &mut SecondPane, removal: &str| {
         shown.finish_drawing();
-        assert_eq!(shown.drawings(), 0, "{removal}: the line stays gone");
+        assert_eq!(shown.drawings(), 0, "{removal} ends the line");
         shown.app.draw(shown.key);
+    };
+    shown.start_drawing();
+    shown.remove_second();
+    undo(&mut shown.app);
+    check(&mut shown, "set_panes");
+
+    shown.start_drawing();
+    redo(&mut shown.app);
+    undo(&mut shown.app);
+    check(&mut shown, "a redo");
+
+    // The palette's preview takes back a pane and adds the next one's under the same id.
+    shown.remove_second();
+    for draws_between in [false, true] {
+        shown.app.host.graph_mut().begin_group();
+        shown.add_second();
+        shown.app.draw(shown.key);
+        shown.start_drawing();
+        assert!(shown.is_drawing(), "a line is being drawn");
+        shown.abandon_group();
+        if draws_between {
+            shown.app.draw(shown.key);
+        }
+        shown.add_second();
+        shown.app.draw(shown.key);
+        check(&mut shown, "an abandoned group");
+        shown.remove_second();
     }
+}
+
+#[test]
+fn an_undo_elsewhere_keeps_a_drawing_in_progress() {
+    let mut shown = SecondPane::new("shell-draft-kept");
+    let mut upper = shown.panes();
+    let (third, _) = upper.add_pane(0, 1.0).unwrap();
+    shown.set_panes(upper);
+    shown.app.draw(shown.key);
+    shown.start_drawing();
+    undo(&mut shown.app);
+    assert!(shown.is_drawing(), "only the pane {third:?} went");
+    shown.finish_drawing();
+    assert_eq!(shown.drawings(), 1);
 }
 
 #[test]
