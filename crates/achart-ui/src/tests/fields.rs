@@ -1,11 +1,12 @@
 use alloc::string::String;
 use alloc::vec;
+use alloc::vec::Vec;
 
 use achart_draw::input::{
     Button, Input, Modifiers, NamedKey, PointerAction, PointerEvent, TextEvent, TouchPhase,
 };
 use achart_draw::theme::ColorToken;
-use achart_draw::{Command, Point};
+use achart_draw::{Command, Paint, Point};
 
 use super::{NAME, PERIOD, filled, flat, form_panel, rect, texts};
 use crate::testing::{
@@ -232,6 +233,30 @@ fn composed_text_draws_underlined_at_the_caret_until_it_is_committed() {
         texts(&panel.view().commands).contains(&String::from("abか")),
         "nothing composed"
     );
+}
+
+#[test]
+fn composing_over_a_selection_draws_no_highlight() {
+    let mut panel = named("btc");
+    panel.input(&command("a"));
+    panel.text(&preedit("e", None));
+    let commands = panel.view().commands;
+    assert_eq!(filled(&commands, ColorToken::SelectedRow), []);
+    let colors: Vec<Paint> = flat(&commands)
+        .into_iter()
+        .filter_map(|command| match command {
+            Command::Text { content, color, .. } if content == "e" => Some(*color),
+            Command::Text { .. }
+            | Command::FillRects { .. }
+            | Command::FillTriangles { .. }
+            | Command::Segments { .. }
+            | Command::Polyline { .. }
+            | Command::StrokeRects { .. }
+            | Command::Shadow { .. }
+            | Command::Clip { .. } => None,
+        })
+        .collect();
+    assert_eq!(colors, [ColorToken::Text.into()]);
 }
 
 #[test]

@@ -1232,22 +1232,14 @@ impl Painter<'_, '_> {
         let left = rect.x + part.lead - part.scroll;
         let top = rect.y + (rect.height - line) / 2.0;
         let x = |offset: usize| left + x_at(&part.metrics, offset);
-        let mut inside = Vec::new();
         let focused = self.look.focused(key);
-        let (start, end) = part.caret.selection();
-        if focused && start != end && part.preedit.is_none() {
-            let highlight = Rect {
-                x: x(start),
-                y: top,
-                width: x(end) - x(start),
-                height: line,
-            };
-            inside.push(fill(self.look.roles.selected_row, highlight));
-        }
+        let highlights = focused && part.caret.has_selection() && part.preedit.is_none();
         let origin = Point::new(left, top + part.metrics.ascent);
-        let size = self.ctx.length(LengthToken::TextMd);
-        let ink = (self.text_color(enabled), WeightToken::Text);
-        inside.push(text_command(&part.shown, origin, size, ink));
+        let mut inside = if highlights {
+            self.selected_field_text(rect, part, (origin, top), enabled)
+        } else {
+            vec![self.field_label(&part.shown, origin, self.text_color(enabled))]
+        };
         if let Some(composing) = part.preedit {
             let y = top + line;
             let underline = [
@@ -1257,15 +1249,78 @@ impl Painter<'_, '_> {
             inside.push(segments(self.look.roles.text, vec![underline]));
         }
         if focused {
+            let at = part.caret_in_shown();
             let caret = Rect {
-                x: x(part.caret_in_shown()),
+                x: x(at),
                 y: top,
                 width: self.ctx.length(LengthToken::ThinLineWidth),
                 height: line,
             };
-            inside.push(fill(self.look.roles.text, caret));
+            // The caret reaches right, so at the start of a selection it lies on the highlight.
+            let color = if highlights && at == part.caret.selection().0 {
+                self.look.roles.selected_row_text
+            } else {
+                self.look.roles.text
+            };
+            inside.push(fill(color, caret));
         }
         inside
+    }
+
+    /// The highlight of a field's selection, and the text with the selected part in the selected
+    /// row's colour. The text starts at `origin`, in a line whose top is at `top`.
+    ///
+    /// Each part is the whole text, clipped, so the glyphs stay where they are when a selection
+    /// starts or ends between two that kern. At an end of the text the selected part runs on to
+    /// the field's edge, so a glyph that leans out isn't cut.
+    fn selected_field_text(
+        &self,
+        rect: Rect,
+        part: &FieldPart,
+        (origin, top): (Point, f32),
+        enabled: bool,
+    ) -> Vec<Command> {
+        let (start, end) = part.caret.selection();
+        let x = |offset| origin.x + x_at(&part.metrics, offset);
+        let highlight = Rect {
+            x: x(start),
+            y: top,
+            width: x(end) - x(start),
+            height: self.ctx.line_height(),
+        };
+        let mut commands = vec![fill(self.look.roles.selected_row, highlight)];
+        let color = self.text_color(enabled);
+        let edge = rect.x + rect.width;
+        let from = if start == 0 { rect.x } else { x(start) };
+        let to = if end == part.shown.len() {
+            edge
+        } else {
+            x(end)
+        };
+        for (color, left, right) in [
+            (color, rect.x, from),
+            (self.look.roles.selected_row_text, from, to),
+            (color, to, edge),
+        ] {
+            if left < right {
+                commands.push(Command::Clip {
+                    offset: Point::new(0.0, 0.0),
+                    rect: Rect {
+                        x: left,
+                        width: right - left,
+                        ..rect
+                    },
+                    commands: vec![self.field_label(&part.shown, origin, color)],
+                });
+            }
+        }
+        commands
+    }
+
+    /// A field's text in `color`, with its baseline starting at `origin`.
+    fn field_label(&self, content: &str, origin: Point, color: ColorToken) -> Command {
+        let size = self.ctx.length(LengthToken::TextMd);
+        text_command(content, origin, size, (color, WeightToken::Text))
     }
 
     fn list<M>(&mut self, list: &List<'_, M>, rect: Rect, first: usize, offset: f32) {
@@ -1922,6 +1977,10 @@ fn segments(color: ColorToken, lines: Vec<[Point; 2]>) -> Command {
     }
 }
 
+/// Text in the interface's font with its baseline starting at `origin`, `size` pixels tall.
+///
+/// It isn't inlined: a plugin links every widget's code, so each copy would add to its size.
+#[inline(never)]
 fn text_command(content: &str, origin: Point, size: f32, (color, weight): Ink) -> Command {
     Command::Text {
         origin,

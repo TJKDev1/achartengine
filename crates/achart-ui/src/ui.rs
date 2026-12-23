@@ -71,7 +71,7 @@ pub struct Roles {
     /// Selected row fill in lists, tables and dropdown popovers, and text field selection
     /// highlights.
     pub selected_row: ColorToken,
-    /// Selected row text in lists, tables and dropdown popovers.
+    /// Selected row text in lists, tables and dropdown popovers, and a text field's selected text.
     pub selected_row_text: ColorToken,
     /// Optional length token for [`List`](crate::List) and [`Table`](crate::Table) row height.
     /// `None`, or a non-finite or non-positive resolved length, falls back to the default control

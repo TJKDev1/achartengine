@@ -1532,6 +1532,22 @@ height.palette-row = 36
     }
 }
 
+/// `every_built_in_theme_meets_wcag_aa` measures each pair of the check. A text field draws its
+/// selected text in these two, on any surface up to a dialog's.
+#[test]
+fn the_contrast_check_covers_a_fields_selected_text() {
+    let checked = pairs(1);
+    for step in 0..=3 {
+        let selected_text = Pair {
+            front: ColorToken::SelectedRowText,
+            back: ColorToken::SelectedRow,
+            step,
+            minimum: 4.5,
+        };
+        assert!(checked.contains(&selected_text), "step {step}");
+    }
+}
+
 #[test]
 fn palette_contrast_checks_text_on_surface_and_selected_row() {
     let bad_surface = layer(
