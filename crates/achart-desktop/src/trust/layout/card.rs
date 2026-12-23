@@ -10,8 +10,8 @@ use achart_view::ControlId;
 
 use super::decor::{Band, Toast};
 use super::{
-    Badge, ButtonSpec, Edges, Footer, Laid, MAX_CARD_WIDTH, Panel, SLACK, Span, Tree, button_row,
-    fill, row, shifted, translated,
+    ButtonSpec, Edges, Footer, Laid, MAX_CARD_WIDTH, Panel, Span, Tree, button_row, fill, moved,
+    row, translated,
 };
 use crate::LogicalSize;
 use crate::trust::mark::TrustMark;
@@ -150,16 +150,13 @@ impl<'t> Panel<'t> {
     /// name.
     pub(crate) fn card_row(&mut self, icon: Option<Icon>, tree: &Tree, ids: &[ControlId]) {
         let left = self.row_left();
-        let mut laid = self.lay(tree, (self.width - left).max(0.0), ids);
+        let laid = self.lay(tree, (self.width - left).max(0.0), ids);
         if self.inset > 0.0 {
-            self.push_row(laid, self.inset);
+            self.push_row(laid, left);
             return;
         }
         let missing = (self.button_height() - laid.height).max(0.0);
-        laid.commands = translated(laid.commands, 0.0, missing / 2.0);
-        for (_, rect) in &mut laid.controls {
-            rect.y += missing / 2.0;
-        }
+        let mut laid = moved(laid, 0.0, missing / 2.0);
         laid.height += missing;
         if let Some(icon) = icon {
             let drawn = self.lay(&Widget::icon(icon, TextStyle::Muted), left, &[]);
@@ -229,47 +226,33 @@ impl<'t> Panel<'t> {
     /// The title's line `tree`, whose controls are `ids`, with `mark`'s badge before it. A title
     /// of several lines has the badge beside its first.
     fn beside_mark(&mut self, mark: &TrustMark, tree: &Tree, ids: &[ControlId]) -> Laid {
-        let badge = self.card_badge(mark);
-        let indent = badge.width + self.theme.length(LengthToken::MediumSpace);
+        let (badge, badge_size) = self.card_badge(mark);
+        let indent = badge_size.width + self.theme.length(LengthToken::MediumSpace);
         let width = (self.width - indent).max(0.0);
         let heading = self.lay(tree, width, ids);
-        let overflows = badge.laid.overflows
-            || heading.overflows
-            || width <= 0.0
-            || self.text_overflows(&heading.commands, width);
-        let line = self.button_height().max(badge.laid.height);
+        // A badge that leaves no room leaves it for no text either, so this covers the badge.
+        let overflows = heading.overflows || self.text_overflows(&heading.commands, width);
+        let line = self.button_height().max(badge_size.height);
         let first_line = if ids.is_empty() {
             self.body_line().height()
         } else {
             heading.height
         };
         let heading_top = ((line - first_line) / 2.0).max(0.0);
-        let mut commands = translated(
-            badge.laid.commands,
-            0.0,
-            ((line - badge.laid.height) / 2.0).max(0.0),
-        );
-        let height = line.max(heading_top + heading.height);
-        let heading = shifted(heading, indent);
-        commands.extend(translated(heading.commands, 0.0, heading_top));
-        let controls = heading
-            .controls
-            .into_iter()
-            .map(|(id, rect)| {
-                let y = rect.y + heading_top;
-                (id, Rect { y, ..rect })
-            })
-            .collect();
+        let heading = moved(heading, indent, heading_top);
+        let mut commands = translated(badge, 0.0, (line - badge_size.height) / 2.0);
+        commands.extend(heading.commands);
         Laid {
             commands,
-            controls,
-            height,
+            controls: heading.controls,
+            height: line.max(heading_top + heading.height),
             overflows,
         }
     }
 
-    /// The trust mark's badge at a card's size: a rounded square a little taller than a line.
-    fn card_badge(&self, mark: &TrustMark) -> Badge {
+    /// The trust mark's badge at a card's size, a rounded square a little taller than a line, and
+    /// the rectangle it fills from `(0, 0)`.
+    fn card_badge(&self, mark: &TrustMark) -> (Vec<Command>, Rect) {
         let size = self.theme.length(LengthToken::TextXs);
         let metrics = self.measure.measure(&Run {
             content: mark.symbol(),
@@ -278,15 +261,13 @@ impl<'t> Panel<'t> {
             weight: WeightToken::Strong.into(),
         });
         let height = size + self.theme.length(LengthToken::MediumSpace) - self.line_width();
-        let width = (metrics.advance + self.theme.length(LengthToken::SmallSpace)).max(height);
         let rect = Rect {
             x: 0.0,
             y: 0.0,
-            width,
+            width: (metrics.advance + self.theme.length(LengthToken::SmallSpace)).max(height),
             height,
         };
         let radius = self.theme.length(LengthToken::MediumRadius);
-        let text_top = (height - metrics.height()) / 2.0;
         let mut commands = rounded(
             rect,
             radius,
@@ -294,23 +275,17 @@ impl<'t> Panel<'t> {
             ColorToken::Border.into(),
         );
         commands.push(Command::Text {
-            origin: Point::new((width - metrics.advance) / 2.0, text_top + metrics.ascent),
+            origin: Point::new(
+                (rect.width - metrics.advance) / 2.0,
+                (height - metrics.height()) / 2.0 + metrics.ascent,
+            ),
             content: mark.symbol().to_owned(),
             size: Length::Pixels(size),
             color: Paint::Color(mark.ink(self.theme)),
             font: FontToken::Ui.into(),
             weight: WeightToken::Strong.into(),
         });
-        Badge {
-            laid: Laid {
-                commands,
-                controls: Vec::new(),
-                height,
-                overflows: width > self.width + SLACK,
-            },
-            width,
-            text_top,
-        }
+        (commands, rect)
     }
 
     /// The height of the title and the line under it.
@@ -429,12 +404,9 @@ impl<'t> Panel<'t> {
         }]
     }
 
-    /// How wide a toast's words and button may be. A card's toast is as wide as its rows, with a
-    /// space before its words and a smaller one after its button.
+    /// How wide a toast's words and button may be: the toast is as wide as the rows, with a space
+    /// before its words and a smaller one after its button.
     pub(super) fn toast_width(&self) -> f32 {
-        if !self.is_card {
-            return self.width;
-        }
         let medium = self.theme.length(LengthToken::MediumSpace);
         let small = self.theme.length(LengthToken::SmallSpace);
         (self.width - medium - small).max(0.0)
@@ -442,15 +414,11 @@ impl<'t> Panel<'t> {
 
     /// How far in from the column's left edge a toast's words start.
     pub(super) fn toast_indent(&self) -> f32 {
-        if self.is_card {
-            self.theme.length(LengthToken::MediumSpace)
-        } else {
-            0.0
-        }
+        self.theme.length(LengthToken::MediumSpace)
     }
 
-    /// A card's toast fill, as wide as its rows.
-    pub(super) fn card_toast_fill(&self, toast: &Toast, at: Point) -> Command {
+    /// The fill of a toast whose words start at `at`, as wide as the rows.
+    pub(super) fn toast_fill(&self, toast: &Toast, at: Point) -> Command {
         let rect = Rect {
             x: self.left,
             y: at.y - self.row_pad(),

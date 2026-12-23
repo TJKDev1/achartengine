@@ -9,7 +9,7 @@ use achart_frontend_wgpu::TextMeasurer;
 use achart_view::{ControlId, HitShape, Shape, Target};
 
 use super::super::mark::TrustMark;
-use super::{ButtonKind, Laid, Panel, Row, Screen, Tone, button_row, scroll_by};
+use super::{ButtonKind, Laid, MORE_BELOW, Panel, Row, Screen, Tone, button_row, scroll_by};
 use crate::LogicalSize;
 
 /// The renderer's measurer, which shapes with the font the window draws with.
@@ -905,6 +905,44 @@ fn the_note_sits_beside_the_buttons_or_above_them() {
     assert!(
         (footer(119) - (24.0 + 4.0 + 28.0)).abs() < 1e-4,
         "a pixel narrower, two lines above"
+    );
+}
+
+#[test]
+fn a_panel_that_is_no_card_keeps_its_text_size_and_its_notes_place() {
+    let theme = Theme::default();
+    let mut panel = Panel::new(&theme, &Halves, size(400, 300), 0.0, None);
+    panel.text("Secondary", Tone::Muted);
+    for _ in 0..9 {
+        block(&mut panel, 40.0);
+    }
+    // The margin, the padding and the button.
+    let footer_top = 300.0 - 16.0 - 16.0 - 28.0;
+    let screen = panel.finish(&[(ControlId(1), "Close", ButtonKind::Primary)]);
+    let found = |word: &str| {
+        screen.commands.iter().find_map(|command| match command {
+            Command::Text {
+                content,
+                origin,
+                size: Length::Pixels(size),
+                ..
+            } if content == word => Some((*size, origin.y)),
+            Command::Text { .. }
+            | Command::FillRects { .. }
+            | Command::FillTriangles { .. }
+            | Command::Segments { .. }
+            | Command::Polyline { .. }
+            | Command::StrokeRects { .. }
+            | Command::Shadow { .. }
+            | Command::Clip { .. } => None,
+        })
+    };
+    let (size, _) = found("Secondary").expect("the paragraph");
+    assert!((size - 12.0).abs() < 1e-4, "at body size, not {size}");
+    let (_, baseline) = found(MORE_BELOW).expect("the note");
+    assert!(
+        (baseline - footer_top - 9.0).abs() < 1e-4,
+        "at the footer's top, not {baseline}"
     );
 }
 

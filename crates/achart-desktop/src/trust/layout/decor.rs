@@ -1,8 +1,7 @@
 //! Bands behind groups of rows, the pinned heading and the toast above the footer.
 
-use achart_draw::text::Run;
 use achart_draw::theme::{ColorToken, LengthToken};
-use achart_draw::{Command, Length, Paint, Point, Rect};
+use achart_draw::{Command, Paint, Point, Rect};
 use achart_ui::{Gap, TextStyle, Widget};
 use achart_view::ControlId;
 
@@ -57,9 +56,9 @@ impl Panel<'_> {
         }
     }
 
-    /// Pins `tree`, whose controls are `ids`, above the footer as a toast, outside the column
-    /// that scrolls: its words in `ink` on `fill`, which is as wide as they are, or as the rows
-    /// in a card.
+    /// Pins `tree`, whose controls are `ids`, above the footer as a card's toast, outside the
+    /// column that scrolls, so it stays in view: its words in `ink` on `fill`, which is as wide as
+    /// the rows.
     pub(crate) fn toast(
         &mut self,
         tree: &Tree,
@@ -82,24 +81,6 @@ impl Panel<'_> {
             }
         }
         self.toast = Some(Toast { laid, fill });
-    }
-
-    /// The toast's fill, as wide as its content and a margin around it, or as the rows in a
-    /// card, for a toast placed with its top left corner at `at`.
-    pub(super) fn toast_fill(&self, toast: &Toast, at: Point) -> Command {
-        if self.is_card {
-            return self.card_toast_fill(toast, at);
-        }
-        let margin = self.padding / 2.0;
-        let pad = self.theme.length(LengthToken::SmallSpace) / 2.0;
-        let width = self.content_right(&toast.laid) + 2.0 * margin;
-        fill_rect(
-            toast.fill,
-            at.x - margin,
-            at.y - pad,
-            width,
-            toast.laid.height + 2.0 * pad,
-        )
     }
 
     /// The pinned heading: `title` in bold, then `buttons` at the right, with the trust mark
@@ -177,52 +158,6 @@ impl Panel<'_> {
             });
         }
         commands
-    }
-
-    /// How far right `laid`'s controls and words reach.
-    fn content_right(&self, laid: &Laid) -> f32 {
-        let controls = laid
-            .controls
-            .iter()
-            .map(|(_, rect)| rect.x + rect.width)
-            .fold(0.0, f32::max);
-        let words = laid
-            .commands
-            .iter()
-            .filter_map(text_run)
-            .map(|(origin, run)| origin.x + self.measure.measure(&run).advance)
-            .fold(0.0, f32::max);
-        controls.max(words)
-    }
-}
-
-/// Where `command` starts its text and the run it draws, if it draws text in pixels.
-fn text_run(command: &Command) -> Option<(Point, Run<'_>)> {
-    match command {
-        Command::Text {
-            origin,
-            content,
-            size: Length::Pixels(size),
-            font,
-            weight,
-            ..
-        } => Some((
-            *origin,
-            Run {
-                content,
-                size: *size,
-                font: font.clone(),
-                weight: *weight,
-            },
-        )),
-        Command::Text { .. }
-        | Command::FillRects { .. }
-        | Command::FillTriangles { .. }
-        | Command::Segments { .. }
-        | Command::Polyline { .. }
-        | Command::StrokeRects { .. }
-        | Command::Shadow { .. }
-        | Command::Clip { .. } => None,
     }
 }
 

@@ -1,12 +1,12 @@
 //! How styled widgets, bands, toasts and footer labels fit the panel.
 
-use achart_draw::theme::{ColorToken, LengthToken, Theme, WeightToken};
+use achart_draw::theme::{ColorToken, LengthToken, Theme, ThemeFile, WeightToken};
 use achart_draw::{Command, Length, Paint, Point, Rect, Weight};
 use achart_ui::{Gap, TextStyle, Widget};
 use achart_view::ControlId;
 
-use super::super::tests::Halves;
-use super::super::{ButtonKind, Panel, Tree, row};
+use super::super::tests::{Halves, bounds};
+use super::super::{ButtonKind, Panel, RowLines, Tree, row};
 use crate::LogicalSize;
 
 const ID: ControlId = ControlId(9);
@@ -275,7 +275,7 @@ fn a_link_is_underlined_from_its_start_to_its_end() {
 /// A screen of `rows` rows of one word each, scrolled `scroll` pixels, with a toast reading
 /// "Removed" and a button in the footer.
 fn toasted(theme: &Theme, rows: usize, scroll: f32) -> super::super::Screen {
-    let mut panel = Panel::new(theme, &Halves, LogicalSize::new(800, 600), scroll, None);
+    let mut panel = Panel::card(theme, &Halves, LogicalSize::new(800, 600), scroll, None);
     for _ in 0..rows {
         panel.custom_row(&words(&["Row"]), &[]);
     }
@@ -327,10 +327,10 @@ fn a_toast_stays_above_the_footer_however_far_the_list_scrolls() {
         .commands
         .iter()
         .find_map(|command| match command {
-            Command::FillRects {
+            Command::FillTriangles {
                 color: Paint::Token(ColorToken::Text),
-                rects,
-            } => rects.first().copied(),
+                triangles,
+            } => Some(bounds(triangles.iter().flatten().copied())),
             Command::Text { .. }
             | Command::FillRects { .. }
             | Command::FillTriangles { .. }
@@ -351,34 +351,6 @@ fn a_toast_stays_above_the_footer_however_far_the_list_scrolls() {
         ink,
         Paint::Token(ColorToken::Background),
         "in the toast's ink"
-    );
-}
-
-#[test]
-fn a_toasts_fill_hugs_its_words() {
-    let theme = Theme::default();
-    let mut panel = panel(&theme);
-    let tree = words(&["Removed"]);
-    panel.toast(&tree, &[], (ColorToken::Text, ColorToken::Background));
-    let at = Point::new(30.0, 200.0);
-    let toast = panel.toast.as_ref().unwrap();
-    let Command::FillRects { color, rects } = panel.toast_fill(toast, at) else {
-        panic!("a fill");
-    };
-    let (origin, size, ..) = text_of(&toast.laid.commands, "Removed").unwrap();
-    let margin = panel.padding / 2.0;
-    let pad = theme.length(LengthToken::SmallSpace) / 2.0;
-    assert_eq!(color, Paint::Token(ColorToken::Text));
-    // `Halves`: "Removed" is 7 half-sizes wide.
-    assert_eq!(
-        rects,
-        [Rect {
-            x: at.x - margin,
-            y: at.y - pad,
-            width: origin.x + 3.5 * size + 2.0 * margin,
-            height: toast.laid.height + 2.0 * pad,
-        }],
-        "from a margin before the column to a margin after the word"
     );
 }
 
@@ -761,5 +733,53 @@ fn the_footer_places_its_label_by_the_buttons_line_or_on_its_bottom() {
         placed(&mut panel, 40.0),
         (100.0 + 50.0 - 40.0, 130.0),
         "a tall one ending at the footer's bottom"
+    );
+}
+
+#[test]
+fn a_cards_rows_wrap_when_the_room_beside_an_icon_or_a_bar_is_under_26_text_sizes() {
+    let theme = Theme::default();
+    // 26 sizes of 12 px, the 20 px beside the column and the 32 px beside the card.
+    let least = 26 * 12 + 20 + 32;
+    // An icon's 16 px or a block's 3 px bar, each with the space after it.
+    let (icon, bar) = (16 + 8, 3 + 8 + 2);
+    for (case, room) in [("plain", 0), ("icons", icon), ("block", bar)] {
+        let lines = |width| {
+            let size = LogicalSize::new(width, 600);
+            let mut panel = Panel::card(&theme, &Halves, size, 0.0, None);
+            match case {
+                "icons" => panel.make_room_for_icons(),
+                "block" => panel.start_block(),
+                _plain => {}
+            }
+            panel.row_lines()
+        };
+        assert_eq!(lines(least + room), RowLines::One, "{case}");
+        assert_eq!(lines(least + room - 1), RowLines::Wrapped, "{case}");
+    }
+}
+
+#[test]
+fn a_card_is_square_in_a_theme_that_rounds_nothing() {
+    let layer = ThemeFile::parse("square", "knob.roundness = 0")
+        .unwrap()
+        .layer;
+    let theme = Theme::default().with(layer);
+    let screen = toasted(&theme, 1, 0.0);
+    let square = |command: &&Command| {
+        matches!(
+            command,
+            Command::FillRects { .. } | Command::StrokeRects { .. }
+        )
+    };
+    assert_eq!(
+        screen
+            .commands
+            .iter()
+            .skip(1)
+            .take(2)
+            .filter(square)
+            .count(),
+        2
     );
 }

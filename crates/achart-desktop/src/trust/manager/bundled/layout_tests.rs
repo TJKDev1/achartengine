@@ -18,7 +18,7 @@ use achart_view::{ControlId, Shape, Target};
 use super::super::super::layout::Screen;
 use super::super::super::mark::TrustMark;
 use super::super::super::tests::{Halves, bounds};
-use super::super::tests::{bundled, later};
+use super::super::tests::{bundled, dependent, four_rows, later};
 use super::super::{BundledRow, BundledState, ConfirmLevel, PluginManager};
 use super::{CONFIRM, details_control, row_control};
 use crate::LogicalSize;
@@ -39,6 +39,8 @@ fn theme() -> Theme {
         (LengthToken::FocusWidth, "3"),
         (LengthToken::SelectedRowMarkWidth, "5"),
         (LengthToken::TextMd, "12"),
+        (LengthToken::TextXs, "9"),
+        (LengthToken::ThinLineWidth, "2"),
     ] {
         let token = Token::Length(token);
         layer.set(token, Value::parse_for(token.kind(), value).unwrap());
@@ -96,7 +98,8 @@ fn manager() -> PluginManager {
     PluginManager::new(&[]).with_bundled(rows())
 }
 
-fn press(manager: &mut PluginManager, id: ControlId) {
+/// The centre of control `id`.
+fn centre_of(manager: &PluginManager, id: ControlId) -> Point {
     let screen = draw(manager);
     let Some(shape) = screen
         .controls
@@ -108,11 +111,22 @@ fn press(manager: &mut PluginManager, id: ControlId) {
     let Shape::Rect(rect) = shape.shape else {
         panic!("control {id:?} isn't a rectangle");
     };
-    let event = Input::Pointer(PointerEvent {
-        action: PointerAction::Pressed(Button::Primary),
-        point: Point::new(rect.x + rect.width / 2.0, rect.y + rect.height / 2.0),
+    Point::new(rect.x + rect.width / 2.0, rect.y + rect.height / 2.0)
+}
+
+fn pointer(action: PointerAction, point: Point) -> Input {
+    Input::Pointer(PointerEvent {
+        action,
+        point,
         modifiers: Modifiers::default(),
-    });
+    })
+}
+
+fn press(manager: &mut PluginManager, id: ControlId) {
+    let event = pointer(
+        PointerAction::Pressed(Button::Primary),
+        centre_of(manager, id),
+    );
     let _response = manager.input(&event, later(), &theme(), window(), &Halves);
 }
 
@@ -124,8 +138,72 @@ fn draw(manager: &PluginManager) -> Screen {
     manager.draw(&theme(), window(), &Halves)
 }
 
-/// The states the tests lay out, each with the file its table is in.
-fn states() -> Vec<(&'static str, PluginManager)> {
+/// A manager with the plugin of `rows`' first row just removed.
+fn first_removed(mut rows: Vec<BundledRow>) -> PluginManager {
+    rows[0].confirm = ConfirmLevel::None;
+    let mut manager = PluginManager::new(&[]).with_bundled(rows.clone());
+    press(&mut manager, row_control(0));
+    rows[0].state = BundledState::Removed;
+    manager.set_bundled(rows);
+    manager
+}
+
+/// `rows` with an icon and a summary for the first.
+fn with_icon(mut rows: Vec<BundledRow>) -> Vec<BundledRow> {
+    rows[0].icon = Some(achart_ui::Icon::LINE);
+    rows[0].summary = "Draws prices as candlesticks".into();
+    rows
+}
+
+/// The states whose card differs from the usual in more than its rows, each with its window.
+fn other_cards() -> Vec<(&'static str, PluginManager, LogicalSize<u32>)> {
+    let mark = TrustMark::new("▲", Color::rgb(0x38, 0x82, 0xf6)).unwrap();
+    let wide = TrustMark::new("TJK", Color::rgb(0x38, 0x82, 0xf6)).unwrap();
+    let installed = four_rows();
+
+    let mut hovered = manager();
+    let remove = centre_of(&hovered, row_control(1));
+    let _response = hovered.input(
+        &pointer(PointerAction::Moved, remove),
+        later(),
+        &theme(),
+        window(),
+        &Halves,
+    );
+
+    // A name long enough for two lines, so the badge sits beside the first.
+    let long = "example.a-plugin-with-an-id-that-takes-more-than-one-line-of-the-title-of-the-card";
+    let mut needed = manager().with_trust_mark(Some(wide));
+    needed.confirm_removal(long, &[dependent("example.needs-it")]);
+
+    let many: Vec<BundledRow> = rows().into_iter().cycle().take(18).collect();
+    let scrolls = PluginManager::new(&[]).with_bundled(many.clone());
+
+    let mut named = with_icon(rows());
+    named[0].name = "Candles drawn by trades".into();
+    let narrow = first_removed(named).with_trust_mark(Some(mark));
+    let mut narrow_ask = PluginManager::new(&[]).with_bundled(with_icon(rows()));
+    press(&mut narrow_ask, row_control(1));
+    let mut narrow_typed = PluginManager::new(&[]).with_bundled(with_icon(rows()));
+    press(&mut narrow_typed, row_control(0));
+    type_text(&mut narrow_typed, "Cand");
+    let narrowest = PluginManager::new(&[]).with_bundled(many);
+
+    let slim = LogicalSize::new(290, 620);
+    vec![
+        ("installed", installed, window()),
+        ("hovered", hovered, window()),
+        ("needed", needed, window()),
+        ("scrolls", scrolls, window()),
+        ("narrow", narrow, slim),
+        ("narrow-ask", narrow_ask, slim),
+        ("narrow-typed", narrow_typed, slim),
+        ("narrowest", narrowest, LogicalSize::new(200, 520)),
+    ]
+}
+
+/// The states the tests lay out, each with the file its table is in and its window.
+fn states() -> Vec<(&'static str, PluginManager, LogicalSize<u32>)> {
     let list = manager();
 
     let mark = TrustMark::new("▲", Color::rgb(0x38, 0x82, 0xf6)).unwrap();
@@ -145,27 +223,12 @@ fn states() -> Vec<(&'static str, PluginManager)> {
     press(&mut named, row_control(0));
     type_text(&mut named, "Candles");
 
-    let mut toast = PluginManager::new(&[]).with_bundled(vec![row(
-        "app.candles",
-        "Candles",
-        "4 charts",
-        ConfirmLevel::None,
-        Vec::new(),
-    )]);
-    press(&mut toast, row_control(0));
-    let mut removed = rows();
-    removed.truncate(1);
-    removed[0].confirm = ConfirmLevel::None;
-    removed[0].state = BundledState::Removed;
-    toast.set_bundled(removed);
+    let toast = first_removed(rows().into_iter().take(1).collect());
 
-    let mut rows = rows();
-    rows[0].icon = Some(achart_ui::Icon::LINE);
-    rows[0].summary = "Draws prices as candlesticks".into();
-    let mut icons = PluginManager::new(&[]).with_bundled(rows);
+    let mut icons = PluginManager::new(&[]).with_bundled(with_icon(rows()));
     press(&mut icons, row_control(0));
 
-    vec![
+    let usual = [
         ("list", list),
         ("marked", marked),
         ("expanded", expanded),
@@ -174,7 +237,13 @@ fn states() -> Vec<(&'static str, PluginManager)> {
         ("named", named),
         ("toast", toast),
         ("icons", icons),
-    ]
+    ];
+    let mut states: Vec<_> = usual
+        .into_iter()
+        .map(|(state, manager)| (state, manager, window()))
+        .collect();
+    states.extend(other_cards());
+    states
 }
 
 /// `screen` as a table: one line per rectangle, line, word and control, in drawing order, and
@@ -258,28 +327,35 @@ fn line_of(command: &Command) -> String {
             let points: Vec<String> = points.iter().map(|point| point_text(*point)).collect();
             format!("polyline {} {}", paint(stroke.color), points.join(" "))
         }
-        Command::FillTriangles { color, triangles } => {
-            let around = bounds(triangles.iter().flatten().copied());
-            format!(
-                "triangles {} {} {}",
-                paint(*color),
-                triangles.len(),
-                rect_text(around)
-            )
-        }
+        Command::FillTriangles { color, triangles } => fan_text(*color, triangles),
         Command::Text {
             origin,
             content,
+            size,
             color,
             weight,
             ..
         } => format!(
-            "text {content:?} {} {} {weight:?}",
+            "text {content:?} {} {} {size:?} {weight:?}",
             point_text(*origin),
             paint(*color)
         ),
         Command::Clip { .. } => String::from("clip"),
     }
+}
+
+/// A fan of triangles as its size, the rectangle around it and the centre each triangle starts at.
+fn fan_text(color: Paint, triangles: &[[Point; 3]]) -> String {
+    let around = bounds(triangles.iter().flatten().copied());
+    let centre = triangles
+        .first()
+        .map_or_else(String::new, |[first, ..]| point_text(*first));
+    format!(
+        "triangles {} {} {} from {centre}",
+        paint(color),
+        triangles.len(),
+        rect_text(around)
+    )
 }
 
 fn paint(paint: Paint) -> String {
@@ -311,6 +387,14 @@ fn expected(state: &str) -> &'static str {
         "named" => include_str!("layouts/named.txt"),
         "toast" => include_str!("layouts/toast.txt"),
         "icons" => include_str!("layouts/icons.txt"),
+        "installed" => include_str!("layouts/installed.txt"),
+        "hovered" => include_str!("layouts/hovered.txt"),
+        "needed" => include_str!("layouts/needed.txt"),
+        "scrolls" => include_str!("layouts/scrolls.txt"),
+        "narrow" => include_str!("layouts/narrow.txt"),
+        "narrow-ask" => include_str!("layouts/narrow-ask.txt"),
+        "narrow-typed" => include_str!("layouts/narrow-typed.txt"),
+        "narrowest" => include_str!("layouts/narrowest.txt"),
         _other => "",
     }
 }
@@ -322,7 +406,9 @@ const REGENERATE: &str = "cargo test -p achart-desktop write_layouts -- --ignore
 fn each_state_draws_exactly_its_checked_in_layout() {
     let failures: Vec<String> = states()
         .into_iter()
-        .filter_map(|(state, manager)| first_difference(state, &table(&draw(&manager))))
+        .filter_map(|(state, manager, size)| {
+            first_difference(state, &table(&manager.draw(&theme(), size, &Halves)))
+        })
         .collect();
     assert!(
         failures.is_empty(),
@@ -362,8 +448,8 @@ fn the_name_matching_enables_remove_only_in_the_named_state() {
     let has_confirm = |name: &str| {
         states
             .iter()
-            .find(|(state, _)| *state == name)
-            .is_some_and(|(_, manager)| {
+            .find(|(state, ..)| *state == name)
+            .is_some_and(|(_, manager, _)| {
                 draw(manager)
                     .controls
                     .iter()
@@ -381,7 +467,11 @@ fn the_name_matching_enables_remove_only_in_the_named_state() {
 fn write_layouts() {
     let dir =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/trust/manager/bundled/layouts");
-    for (state, manager) in states() {
-        std::fs::write(dir.join(format!("{state}.txt")), table(&draw(&manager))).unwrap();
+    for (state, manager, size) in states() {
+        std::fs::write(
+            dir.join(format!("{state}.txt")),
+            table(&manager.draw(&theme(), size, &Halves)),
+        )
+        .unwrap();
     }
 }

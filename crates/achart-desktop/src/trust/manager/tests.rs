@@ -85,7 +85,7 @@ pub(super) fn dependent(plugin: &str) -> Dependent {
 
 /// A manager of four plugins: one that asks for nothing, an upgrade that asks for more, one
 /// allowed paper orders where it asked for live ones, and one that doesn't read.
-fn four_rows() -> PluginManager {
+pub(super) fn four_rows() -> PluginManager {
     PluginManager::new(&[
         listed(&encoded!(PLAIN), Some(Vec::new()), None),
         listed(

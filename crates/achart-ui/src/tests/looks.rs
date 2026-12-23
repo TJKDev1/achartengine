@@ -11,6 +11,10 @@ use alloc::vec::Vec;
 
 #[cfg(feature = "decorations")]
 use achart_draw::shadow;
+#[cfg(feature = "decorations")]
+use achart_draw::text::{Measure, Metrics, Run};
+#[cfg(feature = "decorations")]
+use achart_draw::theme::Lengths;
 use achart_draw::{Command, Length, Paint, Point, Rect, Stroke, Weight};
 
 use achart_draw::input::{Input, NamedKey};
@@ -1220,5 +1224,198 @@ fn small_text_tags_and_compact_labels_share_the_baseline_of_body_text() {
             "Pixels(11.0) Token(TextMuted) Token(Text)",
             "Pixels(12.0) Token(Text) Token(Strong)",
         ]
+    );
+}
+
+/// Every kind of button, a field and an icon in a row, some of them hovered or disabled.
+#[cfg(feature = "decorations")]
+fn compact_controls(compact: bool, hover: Option<Key>) -> String {
+    let mut panel = fixed(|| {
+        let mut close = button(9, ButtonKind::Quiet, true);
+        if let Widget::Button(button) = &mut close {
+            button.icon = crate::ButtonIcon::Only(crate::Icon::PLUS);
+        }
+        Widget::row(vec![
+            button(1, ButtonKind::Secondary, true),
+            button(2, ButtonKind::Quiet, true),
+            button(3, ButtonKind::Link, true),
+            button(4, ButtonKind::Name, true),
+            button(5, ButtonKind::DimName, true),
+            button(6, ButtonKind::StrongQuiet, true),
+            button(7, ButtonKind::Danger, false),
+            Widget::TextField(crate::TextField {
+                key: Key(8),
+                text: "abc".into(),
+                label: "Name".into(),
+                placeholder: "".into(),
+                look: crate::FieldLook::Box,
+                on_change: Some(Handler::new(Message::Typed)),
+                on_submit: None,
+            }),
+            close,
+        ])
+    });
+    // Lengths no two of which a wrong sum, difference, product or quotient makes equal.
+    for (token, pixels) in [
+        (LengthToken::SmallSpace, 6.0),
+        (LengthToken::MediumSpace, 10.0),
+        (LengthToken::ControlHeight, 33.0),
+        (LengthToken::TextSm, 9.0),
+        (LengthToken::ThinLineWidth, 2.0),
+        (LengthToken::LargeRadius, 0.0),
+        (LengthToken::SmallRadius, 0.0),
+    ] {
+        panel.lengths.set_length(token, pixels);
+    }
+    panel.area.width = 640.0;
+    panel.ui.set_compact(compact);
+    panel.ui.set_hover(hover);
+    render(&panel.view().commands)
+}
+
+#[cfg(feature = "decorations")]
+#[test]
+fn compact_controls_are_lower_with_small_labels() {
+    let compact = lines(
+        r#"
+        |outline Border/ThinLineWidth 0,1.5 29x27
+        |text "Go" 10,18 9px Text/Text
+        |text "Go" 49,18 9px TextMuted/Text
+        |text "Go" 78,18 9px Text/Text
+        |lines Text/ThinLineWidth 78,19.35-87,19.35
+        |text "Go" 97,18 12px Text/Strong
+        |text "Go" 119,18 12px TextMuted/Text
+        |text "Go" 151,18 9px Text/Strong
+        |fill DownFill 180,1.5 29x27
+        |fill DownFill 180,1.5 29x27
+        |text "Go" 190,18 9px TextMuted/Text
+        |fill Background 219,0 384x30
+        |outline Border/ThinLineWidth 219,0 384x30
+        |clip 224,0 374x30 by 0,0
+        |  text "abc" 229,18 12px Text/Text
+        |line TextMuted/IconLineWidth 626.5,10.5 626.5,19.5
+        |line TextMuted/IconLineWidth 622,15 631,15
+        "#,
+    );
+    assert_eq!(compact_controls(true, None), compact);
+    let usual = lines(
+        r#"
+        |outline Border/ThinLineWidth 0,0 32x33
+        |text "Go" 10,19.5 12px Text/Text
+        |text "Go" 52,19.5 12px Text/Text
+        |text "Go" 94,19.5 12px Text/Text
+        |lines Text/ThinLineWidth 94,21.3-106,21.3
+        |text "Go" 126,19.5 12px Text/Strong
+        |text "Go" 148,19.5 12px TextMuted/Text
+        |text "Go" 180,19.5 12px Text/Strong
+        |fill DownFill 212,0 32x33
+        |fill DownFill 212,0 32x33
+        |text "Go" 222,19.5 12px TextMuted/Text
+        |outline Border/ThinLineWidth 254,0 343x33
+        |clip 259,0 333x33 by 0,0
+        |  text "abc" 264,19.5 12px Text/Text
+        |line TextMuted/IconLineWidth 623.5,12 623.5,21
+        |line TextMuted/IconLineWidth 619,16.5 628,16.5
+        "#,
+    );
+    assert_eq!(compact_controls(false, None), usual);
+}
+
+#[cfg(feature = "decorations")]
+#[test]
+fn a_hovered_compact_button_shows_it_by_its_kind() {
+    let plain = compact_controls(true, None);
+    // The button's key, and the lines it draws in place of its plain ones.
+    for (key, was, now) in [
+        (
+            2,
+            "text \"Go\" 49,18 9px TextMuted/Text",
+            "fill Hover 39,1.5 29x27\ntext \"Go\" 49,18 9px Text/Text",
+        ),
+        (
+            3,
+            "text \"Go\" 78,18 9px Text/Text\nlines Text/ThinLineWidth 78,19.35-87,19.35",
+            "text \"Go\" 78,18 9px TextMuted/Text\nlines TextMuted/ThinLineWidth 78,19.35-87,19.35",
+        ),
+        (
+            4,
+            "text \"Go\" 97,18 12px Text/Strong",
+            "text \"Go\" 97,18 12px Text/Strong\nlines Text/ThinLineWidth 97,19.8-109,19.8",
+        ),
+        (
+            5,
+            "text \"Go\" 119,18 12px TextMuted/Text",
+            "text \"Go\" 119,18 12px TextMuted/Text\nlines TextMuted/ThinLineWidth 119,19.8-131,19.8",
+        ),
+        (
+            6,
+            "text \"Go\" 119,18 12px TextMuted/Text",
+            "text \"Go\" 119,18 12px TextMuted/Text\nfill Hover 141,1.5 29x27",
+        ),
+    ] {
+        assert_eq!(plain.matches(was).count(), 1, "{key}: {was}");
+        let expected = plain.replace(was, now);
+        assert_eq!(compact_controls(true, Some(Key(key))), expected, "{key}");
+    }
+    let usual = compact_controls(false, Some(Key(3)));
+    assert!(
+        usual.contains("fill Hover 84,0 32x33\ntext \"Go\" 94,19.5 12px Text/Text"),
+        "{usual}"
+    );
+}
+
+/// Measures as [`HalfEm`](crate::testing::HalfEm), but with a label standing 4 pixels higher than
+/// an empty line does, as one in a fallback font may.
+#[cfg(feature = "decorations")]
+struct TallLabels;
+
+#[cfg(feature = "decorations")]
+impl Measure for TallLabels {
+    fn measure(&self, run: &Run<'_>) -> Metrics {
+        let mut metrics = crate::testing::HalfEm::default().measure(run);
+        if !run.content.is_empty() {
+            metrics.ascent += 4.0;
+        }
+        metrics
+    }
+}
+
+#[cfg(feature = "decorations")]
+#[test]
+fn only_compact_labels_and_names_take_the_baseline_of_body_text() {
+    let tree = Widget::row(vec![
+        button(1, ButtonKind::Secondary, true),
+        button(2, ButtonKind::Name, true),
+    ]);
+    let baselines = |compact| -> Vec<f32> {
+        let mut ui = crate::Ui::new();
+        ui.set_compact(compact);
+        let area = crate::Area {
+            width: 200.0,
+            ..crate::Area::default()
+        };
+        let frame = ui.view(&tree, area, &Lengths::base(), &TallLabels);
+        let origins = frame.commands.iter().filter_map(|command| match command {
+            Command::Text { origin, .. } => Some(origin.y),
+            Command::FillRects { .. }
+            | Command::FillTriangles { .. }
+            | Command::Segments { .. }
+            | Command::Polyline { .. }
+            | Command::StrokeRects { .. }
+            | Command::Shadow { .. }
+            | Command::Clip { .. } => None,
+        });
+        origins.collect()
+    };
+    let [button, name] = baselines(true)[..] else {
+        panic!("two labels");
+    };
+    assert!((button - name).abs() < 1e-4, "compact: {button}, {name}");
+    let [button, name] = baselines(false)[..] else {
+        panic!("two labels");
+    };
+    assert!(
+        (button - name - 2.0).abs() < 1e-4,
+        "a usual button centres its own label: {button}, {name}"
     );
 }

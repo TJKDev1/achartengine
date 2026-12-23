@@ -196,7 +196,7 @@ pub(crate) struct Panel<'t> {
     bands: Vec<decor::Band>,
     /// What the footer shows at its left while the column doesn't scroll.
     footer_label: Option<String>,
-    /// The toast pinned above the footer, if any.
+    /// The toast a card pins above its footer, if any.
     toast: Option<decor::Toast>,
     /// The text field the latest row laid out with the keyboard has, in its pixels.
     laid_field: Option<Rect>,
@@ -349,7 +349,7 @@ impl<'t> Panel<'t> {
     pub(crate) fn focused_row(&mut self, ui: Ui, tree: &Tree, ids: &[ControlId]) {
         let own = std::mem::replace(&mut self.ui, ui);
         self.focused = true;
-        let laid = self.lay(tree, (self.width - self.inset).max(0.0), ids);
+        let laid = self.lay(tree, self.block_width(), ids);
         self.focused = false;
         self.ui = own;
         if let Some(field) = self.laid_field.take() {
@@ -363,10 +363,15 @@ impl<'t> Panel<'t> {
     pub(crate) fn focused_row_area(&self) -> Area {
         let ring = self.lengths.length(LengthToken::FocusWidth);
         Area {
-            width: (self.width - self.inset).max(0.0) + ring + ring,
+            width: self.block_width() + ring + ring,
             height: 0.0,
             focused: true,
         }
+    }
+
+    /// How wide a row of an indented block is, or of the column when none is open.
+    fn block_width(&self) -> f32 {
+        (self.width - self.inset).max(0.0)
     }
 
     /// A small gap between groups of rows.
@@ -699,18 +704,12 @@ impl<'t> Panel<'t> {
     /// Where the parts of a panel that isn't a card start and end above `footer`.
     fn edges(&self, footer: &Footer) -> Edges {
         let footer_top = self.frame.y + self.frame.height - self.padding - footer.height;
-        // The toast sits just above the footer, outside the column that scrolls, so it stays in
-        // view however far the list scrolls.
-        let toast_top = self.toast.as_ref().map(|toast| {
-            let gap = self.theme.length(LengthToken::SmallSpace);
-            footer_top - gap - toast.laid.height
-        });
-        let bottom = (toast_top.unwrap_or(footer_top) - self.padding).max(self.top);
+        let bottom = (footer_top - self.padding).max(self.top);
         let (body_top, header_fits) = self.header_layout(bottom);
         Edges {
             body_top,
             bottom,
-            toast_top,
+            toast_top: None,
             footer_top,
             header_fits,
         }
@@ -729,7 +728,7 @@ impl<'t> Panel<'t> {
             .map(|(_, rect)| rect.x + rect.width)
             .fold(0.0, f32::max);
         let left = (self.width - width).max(0.0);
-        let laid = shifted(laid, left);
+        let laid = moved(laid, left, 0.0);
         let beside = (left - self.theme.length(LengthToken::MediumSpace)).max(0.0);
         let note = self.lay(&self.note_tree(), beside, &[]);
         let mut height = if note.height <= laid.height {
@@ -795,7 +794,7 @@ impl<'t> Panel<'t> {
     /// Adds `tree`, whose controls are `ids` in the order of their keys, as the next row.
     fn row_with(&mut self, tree: &Tree, indent: f32, ids: &[ControlId]) {
         let laid = self.lay(tree, (self.width - indent).max(0.0), ids);
-        self.push_row(shifted(laid, indent), 0.0);
+        self.push_row(moved(laid, indent, 0.0), 0.0);
     }
 
     /// Adds `laid` as the next row, `left` pixels in from the column's left edge.
@@ -962,10 +961,10 @@ pub(crate) fn key_of(n: u64) -> Key {
     Key::named("trust").child(n)
 }
 
-/// `laid` moved `indent` pixels right.
-fn shifted(laid: Laid, indent: f32) -> Laid {
+/// `laid` moved by `dx` and `dy`, with its controls.
+fn moved(laid: Laid, dx: f32, dy: f32) -> Laid {
     Laid {
-        commands: translated(laid.commands, indent, 0.0),
+        commands: translated(laid.commands, dx, dy),
         controls: laid
             .controls
             .into_iter()
@@ -973,7 +972,8 @@ fn shifted(laid: Laid, indent: f32) -> Laid {
                 (
                     id,
                     Rect {
-                        x: rect.x + indent,
+                        x: rect.x + dx,
+                        y: rect.y + dy,
                         ..rect
                     },
                 )
