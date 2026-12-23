@@ -165,7 +165,7 @@ fn the_caret_draws_only_in_the_focused_field_of_a_focused_panel() {
     let highlight = filled(&panel.view().commands, ColorToken::SelectedRow);
     assert_eq!(
         highlight,
-        [rect(8.0, 32.0, 12.0, 12.0)],
+        [rect(39.0, 32.0, 12.0, 12.0)],
         "only the focused field's"
     );
     assert!(
@@ -318,18 +318,18 @@ fn a_number_field_steps_with_the_arrows_and_its_buttons_within_its_limits() {
             Message::Number(15.0)
         ]
     );
-    // Its buttons are at x 60 to 80 and 80 to 100, y 28 to 48.
+    // Its buttons are at x 0 to 16 and 85 to 101, y 28 to 48.
     assert_eq!(
         panel.inputs(&[press(90.0, 38.0)]),
         [Message::Number(16.0)],
         "up"
     );
     assert_eq!(
-        panel.inputs(&[press(70.0, 38.0)]),
+        panel.inputs(&[press(8.0, 38.0)]),
         [Message::Number(15.0)],
         "down"
     );
-    assert!(panel.inputs(&[press(110.0, 38.0)]).is_empty(), "the unit");
+    assert!(panel.inputs(&[press(70.0, 38.0)]).is_empty(), "the unit");
     panel.state.period = 500.0;
     assert_eq!(
         panel.inputs(&[key(NamedKey::ArrowUp)]),
@@ -337,7 +337,7 @@ fn a_number_field_steps_with_the_arrows_and_its_buttons_within_its_limits() {
         "the top: the same value isn't sent again"
     );
     panel.state.period = 1.0;
-    assert_eq!(panel.inputs(&[press(70.0, 38.0)]), [], "the bottom");
+    assert_eq!(panel.inputs(&[press(8.0, 38.0)]), [], "the bottom");
     assert!(
         texts(&panel.view().commands).contains(&String::from("bars")),
         "the unit"
@@ -375,7 +375,7 @@ fn a_typed_number_is_read_on_enter_or_when_focus_leaves() {
         [Message::Number(500.0)],
         "a press elsewhere"
     );
-    panel.input(&press(5.0, 38.0));
+    panel.input(&press(20.0, 38.0));
     panel.text(&commit("abc"));
     let dropped = panel.text(&TextEvent::FocusLost);
     assert!(dropped.messages.is_empty(), "not a number");

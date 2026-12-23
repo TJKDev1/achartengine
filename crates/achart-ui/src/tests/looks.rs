@@ -983,30 +983,42 @@ fn number_field(key: u64, enabled: bool, unit: &'static str) -> Widget<'static, 
 }
 
 #[test]
-fn a_number_field_draws_its_buttons_and_unit_after_its_text() {
+fn a_number_field_is_one_outline_round_its_buttons_number_and_unit() {
     let numbers = || Widget::column(vec![number_field(1, true, "%"), number_field(2, false, "")]);
-    // 5 text sizes of text, 60, then two buttons of 20 and the unit 4 after them.
+    // A button of 16, a box of 3.25 text sizes, 39, the unit and 8 after it, 14, and a button.
+    // The number ends 4 before the box does.
     let expected = lines(
         r#"
-        |outline Border/ThinLineWidth 0,0 60x20
-        |clip 4,0 52x20 by 0,0
-        |  text "2.5" 8,13 12px Text/Text
-        |fill Hover 60,0 20x20
-        |outline Border/ThinLineWidth 60,0 20x20
-        |lines Text/ThinLineWidth 65,10-75,10
-        |outline Border/ThinLineWidth 80,0 20x20
-        |lines Text/ThinLineWidth 85,10-95,10 90,5-90,15
-        |text "%" 104,13 12px TextMuted/Text
-        |outline TextFaint/ThinLineWidth 0,28 60x20
-        |clip 4,28 52x20 by 0,0
-        |  text "2.5" 8,41 12px TextFaint/Text
-        |outline Border/ThinLineWidth 60,28 20x20
-        |lines TextFaint/ThinLineWidth 65,38-75,38
-        |outline Border/ThinLineWidth 80,28 20x20
-        |lines TextFaint/ThinLineWidth 85,38-95,38 90,33-90,43
+        |fill Hover 0,0 85x20
+        |fill Hover 0,0 16x20
+        |lines Text/ThinLineWidth 3.5,10-12.5,10
+        |lines TextMuted/ThinLineWidth 72.5,10-81.5,10 77,5.5-77,14.5
+        |lines Divider/ThinLineWidth 16,0-16,20 69,0-69,20
+        |outline Border/ThinLineWidth 0,0 85x20
+        |clip 29,0 24x20 by 0,0
+        |  text "2.5" 33,13 12px Text/Text
+        |text "%" 55,12.75 11px TextMuted/Text
+        |lines TextFaint/ThinLineWidth 3.5,38-12.5,38
+        |lines TextFaint/ThinLineWidth 58.5,38-67.5,38 63,33.5-63,42.5
+        |lines Divider/ThinLineWidth 16,28-16,48 55,28-55,48
+        |outline TextFaint/ThinLineWidth 0,28 71x20
+        |clip 29,28 24x20 by 0,0
+        |  text "2.5" 33,41 12px TextFaint/Text
         "#,
     );
-    assert_eq!(looks(numbers, &[moved(70.0, 5.0)]), expected);
+    assert_eq!(looks(numbers, &[moved(5.0, 5.0)]), expected);
+}
+
+#[test]
+fn a_number_field_drops_its_unit_before_its_number() {
+    let unit_in = |width| {
+        let mut panel = fixed(|| number_field(1, true, "%"));
+        panel.area.width = width;
+        render(&panel.view().commands).contains("\"%\"")
+    };
+    // The number's 39, two buttons of 16 and the unit's 14.
+    assert!(unit_in(85.0));
+    assert!(!unit_in(84.0));
 }
 
 #[test]

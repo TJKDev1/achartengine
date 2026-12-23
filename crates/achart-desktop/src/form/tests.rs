@@ -283,13 +283,12 @@ impl App {
         semantic_of(&self.screen, &plain(&self.form()), &self.theme)
     }
 
-    /// A point a few pixels into the widget with `key`, on its text for a field, whose step
-    /// buttons are at its right.
+    /// A point in the widget with `key`, on its text for a field: past a number field's minus.
     fn centre(&self, key: achart_ui::Key) -> Point {
         let tree = self.semantic();
         let node = find(&tree, key.0).unwrap_or_else(|| panic!("no widget {key:?} in {tree:#?}"));
         Point::new(
-            node.rect.x + (node.rect.width / 2.0).min(6.0),
+            node.rect.x + (node.rect.width / 2.0).min(30.0),
             node.rect.y + node.rect.height / 2.0,
         )
     }
@@ -1330,7 +1329,7 @@ fn a_press_on_the_apps_page_sends_what_was_typed() {
     let tree = semantic_in(&screen, &context, &app.theme, drawn_page());
     let period = find(&tree, control("period").0).expect("drawn").rect;
     let press = |point| pointer(PointerAction::Pressed(MouseButton::Primary), point);
-    let on_field = press(Point::new(period.x + 6.0, period.y + 6.0));
+    let on_field = press(Point::new(period.x + 30.0, period.y + 6.0));
     screen.input(&context, &on_field, &app.theme, measure());
     let typed = TextEvent::Commit("1".into());
     screen.text(&context, &typed, &app.theme, measure());

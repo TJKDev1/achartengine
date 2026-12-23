@@ -1002,7 +1002,7 @@ impl Painter<'_, '_> {
         let enabled = field.on_change.is_some();
         match field.look {
             FieldLook::Box => {
-                self.field_text(field.key, (rect, Corners::All), part, enabled);
+                self.field_text(field.key, rect, part, enabled);
                 self.ring(field.key, rect, Corners::All);
             }
             FieldLook::Search => {
@@ -1040,39 +1040,52 @@ impl Painter<'_, '_> {
             .extend(Icon::SEARCH.commands(square, ColorToken::TextMuted));
     }
 
+    /// One outline round minus, the number with its unit, and plus.
     fn number_field<M>(&mut self, field: &NumberField<'_, M>, rect: Rect, part: &FieldPart) {
         let enabled = field.on_change.is_some();
-        let text_box = field_box(rect, part);
-        // One control in three parts: the text box, then minus and plus.
-        self.field_text(field.key, (text_box, Corners::Left), part, enabled);
-        let hovered = self.look.hovered(field.key);
-        let side = rect.height;
-        for (i, spot) in [Spot::Down, Spot::Up].into_iter().enumerate() {
+        let hovered = self.look.hovered(field.key).filter(|_| enabled);
+        self.control_hover(hovered.is_some(), rect, Corners::All);
+        let right = rect.x + rect.width - part.button;
+        for (spot, x, corners) in [
+            (Spot::Down, rect.x, Corners::Left),
+            (Spot::Up, right, Corners::Right),
+        ] {
             let button = Rect {
-                x: text_box.x + text_box.width + side * float(i),
-                width: side,
+                x,
+                width: part.button,
                 ..rect
             };
-            let corners = Corners::of_part(i + 1, 3);
-            self.control_hover(enabled && hovered == Some(spot), button, corners);
-            self.control_edge(ColorToken::Border, button, corners);
-            self.sign(button, spot == Spot::Up, enabled);
+            let over = hovered == Some(spot);
+            self.control_hover(over, button, corners);
+            let color = if over || !enabled {
+                self.text_color(enabled)
+            } else {
+                ColorToken::TextMuted
+            };
+            self.sign(button, spot == Spot::Up, color);
         }
-        if !field.unit.is_empty() {
-            let indent = text_box.width + 2.0 * side + self.ctx.space(Gap::Small);
-            self.label(
-                &field.unit,
-                rect,
-                indent,
-                (ColorToken::TextMuted, WeightToken::Text),
-            );
+        let divider = |x| [Point::new(x, rect.y), Point::new(x, rect.y + rect.height)];
+        let dividers = vec![divider(rect.x + part.button), divider(right)];
+        self.push(segments(ColorToken::Divider, dividers));
+        self.control_edge(field_edge(enabled), rect, Corners::All);
+        let text_box = field_box(rect, part);
+        self.field_inside_clipped(field.key, text_box, part, enabled);
+        if part.unit > 0.0 {
+            let color = if enabled {
+                ColorToken::TextMuted
+            } else {
+                ColorToken::TextFaint
+            };
+            let ink = (LengthToken::TextSm, (color, WeightToken::Text));
+            self.sized_label(&field.unit, rect, text_box.x + text_box.width, ink);
         }
-        self.ring(field.key, text_box, Corners::Left);
+        self.ring(field.key, rect, Corners::All);
     }
 
-    /// A minus, or a plus, in the middle of `button`.
-    fn sign(&mut self, button: Rect, plus: bool, enabled: bool) {
-        let arm = button.height / 4.0;
+    /// A minus, or a plus, in the middle of `button`, as large as [`Icon::PLUS`], whose arms are
+    /// 4.5 long on its grid of 16.
+    fn sign(&mut self, button: Rect, plus: bool, color: ColorToken) {
+        let arm = self.ctx.icon_side() * 4.5 / 16.0;
         let (cx, cy) = (
             button.x + button.width / 2.0,
             button.y + button.height / 2.0,
@@ -1081,32 +1094,18 @@ impl Painter<'_, '_> {
         if plus {
             lines.push([Point::new(cx, cy - arm), Point::new(cx, cy + arm)]);
         }
-        self.push(Command::Segments {
-            stroke: stroke(self.text_color(enabled), LengthToken::ThinLineWidth),
-            segments: lines,
-        });
+        self.push(segments(color, lines));
     }
 
     /// A field's outline, and its text clipped inside it.
-    fn field_text(
-        &mut self,
-        key: Key,
-        (rect, corners): (Rect, Corners),
-        part: &FieldPart,
-        enabled: bool,
-    ) {
-        let edge = if enabled {
-            ColorToken::Border
-        } else {
-            ColorToken::TextFaint
-        };
-        let hovered = enabled && self.look.hovered(key) == Some(Spot::Text);
-        self.control_hover(hovered, rect, corners);
-        self.control_edge(edge, rect, corners);
+    fn field_text(&mut self, key: Key, rect: Rect, part: &FieldPart, enabled: bool) {
+        let hovered = enabled && self.look.hovered(key).is_some();
+        self.control_hover(hovered, rect, Corners::All);
+        self.control_edge(field_edge(enabled), rect, Corners::All);
         self.field_inside_clipped(key, rect, part, enabled);
     }
 
-    /// A field's text, clipped to the field less half its padding on each side.
+    /// A field's text in its box `rect`, clipped to the box less half its padding on each side.
     fn field_inside_clipped(&mut self, key: Key, rect: Rect, part: &FieldPart, enabled: bool) {
         let pad = self.ctx.pad_x();
         let inside = self.field_inside(key, rect, part, enabled);
@@ -1115,7 +1114,7 @@ impl Painter<'_, '_> {
             offset: Point::new(0.0, 0.0),
             rect: Rect {
                 x: rect.x + start,
-                width: (rect.width - start - pad / 2.0).max(0.0),
+                width: (rect.width - start - part.trail / 2.0).max(0.0),
                 ..rect
             },
             commands: inside,
@@ -1753,6 +1752,15 @@ impl Painter<'_, '_> {
         } else {
             ColorToken::TextFaint
         }
+    }
+}
+
+/// The colour of a field's outline.
+const fn field_edge(enabled: bool) -> ColorToken {
+    if enabled {
+        ColorToken::Border
+    } else {
+        ColorToken::TextFaint
     }
 }
 

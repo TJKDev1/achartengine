@@ -181,13 +181,13 @@ fn a_grid_sizes_columns_to_their_widest_and_the_last_takes_the_rest() {
             Widget::text("Odd"),
         ],
     });
-    // The labels are 36 wide. The number field asks for 5 text sizes and two square buttons,
-    // 60 + 40, and the last column stretches to 256, though the field keeps its width.
+    // The labels are 36 wide. The number field asks for 3.25 text sizes and two buttons of 16,
+    // 39 + 32, and the last column stretches to 256, though the field keeps its width.
     assert_eq!(
         children(&tree),
         [
             rect(0.0, 4.0, 36.0, 12.0),
-            rect(44.0, 0.0, 100.0, 20.0),
+            rect(44.0, 0.0, 71.0, 20.0),
             rect(0.0, 32.0, 36.0, 12.0),
             // The widest option, "close", and 8 + 8 + 4 + 8 for the padding and the arrow.
             rect(44.0, 28.0, 58.0, 20.0),
@@ -196,7 +196,7 @@ fn a_grid_sizes_columns_to_their_widest_and_the_last_takes_the_rest() {
     );
 }
 
-/// The places of a label and a number field 100 wide in a grid of `widths` and
+/// The places of a label and a number field 71 wide in a grid of `widths` and
 /// `rows`.
 fn tracks(label: &'static str, widths: Vec<Track>, rows: RowHeight) -> Vec<Rect> {
     children(&Widget::Grid(Grid {
@@ -210,7 +210,7 @@ fn tracks(label: &'static str, widths: Vec<Track>, rows: RowHeight) -> Vec<Rect>
 
 #[test]
 fn a_grids_columns_take_the_widths_they_are_set() {
-    // A label 12 wide, then a number field 100 wide.
+    // A label 12 wide, then a number field 71 wide.
     let control_x = |widths: &[Track]| {
         let rects = tracks("ab", widths.to_vec(), RowHeight::Fit);
         rects.get(1).map(|control| control.x)
@@ -226,12 +226,12 @@ fn a_grids_columns_take_the_widths_they_are_set() {
         (&[Track::Ems(4.05)], 49.0, "48.6 to the nearest pixel"),
         (
             &[Track::Fill, Track::Fit],
-            300.0 - 8.0 - 100.0,
+            300.0 - 8.0 - 71.0,
             "all that is left",
         ),
         (
             &[Track::Fill, Track::Fill],
-            12.0 + (300.0 - 8.0 - 112.0) / 2.0,
+            12.0 + (300.0 - 8.0 - 83.0) / 2.0,
             "half of what is left",
         ),
     ];
@@ -250,28 +250,28 @@ fn a_set_width_wraps_texts_and_shows_controls_whole() {
     assert_eq!(label.first().map(|label| label.width), Some(30.0));
     assert_eq!(label.first().map(|label| label.height), Some(24.0));
     let narrow = tracks("ab", vec![Track::Fit, Track::Ems(2.0)], RowHeight::Fit);
-    assert_eq!(narrow.get(1).map(|control| control.width), Some(100.0));
+    assert_eq!(narrow.get(1).map(|control| control.width), Some(71.0));
 }
 
 #[test]
 fn a_narrow_grid_takes_spare_control_width_before_it_wraps_a_label() {
-    // Set widths of 120 and 180 with a gap of 8 lack 8 in 300. The number field needs only 100.
+    // Set widths of 120 and 180 with a gap of 8 lack 8 in 300. The number field needs only 71.
     let slack = tracks(
         "ab",
         vec![Track::Ems(10.0), Track::Ems(15.0)],
         RowHeight::Fit,
     );
     assert_eq!(slack.get(1).map(|control| control.x), Some(128.0));
-    // 240 and 180 lack 128: 80 comes from the controls and 48 from the label.
+    // 240 and 180 lack 128: 109 comes from the controls and 19 from the label.
     let short = tracks(
         "ab",
         vec![Track::Ems(20.0), Track::Ems(15.0)],
         RowHeight::Fit,
     );
-    assert_eq!(short.first().map(|label| label.width), Some(192.0));
+    assert_eq!(short.first().map(|label| label.width), Some(221.0));
     assert_eq!(
         short.get(1).map(|control| (control.x, control.width)),
-        Some((200.0, 100.0))
+        Some((229.0, 71.0))
     );
 }
 
@@ -388,7 +388,17 @@ fn natural_widths_add_up_a_widgets_parts() {
     };
     let segmented = Widget::Segmented(choices(1, &["1m", "1h", "1D"]));
     assert_eq!(ctx_width(&segmented), 3.0 * (12.0 + 16.0), "segmented");
-    assert_eq!(ctx_width(&number(1, "bars")), 100.0 + 4.0 + 24.0, "a unit");
+    assert_eq!(ctx_width(&number(1, "bars")), 71.0 + 22.0 + 8.0, "a unit");
+    let limits = |max| {
+        let mut field = number(1, "");
+        if let Widget::NumberField(field) = &mut field {
+            field.max = max;
+        }
+        ctx_width(&field) - 2.0 * 16.0
+    };
+    assert_eq!(limits(1e6), 7.0 * 6.0 + 8.0 + 4.0, "room for the limit");
+    assert_eq!(limits(1e30), 8.0 * 12.0, "up to 8 text sizes");
+    assert_eq!(limits(f64::INFINITY), 8.0 * 12.0, "no limit");
     let switch = Widget::Checkbox(crate::Checkbox {
         key: Key(1),
         label: "On".into(),

@@ -296,8 +296,8 @@ pub enum FieldLook {
     Search,
 }
 
-/// A number field: a text field for the number, a button on each side to step it, and its
-/// unit after it.
+/// A number field: a text field for the number and its unit, with a button on each side to step
+/// it, all in one outline. The field has room for either limit, up to 8 times `size.text-md`.
 ///
 /// While the user types, `Ui` keeps what they typed. Enter, Tab or a press elsewhere reads it,
 /// clamps it to the limits and sends it; text that isn't a number goes back to the value. The

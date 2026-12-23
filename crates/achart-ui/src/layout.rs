@@ -34,8 +34,11 @@ use crate::widget::{
 
 /// How many text sizes wide a text field asks to be.
 const FIELD_EMS: f32 = 12.0;
-/// How many text sizes wide a number field's text asks to be.
-const NUMBER_EMS: f32 = 5.0;
+/// How many text sizes wide a number field's box for the number is at least, so the fields of
+/// small numbers get one width: 42 pixels in 13 pixel text.
+const NUMBER_EMS: f32 = 3.25;
+/// How many text sizes wide that box gets for a field with long limits. A longer number scrolls.
+const MAX_NUMBER_EMS: f32 = 8.0;
 /// How many text sizes wide a swatch field is at least, so short names get fields of one width:
 /// 96 pixels in 13 pixel text.
 #[cfg(feature = "decorations")]
@@ -120,13 +123,15 @@ pub(crate) struct FieldPart {
     pub(crate) preedit: Option<Composing>,
     /// How far the text has scrolled left so the caret shows.
     pub(crate) scroll: f32,
-    /// Whether it is a number field, with a button on each side.
-    pub(crate) stepper: bool,
-    /// The width of a number field's unit and the gap before it, or 0.
+    /// The width of the button on each side of a number field, or 0 for a text field.
+    pub(crate) button: f32,
+    /// The width of a number field's unit and the space after it, or 0.
     pub(crate) unit: f32,
-    /// How far the text starts from the field's left edge: the padding, and a search field's
-    /// magnifier.
+    /// How far the text starts from the left edge of its box: the padding, and a search field's
+    /// magnifier. A number starts further in, so it ends at the right.
     pub(crate) lead: f32,
+    /// The padding after the text.
+    pub(crate) trail: f32,
 }
 
 /// Where the text being composed is in a field's `shown` text, and the input method's cursor
@@ -299,6 +304,11 @@ impl<'a> Ctx<'a> {
     #[cfg(feature = "decorations")]
     pub(crate) fn swatch_field_lead(&self) -> f32 {
         self.control_height() - self.swatch_field_inset() + self.pad_x()
+    }
+
+    /// The width of a number field's buttons: a little less than its height.
+    pub(crate) fn step_width(&self) -> f32 {
+        self.control_height() - self.space(Gap::Small)
     }
 
     /// The width of a dropdown's arrow.
@@ -578,9 +588,7 @@ fn leaf_width<M>(ctx: Ctx<'_>, widget: &Widget<'_, M>) -> f32 {
             MenuTrigger::Context(_) => 0.0,
         },
         Widget::NumberField(field) => {
-            NUMBER_EMS * ctx.length(LengthToken::TextMd)
-                + 2.0 * ctx.control_height()
-                + unit_width(ctx, field)
+            number_width(ctx, field) + 2.0 * ctx.step_width() + unit_width(ctx, field)
         }
         Widget::Segmented(choices) => choices
             .options
@@ -599,12 +607,34 @@ fn leaf_width<M>(ctx: Ctx<'_>, widget: &Widget<'_, M>) -> f32 {
     }
 }
 
-/// The width of a number field's unit and the gap before it, or 0 without a unit.
-pub(crate) fn unit_width<M>(ctx: Ctx<'_>, field: &NumberField<'_, M>) -> f32 {
+/// The width of a number field's box for the number: room for either limit, from [`NUMBER_EMS`]
+/// to [`MAX_NUMBER_EMS`], so the field keeps its width while the number changes. A field without
+/// a limit gets the most.
+fn number_width<M>(ctx: Ctx<'_>, field: &NumberField<'_, M>) -> f32 {
+    let size = ctx.length(LengthToken::TextMd);
+    if !(field.min.is_finite() && field.max.is_finite()) {
+        return whole(MAX_NUMBER_EMS * size);
+    }
+    let limits = [field.min, field.max].map(|limit| {
+        let text = crate::number::format(limit, field.step);
+        ctx.measure(&text, TextStyle::Body).advance
+    });
+    let padded = limits.into_iter().fold(0.0, f32::max) + ctx.pad_x() + ctx.space(Gap::Small);
+    whole(crate::within(
+        padded,
+        NUMBER_EMS * size,
+        MAX_NUMBER_EMS * size,
+    ))
+}
+
+/// The width of a number field's unit, in `size.text-sm`, and the space after it, or 0 without a
+/// unit.
+fn unit_width<M>(ctx: Ctx<'_>, field: &NumberField<'_, M>) -> f32 {
     if field.unit.is_empty() {
         return 0.0;
     }
-    ctx.space(Gap::Small) + ctx.measure(&field.unit, TextStyle::Muted).advance
+    let unit = ctx.measure_run(&field.unit, LengthToken::TextSm, WeightToken::Text);
+    whole(unit.advance + ctx.pad_x())
 }
 
 /// As wide as a dropdown's widest option, so choosing one doesn't move its edge.
@@ -915,7 +945,7 @@ impl Placer<'_, '_> {
         let state = self.state.field(field.key);
         let lead = field_lead(self.ctx, field.look);
         let inner = width - lead - self.ctx.pad_x();
-        let mut part = self.field_part(String::from(field.text.as_ref()), state, inner, None);
+        let mut part = self.field_part(String::from(field.text.as_ref()), state, inner);
         part.lead = lead;
         part
     }
@@ -925,20 +955,28 @@ impl Placer<'_, '_> {
         let text = state
             .and_then(|state| state.draft.clone())
             .unwrap_or_else(|| crate::number::format(field.value, field.step));
-        let unit = unit_width(self.ctx, field);
-        let inner = width - 2.0 * self.ctx.control_height() - unit - 2.0 * self.ctx.pad_x();
-        self.field_part(text, state, inner, Some(unit))
+        // A field too narrow for its buttons is all buttons.
+        let button = self.ctx.step_width().min(width / 2.0);
+        // Without room for both, the number matters more than its unit.
+        let number = number_width(self.ctx, field);
+        let unit = Some(unit_width(self.ctx, field))
+            .filter(|unit| number + 2.0 * button + unit <= width)
+            .unwrap_or(0.0);
+        let trail = self.ctx.space(Gap::Small);
+        let inner = width - 2.0 * button - unit - self.ctx.pad_x() - trail;
+        let part = self.field_part(text, state, inner);
+        FieldPart {
+            button,
+            unit,
+            lead: part.lead + (inner - part.metrics.advance).max(0.0),
+            trail,
+            ..part
+        }
     }
 
     /// The field's text with what is being composed, measured, and scrolled so the caret shows
-    /// in `inner` pixels. A number field has the width of its unit.
-    fn field_part(
-        &self,
-        text: String,
-        state: Option<&Field>,
-        inner: f32,
-        unit: Option<f32>,
-    ) -> FieldPart {
+    /// in `inner` pixels, with a text field's paddings and no buttons.
+    fn field_part(&self, text: String, state: Option<&Field>, inner: f32) -> FieldPart {
         let caret = state
             .map_or(Caret::default(), |field| field.caret)
             .within(&text);
@@ -965,9 +1003,10 @@ impl Placer<'_, '_> {
             caret,
             preedit,
             scroll: state.map_or(0.0, |field| field.scroll),
-            stepper: unit.is_some(),
-            unit: unit.unwrap_or(0.0),
+            button: 0.0,
+            unit: 0.0,
             lead: self.ctx.pad_x(),
+            trail: self.ctx.pad_x(),
         };
         part.scroll = scroll_to_caret(&part, inner);
         part
