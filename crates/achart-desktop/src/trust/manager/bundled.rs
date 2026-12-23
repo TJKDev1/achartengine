@@ -7,6 +7,7 @@
 //! under the row with every effect line and a text field: Remove takes a click only once the
 //! field holds the plugin's name exactly.
 
+use achart_draw::Paint;
 use achart_draw::theme::{ColorToken, Lengths};
 use achart_host::manifest::Permission;
 use achart_ui::{
@@ -15,7 +16,8 @@ use achart_ui::{
 };
 use achart_view::ControlId;
 
-use super::super::layout::{Panel, Tree, key_of};
+use super::super::layout::{Panel, RowLines, Tree, key_of};
+use super::installed::draw_granted;
 use super::{BundledRow, BundledState, ConfirmLevel};
 
 pub(super) const RESTORE_DEFAULTS: ControlId = ControlId(3);
@@ -23,6 +25,8 @@ pub(super) const UNDO: ControlId = ControlId(4);
 pub(super) const CANCEL: ControlId = ControlId(5);
 pub(super) const CONFIRM: ControlId = ControlId(6);
 pub(super) const INSTALL: ControlId = ControlId(8);
+/// The Install button under an empty Installed section.
+pub(super) const INSTALL_FIRST: ControlId = ControlId(9);
 /// The typed confirmation's field. It is no button, so a click never reports it; it only keeps
 /// the confirmation row's keys in step with its ids.
 const FIELD: ControlId = ControlId(7);
@@ -55,6 +59,7 @@ impl Confirming {
         let mut field = Ui::new();
         // The panel finds a row's buttons in the semantic tree, so this `Ui` builds one too.
         field.set_semantic_tree(true);
+        field.set_compact(true);
         field.set_focus(Some(key_of(FIELD_KEY)));
         Self {
             id: id.to_owned(),
@@ -116,24 +121,22 @@ pub(super) struct Shown<'a> {
 /// Draws the "Built in" rows as `shown` says: the confirmation of one, the permissions of one,
 /// and the toast for the plugin removed last.
 pub(super) fn draw_rows(panel: &mut Panel<'_>, rows: &[BundledRow], shown: Shown<'_>) {
-    section(panel, "Built in", None);
+    panel.section("Built in", None);
     for (index, row) in rows.iter().enumerate() {
-        panel.gap();
         let confirming = shown
             .confirming
             .filter(|confirming| confirming.id == row.id);
         match (confirming, row.confirm) {
             (Some(_), ConfirmLevel::Ask) => {
                 let start = panel.row_count();
-                let (tree, ids) = ask_tree(row);
-                panel.custom_row(&tree, &ids);
+                let (tree, ids) = ask_tree(row, panel.row_lines());
+                draw_line(panel, row, &tree, &ids);
                 highlight(panel, start);
             }
             (Some(confirming), ConfirmLevel::TypeName) => {
                 let start = panel.row_count();
-                let (tree, ids) = row_tree(row, index, None);
-                panel.custom_row(&tree, &ids);
-                panel.align_first_label();
+                let (tree, ids) = row_tree(row, index, panel.row_lines(), None);
+                draw_line(panel, row, &tree, &ids);
                 highlight(panel, start);
                 draw_typed(panel, row, confirming);
             }
@@ -141,17 +144,26 @@ pub(super) fn draw_rows(panel: &mut Panel<'_>, rows: &[BundledRow], shown: Shown
             (Some(_) | None, _) => {
                 let undo =
                     shown.toast == Some(row.id.as_str()) && row.state == BundledState::Removed;
-                let (tree, ids) = row_tree(row, index, Some(undo));
-                panel.custom_row(&tree, &ids);
-                panel.align_first_label();
+                let (tree, ids) = row_tree(row, index, panel.row_lines(), Some(undo));
+                draw_line(panel, row, &tree, &ids);
             }
         }
         if shown.expanded == Some(row.id.as_str()) {
             let granted: Vec<_> = row.granted.iter().map(super::describe).collect();
-            super::draw_granted(panel, &granted);
+            draw_granted(panel, &granted);
+            panel.gap();
         }
     }
     draw_toast(panel, rows, shown.toast);
+}
+
+/// Draws `row`'s line, `tree`, with its icon before it and its summary under it.
+fn draw_line(panel: &mut Panel<'_>, row: &BundledRow, tree: &Tree, ids: &[ControlId]) {
+    panel.card_row(row.icon, tree, ids);
+    if !row.summary.is_empty() {
+        panel.detail(&row.summary);
+        panel.small_gap();
+    }
 }
 
 /// Pins the "Removed X · Undo" toast for `toast`, the plugin removed last, above the footer once
@@ -165,7 +177,7 @@ fn draw_toast(panel: &mut Panel<'_>, rows: &[BundledRow], toast: Option<&str>) {
         return;
     };
     let tree = line(vec![
-        Widget::text(format!("Removed {}", row.name)),
+        Widget::styled(format!("Removed {}", row.name), TextStyle::Small),
         button(1, UNDO, "Undo", ButtonKind::StrongQuiet),
     ]);
     panel.toast(&tree, &[UNDO], (ColorToken::Text, ColorToken::Background));
@@ -173,17 +185,9 @@ fn draw_toast(panel: &mut Panel<'_>, rows: &[BundledRow], toast: Option<&str>) {
 
 /// Draws the rows added since the column had `start` of them as the row being confirmed.
 fn highlight(panel: &mut Panel<'_>, start: usize) {
-    panel.band(start, Some(ColorToken::Hover), ColorToken::Accent);
-}
-
-/// A section's title in bold, and `count` at the right if given, as "Installed  1".
-pub(super) fn section(panel: &mut Panel<'_>, title: &str, count: Option<usize>) {
-    let mut children = vec![Widget::styled(title.to_owned(), TextStyle::Strong)];
-    if let Some(count) = count {
-        children.push(Widget::Fill);
-        children.push(Widget::styled(count.to_string(), TextStyle::Muted));
-    }
-    panel.custom_row(&line(children), &[]);
+    // The selected row's fill, a step up from the panel's own surface.
+    let fill = Paint::Raised(ColorToken::SelectedRow, 1);
+    panel.band(start, Some(fill), ColorToken::Accent);
 }
 
 /// Feeds one event to `row`'s typed confirmation through `dispatch`, laying the field out as
@@ -194,14 +198,15 @@ pub(super) fn field_input(
     window: super::ManagerWindow<'_>,
     dispatch: impl FnOnce(&mut Ui, &Widget<'static, FieldMessage>, &Lengths) -> Response<FieldMessage>,
 ) -> Response<FieldMessage> {
-    let panel = Panel::new(window.theme, window.measure, window.size, 0.0, None);
+    let mut panel = Panel::card(window.theme, window.measure, window.size, 0.0, None);
+    panel.start_block();
     let lengths = Lengths::from_theme(window.theme);
     let messages = FieldMessages {
         edit: Box::new(FieldMessage::Edit),
         submit: FieldMessage::Submit,
         cancel: FieldMessage::Cancel,
     };
-    let tree = typed_tree(row, &confirming.typed, messages);
+    let tree = typed_tree(row, &confirming.typed, panel.row_lines(), messages);
     let _frame = confirming
         .field
         .view(&tree, panel.focused_row_area(), &lengths, window.measure);
@@ -216,35 +221,52 @@ pub(super) fn names(row: &BundledRow, typed: &str) -> bool {
 /// A loaded or removed row: its name, which shows what it may do, its kind and use, its tags,
 /// and its button. `undo` is `None` while its typed confirmation is open, which leaves the
 /// button out; otherwise a removed row offers Undo while `undo` holds and Restore after.
-fn row_tree(row: &BundledRow, index: usize, undo: Option<bool>) -> (Tree, Vec<ControlId>) {
+fn row_tree(
+    row: &BundledRow,
+    index: usize,
+    lines: RowLines,
+    undo: Option<bool>,
+) -> (Tree, Vec<ControlId>) {
     let name = details_control(index);
     let (subtitle, label) = match (row.state, undo) {
         (BundledState::Loaded, _) => (subtitle(row), "Remove"),
         (BundledState::Removed, Some(true)) => (removed_subtitle(row), "Undo"),
         (BundledState::Removed, Some(false) | None) => (removed_subtitle(row), "Restore"),
     };
-    let mut children = vec![
-        button(1, name, &row.name, ButtonKind::Quiet),
-        Widget::styled(subtitle, TextStyle::Muted),
-        Widget::Fill,
-    ];
-    children.extend(
+    let name_kind = match row.state {
+        BundledState::Loaded => ButtonKind::Name,
+        BundledState::Removed => ButtonKind::DimName,
+    };
+    let mut details = vec![Widget::styled(subtitle, TextStyle::Small), Widget::Fill];
+    details.extend(
         tag_words(row)
             .into_iter()
-            .map(|word| Widget::styled(word, TextStyle::Tag)),
+            .map(|(word, style)| Widget::styled(word, style)),
     );
+    let name_button = button(1, name, &row.name, name_kind);
     let mut ids = vec![name];
+    let mut action = Vec::new();
     if undo.is_some() {
         let control = row_control(index);
-        children.push(button(2, control, label, ButtonKind::Secondary));
+        action.push(button(2, control, label, ButtonKind::Secondary));
         ids.push(control);
     }
-    (line(children), ids)
+    let tree = if lines == RowLines::Wrapped {
+        let mut first = vec![name_button, Widget::Fill];
+        first.extend(action);
+        two_lines(first, details)
+    } else {
+        let mut children = vec![name_button];
+        children.extend(details);
+        children.extend(action);
+        line(children)
+    };
+    (tree, ids)
 }
 
 /// The words of the row's tags: Required if the app marks it so, and Network if it may reach
 /// the network. A removed row has none.
-fn tag_words(row: &BundledRow) -> Vec<&'static str> {
+fn tag_words(row: &BundledRow) -> Vec<(&'static str, TextStyle)> {
     if row.state == BundledState::Removed {
         return Vec::new();
     }
@@ -252,34 +274,61 @@ fn tag_words(row: &BundledRow) -> Vec<&'static str> {
         .granted
         .iter()
         .any(|permission| matches!(permission, Permission::Net(_) | Permission::UserHosts));
-    [(row.required, REQUIRED), (network, NETWORK)]
-        .into_iter()
-        .filter_map(|(has, word)| has.then_some(word))
-        .collect()
+    [
+        (row.required, REQUIRED, TextStyle::StrongTag),
+        (network, NETWORK, TextStyle::Tag),
+    ]
+    .into_iter()
+    .filter_map(|(has, word, style)| has.then_some((word, style)))
+    .collect()
 }
 
-/// A row asking for confirmation: its name, its first effect line, Cancel and Remove.
-fn ask_tree(row: &BundledRow) -> (Tree, Vec<ControlId>) {
-    let mut children = vec![
-        Widget::text(row.name.clone()),
-        Widget::styled(subtitle(row), TextStyle::Muted),
-        Widget::Fill,
+/// A row asking for confirmation: its name, its kind and use, its first effect line,
+/// Cancel and Remove.
+fn ask_tree(row: &BundledRow, lines: RowLines) -> (Tree, Vec<ControlId>) {
+    let mut about = vec![
+        Widget::styled(row.name.clone(), TextStyle::Strong),
+        Widget::styled(subtitle(row), TextStyle::Small),
     ];
-    if let Some(effect) = row.effects.first() {
-        children.push(Widget::styled(effect.clone(), TextStyle::Muted));
-    }
-    children.push(button(1, CANCEL, "Cancel", ButtonKind::Quiet));
-    children.push(button(2, CONFIRM, "Remove", ButtonKind::Primary));
-    (line(children), vec![CANCEL, CONFIRM])
+    let effect = row
+        .effects
+        .first()
+        .map(|effect| Widget::styled(effect.clone(), TextStyle::Small));
+    let answers = [
+        button(1, CANCEL, "Cancel", ButtonKind::Quiet),
+        button(2, CONFIRM, "Remove", ButtonKind::Primary),
+    ];
+    let tree = match lines {
+        RowLines::One => {
+            about.push(Widget::Fill);
+            about.extend(effect);
+            about.extend(answers);
+            line(about)
+        }
+        RowLines::Wrapped => {
+            let mut last = vec![Widget::Fill];
+            last.extend(answers);
+            let mut stack = vec![line(about)];
+            stack.extend(effect);
+            stack.push(line(last));
+            stacked(stack)
+        }
+    };
+    (tree, vec![CANCEL, CONFIRM])
 }
 
 /// The warning under a row whose removal needs its name typed: its question, its effects as a
 /// list, and the field, on a band with a bar in `color.danger`.
 fn draw_typed(panel: &mut Panel<'_>, row: &BundledRow, confirming: &Confirming) {
     let start = panel.row_count();
+    panel.small_gap();
+    panel.start_block();
+    panel.gap();
     let question = format!("Remove {}?", row.name);
     panel.custom_row(&Widget::styled(question, TextStyle::Strong), &[]);
+    panel.small_gap();
     for effect in &row.effects {
+        panel.small_gap();
         panel.custom_row(
             &Widget::styled(effect.clone(), TextStyle::Bullet(ColorToken::Danger)),
             &[],
@@ -290,17 +339,23 @@ fn draw_typed(panel: &mut Panel<'_>, row: &BundledRow, confirming: &Confirming) 
         submit: CONFIRM,
         cancel: CANCEL,
     };
-    let tree = typed_tree(row, &confirming.typed, messages);
+    let tree = typed_tree(row, &confirming.typed, panel.row_lines(), messages);
+    panel.gap();
     panel.focused_row(confirming.field.clone(), &tree, &[FIELD, CANCEL, CONFIRM]);
     panel.band(start, None, ColorToken::Danger);
+    panel.end_block();
+    // The band's own space, then a gap before the next row.
+    panel.gap();
+    panel.gap();
 }
 
 /// The typed confirmation's line: "Type X", the field, Cancel and Remove, sending `messages`'
 /// edit, submit and cancel. Remove sends the submit message, and only once `typed` names
-/// `row`.
+/// `row`. When `lines` wraps, the field and the buttons each go on a line of their own.
 fn typed_tree<M: Clone + 'static>(
     row: &BundledRow,
     typed: &str,
+    lines: RowLines,
     messages: FieldMessages<M>,
 ) -> Widget<'static, M> {
     let FieldMessages {
@@ -309,18 +364,20 @@ fn typed_tree<M: Clone + 'static>(
         cancel,
     } = messages;
     let named = names(row, typed);
-    line(vec![
-        Widget::styled("Type", TextStyle::Muted),
+    let mut asked = vec![
+        Widget::styled("Type", TextStyle::Small),
         Widget::styled(row.name.clone(), TextStyle::Strong),
-        Widget::TextField(TextField {
-            key: key_of(FIELD_KEY),
-            text: typed.to_owned().into(),
-            label: format!("Type {} to remove it", row.name).into(),
-            placeholder: "".into(),
-            look: FieldLook::Box,
-            on_change: Some(Handler::new(edit)),
-            on_submit: Some(submit.clone()),
-        }),
+    ];
+    let field = Widget::TextField(TextField {
+        key: key_of(FIELD_KEY),
+        text: typed.to_owned().into(),
+        label: format!("Type {} to remove it", row.name).into(),
+        placeholder: "".into(),
+        look: FieldLook::Box,
+        on_change: Some(Handler::new(edit)),
+        on_submit: Some(submit.clone()),
+    });
+    let buttons = [
         Widget::Button(Button {
             key: key_of(2),
             label: "Cancel".into(),
@@ -335,7 +392,15 @@ fn typed_tree<M: Clone + 'static>(
             icon: ButtonIcon::None,
             on_press: named.then_some(submit),
         }),
-    ])
+    ];
+    if lines == RowLines::One {
+        asked.push(field);
+        asked.extend(buttons);
+        return line(asked);
+    }
+    let mut answers = vec![Widget::Fill];
+    answers.extend(buttons);
+    stacked(vec![line(asked), line(vec![field]), line(answers)])
 }
 
 /// The messages of [`typed_tree`]'s widgets. The panel's rows send `ControlId`s, but the field
@@ -367,7 +432,7 @@ fn subtitle(row: &BundledRow) -> String {
 }
 
 /// The `n`th control of a row: a button labelled `label` that stands for `id`.
-fn button(n: u64, id: ControlId, label: &str, kind: ButtonKind) -> Tree {
+pub(super) fn button(n: u64, id: ControlId, label: &str, kind: ButtonKind) -> Tree {
     Widget::Button(Button {
         key: key_of(n),
         label: label.to_owned().into(),
@@ -377,8 +442,26 @@ fn button(n: u64, id: ControlId, label: &str, kind: ButtonKind) -> Tree {
     })
 }
 
+/// A row of a card too narrow for one line: `first`, and `second` under it.
+pub(super) fn two_lines<M>(
+    first: Vec<Widget<'static, M>>,
+    second: Vec<Widget<'static, M>>,
+) -> Widget<'static, M> {
+    stacked(vec![line(first), line(second)])
+}
+
+/// `children` one under another with the small gap.
+fn stacked<M>(children: Vec<Widget<'static, M>>) -> Widget<'static, M> {
+    Widget::Stack(Stack {
+        axis: Axis::Column,
+        gap: Gap::Small,
+        padding: Gap::None,
+        children,
+    })
+}
+
 /// `children` side by side with the medium gap.
-fn line<M>(children: Vec<Widget<'static, M>>) -> Widget<'static, M> {
+pub(super) fn line<M>(children: Vec<Widget<'static, M>>) -> Widget<'static, M> {
     Widget::Stack(Stack {
         axis: Axis::Row,
         gap: Gap::Medium,

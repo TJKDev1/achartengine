@@ -477,7 +477,10 @@ impl Painter<'_, '_> {
             self.text(text, rect, lines, (*ascent, *line));
             // Wrapping still emits a whole glyph when the dot or border leaves no room.
             #[cfg(feature = "decorations")]
-            if matches!(text.style, TextStyle::Bullet(_) | TextStyle::Tag) {
+            if matches!(
+                text.style,
+                TextStyle::Bullet(_) | TextStyle::Tag | TextStyle::StrongTag
+            ) {
                 let (left, right, _) = self.ctx.text_padding(text.style);
                 if lines
                     .iter()
@@ -536,11 +539,11 @@ impl Painter<'_, '_> {
             top += line;
         }
         #[cfg(feature = "decorations")]
-        if text.style == TextStyle::Tag {
+        if let Some(edge) = tag_edge(text.style) {
             let width = lines.iter().map(|(_, width)| *width).fold(0.0, f32::max);
             self.push(rounded_outline(
                 self.ctx,
-                (ColorToken::Border, LengthToken::ThinLineWidth),
+                (edge, LengthToken::ThinLineWidth),
                 Rect {
                     width: width + 2.0 * left,
                     ..rect
@@ -578,7 +581,13 @@ impl Painter<'_, '_> {
                 #[cfg(feature = "decorations")]
                 (ButtonKind::Danger, true) => label,
                 #[cfg(feature = "decorations")]
-                (ButtonKind::Link | ButtonKind::StrongQuiet, true) => ColorToken::TextMuted,
+                (
+                    ButtonKind::Link
+                    | ButtonKind::StrongQuiet
+                    | ButtonKind::Name
+                    | ButtonKind::DimName,
+                    true,
+                ) => ColorToken::TextMuted,
                 (ButtonKind::On, true) => {
                     if self.ctx.length(LengthToken::SelectedOptionUnderlineWidth) > 0.0 {
                         ColorToken::TextMuted
@@ -607,6 +616,10 @@ impl Painter<'_, '_> {
             ButtonIcon::None => {
                 let indent = ((rect.width - advance) / 2.0).max(0.0);
                 self.button_label(&button.label, rect, indent, (text, button.kind));
+                #[cfg(feature = "decorations")]
+                if hovered && matches!(button.kind, ButtonKind::Name | ButtonKind::DimName) {
+                    self.underline((&button.label, button.kind), rect, indent, text);
+                }
             }
             ButtonIcon::Before(icon) => {
                 let gap = self.ctx.space(Gap::Small);
@@ -640,18 +653,52 @@ impl Painter<'_, '_> {
     ) {
         let style = kind.label_style();
         let (_, weight) = text_look(style);
-        self.label(label, rect, indent, (color, weight));
+        let size = self.ctx.label_size(kind);
+        let baseline = self.label_baseline((label, kind), rect);
+        let origin = Point::new(rect.x + indent, baseline);
+        let pixels = self.ctx.length(size);
+        self.push(text_command(label, origin, pixels, (color, weight)));
         #[cfg(feature = "decorations")]
         if kind == ButtonKind::Link {
-            let metrics = self.ctx.measure(label, style);
-            let x = rect.x + indent;
-            let baseline = rect.y + (rect.height - metrics.height()) / 2.0 + metrics.ascent;
-            let y = baseline + self.ctx.length(LengthToken::TextMd) * 0.15;
-            self.push(segments(
-                color,
-                vec![[Point::new(x, y), Point::new(x + metrics.advance, y)]],
-            ));
+            self.underline((label, kind), rect, indent, color);
         }
+    }
+
+    /// The baseline of a button's `label` in `rect`, which is centred on its own height. A compact
+    /// label and a name take body text's instead, so they share the baseline of text beside them.
+    fn label_baseline(&self, (label, kind): (&str, ButtonKind), rect: Rect) -> f32 {
+        let (_, weight) = text_look(kind.label_style());
+        #[cfg(feature = "decorations")]
+        let is_name = matches!(kind, ButtonKind::Name | ButtonKind::DimName);
+        #[cfg(not(feature = "decorations"))]
+        let is_name = false;
+        let measured = if self.ctx.is_compact() || is_name {
+            ""
+        } else {
+            label
+        };
+        let metrics = self.ctx.measure_run(measured, LengthToken::TextMd, weight);
+        rect.y + (rect.height - metrics.height()) / 2.0 + metrics.ascent
+    }
+
+    /// A line under a button's label, `indent` from the left of `rect`.
+    #[cfg(feature = "decorations")]
+    fn underline(
+        &mut self,
+        (label, kind): (&str, ButtonKind),
+        rect: Rect,
+        indent: f32,
+        color: ColorToken,
+    ) {
+        let (_, weight) = text_look(kind.label_style());
+        let size = self.ctx.label_size(kind);
+        let advance = self.ctx.measure_run(label, size, weight).advance;
+        let x = rect.x + indent;
+        let y = self.label_baseline((label, kind), rect) + self.ctx.length(size) * 0.15;
+        self.push(segments(
+            color,
+            vec![[Point::new(x, y), Point::new(x + advance, y)]],
+        ));
     }
 
     fn button_chrome(
@@ -667,6 +714,26 @@ impl Painter<'_, '_> {
                 self.control_fill(ColorToken::Danger, rect, Corners::All);
                 ColorToken::OnAccent
             }
+            #[cfg(feature = "decorations")]
+            // Dimmed, but still red, so the user sees what it will be once it works. The fill is
+            // translucent, and one coat is too faint to read as red.
+            (ButtonKind::Danger, false) => {
+                self.control_fill(ColorToken::DownFill, rect, Corners::All);
+                self.control_fill(ColorToken::DownFill, rect, Corners::All);
+                ColorToken::TextMuted
+            }
+            #[cfg(feature = "decorations")]
+            (ButtonKind::Link, true) if self.ctx.is_compact() => {
+                if hovered {
+                    ColorToken::TextMuted
+                } else {
+                    self.look.roles.text
+                }
+            }
+            #[cfg(feature = "decorations")]
+            (ButtonKind::Name, true) => self.look.roles.text,
+            #[cfg(feature = "decorations")]
+            (ButtonKind::DimName, true) => ColorToken::TextMuted,
             #[cfg(feature = "decorations")]
             (ButtonKind::Link | ButtonKind::StrongQuiet, enabled) => {
                 self.quiet_button(rect, enabled, hovered)
@@ -694,6 +761,7 @@ impl Painter<'_, '_> {
                 self.on_button(rect);
                 ColorToken::SelectedOptionText
             }
+            (ButtonKind::Quiet, true) if self.ctx.is_compact() && !hovered => ColorToken::TextMuted,
             (ButtonKind::Quiet | ButtonKind::Off, enabled) => {
                 self.quiet_button(rect, enabled, hovered)
             }
@@ -938,6 +1006,9 @@ impl Painter<'_, '_> {
         let enabled = field.on_change.is_some();
         match field.look {
             FieldLook::Box => {
+                if self.ctx.is_compact() {
+                    self.control_fill(ColorToken::Background, rect, Corners::All);
+                }
                 self.field_text(field.key, (rect, Corners::All), part, enabled);
                 self.ring(field.key, rect, Corners::All);
             }
@@ -1448,6 +1519,10 @@ impl Painter<'_, '_> {
                 true,
             ) => ColorToken::TextMuted,
             (ButtonKind::On, true) => ColorToken::SelectedOptionText,
+            #[cfg(feature = "decorations")]
+            (ButtonKind::Name, true) => self.look.roles.text,
+            #[cfg(feature = "decorations")]
+            (ButtonKind::DimName, true) => ColorToken::TextMuted,
         };
         self.push(Command::Polyline {
             stroke: stroke(chevron_color, LengthToken::ThinLineWidth),
@@ -1672,9 +1747,9 @@ impl Painter<'_, '_> {
         match style {
             TextStyle::Body | TextStyle::Heading => self.look.roles.text,
             #[cfg(feature = "decorations")]
-            TextStyle::Strong | TextStyle::Bullet(_) => self.look.roles.text,
+            TextStyle::Strong | TextStyle::StrongTag | TextStyle::Bullet(_) => self.look.roles.text,
             #[cfg(feature = "decorations")]
-            TextStyle::Tag => ColorToken::TextMuted,
+            TextStyle::Tag | TextStyle::Small | TextStyle::SmallStrong => ColorToken::TextMuted,
             TextStyle::Muted => ColorToken::TextMuted,
             TextStyle::Warning => ColorToken::DownText,
         }
@@ -1686,6 +1761,23 @@ impl Painter<'_, '_> {
         } else {
             ColorToken::TextFaint
         }
+    }
+}
+
+/// The outline of a tag, or `None` for text in another style.
+#[cfg(feature = "decorations")]
+fn tag_edge(style: TextStyle) -> Option<ColorToken> {
+    match style {
+        TextStyle::Tag => Some(ColorToken::Border),
+        TextStyle::StrongTag => Some(ColorToken::TextMuted),
+        TextStyle::Body
+        | TextStyle::Strong
+        | TextStyle::Bullet(_)
+        | TextStyle::Muted
+        | TextStyle::Small
+        | TextStyle::SmallStrong
+        | TextStyle::Heading
+        | TextStyle::Warning => None,
     }
 }
 

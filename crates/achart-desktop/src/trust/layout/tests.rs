@@ -9,7 +9,7 @@ use achart_frontend_wgpu::TextMeasurer;
 use achart_view::{ControlId, HitShape, Shape, Target};
 
 use super::super::mark::TrustMark;
-use super::{ButtonKind, Laid, Panel, Row, Screen, Tone, scroll_by};
+use super::{ButtonKind, Laid, MORE_BELOW, Panel, Row, Screen, Tone, button_row, scroll_by};
 use crate::LogicalSize;
 
 /// The renderer's measurer, which shapes with the font the window draws with.
@@ -73,11 +73,14 @@ pub(crate) fn all_tokens(screen: &Screen) -> bool {
             Command::FillRects { color, .. }
             | Command::FillTriangles { color, .. }
             | Command::Text { color, .. }
-            | Command::Shadow { color, .. } => matches!(color, Paint::Token(_)),
+            | Command::Shadow { color, .. } => {
+                matches!(color, Paint::Token(_) | Paint::Raised(..))
+            }
             Command::Segments { stroke, .. }
             | Command::Polyline { stroke, .. }
             | Command::StrokeRects { stroke, .. } => {
-                matches!(stroke.color, Paint::Token(_)) && matches!(stroke.width, Length::Token(_))
+                matches!(stroke.color, Paint::Token(_) | Paint::Raised(..))
+                    && matches!(stroke.width, Length::Token(_))
             }
             Command::Clip { .. } => true,
         })
@@ -103,13 +106,24 @@ pub(crate) fn outside_the_column(
     theme: &Theme,
     measure: &dyn Measure,
 ) -> Vec<(String, f32, f32)> {
-    let Some(Command::FillRects { rects, .. }) = screen.commands.first() else {
-        return vec![("no panel".into(), 0.0, 0.0)];
+    let large = theme.length(LengthToken::LargeSpace);
+    let medium = theme.length(LengthToken::MediumSpace);
+    let (frame, left, right) = match screen.commands.first() {
+        Some(Command::FillRects { rects, .. }) => (rects[0], large, large),
+        // A card casts a shadow first, and has less space around its column.
+        Some(Command::Shadow { rect, .. }) => {
+            let small = theme.length(LengthToken::SmallSpace);
+            (*rect, medium + small, medium)
+        }
+        _ => return vec![("no panel".into(), 0.0, 0.0)],
     };
-    let Some(&frame) = rects.first() else {
-        return vec![("no panel".into(), 0.0, 0.0)];
+    // The panel whose padding gives this column.
+    let around = Rect {
+        x: frame.x + left - large,
+        width: frame.width - left - right + 2.0 * large,
+        ..frame
     };
-    outside_the_column_of(&screen.commands, frame, theme, measure)
+    outside_the_column_of(&screen.commands, around, theme, measure)
 }
 
 /// Each line of text in `commands`, wherever clips move it, that reaches outside the column
@@ -172,6 +186,12 @@ fn lines_of(
             | Command::Shadow { .. } => {}
         }
     }
+}
+
+/// Adds a row of `buttons` to the column, from its left edge.
+fn add_buttons(panel: &mut Panel<'_>, buttons: &[super::ButtonSpec<'_>]) {
+    let (tree, ids) = button_row(buttons, panel.enabled);
+    panel.custom_row(&tree, &ids);
 }
 
 fn size(width: u32, height: u32) -> LogicalSize<u32> {
@@ -289,6 +309,7 @@ fn block(panel: &mut Panel<'_>, height: f32) {
     let top = panel.next;
     panel.next += height;
     panel.rows.push(Row {
+        left: 0.0,
         laid: Laid {
             commands,
             controls: Vec::new(),
@@ -302,7 +323,7 @@ fn block(panel: &mut Panel<'_>, height: f32) {
 /// How tall the column of `panel` is above a footer of `buttons`.
 fn column_of(panel: &mut Panel<'_>, buttons: &[super::ButtonSpec<'_>]) -> f32 {
     let footer = panel.footer(buttons);
-    let (_, bottom) = panel.edges(&footer);
+    let bottom = panel.edges(&footer).bottom;
     bottom - panel.top
 }
 
@@ -319,6 +340,21 @@ fn blocks(screen: &Screen) -> usize {
         .count()
 }
 
+/// The smallest rectangle around `points`.
+pub(crate) fn bounds(points: impl Iterator<Item = Point>) -> Rect {
+    let (mut low, mut high) = (Point::new(f32::MAX, f32::MAX), Point::new(0.0, 0.0));
+    for point in points {
+        low = Point::new(low.x.min(point.x), low.y.min(point.y));
+        high = Point::new(high.x.max(point.x), high.y.max(point.y));
+    }
+    Rect {
+        x: low.x,
+        y: low.y,
+        width: high.x - low.x,
+        height: high.y - low.y,
+    }
+}
+
 /// The badge fill rectangle matching `color` in `commands`, if any.
 fn find_badge_rect(commands: &[&Command], color: Color) -> Option<Rect> {
     commands.iter().find_map(|command| match command {
@@ -326,6 +362,11 @@ fn find_badge_rect(commands: &[&Command], color: Color) -> Option<Rect> {
             color: paint,
             rects,
         } if *paint == Paint::Color(color) => rects.first().copied(),
+        // A card's badge has rounded corners.
+        Command::FillTriangles {
+            color: paint,
+            triangles,
+        } if *paint == Paint::Color(color) => Some(bounds(triangles.iter().flatten().copied())),
         Command::FillRects { .. }
         | Command::FillTriangles { .. }
         | Command::Segments { .. }
@@ -380,6 +421,11 @@ pub(crate) fn assert_draws_trust_mark(
                 if stroke.color == Paint::Token(ColorToken::Border)
                     && stroke.width == Length::Token(LengthToken::ThinLineWidth)
                     && rects.contains(&badge_rect)
+        ) || matches!(
+            command,
+            Command::Polyline { stroke, points }
+                if stroke.color == Paint::Token(ColorToken::Border)
+                    && bounds(points.iter().copied()) == badge_rect
         )
     });
     assert!(has_border, "{case}: missing border outline around badge");
@@ -473,7 +519,10 @@ fn a_short_column_doesnt_scroll_and_buttons_sit_left_to_right() {
     panel.toggle(ControlId(5), true, "A choice", "allowed");
     panel.detail("Under it");
     panel.gap();
-    panel.buttons(&[(ControlId(6), "In the list", ButtonKind::Secondary)]);
+    add_buttons(
+        &mut panel,
+        &[(ControlId(6), "In the list", ButtonKind::Secondary)],
+    );
     let screen = panel.finish(&[
         (ControlId(1), "First", ButtonKind::Secondary),
         (ControlId(2), "Second", ButtonKind::Primary),
@@ -551,7 +600,7 @@ fn a_window_too_small_for_a_row_or_the_buttons_has_nothing_to_click() {
         "buttons wider than the panel"
     );
     let mut narrow = Panel::new(&theme, measure(), size(300, 600), 0.0, None);
-    narrow.buttons(&wide);
+    add_buttons(&mut narrow, &wide);
     assert!(
         asks_for_a_larger_window(&narrow.finish(&close)),
         "a row of buttons wider than the column"
@@ -593,7 +642,7 @@ fn a_row_or_buttons_exactly_as_large_as_the_column_fit() {
 
     // A window whose column is as wide as the Close button.
     let mut probe = Panel::new(&theme, measure(), size(600, 400), 0.0, None);
-    let button = probe.lay(&super::button_row(&close, true).0, 600.0, &[ControlId(1)]);
+    let button = probe.lay(&button_row(&close, true).0, 600.0, &[ControlId(1)]);
     let width = button.controls.first().map_or(0.0, |(_, rect)| rect.width);
     let margins = 4.0 * theme.length(LengthToken::LargeSpace);
     let fitting = |extra: f32| {
@@ -621,7 +670,7 @@ fn a_row_or_buttons_exactly_as_large_as_the_column_fit() {
 fn a_control_overflows_only_past_the_slack() {
     let theme = Theme::default();
     let close = [(ControlId(1), "Close", ButtonKind::Primary)];
-    let tree = super::button_row(&close, true).0;
+    let tree = button_row(&close, true).0;
     let mut panel = Panel::new(&theme, &Halves, size(600, 400), 0.0, None);
     // The fake measurer gives whole pixels, so the button's right edge is exact.
     let wide = panel.lay(&tree, 600.0, &[ControlId(1)]);
@@ -765,10 +814,13 @@ fn lays_out_by_the_lengths(theme: &Theme) {
     );
     panel.detail("Under it");
     panel.gap();
-    panel.buttons(&[
-        (ControlId(6), "Go", ButtonKind::Secondary),
-        (ControlId(7), "Re", ButtonKind::Secondary),
-    ]);
+    add_buttons(
+        &mut panel,
+        &[
+            (ControlId(6), "Go", ButtonKind::Secondary),
+            (ControlId(7), "Re", ButtonKind::Secondary),
+        ],
+    );
     panel.text("After", Tone::Warning);
     let screen = panel.finish(&[
         (ControlId(1), "No", ButtonKind::Secondary),
@@ -853,6 +905,44 @@ fn the_note_sits_beside_the_buttons_or_above_them() {
     assert!(
         (footer(119) - (24.0 + 4.0 + 28.0)).abs() < 1e-4,
         "a pixel narrower, two lines above"
+    );
+}
+
+#[test]
+fn a_panel_that_is_no_card_keeps_its_text_size_and_its_notes_place() {
+    let theme = Theme::default();
+    let mut panel = Panel::new(&theme, &Halves, size(400, 300), 0.0, None);
+    panel.text("Secondary", Tone::Muted);
+    for _ in 0..9 {
+        block(&mut panel, 40.0);
+    }
+    // The margin, the padding and the button.
+    let footer_top = 300.0 - 16.0 - 16.0 - 28.0;
+    let screen = panel.finish(&[(ControlId(1), "Close", ButtonKind::Primary)]);
+    let found = |word: &str| {
+        screen.commands.iter().find_map(|command| match command {
+            Command::Text {
+                content,
+                origin,
+                size: Length::Pixels(size),
+                ..
+            } if content == word => Some((*size, origin.y)),
+            Command::Text { .. }
+            | Command::FillRects { .. }
+            | Command::FillTriangles { .. }
+            | Command::Segments { .. }
+            | Command::Polyline { .. }
+            | Command::StrokeRects { .. }
+            | Command::Shadow { .. }
+            | Command::Clip { .. } => None,
+        })
+    };
+    let (size, _) = found("Secondary").expect("the paragraph");
+    assert!((size - 12.0).abs() < 1e-4, "at body size, not {size}");
+    let (_, baseline) = found(MORE_BELOW).expect("the note");
+    assert!(
+        (baseline - footer_top - 9.0).abs() < 1e-4,
+        "at the footer's top, not {baseline}"
     );
 }
 
