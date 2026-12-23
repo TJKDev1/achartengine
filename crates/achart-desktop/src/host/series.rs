@@ -200,14 +200,20 @@ impl Host {
     }
 
     /// The graph and the series instances, for a chart to draw with: see
-    /// [`Windows::draw`](crate::Windows::draw).
+    /// [`Windows::draw`](crate::Windows::draw). [`measured_draw_parts`](Self::measured_draw_parts)
+    /// adds the text measurer, so that a value axis is as wide as its labels.
     pub fn draw_parts(&mut self) -> (&Graph, &mut SeriesInstances) {
         (&self.graph, &mut self.series)
     }
 
-    /// The graph, the series instances, and the text measurer, for measured chart drawing in
-    /// [`Windows::draw_window`](crate::Windows::draw_window).
-    pub(crate) fn measured_draw_parts(&mut self) -> (&Graph, &mut SeriesInstances, &dyn Measure) {
+    /// The graph, the series instances and the text measurer, for
+    /// [`ChartView::draw_in_measured`](achart_chart::ChartView::draw_in_measured). An app draws a
+    /// second view of a chart with them, such as a preview beside its settings.
+    ///
+    /// They come together because the series are borrowed mutably, so [`measurer`](Self::measurer)
+    /// can't be called beside them. [`Windows::draw_window`](crate::Windows::draw_window) draws its
+    /// charts with the same ones.
+    pub fn measured_draw_parts(&mut self) -> (&Graph, &mut SeriesInstances, &dyn Measure) {
         (
             &self.graph,
             &mut self.series,
