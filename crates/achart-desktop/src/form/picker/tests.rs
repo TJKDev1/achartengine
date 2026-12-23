@@ -1,3 +1,4 @@
+use achart_abi::panel::Cursor;
 use achart_abi::settings_schema::FieldKind;
 use achart_abi::{Setting, Settings, SettingsCodec};
 use achart_chart::testing::leaves;
@@ -9,7 +10,7 @@ use achart_draw::theme::{ColorToken, Lengths, Theme};
 use achart_draw::{Command, Paint, Point, Rect};
 use achart_ui::{CardPlace, Key};
 
-use super::{ColourPicker, HEX, PickerColours, hex, read, tile};
+use super::{ColourPicker, HEX, PickerColours, hex, read};
 use crate::form::tests::{
     App, PAGE, control, drawn, find, layer_form, plain, schema, semantic_in, texts, window,
 };
@@ -34,6 +35,14 @@ const COLOURS: PickerColours<'static> = PickerColours {
     default: "{color.up}",
     held: true,
 };
+
+/// The tile at `index` in a picker with a default of its own: the default of the test's field, then
+/// Series 1 to 8.
+fn tile(index: usize) -> Key {
+    let default = "#2962ff";
+    let offered = PickerColours { default, ..COLOURS }.offered();
+    super::tile(offered.get(index).expect("9 on offer"))
+}
 
 fn focus(app: &App) -> Option<Key> {
     app.screen.picker.as_ref()?.1.card.ui().focus()
@@ -587,4 +596,70 @@ fn an_app_opens_a_picker_beside_a_colour_of_its_own() {
     let mut picker = ColourPicker::new(COLOURS);
     let did = picker.input(COLOURS, &press(NamedKey::Escape), &theme, measure());
     assert!(did.closed && did.picked.is_none());
+}
+
+#[test]
+fn the_pointer_is_a_hand_over_a_colour_and_a_beam_over_the_hex_field() {
+    let mut app = open("{color.series-3}");
+    let over_tile = over(&mut app, 6);
+    assert_eq!(app.input(&over_tile).cursor, Cursor::Hand);
+    app.key(NamedKey::Tab);
+    let field = app.draw().text_area.expect("the hex field has focus").field;
+    let at = |point| {
+        Input::Pointer(PointerEvent {
+            action: PointerAction::Moved,
+            point,
+            modifiers: Modifiers::default(),
+        })
+    };
+    let over_field = at(Point::new(field.x + 20.0, field.y + 5.0));
+    assert_eq!(app.input(&over_field).cursor, Cursor::Text);
+    let away = at(Point::new(2.0, 2.0));
+    assert_eq!(app.input(&away).cursor, Cursor::Arrow);
+}
+
+#[test]
+fn a_default_that_changes_under_an_open_picker_moves_no_focus() {
+    let theme = Theme::default();
+    let enter = Input::Key(KeyEvent {
+        key: KeyName::Named(NamedKey::Enter),
+        unmodified: KeyName::Named(NamedKey::Enter),
+        state: KeyState::Pressed,
+        modifiers: Modifiers::default(),
+    });
+    let colours = |value, default| PickerColours {
+        value,
+        default,
+        held: false,
+    };
+    let picked = |before, after| {
+        let mut picker = ColourPicker::new(before);
+        picker.input(after, &enter, &theme, measure()).picked
+    };
+    // The default's row goes, and then comes.
+    let (up, series) = ("{color.up}", "{color.series-1}");
+    let third = "{color.series-3}";
+    let is_third = Some(third.to_owned());
+    assert_eq!(picked(colours(third, up), colours(third, series)), is_third);
+    assert_eq!(picked(colours(third, series), colours(third, up)), is_third);
+    // A colour that is no longer on offer isn't picked, and neither is another in its place.
+    assert_eq!(picked(colours(up, up), colours(up, series)), None);
+}
+
+#[test]
+fn a_setting_changed_by_an_undo_can_be_picked_again() {
+    let theme = Theme::default();
+    let mut picker = ColourPicker::new(COLOURS);
+    let changed = PickerColours {
+        value: "{color.series-1}",
+        ..COLOURS
+    };
+    let enter = Input::Key(KeyEvent {
+        key: KeyName::Named(NamedKey::Enter),
+        unmodified: KeyName::Named(NamedKey::Enter),
+        state: KeyState::Pressed,
+        modifiers: Modifiers::default(),
+    });
+    let did = picker.input(changed, &enter, &theme, measure());
+    assert_eq!(did.picked.as_deref(), Some("{color.up}"));
 }

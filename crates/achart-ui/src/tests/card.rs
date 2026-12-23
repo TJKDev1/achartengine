@@ -127,6 +127,26 @@ fn a_press_outside_closes_a_card_and_does_nothing_else() {
 }
 
 #[test]
+fn a_card_not_drawn_yet_ignores_the_pointer() {
+    let mut card = Card::new();
+    // Over the button, if the card were at the corner of the view.
+    for event in [
+        press(5.0, 5.0),
+        release(5.0, 5.0),
+        moved(5.0, 5.0),
+        press(250.0, 150.0),
+        touch(TouchPhase::Started, 1, 5.0, 5.0),
+    ] {
+        let did = input(&mut card, &event);
+        assert_eq!(did.closed, None, "{event:?}");
+        assert!(did.response.used && did.response.messages.is_empty());
+    }
+    assert_eq!((card.ui().focus(), card.ui().hovered()), (None, None));
+    let did = input(&mut card, &key(NamedKey::Escape));
+    assert_eq!(did.closed, Some(CardClosed::Escape), "keys need no place");
+}
+
+#[test]
 fn a_card_acts_on_events_where_it_is_drawn() {
     let mut card = opened();
     // The button is 12 into the card.
