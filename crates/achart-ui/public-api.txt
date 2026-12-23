@@ -529,6 +529,7 @@ pub achart_ui::Choices::label: alloc::borrow::Cow<'a, str>
 pub achart_ui::Choices::on_select: core::option::Option<achart_ui::Handler<'a, usize, M>>
 pub achart_ui::Choices::options: alloc::vec::Vec<alloc::borrow::Cow<'a, str>>
 pub achart_ui::Choices::selected: usize
+pub achart_ui::Choices::sends_shown: bool
 impl<'a, M: core::fmt::Debug> core::fmt::Debug for achart_ui::Choices<'a, M>
 pub fn achart_ui::Choices<'a, M>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<'a, M> core::marker::Forget for achart_ui::Choices<'a, M>
@@ -792,6 +793,7 @@ pub achart_ui::NumberField::label: alloc::borrow::Cow<'a, str>
 pub achart_ui::NumberField::max: f64
 pub achart_ui::NumberField::min: f64
 pub achart_ui::NumberField::on_change: core::option::Option<achart_ui::Handler<'a, f64, M>>
+pub achart_ui::NumberField::sends_shown: bool
 pub achart_ui::NumberField::step: f64
 pub achart_ui::NumberField::unit: alloc::borrow::Cow<'a, str>
 pub achart_ui::NumberField::value: f64

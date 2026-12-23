@@ -3,13 +3,13 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use achart_draw::input::{Modifiers, NamedKey};
+use achart_draw::input::{Input, KeyState, Modifiers, NamedKey};
 use achart_draw::theme::{ColorToken, WeightToken};
 use achart_draw::{Command, Weight};
 
 use super::{SOURCE, TIMEFRAME, filled, flat, form_panel, outlined, rect};
 use crate::testing::{Message, Panel, fixed, key, key_with, moved, press, release, wheel};
-use crate::widget::{Handler, List, Scroll};
+use crate::widget::{Choices, Handler, List, Scroll};
 use crate::{Key, Widget};
 
 #[test]
@@ -551,4 +551,80 @@ fn right_on_a_segmented_control_with_its_last_option_chosen_stays_there() {
     panel.ui.set_focus(Some(TIMEFRAME));
     let sent = panel.inputs(&[key(NamedKey::ArrowRight)]);
     assert!(sent.is_empty(), "already the last: {sent:?}");
+}
+
+/// What a panel of one segmented control or dropdown shows: the chosen option of three, and whether
+/// picking it sends it.
+#[derive(Clone, Copy)]
+struct Shown {
+    selected: usize,
+    sends_shown: bool,
+}
+
+fn three(shown: &Shown) -> Choices<'static, Message> {
+    Choices {
+        key: SOURCE,
+        options: vec!["a".into(), "b".into(), "c".into()],
+        selected: shown.selected,
+        sends_shown: shown.sends_shown,
+        label: "Source".into(),
+        on_select: Some(Handler::new(Message::Chose)),
+    }
+}
+
+fn segmented_showing(selected: usize, sends_shown: bool) -> Panel<Shown> {
+    let shown = Shown {
+        selected,
+        sends_shown,
+    };
+    let mut panel = Panel::new(shown, |shown| Widget::Segmented(three(shown)), |_, _| {});
+    panel.ui.set_focus(Some(SOURCE));
+    panel
+}
+
+#[test]
+fn picking_the_option_shown_sends_it_only_if_asked_to() {
+    for (sends_shown, sent) in [(true, vec![Message::Chose(1)]), (false, vec![])] {
+        let mut segmented = segmented_showing(1, sends_shown);
+        // Each option is 12 wide and 8 on each side.
+        let pressed = segmented.inputs(&[press(30.0, 5.0)]);
+        assert_eq!(pressed, sent, "{sends_shown}: a press");
+        for named in [NamedKey::Enter, NamedKey::Space] {
+            let entered = segmented.inputs(&[key(named)]);
+            assert_eq!(entered, sent, "{sends_shown}: {named:?}");
+        }
+        let shown = Shown {
+            selected: 1,
+            sends_shown,
+        };
+        let mut dropdown = Panel::new(shown, |shown| Widget::Dropdown(three(shown)), |_, _| {});
+        dropdown.ui.set_focus(Some(SOURCE));
+        let picked = dropdown.inputs(&[key(NamedKey::Enter), key(NamedKey::Enter)]);
+        assert_eq!(picked, sent, "{sends_shown}: the list's row");
+    }
+}
+
+#[test]
+fn an_arrow_at_the_last_option_sends_nothing() {
+    let mut last = segmented_showing(2, true);
+    assert!(last.inputs(&[key(NamedKey::ArrowRight)]).is_empty());
+}
+
+#[test]
+fn enter_with_no_option_chosen_is_not_used() {
+    let mut none = segmented_showing(3, true);
+    let entered = none.input(&key(NamedKey::Enter));
+    assert!(!entered.used && entered.messages.is_empty());
+}
+
+#[test]
+fn a_held_enter_sends_the_option_shown_once() {
+    let mut segmented = segmented_showing(1, true);
+    let mut held = key(NamedKey::Enter);
+    if let Input::Key(event) = &mut held {
+        event.state = KeyState::Repeated;
+    }
+    let sent = segmented.inputs(&[key(NamedKey::Enter), held.clone()]);
+    assert_eq!(sent, [Message::Chose(1)]);
+    assert!(segmented.input(&held).used, "but the host doesn't get it");
 }

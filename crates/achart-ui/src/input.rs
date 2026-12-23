@@ -887,6 +887,14 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
                     self.click(laid.widget);
                 }
             }
+            (Widget::Segmented(choices), Some(NamedKey::Enter | NamedKey::Space))
+                if choices.sends_shown && choices.selected < choices.options.len() =>
+            {
+                self.out.used = true;
+                if !repeat {
+                    self.choose(choices, choices.selected);
+                }
+            }
             (Widget::Segmented(choices), Some(named)) => self.segmented_key(choices, named),
             (
                 Widget::Dropdown(choices),
@@ -1073,7 +1081,11 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
             }
             (Widget::NumberField(field), Some(NamedKey::Enter)) => {
                 self.out.used = true;
+                let confirms = event.state != KeyState::Repeated && self.confirms_shown(field);
                 self.commit_number(field);
+                if confirms && let Some(on_change) = &field.on_change {
+                    self.send(on_change.message(field.value));
+                }
             }
             (Widget::NumberField(field), Some(NamedKey::Escape)) => {
                 let state = self.ui.state.field_mut(field.key);
@@ -1202,6 +1214,17 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
                 self.out.redraw = true;
             }
         }
+    }
+
+    /// Whether Enter sends the value a number field already holds: it shows that value, typed or
+    /// not, and the field asks for it.
+    fn confirms_shown(&mut self, field: &NumberField<'_, M>) -> bool {
+        let draft = self.ui.state.field_mut(field.key).draft.as_deref();
+        let is_value = draft.is_none_or(|draft| {
+            number::parse(draft, field.step, (field.min, field.max))
+                .is_some_and(|typed| typed.to_bits() == field.value.to_bits())
+        });
+        field.sends_shown && is_value
     }
 
     /// Reads what the user typed into a number field and sends it, or drops it if it isn't a
@@ -1467,9 +1490,10 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
         }
     }
 
-    /// Chooses `option`, unless it is already chosen.
+    /// Chooses `option`, unless it is already chosen and `choices` doesn't send that.
     fn choose(&mut self, choices: &Choices<'_, M>, option: usize) {
-        if option >= choices.options.len() || option == choices.selected {
+        let is_no_change = option == choices.selected && !choices.sends_shown;
+        if option >= choices.options.len() || is_no_change {
             return;
         }
         if let Some(on_select) = &choices.on_select {

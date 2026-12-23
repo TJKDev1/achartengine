@@ -194,6 +194,7 @@ fn roles_restyle_text_controls_and_number_field_signs() {
             Widget::NumberField(NumberField {
                 key: Key(5),
                 value: 10.0,
+                sends_shown: false,
                 min: 0.0,
                 max: 20.0,
                 step: 1.0,

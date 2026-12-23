@@ -9,7 +9,9 @@ use achart_draw::input::{
     PointerAction, PointerEvent, TextEvent,
 };
 use achart_draw::semantic::{Node, Role};
-use achart_draw::theme::{ColorToken, LengthToken, Lengths, Mode, Theme, ThemeFile};
+use achart_draw::theme::{
+    ColorToken, DashToken, LengthToken, Lengths, Mode, Theme, ThemeFile, Token, Value,
+};
 use achart_draw::{Command, Length, Paint, Point, Rect};
 use achart_host::{Layer, SettingsForm, View, resolve};
 use achart_ui::Area;
@@ -332,7 +334,7 @@ pub(super) fn semantic_in(
         focused: true,
     };
     let frame = ui.view(
-        &tree(context, &screen.kept, inner.height),
+        &tree(context, &screen.kept, theme, inner.height),
         area,
         &Lengths::from_theme(theme),
         measure(),
@@ -561,6 +563,124 @@ fn a_line_style_is_picked_from_its_options() {
             value: Setting::Str("dashed".into()),
         }]
     );
+}
+
+/// The index of the line style `app` shows as chosen.
+fn chosen_style(app: &App) -> Option<usize> {
+    let tree = app.semantic();
+    let node = find(&tree, control("line").0).expect("drawn");
+    node.children
+        .iter()
+        .position(|option| option.states.selected)
+}
+
+/// Presses the option at `index` of the line styles.
+fn press_style(app: &mut App, index: usize) -> Vec<FormEdit> {
+    let tree = app.semantic();
+    let node = find(&tree, control("line").0).expect("drawn");
+    let option = node.children.get(index).expect("three options").rect;
+    let point = Point::new(
+        option.x + option.width / 2.0,
+        option.y + option.height / 2.0,
+    );
+    let before = app.edits.len();
+    app.input(&Input::Pointer(PointerEvent {
+        action: PointerAction::Pressed(MouseButton::Primary),
+        point,
+        modifiers: Modifiers::default(),
+    }));
+    app.edits.split_off(before)
+}
+
+#[test]
+fn a_line_style_from_the_theme_shows_the_one_it_resolves_to() {
+    let token = Token::Dash(DashToken::Series2);
+    for (dash, shown) in [
+        ("none", Some(0)),
+        ("4 2", Some(1)),
+        ("0 2", Some(2)),
+        ("6 2 0 2", None),
+    ] {
+        let mut layer = achart_draw::theme::Layer::new("dash");
+        layer.set(token, Value::parse_for(token.kind(), dash).unwrap());
+        let mut app = App::new();
+        app.theme = Theme::default().with(layer);
+        app.settings = Settings::new().with("line", "{dash.series-2}");
+        assert_eq!(chosen_style(&app), shown, "{dash}");
+    }
+    let mut app = App::new();
+    app.settings = Settings::new().with("line", "{plugin/a b/x}");
+    assert_eq!(chosen_style(&app), None, "a damaged value");
+}
+
+#[test]
+fn picking_the_value_shown_sets_it_when_the_layer_doesnt_hold_it() {
+    let set = |field: &str, value: Setting| {
+        [FormEdit::Set {
+            field: field.into(),
+            value,
+        }]
+    };
+    let solid = || Setting::Str("solid".into());
+    let mut app = App::new();
+    assert_eq!(press_style(&mut app, 0), set("line", solid()), "a default");
+    assert_eq!(press_style(&mut app, 0), [], "held now");
+    app.settings = Settings::new().with("line", "{dash.series-1}");
+    let held = "a style that follows the theme";
+    assert_eq!(press_style(&mut app, 0), set("line", solid()), "{held}");
+
+    for (field, value) in [
+        ("period", Setting::Int(14)),
+        ("price", Setting::Str("close".into())),
+    ] {
+        app.screen.ui.set_focus(Some(control(field)));
+        app.edits.clear();
+        app.key(NamedKey::Enter);
+        assert_eq!(app.edits, set(field, value), "{field}: a default");
+        app.key(NamedKey::Enter);
+        assert_eq!(app.edits.len(), 1, "{field}: held now");
+    }
+    app.settings = app.settings.with("bands", true);
+    app.screen.ui.set_focus(Some(control("width")));
+    app.edits.clear();
+    app.key(NamedKey::Enter);
+    assert_eq!(
+        app.edits,
+        set("width", Setting::F64(2.0)),
+        "width: a default"
+    );
+}
+
+#[test]
+fn a_value_that_a_higher_layer_overrides_can_be_set_to_the_one_shown() {
+    let schema = schema();
+    let close = Settings::new()
+        .with("price", "close")
+        .encode()
+        .expect("encodes");
+    let open = Settings::new()
+        .with("price", "open")
+        .encode()
+        .expect("encodes");
+    // The edited layer holds Open, and the layer above it gives the Close that shows.
+    let values = [Vec::new(), open, close];
+    let form = layer_form(&schema, &values, 1);
+    let theme = Theme::default();
+    let mut screen = SettingsScreen::new();
+    screen.draw(&plain(&form), &theme, window(), measure());
+    screen.ui.set_focus(Some(control("price")));
+    let enter = Input::Key(KeyEvent {
+        key: KeyName::Named(NamedKey::Enter),
+        unmodified: KeyName::Named(NamedKey::Enter),
+        state: KeyState::Pressed,
+        modifiers: Modifiers::default(),
+    });
+    let edits = screen.input(&plain(&form), &enter, &theme, measure()).edits;
+    let set = FormEdit::Set {
+        field: "price".into(),
+        value: Setting::Str("close".into()),
+    };
+    assert_eq!(edits, [set]);
 }
 
 #[test]

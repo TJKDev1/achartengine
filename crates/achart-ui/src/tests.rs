@@ -62,6 +62,7 @@ fn form(state: &Form) -> Widget<'_, Message> {
         Widget::NumberField(NumberField {
             key: PERIOD,
             value: state.period,
+            sends_shown: false,
             min: 1.0,
             max: 500.0,
             step: 1.0,

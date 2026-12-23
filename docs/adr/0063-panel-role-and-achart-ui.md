@@ -399,7 +399,8 @@ would rebuild the node on every digit. The number field sends its value when the
 Enter, moves focus away, clicks a step button or presses an arrow; while an arrow is held it shows
 the steps and sends the value when the key comes up. It clamps the value to the limits, rounds it
 to the step's decimals, sends nothing when the value equals the one it holds, and drops text that
-isn't a number. A colour setting gets a swatch that names its token, and opening a picker is the
+isn't a number. With `sends_shown` set, Enter sends that value too, so a settings form can set it in a
+layer that doesn't hold it. A colour setting gets a swatch that names its token, and opening a picker is the
 message its press sends.
 
 **The clipboard stays with the host.** Copy and cut return the selected text with the response,

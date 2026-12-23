@@ -1981,6 +1981,7 @@ mod tests {
             key: TABS_KEY,
             options,
             selected: 0,
+            sends_shown: false,
             label: Cow::Borrowed("Tabs"),
             on_select: None,
         });

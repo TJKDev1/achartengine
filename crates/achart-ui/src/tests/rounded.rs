@@ -161,6 +161,7 @@ fn choices(
         key: Key(key),
         options: options.iter().map(|&option| option.into()).collect(),
         selected,
+        sends_shown: false,
         label: "Choice".into(),
         on_select: Some(Handler::new(Message::Chose)),
     }
@@ -170,6 +171,7 @@ fn number_field() -> Widget<'static, Message> {
     Widget::NumberField(NumberField {
         key: Key(30),
         value: 2.5,
+        sends_shown: false,
         min: 0.0,
         max: 10.0,
         step: 0.5,

@@ -149,6 +149,7 @@ fn period(value: f64) -> Widget<'static, Message> {
     Widget::NumberField(NumberField {
         key: Key(2),
         value,
+        sends_shown: false,
         min: 1.0,
         max: 500.0,
         step: 1.0,

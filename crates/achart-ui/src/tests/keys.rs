@@ -257,6 +257,58 @@ fn a_number_typed_back_to_its_value_sends_nothing() {
 }
 
 #[test]
+fn enter_sends_the_number_shown_only_if_asked_to() {
+    let panel = |sends_shown| {
+        let mut panel = crate::testing::Panel::new(
+            sends_shown,
+            |&sends_shown: &bool| {
+                crate::Widget::NumberField(crate::NumberField {
+                    key: PERIOD,
+                    value: 14.0,
+                    sends_shown,
+                    min: 1.0,
+                    max: 14.0,
+                    step: 1.0,
+                    unit: "".into(),
+                    label: "Period".into(),
+                    on_change: Some(crate::Handler::new(Message::Number)),
+                })
+            },
+            |_, _| {},
+        );
+        panel.ui.set_focus(Some(PERIOD));
+        panel
+    };
+    let enter = [key(NamedKey::Enter), repeated(NamedKey::Enter)];
+    let retype = |panel: &mut crate::testing::Panel<bool>, text: &str| {
+        panel.input(&crate::testing::command("a"));
+        panel.text(&commit(text));
+    };
+
+    let mut asked = panel(true);
+    assert_eq!(asked.inputs(&enter), [Message::Number(14.0)], "once");
+    retype(&mut asked, "14.0");
+    assert_eq!(asked.inputs(&enter[..1]), [Message::Number(14.0)], "typed");
+    retype(&mut asked, "9");
+    assert_eq!(
+        asked.inputs(&enter[..1]),
+        [Message::Number(9.0)],
+        "a new one"
+    );
+    retype(&mut asked, "x");
+    assert!(asked.inputs(&enter[..1]).is_empty(), "not a number");
+    retype(&mut asked, "14");
+    let left = [key(NamedKey::Tab), key(NamedKey::ArrowUp)];
+    assert!(
+        asked.inputs(&left).is_empty(),
+        "leaving, or a step at the limit"
+    );
+
+    let mut set = panel(false);
+    assert!(set.inputs(&enter).is_empty(), "set already");
+}
+
+#[test]
 fn tab_with_control_alt_or_command_is_the_hosts() {
     for modifiers in [Modifiers::CONTROL, Modifiers::ALT, Modifiers::META] {
         let mut panel = form_panel();
