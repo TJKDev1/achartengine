@@ -9,7 +9,7 @@ use achart_draw::input::{
 };
 use achart_draw::text::{Measure, Metrics, Run};
 use achart_draw::theme::{ColorToken, FontToken, Layer, LengthToken, Theme, Value, WeightToken};
-use achart_draw::{Command, Paint, Point, Rect};
+use achart_draw::{Command, Paint, Point, Rect, Weight};
 use achart_series::{Bound, Drawn, LegendValue};
 use achart_view::{
     Area, AxisFit, AxisMargins, AxisScale, AxisSide, ChangeDirection, ChangeSince, Chart,
@@ -2940,7 +2940,7 @@ impl SeriesKinds for NamedKinds {
     }
 }
 
-/// Every legend text command (not an axis label), asserting standard legend font, weight and size.
+/// Every legend text command (not an axis label), asserting the legend's font and size.
 fn legend_items(commands: &[Command]) -> Vec<(&str, Paint, Point)> {
     commands
         .iter()
@@ -2951,7 +2951,7 @@ fn legend_items(commands: &[Command]) -> Vec<(&str, Paint, Point)> {
                 size,
                 color,
                 font,
-                weight,
+                ..
             } = command
             else {
                 return None;
@@ -2961,11 +2961,6 @@ fn legend_items(commands: &[Command]) -> Vec<(&str, Paint, Point)> {
             }
             assert_eq!(*size, super::LABEL_SIZE, "legend size for {content:?}");
             assert_eq!(*font, FontToken::Ui.into(), "legend font for {content:?}");
-            assert_eq!(
-                *weight,
-                WeightToken::Text.into(),
-                "legend weight for {content:?}"
-            );
             Some((content.as_str(), *color, *origin))
         })
         .collect()
@@ -3298,6 +3293,78 @@ fn a_titled_legend_row_has_a_mark_the_name_the_detail_and_the_value() {
         [(line, [Point::new(28.0, 33.0), Point::new(42.0, 33.0)])],
         "4 pixels above the baseline"
     );
+}
+
+/// The contents and weights of the legend's texts, without the axis labels.
+fn legend_weights(commands: &[Command]) -> Vec<(&str, Weight)> {
+    let mut texts = Vec::new();
+    for command in commands {
+        if let Command::Text {
+            content,
+            color,
+            weight,
+            ..
+        } = command
+            && *color != super::LABEL_COLOR
+        {
+            texts.push((content.as_str(), *weight));
+        }
+    }
+    texts
+}
+
+/// Ten pixels for each character, and 12 at a weight of 500.
+struct WideNames;
+
+impl Measure for WideNames {
+    fn measure(&self, run: &Run<'_>) -> Metrics {
+        let char_width = if run.weight == Weight::Number(500) {
+            12.0
+        } else {
+            10.0
+        };
+        FixedMeasure {
+            char_width,
+            ..TEN_PIXELS
+        }
+        .measure(run)
+    }
+}
+
+#[test]
+fn a_titles_name_is_drawn_and_measured_in_the_label_weight() {
+    let label = Weight::Token(WeightToken::Label);
+    let text = Weight::Token(WeightToken::Text);
+    // The detail has the name's text, so a width kept for one weight would show in the other.
+    let mut harness = titled(close_lines(1), "20", "20");
+    let commands = harness.draw_measured(SIZE, &Theme::default(), &WideNames);
+    assert_eq!(
+        legend_weights(&commands),
+        [("20", label), ("20", text), ("103", text)]
+    );
+    let starts: Vec<f32> = legend_items(&commands)
+        .iter()
+        .map(|item| item.2.x)
+        .collect();
+    let start = 28.0 + 14.0 * 1.4;
+    assert_eq!(
+        starts,
+        [start, start + 24.0 + 10.0, start + 34.0 + 20.0 + 10.0]
+    );
+    assert_eq!(
+        legend_weights(&harness.draw(SIZE)),
+        [("20 20 103", text)],
+        "unmeasured, one text"
+    );
+
+    let mut nameless = titled(close_lines(1), "", "20");
+    let commands = nameless.draw_measured(SIZE, &Theme::default(), &WideNames);
+    assert_eq!(legend_weights(&commands), [("20", text), ("103", text)]);
+    let mut untitled = ohlc_harness();
+    let commands = untitled.draw_measured(SIZE, &Theme::default(), &WideNames);
+    let weights = legend_weights(&commands);
+    assert_eq!(weights.len(), 4);
+    assert!(weights.iter().all(|&(_, weight)| weight == text));
 }
 
 #[test]

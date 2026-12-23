@@ -1,7 +1,8 @@
 # 0061: The engine names the shared theme roles, and adds a ladder of surfaces, font tokens and dash tokens
 
 - Status: accepted, amended by [ADR 0103](0103-raised-panels-in-light-mode.md) (the light ladder of
-  surfaces, `color.track` and `color.selected-row`)
+  surfaces, `color.track` and `color.selected-row`), and below for a shadow (#677), the border (#919)
+  and `weight.label` (#984)
 - Date: 2026-12-12
 - Issue: #258
 
@@ -420,3 +421,36 @@ outlines of the buttons stood out more than the names beside them.
   The borders of a dark theme's five steps take up the greys between its surfaces and its text, so
   no grey is left that is 0.1 from all of them. A control's thin outline doesn't look like the
   filled mark with its label. `color.live` still keeps its distance from both.
+
+## Amendment: a weight for names and labels (#984)
+
+The app's designs use three weights: 400 for text, 500 for names and labels, and 600 for what is
+strong or selected. The theme had no token for the second.
+
+- The theme gains `weight.label`, 500 by default. It doesn't follow `weight.text` or
+  `weight.strong`: a theme that makes its text heavier decides about its labels too.
+- The names in the chart's legend, the command palette's rows and the labels over its groups, a
+  form's primary fields and a view's main button are in `weight.label`.
+- A selected row of the palette stays in `weight.label`, where a list draws its selected row in
+  `weight.selected`. The palette's rows have a hint right after the name, which would move with
+  each step through the list. `Roles` in `achart-ui` holds the weights of rows, of selected rows and
+  of plain buttons, beside the colours the palette already sets there.
+- "All sources" and, outside the Ask scope, an Ask row are muted and in `weight.text`, because they
+  offer the query to someone else instead of naming a result.
+- A plugin's name in the plugin manager (`ButtonKind::Name`) is in `weight.label`, and a destructive
+  confirmation (`ButtonKind::Danger`) in `weight.strong`, as its design has them.
+
+The designs disagree about plain buttons. The palette and the plugin manager have them at 400 and
+only the main button at 500. The settings prototype has every button at 500. A plain button is in
+`weight.text`, because only the app's settings page needs the other: the engine's settings form
+draws no buttons. That page sets `Roles::button_weight` to `weight.label`.
+
+### Older plugins, hosts and themes
+
+`ABI_VERSION` stays 11, because no message changes its layout.
+
+- A plugin built before the token never names it, so it draws as it did.
+- A host built before the token refuses a draw list that names it, as ADR 0048 says of any token a
+  host doesn't know. A plugin built with the new `achart-ui` names it in every main button.
+- A theme file without the token gives it 500. An engine built before the token skips the line in a
+  theme file that has it, with a warning.

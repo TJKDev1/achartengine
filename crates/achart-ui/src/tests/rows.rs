@@ -5,11 +5,11 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use achart_draw::semantic::Role;
-use achart_draw::theme::LengthToken;
+use achart_draw::theme::{LengthToken, WeightToken};
 
 use super::looks::render;
 use crate::testing::{Message, Panel};
-use crate::{Icon, Key, RowEnd, RowParts, Rows, Widget};
+use crate::{Icon, Key, Roles, RowEnd, RowParts, Rows, Widget};
 
 /// Two rows: a command with an icon, a hint, keys, its maker shown when selected and a
 /// chevron, then a toggle that is on with no icon or chevron.
@@ -94,6 +94,51 @@ clip 0,0 300x160 by 0,0
   lines ListRule/ThinLineWidth 0,20-300,20 0,40-300,40
 ";
     assert_eq!(render(&commands), expected);
+}
+
+#[test]
+fn rows_of_names_keep_their_weight_and_their_hints_place_when_selected() {
+    let hint = |selected: Option<usize>| {
+        let mut panel = panel(selected);
+        panel.measure.label_extra.set(1.0);
+        panel.measure.selected_extra.set(2.0);
+        panel.ui.set_roles(names());
+        let drawn = render(&panel.view().commands);
+        let name = drawn.lines().find(|line| line.contains("\"Split\""));
+        assert!(name.unwrap().ends_with("/Label"), "{drawn}");
+        let line = drawn.lines().find(|line| line.contains("\"below\""));
+        alloc::string::String::from(line.unwrap().trim_start())
+    };
+    // The name starts at 28 and is five characters of 7 wide, and the gap is 8.
+    assert_eq!(hint(None), "text \"below\" 71,12.75 11px TextMuted/Text");
+    assert_eq!(hint(Some(0)), hint(None));
+}
+
+/// Roles for lists whose rows are names, as the command palette's are.
+fn names() -> Roles {
+    Roles {
+        row_weight: WeightToken::Label,
+        selected_row_weight: WeightToken::Label,
+        ..Roles::default()
+    }
+}
+
+#[test]
+fn a_muted_row_isnt_a_name() {
+    for selected in [None, Some(0)] {
+        let mut panel = Panel::new(
+            selected,
+            |selected: &Option<usize>| {
+                Widget::list(Key(1), "Pages", &Pages, *selected, Message::Selected)
+            },
+            |_, _| {},
+        );
+        panel.ui.set_roles(names());
+        let drawn = render(&panel.view().commands);
+        let line = |text: &str| drawn.lines().find(|line| line.contains(text)).unwrap();
+        assert!(line("\"Muted\"").ends_with("/Text"), "{drawn}");
+        assert!(line("\"Plain\"").ends_with("/Label"), "{drawn}");
+    }
 }
 
 #[test]

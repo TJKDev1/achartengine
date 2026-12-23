@@ -15,7 +15,7 @@ use achart_draw::{Command, Length, Paint, Point, Rect, raise};
 use crate::draw::place_axis;
 use crate::draw::shapes::{Corners, rounded_fill, rounded_outline};
 use crate::layout::{Ctx, wants};
-use crate::ui::{Area, Response, TextArea, Ui};
+use crate::ui::{Area, Response, Roles, TextArea, Ui};
 use crate::widget::{Gap, Widget};
 
 /// How many steps of the ladder of surfaces a card lies above its view: from a window's background,
@@ -168,7 +168,7 @@ impl Card {
     ) -> (f32, f32, f32) {
         let mut measures = core::mem::take(&mut self.ui.measures);
         measures.begin(lengths, measure);
-        let ctx = Ctx::with_row_height(lengths, measure, &measures, self.ui.roles.row_height);
+        let ctx = Ctx::with_roles(lengths, measure, &measures, self.ui.roles);
         // The widgets keep room for a focus ring round them, which lies in the padding.
         let ring = ctx.ring();
         let asked = wants(ctx, content).width + 2.0 * ring;
@@ -290,7 +290,7 @@ fn beside(anchor: Rect, room: Rect, (width, height): (f32, f32), gap: f32) -> Re
 /// What lies under a card's widgets: its shadow, its surface and its edge.
 fn ground(lengths: &Lengths, measure: &dyn Measure, rect: Rect) -> Vec<Command> {
     let measures = crate::measures::Measures::default();
-    let ctx = Ctx::with_row_height(lengths, measure, &measures, None);
+    let ctx = Ctx::with_roles(lengths, measure, &measures, Roles::default());
     let round = (LengthToken::LargeRadius, Corners::All);
     let edge = (ColorToken::Divider, LengthToken::ThinLineWidth);
     vec![

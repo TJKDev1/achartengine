@@ -132,7 +132,15 @@ pub enum TextStyle {
     /// Body text in `weight.strong`, without a heading rule.
     #[cfg(feature = "decorations")]
     Strong,
-    /// Text in `color.text` and `size.text-lg`, such as the label of a form's primary field.
+    /// Body text in `weight.label`, such as the name of a setting or a symbol.
+    #[cfg(feature = "decorations")]
+    Label,
+    /// The label over a group of rows, such as the command palette's `Recent`: muted, in
+    /// `weight.label`.
+    #[cfg(feature = "row-parts")]
+    GroupLabel,
+    /// Text in `color.text`, `size.text-lg` and `weight.label`, such as the label of a form's
+    /// primary field.
     #[cfg(feature = "decorations")]
     Lead,
     /// Muted text at `size.text-xs` in a thin outline, its corners `radius.large`. Rows and grids
@@ -172,7 +180,8 @@ pub struct Picture {
     pub style: TextStyle,
 }
 
-/// A button, `size.control` tall, or taller when its text needs it.
+/// A button, `size.control` tall, or taller when its text needs it. Its label is in
+/// [`Roles::button_weight`](crate::Roles::button_weight) unless its kind says otherwise.
 #[derive(Debug)]
 pub struct Button<'a, M> {
     /// The button's key.
@@ -203,7 +212,8 @@ pub enum ButtonIcon {
 /// How much a [`Button`] stands out, and whether it is a toggle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ButtonKind {
-    /// The main action of a view, filled with `color.accent`. A view has at most one.
+    /// The main action of a view, filled with `color.accent` and labelled in `weight.label`. A view
+    /// has at most one.
     Primary,
     /// Any other action, outlined with `color.border`.
     Secondary,
@@ -213,22 +223,23 @@ pub enum ButtonKind {
     /// `color.down` and labelled in `color.down-text` rather than solid-filled, so it doesn't
     /// look like the main action.
     Destructive,
-    /// A destructive confirmation filled with `color.danger`, labelled in `color.on-accent`.
-    /// Disabled, it keeps a faint red fill with a muted label.
+    /// A destructive confirmation filled with `color.danger`, labelled in `color.on-accent` and
+    /// `weight.strong`. Disabled, it keeps a faint red fill with a muted label.
     #[cfg(feature = "decorations")]
     Danger,
-    /// A quiet button with its label underlined.
+    /// A quiet button with its label underlined, in `weight.text`.
     #[cfg(feature = "decorations")]
     Link,
     /// A quiet button with a bold label, such as Undo in a toast.
     #[cfg(feature = "decorations")]
     StrongQuiet,
     /// An item's name that is itself a button, such as a row that opens its details: its text
-    /// alone, bold and at body size whatever size the other controls are, underlined under the
-    /// pointer.
+    /// alone, in `weight.label` and at body size whatever size the other controls are, underlined
+    /// under the pointer.
     #[cfg(feature = "decorations")]
     Name,
-    /// The [`Name`](Self::Name) of an item that is off or removed: muted and not bold.
+    /// The [`Name`](Self::Name) of an item that is off or removed: muted and in
+    /// `weight.text`.
     #[cfg(feature = "decorations")]
     DimName,
     /// A toggle that is on, labelled in `color.selected-option-text`. By default it shares a
@@ -239,23 +250,6 @@ pub enum ButtonKind {
     /// The same toggle when off: drawn as [`Quiet`](Self::Quiet). A screen reader hears it as a
     /// toggle that isn't pressed, so the user knows pressing it turns something on.
     Off,
-}
-
-impl ButtonKind {
-    pub(crate) fn label_style(self) -> TextStyle {
-        match self {
-            #[cfg(feature = "decorations")]
-            Self::StrongQuiet | Self::Name => TextStyle::Strong,
-            #[cfg(feature = "decorations")]
-            Self::Danger | Self::Link | Self::DimName => TextStyle::Body,
-            Self::Primary
-            | Self::Secondary
-            | Self::Quiet
-            | Self::Destructive
-            | Self::On
-            | Self::Off => TextStyle::Body,
-        }
-    }
 }
 
 /// A box the user ticks and unticks, or a switch. Its label wraps at spaces to the width it
@@ -551,8 +545,12 @@ pub struct RowParts<'a> {
     pub end: Vec<RowEnd<'a>>,
     /// Whether a chevron at the far right says the row opens a level of its own.
     pub chevron: bool,
-    /// Draws the row's text in `color.text-muted`, for a row that matters less but still opens, such
-    /// as a settings page with no search results. A selected or disabled row keeps its usual colour.
+    /// Draws the row's text in `color.text-muted`, for a row that matters less but still opens,
+    /// such as a settings page with no search results. A selected or disabled row keeps its usual
+    /// colour.
+    ///
+    /// A muted row isn't a name: in a list whose rows are in `weight.label`, its text is in
+    /// `weight.text`.
     pub muted: bool,
 }
 

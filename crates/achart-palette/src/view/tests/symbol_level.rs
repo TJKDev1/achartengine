@@ -187,7 +187,7 @@ fn a_symbol_row_shows_a_chevron_and_its_levels_rows_do_not() {
     let (history, theme) = (History::new(), dark_theme());
     let (ctx, draw) = (qctx(&sources, &history, 100), draw_ctx(&theme));
     let chevrons = |palette: &Palette| -> Vec<bool> {
-        crate::view::tree::build_groups(palette.rows())
+        crate::view::tree::build_groups(palette.rows(), palette.scope())
             .iter()
             .flat_map(|group| group.items.iter())
             .map(|item| item.parts.chevron)

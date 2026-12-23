@@ -24,7 +24,7 @@ use achart_core::Settings;
 use achart_draw::input::Modifiers;
 use achart_draw::semantic::Node as SemanticNode;
 use achart_draw::text::Measure;
-use achart_draw::theme::{ColorToken, LengthToken, Lengths, Theme};
+use achart_draw::theme::{ColorToken, LengthToken, Lengths, Theme, WeightToken};
 use achart_draw::{Command, Dash, Length, Paint, Point, Rect, Stroke, shadow};
 use achart_ui::{Area, Cursor, Key, Roles, TextArea, Ui};
 
@@ -93,6 +93,10 @@ impl PaletteStyle {
             selected_row: self.selected_row,
             selected_row_text: self.text,
             row_height: Some(self.row_height),
+            // A row's hint follows its name, so a selected row keeps the weight.
+            row_weight: WeightToken::Label,
+            selected_row_weight: WeightToken::Label,
+            button_weight: WeightToken::Text,
         }
     }
 }
@@ -633,7 +637,7 @@ impl Palette {
             &self.state.query,
             ctx,
         );
-        self.state.groups = tree::build_groups(&self.state.rows.rows);
+        self.state.groups = tree::build_groups(&self.state.rows.rows, self.state.scope);
         if self.state.user_moved_selection {
             if let Some(id) = &self.state.selected_id
                 && self.state.rows.index_of(id).is_none()

@@ -52,11 +52,11 @@ pub(crate) struct RowView {
 }
 
 impl RowView {
-    fn from_row(row: &PaletteRow) -> Self {
+    fn from_row(row: &PaletteRow, scope: Option<Scope>) -> Self {
         Self {
             key: Key::named(row.id.as_str()),
             title: row.title.clone(),
-            parts: row_parts(row),
+            parts: row_parts(row, scope),
         }
     }
 }
@@ -91,10 +91,10 @@ impl Rows for GroupRows {
     }
 }
 
-pub(crate) fn build_groups(rows: &[PaletteRow]) -> Vec<GroupRows> {
+pub(crate) fn build_groups(rows: &[PaletteRow], scope: Option<Scope>) -> Vec<GroupRows> {
     let mut groups: Vec<GroupRows> = Vec::new();
     for (index, row) in rows.iter().enumerate() {
-        let entry = RowView::from_row(row);
+        let entry = RowView::from_row(row, scope);
         if let Some(last) = groups.last_mut().filter(|g| g.group == row.group) {
             last.items.push(entry);
         } else {
@@ -110,7 +110,7 @@ pub(crate) fn build_groups(rows: &[PaletteRow]) -> Vec<GroupRows> {
 
 /// The icon, hint, end parts and chevron that draw `row` on the list's grid. The end holds, in
 /// order, the dot of a toggle that is on, the row's keys and the plugin it came from.
-fn row_parts(row: &PaletteRow) -> RowParts<'static> {
+fn row_parts(row: &PaletteRow, scope: Option<Scope>) -> RowParts<'static> {
     let mut end = Vec::new();
     if let Some(quote) = &row.quote {
         end.push(RowEnd::Text(Cow::Owned(quote.price.clone())));
@@ -149,8 +149,14 @@ fn row_parts(row: &PaletteRow) -> RowParts<'static> {
         // chevron, though a timeframe row's `OpenCatalogEntry` would draw one elsewhere.
         chevron: !row.id.is_symbol_level()
             && (opens_a_level(&row.action) || drill_label(row).is_some()),
-        muted: false,
+        muted: takes_the_query_elsewhere(row.kind, scope),
     }
+}
+
+/// Whether a row of `kind` offers the query to someone else below the results, instead of being a
+/// result: "All sources", and an Ask row outside the Ask scope. The palette mock mutes both.
+fn takes_the_query_elsewhere(kind: RowKind, scope: Option<Scope>) -> bool {
+    kind == RowKind::AllSources || kind == RowKind::Ask && scope != Some(Scope::Ask)
 }
 
 /// How a row of `kind` names the plugin `name` it came from. An Ask or provider row's plugin is
@@ -556,7 +562,7 @@ fn results_area(palette: &PaletteState, height: f32) -> Widget<'_, UiMessage> {
             gap: Gap::Small,
             padding: Gap::None,
             children: vec![
-                Widget::styled(heading, TextStyle::Muted),
+                Widget::styled(heading, TextStyle::GroupLabel),
                 Widget::List(List {
                     key: PALETTE_LIST,
                     rows: single,
@@ -599,7 +605,7 @@ fn grouped_scroll_area<'a>(
         if tail_starts {
             items.push(Widget::Divider);
         }
-        items.push(Widget::styled(heading, TextStyle::Muted));
+        items.push(Widget::styled(heading, TextStyle::GroupLabel));
         items.push(Widget::List(List {
             key: group_list_key(group_index),
             rows: group,
@@ -639,7 +645,10 @@ impl Rows for crate::rows::BuiltRows {
     }
 
     fn parts(&self, index: usize) -> RowParts<'_> {
-        self.rows.get(index).map(row_parts).unwrap_or_default()
+        self.rows
+            .get(index)
+            .map(|row| row_parts(row, None))
+            .unwrap_or_default()
     }
 }
 
@@ -851,7 +860,7 @@ fn append_plan_widgets<'a>(plan: &'a CheckedPlan, out: &mut Vec<Widget<'a, UiMes
         return;
     }
     out.push(Widget::Divider);
-    out.push(Widget::styled("Proposed plan", TextStyle::Muted));
+    out.push(Widget::styled("Proposed plan", TextStyle::GroupLabel));
     for step in &plan.steps {
         out.push(plan_step_row(step));
     }

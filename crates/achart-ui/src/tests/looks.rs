@@ -18,13 +18,13 @@ use achart_draw::theme::Lengths;
 use achart_draw::{Command, Length, Paint, Point, Rect, Stroke, Weight};
 
 use achart_draw::input::{Input, NamedKey};
-use achart_draw::theme::{ColorToken, LengthToken};
+use achart_draw::theme::{ColorToken, LengthToken, WeightToken};
 
 use crate::testing::{Message, fixed, key, moved, press, wheel};
 use crate::widget::{
     Button, ButtonKind, CheckLook, Checkbox, Choices, Handler, List, NumberField, Scroll, Swatch,
 };
-use crate::{Key, TextStyle, Widget};
+use crate::{Key, Roles, TextStyle, Widget};
 
 fn number(value: f32) -> String {
     let rounded = format!("{value:.2}");
@@ -394,14 +394,14 @@ fn buttons_stand_out_by_their_kind_and_go_faint_when_disabled() {
     let expected = lines(
         r#"
         |fill Accent 0,0 28x20
-        |text "Go" 8,13 12px OnAccent/Text
+        |text "Go" 8,13 12px OnAccent/Label
         |outline Focus/FocusWidth 0,0 28x20
         |outline Border/ThinLineWidth 0,28 28x20
         |text "Go" 8,41 12px Text/Text
         |fill Hover 0,56 28x20
         |text "Go" 8,69 12px Text/Text
         |outline Divider/ThinLineWidth 0,84 28x20
-        |text "Go" 8,97 12px TextFaint/Text
+        |text "Go" 8,97 12px TextFaint/Label
         |outline Divider/ThinLineWidth 0,112 28x20
         |text "Go" 8,125 12px TextFaint/Text
         |text "Go" 8,153 12px TextFaint/Text
@@ -545,6 +545,76 @@ fn a_screen_reader_hears_a_toggle_on_or_off_and_a_plain_button_as_neither() {
 }
 
 #[test]
+fn a_button_is_as_wide_as_its_label_in_the_weight_it_draws_in() {
+    let mut primary = fixed(|| Widget::row(vec![button(1, ButtonKind::Primary, true)]));
+    primary.measure.label_extra.set(1.0);
+    assert_eq!(
+        number(drawn_width(&mut primary)),
+        "30",
+        "two characters of 7 in `weight.label`"
+    );
+
+    let mut plain = fixed(|| Widget::row(vec![button(1, ButtonKind::Secondary, true)]));
+    plain.measure.label_extra.set(1.0);
+    assert_eq!(
+        number(drawn_width(&mut plain)),
+        "28",
+        "of 6 in `weight.text`"
+    );
+    plain.ui.set_roles(label_buttons());
+    assert_eq!(
+        number(drawn_width(&mut plain)),
+        "30",
+        "in the roles' weight"
+    );
+
+    let menu = |label_extra: f32| {
+        let mut panel = fixed(|| Widget::row(vec![Widget::menu_button(Key(1), "Go", Vec::new())]));
+        panel.measure.label_extra.set(label_extra);
+        panel.ui.set_roles(label_buttons());
+        drawn_width(&mut panel)
+    };
+    assert_eq!(number(menu(1.0) - menu(0.0)), "2", "a menu's button");
+}
+
+/// Roles for a page whose plain buttons are in `weight.label`.
+fn label_buttons() -> Roles {
+    Roles {
+        button_weight: WeightToken::Label,
+        ..Roles::default()
+    }
+}
+
+/// The width of the fill or outline that the button in `panel` draws.
+fn drawn_width(panel: &mut crate::testing::Panel<()>) -> f32 {
+    let commands = panel.view().commands;
+    commands
+        .iter()
+        .find_map(|command| match command {
+            Command::StrokeRects { rects, .. } | Command::FillRects { rects, .. } => {
+                rects.first().map(|rect| rect.width)
+            }
+            Command::FillTriangles { .. }
+            | Command::Segments { .. }
+            | Command::Polyline { .. }
+            | Command::Text { .. }
+            | Command::Shadow { .. }
+            | Command::Clip { .. } => None,
+        })
+        .unwrap()
+}
+
+#[cfg(feature = "row-parts")]
+#[test]
+fn a_group_label_is_muted_in_the_label_weight() {
+    let shown = looks(
+        || Widget::column(vec![Widget::styled("Recent", TextStyle::GroupLabel)]),
+        &[],
+    );
+    assert_eq!(shown, "text \"Recent\" 0,9 12px TextMuted/Label\n");
+}
+
+#[test]
 fn a_wide_button_centres_its_label() {
     let mut panel = fixed(|| Widget::column(vec![button(1, ButtonKind::Secondary, true)]));
     panel.area.width = 10.0;
@@ -684,15 +754,17 @@ fn a_swatch_fills_its_square_with_its_colour() {
 
 #[cfg(feature = "decorations")]
 #[test]
-fn a_lead_is_large_and_small_strong_text_small_and_muted() {
+fn a_lead_and_a_label_stand_out_and_small_strong_text_is_muted() {
     let texts = || {
         Widget::column(vec![
+            Widget::styled("Width", TextStyle::Label),
             Widget::styled("Length", TextStyle::Lead),
             Widget::styled("Inputs", TextStyle::SmallStrong),
         ])
     };
     let shown = looks(texts, &[]);
-    assert!(shown.contains("14px Text/Text\n"), "{shown}");
+    assert!(shown.contains("12px Text/Label\n"), "{shown}");
+    assert!(shown.contains("14px Text/Label\n"), "{shown}");
     assert!(shown.contains("11px TextMuted/Strong\n"), "{shown}");
 }
 
@@ -1334,7 +1406,7 @@ mod shortcuts {
         let expected = lines(
             r#"
             |fill Accent 0,0 38x20
-            |text "Go" 8,13 12px OnAccent/Text
+            |text "Go" 8,13 12px OnAccent/Label
             |text "G" 24,13 12px OnAccent/Text
             |fill SelectedOption 0,28 38x20
             |outline SelectedOptionEdge/ThinLineWidth 0,28 38x20
@@ -1374,7 +1446,7 @@ mod shortcuts {
         let expected = lines(
             r#"
             |fill Danger 0,0 38x20
-            |text "Go" 8,13 12px OnAccent/Text
+            |text "Go" 8,13 12px OnAccent/Strong
             |outline Focus/FocusWidth 0,0 38x20
             |text "G" 24,13 12px OnAccent/Text
             |text "Go" 8,41 12px Text/Text
@@ -1504,7 +1576,7 @@ fn small_text_tags_and_compact_labels_share_the_baseline_of_body_text() {
             "Pixels(11.0) Token(TextMuted) Token(Strong)",
             "Pixels(10.0) Token(Text) Token(Text)",
             "Pixels(11.0) Token(TextMuted) Token(Text)",
-            "Pixels(12.0) Token(Text) Token(Strong)",
+            "Pixels(12.0) Token(Text) Token(Label)",
         ]
     );
 }
@@ -1565,12 +1637,12 @@ fn compact_controls_are_lower_with_small_labels() {
         |text "Go" 49,18 9px TextMuted/Text
         |text "Go" 78,18 9px Text/Text
         |lines Text/ThinLineWidth 78,19.35-87,19.35
-        |text "Go" 97,18 12px Text/Strong
+        |text "Go" 97,18 12px Text/Label
         |text "Go" 119,18 12px TextMuted/Text
         |text "Go" 151,18 9px Text/Strong
         |fill DownFill 180,1.5 29x27
         |fill DownFill 180,1.5 29x27
-        |text "Go" 190,18 9px TextMuted/Text
+        |text "Go" 190,18 9px TextMuted/Strong
         |fill Background 219,0 384x30
         |outline Border/ThinLineWidth 219,0 384x30
         |clip 224,0 374x30 by 0,0
@@ -1587,12 +1659,12 @@ fn compact_controls_are_lower_with_small_labels() {
         |text "Go" 52,19.5 12px Text/Text
         |text "Go" 94,19.5 12px Text/Text
         |lines Text/ThinLineWidth 94,21.3-106,21.3
-        |text "Go" 126,19.5 12px Text/Strong
+        |text "Go" 126,19.5 12px Text/Label
         |text "Go" 148,19.5 12px TextMuted/Text
         |text "Go" 180,19.5 12px Text/Strong
         |fill DownFill 212,0 32x33
         |fill DownFill 212,0 32x33
-        |text "Go" 222,19.5 12px TextMuted/Text
+        |text "Go" 222,19.5 12px TextMuted/Strong
         |outline Border/ThinLineWidth 254,0 343x33
         |clip 259,0 333x33 by 0,0
         |  text "abc" 264,19.5 12px Text/Text
@@ -1621,8 +1693,8 @@ fn a_hovered_compact_button_shows_it_by_its_kind() {
         ),
         (
             4,
-            "text \"Go\" 97,18 12px Text/Strong",
-            "text \"Go\" 97,18 12px Text/Strong\nlines Text/ThinLineWidth 97,19.8-109,19.8",
+            "text \"Go\" 97,18 12px Text/Label",
+            "text \"Go\" 97,18 12px Text/Label\nlines Text/ThinLineWidth 97,19.8-109,19.8",
         ),
         (
             5,

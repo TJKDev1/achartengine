@@ -663,8 +663,7 @@ impl Painter<'_, '_> {
         indent: f32,
         (color, kind): (ColorToken, ButtonKind),
     ) {
-        let style = kind.label_style();
-        let (_, weight) = text_look(style);
+        let weight = self.ctx.label_weight(kind);
         let size = self.ctx.label_size(kind);
         let baseline = self.label_baseline((label, kind), rect);
         let origin = Point::new(rect.x + indent, baseline);
@@ -679,7 +678,7 @@ impl Painter<'_, '_> {
     /// The baseline of a button's `label` in `rect`, which is centred on its own height. A compact
     /// label and a name take body text's instead, so they share the baseline of text beside them.
     fn label_baseline(&self, (label, kind): (&str, ButtonKind), rect: Rect) -> f32 {
-        let (_, weight) = text_look(kind.label_style());
+        let weight = self.ctx.label_weight(kind);
         #[cfg(feature = "decorations")]
         let is_name = matches!(kind, ButtonKind::Name | ButtonKind::DimName);
         #[cfg(not(feature = "decorations"))]
@@ -702,7 +701,7 @@ impl Painter<'_, '_> {
         indent: f32,
         color: ColorToken,
     ) {
-        let (_, weight) = text_look(kind.label_style());
+        let weight = self.ctx.label_weight(kind);
         let size = self.ctx.label_size(kind);
         let advance = self.ctx.measure_run(label, size, weight).advance;
         let x = rect.x + indent;
@@ -1317,9 +1316,12 @@ impl Painter<'_, '_> {
             self.hover_fill(hovered, rect);
         }
         let ink = match (selected, enabled) {
-            (_, false) => (ColorToken::TextFaint, WeightToken::Text),
-            (true, true) => (self.look.roles.selected_row_text, WeightToken::Selected),
-            (false, true) => (self.look.roles.text, WeightToken::Text),
+            (_, false) => (ColorToken::TextFaint, self.look.roles.row_weight),
+            (true, true) => (
+                self.look.roles.selected_row_text,
+                self.look.roles.selected_row_weight,
+            ),
+            (false, true) => (self.look.roles.text, self.look.roles.row_weight),
         };
         let muted = if enabled {
             ColorToken::TextMuted
@@ -1549,9 +1551,12 @@ impl Painter<'_, '_> {
             self.hover_fill(selectable && over, row_rect);
         }
         let ink = match (selected, interactive) {
-            (_, false) => (ColorToken::TextFaint, WeightToken::Text),
-            (true, true) => (self.look.roles.selected_row_text, WeightToken::Selected),
-            (false, true) => (self.look.roles.text, WeightToken::Text),
+            (_, false) => (ColorToken::TextFaint, self.look.roles.row_weight),
+            (true, true) => (
+                self.look.roles.selected_row_text,
+                self.look.roles.selected_row_weight,
+            ),
+            (false, true) => (self.look.roles.text, self.look.roles.row_weight),
         };
         let pad = self.ctx.pad_x();
         let mut x = row_rect.x;
@@ -1856,9 +1861,13 @@ impl Painter<'_, '_> {
         match style {
             TextStyle::Body | TextStyle::Heading => self.look.roles.text,
             #[cfg(feature = "decorations")]
-            TextStyle::Strong | TextStyle::Lead | TextStyle::StrongTag | TextStyle::Bullet(_) => {
-                self.look.roles.text
-            }
+            TextStyle::Strong
+            | TextStyle::Label
+            | TextStyle::Lead
+            | TextStyle::StrongTag
+            | TextStyle::Bullet(_) => self.look.roles.text,
+            #[cfg(feature = "row-parts")]
+            TextStyle::GroupLabel => ColorToken::TextMuted,
             #[cfg(feature = "decorations")]
             TextStyle::Tag | TextStyle::Small | TextStyle::SmallStrong => ColorToken::TextMuted,
             TextStyle::Muted => ColorToken::TextMuted,
@@ -1893,6 +1902,7 @@ fn tag_edge(style: TextStyle) -> Option<ColorToken> {
         TextStyle::StrongTag => Some(ColorToken::TextMuted),
         TextStyle::Body
         | TextStyle::Strong
+        | TextStyle::Label
         | TextStyle::Lead
         | TextStyle::Bullet(_)
         | TextStyle::Muted
@@ -1900,6 +1910,8 @@ fn tag_edge(style: TextStyle) -> Option<ColorToken> {
         | TextStyle::SmallStrong
         | TextStyle::Heading
         | TextStyle::Warning => None,
+        #[cfg(feature = "row-parts")]
+        TextStyle::GroupLabel => None,
     }
 }
 

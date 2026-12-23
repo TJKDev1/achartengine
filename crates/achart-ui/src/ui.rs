@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 
 use achart_draw::semantic::Node;
 use achart_draw::text::Measure;
-use achart_draw::theme::{ColorToken, LengthToken, Lengths};
+use achart_draw::theme::{ColorToken, LengthToken, Lengths, WeightToken};
 use achart_draw::{Command, Point, Rect};
 
 use crate::Key;
@@ -77,6 +77,17 @@ pub struct Roles {
     /// `None`, or a non-finite or non-positive resolved length, falls back to the default control
     /// height (`size.text-md` line height plus twice `space.small`).
     pub row_height: Option<LengthToken>,
+    /// The weight of a [`List`](crate::List) or [`Table`](crate::Table) row's text:
+    /// `weight.label` for a list of names.
+    ///
+    /// A list row whose `RowParts::muted` is set isn't a name, so there it is in `weight.text`.
+    pub row_weight: WeightToken,
+    /// The weight of a selected row's text. In a list where text follows the row's own, such as a
+    /// hint, the same weight as [`row_weight`](Self::row_weight) keeps that text in place.
+    pub selected_row_weight: WeightToken,
+    /// The weight of a plain button's or a toggle's label. A kind that says its own weight, such
+    /// as [`Primary`](crate::ButtonKind::Primary), keeps it.
+    pub button_weight: WeightToken,
 }
 
 impl Default for Roles {
@@ -86,6 +97,9 @@ impl Default for Roles {
             selected_row: ColorToken::SelectedRow,
             selected_row_text: ColorToken::SelectedRowText,
             row_height: None,
+            row_weight: WeightToken::Text,
+            selected_row_weight: WeightToken::Selected,
+            button_weight: WeightToken::Text,
         }
     }
 }
@@ -451,8 +465,8 @@ impl Ui {
         let mut measures = core::mem::take(&mut self.measures);
         measures.begin(lengths, measure);
         measures.begin_view();
-        let ctx = Ctx::with_row_height(lengths, measure, &measures, self.roles.row_height)
-            .with_compact(self.compact);
+        let ctx =
+            Ctx::with_roles(lengths, measure, &measures, self.roles).with_compact(self.compact);
         let laid = self.lay_out(ctx, root);
         let look = self.look();
         let bounds = self.popover_room();
@@ -484,7 +498,7 @@ impl Ui {
     ) -> Option<Rect> {
         let mut measures = core::mem::take(&mut self.measures);
         measures.begin(lengths, measure);
-        let ctx = Ctx::with_row_height(lengths, measure, &measures, self.roles.row_height);
+        let ctx = Ctx::with_roles(lengths, measure, &measures, self.roles);
         let rect = self.lay_out(ctx, root).find(key).map(|laid| laid.rect);
         self.measures = measures;
         rect

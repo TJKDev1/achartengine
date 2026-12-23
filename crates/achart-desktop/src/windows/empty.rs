@@ -166,7 +166,7 @@ fn draw_empty_state(
     let heading_size = measure.measure(&heading_run);
     let detail_run = run(detail, metrics.font_size, WeightToken::Text);
     let detail_size = measure.measure(&detail_run);
-    let label_run = run(RESTORE, metrics.font_size, WeightToken::Text);
+    let label_run = run(RESTORE, metrics.font_size, WeightToken::Label);
     let label_size = measure.measure(&label_run);
     let line = metrics.font_size * LINE_HEIGHT;
     // Two paddings each side of the label, as a primary button has.

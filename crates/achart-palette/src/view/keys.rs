@@ -226,7 +226,7 @@ impl Palette {
             return;
         };
         self.state.rows = level.rows();
-        self.state.groups = tree::build_groups(&self.state.rows.rows);
+        self.state.groups = tree::build_groups(&self.state.rows.rows, self.state.scope);
         // Run keeps the command's action for Recent, but never opens Keys again.
         for item in self
             .state

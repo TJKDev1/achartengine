@@ -1,9 +1,12 @@
 //! Tests of where the empty state puts its title and Restore button.
 
-use achart_draw::{Command, Point, Rect};
+use achart_chart::testing::leaves;
+use achart_draw::text::Measure as _;
+use achart_draw::theme::WeightToken;
+use achart_draw::{Command, Point, Rect, Weight};
 
-use super::{Metrics, draw_empty_state};
-use crate::trust::tests::Halves;
+use super::{Metrics, RESTORE, draw_empty_state, run};
+use crate::trust::tests::{Halves, measure};
 
 #[test]
 fn the_title_and_button_are_centred_in_the_chart() {
@@ -63,6 +66,46 @@ fn the_title_and_button_are_centred_in_the_chart() {
         ],
         "the heading, the detail and the button's label"
     );
+}
+
+#[test]
+fn restore_is_drawn_and_measured_as_a_primary_buttons_label() {
+    let metrics = Metrics {
+        font_size: 10.0,
+        padding: 3.0,
+        gap: 4.0,
+    };
+    let area = Rect {
+        x: 0.0,
+        y: 0.0,
+        width: 200.0,
+        height: 100.0,
+    };
+    let mut commands = Vec::new();
+    // The real font, because it is wider at a heavier weight.
+    let button = draw_empty_state(area, "", metrics, measure(), &mut commands);
+    let label = measure().measure(&run(RESTORE, 10.0, WeightToken::Label));
+    assert_eq!(
+        button.width.to_bits(),
+        (label.advance + 4.0 * 3.0).to_bits()
+    );
+    let weights: Vec<Weight> = leaves(&commands)
+        .into_iter()
+        .filter_map(|command| match command {
+            Command::Text {
+                content, weight, ..
+            } if content == RESTORE => Some(*weight),
+            Command::Text { .. }
+            | Command::FillRects { .. }
+            | Command::FillTriangles { .. }
+            | Command::Segments { .. }
+            | Command::Polyline { .. }
+            | Command::StrokeRects { .. }
+            | Command::Shadow { .. }
+            | Command::Clip { .. } => None,
+        })
+        .collect();
+    assert_eq!(weights, [Weight::Token(WeightToken::Label)]);
 }
 
 #[test]

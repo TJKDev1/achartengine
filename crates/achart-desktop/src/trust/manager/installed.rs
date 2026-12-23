@@ -75,10 +75,10 @@ pub(super) fn draw_granted(panel: &mut Panel<'_>, granted: &[PermissionText]) {
     }
 }
 
-/// An installed plugin's line: its `name` in bold, `detail` after it, and `buttons` at the right.
+/// An installed plugin's line: its `name`, `detail` after it, and `buttons` at the right.
 fn draw_line(panel: &mut Panel<'_>, (name, detail): (&str, &str), buttons: &[(ControlId, &str)]) {
     let mut children = vec![
-        Widget::styled(name.to_owned(), TextStyle::Strong),
+        Widget::styled(name.to_owned(), TextStyle::Label),
         Widget::styled(detail.to_owned(), TextStyle::Small),
     ];
     let mut actions = vec![Widget::Fill];

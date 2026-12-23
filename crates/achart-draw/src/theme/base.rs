@@ -262,6 +262,7 @@ const fn font(token: FontToken) -> &'static str {
 const fn weight(token: WeightToken) -> &'static str {
     match token {
         WeightToken::Text => "400",
+        WeightToken::Label => "500",
         WeightToken::Strong => "600",
         WeightToken::Selected => "{weight.strong}",
     }

@@ -550,12 +550,12 @@ fn labelled<'a>(node: &'a Node, name: &str) -> Option<&'a Node> {
 #[test]
 fn a_line_style_from_the_theme_shows_the_one_it_resolves_to() {
     for (value, pattern, chosen) in [
-        ("{dash.series-2}", "none", Some("solid")),
-        ("{dash.series-2}", "4 2", Some("dashed")),
-        ("{dash.series-2}", "0 2", Some("dotted")),
+        ("{dash.series-2}", "none", Some("Solid")),
+        ("{dash.series-2}", "4 2", Some("Dashed")),
+        ("{dash.series-2}", "0 2", Some("Dotted")),
         ("{dash.series-2}", "6 2 0 2", None),
         ("{plugin/acme.plug/dash}", "4 2", None),
-        ("dotted", "4 2", Some("dotted")),
+        ("dotted", "4 2", Some("Dotted")),
     ] {
         let mut drawn = DrawnForm::new(value, pattern);
         assert_eq!(
@@ -570,9 +570,9 @@ fn a_line_style_from_the_theme_shows_the_one_it_resolves_to() {
 fn picking_the_style_a_token_resolves_to_replaces_the_token() {
     let set = |style: &str| [FormMessage::Set(String::from("dash"), Setting::from(style))];
     let mut drawn = DrawnForm::new("{dash.series-2}", "4 2");
-    assert_eq!(drawn.press("dashed"), set("dashed"), "the one shown");
-    assert_eq!(drawn.press("dotted"), set("dotted"), "another one");
+    assert_eq!(drawn.press("Dashed"), set("dashed"), "the one shown");
+    assert_eq!(drawn.press("Dotted"), set("dotted"), "another one");
 
     let mut drawn = DrawnForm::new("dashed", "4 2");
-    assert_eq!(drawn.press("dashed"), [], "the style it already has");
+    assert_eq!(drawn.press("Dashed"), [], "the style it already has");
 }

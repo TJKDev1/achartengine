@@ -23,6 +23,7 @@ use crate::draw::shapes::whole;
 use crate::edit::{Caret, stops};
 use crate::measures::Measures;
 use crate::state::{Field, State};
+use crate::ui::Roles;
 #[cfg(feature = "row-parts")]
 use crate::widget::KeyHint;
 use crate::widget::{
@@ -55,8 +56,7 @@ pub(crate) struct Ctx<'a> {
     measures: &'a Measures,
     /// The height of a line of control text, measured once.
     line: f32,
-    /// Optional length token for [`List`] row height.
-    row_height: Option<LengthToken>,
+    pub(crate) roles: Roles,
     /// Whether controls are compact.
     compact: bool,
 }
@@ -159,14 +159,14 @@ impl<'a> Ctx<'a> {
         measure: &'a dyn Measure,
         measures: &'a Measures,
     ) -> Self {
-        Self::with_row_height(lengths, measure, measures, None)
+        Self::with_roles(lengths, measure, measures, Roles::default())
     }
 
-    pub(crate) fn with_row_height(
+    pub(crate) fn with_roles(
         lengths: &'a Lengths,
         measure: &'a dyn Measure,
         measures: &'a Measures,
-        row_height: Option<LengthToken>,
+        roles: Roles,
     ) -> Self {
         let size = lengths.length(LengthToken::TextMd);
         let line = measures.get(measure, "", size, WeightToken::Text).height();
@@ -175,7 +175,7 @@ impl<'a> Ctx<'a> {
             measure,
             measures,
             line,
-            row_height,
+            roles,
             compact: false,
         }
     }
@@ -196,11 +196,37 @@ impl<'a> Ctx<'a> {
         if matches!(kind, ButtonKind::Name | ButtonKind::DimName) {
             return LengthToken::TextMd;
         }
+        #[cfg(not(feature = "decorations"))]
+        let _ = kind;
         if self.is_compact() {
             LengthToken::TextSm
         } else {
-            text_look(kind.label_style()).0
+            LengthToken::TextMd
         }
+    }
+
+    /// The weight of the label of a button of `kind`.
+    pub(crate) fn label_weight(&self, kind: ButtonKind) -> WeightToken {
+        match kind {
+            ButtonKind::Primary => WeightToken::Label,
+            #[cfg(feature = "decorations")]
+            ButtonKind::Name => WeightToken::Label,
+            #[cfg(feature = "decorations")]
+            ButtonKind::Danger | ButtonKind::StrongQuiet => WeightToken::Strong,
+            #[cfg(feature = "decorations")]
+            ButtonKind::Link | ButtonKind::DimName => WeightToken::Text,
+            ButtonKind::Secondary
+            | ButtonKind::Quiet
+            | ButtonKind::Destructive
+            | ButtonKind::On
+            | ButtonKind::Off => self.roles.button_weight,
+        }
+    }
+
+    /// The width of `label` in the open button of a menu, of `kind`.
+    fn menu_label(&self, label: &str, kind: ButtonKind) -> f32 {
+        self.measure_run(label, LengthToken::TextMd, self.label_weight(kind))
+            .advance
     }
 
     /// The space beside a button's label. A compact link and a name have none, so they line up as
@@ -354,7 +380,8 @@ impl<'a> Ctx<'a> {
     /// How tall a [`List`] row is: the resolved [`Roles::row_height`](crate::Roles::row_height)
     /// token when finite and positive, or [`line_box`](Self::line_box).
     pub(crate) fn row_height(&self) -> f32 {
-        self.row_height
+        self.roles
+            .row_height
             .map(|token| self.length(token))
             .filter(|pixels| pixels.is_finite() && *pixels > 0.0)
             .unwrap_or_else(|| self.line_box())
@@ -485,9 +512,13 @@ impl Ctx<'_> {
             #[cfg(feature = "decorations")]
             TextStyle::Bullet(_) => (self.dot_size() + 2.0 * self.space(Gap::Small), 0.0, 0.0),
             #[cfg(feature = "decorations")]
-            TextStyle::Strong | TextStyle::Small | TextStyle::SmallStrong | TextStyle::Lead => {
-                (0.0, 0.0, 0.0)
-            }
+            TextStyle::Strong
+            | TextStyle::Label
+            | TextStyle::Small
+            | TextStyle::SmallStrong
+            | TextStyle::Lead => (0.0, 0.0, 0.0),
+            #[cfg(feature = "row-parts")]
+            TextStyle::GroupLabel => (0.0, 0.0, 0.0),
             TextStyle::Body | TextStyle::Heading | TextStyle::Muted | TextStyle::Warning => {
                 (0.0, 0.0, 0.0)
             }
@@ -504,6 +535,10 @@ pub(crate) fn text_look(style: TextStyle) -> (LengthToken, WeightToken) {
         #[cfg(feature = "decorations")]
         TextStyle::Strong => (LengthToken::TextMd, WeightToken::Strong),
         #[cfg(feature = "decorations")]
+        TextStyle::Label => (LengthToken::TextMd, WeightToken::Label),
+        #[cfg(feature = "row-parts")]
+        TextStyle::GroupLabel => (LengthToken::TextMd, WeightToken::Label),
+        #[cfg(feature = "decorations")]
         TextStyle::Bullet(_) => (LengthToken::TextMd, WeightToken::Text),
         #[cfg(feature = "decorations")]
         TextStyle::Tag | TextStyle::StrongTag => (LengthToken::TextXs, WeightToken::Text),
@@ -512,7 +547,7 @@ pub(crate) fn text_look(style: TextStyle) -> (LengthToken, WeightToken) {
         #[cfg(feature = "decorations")]
         TextStyle::SmallStrong => (LengthToken::TextSm, WeightToken::Strong),
         #[cfg(feature = "decorations")]
-        TextStyle::Lead => (LengthToken::TextLg, WeightToken::Text),
+        TextStyle::Lead => (LengthToken::TextLg, WeightToken::Label),
         TextStyle::Heading => (LengthToken::TextLg, WeightToken::Strong),
     }
 }
@@ -620,9 +655,12 @@ fn button_layout<M>(ctx: Ctx<'_>, button: &crate::Button<'_, M>) -> (f32, f32) {
         ButtonIcon::Before(_) => ctx.icon_side() + ctx.space(Gap::Small),
         ButtonIcon::Only(_) => return (ctx.button_height(), 0.0),
     };
-    let (_, weight) = text_look(button.kind.label_style());
     let label = ctx
-        .measure_run(&button.label, ctx.label_size(button.kind), weight)
+        .measure_run(
+            &button.label,
+            ctx.label_size(button.kind),
+            ctx.label_weight(button.kind),
+        )
         .advance;
     (before + label + 2.0 * ctx.button_pad(button.kind), label)
 }
@@ -674,10 +712,7 @@ fn leaf_width<M>(ctx: Ctx<'_>, widget: &Widget<'_, M>) -> f32 {
         }
         Widget::Menu(menu) => match &menu.trigger {
             MenuTrigger::Button { label: text, kind } => {
-                ctx.measure(text, kind.label_style()).advance
-                    + 2.0 * pad
-                    + ctx.space(Gap::Small)
-                    + ctx.chevron()
+                ctx.menu_label(text, *kind) + 2.0 * pad + ctx.space(Gap::Small) + ctx.chevron()
             }
             MenuTrigger::Context(_) => 0.0,
         },
@@ -1201,7 +1236,7 @@ impl Placer<'_, '_> {
                 laid(
                     widget,
                     natural.rect(self.ctx.control_height()),
-                    Part::Label(self.ctx.measure(label, kind.label_style()).advance),
+                    Part::Label(self.ctx.menu_label(label, *kind)),
                 )
             }
             MenuTrigger::Context(child) => {

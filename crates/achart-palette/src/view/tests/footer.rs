@@ -499,7 +499,7 @@ fn a_chevron_marks_every_row_with_a_level() {
     let history = History::new();
     let ctx = qctx(&sources, &history, 100);
     let rows = crate::rows::build_rows(None, "volume", &ctx).rows;
-    let chevrons: Vec<(RowKind, bool)> = build_groups(&rows)
+    let chevrons: Vec<(RowKind, bool)> = build_groups(&rows, None)
         .iter()
         .flat_map(|group| (0..group.len()).map(move |i| group.parts(i).chevron))
         .zip(rows.iter().map(|row| row.kind))

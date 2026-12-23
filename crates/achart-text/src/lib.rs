@@ -30,6 +30,9 @@ use shape::PreparedFace;
 /// The built-in Inter Regular face.
 const INTER: &[u8] = include_bytes!("../fonts/Inter-Regular.ttf");
 
+/// The built-in Inter Medium face, from the same release.
+const INTER_MEDIUM: &[u8] = include_bytes!("../fonts/Inter-Medium.ttf");
+
 /// The built-in Inter SemiBold face, from the same release.
 const INTER_SEMIBOLD: &[u8] = include_bytes!("../fonts/Inter-SemiBold.ttf");
 
@@ -43,7 +46,7 @@ pub const SUBPIXEL_STEPS: u8 = 4;
 /// gigabytes at the sizes a broken draw list can ask for.
 pub const MAX_SIZE: f32 = 1024.0;
 
-/// A built-in Inter face, Regular or SemiBold, ready to shape, measure and draw.
+/// A built-in Inter face, Regular, Medium or SemiBold, ready to shape, measure and draw.
 #[derive(Clone)]
 pub struct Inter {
     font: &'static PreparedFont,
@@ -63,8 +66,10 @@ pub struct FontId(u64);
 impl FontId {
     const INTER: Self = Self(0);
     const INTER_SEMIBOLD: Self = Self(1);
+    const INTER_MEDIUM: Self = Self(2);
+    const BUILT_IN: [Self; 3] = [Self::INTER, Self::INTER_SEMIBOLD, Self::INTER_MEDIUM];
     /// The id of the first font that isn't built in.
-    const FIRST_SUPPLIED: u64 = 2;
+    const FIRST_SUPPLIED: u64 = 3;
 }
 
 impl fmt::Debug for PreparedFont {
@@ -113,6 +118,17 @@ impl Inter {
     pub fn new() -> Option<Self> {
         static FONT: LazyLock<Option<PreparedFont>> =
             LazyLock::new(|| PreparedFont::built_in(INTER, FontId::INTER));
+        Some(Self {
+            font: FONT.as_ref()?,
+        })
+    }
+
+    /// Inter Medium, weight 500. `None` only if the file built into the crate isn't a font,
+    /// which the tests rule out.
+    #[must_use]
+    pub fn medium() -> Option<Self> {
+        static FONT: LazyLock<Option<PreparedFont>> =
+            LazyLock::new(|| PreparedFont::built_in(INTER_MEDIUM, FontId::INTER_MEDIUM));
         Some(Self {
             font: FONT.as_ref()?,
         })
@@ -341,36 +357,43 @@ mod tests {
     #[test]
     fn the_built_in_fonts_load() {
         assert!(Inter::new().is_some(), "Inter Regular is a font");
+        assert!(Inter::medium().is_some(), "Inter Medium is a font");
         assert!(Inter::semibold().is_some(), "Inter SemiBold is a font");
         assert_eq!(format!("{:?}", inter()), "Inter { .. }");
     }
 
     #[test]
-    fn semibold_draws_and_measures_wider_than_regular_on_the_same_line() {
-        let semibold = Inter::semibold().unwrap();
-        assert_ne!(semibold.prepared().id(), inter().prepared().id());
+    fn a_heavier_face_draws_and_measures_wider_on_the_same_line() {
+        let faces = [
+            inter(),
+            Inter::medium().unwrap(),
+            Inter::semibold().unwrap(),
+        ];
         let run = Run {
             content: "Settings",
             size: 20.0,
             font: FontToken::Ui.into(),
             weight: WeightToken::Strong.into(),
         };
-        let semibold_line = semibold.measure(&run, 1.0);
-        let regular_line = inter().measure(&run, 1.0);
-        assert!(
-            semibold_line.advance > regular_line.advance,
-            "{semibold_line:?} {regular_line:?}"
-        );
-        assert_eq!(semibold_line.ascent, regular_line.ascent, "ascent");
-        assert_eq!(semibold_line.descent, regular_line.descent, "descent");
-
-        // A stem is thicker in SemiBold, so its mask has more ink.
+        // A stem is thicker in a heavier face, so its mask has more ink.
         let ink = |face: &Inter| {
             let placed = face.place(Point::new(0.0, 0.0), "l", 20.0);
             let mask = face.draw(placed[0].key).unwrap();
             mask.coverage.into_iter().map(u32::from).sum::<u32>()
         };
-        assert!(ink(&semibold) > ink(&inter()));
+        for pair in faces.windows(2) {
+            let (lighter, heavier) = (&pair[0], &pair[1]);
+            assert_ne!(lighter.prepared().id(), heavier.prepared().id());
+            let (lighter_line, heavier_line) =
+                (lighter.measure(&run, 1.0), heavier.measure(&run, 1.0));
+            assert!(
+                heavier_line.advance > lighter_line.advance,
+                "{heavier_line:?} {lighter_line:?}"
+            );
+            assert_eq!(heavier_line.ascent, lighter_line.ascent, "ascent");
+            assert_eq!(heavier_line.descent, lighter_line.descent, "descent");
+            assert!(ink(heavier) > ink(lighter));
+        }
     }
 
     #[test]
@@ -385,6 +408,7 @@ mod tests {
         let prepare = || PreparedFont::new(Font::new(INTER, 0).unwrap());
         let font = prepare();
         assert_ne!(font.id(), inter().prepared().id());
+        assert_ne!(font.id(), Inter::medium().unwrap().prepared().id());
         assert_ne!(font.id(), Inter::semibold().unwrap().prepared().id());
         assert_ne!(font.id(), prepare().id());
         assert_eq!(font.id(), font.clone().id());

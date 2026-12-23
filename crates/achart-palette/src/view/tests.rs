@@ -5,6 +5,7 @@ mod groups;
 mod row_preview;
 mod symbol_level;
 mod symbols;
+mod weights;
 
 use alloc::format;
 use alloc::string::String;
@@ -2794,7 +2795,7 @@ fn multi_group_drag_off_keeps_enter_activation_and_group_rows_handle_bounds() {
             && matches!(palette.level(), PaletteLevel::Form { state, .. } if state.title() == "Grid Beta"),
         "Enter activates the second row in group 1"
     );
-    let groups = tree::build_groups(&build_rows(None, "grid", &ctx).rows);
+    let groups = tree::build_groups(&build_rows(None, "grid", &ctx).rows, None);
     assert_eq!(groups[0].row(99), "", "out-of-bounds GroupRows::row");
     assert_eq!(groups[0].key(99), None, "out-of-bounds GroupRows::key");
     assert_eq!(

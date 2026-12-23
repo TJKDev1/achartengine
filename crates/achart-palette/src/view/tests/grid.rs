@@ -77,7 +77,7 @@ fn a_plugin_commands_owner_and_keys_sit_at_the_row_end() {
     let owners = said.iter().filter(|text| *text == "Workstation").count();
     assert_eq!(owners, 1, "the owner shows on the selected row only");
 
-    let groups = build_groups(palette.rows());
+    let groups = build_groups(palette.rows(), palette.scope());
     let parts = groups
         .first()
         .map(|group| group.parts(0))
@@ -125,7 +125,7 @@ fn an_app_toggle_that_is_on_shows_its_dot_and_an_add_row_its_chevron() {
         &ctx,
         &draw_ctx(&dark_theme()),
     ));
-    let groups = build_groups(palette.rows());
+    let groups = build_groups(palette.rows(), palette.scope());
     let all: Vec<_> = groups
         .iter()
         .flat_map(|group| {
@@ -192,7 +192,7 @@ fn an_empty_shortcut_adds_no_key_boxes_and_a_trust_row_no_second_name() {
     let mut palette = Palette::new();
     palette.open(None, &ctx);
     drop(commit(&mut palette, "grid", &ctx, &draw_ctx(&dark_theme())));
-    let groups = build_groups(palette.rows());
+    let groups = build_groups(palette.rows(), palette.scope());
     let parts = groups
         .first()
         .map(|group| group.parts(0))
@@ -242,7 +242,7 @@ fn a_rows_value_is_the_last_text_at_its_end() {
     let history = History::new();
     let ctx = qctx(&sources, &history, 100);
     let rows = crate::rows::build_rows(None, "swing", &ctx).rows;
-    let groups = build_groups(&rows);
+    let groups = build_groups(&rows, None);
     let parts = groups
         .first()
         .map(|group| group.parts(0))
@@ -268,7 +268,7 @@ fn a_row_an_alias_found_draws_the_alias_as_its_why_badge() {
     let mut palette = Palette::new();
     palette.open(None, &ctx);
     drop(commit(&mut palette, "split", &ctx, &draw));
-    let groups = build_groups(palette.rows());
+    let groups = build_groups(palette.rows(), palette.scope());
     let parts = groups
         .first()
         .map(|group| group.parts(0))

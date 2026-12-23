@@ -273,7 +273,9 @@ impl core::panic::unwind_safe::UnwindSafe for achart_ui::RowHeight
 pub enum achart_ui::TextStyle
 pub achart_ui::TextStyle::Body
 pub achart_ui::TextStyle::Bullet(achart_draw::theme::tokens::ColorToken)
+pub achart_ui::TextStyle::GroupLabel
 pub achart_ui::TextStyle::Heading
+pub achart_ui::TextStyle::Label
 pub achart_ui::TextStyle::Lead
 pub achart_ui::TextStyle::Muted
 pub achart_ui::TextStyle::Small
@@ -871,9 +873,12 @@ impl<M> core::marker::UnsafeUnpin for achart_ui::Response<M> where alloc::vec::V
 impl<M> core::panic::unwind_safe::RefUnwindSafe for achart_ui::Response<M> where alloc::vec::Vec<M>: core::panic::unwind_safe::RefUnwindSafe
 impl<M> core::panic::unwind_safe::UnwindSafe for achart_ui::Response<M> where alloc::vec::Vec<M>: core::panic::unwind_safe::UnwindSafe
 pub struct achart_ui::Roles
+pub achart_ui::Roles::button_weight: achart_draw::theme::fonts::WeightToken
 pub achart_ui::Roles::row_height: core::option::Option<achart_draw::theme::tokens::LengthToken>
+pub achart_ui::Roles::row_weight: achart_draw::theme::fonts::WeightToken
 pub achart_ui::Roles::selected_row: achart_draw::theme::tokens::ColorToken
 pub achart_ui::Roles::selected_row_text: achart_draw::theme::tokens::ColorToken
+pub achart_ui::Roles::selected_row_weight: achart_draw::theme::fonts::WeightToken
 pub achart_ui::Roles::text: achart_draw::theme::tokens::ColorToken
 impl core::clone::Clone for achart_ui::Roles
 pub fn achart_ui::Roles::clone(&self) -> Self

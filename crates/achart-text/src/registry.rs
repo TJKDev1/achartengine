@@ -31,7 +31,7 @@ pub struct FontSelection {
 }
 
 impl FontRegistry {
-    /// Starts with Inter Regular at weight 400 and Inter SemiBold at 600, both as `ui`.
+    /// Starts with Inter Regular at weight 400, Medium at 500 and SemiBold at 600, all as `ui`.
     ///
     /// Returns `None` only if a built-in font cannot be opened.
     #[must_use]
@@ -41,7 +41,11 @@ impl FontRegistry {
             #[cfg(all(feature = "system-fonts", not(target_family = "wasm")))]
             system: BTreeMap::new(),
         };
-        for (weight, face) in [(400, Inter::new()?), (600, Inter::semibold()?)] {
+        for (weight, face) in [
+            (400, Inter::new()?),
+            (500, Inter::medium()?),
+            (600, Inter::semibold()?),
+        ] {
             registry.register("Inter", weight, GenericFamily::Ui, face.prepared().clone());
         }
         Some(registry)
@@ -50,7 +54,7 @@ impl FontRegistry {
     /// Adds one prepared instance. Family names compare in Unicode lowercase.
     ///
     /// Use the face’s numeric weight (400 for regular). Weights are not rounded or clamped.
-    /// Earlier registrations win ties, including the built-in Inter at weights 400 and 600.
+    /// Earlier registrations win ties, including the built-in Inter at weights 400, 500 and 600.
     pub fn register(
         &mut self,
         family: &str,
@@ -265,6 +269,7 @@ mod tests {
                 FontId::INTER_SEMIBOLD,
                 serif.id(),
                 FontId::INTER,
+                FontId::INTER_MEDIUM,
                 light.id(),
                 tied.id()
             ]
@@ -292,6 +297,7 @@ mod tests {
                 bold.id(),
                 FontId::INTER_SEMIBOLD,
                 FontId::INTER,
+                FontId::INTER_MEDIUM,
                 regular.id(),
                 tied.id()
             ]
@@ -314,6 +320,7 @@ mod tests {
                 FontId::INTER,
                 regular.id(),
                 other.id(),
+                FontId::INTER_MEDIUM,
                 FontId::INTER_SEMIBOLD,
                 bold.id()
             ]
@@ -325,6 +332,7 @@ mod tests {
                 bold.id(),
                 other.id(),
                 FontId::INTER,
+                FontId::INTER_MEDIUM,
                 regular.id()
             ]
         );
@@ -344,7 +352,10 @@ mod tests {
             400,
         );
         assert_eq!(selected.missing_families(), ["mono", "Unknown", "serif"]);
-        assert_eq!(ids(&selected), [FontId::INTER, FontId::INTER_SEMIBOLD]);
+        assert_eq!(
+            ids(&selected),
+            [FontId::INTER, FontId::INTER_MEDIUM, FontId::INTER_SEMIBOLD]
+        );
     }
 
     #[test]
@@ -353,7 +364,7 @@ mod tests {
         for (weight, face) in [
             (100, FontId::INTER),
             (400, FontId::INTER),
-            (500, FontId::INTER),
+            (500, FontId::INTER_MEDIUM),
             (501, FontId::INTER_SEMIBOLD),
             (600, FontId::INTER_SEMIBOLD),
             (900, FontId::INTER_SEMIBOLD),
@@ -370,8 +381,10 @@ mod tests {
         let mut registry = FontRegistry::new().unwrap();
         let bold = instance();
         registry.register("Inter", 700, GenericFamily::Ui, bold.clone());
+        registry.register("Inter", 500, GenericFamily::Ui, instance());
         let first = |weight| ids(&registry.select(&["ui".into()], weight))[0];
         assert_eq!(first(700), bold.id());
         assert_eq!(first(600), FontId::INTER_SEMIBOLD);
+        assert_eq!(first(500), FontId::INTER_MEDIUM, "the built-in face wins");
     }
 }
