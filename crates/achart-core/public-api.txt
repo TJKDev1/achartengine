@@ -2107,6 +2107,8 @@ pub fn achart_core::Graph::add_owned(&mut self, alloc::boxed::Box<dyn achart_cor
 pub fn achart_core::Graph::add_window(&mut self, achart_core::WindowId) -> bool
 pub fn achart_core::Graph::chart(&self, achart_core::ChartId) -> core::option::Option<&achart_core::ChartState>
 pub fn achart_core::Graph::charts(&self) -> impl core::iter::traits::iterator::Iterator<Item = (achart_core::ChartId, &achart_core::ChartState)>
+pub fn achart_core::Graph::charts_drawing(&self, achart_core::NodeId) -> alloc::vec::Vec<achart_core::ChartId>
+pub fn achart_core::Graph::fed_by(&self, achart_core::NodeId) -> alloc::vec::Vec<achart_core::NodeId>
 pub fn achart_core::Graph::has_window(&self, achart_core::WindowId) -> bool
 pub fn achart_core::Graph::move_chart(&mut self, achart_core::ChartId, achart_core::WindowId) -> core::result::Result<(), achart_core::ChartError>
 pub fn achart_core::Graph::owned_by(&self, achart_core::Owner) -> alloc::vec::Vec<achart_core::NodeId>

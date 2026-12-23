@@ -332,13 +332,11 @@ fn removing_a_window_takes_the_series_it_and_its_charts_own() {
             HostEdit::BeginGroup { label: None },
             HostEdit::RemoveSeries { id: SeriesId(2) },
             HostEdit::RemoveSeries { id: SeriesId(0) },
-            HostEdit::BeginGroup { label: None },
             HostEdit::SetSeries {
                 id: SeriesId(1),
                 series: Box::new(line(1, Some(Owner::Chart(ETH)), &[on(ETH, 0)])),
             },
             HostEdit::RemoveChart { id: BTC },
-            HostEdit::EndGroup,
             HostEdit::RemoveWindow { id: LEFT },
             HostEdit::EndGroup,
         ]

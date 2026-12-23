@@ -673,7 +673,7 @@ fn entry_errors_read_as_sentences() {
                 node,
                 chart: chart_id,
             },
-            format!("{chart_id} doesn't own {node}"),
+            format!("{chart_id} doesn't own or draw {node}"),
         ),
         (
             EntryError::NotTakenBack {
@@ -795,3 +795,6 @@ fn open_entry_accepts_own_plugin_tokens_and_refuses_foreign_tokens() {
     );
     assert_eq!(host.graph().revision(), revision, "no graph edit");
 }
+
+/// Opening an entry on, or closing, a chart whose source another chart draws too (#958).
+mod shared;

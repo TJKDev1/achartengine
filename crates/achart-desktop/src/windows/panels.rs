@@ -486,7 +486,8 @@ impl Windows {
         let id = WindowId(key.0);
         let graph = host.graph_mut();
         graph.begin_group();
-        let _removed = graph.remove(node);
+        let _removed = host.edit_keeping_settings(|graph| graph.remove(node));
+        let graph = host.graph_mut();
         if holds_nothing(graph, id) {
             graph.remove_window(id);
         }

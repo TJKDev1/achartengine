@@ -49,9 +49,9 @@ that does. A node can't own a series.
 
 **A source that something else reads stays.** Closing one watchlist mustn't stop the prices in
 another, or on a chart. The source goes to the first node that still reads it, or to the node that
-owns that reader, and is removed when that one goes. If only series read it, it stays with no owner,
-as a chart's source does today. A source that feeds another of the panel's nodes stays if that one
-does.
+owns that reader, and is removed when that one goes. If only series read it, it passes to the first
+chart that draws it (#958), or stays with no owner if none does. A source that feeds another of the
+panel's nodes stays if that one does.
 
 **Settings.** The rules for all of the workspace reach a node that a node owns, and those of the
 window or chart its owner is in don't. A panel that moves to another window therefore doesn't start

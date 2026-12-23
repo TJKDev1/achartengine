@@ -1,6 +1,6 @@
 # 0062: Plugin settings resolve from a stack of layers, and presets and setups are shared as data
 
-- Status: accepted, amended by [ADR 0098](0098-nodes-own-nodes.md) (a node may own nodes), #331 (a series carries its settings version), #296 and #381 (a settings layer's scope and settings version are typed fields the graph keeps), #600 (an import applies only the preview lines the user keeps), #615 (an undo of an edit of your defaults restores the preferences file), #616 (a form for a plugin with no node, in a chart's context), #617 (resetting a chart is one undo step across the workspace and the preferences file) and #329 (the layout of the preferences file's version 2, and the copy of your defaults on every add)
+- Status: accepted, amended by [ADR 0098](0098-nodes-own-nodes.md) (a node may own nodes), #958 (a node passes to a chart that still draws it), #331 (a series carries its settings version), #296 and #381 (a settings layer's scope and settings version are typed fields the graph keeps), #600 (an import applies only the preview lines the user keeps), #615 (an undo of an edit of your defaults restores the preferences file), #616 (a form for a plugin with no node, in a chart's context), #617 (resetting a chart is one undo step across the workspace and the preferences file) and #329 (the layout of the preferences file's version 2, and the copy of your defaults on every add)
 - Date: 2026-12-12
 - Issue: #267
 - Amends: [ADR 0034](0034-node-usage-and-hot-reload.md), [ADR 0035](0035-workspace-json.md),
@@ -401,6 +401,20 @@ layers share one: the plugin id; the scope's kind, `defaults`, `workspace`, `win
 timeframe. A chart's 1h layer for `achart.sma` is `10:achart.sma,5:chart,1:3,9:timeframe,2:1h,`. Each node's description is saved with the
 settings version it was resolved for, and so is each description in the undo history. Version 5
 (#243) saves each window's panels as an optional list, which reading converts to owners.
+
+(Amended by #958.) A node of a closed chart or window that a series on another chart still draws,
+directly or through other nodes, passes to that chart with its own layers. If several charts draw
+it, the one whose window has the lowest id gets it, then the one with the lowest id of its own. A
+node that passes runs on with the settings it has: the host changes the own layer it holds, so that
+the node resolves to the same values on its new chart. Four things stay as they were:
+
+- A node's own values for a symbol or timeframe go with it, and apply when its new chart shows that
+  symbol or timeframe.
+- A series that a closed chart owns goes with it, even if it is placed on another chart too.
+- A chart that moves to another window keeps the nodes it owns, and they follow that window's
+  layers, whoever draws them.
+- The host keeps the wires of a node whose plugin is missing, so the graph doesn't see what such a
+  node reads. A source that another chart draws only through one goes with its chart.
 
 ### Presets
 

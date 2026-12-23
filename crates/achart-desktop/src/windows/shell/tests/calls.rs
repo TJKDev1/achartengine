@@ -2381,3 +2381,91 @@ fn a_panels_source_is_reached_through_its_window_with_no_charts_rules() {
     app.host.set_settings_layer(&everywhere, &values).unwrap();
     assert_eq!(period(&app), Some(Setting::Int(7)));
 }
+
+/// Adds an SMA owned by `owner` with a layer of its own for its column, and a series on `chart`
+/// that draws it.
+fn drawn_on(app: &mut App, owner: GraphOwner, chart: ChartId) -> NodeId {
+    let schema = app.host.schema_of("achart.sma").unwrap().defaults();
+    let settings = schema.encode().unwrap();
+    let sma = app
+        .host
+        .add_node("achart.sma", settings, YourDefaults::none())
+        .unwrap();
+    app.host.set_owner(Subject::Node(sma), Some(owner)).unwrap();
+    let own = LayerTarget {
+        plugin: "achart.sma".into(),
+        scope: TargetScope::Node(sma),
+        variant: Variant::All,
+    };
+    let column = Settings::new().with("column", "open");
+    app.host.set_settings_layer(&own, &column).unwrap();
+    let line = achart_chart::testing::line(sma, "sma", chart);
+    app.host.graph_mut().add_series(line).unwrap();
+    sma
+}
+
+#[test]
+fn what_another_chart_draws_outlives_the_chart_window_or_panel_that_owned_it() {
+    #[derive(Clone, Copy, Debug)]
+    enum Closes {
+        Chart,
+        Window,
+        Panel,
+    }
+    for closes in [Closes::Chart, Closes::Window, Closes::Panel] {
+        let mut app = App::new("shell-shared-node", true);
+        load_plugin(&mut app, "achart-plugin-sma");
+        let (key, left, right) = app.two_charts();
+        let (_, other) = app.chart_window();
+        let panel = app.panel(key);
+        let (owner, next, scope) = match closes {
+            Closes::Chart => (GraphOwner::Chart(left), right, TargetScope::Chart(left)),
+            Closes::Window => (GraphOwner::Chart(left), other, TargetScope::Chart(left)),
+            Closes::Panel => (GraphOwner::Node(panel), other, TargetScope::Chart(other)),
+        };
+        let node = drawn_on(&mut app, owner, next);
+        let rule = LayerTarget {
+            plugin: "achart.sma".into(),
+            scope,
+            variant: Variant::All,
+        };
+        let seven = Settings::new().with("period", 7_i64);
+        app.host.set_settings_layer(&rule, &seven).unwrap();
+        let settings = |app: &App| app.host.graph().description(node).unwrap().clone();
+        let before = settings(&app);
+        let call = match closes {
+            Closes::Chart => ShellCall::RemoveChart(left),
+            Closes::Window => ShellCall::CloseWindow(WindowId(key.0)),
+            Closes::Panel => ShellCall::ClosePanel {
+                node: node_number(panel),
+            },
+        };
+        assert_eq!(act(&mut app, call), Ok(ShellCallAnswer::Done), "{closes:?}");
+        let passed = Some(GraphOwner::Chart(next));
+        assert_eq!(app.host.graph().owner(node), passed, "{closes:?}");
+        // Resolved again on its new chart, it keeps the settings it had.
+        app.host.set_chart_timeframe(next, "5m".into()).unwrap();
+        assert_eq!(settings(&app), before, "{closes:?}");
+        assert!(app.host.undo().unwrap().is_step());
+        assert!(app.host.undo().unwrap().is_step());
+        assert_eq!(app.host.graph().owner(node), Some(owner), "{closes:?}");
+    }
+}
+
+#[test]
+fn a_chart_moved_to_another_window_keeps_a_source_that_another_draws() {
+    let mut app = App::new("shell-shared-moved", true);
+    load_plugin(&mut app, "achart-plugin-sma");
+    let (from, moved) = app.chart_window();
+    let (to, stays) = app.chart_window();
+    let node = drawn_on(&mut app, GraphOwner::Chart(moved), stays);
+    let call = ShellCall::MoveChart {
+        chart: moved,
+        window: WindowId(to.0),
+    };
+    assert_eq!(act(&mut app, call), Ok(ShellCallAnswer::Done));
+    assert!(!app.host.graph().has_window(WindowId(from.0)), "it closed");
+    let owner = app.host.graph().owner(node);
+    assert_eq!(owner, Some(GraphOwner::Chart(moved)));
+    assert_eq!(app.host.graph().charts_drawing(node), [stays]);
+}
