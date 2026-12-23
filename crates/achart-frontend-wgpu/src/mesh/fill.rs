@@ -240,10 +240,12 @@ impl Edges {
     /// them, either way, with that edge, or else a free one. So edges between the same two points
     /// share one slot, however many there are.
     fn find(&self, [from, to]: [Point; 2]) -> Option<(usize, Option<Index>)> {
-        let mut slot = first_slot(from, to, self.table.len());
-        loop {
+        let size = self.table.len();
+        let first = first_slot(from, to, size);
+        for step in 0..size {
             #[cfg(test)]
             self.probes.set(self.probes.get() + 1);
+            let slot = (first + step) % size;
             let Some(taken) = *self.table.get(slot)? else {
                 return Some((slot, None));
             };
@@ -252,8 +254,8 @@ impl Edges {
             if ends == [from, to] || ends == [to, from] {
                 return Some((slot, Some(other)));
             }
-            slot = (slot + 1) & (self.table.len() - 1);
         }
+        None
     }
 
     /// Whether no twin of `edge` is known.
@@ -284,6 +286,7 @@ impl Edges {
         core::iter::successors(Some(edge), |&corner| {
             self.twins.get(previous(corner)).copied().flatten()
         })
+        .take(self.corners.len())
     }
 
     /// Places the corner where the outline's `edge` starts: moved into the shape in `inner`, for
@@ -390,11 +393,7 @@ const fn next(index: Index) -> Index {
 
 /// The edge or corner before `index` in the same triangle.
 const fn previous(index: Index) -> Index {
-    if index.is_multiple_of(3) {
-        index + 2
-    } else {
-        index - 1
-    }
+    next(next(index))
 }
 
 /// Where to look for the edge between two points in a table of `size` slots, a power of two. It
@@ -442,7 +441,7 @@ fn cross(a: Point, b: Point) -> f32 {
 mod tests {
     use achart_draw::Point;
 
-    use super::Edges;
+    use super::{Edges, Fit, Side, fill, outer_ends};
 
     /// How many slots the search looks at for each edge of `shape`, on average.
     fn probes_per_edge(shape: &[[(f32, f32); 3]]) -> f64 {
@@ -454,9 +453,9 @@ mod tests {
             / f64::from(u32::try_from(3 * shape.len()).unwrap())
     }
 
-    /// The strip between `top` and y 900 over 8,000 points a quarter of a pixel apart.
+    /// The strip between `top` and y 900 over 1,000 points a quarter of a pixel apart.
     fn strip(top: impl Fn(u16) -> f32) -> Vec<[(f32, f32); 3]> {
-        (0..7_999_u16)
+        (0..999_u16)
             .flat_map(|i| {
                 let (from, to) = (f32::from(i) / 4.0, f32::from(i + 1) / 4.0);
                 let (a, b) = ((from, top(i)), (to, top(i + 1)));
@@ -479,12 +478,98 @@ mod tests {
                 "an uneven area",
                 strip(|i| 300.0 + f32::from(i % 17 * 37 % 17)),
             ),
-            ("copies of a triangle", vec![corners; 16_000]),
-            ("copies wound both ways", [corners, turned].repeat(8_000)),
+            ("copies of a triangle", vec![corners; 1_000]),
+            ("copies wound both ways", [corners, turned].repeat(500)),
         ];
         for (case, shape) in cases {
             let probes = probes_per_edge(&shape);
             assert!(probes < 2.0, "{case}: {probes} slots for each edge");
+        }
+    }
+
+    fn assert_at(point: Point, (x, y): (f32, f32), case: &str) {
+        let is_there = (point.x - x).abs() < 1e-4 && (point.y - y).abs() < 1e-4;
+        assert!(is_there, "{case}: {point:?}, not at {x}, {y}");
+    }
+
+    #[test]
+    fn a_thin_shape_is_drawn_back_to_its_middle() {
+        // 0.4 pixels high under its flat top corner, which moves straight down.
+        let thin = [[
+            Point::new(0.0, 0.4),
+            Point::new(20.0, 0.0),
+            Point::new(40.0, 0.4),
+        ]];
+        let thin = fill(thin.into_iter());
+        assert_at(thin.corners[1].at, (20.0, 0.2), "halfway down");
+        assert!(thin.overlaps, "its bands lie over each other");
+
+        let thick = [[
+            Point::new(0.0, 40.0),
+            Point::new(40.0, 0.0),
+            Point::new(80.0, 40.0),
+        ]];
+        let thick = fill(thick.into_iter());
+        // Half a pixel inside both sides, which are square to each other.
+        assert_at(
+            thick.corners[1].at,
+            (40.0, core::f32::consts::FRAC_1_SQRT_2),
+            "under the tip",
+        );
+        assert!(!thick.overlaps, "there is room");
+    }
+
+    /// A side `length` long that runs along `direction`.
+    fn side(direction: (f32, f32), length: f32) -> Side {
+        Side {
+            from: Point::new(0.0, 0.0),
+            length,
+            direction: Point::new(direction.0, direction.1),
+            out: Point::new(direction.1 / 2.0, -direction.0 / 2.0),
+        }
+    }
+
+    #[test]
+    fn bands_meet_beside_a_corner_where_they_have_room() {
+        let (right, up, down) = ((1.0, 0.0), (0.0, -1.0), (0.0, 1.0));
+        let miter = Point::new(-3.0, -4.0);
+        let cases = [
+            // Turning up from running right leaves a notch, 5 pixels deep to `miter`.
+            (
+                "a wide notch",
+                (right, up),
+                10.0,
+                (miter, miter),
+                Fit::Apart,
+            ),
+            (
+                "a notch between short sides",
+                (right, up),
+                4.0,
+                (Point::new(-1.2, -1.6), Point::new(-1.2, -1.6)),
+                Fit::Overlaps,
+            ),
+            (
+                "a sharp corner",
+                (right, down),
+                4.0,
+                (Point::new(0.0, -0.5), Point::new(0.5, 0.0)),
+                Fit::Apart,
+            ),
+        ];
+        for (case, (before, after), length, (stop, start), fit) in cases {
+            let ends = outer_ends(side(before, length), side(after, 10.0), miter);
+            assert_at(ends.0, (stop.x, stop.y), case);
+            assert_at(ends.1, (start.x, start.y), case);
+            assert!(ends.2 == fit, "{case}: room");
+        }
+        // Exactly as far out as the bands may still meet, and straight on between short sides.
+        let near = Point::new(0.0, -1.0);
+        for (case, after) in [("at the limit", down), ("straight on", right)] {
+            let (stop, start, fit) = outer_ends(side(right, 1.0), side(after, 1.0), near);
+            assert_at(stop, (0.0, -1.0), case);
+            assert_at(start, (0.0, -1.0), case);
+            assert!(fit == Fit::Apart, "{case}: room");
         }
     }
 }

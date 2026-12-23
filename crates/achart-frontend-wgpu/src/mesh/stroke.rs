@@ -83,8 +83,11 @@ enum End {
     Sharp,
     /// The quads of both pieces have their corners here, this far from the point either way.
     Miter(Vector),
-    /// The quads of both pieces end square at the point.
+    /// The quads of both pieces end square at the point, and a wedge fills the outside.
     Overlap,
+    /// As `Overlap`, but the line turns back too sharply for a pointed corner, so it ends in a
+    /// square cut there.
+    Reversal,
 }
 
 /// A cut across the line, where a quad starts or ends.
@@ -177,11 +180,13 @@ impl Stroke<'_> {
         // How far along the pieces the inner corner of a miter join lies from the turn. Each end
         // of a piece may take up half of it.
         let inner = self.reach * sin / (1.0 + cos);
-        let is_gentle = 1.0 + cos >= SHARPEST_MITER;
-        if is_gentle && inner <= piece.length.min(next.length) / 2.0 {
+        let is_pointed = 1.0 + cos >= SHARPEST_MITER;
+        if is_pointed && inner <= piece.length.min(next.length) / 2.0 {
             End::Miter(miter(piece, next, self.reach))
-        } else {
+        } else if is_pointed {
             End::Overlap
+        } else {
+            End::Reversal
         }
     }
 
@@ -204,7 +209,7 @@ impl Stroke<'_> {
                 to_corner,
                 opacity: 1.0,
             },
-            End::Sharp | End::Overlap => Cut {
+            End::Sharp | End::Overlap | End::Reversal => Cut {
                 point,
                 to_corner: square,
                 opacity: 1.0,
@@ -229,27 +234,33 @@ impl Stroke<'_> {
 
     /// Fills the outside of the turn from `piece` to `next`, if their quads leave it open.
     fn push_turn(&mut self, piece: &Piece, next: &Piece, end: End) {
-        if !matches!(end, End::Overlap) {
-            return;
+        match end {
+            End::Faded | End::Sharp | End::Miter(_) => {}
+            End::Overlap => self.push_wedge(piece, next),
+            End::Reversal => self.push_square_end(piece),
         }
+    }
+
+    /// Fades the end of `piece`, where the line turns back over it.
+    fn push_square_end(&mut self, piece: &Piece) {
+        let to_corner = scaled(piece.normal, self.reach);
+        // An edge through the end covers half of it, and fades out half a pixel on.
+        let edge = Cut {
+            point: piece.to,
+            to_corner,
+            opacity: 0.5,
+        };
+        let past = Cut {
+            point: along(piece.to, piece.direction, FADE),
+            to_corner,
+            opacity: 0.0,
+        };
+        self.push_quad(edge, past);
+    }
+
+    /// Fills the pointed corner on the outside of the turn from `piece` to `next`.
+    fn push_wedge(&mut self, piece: &Piece, next: &Piece) {
         let point = piece.to;
-        if 1.0 + dot(piece.direction, next.direction) < SHARPEST_MITER {
-            // The line doubles back, too sharply for a point, so it ends in a square cut. An edge
-            // through `point` covers half of it, and fades out half a pixel on.
-            let to_corner = scaled(piece.normal, self.reach);
-            let edge = Cut {
-                point,
-                to_corner,
-                opacity: 0.5,
-            };
-            let past = Cut {
-                point: along(point, piece.direction, FADE),
-                to_corner,
-                opacity: 0.0,
-            };
-            self.push_quad(edge, past);
-            return;
-        }
         let outer = if cross(piece.direction, next.direction) > 0.0 {
             -1.0
         } else {
@@ -306,4 +317,120 @@ fn along(point: Vector, direction: Vector, distance: f64) -> Vector {
         point.0 + direction.0 * distance,
         point.1 + direction.1 * distance,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Corner, Ends, Vector, along, cross, dot, stroke};
+
+    /// The corners of a line 4 pixels wide.
+    fn corners(points: &[Vector], ends: Ends) -> Vec<Corner> {
+        let mut corners = Vec::new();
+        stroke(points, 4.0, ends, &mut corners);
+        corners
+    }
+
+    /// The way the lines run before they turn.
+    const BEFORE: Vector = (0.8, 0.6);
+    const HALF_ROOT_3: f64 = 0.866_025_403_784_438_6;
+    /// The cosine and sine of 60 and 120 degrees, both ways round.
+    const GENTLE: [Vector; 2] = [(0.5, HALF_ROOT_3), (0.5, -HALF_ROOT_3)];
+    const TIGHT: [Vector; 2] = [(-0.5, HALF_ROOT_3), (-0.5, -HALF_ROOT_3)];
+
+    /// [`BEFORE`] turned by the angle with this cosine and sine.
+    fn turned((cos, sin): Vector) -> Vector {
+        let (x, y) = BEFORE;
+        (x * cos - y * sin, x * sin + y * cos)
+    }
+
+    /// Where `corner` lies from `point`.
+    fn from_point(corner: &Corner, point: Vector) -> Vector {
+        let at = corner.at;
+        (f64::from(at.x) - point.0, f64::from(at.y) - point.1)
+    }
+
+    const QUAD: usize = 6;
+
+    #[test]
+    fn pieces_share_corners_when_they_are_long_enough() {
+        // At a turn of 60 degrees the inner corner of the 5 pixel wide quads lies
+        // 2.5 * tan(30) = 1.443 pixels along both pieces, and may take up half of one.
+        for turn in GENTLE {
+            for (length, wedge) in [(2.9, 0), (2.87, QUAD)] {
+                let bend = (40.0, 40.0);
+                let line = [
+                    along(bend, BEFORE, -30.0),
+                    bend,
+                    along(bend, turned(turn), length),
+                ];
+                assert_eq!(
+                    corners(&line, Ends::Faded).len(),
+                    4 * QUAD + wedge,
+                    "two pieces, two ends: turning {turn:?}, the second {length} long"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn shared_corners_lie_on_the_edges_of_both_pieces() {
+        let bend = (40.0, 40.0);
+        for turn in GENTLE {
+            let after = turned(turn);
+            let line = [along(bend, BEFORE, -20.0), bend, along(bend, after, 20.0)];
+            let drawn = corners(&line, Ends::Faded);
+            // The end of the first piece's quad.
+            for corner in &drawn[1..3] {
+                for direction in [BEFORE, after] {
+                    let off = cross(direction, from_point(corner, bend));
+                    let across = f64::from(corner.across);
+                    assert!((off - across).abs() < 1e-4, "{turn:?}: {off}, not {across}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_wedge_points_out_of_the_turn_and_measures_from_both_pieces() {
+        let bend = (40.0, 40.0);
+        for turn in TIGHT {
+            let after = turned(turn);
+            let line = [along(bend, BEFORE, -3.0), bend, along(bend, after, 3.0)];
+            let drawn = corners(&line, Ends::Faded);
+            // After the first piece and its faded start.
+            let wedge = &drawn[2 * QUAD..3 * QUAD];
+            for (triangle, direction) in wedge.chunks(3).zip([BEFORE, after]) {
+                for corner in triangle {
+                    let off = cross(direction, from_point(corner, bend));
+                    let across = f64::from(corner.across);
+                    assert!((off - across).abs() < 1e-4, "{turn:?}: {off}, not {across}");
+                }
+                let tip = from_point(&triangle[2], bend);
+                assert!(dot(tip, BEFORE) > 0.0, "{turn:?}: past the first piece");
+                assert!(dot(tip, after) < 0.0, "{turn:?}: before the second");
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_level_ends_of_a_dash_are_sharp() {
+        let start = (10.0, 10.0);
+        for (case, end, bands) in [
+            ("across", (30.0, 10.0), 0),
+            ("down", (10.0, 30.0), 0),
+            ("sloped", (30.0, 30.0), 2),
+        ] {
+            let line = [start, end];
+            assert_eq!(
+                corners(&line, Ends::Dash).len(),
+                (1 + bands) * QUAD,
+                "{case}"
+            );
+            assert_eq!(
+                corners(&line, Ends::Faded).len(),
+                3 * QUAD,
+                "{case}, a line"
+            );
+        }
+    }
 }
