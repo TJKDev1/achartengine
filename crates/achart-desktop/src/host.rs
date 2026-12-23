@@ -21,6 +21,7 @@ use achart_palette::previews_before_a_pick;
 use fonts::Fonts;
 use fonts::{Registries, TextMeasurer};
 
+pub use app_state::{AppState, AppStateError};
 pub use approval::{CatalogRestart, NotRestarted, Regranted};
 pub use catalog::CatalogFailed;
 pub use chart_type::{CHART_TYPE_COMMAND, ChartTypeError};
@@ -864,6 +865,7 @@ fn default_clipboard() -> Rc<RefCell<dyn Clipboard>> {
     }
 }
 
+mod app_state;
 mod approval;
 mod catalog;
 mod chart_source;
