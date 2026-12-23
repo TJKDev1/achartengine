@@ -196,14 +196,14 @@ fn describe(kind: &str) -> NodeDescription {
 
 /// A feed in an [`App`], and what the test reads and sets of it.
 #[derive(Clone)]
-struct Fed {
+struct FeedHandle {
     node: NodeId,
     answer: Rc<RefCell<Answer>>,
     requests: Rc<RefCell<Vec<i64>>>,
     live: Rc<RefCell<usize>>,
 }
 
-impl Fed {
+impl FeedHandle {
     fn requests(&self) -> Vec<i64> {
         self.requests.borrow().clone()
     }
@@ -233,7 +233,7 @@ impl App {
     }
 
     /// Adds a feed of `bars` that starts with those of `held`.
-    fn feed(&mut self, bars: Vec<i64>, held: Range<usize>, answer: Answer) -> Fed {
+    fn feed(&mut self, bars: Vec<i64>, held: Range<usize>, answer: Answer) -> FeedHandle {
         let answer = Rc::new(RefCell::new(answer));
         let requests = Rc::new(RefCell::new(Vec::new()));
         let live = Rc::new(RefCell::new(0));
@@ -251,7 +251,7 @@ impl App {
             .host
             .graph_mut()
             .add_node(Box::new(feed), describe("feed"));
-        Fed {
+        FeedHandle {
             node,
             answer,
             requests,
@@ -288,14 +288,14 @@ impl App {
     }
 
     /// Steps with `feed` as [`step`](Self::step) does, 2 seconds after the step before.
-    fn step_later(&mut self, feed: &Fed) {
+    fn step_later(&mut self, feed: &FeedHandle) {
         self.now += 2_000_000_000;
         self.step(feed);
     }
 
     /// Wakes `feed` and steps at the time of its newest bar, or at the time of the step before if
     /// that's later.
-    fn step(&mut self, feed: &Fed) {
+    fn step(&mut self, feed: &FeedHandle) {
         self.host.graph_mut().wake(feed.node);
         let newest = self.times(feed.node).last().copied().unwrap_or(0);
         self.now = self.now.max(newest);
@@ -583,11 +583,11 @@ fn a_source_holds_about_the_cap_at_most() {
     assert_eq!(app.times(feed.node).len(), MAX_LOADED_ROWS);
 }
 
-/// A source of [`bars`] on output 0 and of every hundredth of them on output 1.
+/// A source whose outputs each send their bars from the oldest time it was asked for on.
 #[derive(Debug)]
 struct TwoOutputs {
-    bars: Vec<i64>,
-    start: usize,
+    outputs: [Vec<i64>; 2],
+    from: i64,
     requests: Rc<RefCell<Vec<i64>>>,
 }
 
@@ -607,15 +607,13 @@ impl Node for TwoOutputs {
     ) -> Result<Vec<Vec<Change>>, NodeError> {
         if let Some(from) = context.load_older() {
             self.requests.borrow_mut().push(from.0);
-            self.start = self.bars.partition_point(|&time| time < from.0);
+            self.from = self.from.min(from.0);
         }
-        let every: Vec<i64> = self.bars[self.start..].to_vec();
-        let hundredth = every.iter().copied().filter(|time| time % 1_000 == 0);
-        let hundredth: Vec<i64> = hundredth.collect();
-        Ok(vec![
-            vec![Change::Reset(dataset(&every))],
-            vec![Change::Reset(dataset(&hundredth))],
-        ])
+        let outputs = self.outputs.iter().map(|bars| {
+            let start = bars.partition_point(|&time| time < self.from);
+            vec![Change::Reset(dataset(&bars[start..]))]
+        });
+        Ok(outputs.collect())
     }
 }
 
@@ -624,8 +622,8 @@ fn a_source_with_two_outputs_gets_one_request_by_its_densest() {
     let mut app = App::new("older-two-outputs");
     let requests = Rc::new(RefCell::new(Vec::new()));
     let source = TwoOutputs {
-        bars: bars(50_000),
-        start: 49_000,
+        outputs: [bars(50_000), (0..500).map(|bar| bar * 1_000).collect()],
+        from: 490_000,
         requests: Rc::clone(&requests),
     };
     let pass = Pass {
@@ -754,6 +752,7 @@ fn a_source_of_one_bar_is_asked_for_a_little_first() {
     for _ in 0..12 {
         app.step_later(&feed);
     }
+    // The chart starts 490 ns back. A 1024th of that is under the 1 ns minimum, and a 256th is 1.
     assert_eq!(
         feed.requests(),
         [989, 989, 983, 960, -9_040],
@@ -1071,47 +1070,13 @@ fn a_new_symbol_is_asked_by_the_starting_range() {
     );
 }
 
-/// A source whose outputs each send their bars from the oldest time it was asked for on.
-#[derive(Debug)]
-struct Uneven {
-    outputs: [Vec<i64>; 2],
-    from: i64,
-    requests: Rc<RefCell<Vec<i64>>>,
-}
-
-impl Node for Uneven {
-    fn inputs(&self) -> Vec<Schema> {
-        Vec::new()
-    }
-
-    fn outputs(&self) -> Vec<Schema> {
-        vec![schema(); 2]
-    }
-
-    fn update(
-        &mut self,
-        context: &mut Context<'_>,
-        _: &[NodeInput<'_>],
-    ) -> Result<Vec<Vec<Change>>, NodeError> {
-        if let Some(from) = context.load_older() {
-            self.requests.borrow_mut().push(from.0);
-            self.from = self.from.min(from.0);
-        }
-        let outputs = self.outputs.iter().map(|bars| {
-            let start = bars.partition_point(|&time| time < self.from);
-            vec![Change::Reset(dataset(&bars[start..]))]
-        });
-        Ok(outputs.collect())
-    }
-}
-
 #[test]
 fn a_source_whose_outputs_take_turns_being_the_longest_stays_under_the_cap() {
     let mut app = App::new("older-uneven");
     let requests = Rc::new(RefCell::new(Vec::new()));
     // Output 0 has a bar every 10 ns since 480,000. Output 1 has one every 5 ns until then, and
     // one every 100 ns after.
-    let source = Uneven {
+    let source = TwoOutputs {
         outputs: [
             (48_000..50_000).map(|bar| bar * 10).collect(),
             (0..96_000)
@@ -1135,10 +1100,142 @@ fn a_source_whose_outputs_take_turns_being_the_longest_stays_under_the_cap() {
     let graph = app.host.graph();
     let rows = |port| graph.output(node.output(port)).unwrap().row_count();
     assert_eq!(rows(0), 2_000, "all of output 0");
-    // Requests go on by output 0 until they are as long as output 1, now the longest, has room for.
+    // Requests go back from the first row of output 0, which has no more after the first. From
+    // the third on, spans go by output 1's 5 ns a bar. The fifth leaves it 8,200 rows, and the
+    // last one's span is that of the 11,800 there is room for.
     assert_eq!(
         *requests.borrow(),
-        [480_000, 470_000, 460_000, 440_000, 400_000, 442_000]
+        [480_000, 470_000, 470_000, 460_000, 440_000, 421_000]
     );
-    assert_eq!(rows(1), 16_200, "the cap leaves room for no more");
+    assert_eq!(rows(1), 12_000, "none past the cap");
+}
+
+#[test]
+fn an_output_no_chart_reads_neither_brings_nor_blocks_requests() {
+    // Output 0 has 2,000 dense bars, and output 1 a bar every 1,000 ns.
+    for (case, first, start, asked) in [
+        ("the chart shows bars it has", 100_000, 100_000, 0),
+        ("output 0 starts before the chart", 400_000, 450_000, 1),
+    ] {
+        let mut app = App::new("older-unread-output");
+        let requests = Rc::new(RefCell::new(Vec::new()));
+        let source = TwoOutputs {
+            outputs: [
+                (0..2_000).map(|bar| first + bar * 10).collect(),
+                (100..500).map(|bar| bar * 1_000).collect(),
+            ],
+            from: if asked == 0 { 0 } else { 490_000 },
+            requests: Rc::clone(&requests),
+        };
+        let pass = Pass {
+            inputs: 1,
+            seen: Rc::default(),
+        };
+        let graph = app.host.graph_mut();
+        let source = graph.add_node(Box::new(source), describe("two"));
+        let sparse = graph.add_node(Box::new(pass), describe("pass"));
+        graph.connect(source.output(1), sparse.input(0)).unwrap();
+        app.open(sparse, Some((start, 499_000)));
+        for step in 0..3 {
+            app.host.graph_mut().wake(source);
+            app.host.step(Timestamp(step)).unwrap();
+            app.deliver();
+        }
+        assert_eq!(requests.borrow().len().min(1), asked, "{case}");
+    }
+}
+
+#[test]
+fn long_bursts_of_trades_load_too() {
+    let mut app = App::new("older-long-bursts");
+    // 30 trades 1 us apart, every 10 s.
+    let times: Vec<i64> = (0..500)
+        .flat_map(|burst| (0..30).map(move |trade| burst * 10_000_000_000 + trade * 1_000))
+        .collect();
+    let feed = app.feed(times, 12_000..15_000, Answer::AtOnce);
+    app.open(feed.node, Some((3_900_000_000_000, 5_000_000_000_000)));
+    app.step(&feed);
+    app.step(&feed);
+    let came = app.times(feed.node).len() - 3_000;
+    assert!((900..1_100).contains(&came), "{came} rows came");
+}
+
+#[test]
+fn two_bars_around_a_weekend_dont_bring_every_row_there_is() {
+    let mut app = App::new("older-friday-monday");
+    let friday = 29_999 * BAR;
+    let monday = friday + 3_900 * BAR;
+    let times = bars(30_000).into_iter().chain([monday]).collect();
+    let feed = app.feed(times, 29_999..30_001, Answer::AtOnce);
+    // The chart shows 300 bars before Friday's last.
+    app.open(feed.node, Some((friday - 300 * BAR, monday)));
+    for _ in 0..12 {
+        app.step_later(&feed);
+    }
+    let first = app.times(feed.node)[0];
+    assert!(first <= friday - 300 * BAR, "the chart is full");
+    let rows = app.times(feed.node).len();
+    assert!(rows <= 1_100, "{rows} rows, about a page");
+}
+
+#[test]
+fn bars_that_say_how_far_apart_they_are_start_the_spans_over() {
+    // How many requests one bar gets before two live ones say how far apart bars are. After 6
+    // the span reached the chart's start.
+    for unanswered in [3, 6] {
+        let mut app = App::new("older-spacing");
+        let feed = app.feed(bars(6_000), 5_000..5_001, Answer::Never);
+        app.open(feed.node, Some((0, 50_000)));
+        app.step(&feed);
+        while feed.requests().len() < unanswered {
+            app.step_later(&feed);
+        }
+        *feed.live.borrow_mut() = 2;
+        app.step_later(&feed);
+        app.step_later(&feed);
+        assert_eq!(
+            feed.requests().last(),
+            Some(&40_000),
+            "a page before 50,000, after {unanswered}"
+        );
+    }
+}
+
+#[test]
+fn a_retry_counts_from_where_a_zoom_in_left_the_chart() {
+    let mut app = App::new("older-latest-zooms");
+    let feed = app.feed(bars(5_000), 4_990..5_000, Answer::FailsBefore(49_000));
+    let (window, chart) = app.open_on(feed.node, latest(1.0));
+    app.step(&feed);
+    app.draw(window);
+    app.step_later(&feed);
+    app.step_later(&feed);
+    assert_eq!(feed.requests().len(), 1, "it failed");
+    app.windows.set_range(window, chart, latest(2.0)).unwrap();
+    app.step_later(&feed);
+    let wider = LogicalSize::new(SIZE.width * 2, SIZE.height);
+    super::super::tests::draw(&mut app.windows, &mut app.host, window, wider);
+    app.step_later(&feed);
+    app.step_later(&feed);
+    assert_eq!(feed.requests().len(), 1, "only the window got wider");
+    app.draw(window);
+    app.step_later(&feed);
+    app.windows.set_range(window, chart, latest(1.0)).unwrap();
+    app.step_later(&feed);
+    app.step_later(&feed);
+    assert_eq!(feed.requests().len(), 2, "back out to the first range");
+}
+
+#[test]
+fn only_the_source_of_a_chart_past_its_bars_is_asked() {
+    let mut app = App::new("older-two-sources");
+    let past = app.feed(bars(5_000), 4_900..5_000, Answer::Later);
+    let full = app.feed(bars(5_000), 4_900..5_000, Answer::Later);
+    app.open(past.node, Some((48_000, 49_990)));
+    app.open(full.node, Some((49_000, 49_990)));
+    app.host.step(Timestamp(49_990)).unwrap();
+    assert!(app.windows.load_older_rows(&mut app.host), "one is asked");
+    assert!(!app.windows.load_older_rows(&mut app.host), "it was asked");
+    app.step(&full);
+    assert_eq!((past.requests().len(), full.requests().len()), (1, 0));
 }

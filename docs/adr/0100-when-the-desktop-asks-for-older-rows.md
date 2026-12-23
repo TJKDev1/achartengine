@@ -76,20 +76,29 @@ load on their own.
 would take, at the usual gap between the rows it holds. A chart further left than that gets request
 after request, each after the rows of the one before arrived.
 
-The usual gap is the mean without the longest twentieth of the gaps. The plain mean would count a
-closed weekend between two days of one-minute bars, and a request for 1,000 rows could bring 40,000.
-The median would count only the gaps inside bursts of trades, and requests would never get past the
-pause before a burst.
+The usual gap is the mean gap in the half of the rows, one after another, that took the least time.
+The plain mean would count a closed weekend between two days of one-minute bars, and a request for
+1,000 rows could bring 40,000. A single weekend always leaves a half without it. The median would
+count only the gaps inside bursts of trades, and requests would never get past the pause before a
+burst. Half of the rows hold some of those pauses. One gap alone says nothing, since it may be a
+weekend.
 
 A source answers with every row between the requested time and its first row. A longer request covers
 the earlier one's time again, and could bring all of its rows at once. So the host never asks for a
 longer time than the source's remaining room would fill at the usual gap.
 
-A request goes to a node and not to one of its outputs, so a source with several outputs gets one,
-by the output with the most rows. Another output may have the most once rows arrive. The room is then
-counted from that one, and the requests go on by the first until they bring it older rows. Rows that all have one time, such as a single bar, say nothing of
-how far apart others are. Then the first request goes a 1024th of the way back to the chart's start,
-and each one after it four times as far.
+After an answer of fewer than 1,000 rows the next request keeps its length, so a market that closes
+each night costs a wait on the first night only. A fuller answer halves it.
+
+A request goes to a node, not to one of its outputs, and brings rows on each. The host goes back from
+the first row of an output that a chart reads and starts before, the longest if there are several.
+It stays with that output until older rows come on it. The gap is that of the source's densest
+output, and the room is counted from its longest one, whether or not a chart reads them.
+
+Rows that all have one time, such as a single bar, don't say how far apart others are, and neither do
+two bars. The first request then goes a 1024th of the way back to the chart's start, and each one
+after it four times as far. Once more rows say how far apart they are, the host starts again from
+1,000 rows.
 
 **One request at a time.** While the source's first row stays the same, the host asks again only
 once all of these hold:
@@ -99,9 +108,7 @@ once all of these hold:
 - 2 seconds have passed, by the times given to `Host::step`. A source waiting out its feed's rate
   limit has no call in flight, so the check above misses it.
 
-**When to stop.** Each request that brings nothing is followed by one for twice the time. After an
-answer of fewer than 1,000 rows the next request keeps that length, so a market that closes each
-night costs a wait on the first night only. A fuller answer halves it. Once a
+**When to stop.** Each request that brings nothing is followed by one for twice the time. Once a
 request went as far back as there is room for, the host takes the source to have no more rows. A
 source that only logs a failed fetch looks the same, so if the user moves a chart further left a
 minute or more later, the host asks once more.
@@ -110,11 +117,12 @@ After a source fails, the host waits until the user moves a chart further left, 
 seconds. The same holds when a source loses the older rows it sent, as one does that starts over with
 its newest rows after a failure. Otherwise the host could load the same rows again and again.
 
-"Further left" is measured from where the charts were at the request, or further right if they have
-moved there since. One of their ranges must have changed too. A chart that follows its newest rows
-can start earlier without the user, as when wider labels go away with the rows they were for, and
-rows that come and go with a failure would then make the host ask again and again. So a wider window
-alone doesn't ask a source again that failed or had no more rows. A source that is built again, or with other settings, counts as a new one.
+The host compares the charts' earliest time with the one at the request, or with a later one if they
+have moved right since. A chart's range must have changed too, because a chart that follows its newest
+rows can start earlier without the user, as when its window gets wider. Without that rule, rows that
+come and go with a failure could make the host ask again and again.
+
+A source that is built again, or with other settings, counts as a new one.
 
 **The cap** is 20,000 rows for each source, `MAX_LOADED_ROWS`. The bundled SMA over 200 bars needs
 half its fuel for that many, so the user can add one to a chart they panned far back. It is 80 years
@@ -141,7 +149,7 @@ failed in its latest update doesn't count, since more rows can't hurt it.
 
 Panning left works in an app that calls `Windows::receive`, without a change to the app. An app that
 calls `receive_deferred` adds a call to `load_older_rows`. No ABI changes, and a source that ignores
-requests gets about 6 it does nothing with. A request also wakes the source, so one that adds a row
+requests gets about six before the host stops. A request also wakes the source, so one that adds a row
 on each update, as `RandomWalk` does, may add one early.
 
 How far back a chart goes depends on its indicators. The estimate can be too low for one whose
@@ -153,14 +161,15 @@ fuel of one update doesn't grow with the rows, so its limit is lower than it nee
 
 A gap longer than the time the room allows ends the search. With bars a second apart, 20,000 rows
 are five and a half hours, so a chart of a market that closes overnight stops at the day's open
-unless the source looks further back itself. With one-minute bars the room gets shorter than a
-weekend at about 16,000 rows, and shorter than a night at about 19,000.
+unless the source looks further back itself. The closer a source is to the cap, the shorter its
+longest request, so the search can end at a weekend that an earlier request would have crossed. The
+same goes for a source that holds one burst of trades, whose rows say nothing of the pause before it.
 
 A source that always has a request open, such as one that polls its feed by HTTP and has the server
 hold each answer back, never looks done. It gets one request until its first row moves.
 
 The rows a request brings are an estimate. A source whose older rows are closer together than its
-newest ones sends more than the host counted on, and so does one that starts with a single row.
+newest ones sends more than the host counted on, and so does one that starts with one or two rows.
 
 The rows stay in memory until the source starts over. Dropping rows a chart no longer shows would
 need the source to load them again on the way back.

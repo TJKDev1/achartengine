@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use achart_chart::ChartView;
-use achart_core::{Graph, NodeId, Timestamp};
+use achart_core::{Graph, NodeId, OutputPort, Timestamp};
 use achart_view::{Chart, ChartId, ChartRange};
 
 use super::Windows;
@@ -12,12 +12,12 @@ use crate::Host;
 use crate::host::Shown;
 
 impl Windows {
-    /// Asks the sources of every chart that shows times before their first row for older rows.
-    /// Returns whether it asked any. The rows arrive in a later [`Host::step`].
+    /// Asks for older rows from each source whose first row is later than the start of a chart
+    /// that reads from it. Returns whether it asked any. The rows arrive in a later [`Host::step`].
     ///
     /// [`receive`](Self::receive) runs this, so only an app that calls
-    /// [`receive_deferred`](Self::receive_deferred) runs it itself, on each delivery. Running it
-    /// more often asks for nothing twice: a source gets one request at a time, and none once it
+    /// [`receive_deferred`](Self::receive_deferred) runs it itself, on each delivery. Extra
+    /// calls are harmless: a source gets one request at a time, and none once it
     /// has no more rows, fails, or holds [`MAX_LOADED_ROWS`](crate::MAX_LOADED_ROWS) (ADR 0100).
     /// Charts that share a source share its requests, whichever window they are in.
     ///
@@ -35,12 +35,13 @@ impl Windows {
                 let Some(from) = shown_from(host.graph(), view, (id, chart)) else {
                     continue;
                 };
-                for source in sources_of_chart(host, id) {
-                    let shown = shown_of.entry(source).or_insert_with(|| Shown {
-                        from,
+                for port in sources_of_chart(host, id) {
+                    let shown = shown_of.entry(port.node).or_insert_with(|| Shown {
+                        starts: BTreeMap::new(),
                         ranges: BTreeMap::new(),
                     });
-                    shown.from = shown.from.min(from);
+                    let start = shown.starts.entry(port).or_insert(from);
+                    *start = from.min(*start);
                     shown.ranges.insert(id, chart.range);
                 }
             }
@@ -53,8 +54,8 @@ impl Windows {
     }
 }
 
-/// The sources that the series on the chart `id` read from, some of them more than once.
-fn sources_of_chart(host: &Host, id: ChartId) -> impl Iterator<Item = NodeId> {
+/// The outputs of sources that the series on the chart `id` read from, some more than once.
+fn sources_of_chart(host: &Host, id: ChartId) -> impl Iterator<Item = OutputPort> {
     host.graph()
         .series_in_order()
         .filter(move |(_, series)| series.placements.iter().any(|place| place.chart == id))
