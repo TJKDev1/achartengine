@@ -261,11 +261,8 @@ impl Stroke<'_> {
     /// Fills the pointed corner on the outside of the turn from `piece` to `next`.
     fn push_wedge(&mut self, piece: &Piece, next: &Piece) {
         let point = piece.to;
-        let outer = if cross(piece.direction, next.direction) > 0.0 {
-            -1.0
-        } else {
-            1.0
-        };
+        // 1 or -1, the side of the line that the turn leads away from.
+        let outer = -cross(piece.direction, next.direction).signum();
         let reach = self.reach;
         let to_tip = scaled(miter(piece, next, reach), outer);
         let corner = |at, across| Corner::new(at, across, 1.0);
@@ -405,6 +402,11 @@ mod tests {
                     let across = f64::from(corner.across);
                     assert!((off - across).abs() < 1e-4, "{turn:?}: {off}, not {across}");
                 }
+                let (x, y) = from_point(&triangle[0], bend);
+                assert!(
+                    x.abs().max(y.abs()) < 0.05,
+                    "{turn:?}: it starts at the bend"
+                );
                 let tip = from_point(&triangle[2], bend);
                 assert!(dot(tip, BEFORE) > 0.0, "{turn:?}: past the first piece");
                 assert!(dot(tip, after) < 0.0, "{turn:?}: before the second");

@@ -688,6 +688,17 @@ fn points_of_an_area_that_share_an_x_leave_no_seam() {
             ],
         ),
         (
+            "one point twice, then a step",
+            vec![
+                (10.0, 10.0),
+                (30.5, 12.0),
+                (30.5, 12.0),
+                (30.5, 20.0),
+                (30.5, 20.0),
+                (50.0, 22.0),
+            ],
+        ),
+        (
             "up and down again",
             vec![
                 (10.0, 20.0),

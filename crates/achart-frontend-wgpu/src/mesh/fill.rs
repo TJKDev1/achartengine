@@ -204,13 +204,14 @@ impl Edges {
         }
     }
 
-    /// Adds `triangle`, which has no area, wound the way that fits its neighbours, or
-    /// leaves it out if it meets none.
+    /// Adds `triangle`, which has no area, wound the way that fits its neighbours, or leaves it
+    /// out if it meets none or two of its corners are the same.
     fn add_flat(&mut self, [a, b, c]: [Point; 3]) {
         let [met, met_turned] = [[a, b, c], [a, c, b]].map(|[a, b, c]| {
             let sides = [[a, b], [b, c], [c, a]];
             sides.into_iter().filter(|&side| self.meets(side)).count()
         });
+        // An edge with no length has no direction to fade in.
         let has_length = a != b && b != c && c != a;
         if !has_length || met + met_turned == 0 {
             return;
@@ -223,7 +224,7 @@ impl Edges {
         };
         self.corners.extend(wound);
         self.twins.extend([None; 3]);
-        for edge in first..first + 3 {
+        for edge in first..self.corners.len() {
             self.enter(edge);
         }
     }
@@ -242,10 +243,9 @@ impl Edges {
     fn find(&self, [from, to]: [Point; 2]) -> Option<(usize, Option<Index>)> {
         let size = self.table.len();
         let first = first_slot(from, to, size);
-        for step in 0..size {
+        for slot in (first..size).chain(0..first) {
             #[cfg(test)]
             self.probes.set(self.probes.get() + 1);
-            let slot = (first + step) % size;
             let Some(taken) = *self.table.get(slot)? else {
                 return Some((slot, None));
             };
@@ -337,8 +337,8 @@ impl Edges {
     }
 
     /// How much of the move `by` triangle corner `corner` can make without passing halfway to the
-    /// side across from it, or `None` if it moves out of the triangle or that has no area. A shape thinner than a
-    /// pixel is drawn back to its middle this way, so it still shows.
+    /// side across from it, or `None` if it moves out of the triangle or that has no area. A shape
+    /// thinner than a pixel is drawn back to its middle this way, so it still shows.
     fn share_of_move(&self, corner: Index, by: Point) -> Option<f32> {
         let [point, after] = self.ends(corner)?;
         let before = *self.corners.get(previous(corner))?;
@@ -404,8 +404,13 @@ fn first_slot(from: Point, to: Point, size: usize) -> usize {
     let mixed = |point: Point| {
         // Adding 0 turns -0 into 0, which equals it.
         let [x, y] = [point.x, point.y].map(|value| u64::from((value + 0.0).to_bits()));
-        let product = ((x << 32) | y).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        (product ^ (product >> 32)).wrapping_mul(0xd6e8_feb8_6659_fd93)
+        let product = x
+            .rotate_left(32)
+            .wrapping_add(y)
+            .wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        product
+            .wrapping_add(product >> 32)
+            .wrapping_mul(0xd6e8_feb8_6659_fd93)
     };
     // The high bits, since a product's low bits don't depend on all of what was multiplied.
     let high = mixed(from).wrapping_add(mixed(to)) >> 32;
@@ -484,6 +489,32 @@ mod tests {
         for (case, shape) in cases {
             let probes = probes_per_edge(&shape);
             assert!(probes < 2.0, "{case}: {probes} slots for each edge");
+        }
+    }
+
+    #[test]
+    fn twins_belong_to_each_other() {
+        let [a, b, c, d] = [(0.0, 10.0), (0.0, 50.0), (40.0, 30.0), (-40.0, 30.0)];
+        // The upright side at x 0, which the first triangle has at -0.
+        let right = [(-0.0, 10.0), c, (-0.0, 50.0)];
+        let left = [a, b, d];
+        for (case, shape, paired) in [
+            ("two triangles", vec![right, left], 2),
+            ("one of them again", vec![right, left, left], 2),
+            ("and once more", vec![right, left, left, right], 4),
+        ] {
+            let placed = shape
+                .iter()
+                .map(|corners| corners.map(|(x, y)| Point::new(x, y)));
+            let edges = Edges::new(placed);
+            let twins = edges.twins.iter().enumerate();
+            let pairs: Vec<_> = twins
+                .filter_map(|(edge, twin)| Some((edge, (*twin)?)))
+                .collect();
+            assert_eq!(pairs.len(), paired, "{case}: {pairs:?}");
+            for (edge, twin) in pairs {
+                assert_eq!(edges.twins[twin], Some(edge), "{case}: {edge} and {twin}");
+            }
         }
     }
 
