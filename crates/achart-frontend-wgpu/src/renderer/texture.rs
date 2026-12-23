@@ -17,7 +17,7 @@ pub use readback::{ReadbackError, TextureReadback};
 /// The format the texture stores: sRGB bytes as they are, as a window's surface does.
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
-/// Draws draw lists into a texture on the GPU, with the same pipeline, tessellator and glyph
+/// Draws draw lists into a texture on the GPU, with the same pipelines, tessellator and glyph
 /// atlas a [`WindowRenderer`](crate::WindowRenderer) draws a window with.
 ///
 /// Call [`draw`](Self::draw) to submit a frame and [`begin_readback`](Self::begin_readback)
@@ -138,8 +138,10 @@ impl TextureRenderer {
 
 #[cfg(test)]
 mod tests {
+    use core::time::Duration;
+
     use achart_draw::theme::{ColorToken, Mode, Theme};
-    use achart_draw::{Command, Rect};
+    use achart_draw::{Color, Command, Dash, Length, Point, Rect, Stroke};
 
     use super::TextureRenderer;
     use crate::RendererError;
@@ -189,5 +191,80 @@ mod tests {
             ),
             "wider than the GPU's textures"
         );
+    }
+
+    /// The red of each pixel after red lines `width` wide in `alpha` were drawn through `lines`
+    /// on black, on a surface 64 pixels a side, or `None` on a machine without a GPU.
+    fn reds(lines: &[&[(f32, f32)]], width: f32, alpha: u8) -> Option<Vec<u8>> {
+        let mut renderer = match TextureRenderer::new(64, 64) {
+            Ok(renderer) => renderer,
+            Err(RendererError::NoAdapter(_) | RendererError::NoDevice(_)) => return None,
+            Err(error) => panic!("{error}"),
+        };
+        let mut commands = vec![Command::FillRects {
+            color: Color::rgb(0, 0, 0).into(),
+            rects: vec![Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 64.0,
+                height: 64.0,
+            }],
+        }];
+        commands.extend(lines.iter().map(|line| {
+            Command::Polyline {
+                stroke: Stroke {
+                    color: Color {
+                        r: 255,
+                        g: 0,
+                        b: 0,
+                        a: alpha,
+                    }
+                    .into(),
+                    width: Length::Pixels(width),
+                    dash: Dash::SOLID,
+                },
+                points: line.iter().map(|&(x, y)| Point::new(x, y)).collect(),
+            }
+        }));
+        renderer.draw(&Theme::new(Mode::Dark), &commands).unwrap();
+        let frame = renderer.begin_readback(1 << 20).unwrap();
+        let bytes = frame.finish(Duration::from_secs(10)).unwrap();
+        let pixels = bytes.as_chunks::<4>().0;
+        assert!(
+            pixels.iter().all(|&[.., alpha]| alpha == 255),
+            "the frame is opaque again"
+        );
+        Some(pixels.iter().map(|&[red, ..]| red).collect())
+    }
+
+    #[test]
+    fn the_shader_smooths_a_sloped_line() {
+        let Some(reds) = reds(&[&[(0.0, 0.0), (64.0, 64.0)]], 1.0, 255) else {
+            return;
+        };
+        let red = |x: usize, y: usize| i32::from(reds[y * 64 + x]);
+        // The pixels beside the diagonal lie 0.707 from it, so they are 0.293 covered.
+        for at in 8..56 {
+            assert_eq!(red(at, at), 255, "on the line at {at}");
+            for beside in [red(at + 1, at), red(at, at + 1)] {
+                assert!((beside - 75).abs() <= 2, "beside it at {at}: {beside}");
+            }
+            assert_eq!(red(at + 2, at), 0, "away from it at {at}");
+        }
+    }
+
+    #[test]
+    fn the_gpu_covers_an_overlapping_translucent_line_once() {
+        let zigzag: Vec<(f32, f32)> = (0..40_u8)
+            .map(|i| (10.0 + f32::from(i), if i % 2 == 0 { 16.0 } else { 48.0 }))
+            .collect();
+        let Some(once) = reds(&[&zigzag], 4.0, 128) else {
+            return;
+        };
+        let middle = 32 * 64 + 30;
+        assert_eq!(once.iter().max(), Some(&128), "no darker than its colour");
+        assert_eq!(once[middle], 128, "inside it");
+        let twice = reds(&[&zigzag, &zigzag], 4.0, 128).unwrap();
+        assert!((191..=193).contains(&twice[middle]), "two lines add up");
     }
 }

@@ -6,12 +6,14 @@
 //! series or a widget, the renderer only sees shapes. The `candles` example builds a chart from
 //! a random walk and draws it.
 //!
-//! Every shape turns into triangles on the CPU, and the whole list draws in one draw call, so the
-//! renderer needs a single pipeline. Draw commands are in logical pixels: the renderer scales them
-//! by the window's scale factor, snaps axis-aligned edges to device pixels (ADR 0068), and shapes
-//! text at the scaled size so glyphs are rasterised directly at device resolution into an atlas
-//! texture. Each glyph draws as a quad in the same call. Bundled Inter is the default.
-//! Edges of shapes aren't antialiased yet.
+//! Every shape turns into triangles on the CPU, and a list without clips draws in one draw call,
+//! apart from translucent shapes that may overlap themselves. Draw commands are in logical
+//! pixels: the renderer scales them by the window's scale factor, snaps axis-aligned edges to
+//! device pixels (ADR 0068), and shapes text at the scaled size so glyphs are rasterised directly
+//! at device resolution into an atlas texture. Each glyph draws as a quad in the same call.
+//! Bundled Inter is the default.
+//! Sloped edges fade over the pixel they run through, so lines, dots and fills look smooth
+//! (ADR 0101).
 //!
 //! An [`InputTranslator`] turns the window's winit events into `achart_draw::input` events in the
 //! same logical pixels, which the app passes on to whatever handles them, such as a hit-test.
