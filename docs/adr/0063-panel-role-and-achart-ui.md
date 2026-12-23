@@ -527,6 +527,11 @@ the only place to type a hex value.
 or the layer's name after its control. Pressing it asks the app for a card that says where the value
 was set and resets it, since only the app knows what else to offer, such as a move to every chart.
 
+(Amended by #905.) The primary fields of every section come first, with larger labels and no
+section name, since they are what a user opens the form for. Each section's other fields follow
+under its name, with a line between sections. Two to four short options are a segmented control; more,
+or longer ones, are a dropdown. A column shows as `Close` where the input has `close`.
+
 ## Amendment: what the watchlist settles (#18)
 
 The watchlist and the sparkline of T7 are test plugins, `achart-test-plugin-watchlist` and

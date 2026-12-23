@@ -251,7 +251,9 @@ pub enum achart_ui::TextStyle
 pub achart_ui::TextStyle::Body
 pub achart_ui::TextStyle::Bullet(achart_draw::theme::tokens::ColorToken)
 pub achart_ui::TextStyle::Heading
+pub achart_ui::TextStyle::Lead
 pub achart_ui::TextStyle::Muted
+pub achart_ui::TextStyle::SmallStrong
 pub achart_ui::TextStyle::Strong
 pub achart_ui::TextStyle::Tag
 pub achart_ui::TextStyle::Warning

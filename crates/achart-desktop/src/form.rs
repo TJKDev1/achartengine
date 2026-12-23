@@ -7,10 +7,11 @@
 //! [`FormEdit`]s, which the app makes with [`Host::set_layer_value`](crate::Host) or
 //! [`Preferences`](crate::Preferences) and then builds the form again.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use achart_abi::panel::{Cursor, TextArea};
-use achart_abi::settings_schema::{FieldKind, Importance, LineStyle, Problem};
+use achart_abi::settings_schema::{Choice, FieldKind, Importance, LineStyle, Problem};
 use achart_core::Setting;
 use achart_draw::input::{Input, Key as KeyName, KeyState, NamedKey, TextEvent};
 use achart_draw::text::Measure;
@@ -578,8 +579,8 @@ fn entries<'f, 'a>(form: &'f SettingsForm<'a>) -> impl Iterator<Item = &'f FormE
     form.sections.iter().flat_map(|section| &section.entries)
 }
 
-/// The form's tree: a scroll area `height` pixels tall holding its [`header`] and a grid of
-/// each section's fields.
+/// The form's tree: a scroll area `height` pixels tall holding its [`header`], a grid of every
+/// section's primary fields, then a grid for each section's other fields, headed by its name.
 fn tree<'f>(context: &'f FormContext<'_>, kept: &'f Kept, height: f32) -> Widget<'f, Message<'f>> {
     let form = context.form;
     let editable = form.target == TargetState::Editable;
@@ -588,32 +589,53 @@ fn tree<'f>(context: &'f FormContext<'_>, kept: &'f Kept, height: f32) -> Widget
     if !header.is_empty() {
         column.push(stack(Axis::Column, Gap::Medium, header));
     }
+    let is_primary = |entry: &FormEntry<'_>| entry.field.importance == Importance::Primary;
+    let primary: Vec<_> = entries(form)
+        .filter(|entry| is_primary(entry))
+        .flat_map(|entry| row(entry, context, kept, editable))
+        .collect();
+    if !primary.is_empty() {
+        column.push(grid(primary));
+    }
+    let mut sections = Vec::new();
     for section in &form.sections {
         let shown: Vec<&FormEntry<'_>> = section
             .entries
             .iter()
+            .filter(|entry| !is_primary(entry))
             .filter(|entry| kept.advanced || entry.field.importance != Importance::Advanced)
             .collect();
         if shown.is_empty() {
             continue;
         }
-        let heading = Widget::styled(section.label, TextStyle::Muted);
+        if !sections.is_empty() {
+            sections.push(Widget::Divider);
+        }
+        let heading = Widget::styled(section.label, TextStyle::SmallStrong);
         let mut cells = vec![Widget::text(""), heading, Widget::text("")];
         for entry in shown {
             cells.extend(row(entry, context, kept, editable));
         }
-        column.push(Widget::Grid(Grid {
-            columns: COLUMNS.len(),
-            widths: COLUMNS.to_vec(),
-            rows: RowHeight::Control(Gap::Small),
-            gap: Gap::Small,
-            children: cells,
-        }));
+        sections.push(grid(cells));
+    }
+    if !sections.is_empty() {
+        column.push(stack(Axis::Column, Gap::Medium, sections));
     }
     Widget::Scroll(Scroll {
         key: SCROLL,
         height,
         child: Box::new(stack(Axis::Column, Gap::Large, column)),
+    })
+}
+
+/// A grid of `cells` in [`COLUMNS`].
+fn grid<'f>(cells: Vec<Widget<'f, Message<'f>>>) -> Widget<'f, Message<'f>> {
+    Widget::Grid(Grid {
+        columns: COLUMNS.len(),
+        widths: COLUMNS.to_vec(),
+        rows: RowHeight::Control(Gap::Small),
+        gap: Gap::Small,
+        children: cells,
     })
 }
 
@@ -680,10 +702,10 @@ fn row<'f>(
     let field = entry.field;
     let name = field.name.as_str();
     let enabled = editable && entry.applies;
-    let label_style = if entry.applies {
-        TextStyle::Body
-    } else {
-        TextStyle::Muted
+    let label_style = match (entry.applies, field.importance) {
+        (false, _) => TextStyle::Muted,
+        (true, Importance::Primary) => TextStyle::Lead,
+        (true, Importance::Secondary | Importance::Advanced) => TextStyle::Body,
     };
     // A value of the layer's own that doesn't fit isn't the source, but still needs its dot.
     let is_set = entry.own || matches!(entry.source, Source::Layer(_));
@@ -742,13 +764,20 @@ fn control<'f>(entry: &'f FormEntry<'_>, kept: &'f Kept, enabled: bool) -> Widge
         } => f64_field(entry, (*min, *max, *step), unit, enabled),
         FieldKind::Bool { .. } => switch(entry, enabled),
         FieldKind::Choice { options, .. } => {
-            let labels = options.iter().map(|option| option.label.as_str());
-            let values: Vec<&str> = options.iter().map(|option| option.value.as_str()).collect();
-            dropdown(entry, labels.collect(), values, enabled)
+            let labels = options.iter().map(|option| option.label.as_str().into());
+            let values = options.iter().map(|option| option.value.as_str());
+            let choices = choices(entry, labels.collect(), values.collect(), enabled);
+            if fits_side_by_side(options) {
+                Widget::Segmented(choices)
+            } else {
+                Widget::Dropdown(choices)
+            }
         }
         FieldKind::LineStyle { .. } => line_style(entry, enabled),
         FieldKind::Column { .. } if !entry.columns.is_empty() => {
-            dropdown(entry, entry.columns.clone(), entry.columns.clone(), enabled)
+            let labels = entry.columns.iter().map(|column| in_words(column).into());
+            let choices = choices(entry, labels.collect(), entry.columns.clone(), enabled);
+            Widget::Dropdown(choices)
         }
         FieldKind::Text { .. } | FieldKind::Column { .. } => text_field(entry, kept, enabled),
         FieldKind::Colour { .. } => colour(entry, enabled),
@@ -820,22 +849,35 @@ fn switch<'f>(entry: &'f FormEntry<'_>, enabled: bool) -> Widget<'f, Message<'f>
     })
 }
 
-/// A dropdown of `labels` for a setting that holds one of `values`, in the same order. A value
-/// that isn't among them chooses none.
-fn dropdown<'f>(
+/// Whether a form shows `options` side by side: two to four whose labels are short enough
+/// together. Others go in a dropdown, which stays as wide as the other controls.
+fn fits_side_by_side(options: &[Choice]) -> bool {
+    /// The most characters that fit the controls' column, at 13 pixel text.
+    const MOST_CHARS: usize = 30;
+    /// The padding of an option, in characters.
+    const PADDING: usize = 3;
+    let chars = options
+        .iter()
+        .map(|option| option.label.chars().count() + PADDING);
+    matches!(options.len(), 2..=4) && chars.sum::<usize>() <= MOST_CHARS
+}
+
+/// What a dropdown or segmented control needs for a setting that holds one of `values`, shown as
+/// `labels` in the same order. A value that isn't among them chooses none.
+fn choices<'f>(
     entry: &'f FormEntry<'_>,
-    labels: Vec<&'f str>,
+    labels: Vec<Cow<'f, str>>,
     values: Vec<&'f str>,
     enabled: bool,
-) -> Widget<'f, Message<'f>> {
+) -> Choices<'f, Message<'f>> {
     let name = entry.field.name.as_str();
     let selected = values
         .iter()
         .position(|value| matches!(&entry.value, Setting::Str(held) if held == value))
         .unwrap_or(values.len());
-    Widget::Dropdown(Choices {
+    Choices {
         key: key_of(name, Part::Control),
-        options: labels.into_iter().map(Into::into).collect(),
+        options: labels,
         selected,
         label: entry.field.label.as_str().into(),
         on_select: enabled.then(|| {
@@ -844,7 +886,7 @@ fn dropdown<'f>(
                 Message::Set(name, Setting::Str(value.to_owned()))
             })
         }),
-    })
+    }
 }
 
 /// A segmented control of the line styles.
@@ -953,8 +995,12 @@ fn plugin_token(value: &str) -> Option<&str> {
 
 /// The last part of the token `token` in words, such as `Axis text` for `color.axis-text`.
 fn token_label(token: &str) -> String {
-    let last = token.rsplit(['.', '/']).next().unwrap_or(token);
-    capitalised(&last.replace('-', " "))
+    in_words(token.rsplit(['.', '/']).next().unwrap_or(token))
+}
+
+/// The id `name` as a form shows it: `Typical price` for `typical-price` or `typical_price`.
+fn in_words(name: &str) -> String {
+    capitalised(&name.replace(['-', '_'], " "))
 }
 
 fn stack<'f>(

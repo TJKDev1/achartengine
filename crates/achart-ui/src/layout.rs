@@ -404,7 +404,7 @@ impl Ctx<'_> {
             #[cfg(feature = "decorations")]
             TextStyle::Bullet(_) => (self.dot_size() + 2.0 * self.space(Gap::Small), 0.0, 0.0),
             #[cfg(feature = "decorations")]
-            TextStyle::Strong => (0.0, 0.0, 0.0),
+            TextStyle::Strong | TextStyle::SmallStrong | TextStyle::Lead => (0.0, 0.0, 0.0),
             TextStyle::Body | TextStyle::Heading | TextStyle::Muted | TextStyle::Warning => {
                 (0.0, 0.0, 0.0)
             }
@@ -420,6 +420,10 @@ pub(crate) fn text_look(style: TextStyle) -> (LengthToken, WeightToken) {
         }
         #[cfg(feature = "decorations")]
         TextStyle::Strong => (LengthToken::TextMd, WeightToken::Strong),
+        #[cfg(feature = "decorations")]
+        TextStyle::SmallStrong => (LengthToken::TextSm, WeightToken::Strong),
+        #[cfg(feature = "decorations")]
+        TextStyle::Lead => (LengthToken::TextLg, WeightToken::Text),
         #[cfg(feature = "decorations")]
         TextStyle::Tag | TextStyle::Bullet(_) => (LengthToken::TextMd, WeightToken::Text),
         TextStyle::Heading => (LengthToken::TextLg, WeightToken::Strong),

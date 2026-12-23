@@ -9,14 +9,14 @@ use achart_draw::input::{
     PointerAction, PointerEvent, TextEvent,
 };
 use achart_draw::semantic::{Node, Role};
-use achart_draw::theme::{ColorToken, Lengths, Mode, Theme, ThemeFile};
-use achart_draw::{Command, Paint, Point, Rect};
+use achart_draw::theme::{ColorToken, LengthToken, Lengths, Mode, Theme, ThemeFile};
+use achart_draw::{Command, Length, Paint, Point, Rect};
 use achart_host::{Layer, SettingsForm, View, resolve};
 use achart_ui::Area;
 
 use super::{
-    FormContext, FormEdit, Part, SettingsScreen, colour_label, f64_to_int, inside, key_of,
-    target_label, tree,
+    FormContext, FormEdit, Part, SettingsScreen, colour_label, f64_to_int, fits_side_by_side,
+    inside, key_of, target_label, tree,
 };
 use crate::LogicalSize;
 use crate::host::{LayerTarget, TargetScope, Variant};
@@ -383,7 +383,7 @@ fn each_kind_of_field_gets_its_widget() {
     let tree = app.semantic();
     let role = |name: &str| find(&tree, control(name).0).map(|node| node.role);
     assert_eq!(role("period"), Some(Role::TextField), "a number field");
-    assert_eq!(role("price"), Some(Role::Button), "a dropdown");
+    assert_eq!(role("price"), Some(Role::RadioGroup), "four short options");
     assert_eq!(
         role("source"),
         Some(Role::Button),
@@ -403,7 +403,7 @@ fn each_kind_of_field_gets_its_widget() {
     );
     let value = |name: &str| find(&tree, control(name).0).map(|node| node.value.clone());
     assert_eq!(value("period").as_deref(), Some("14 bars"));
-    assert_eq!(value("price").as_deref(), Some("Close"));
+    assert_eq!(value("source").as_deref(), Some("Close"), "not `close`");
     assert_eq!(value("colour").as_deref(), Some("#2962FF"));
 
     let mut no_input = App::new();
@@ -507,20 +507,30 @@ fn numbers_switches_and_choices_send_their_value() {
     );
 
     // A click opens the dropdown; Escape closes it, Enter opens it again, and the user moves
-    // up from Close and picks Low.
-    app.click(control("price"));
+    // down from Close and picks High.
+    app.click(control("source"));
     app.key(NamedKey::Escape);
     app.edits.clear();
     app.key(NamedKey::Enter);
-    app.key(NamedKey::ArrowUp);
+    app.key(NamedKey::ArrowDown);
     app.key(NamedKey::Enter);
     assert_eq!(
         app.edits,
         [FormEdit::Set {
-            field: "price".into(),
-            value: Setting::Str("low".into()),
+            field: "source".into(),
+            value: Setting::Str("high".into()),
         }],
-        "a choice from the dropdown"
+        "the column's name as the input has it"
+    );
+
+    app.edits.clear();
+    assert_eq!(
+        app.click(control("price")),
+        [FormEdit::Set {
+            field: "price".into(),
+            value: Setting::Str("open".into()),
+        }],
+        "the first option"
     );
 }
 
@@ -639,7 +649,7 @@ fn tab_moves_through_the_controls_in_order_and_escape_closes() {
         "Shift+Tab goes back"
     );
 
-    app.click(control("price"));
+    app.click(control("source"));
     let response = app.key(NamedKey::Escape);
     assert!(response.used, "the click opened the dropdown");
     assert!(
@@ -942,7 +952,7 @@ fn the_form_sits_inside_the_panels_padding_and_its_caret_in_the_window() {
     let frame = app.draw();
     let theme = Theme::default();
     let panel = panel_rect(&theme, window());
-    let padding = theme.length(achart_draw::theme::LengthToken::LargeSpace);
+    let padding = theme.length(LengthToken::LargeSpace);
     let Some(Command::Clip { offset, rect, .. }) = frame.commands.get(2) else {
         panic!("the form's widgets in a clip: {:?}", frame.commands.get(2));
     };
@@ -1012,7 +1022,7 @@ fn a_form_in_a_page_draws_only_its_sections() {
     };
     let shown = texts(&frame.commands);
     let first = shown.iter().find(|text| !text.is_empty());
-    assert_eq!(first.map(String::as_str), Some("Inputs"));
+    assert_eq!(first.map(String::as_str), Some("Period"), "a primary field");
     for left_out in ["Moving average", "Your defaults", "Advanced"] {
         assert!(!shown.iter().any(|text| text == left_out), "{left_out}");
     }
@@ -1087,6 +1097,116 @@ fn a_form_keeps_room_for_its_themes_focus_ring() {
     assert!((screen.height - 86.0).abs() < 0.01, "{}", screen.height);
 }
 
+/// Where `commands` write `label`, and how large.
+fn text_of(commands: &[Command], label: &str) -> Option<(Point, Length)> {
+    leaves(commands).into_iter().find_map(|command| {
+        if let Command::Text {
+            content,
+            origin,
+            size,
+            ..
+        } = command
+            && content == label
+        {
+            Some((*origin, *size))
+        } else {
+            None
+        }
+    })
+}
+
+#[test]
+fn primary_fields_come_first_then_each_section_under_its_name() {
+    let mut app = App::new();
+    // A primary field that its section lists last.
+    app.schema.groups[1].fields[1].importance = Importance::Primary;
+    let form = app.form();
+    let mut screen = SettingsScreen::new();
+    let frame = screen.draw_in(&plain(&form), &app.theme, PAGE, measure());
+    let labels = [
+        "Period",
+        "Source",
+        "Line",
+        "Inputs",
+        "Price",
+        "Bands",
+        "Band width",
+        "Style",
+        "Colour",
+    ];
+    let mut shown = texts(&frame.commands);
+    shown.retain(|text| labels.contains(&text.as_str()));
+    assert_eq!(shown, labels);
+
+    let size_of = |label| text_of(&frame.commands, label).map(|(_, size)| size);
+    let pixels = |token| Some(Length::Pixels(app.theme.length(token)));
+    assert_eq!(size_of("Period"), pixels(LengthToken::TextLg));
+    assert_eq!(size_of("Price"), pixels(LengthToken::TextMd));
+    assert_eq!(size_of("Inputs"), pixels(LengthToken::TextSm));
+    let y_of = |label| text_of(&frame.commands, label).map(|(origin, _)| origin.y);
+    let dividers: Vec<f32> = leaves(&frame.commands)
+        .into_iter()
+        .filter_map(|command| {
+            if let Command::Segments { stroke, segments } = command
+                && stroke.color == Paint::Token(ColorToken::Divider)
+                && let [[from, to]] = segments.as_slice()
+                && (from.y - to.y).abs() < 0.01
+            {
+                Some(from.y)
+            } else {
+                None
+            }
+        })
+        .collect();
+    let [divider] = dividers.as_slice() else {
+        panic!("one line, between the two sections: {dividers:?}");
+    };
+    assert!(y_of("Band width") < Some(*divider));
+    assert!(Some(*divider) < y_of("Style"));
+}
+
+#[test]
+fn a_form_of_primary_fields_shows_no_section_names() {
+    let mut app = App::new();
+    for group in &mut app.schema.groups {
+        for field in &mut group.fields {
+            field.importance = Importance::Primary;
+        }
+    }
+    let shown = app.texts();
+    assert!(shown.contains(&"Name".to_owned()), "{shown:?}");
+    assert!(!shown.contains(&"Inputs".to_owned()), "{shown:?}");
+}
+
+#[test]
+fn only_a_few_short_options_go_side_by_side() {
+    let options = |labels: &[&str]| -> Vec<Choice> {
+        labels
+            .iter()
+            .map(|&label| Choice {
+                value: label.into(),
+                label: label.into(),
+            })
+            .collect()
+    };
+    for (labels, side_by_side) in [
+        (&["One"][..], false),
+        (&["SMA", "EMA"], true),
+        (&["SMA", "EMA", "WMA", "VWMA"], true),
+        (&["Open", "High", "Low", "Typical"], true),
+        (&["Open", "High", "Low", "Typically"], false),
+        (&["A", "B", "C", "D", "E"], false),
+        (&["Twelve chars", "Twelve chars"], true),
+        (&["Thirteen char", "Twelve chars"], false),
+    ] {
+        assert_eq!(
+            fits_side_by_side(&options(labels)),
+            side_by_side,
+            "{labels:?}"
+        );
+    }
+}
+
 #[test]
 fn labels_and_controls_start_at_the_same_place_in_every_section() {
     let app = App::new();
@@ -1101,13 +1221,16 @@ fn labels_and_controls_start_at_the_same_place_in_every_section() {
     let near = |a: f32, b: f32| (a - b).abs() < 0.01;
     // A mark, a label of 15.4 text sizes of 12 pixels, and two gaps.
     let controls = PAGE.x + 16.0 + 185.0 + 2.0 * 4.0;
-    let mut last_middle = None;
-    for name in ["period", "source", "price", "bands", "width"] {
-        let rect = find(&tree, control(name).0).expect("drawn").rect;
-        assert!(near(rect.x, controls), "{name}: {rect:?}");
-        let middle = rect.y + rect.height / 2.0;
-        if let Some(last) = last_middle.replace(middle) {
-            assert!(near(middle - last, 40.0), "{name}: {last} to {middle}");
+    let grids: [&[&str]; 2] = [&["period", "source"], &["price", "bands", "width"]];
+    for grid in grids {
+        let mut last_middle = None;
+        for name in grid {
+            let rect = find(&tree, control(name).0).expect("drawn").rect;
+            assert!(near(rect.x, controls), "{name}: {rect:?}");
+            let middle = rect.y + rect.height / 2.0;
+            if let Some(last) = last_middle.replace(middle) {
+                assert!(near(middle - last, 40.0), "{name}: {last} to {middle}");
+            }
         }
     }
     let line = find(&tree, control("line").0).expect("in the next section");
