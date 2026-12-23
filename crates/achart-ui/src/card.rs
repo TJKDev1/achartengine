@@ -10,13 +10,17 @@ use achart_draw::input::{
 };
 use achart_draw::text::Measure;
 use achart_draw::theme::{ColorToken, LengthToken, Lengths};
-use achart_draw::{Command, Length, Paint, Point, Rect};
+use achart_draw::{Command, Length, Paint, Point, Rect, raise};
 
 use crate::draw::place_axis;
 use crate::draw::shapes::{Corners, rounded_fill, rounded_outline};
 use crate::layout::{Ctx, wants};
 use crate::ui::{Area, Response, TextArea, Ui};
 use crate::widget::{Gap, Widget};
+
+/// How many steps of the ladder of surfaces a card lies above its view: from a window's background,
+/// it is on the surface of menus and popovers.
+const STEPS_ABOVE_VIEW: u8 = 2;
 
 /// A card of widgets beside something the user pressed. It takes every event while it is open, so
 /// focus stays inside it, and says when to close it: on Escape or a press outside.
@@ -138,6 +142,7 @@ impl Card {
             rect: popover.rect,
             commands: popover.commands,
         }));
+        raise(&mut commands, STEPS_ABOVE_VIEW);
         let placed = |rect: Rect| Rect {
             x: rect.x + offset.x,
             y: rect.y + offset.y,
@@ -296,7 +301,7 @@ fn ground(lengths: &Lengths, measure: &dyn Measure, rect: Rect) -> Vec<Command> 
             offset: Length::Token(LengthToken::ShadowOffset),
             blur: Length::Token(LengthToken::ShadowBlur),
         },
-        rounded_fill(ctx, Paint::Surface(2), rect, round),
+        rounded_fill(ctx, Paint::Surface(0), rect, round),
         rounded_outline(ctx, edge, rect, round),
     ]
 }

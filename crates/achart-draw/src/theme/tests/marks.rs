@@ -163,6 +163,16 @@ fn the_marks_stand_apart_by_distance_and_hue() {
         let close = Some((ColorToken::Line, step, color));
         assert!(!marks_apart(colors(close)), "{case}");
     }
+    for outline in [ColorToken::Border, ColorToken::SelectedOptionEdge] {
+        assert!(
+            marks_apart(colors(Some((outline, 0, paper)))),
+            "paper may lie close to {outline:?}"
+        );
+        assert!(
+            !marks_apart(colors(Some((outline, 0, live)))),
+            "and live may not"
+        );
+    }
     let unseen = Color { a: 0, ..live };
     assert!(
         marks_apart(colors(Some((ColorToken::ListRule, 0, unseen)))),

@@ -9,7 +9,7 @@ use achart_view::{ControlId, Shape, Target};
 
 use super::{
     Answer, Answered, CANCEL_BUTTON, CONFIRM_BUTTON, Confirm, ConfirmId, ConfirmStyle, DialogError,
-    DialogPart, DialogResponse, Dialogs, MAX_WIDTH, OK_BUTTON, SLACK,
+    DialogPart, DialogResponse, Dialogs, MAX_WIDTH, OK_BUTTON, SLACK, SURFACE_STEP,
 };
 use crate::LogicalSize;
 use crate::trust::Screen;
@@ -142,13 +142,34 @@ fn filled(screen: &Screen, color: ColorToken) -> Vec<Rect> {
         .into_iter()
         .filter_map(|command| match command {
             Command::FillRects {
-                color: Paint::Token(token),
+                color: Paint::Raised(token, SURFACE_STEP),
                 rects,
             } if *token == color => Some(rects.clone()),
             Command::FillTriangles {
-                color: Paint::Token(token),
+                color: Paint::Raised(token, SURFACE_STEP),
                 triangles,
             } if *token == color => Some(vec![bounds(triangles.as_flattened())]),
+            Command::FillRects { .. }
+            | Command::FillTriangles { .. }
+            | Command::Segments { .. }
+            | Command::Polyline { .. }
+            | Command::StrokeRects { .. }
+            | Command::Text { .. }
+            | Command::Shadow { .. }
+            | Command::Clip { .. } => None,
+        })
+        .flatten()
+        .collect()
+}
+
+/// The cards of `screen`: the fills in the dialog's own surface.
+fn cards(screen: &Screen) -> Vec<Rect> {
+    leaves(&screen.commands)
+        .into_iter()
+        .filter_map(|command| match command {
+            Command::FillRects { color, rects } if *color == Paint::Surface(SURFACE_STEP) => {
+                Some(rects.clone())
+            }
             Command::FillRects { .. }
             | Command::FillTriangles { .. }
             | Command::Segments { .. }
@@ -181,11 +202,13 @@ fn outlined(screen: &Screen, color: ColorToken) -> Vec<Rect> {
     let mut rects = Vec::new();
     for command in leaves(&screen.commands) {
         match command {
-            Command::StrokeRects { stroke, rects: rs } if stroke.color == Paint::Token(color) => {
+            Command::StrokeRects { stroke, rects: rs }
+                if stroke.color == Paint::Raised(color, SURFACE_STEP) =>
+            {
                 rects.extend(rs.iter().copied());
             }
             Command::Polyline { stroke, points }
-                if stroke.color == Paint::Token(color) && !points.is_empty() =>
+                if stroke.color == Paint::Raised(color, SURFACE_STEP) && !points.is_empty() =>
             {
                 rects.push(bounds(points));
             }
@@ -224,7 +247,7 @@ fn text_colors(screen: &Screen, label: &str) -> Vec<ColorToken> {
         .filter_map(|command| match command {
             Command::Text {
                 content,
-                color: Paint::Token(token),
+                color: Paint::Raised(token, SURFACE_STEP),
                 ..
             } if content == label => Some(*token),
             Command::FillRects { .. }
@@ -442,9 +465,7 @@ fn a_dialog_sits_centred_on_a_surface_over_the_scrim() {
         }],
         "the scrim covers the window"
     );
-    let card = *filled(&screen, ColorToken::Surface3)
-        .first()
-        .expect("a surface-3 card");
+    let card = *cards(&screen).first().expect("a surface-3 card");
     assert!((card.width - MAX_WIDTH).abs() < 0.01, "{card:?}");
     // Its corner is on a whole pixel, up to half of one from the exact middle.
     assert!((card.x + card.width / 2.0 - 400.0).abs() <= 0.5, "{card:?}");
@@ -503,13 +524,9 @@ fn a_dialog_is_visually_distinct_from_a_trust_screen() {
         .confirm(confirm(ConfirmStyle::Normal))
         .expect("queued");
     let dialog_screen = draw(&dialogs);
-    let card = *filled(&dialog_screen, ColorToken::Surface3)
+    let card = *cards(&dialog_screen)
         .first()
-        .expect("dialog uses Surface3");
-    assert!(
-        filled(&dialog_screen, ColorToken::Surface1).is_empty(),
-        "dialog never uses Surface1 as trust screens do"
-    );
+        .expect("a card on the dialog's own surface");
     assert!(
         !filled(&dialog_screen, ColorToken::Scrim).is_empty(),
         "dialog sits over the scrim"
@@ -536,11 +553,7 @@ fn a_wider_focus_ring_leaves_card_and_buttons_in_place() {
     };
     let narrow = draw_with("2");
     let wide = draw_with("5");
-    assert_eq!(
-        filled(&narrow, ColorToken::Surface3),
-        filled(&wide, ColorToken::Surface3),
-        "card rect doesn't move"
-    );
+    assert_eq!(cards(&narrow), cards(&wide), "card rect doesn't move");
     assert_eq!(
         rect_of(&narrow, CANCEL_BUTTON),
         rect_of(&wide, CANCEL_BUTTON),
@@ -556,7 +569,7 @@ fn a_wider_focus_ring_leaves_card_and_buttons_in_place() {
         vec![rect_of(&wide, CONFIRM_BUTTON)],
         "drawn commands stay aligned with button hit rects at wider ring"
     );
-    let card = *filled(&wide, ColorToken::Surface3).first().expect("a card");
+    let card = *cards(&wide).first().expect("a card");
     let action = rect_of(&wide, CONFIRM_BUTTON);
     let padding = Theme::default().length(LengthToken::LargeSpace);
     assert!(
@@ -574,9 +587,7 @@ fn a_narrow_window_narrows_the_dialog_and_wraps_its_text() {
     let size = LogicalSize::new(300, 600);
     let screen = dialogs.draw(&Theme::default(), size, measure());
     let margin = Theme::default().length(LengthToken::LargeSpace);
-    let card = *filled(&screen, ColorToken::Surface3)
-        .first()
-        .expect("a card");
+    let card = *cards(&screen).first().expect("a card");
     assert!((card.x - margin).abs() < 0.01, "{card:?}");
     assert!(
         (card.width - (300.0 - 2.0 * margin)).abs() < 0.01,
@@ -905,9 +916,7 @@ fn non_primary_pointer_wheel_and_stray_releases_do_nothing() {
         .confirm(confirm(ConfirmStyle::Normal))
         .expect("queued");
     let on_button = center_of(&draw(&dialogs), CONFIRM_BUTTON);
-    let card = *filled(&draw(&dialogs), ColorToken::Surface3)
-        .first()
-        .expect("a card");
+    let card = *cards(&draw(&dialogs)).first().expect("a card");
     let nothing = [
         press(Point::new(card.x + 2.0, card.y + 2.0)),
         release(Point::new(card.x + 2.0, card.y + 2.0)),
@@ -1229,9 +1238,7 @@ fn wide_button_labels_stack_vertically_inside_the_dialog_card() {
         .expect("queued");
     let screen = draw(&wide);
     assert_eq!(controls(&screen), [CANCEL_BUTTON, CONFIRM_BUTTON]);
-    let card = *filled(&screen, ColorToken::Surface3)
-        .first()
-        .expect("a card");
+    let card = *cards(&screen).first().expect("a card");
     assert!((card.width - MAX_WIDTH).abs() < 0.01, "{card:?}");
     let cancel = rect_of(&screen, CANCEL_BUTTON);
     let action = rect_of(&screen, CONFIRM_BUTTON);
@@ -1307,9 +1314,7 @@ fn large_text_scale_stacks_overflowing_buttons_and_stays_clickable() {
             [CANCEL_BUTTON, CONFIRM_BUTTON],
             "TextScale {scale} fits and renders both buttons"
         );
-        let card = *filled(&screen, ColorToken::Surface3)
-            .first()
-            .expect("a card");
+        let card = *cards(&screen).first().expect("a card");
         assert!(
             card.width <= MAX_WIDTH + 0.01,
             "TextScale {scale}: {card:?}"
@@ -1366,7 +1371,7 @@ fn a_window_too_small_shows_a_readable_note_on_surface3() {
         width: 800.0,
         height: 12.0 + 2.0 * margin,
     };
-    assert_eq!(filled(&screen, ColorToken::Surface3), vec![card]);
+    assert_eq!(cards(&screen), vec![card]);
     assert_eq!(outlined(&screen, ColorToken::Border).len(), 1);
     // With Halves, 12 px text has ascent 9 px, so baseline sits at top + 9 inside card.
     let origin = *text_origins(&screen, note_text).first().expect("note");
@@ -1382,7 +1387,7 @@ fn a_window_too_small_shows_a_readable_note_on_surface3() {
         width: 800.0,
         height: 20.0,
     };
-    assert_eq!(filled(&shorter, ColorToken::Surface3), vec![short_card]);
+    assert_eq!(cards(&shorter), vec![short_card]);
     let short_origin = *text_origins(&shorter, note_text).first().expect("note");
     assert!((short_origin.y - 13.0).abs() < 0.01, "{short_origin:?}");
     assert!(short_origin.y >= short_card.y && short_origin.y <= short_card.y + short_card.height);

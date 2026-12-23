@@ -15,7 +15,7 @@ use achart_draw::{Color, Command, Paint, Point, Rect};
 use achart_host::manifest::Permission;
 use achart_view::{ControlId, Shape, Target};
 
-use super::super::super::layout::Screen;
+use super::super::super::layout::{SURFACE_STEP, Screen};
 use super::super::super::mark::TrustMark;
 use super::super::super::tests::{Halves, bounds};
 use super::super::tests::{bundled, dependent, four_rows, later};
@@ -360,8 +360,11 @@ fn fan_text(color: Paint, triangles: &[[Point; 3]]) -> String {
 
 fn paint(paint: Paint) -> String {
     match paint {
-        Paint::Token(token) => format!("{token:?}"),
-        Paint::Color(_) | Paint::Surface(_) | Paint::Raised(_, _) => format!("{paint:?}"),
+        // Everything is on the panel's step, so only another step is worth a line in the tables.
+        Paint::Raised(token, SURFACE_STEP) => format!("{token:?}"),
+        Paint::Token(_) | Paint::Color(_) | Paint::Surface(_) | Paint::Raised(_, _) => {
+            format!("{paint:?}")
+        }
     }
 }
 

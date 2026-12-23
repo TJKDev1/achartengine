@@ -17,7 +17,7 @@ use achart_core::Setting;
 use achart_draw::input::{Input, Key as KeyName, KeyState, NamedKey, TextEvent};
 use achart_draw::text::Measure;
 use achart_draw::theme::{ColorToken, LengthToken, Lengths, Theme};
-use achart_draw::{Color, Command, Paint, Point, Rect};
+use achart_draw::{Color, Command, Paint, Point, Rect, raise};
 use achart_host::{FormEntry, SettingsForm, Source, TargetState};
 use achart_ui::{
     Area, Axis, CardPlace, CheckLook, Checkbox, Choices, Dot, FieldLook, Gap, Grid, Handler, Key,
@@ -26,7 +26,7 @@ use achart_ui::{
 
 use crate::LogicalSize;
 use crate::host::{LayerTarget, TargetScope, Variant};
-use crate::trust::{fill, outline, panel_rect, translated};
+use crate::trust::{SURFACE_STEP, fill, outline, panel_rect, translated};
 
 pub use picker::{ColourPicker, PickerColours, PickerFrame, PickerResponse};
 
@@ -176,6 +176,19 @@ enum Chrome {
     Page,
 }
 
+impl Chrome {
+    /// The step of the ladder of surfaces the fields are on.
+    const fn step(self) -> u8 {
+        match self {
+            Self::Panel => SURFACE_STEP,
+            Self::Page => Theme::BACKGROUND_STEP,
+        }
+    }
+}
+
+/// The step of the ladder of surfaces an open dropdown's list is on.
+const POPOVER_STEP: u8 = 2;
+
 /// What a form's widgets send.
 #[derive(Clone, Debug, PartialEq)]
 enum Message<'f> {
@@ -250,10 +263,11 @@ impl SettingsScreen {
         let panel = panel_rect(theme, size);
         let places = (inside(theme, panel), panel);
         let mut frame = self.draw_widgets(context, theme, places, measure);
-        let behind = [
-            fill(panel, ColorToken::Surface1),
+        let mut behind = [
+            fill(panel, Paint::Surface(0)),
             outline(panel, ColorToken::Border),
         ];
+        raise(&mut behind, SURFACE_STEP);
         frame.commands.splice(0..0, behind);
         frame
     }
@@ -322,7 +336,9 @@ impl SettingsScreen {
             },
             commands: frame.commands,
         }];
-        if let Some(popover) = frame.popover {
+        raise(&mut commands, self.kept.chrome.step());
+        if let Some(mut popover) = frame.popover {
+            raise(&mut popover.commands, POPOVER_STEP);
             commands.extend(translated(popover.commands, self.origin.0, self.origin.1));
         }
         let mut text_area = frame.text_area.map(|area| TextArea {

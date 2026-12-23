@@ -21,7 +21,7 @@ use super::{
 use crate::LogicalSize;
 use crate::host::{LayerTarget, TargetScope, Variant};
 use crate::trust::panel_rect;
-use crate::trust::tests::{measure, outside_the_column_of};
+use crate::trust::tests::{measure, on_panel, outside_the_column_of};
 
 fn field(name: &str, label: &str, kind: FieldKind, importance: Importance) -> Field {
     Field {
@@ -1196,6 +1196,50 @@ fn primary_fields_come_first_then_each_section_under_its_name() {
     assert!(Some(*divider) < y_of("Style"));
 }
 
+/// The steps the outlines in `color.border` are drawn on, or 0 for one on the frame's own.
+fn border_steps(frame: &super::FormFrame) -> Vec<u8> {
+    let mut steps: Vec<u8> = leaves(&frame.commands)
+        .into_iter()
+        .filter_map(|command| match command {
+            Command::Polyline { stroke, .. } | Command::StrokeRects { stroke, .. } => {
+                match stroke.color {
+                    Paint::Token(ColorToken::Border) => Some(0),
+                    Paint::Raised(ColorToken::Border, step) => Some(step),
+                    Paint::Token(_) | Paint::Raised(..) | Paint::Color(_) | Paint::Surface(_) => {
+                        None
+                    }
+                }
+            }
+            Command::FillRects { .. }
+            | Command::FillTriangles { .. }
+            | Command::Segments { .. }
+            | Command::Text { .. }
+            | Command::Shadow { .. }
+            | Command::Clip { .. } => None,
+        })
+        .collect();
+    steps.sort_unstable();
+    steps.dedup();
+    steps
+}
+
+#[test]
+fn a_form_and_its_lists_follow_the_surface_under_them() {
+    let mut app = App::new();
+    let panel = app.draw();
+    assert!(has_fill(&panel.commands, Paint::Surface(1)), "the panel");
+    assert_eq!(border_steps(&panel), [1], "its fields");
+    app.click(control("source"));
+    let open = app.draw();
+    assert!(has_fill(&open.commands, Paint::Surface(2)), "the list");
+    assert_eq!(border_steps(&open), [1, 2], "the fields and the list");
+
+    let form = SettingsForm::new(&app.schema, &app.settings, app.input.as_ref());
+    let mut screen = SettingsScreen::new();
+    let page = screen.draw_in(&plain(&form), &app.theme, PAGE, measure());
+    assert_eq!(border_steps(&page), [0], "an app's page is the background");
+}
+
 #[test]
 fn a_form_of_primary_fields_shows_no_section_names() {
     let mut app = App::new();
@@ -1319,7 +1363,7 @@ fn a_dot_sits_before_its_control_in_the_middle_of_the_row() {
 fn a_dot_on_a_field_that_doesnt_apply_is_faint_and_still_opens_its_card() {
     let mut app = App::new();
     app.settings = Settings::new().with("width", 1.0);
-    let faint = Paint::Token(ColorToken::TextFaint);
+    let faint = on_panel(ColorToken::TextFaint);
     assert!(has_fill(&app.draw().commands, faint));
     app.settings = app.settings.clone().with("bands", true);
     assert!(!has_fill(&app.draw().commands, faint), "it applies now");
@@ -1807,7 +1851,7 @@ fn colour_and_line_style_fields_accept_oklch_engine_tokens_and_own_plugin_tokens
         .screen
         .draw(&plain(&form), &app.theme, window(), measure());
     assert!(
-        has_fill(&drawn.commands, Paint::Token(ColorToken::Series2)),
+        has_fill(&drawn.commands, on_panel(ColorToken::Series2)),
         "swatch renders colour token paint"
     );
 

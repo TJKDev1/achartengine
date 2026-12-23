@@ -84,9 +84,13 @@ const ON_FILLS: [(ColorToken, ColorToken, f64); 8] = [
 /// The text of the title bar, on the chrome.
 const ON_CHROME: [ColorToken; 2] = [ColorToken::Text, ColorToken::TextMuted];
 
-/// The surfaces the command palette draws its text on, on step 1 as trust screens sit on
-/// `color.surface-1` (ADR 0075).
-const ON_PALETTE: [ColorToken; 2] = [ColorToken::PaletteSurface, ColorToken::PaletteSelectedRow];
+/// The command palette's text and outlines on its own surface, which may be no step of the ladder,
+/// and its text on a selected row. It is on step 1, as trust screens are (ADR 0075).
+const ON_PALETTE: [(ColorToken, ColorToken, f64); 3] = [
+    (ColorToken::PaletteText, ColorToken::PaletteSurface, 4.5),
+    (ColorToken::PaletteText, ColorToken::PaletteSelectedRow, 4.5),
+    (ColorToken::Border, ColorToken::PaletteSurface, 3.0),
+];
 
 /// One measurement of the check.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -153,12 +157,12 @@ pub(super) fn pairs() -> Vec<Pair> {
             minimum: 4.5,
         });
     }
-    for back in ON_PALETTE {
+    for (front, back, minimum) in ON_PALETTE {
         pairs.push(Pair {
-            front: ColorToken::PaletteText,
+            front,
             back,
             step: 1,
-            minimum: 4.5,
+            minimum,
         });
     }
     pairs
@@ -244,6 +248,9 @@ const COLOURFUL: f64 = 0.04;
 /// each other and from every visible colour on steps 0 to 3, and a colourful live mark at least
 /// [`LEAST_MARK_HUE`] from every colourful hue (ADR 0061). A grey live mark has no hue to
 /// compare. `color` gives a token's colour on a step.
+///
+/// Paper may lie close to a control's outline. Both are greys between the surfaces and the text,
+/// where an outline at 3 to 1 leaves no room for a third, and paper is a filled, labelled mark.
 pub(super) fn marks_apart(color: impl Fn(ColorToken, u8) -> Color) -> bool {
     let live = color(ColorToken::Live, 0).to_oklab();
     let paper = color(ColorToken::Paper, 0).to_oklab();
@@ -262,7 +269,8 @@ pub(super) fn marks_apart(color: impl Fn(ColorToken, u8) -> Color) -> bool {
                 continue;
             }
             let other = raw.to_oklab();
-            if !far(live, other) || !far(paper, other) {
+            let outline = matches!(token, ColorToken::Border | ColorToken::SelectedOptionEdge);
+            if !far(live, other) || (!outline && !far(paper, other)) {
                 return false;
             }
             if let Some(live_lch) = live_hue {
@@ -304,7 +312,7 @@ pub(super) fn ladder(table: &TokenMap<Resolved>) -> Vec<Warning> {
     let color = |step| color_or_black(table, ColorToken::surface(step));
     let canvas = color(0);
     let mut warnings = Vec::new();
-    for step in 1..=Theme::TOP_STEP + 1 {
+    for step in 1..=Theme::LAST_STEP {
         let under = over(color(step - 1), canvas).to_oklab();
         if too_close(distance(under, over(color(step), canvas).to_oklab())) {
             warnings.push(Warning::FlatLadder { step });

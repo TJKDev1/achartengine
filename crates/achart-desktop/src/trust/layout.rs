@@ -11,7 +11,7 @@ use achart_draw::input::WheelDelta;
 use achart_draw::semantic::{Node, Role};
 use achart_draw::text::{Measure, Run};
 use achart_draw::theme::{ColorToken, FontToken, LengthToken, Lengths, Theme, WeightToken};
-use achart_draw::{Command, Dash, Length, Paint, Point, Rect, Stroke};
+use achart_draw::{Command, Dash, Length, Paint, Point, Rect, Stroke, raise};
 use achart_ui::{Area, CheckLook, Checkbox, Gap, Handler, Key, Stack, TextStyle, Ui, Widget};
 use achart_view::{ControlId, HitShape, Shape, Target, hit_test};
 
@@ -20,6 +20,8 @@ use crate::LogicalSize;
 
 /// The widest a panel gets, in pixels.
 const MAX_PANEL_WIDTH: f32 = 640.0;
+/// The step of the ladder of surfaces a trust screen is on.
+pub(crate) const SURFACE_STEP: u8 = 1;
 /// The widest a card gets, in pixels.
 const MAX_CARD_WIDTH: f32 = 470.0;
 /// How many pixels a notch of the mouse wheel scrolls.
@@ -443,6 +445,7 @@ impl<'t> Panel<'t> {
         if self.is_card {
             drawn.commands.extend(self.card_lines(&footer));
         }
+        raise(&mut drawn.commands, SURFACE_STEP);
         Screen {
             commands: drawn.commands,
             controls: drawn
@@ -777,6 +780,7 @@ impl<'t> Panel<'t> {
             controls: Vec::new(),
         };
         drawn.place(&laid, Point::new(self.frame.x, self.frame.y));
+        raise(&mut drawn.commands, SURFACE_STEP);
         Screen {
             commands: drawn.commands,
             controls: Vec::new(),
@@ -1082,9 +1086,9 @@ pub(crate) fn scroll_by(scroll: &mut f32, delta: WheelDelta, max: f32) -> bool {
     changed
 }
 
-pub(crate) fn fill(rect: Rect, color: ColorToken) -> Command {
+pub(crate) fn fill(rect: Rect, color: impl Into<Paint>) -> Command {
     Command::FillRects {
-        color: Paint::Token(color),
+        color: color.into(),
         rects: vec![rect],
     }
 }

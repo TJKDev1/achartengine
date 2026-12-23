@@ -4,13 +4,13 @@ use achart_draw::input::{
     WheelDelta, WheelEvent,
 };
 use achart_draw::theme::{ColorToken, Mode, Theme};
-use achart_draw::{Color, Command, Oklch, Paint, Point};
+use achart_draw::{Color, Command, Oklch, Point};
 use achart_host::Grants;
 use achart_host::manifest::{Orders, Permission};
 use achart_view::ControlId;
 
 use super::super::layout::tests::{
-    all_tokens, assert_draws_trust_mark, center_of, measure, outside_the_column, texts,
+    all_tokens, assert_draws_trust_mark, center_of, measure, on_panel, outside_the_column, texts,
 };
 use super::super::mark::TrustMark;
 use super::{
@@ -787,7 +787,7 @@ fn each_row_shows_its_choice_in_words_and_a_filled_box_when_on() {
         .iter()
         .filter(|command| {
             matches!(command, Command::FillTriangles { color, .. }
-                if *color == Paint::Token(ColorToken::Accent))
+                if *color == on_panel(ColorToken::Accent))
         })
         .count();
     assert_eq!(filled, 3, "two boxes that are on, and the Install button");
