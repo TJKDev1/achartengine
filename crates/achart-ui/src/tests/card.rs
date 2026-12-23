@@ -12,7 +12,7 @@ use crate::testing::{
     HalfEm, Message, commit, key, lengths, moved, pointer, press, release, right_press, touch,
     wheel,
 };
-use crate::{Card, CardClosed, CardFrame, CardPlace, CardResponse, Key, Widget};
+use crate::{Card, CardClosed, CardFrame, CardPlace, CardResponse, Key, MenuItem, Widget};
 
 const ROOM: Rect = Rect {
     x: 0.0,
@@ -136,6 +136,8 @@ fn a_card_acts_on_events_where_it_is_drawn() {
     assert_eq!(card.ui().focus(), Some(Key(1)));
     input(&mut card, &moved(113.0, 87.0));
     assert_eq!(card.ui().hovered(), Some(Key(1)));
+    input(&mut card, &moved(113.0, 118.0));
+    assert_eq!(card.ui().hovered(), Some(Key(2)), "28 further down");
     for phase in [TouchPhase::Started, TouchPhase::Ended] {
         let did = input(&mut card, &touch(phase, 1, 113.0, 87.0));
         let sent = usize::from(phase == TouchPhase::Ended);
@@ -186,6 +188,55 @@ fn a_list_in_a_low_card_opens_upwards() {
         [Message::Chose(1)],
         "where it is drawn"
     );
+}
+
+#[test]
+fn a_menu_in_a_card_stays_in_the_room() {
+    let build = || {
+        let action = MenuItem::action("A long name for this", Message::Pressed(1));
+        Widget::menu_button(Key(1), "Go", vec![action])
+    };
+    let (lengths, measure) = (lengths(), HalfEm::default());
+    // Near the right edge, where the menu is wider than what is left.
+    let place = CardPlace {
+        anchor: rect(250.0, 50.0, 40.0, 20.0),
+        room: ROOM,
+    };
+    let mut card = Card::new();
+    let frame = card.view(&build(), place, &lengths, &measure);
+    let at = (frame.rect.x + 14.0, frame.rect.y + 14.0);
+    card.input(&build(), &press(at.0, at.1), &lengths, &measure);
+    let frame = card.view(&build(), place, &lengths, &measure);
+    let Some(Command::Clip { offset, rect, .. }) = frame.commands.last() else {
+        panic!("the menu: {:?}", frame.commands);
+    };
+    let right = frame.rect.x + frame.rect.width - 12.0;
+    let menu_right = offset.x + rect.x + rect.width;
+    assert!(
+        (menu_right - right).abs() < 0.01,
+        "{menu_right} is from its button's right, {right}"
+    );
+}
+
+#[test]
+fn the_wheel_scrolls_what_is_under_it_in_a_card() {
+    let build = || {
+        let buttons = vec![
+            Widget::button(Key(1), "Go", Message::Pressed(1)),
+            Widget::button(Key(2), "Go", Message::Pressed(2)),
+        ];
+        Widget::scroll(Key(9), 20.0, Widget::column(buttons))
+    };
+    let (lengths, measure) = (lengths(), HalfEm::default());
+    let place = CardPlace {
+        anchor: rect(100.0, 50.0, 40.0, 20.0),
+        room: ROOM,
+    };
+    let mut card = Card::new();
+    let before = card.view(&build(), place, &lengths, &measure);
+    card.input(&build(), &wheel(115.0, 90.0, -1.0), &lengths, &measure);
+    let after = card.view(&build(), place, &lengths, &measure);
+    assert_ne!(before.commands, after.commands);
 }
 
 #[test]
