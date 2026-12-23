@@ -417,6 +417,20 @@ fn a_gap_in_time_under_the_legend_covers_no_bars_beside_it() {
 }
 
 #[test]
+fn a_bar_is_as_wide_as_the_bars_around_the_legend_s_end() {
+    // The first and the last three bars are a pixel apart, and the others 54. The legend and the
+    // gap after it end at pixel 164. The bar at pixel 187 starts left of that, and the next one, at
+    // 242, doesn't.
+    let middle = (40..=320).step_by(40);
+    let times: Vec<i64> = (0..3).chain(middle).chain(398..=400).collect();
+    let (top, _) = peak_and_legend_end(&times, 10.0, 10.0, 5);
+    assert_eq!(top.x.round(), 187.0);
+    assert!(top.y > 24.0, "it reaches under the legend: {top:?}");
+    let (top, _) = peak_and_legend_end(&times, 10.0, 10.0, 6);
+    assert_eq!(top.y, 24.0, "the next bar: {top:?}");
+}
+
+#[test]
 fn a_bar_reaching_under_the_legend_from_the_next_session_is_covered() {
     // The rows at 0 to 11 µs, in sessions that leave out 100 µs after the third.
     let mut points: Vec<_> = (0..3).map(|row| (row * 1000, 10.0)).collect();
