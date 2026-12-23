@@ -1,6 +1,6 @@
 # 0026: Secrets in a plugin's requests
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0104](0104-where-a-plugins-keys-go.md) (the Sign use no longer gives the key form, and the host checks each call against the servers and kind the plugin declared and the user approved for it)
 - Date: 2026-12-03
 - Issue: #165
 
