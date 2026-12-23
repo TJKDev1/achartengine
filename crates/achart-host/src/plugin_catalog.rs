@@ -3,16 +3,14 @@
 use achart_abi::catalog::Entry;
 use achart_abi::manifest::Permission;
 use achart_abi::settings_schema::{GroupRole, Problem};
-use achart_abi::{
-    Response, Settings, SettingsSchema, encode_init, encode_init_catalog, encode_update,
-};
-use achart_core::{Context, Licence, NodeError, Rng, Timestamp};
-use alloc::format;
+use achart_abi::{Response, Settings, SettingsSchema, encode_init, encode_init_catalog};
+use achart_core::{NodeError, Timestamp};
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
 use crate::node::{exchange, node_error};
+use crate::portless::{Portless, wrong_answer};
 use crate::{NodeLink, Plugin};
 
 /// A source's catalog: an instance of the plugin outside the graph that lists and searches what
@@ -31,15 +29,7 @@ use crate::{NodeLink, Plugin};
 /// it and opens it again the next time its picker opens.
 #[derive(Debug)]
 pub struct PluginCatalog<P> {
-    plugin: P,
-    /// Fuel for each request.
-    fuel: u64,
-    link: NodeLink,
-    rng: Rng,
-    /// Whether the catalog has had an update, so the next isn't its first.
-    updated: bool,
-    /// Why the catalog failed, if it did.
-    failed: Option<NodeError>,
+    instance: Portless<P>,
 }
 
 impl<P: Plugin> PluginCatalog<P> {
@@ -99,42 +89,15 @@ impl<P: Plugin> PluginCatalog<P> {
             | Response::SeriesDrawn(_) => return Err(wrong_answer("Init", "its ports")),
         }
         let request = encode_init_catalog(settings).map_err(|error| node_error(&error))?;
-        let read_licence = link.read_licence();
-        // A catalog reads no rows, so it may send what it holds anywhere.
-        read_licence.set(Some(Licence::default()));
-        let (response, _spent) = exchange(&mut plugin, fuel, &request);
-        read_licence.set(None);
-        match response? {
-            Response::Ports { inputs, outputs } if inputs.is_empty() && outputs.is_empty() => {
-                Ok(Self {
-                    plugin,
-                    fuel,
-                    link,
-                    rng: Rng::new(seed),
-                    updated: false,
-                    failed: None,
-                })
-            }
-            Response::Ports { .. } => Err(NodeError {
-                message: "a catalog has no ports, but the plugin declared some".into(),
-            }),
-            Response::Error(message) => Err(NodeError { message }),
-            Response::Changes { .. }
-            | Response::Outputs(_)
-            | Response::Created(_)
-            | Response::Dragged(_)
-            | Response::Drawn(_)
-            | Response::Bound(_)
-            | Response::Fed
-            | Response::SeriesDrawn(_) => Err(wrong_answer("InitCatalog", "no ports")),
-        }
+        let instance = Portless::open(plugin, ("InitCatalog", &request), fuel, seed, link)?;
+        Ok(Self { instance })
     }
 
     /// Whether a request or the result of a host call waits for the catalog, so the app should
     /// [`update`](Self::update) it. A catalog that failed waits for nothing.
     #[must_use]
     pub fn has_work(&self) -> bool {
-        self.failed.is_none() && self.link.has_results()
+        self.instance.has_work()
     }
 
     /// Runs the catalog with what waits for it, at `now`, the time the host steps it at. The
@@ -147,17 +110,7 @@ impl<P: Plugin> PluginCatalog<P> {
     /// changes for no outputs. The catalog then fails the requests it hasn't answered with
     /// that, and every later update fails with it too.
     pub fn update(&mut self, now: Timestamp) -> Result<(), NodeError> {
-        if let Some(failed) = &self.failed {
-            return Err(failed.clone());
-        }
-        let outcome = self.run(now);
-        if let Err(error) = &outcome {
-            self.link
-                .inbox()
-                .fail_all(&format!("the catalog failed: {}", error.message));
-            self.failed = Some(error.clone());
-        }
-        outcome
+        self.instance.update(now)
     }
 
     /// The permissions whose absence made the host refuse a call of the catalog since the app's
@@ -172,52 +125,13 @@ impl<P: Plugin> PluginCatalog<P> {
     /// at most 16.
     #[must_use]
     pub fn refused_permissions(&self) -> Vec<Permission> {
-        self.link.inbox().refused_permissions()
+        self.link().inbox().refused_permissions()
     }
 
     /// The link of the catalog's services.
     #[must_use]
     pub fn link(&self) -> &NodeLink {
-        &self.link
-    }
-
-    fn run(&mut self, now: Timestamp) -> Result<(), NodeError> {
-        let results = self.link.take_results();
-        let mut context = Context::new(now, &mut self.rng, !self.updated);
-        let request =
-            encode_update(&mut context, &[], &results).map_err(|error| node_error(&error))?;
-        let read_licence = self.link.read_licence();
-        read_licence.set(Some(Licence::default()));
-        let (response, _spent) = {
-            let _step = self.link.enter_step(now);
-            exchange(&mut self.plugin, self.fuel, &request)
-        };
-        read_licence.set(None);
-        match response? {
-            Response::Changes { outputs, rng, .. } if outputs.is_empty() => {
-                self.rng = rng;
-                self.updated = true;
-                Ok(())
-            }
-            Response::Changes { .. } => Err(NodeError {
-                message: "a catalog has no outputs, but the plugin answered with changes".into(),
-            }),
-            Response::Error(message) => Err(NodeError { message }),
-            Response::Ports { .. }
-            | Response::Outputs(_)
-            | Response::Created(_)
-            | Response::Dragged(_)
-            | Response::Drawn(_)
-            | Response::Bound(_)
-            | Response::Fed
-            | Response::SeriesDrawn(_) => Err(wrong_answer("Update", "changes")),
-        }
-    }
-}
-
-fn wrong_answer(request: &str, expected: &str) -> NodeError {
-    NodeError {
-        message: format!("the plugin answered {request} with something other than {expected}"),
+        self.instance.link()
     }
 }
 

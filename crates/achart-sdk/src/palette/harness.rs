@@ -338,6 +338,8 @@ impl NativeHost {
             | HostRequest::CommandState { .. }
             | HostRequest::CommandAvailability { .. }
             | HostRequest::ConnectionState(_)
+            | HostRequest::QuotedEntries
+            | HostRequest::ReportQuotes { .. }
             | HostRequest::WriteClipboard { .. } => HostResponse::Error(HostError {
                 kind: ErrorKind::Denied,
                 message: "this host call isn't allowed in a palette provider".into(),

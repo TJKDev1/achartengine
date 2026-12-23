@@ -840,11 +840,34 @@ fn abi_11_numbers_every_host_call_and_answer_once() {
         super::COMMAND_AVAILABILITY,
         super::CONNECTION_STATE,
         crate::shell::call::SET_ACTIVE_TOOL,
+        super::QUOTED_ENTRIES,
+        super::REPORT_QUOTES,
     ]);
     calls.sort_unstable();
-    assert_eq!(calls, (0..=39).collect::<Vec<u64>>(), "host calls");
+    assert_eq!(calls, (0..=41).collect::<Vec<u64>>(), "host calls");
     let answers = [super::DONE, super::PENDING, super::ERROR, super::VALUE];
     assert_eq!(answers, [0, 1, 2, 3], "answers");
+}
+
+#[test]
+fn the_quotes_calls_layouts_are_fixed() {
+    let entries = HostRequest::QuotedEntries;
+    assert_eq!(entries.encode().unwrap(), [0x91, 40]);
+    assert_eq!(HostRequest::decode(&[0x91, 40]), Ok(entries.clone()));
+    assert_eq!(entries.secrets(), None, "it carries no secrets");
+    let report = HostRequest::ReportQuotes { report: b"ab" };
+    let bytes = [0x92, 41, 0xc4, 2, b'a', b'b'];
+    assert_eq!(report.encode().unwrap(), bytes);
+    assert_eq!(HostRequest::decode(&bytes), Ok(report.clone()));
+    assert_eq!(report.secrets(), None, "it carries no secrets");
+    assert_malformed(&[
+        (
+            &[0x92, 40, 0],
+            "a quoted entries call: an array of 1 at byte 0",
+        ),
+        (&[0x91, 41], "a report quotes call: an array of 2 at byte 0"),
+        (&[0x92, 41, 0], "a report of quotes: a bin at byte 2"),
+    ]);
 }
 
 #[test]

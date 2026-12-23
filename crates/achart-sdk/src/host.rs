@@ -211,7 +211,10 @@ fn start<T>(request: &HostRequest<'_>) -> Result<Token<T>, HostError> {
 }
 
 /// Makes a call that needs I/O, notes that its results of `kind` will come, and returns its id.
-fn start_pending(request: &HostRequest<'_>, kind: results::Kind) -> Result<u64, HostError> {
+pub(crate) fn start_pending(
+    request: &HostRequest<'_>,
+    kind: results::Kind,
+) -> Result<u64, HostError> {
     match ask(request)? {
         HostResponse::Pending { id } => {
             results::wait_for(id, kind);
@@ -228,7 +231,7 @@ fn start_pending(request: &HostRequest<'_>, kind: results::Kind) -> Result<u64, 
 }
 
 /// Makes a call the host answers at once, with Done or a refusal.
-fn finish(request: &HostRequest<'_>) -> Result<(), HostError> {
+pub(crate) fn finish(request: &HostRequest<'_>) -> Result<(), HostError> {
     match ask(request)? {
         HostResponse::Done => Ok(()),
         HostResponse::Error(error) => Err(error),
@@ -266,7 +269,7 @@ fn ask(request: &HostRequest<'_>) -> Result<HostResponse, HostError> {
 
 /// Gives up on call `id`'s results: tells the host to forget the call, or, if it can't be
 /// told, throws the results away as they arrive.
-fn abandon(id: u64, kind: results::Kind) {
+pub(crate) fn abandon(id: u64, kind: results::Kind) {
     if results::stop_waiting(id) && !forget(id) {
         results::throw_away(id, kind);
     }
@@ -280,7 +283,7 @@ fn forget(id: u64) -> bool {
     send(&request).is_ok_and(|answer| HostResponse::decode(&answer) == Ok(HostResponse::Done))
 }
 
-fn malformed(message: String) -> HostError {
+pub(crate) fn malformed(message: String) -> HostError {
     HostError {
         kind: ErrorKind::Malformed,
         message,

@@ -1124,6 +1124,8 @@ fn apply_replay_store_effect(
         | HostRequest::CommandState { .. }
         | HostRequest::CommandAvailability { .. }
         | HostRequest::ConnectionState(_)
+        | HostRequest::QuotedEntries
+        | HostRequest::ReportQuotes { .. }
         | HostRequest::WriteClipboard { .. } => {}
     }
 }

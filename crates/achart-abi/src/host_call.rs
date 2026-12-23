@@ -37,6 +37,10 @@
 //! [`HostRequest::ConnectionState`] tells the host how a source's connection to its data
 //! stands, so the app's status bar can show it (ADR 0064).
 //!
+//! [`HostRequest::QuotedEntries`] takes the entries a source's quotes instance is to quote, whose
+//! call gets a result for each set, and [`HostRequest::ReportQuotes`] reports their prices
+//! (ADR 0102).
+//!
 //! [`HostRequest::MeasureText`] measures a run of text for a panel, and the host answers it at
 //! once with [`HostResponse::Value`], the one call that gets a value without a later Update
 //! (ADR 0063).
@@ -112,6 +116,11 @@ const WRITE_CLIPBOARD: u64 = 35;
 const COMMAND_AVAILABILITY: u64 = 37;
 /// Says how a source's connection stands (ADR 0064).
 const CONNECTION_STATE: u64 = 38;
+/// Takes the entries to quote, for a source's quotes instance (ADR 0102). It follows the
+/// shell's Set active tool call, 39.
+const QUOTED_ENTRIES: u64 = 40;
+/// Reports quotes, for a source's quotes instance (ADR 0102).
+const REPORT_QUOTES: u64 = 41;
 
 // The tags of `HostResponse`'s variants.
 const DONE: u64 = 0;
@@ -305,11 +314,25 @@ pub enum HostRequest<'a> {
         availability: Availability,
     },
     /// Reports whether the node is connected to its data source, such as an exchange's
-    /// WebSocket (ADR 0064). It needs no permission, and the host answers
+    /// WebSocket (ADR 0064). A source's quotes instance reports its own connection with it too
+    /// (ADR 0102). It needs no permission, and the host answers
     /// [`HostResponse::Done`]. Catalogs, palette instances and the shell are refused it. The
     /// host keeps the latest report until the next or until the node is rebuilt, and the shell
     /// shows it beside the charts the node is the source of.
     ConnectionState(ConnectionState),
+    /// Takes the entries a source's quotes instance is to quote (ADR 0102). The host answers
+    /// [`HostResponse::Pending`], and the call gets a result with the whole set each time it
+    /// changes, which [`decode_entries`](crate::quotes::decode_entries) reads. It needs no
+    /// permission, and only a quotes instance may make it, once, while it is built.
+    QuotedEntries,
+    /// Reports the prices of entries in the set (ADR 0102). The host answers
+    /// [`HostResponse::Done`] and keeps the latest answer for each entry of the set, and
+    /// drops those for other entries. It needs no permission, and only a quotes instance may
+    /// make it.
+    ReportQuotes {
+        /// A [`Report`](crate::quotes::Report), encoded.
+        report: &'a [u8],
+    },
     /// Puts `text` on the system clipboard in place of what it held, for a copy or a cut in a
     /// panel's text field (ADR 0009). The host takes it only while a panel handles an Input,
     /// with the `clipboard` permission, and while what the node read allows export. It answers
@@ -442,6 +465,13 @@ impl<'a> HostRequest<'a> {
                 writer.uint(CONNECTION_STATE);
                 writer.uint(state.tag());
             }
+            Self::QuotedEntries => write_bare(&mut writer, QUOTED_ENTRIES),
+            Self::ReportQuotes { report } => {
+                writer.array(2);
+                writer.uint(REPORT_QUOTES);
+                writer.bin_len(report.len());
+                writer.raw(report);
+            }
         }
         // The network calls each end with their secret uses.
         if let Some(secrets) = self.secrets() {
@@ -475,6 +505,8 @@ impl<'a> HostRequest<'a> {
             | Self::CommandState { .. }
             | Self::CommandAvailability { .. }
             | Self::ConnectionState(_)
+            | Self::QuotedEntries
+            | Self::ReportQuotes { .. }
             | Self::WriteClipboard { .. } => None,
         }
     }
@@ -587,6 +619,16 @@ impl<'a> HostRequest<'a> {
                     },
                 )?;
                 Self::ConnectionState(state)
+            }
+            QUOTED_ENTRIES => {
+                check_fields(fields, 1, "a quoted entries call: an array of 1")?;
+                Self::QuotedEntries
+            }
+            REPORT_QUOTES => {
+                check_fields(fields, 2, "a report quotes call: an array of 2")?;
+                Self::ReportQuotes {
+                    report: reader.bin("a report of quotes: a bin")?,
+                }
             }
             WRITE_CLIPBOARD => {
                 check_fields(fields, 2, "a clipboard write: an array of 2")?;

@@ -1,6 +1,7 @@
 # 0063: A panel is a graph node that also draws and takes input, and `achart-ui` gives panels their widgets
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0102](0102-quotes-from-a-source.md) (App data, a message with
+  bytes the app sets for a panel)
 - Date: 2026-12-12
 - Issue: #268
 - Depends on: #267 ([ADR 0062](0062-layered-settings-presets-and-sharing.md), PR #312)

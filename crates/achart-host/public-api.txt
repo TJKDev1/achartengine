@@ -37,6 +37,7 @@ pub use achart_host::catalog
 pub use achart_host::manifest
 pub use achart_host::palette
 pub use achart_host::panel
+pub use achart_host::quotes
 pub use achart_host::settings_schema
 pub use achart_host::shell
 pub use achart_host::tools
@@ -123,6 +124,8 @@ pub achart_host::HostCallKind::Http
 pub achart_host::HostCallKind::Invalid
 pub achart_host::HostCallKind::MeasureText
 pub achart_host::HostCallKind::Publish
+pub achart_host::HostCallKind::QuotedEntries
+pub achart_host::HostCallKind::ReportQuotes
 pub achart_host::HostCallKind::Respond
 pub achart_host::HostCallKind::Send
 pub achart_host::HostCallKind::Serve
@@ -1304,6 +1307,7 @@ pub struct achart_host::HostServices
 impl achart_host::HostServices
 pub fn achart_host::HostServices::for_catalog(self) -> Self
 pub fn achart_host::HostServices::for_palette(self) -> Self
+pub fn achart_host::HostServices::for_quotes(self) -> Self
 pub fn achart_host::HostServices::grants(&self) -> &achart_host::Grants
 pub fn achart_host::HostServices::link(&self) -> achart_host::NodeLink
 pub fn achart_host::HostServices::new(achart_host::Logs, achart_host::Grants) -> Self
@@ -1722,6 +1726,7 @@ pub fn achart_host::NodeLink::disarm(&self)
 pub fn achart_host::NodeLink::has_results(&self) -> bool
 pub fn achart_host::NodeLink::is_catalog(&self) -> bool
 pub fn achart_host::NodeLink::is_palette(&self) -> bool
+pub fn achart_host::NodeLink::is_quotes(&self) -> bool
 pub fn achart_host::NodeLink::is_recording(&self) -> bool
 pub fn achart_host::NodeLink::meter(&self) -> achart_host::Meter
 pub fn achart_host::NodeLink::received_licence(&self) -> achart_core::meta::Licence
@@ -1821,12 +1826,12 @@ pub fn achart_host::PluginCatalog<P>::update(&mut self, achart_core::column::Tim
 impl<P: core::fmt::Debug> core::fmt::Debug for achart_host::PluginCatalog<P>
 pub fn achart_host::PluginCatalog<P>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<P> core::marker::Forget for achart_host::PluginCatalog<P>
-impl<P> core::marker::Freeze for achart_host::PluginCatalog<P> where P: core::marker::Freeze
+impl<P> core::marker::Freeze for achart_host::PluginCatalog<P> where Portless<P>: core::marker::Freeze
 impl<P> core::marker::Move for achart_host::PluginCatalog<P>
 impl<P> !core::marker::Send for achart_host::PluginCatalog<P>
 impl<P> !core::marker::Sync for achart_host::PluginCatalog<P>
-impl<P> core::marker::Unpin for achart_host::PluginCatalog<P> where P: core::marker::Unpin
-impl<P> core::marker::UnsafeUnpin for achart_host::PluginCatalog<P> where P: core::marker::UnsafeUnpin
+impl<P> core::marker::Unpin for achart_host::PluginCatalog<P> where Portless<P>: core::marker::Unpin
+impl<P> core::marker::UnsafeUnpin for achart_host::PluginCatalog<P> where Portless<P>: core::marker::UnsafeUnpin
 impl<P> !core::panic::unwind_safe::RefUnwindSafe for achart_host::PluginCatalog<P>
 impl<P> !core::panic::unwind_safe::UnwindSafe for achart_host::PluginCatalog<P>
 pub struct achart_host::PluginCommands
@@ -1879,12 +1884,12 @@ pub fn achart_host::PluginPalette<P>::update(&mut self, achart_core::column::Tim
 impl<P: core::fmt::Debug> core::fmt::Debug for achart_host::PluginPalette<P>
 pub fn achart_host::PluginPalette<P>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<P> core::marker::Forget for achart_host::PluginPalette<P>
-impl<P> core::marker::Freeze for achart_host::PluginPalette<P> where P: core::marker::Freeze
+impl<P> core::marker::Freeze for achart_host::PluginPalette<P> where Portless<P>: core::marker::Freeze
 impl<P> core::marker::Move for achart_host::PluginPalette<P>
 impl<P> !core::marker::Send for achart_host::PluginPalette<P>
 impl<P> !core::marker::Sync for achart_host::PluginPalette<P>
-impl<P> core::marker::Unpin for achart_host::PluginPalette<P> where P: core::marker::Unpin
-impl<P> core::marker::UnsafeUnpin for achart_host::PluginPalette<P> where P: core::marker::UnsafeUnpin
+impl<P> core::marker::Unpin for achart_host::PluginPalette<P> where Portless<P>: core::marker::Unpin
+impl<P> core::marker::UnsafeUnpin for achart_host::PluginPalette<P> where Portless<P>: core::marker::UnsafeUnpin
 impl<P> !core::panic::unwind_safe::RefUnwindSafe for achart_host::PluginPalette<P>
 impl<P> !core::panic::unwind_safe::UnwindSafe for achart_host::PluginPalette<P>
 pub struct achart_host::PluginPanel<P>
@@ -1906,6 +1911,27 @@ impl<P> core::marker::Unpin for achart_host::PluginPanel<P> where achart_host::S
 impl<P> core::marker::UnsafeUnpin for achart_host::PluginPanel<P> where achart_host::SharedPlugin<P>: core::marker::UnsafeUnpin
 impl<P> !core::panic::unwind_safe::RefUnwindSafe for achart_host::PluginPanel<P>
 impl<P> !core::panic::unwind_safe::UnwindSafe for achart_host::PluginPanel<P>
+pub struct achart_host::PluginQuotes<P>
+impl<P: achart_host::Plugin> achart_host::PluginQuotes<P>
+pub fn achart_host::PluginQuotes<P>::ask(&mut self, &alloc::collections::btree::set::BTreeSet<alloc::string::String>) -> core::result::Result<(), achart_core::graph::NodeError>
+pub fn achart_host::PluginQuotes<P>::connection(&self) -> core::option::Option<achart_abi::host_call::ConnectionState>
+pub fn achart_host::PluginQuotes<P>::has_work(&self) -> bool
+pub fn achart_host::PluginQuotes<P>::link(&self) -> &achart_host::NodeLink
+pub fn achart_host::PluginQuotes<P>::open(P, &[u8], u64, u64, achart_host::NodeLink) -> core::result::Result<Self, achart_core::graph::NodeError>
+pub fn achart_host::PluginQuotes<P>::quoted(&self, &str) -> core::option::Option<achart_host::Quoted>
+pub fn achart_host::PluginQuotes<P>::take_changed(&self) -> bool
+pub fn achart_host::PluginQuotes<P>::update(&mut self, achart_core::column::Timestamp) -> core::result::Result<(), achart_core::graph::NodeError>
+impl<P: core::fmt::Debug> core::fmt::Debug for achart_host::PluginQuotes<P>
+pub fn achart_host::PluginQuotes<P>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<P> core::marker::Forget for achart_host::PluginQuotes<P>
+impl<P> core::marker::Freeze for achart_host::PluginQuotes<P> where Portless<P>: core::marker::Freeze
+impl<P> core::marker::Move for achart_host::PluginQuotes<P>
+impl<P> !core::marker::Send for achart_host::PluginQuotes<P>
+impl<P> !core::marker::Sync for achart_host::PluginQuotes<P>
+impl<P> core::marker::Unpin for achart_host::PluginQuotes<P> where Portless<P>: core::marker::Unpin
+impl<P> core::marker::UnsafeUnpin for achart_host::PluginQuotes<P> where Portless<P>: core::marker::UnsafeUnpin
+impl<P> !core::panic::unwind_safe::RefUnwindSafe for achart_host::PluginQuotes<P>
+impl<P> !core::panic::unwind_safe::UnwindSafe for achart_host::PluginQuotes<P>
 pub struct achart_host::PluginSeries<P>
 impl<P: achart_host::Plugin> achart_host::PluginSeries<P>
 pub fn achart_host::PluginSeries<P>::bind(&mut self, &[u8], &[achart_core::schema::Schema]) -> core::result::Result<achart_host::Binding, achart_host::SeriesCallError>
@@ -1996,6 +2022,25 @@ impl core::marker::Unpin for achart_host::Provider
 impl core::marker::UnsafeUnpin for achart_host::Provider
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::Provider
 impl core::panic::unwind_safe::UnwindSafe for achart_host::Provider
+pub struct achart_host::Quoted
+pub achart_host::Quoted::answer: achart_abi::quotes::QuoteAnswer
+pub achart_host::Quoted::licence: achart_core::meta::Licence
+impl core::clone::Clone for achart_host::Quoted
+pub fn achart_host::Quoted::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_host::Quoted
+pub fn achart_host::Quoted::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::Quoted
+pub fn achart_host::Quoted::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_host::Quoted
+impl core::marker::Forget for achart_host::Quoted
+impl core::marker::Freeze for achart_host::Quoted
+impl core::marker::Move for achart_host::Quoted
+impl core::marker::Send for achart_host::Quoted
+impl core::marker::Sync for achart_host::Quoted
+impl core::marker::Unpin for achart_host::Quoted
+impl core::marker::UnsafeUnpin for achart_host::Quoted
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::Quoted
+impl core::panic::unwind_safe::UnwindSafe for achart_host::Quoted
 pub struct achart_host::ReadLayer
 pub achart_host::ReadLayer::name: alloc::string::String
 pub achart_host::ReadLayer::values: achart_host::LayerValues
@@ -2560,6 +2605,7 @@ pub const achart_host::MAX_MEASURED_BYTES: usize
 pub const achart_host::MAX_QUEUED_BUS_BYTES: usize
 pub const achart_host::MAX_QUEUED_BUS_MESSAGES: usize
 pub const achart_host::MAX_RECORDING_BYTES: usize
+pub const achart_host::MAX_REPORTS_PER_UPDATE: usize
 pub const achart_host::MAX_RESET_FEED_BYTES: usize
 pub const achart_host::MAX_SERIES_RELOADS: u32
 pub const achart_host::MAX_SOCKETS_PER_NODE: usize

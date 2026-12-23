@@ -32,7 +32,8 @@ pub const MAX_QUEUED_BUS_MESSAGES: usize = 10_000;
 /// have their own budget, apart from the one its subscriptions, serve calls and connections
 /// share, so messages on a busy topic can't crowd out the commands the user runs. The user runs
 /// commands at their own pace, and the app wakes a node whose results wait at its next frame,
-/// so this many unread means the node has stopped reading them.
+/// so this many unread means the node has stopped reading them. The sets of entries a source's
+/// quotes instance holds unread have the same limit (ADR 0102).
 pub const MAX_UNREAD_INVOCATIONS: usize = 1_000;
 
 /// How many bytes of messages the bus holds between two deliveries: 16 MiB, as many as a node
@@ -818,11 +819,7 @@ fn deliver_request(servers: &[Server], to: &Route<'_>, caller: &Caller, delivere
         })
         .and_then(|server| Some((server.inbox.upgrade()?, server.id)));
     let Some((inbox, serve)) = target else {
-        let server = match kind {
-            InstanceKind::Node => "node",
-            InstanceKind::Catalog => "catalog",
-            InstanceKind::Palette => "palette instance",
-        };
+        let server = kind.name();
         caller.fail(
             ErrorKind::Failed,
             &format!("no {server} of `{provider}` serves `{service}`"),

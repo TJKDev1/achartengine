@@ -58,6 +58,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "quotes_report"
+path = "fuzz_targets/quotes_report.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "palette_search_answer"
 path = "fuzz_targets/palette_search_answer.rs"
 test = false

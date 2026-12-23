@@ -97,6 +97,7 @@ pub mod export;
 pub mod host;
 pub mod palette;
 mod panel_role;
+pub mod quotes;
 mod series_role;
 mod shell_role;
 mod tool;
@@ -452,6 +453,9 @@ pub mod __private {
     pub use achart_abi::manifest::{Role, StaticManifest};
     pub use achart_abi::palette::{
         Declaration as PaletteDeclaration, check_declaration as check_palette,
+    };
+    pub use achart_abi::quotes::{
+        Declaration as QuotesDeclaration, check_declaration as check_quotes,
     };
     pub use achart_abi::settings_schema::{
         StyleGroups, check_plugin_settings, encode_static, encode_static_for, static_len,
@@ -1301,7 +1305,93 @@ macro_rules! __given {
 /// );
 /// ```
 ///
-/// `palette = make_palette` is optional too, and goes after `catalog` and before `permissions`.
+/// `quotes = make_quotes` is optional too, and goes after `catalog` and before `palette`. A
+/// source that can give the last price of many symbols at once gives a function
+/// `fn(&Settings) -> Result<Q, String>` that builds a [`Node`](achart_core::Node) with no ports,
+/// which the host runs outside the graph while the app shows entries of the source (ADR 0102).
+/// The [`quotes`] module says what the node does. The plugin lists [`quotes::SERVICE`] as
+/// provided in `services`, and has a catalog, whose ids name the entries:
+///
+/// ```
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # use achart_sdk::services::{Provided, Services};
+/// # use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
+/// # use achart_sdk::{catalog, quotes};
+/// # #[derive(Debug)]
+/// # struct Bars;
+/// # impl Recompute for Bars {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn bars(_: &Settings) -> Result<Recomputed<Bars>, String> {
+/// #     Ok(Recomputed::new(Bars))
+/// # }
+/// # const SETTINGS: SettingsSchema = SettingsSchema::new(&[Group::inputs(
+/// #     "Bars",
+/// #     &[Field::bool("live", "Live", true)],
+/// # )]);
+/// const SERVICES: Services = Services {
+///     provides: &[
+///         Provided { name: catalog::SERVICE, version: catalog::VERSION },
+///         Provided { name: quotes::SERVICE, version: quotes::VERSION },
+///     ],
+///     needs: &[],
+/// };
+/// achart_sdk::compute_plugin!(
+///     bars,
+///     id = "example.bars",
+///     settings = SETTINGS,
+///     services = SERVICES,
+///     catalog = bars,
+///     quotes = bars,
+/// );
+/// ```
+///
+/// The service without quotes doesn't compile:
+///
+/// ```compile_fail
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # use achart_sdk::services::{Provided, Services};
+/// # use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
+/// # use achart_sdk::{catalog, quotes};
+/// # #[derive(Debug)]
+/// # struct Bars;
+/// # impl Recompute for Bars {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn bars(_: &Settings) -> Result<Recomputed<Bars>, String> {
+/// #     Ok(Recomputed::new(Bars))
+/// # }
+/// # const SETTINGS: SettingsSchema = SettingsSchema::new(&[Group::inputs(
+/// #     "Bars",
+/// #     &[Field::bool("live", "Live", true)],
+/// # )]);
+/// const SERVICES: Services = Services {
+///     provides: &[
+///         Provided { name: catalog::SERVICE, version: catalog::VERSION },
+///         Provided { name: quotes::SERVICE, version: quotes::VERSION },
+///     ],
+///     needs: &[],
+/// };
+/// achart_sdk::compute_plugin!(
+///     bars,
+///     id = "example.bars",
+///     settings = SETTINGS,
+///     services = SERVICES,
+///     catalog = bars,
+/// );
+/// ```
+///
+/// `palette = make_palette` is optional too, and goes after `quotes` and before `permissions`.
 /// A plugin that adds rows to the command palette or answers questions gives a function
 /// `fn(&Settings) -> Result<P, String>` that builds its palette provider, a
 /// [`Node`](achart_core::Node) with no ports that serves [`palette::SEARCH_SERVICE`],
@@ -1474,6 +1564,7 @@ macro_rules! compute_plugin {
         $(, services = $services:expr)?
         $(, commands = $commands:expr)?
         $(, catalog = $catalog:path)?
+        $(, quotes = $quotes:path)?
         $(, palette = $palette:path)?
         $(, permissions = [$($permission:expr),* $(,)?])?
         $(,)?
@@ -1487,6 +1578,7 @@ macro_rules! compute_plugin {
             [$($services)?],
             [$($commands)?],
             [$($catalog)?],
+            [$($quotes)?],
             [$($palette)?],
             [$($($permission),*)?]
         );
@@ -1662,6 +1754,7 @@ macro_rules! sink_plugin {
             [$($settings)?],
             [$($services)?],
             [$($commands)?],
+            [],
             [],
             [],
             [$($($permission),*)?]
@@ -2439,6 +2532,7 @@ macro_rules! __export_plugin {
         [$($services:expr)?],
         [$($commands:expr)?],
         [$($catalog:path)?],
+        [$($quotes:path)?],
         [$($palette:path)?],
         [$($permission:expr),*]
     ) => {
@@ -2482,6 +2576,17 @@ macro_rules! __export_plugin {
 
         // Checked on every target, as the catalog declaration is.
         const _: () = if let Err(message) =
+            $crate::__private::check_quotes($crate::__private::QuotesDeclaration {
+                provided: $crate::__service_version!($crate::quotes::SERVICE $(, $services)?),
+                quotes: $crate::__given!($($quotes)?),
+                catalog: $crate::__given!($($catalog)?),
+            })
+        {
+            panic!("{}", message)
+        };
+
+        // Checked on every target, as the catalog declaration is.
+        const _: () = if let Err(message) =
             $crate::__private::check_palette($crate::__private::PaletteDeclaration {
                 search: $crate::__service_version!($crate::palette::SEARCH_SERVICE $(, $services)?),
                 ask: $crate::__service_version!($crate::palette::ASK_SERVICE $(, $services)?),
@@ -2491,13 +2596,14 @@ macro_rules! __export_plugin {
             panic!("{}", message)
         };
 
-        // Elsewhere only the plugin's tests would use `make`, the catalog and the palette
-        // provider, so this keeps them from looking unused, and checks their types as the wasm32
-        // build does. The closure never runs.
+        // Elsewhere only the plugin's tests would use `make`, the catalog, the quotes and the
+        // palette provider, so this keeps them from looking unused, and checks their types as
+        // the wasm32 build does. The closure never runs.
         #[cfg(not(target_arch = "wasm32"))]
         const _: fn() = || {
             let _plugin = $crate::ComputePlugin::new($make)
                 $(.with_catalog($catalog))?
+                $(.with_quotes($quotes))?
                 $(.with_palette($palette))?;
         };
 
@@ -2506,6 +2612,7 @@ macro_rules! __export_plugin {
             fn make_plugin() -> $crate::ComputePlugin {
                 $crate::ComputePlugin::new($make)
                     $(.with_catalog($catalog))?
+                    $(.with_quotes($quotes))?
                     $(.with_palette($palette))?
             }
 

@@ -431,7 +431,8 @@ fn an_update_carries_the_results_that_arrived_once() {
             | Request::Feed { .. }
             | Request::DrawSeries { .. }
             | Request::InitCatalog { .. }
-            | Request::InitPalette { .. } => None,
+            | Request::InitPalette { .. }
+            | Request::InitQuotes { .. } => None,
         })
         .collect();
     assert_eq!(
@@ -814,7 +815,8 @@ fn sent_inputs(requests: Vec<Request>) -> Vec<Vec<Change>> {
             | Request::Feed { .. }
             | Request::DrawSeries { .. }
             | Request::InitCatalog { .. }
-            | Request::InitPalette { .. } => None,
+            | Request::InitPalette { .. }
+            | Request::InitQuotes { .. } => None,
         })
         .collect()
 }
