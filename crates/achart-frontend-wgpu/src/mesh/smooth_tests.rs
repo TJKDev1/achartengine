@@ -446,6 +446,24 @@ fn a_dash_bends_with_its_line() {
 }
 
 #[test]
+fn a_translucent_dashed_outline_is_no_darker_at_its_corners() {
+    let outline = Command::StrokeRects {
+        stroke: Stroke {
+            dash: DashPattern::new(&[4.0, 2.0]).unwrap().into(),
+            ..see_through(4.0)
+        },
+        rects: vec![Rect {
+            x: 10.0,
+            y: 10.0,
+            width: 31.0,
+            height: 28.0,
+        }],
+    };
+    let drawn = draw(&[outline]);
+    assert_close(highest(&drawn), 128.0 / 255.0, 1e-3, "the darkest pixel");
+}
+
+#[test]
 fn a_dash_around_a_level_corner_keeps_sharp_ends() {
     // Dashes of 4 pixels and gaps of 2, from x 10.5: ends lie in the middle of pixels.
     let dashes = Stroke {

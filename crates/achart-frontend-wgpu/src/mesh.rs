@@ -507,7 +507,7 @@ impl Mesh<'_> {
             .filter(|corners| corners.iter().copied().all(is_finite))
             .map(|corners| corners.map(|point| self.device_point(point)));
         let filled = fill::fill(placed.filter(|corners| corners.iter().copied().all(is_finite)));
-        if filled.overlaps && color.a < u8::MAX {
+        if filled.overlaps {
             self.push_covered_once(&filled.corners, FILL_LINE_WIDTH, color);
         } else {
             self.push_smooth(&filled.corners, FILL_LINE_WIDTH, color);
@@ -553,7 +553,7 @@ impl Mesh<'_> {
             }
         }
         // A line of one piece covers nothing twice.
-        if points.len() > 2 && line.color.a < u8::MAX {
+        if points.len() > 2 {
             self.push_covered_once(&pen.corners, line.width, line.color);
         } else {
             self.push_smooth(&pen.corners, line.width, line.color);
@@ -885,7 +885,7 @@ impl Mesh<'_> {
         ];
         let mut pen = Pen::new(line);
         self.push_dashes_along(&around, &mut pen);
-        self.push_smooth(&pen.corners, line.width, line.color);
+        self.push_covered_once(&pen.corners, line.width, line.color);
     }
 
     /// Adds the straight line from `from` to `to` (in device pixels). One with no length, or
@@ -918,8 +918,12 @@ impl Mesh<'_> {
     }
 
     /// Adds a smooth shape whose triangles may overlap, so that each pixel takes the colour once
-    /// ([`BlendStep`]).
+    /// ([`BlendStep`]). Overlaps don't show in an opaque colour, which draws directly.
     fn push_covered_once(&mut self, corners: &[Corner], width: f64, color: Color) {
+        if color.a == u8::MAX {
+            self.push_smooth(corners, width, color);
+            return;
+        }
         let Some(area) = bounds_of(corners).and_then(|bounds| bounds.intersect(self.clip)) else {
             return;
         };
