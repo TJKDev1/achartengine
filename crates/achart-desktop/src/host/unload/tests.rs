@@ -19,7 +19,7 @@ use achart_host::{
     read_services, with_section,
 };
 use achart_series::Histogram;
-use achart_view::{Chart, ChartLayout, PaneLayout};
+use achart_view::{Chart, ChartLayout, ChartRange, PaneLayout};
 use achart_workspace::SavedWindow;
 
 use super::{UnloadError, Unloaded};
@@ -126,7 +126,7 @@ pub(super) fn saved_window(chart: ChartId) -> SavedWindow {
     let layout = ChartLayout::single(
         chart,
         Chart {
-            viewport: None,
+            range: ChartRange::All,
             panes: PaneLayout::default(),
             link: None,
         },

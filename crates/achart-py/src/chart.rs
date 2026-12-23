@@ -15,7 +15,7 @@ use achart_market_series::Candles;
 use achart_render_cpu::{CpuMeasure, Image, RenderError, Size};
 use achart_series::Line;
 use achart_sources::{CsvBars, CsvError};
-use achart_view::PaneLayout;
+use achart_view::{ChartRange, PaneLayout};
 
 use crate::kinds::{CANDLES, CSV, Kinds, LINE, SMA};
 
@@ -109,7 +109,7 @@ impl Chart {
         let theme = Theme::new(mode);
         let measure = CpuMeasure::new(size.scale).map_err(ChartError::Render)?;
         let layout = achart_view::Chart {
-            viewport: None,
+            range: ChartRange::All,
             panes: PaneLayout::default(),
             link: None,
         };

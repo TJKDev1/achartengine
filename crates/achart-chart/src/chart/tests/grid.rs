@@ -292,7 +292,8 @@ fn only_what_moves_the_ticks_builds_the_grid_again() {
         ("a wider window", |_, size| size.width += 100),
         ("a taller window", |_, size| size.height += 100),
         ("a pan", |chart, _| {
-            chart.chart.viewport = Some(Viewport::new(Timestamp(5), Timestamp(75)).unwrap());
+            chart.chart.range =
+                ChartRange::Fixed(Viewport::new(Timestamp(5), Timestamp(75)).unwrap());
         }),
         ("a fixed range", |chart, _| {
             let axis = *chart.chart.panes.axis(AXIS).unwrap();

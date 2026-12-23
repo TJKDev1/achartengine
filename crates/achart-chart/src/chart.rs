@@ -12,10 +12,10 @@ use achart_draw::{Command, Dash, Font, Length, Paint, Point, Rect, Stroke, Weigh
 use achart_series::rows::time_key;
 use achart_series::{Bound, Drawn, LegendValue};
 use achart_view::{
-    Area, AxisId, AxisScale, AxisSide, ChangeSince, Chart, Crosshair, Frame, Hit, HitShape,
-    LinearScale, Locale, LogScale, NumberFormat, Pane, PaneId, Readout, ScaleError, SeriesFit,
-    Session, SessionError, Sessions, Snap, Span, Target, Tick, Viewport, XScale, YAxis, YRange,
-    YScale, ZoneOffsets, hit_test,
+    Area, AxisId, AxisScale, AxisSide, ChangeSince, Chart, ChartRange, Crosshair, Frame, Hit,
+    HitShape, Latest, LinearScale, Locale, LogScale, NumberFormat, Pane, PaneId, Readout,
+    ScaleError, SeriesFit, Session, SessionError, Sessions, Snap, Span, Target, Tick, Viewport,
+    XScale, YAxis, YRange, YScale, ZoneOffsets, hit_test,
 };
 use alloc::string::String;
 use alloc::vec;
@@ -47,6 +47,10 @@ const GUTTER_STEP: f64 = 8.0;
 /// Consecutive narrower measured frames before a y-axis gutter shrinks: half a second at 60 Hz,
 /// so panning past shorter labels keeps the plot steady.
 const GUTTER_SHRINK_FRAMES: u32 = 30;
+/// How often a measured draw lays its panes out to settle the gutters. A gutter grows at once, so
+/// the second pass settles most draws. The third is for one that shrinks, which brings wider
+/// labels into view and makes it grow back.
+const MAX_LAYOUT_PASSES: usize = 3;
 /// Base pixel size of [`LABEL_SIZE`] (`size.text-xs`), used to scale [`AXIS_WIDTH`] when a
 /// measured draw has no positive label measurements yet.
 const BASE_LABEL_SIZE: f64 = 10.0;
@@ -104,11 +108,15 @@ const DIVIDER_STROKE: Stroke = Stroke {
 /// axis, each pane's axes fitted to what their series declared (ADR 0065).
 ///
 /// It shows the graph's chart it was made for, in the range of a layout's [`Chart`], which the
-/// methods take: every row while the chart's viewport is `None`, as a new chart's is, and the
-/// viewport's range once the user moves it (ADR 0066). Dragging with the primary button or one
+/// methods take. A new chart shows every row. It can also show a fixed range of times, or the
+/// newest rows at a fixed bar width, whose times are worked out from the rows and the plot's width
+/// at each draw (ADR 0066).
+///
+/// Dragging with the primary button or one
 /// finger pans, the wheel zooms around the pointer, two fingers zoom around their midpoint,
 /// Left and Right pan, `+` (or `=`) and `-` zoom around the middle, and Home shows every row
-/// again, each by setting the chart's viewport.
+/// again. A chart the user moves follows new rows while the newest one is in view, and stays on
+/// its range of times otherwise.
 ///
 /// The [grid](GridLines) lies behind the series. Each pane draws its series in the graph's
 /// order, each in a clip to the pane, then the [last values](LastValues), the axes' labels, the
@@ -791,7 +799,7 @@ impl ChartView {
     /// Acts on `input` in a window of `size` that the chart fills, and says whether the chart
     /// changed, so the window should draw it again. `chart` is the graph's chart's id with its
     /// state in the layout, as [`ChartLayout::charts`](achart_view::ChartLayout::charts) gives
-    /// them, and a pan, a zoom or Home sets its viewport.
+    /// them, and a pan, a zoom or Home sets its range.
     ///
     /// # Errors
     ///
@@ -820,14 +828,80 @@ impl ChartView {
         area: Area,
     ) -> Result<bool, ChartError> {
         let plot = self.plot_pixels(area, chart.panes.panes());
-        let graph_chart = GraphChart { graph, chart: id };
-        let viewport = &mut chart.viewport;
-        match input {
-            Input::Pointer(event) => self.pointer_event(graph_chart, viewport, event, plot),
-            Input::Wheel(event) => self.wheel(graph_chart, viewport, event, plot),
-            Input::Key(event) => Ok(self.key(graph_chart, viewport, event)),
-            Input::Touch(event) => self.touch(graph_chart, viewport, event, plot),
+        let shown = self.shown(graph, (id, chart), plot.0);
+        let mut moved = shown;
+        let redraw = match input {
+            Input::Pointer(event) => self.pointer_event(&mut moved, event, plot)?,
+            Input::Wheel(event) => self.wheel(&mut moved, event, plot)?,
+            Input::Touch(event) => self.touch(&mut moved, event, plot)?,
+            Input::Key(event) => match key_action(event) {
+                None => false,
+                Some(KeyAction::Reset) => {
+                    let before = mem::take(&mut chart.range);
+                    return Ok(before != ChartRange::All);
+                }
+                Some(KeyAction::Pan(direction)) => self.pan_by_step(&mut moved, direction),
+                Some(KeyAction::Zoom(factor)) => self.zoom_centered(&mut moved, factor),
+            },
+        };
+        // A click moves nothing, so a chart that shows every row keeps doing so.
+        if moved != shown
+            && let Some(moved) = moved
+        {
+            chart.range = match self.following(graph, (id, chart), &moved, plot.0) {
+                Some(latest) => ChartRange::Latest(latest),
+                None => ChartRange::Fixed(moved),
+            };
         }
+        Ok(redraw)
+    }
+
+    /// The range of times `chart`, the graph's chart's id with its state in the layout, shows
+    /// when it is drawn in `area`, or `None` if it has no rows. A host reads it to
+    /// [load older rows](Viewport::older_rows_wanted).
+    #[must_use]
+    pub fn viewport(
+        &self,
+        graph: &Graph,
+        chart: (ChartId, &Chart),
+        area: Area,
+    ) -> Option<Viewport> {
+        let (x, _) = self.plot_pixels(area, chart.1.panes.panes());
+        self.shown(graph, chart, x)
+    }
+
+    /// The range of times `chart` shows on a plot across `x`. A chart of the newest rows shows
+    /// every row until the series it measures its bars by has two rows.
+    fn shown(&self, graph: &Graph, (id, chart): (ChartId, &Chart), x: Span) -> Option<Viewport> {
+        let graph_chart = GraphChart { graph, chart: id };
+        let latest = match chart.range {
+            ChartRange::All => None,
+            ChartRange::Fixed(viewport) => return Some(viewport),
+            ChartRange::Latest(latest) => self
+                .bar_times(graph_chart, chart)
+                .and_then(|times| latest.viewport(times, x.end - x.start, self.sessions())),
+        };
+        latest.or_else(|| every_row(graph_chart))
+    }
+
+    /// The range that keeps showing `viewport` and follows new rows, or `None` if the newest row
+    /// is outside it.
+    fn following(
+        &self,
+        graph: &Graph,
+        (id, chart): (ChartId, &Chart),
+        viewport: &Viewport,
+        x: Span,
+    ) -> Option<Latest> {
+        let times = self.bar_times(GraphChart { graph, chart: id }, chart)?;
+        Latest::showing(viewport, times, x.end - x.start, self.sessions())
+    }
+
+    /// The rows that say which is the newest and how wide a bar is: those of the series the
+    /// crosshair snaps to.
+    fn bar_times<'g>(&self, graph_chart: GraphChart<'g>, chart: &Chart) -> Option<&'g [Timestamp]> {
+        let (_, series) = self.snapped(graph_chart, chart)?;
+        main_times(graph_chart.graph, series)
     }
 
     /// The draw list for `chart`, the graph's chart's id with its state in the layout, in a
@@ -982,12 +1056,10 @@ impl ChartView {
         (area, labels): (Area, Option<LabelMeasure<'_>>),
         (overlay, out): (Option<&mut Overlay<'_>>, &mut DrawList),
     ) -> Result<(), ChartError> {
-        let graph_chart = GraphChart { graph, chart: id };
         let panes = chart.panes.panes();
         if area.x.max() > area.x.min() && area.y.max() > area.y.min() {
             self.last_area = Some(area);
         }
-        let plot_y = Span::new(area.y.min() + MARGIN, area.y.max() - MARGIN);
         // Laying out the axes fills it again, if there is a plot.
         self.axis_decimals.clear();
         let prepared = self.prepare_measured(
@@ -997,7 +1069,7 @@ impl ChartView {
                 chart: id,
             },
             chart,
-            plot_y,
+            area,
             labels,
         );
         let pixels = self.plot_pixels(area, panes);
@@ -1008,7 +1080,7 @@ impl ChartView {
         out.mark(Part::Background);
         out.commands.push(background(area));
         let mut last = mem::take(&mut self.kept);
-        let plot = self.plot(graph_chart, chart.viewport, pixels)?;
+        let plot = self.plot(graph, (id, chart), pixels)?;
         let (kept, crosshair) = if let Some(plot) = &plot {
             let plot_draw = PlotDraw {
                 plot,
@@ -1064,12 +1136,12 @@ impl ChartView {
 
     /// Computes pane y-scales and measures y-axis tick labels before `plot.x` is laid out,
     /// updating `self.axis_widths` from the widest labels or resetting them when unmeasured or
-    /// without a viewport.
+    /// without rows.
     fn prepare_measured<'a>(
         &mut self,
         reading: Reading<'_>,
         chart: &'a Chart,
-        plot_y: Span,
+        area: Area,
         labels: Option<LabelMeasure<'_>>,
     ) -> Option<Vec<PreparedPane<'a>>> {
         let Some(labels) = labels else {
@@ -1077,22 +1149,30 @@ impl ChartView {
             return None;
         };
         self.axis_widths.sync_context(labels);
-        let graph_chart = GraphChart {
-            graph: reading.graph,
-            chart: reading.chart,
-        };
-        let Some(viewport) = Self::current_viewport(graph_chart, chart.viewport) else {
-            self.axis_widths.clear_gutters();
-            return None;
-        };
-        if plot_y.end <= plot_y.start {
-            return None;
+        let panes = chart.panes.panes();
+        let mut prepared = None;
+        // Under `ChartRange::Latest` the plot's width sets which bars show, their labels set the
+        // gutters, and the gutters set the plot's width. So lay out again until the width holds.
+        for _ in 0..MAX_LAYOUT_PASSES {
+            let (x, y) = self.plot_pixels(area, panes);
+            let Some(viewport) = self.shown(reading.graph, (reading.chart, chart), x) else {
+                self.axis_widths.clear_gutters();
+                return None;
+            };
+            if y.end <= y.start {
+                return None;
+            }
+            let laid_out = self.prepare_panes(reading, chart, (y, &viewport), Some(labels));
+            let (left, right) = side_measures(panes, &laid_out);
+            self.axis_widths.left.update(left);
+            self.axis_widths.right.update(right);
+            prepared = Some(laid_out);
+            let settled = self.plot_pixels(area, panes).0 == x;
+            if settled || !matches!(chart.range, ChartRange::Latest(_)) {
+                break;
+            }
         }
-        let prepared = self.prepare_panes(reading, chart, (plot_y, &viewport), Some(labels));
-        let (left, right) = side_measures(chart.panes.panes(), &prepared);
-        self.axis_widths.left.update(left);
-        self.axis_widths.right.update(right);
-        Some(prepared)
+        prepared
     }
 
     /// Draws the grid, panes, value labels, dividers, time labels and crosshair inside `draw.plot`.
@@ -1163,7 +1243,7 @@ impl ChartView {
 
     fn drawing_scale(&self, chart: GraphChart<'_>, plot: &Plot) -> Result<XScale, ChartError> {
         if let Some(sessions) = self.sessions()
-            && let Some(rows) = Self::current_viewport(chart, None)
+            && let Some(rows) = every_row(chart)
         {
             let from = rows.start().min(plot.viewport.start());
             let to = rows.end().max(plot.viewport.end());
@@ -1402,7 +1482,7 @@ impl ChartView {
         }
         let graph_chart = GraphChart { graph, chart: id };
         let pixels = self.plot_pixels(area, chart.panes.panes());
-        let Some(plot) = self.plot(graph_chart, chart.viewport, pixels)? else {
+        let Some(plot) = self.plot(graph, (id, chart), pixels)? else {
             return Ok(None);
         };
         Ok(self
@@ -1430,7 +1510,7 @@ impl ChartView {
     ) -> Result<Option<PlotPoint>, ChartError> {
         let graph_chart = GraphChart { graph, chart: id };
         let pixels = self.plot_pixels(area, chart.panes.panes());
-        let Some(plot) = self.plot(graph_chart, chart.viewport, pixels)? else {
+        let Some(plot) = self.plot(graph, (id, chart), pixels)? else {
             return Ok(None);
         };
         let (px, py) = (f64::from(point.x), f64::from(point.y));
@@ -1500,7 +1580,7 @@ impl ChartView {
         let Some(main) = main_series(reading, panes) else {
             return Ok(None);
         };
-        let plot = self.plot(graph_chart, chart.viewport, self.plot_pixels(area, panes))?;
+        let plot = self.plot(graph, (id, chart), self.plot_pixels(area, panes))?;
         let crosshair = plot
             .as_ref()
             .and_then(|plot| self.crosshair(graph_chart, chart, plot));
@@ -1852,7 +1932,6 @@ impl ChartView {
 
     fn pointer_event(
         &mut self,
-        graph_chart: GraphChart<'_>,
         viewport: &mut Option<Viewport>,
         event: &PointerEvent,
         plot: (Span, Span),
@@ -1871,7 +1950,7 @@ impl ChartView {
                 self.hovered = self.hit(event.point);
                 if let Some(from) = self.dragged_to {
                     self.dragged_to = Some(event.point);
-                    self.pan(graph_chart, viewport, [from, event.point], plot)?;
+                    self.pan(viewport, [from, event.point], plot)?;
                 }
                 Ok(true)
             }
@@ -1886,12 +1965,10 @@ impl ChartView {
     }
 
     /// Moves `viewport` so the time under the first point is under the second. A move that
-    /// lands on the same time leaves it as it was, so a click on a chart that shows every row
-    /// doesn't stop it following new rows. A point that isn't finite moves nothing, since the
+    /// lands on the same time leaves it as it was. A point that isn't finite moves nothing, since the
     /// scale would read it as the range's start and jump there.
     fn pan(
         &self,
-        graph_chart: GraphChart<'_>,
         viewport: &mut Option<Viewport>,
         [from, to]: [Point; 2],
         plot: (Span, Span),
@@ -1899,7 +1976,7 @@ impl ChartView {
         if !(from.x.is_finite() && to.x.is_finite()) {
             return Ok(());
         }
-        let Some(mut moved) = Self::current_viewport(graph_chart, *viewport) else {
+        let Some(mut moved) = *viewport else {
             return Ok(());
         };
         let Some(x) = self.x_scale(&moved, plot)? else {
@@ -1927,7 +2004,6 @@ impl ChartView {
     /// moved. Touches don't move the crosshair.
     fn touch(
         &mut self,
-        graph_chart: GraphChart<'_>,
         viewport: &mut Option<Viewport>,
         event: &TouchEvent,
         plot: (Span, Span),
@@ -1935,9 +2011,9 @@ impl ChartView {
         let before = *viewport;
         match self.fingers.touch(event) {
             None => return Ok(false),
-            Some(Gesture::Pan(points)) => self.pan(graph_chart, viewport, points, plot)?,
+            Some(Gesture::Pan(points)) => self.pan(viewport, points, plot)?,
             Some(Gesture::Pinch { from, to }) => {
-                self.pinch(graph_chart, viewport, [from, to], plot)?;
+                self.pinch(viewport, [from, to], plot)?;
             }
         }
         Ok(*viewport != before)
@@ -1948,11 +2024,9 @@ impl ChartView {
     ///
     /// The chart zooms its time axis alone, so the factor is the ratio of the horizontal
     /// distances between the fingers; the straight distance would let the times drift on a
-    /// slanted pinch. A zoom that leaves the range as it was doesn't set the viewport, so a
-    /// finger sliding up or down doesn't stop the chart following new rows.
+    /// slanted pinch. A zoom that leaves the range as it was doesn't set the viewport.
     fn pinch(
         &self,
-        graph_chart: GraphChart<'_>,
         viewport: &mut Option<Viewport>,
         [from, to]: [[Point; 2]; 2],
         plot: (Span, Span),
@@ -1961,7 +2035,7 @@ impl ChartView {
         let (middle_from, middle_to) = (midpoint(from), midpoint(to));
         if spread_from >= MIN_PINCH_SPREAD
             && spread_to >= MIN_PINCH_SPREAD
-            && let Some(current) = Self::current_viewport(graph_chart, *viewport)
+            && let Some(current) = *viewport
         {
             let factor = f64::from(spread_from) / f64::from(spread_to);
             if let Some(zoomed) = self.zoomed(current, factor, middle_from, plot)?
@@ -1970,12 +2044,11 @@ impl ChartView {
                 *viewport = Some(zoomed);
             }
         }
-        self.pan(graph_chart, viewport, [middle_from, middle_to], plot)
+        self.pan(viewport, [middle_from, middle_to], plot)
     }
 
     fn wheel(
         &self,
-        graph_chart: GraphChart<'_>,
         viewport: &mut Option<Viewport>,
         event: &WheelEvent,
         plot: (Span, Span),
@@ -1994,7 +2067,7 @@ impl ChartView {
         // Turning the wheel away from the user moves the content down, a positive `y`, and
         // zooms in, as maps and most charts do.
         let factor = if notches > 0.0 { 1.0 / wider } else { wider };
-        let Some(current) = Self::current_viewport(graph_chart, *viewport) else {
+        let Some(current) = *viewport else {
             return Ok(false);
         };
         let Some(zoomed) = self.zoomed(current, factor, event.point, plot)? else {
@@ -2004,32 +2077,10 @@ impl ChartView {
         Ok(true)
     }
 
-    /// Acts on a key event, and says whether the viewport changed.
-    fn key(
-        &self,
-        graph_chart: GraphChart<'_>,
-        viewport: &mut Option<Viewport>,
-        event: &KeyEvent,
-    ) -> bool {
-        let Some(action) = key_action(event) else {
-            return false;
-        };
-        match action {
-            KeyAction::Reset => viewport.take().is_some(),
-            KeyAction::Pan(direction) => self.pan_by_step(graph_chart, viewport, direction),
-            KeyAction::Zoom(factor) => self.zoom_centered(graph_chart, viewport, factor),
-        }
-    }
-
     /// Pans `viewport` by a tenth of its visible range (of open time on a session-time scale),
     /// at least 1 ns, in `direction`, and says whether it moved.
-    fn pan_by_step(
-        &self,
-        graph_chart: GraphChart<'_>,
-        viewport: &mut Option<Viewport>,
-        direction: Pan,
-    ) -> bool {
-        let Some(current) = Self::current_viewport(graph_chart, *viewport) else {
+    fn pan_by_step(&self, viewport: &mut Option<Viewport>, direction: Pan) -> bool {
+        let Some(current) = *viewport else {
             return false;
         };
         let mut moved = current;
@@ -2050,13 +2101,8 @@ impl ChartView {
 
     /// Zooms `viewport` by `factor` around the middle of its visible range (of open time on a
     /// session-time scale), and says whether it changed.
-    fn zoom_centered(
-        &self,
-        graph_chart: GraphChart<'_>,
-        viewport: &mut Option<Viewport>,
-        factor: f64,
-    ) -> bool {
-        let Some(current) = Self::current_viewport(graph_chart, *viewport) else {
+    fn zoom_centered(&self, viewport: &mut Option<Viewport>, factor: f64) -> bool {
+        let Some(current) = *viewport else {
             return false;
         };
         let anchor = match self.sessions() {
@@ -2109,15 +2155,15 @@ impl ChartView {
         zoomed.ok().map(|()| viewport)
     }
 
-    /// The plot's geometry in `pixels`, showing `viewport`, or every row if it's `None`. `None`
-    /// if the plot has no room or nothing is visible.
+    /// The geometry of `chart`'s plot in `pixels`, or `None` if it has no room or nothing is
+    /// visible.
     fn plot(
         &self,
-        graph_chart: GraphChart<'_>,
-        viewport: Option<Viewport>,
+        graph: &Graph,
+        chart: (ChartId, &Chart),
         pixels: (Span, Span),
     ) -> Result<Option<Plot>, ChartError> {
-        let Some(viewport) = Self::current_viewport(graph_chart, viewport) else {
+        let Some(viewport) = self.shown(graph, chart, pixels.0) else {
             return Ok(None);
         };
         let Some(scale) = self.x_scale(&viewport, pixels)? else {
@@ -2149,46 +2195,6 @@ impl ChartView {
             }
             None => Ok(Some(XScale::Time(viewport.x_scale(x)?))),
         }
-    }
-
-    /// `viewport`, or if it's `None`, a range from the first row of any series' main input on
-    /// the chart to the last.
-    fn current_viewport(
-        graph_chart: GraphChart<'_>,
-        viewport: Option<Viewport>,
-    ) -> Option<Viewport> {
-        if viewport.is_some() {
-            return viewport;
-        }
-        let GraphChart { graph, chart } = graph_chart;
-        let mut range: Option<(Timestamp, Timestamp)> = None;
-        for (_, series) in graph.series_in_order() {
-            if !series
-                .placements
-                .iter()
-                .any(|placement| placement.chart == chart)
-            {
-                continue;
-            }
-            let Some(times) = main_times(graph, series) else {
-                continue;
-            };
-            let (Some(&first), Some(&last)) = (times.first(), times.last()) else {
-                continue;
-            };
-            range = Some(match range {
-                Some((start, end)) => (start.min(first), end.max(last)),
-                None => (first, last),
-            });
-        }
-        let (start, end) = range?;
-        // One row has no width to show, so it gets a nanosecond.
-        let end = if end > start {
-            end
-        } else {
-            Timestamp(start.0.saturating_add(1))
-        };
-        Viewport::new(start, end).ok()
     }
 
     /// The series the crosshair snaps to and its main input's dataset: the one the app picked
@@ -2239,6 +2245,40 @@ impl ChartView {
         }
         Crosshair::at_time(&x, plot.scale.time_at(px), times, Snap::ToRow)
     }
+}
+
+/// The range from the first row of any series' main input on the chart to the last, or `None` if
+/// none has a row.
+fn every_row(graph_chart: GraphChart<'_>) -> Option<Viewport> {
+    let GraphChart { graph, chart } = graph_chart;
+    let mut range: Option<(Timestamp, Timestamp)> = None;
+    for (_, series) in graph.series_in_order() {
+        if !series
+            .placements
+            .iter()
+            .any(|placement| placement.chart == chart)
+        {
+            continue;
+        }
+        let Some(times) = main_times(graph, series) else {
+            continue;
+        };
+        let (Some(&first), Some(&last)) = (times.first(), times.last()) else {
+            continue;
+        };
+        range = Some(match range {
+            Some((start, end)) => (start.min(first), end.max(last)),
+            None => (first, last),
+        });
+    }
+    let (start, end) = range?;
+    // One row has no width to show, so it gets a nanosecond.
+    let end = if end > start {
+        end
+    } else {
+        Timestamp(start.0.saturating_add(1))
+    };
+    Viewport::new(start, end).ok()
 }
 
 /// The labels of the time axis' `ticks`, under the plot.

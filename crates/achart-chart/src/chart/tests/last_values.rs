@@ -5,6 +5,7 @@
 
 use achart_draw::theme::{BuiltIn, DashToken, Mode};
 use achart_draw::{Color, Dash, DashPattern, Length, Stroke};
+use achart_view::Latest;
 use core::time::Duration;
 
 use super::super::last_values::{TagLine, ValueTag, insert_if_fits, separate};
@@ -378,7 +379,7 @@ fn a_log_axis_puts_the_marks_on_the_value() {
 #[test]
 fn bars_scrolled_off_to_the_right_keep_their_marks_while_the_axis_shows_them() {
     let (mut graph, mut chart, _) = with_last_values(&["close"]);
-    chart.chart.viewport = Some(Viewport::new(Timestamp(0), Timestamp(45)).unwrap());
+    chart.chart.range = ChartRange::Fixed(Viewport::new(Timestamp(0), Timestamp(45)).unwrap());
     let commands = chart.draw(&mut graph, SIZE).unwrap();
     assert_eq!(tag_values(&commands), [""; 0], "the axis fits lower closes");
     fix_axis(&mut chart.chart, 0.0, 20.0);
@@ -843,4 +844,37 @@ fn inspect_names_the_marks_and_their_series() {
         inspect(278.0, 99.0),
         (Part::ValueTag(other), Some(other), ColorToken::Line.into())
     );
+}
+
+#[test]
+fn the_marks_follow_the_newest_bar_of_a_range_with_room() {
+    // Bars 20 pixels apart with two of room, so the newest row is 40 pixels before the edge.
+    let latest = ChartRange::Latest(Latest::new(20.0, 2.0).unwrap());
+    for count in [10, 11, 30] {
+        let (mut graph, mut chart, series) = shown(count, &["close"]);
+        chart.view.set_last_values(LastValues::default());
+        chart.view.snap_to(series.first().copied());
+        chart.chart.range = latest;
+        let commands = chart.draw(&mut graph, SIZE).unwrap();
+        let newest = *lines(&commands)[0].last().unwrap();
+        assert_eq!(newest.x, 184.0, "{count} rows: the newest has its room");
+        assert_eq!(
+            price_lines(&commands, [24.0, 224.0]),
+            [(newest.y, ColorToken::LastPrice.into())],
+            "{count} rows: a line at its value, through the room to the axis"
+        );
+        let shown = tags(&commands);
+        assert_eq!(shown.len(), 1, "{count} rows: one tag");
+        let tag = &shown[0].rect;
+        assert_eq!(
+            tag.x, 224.0,
+            "{count} rows: on the axis, not beside the bar"
+        );
+        assert!(
+            (tag.y..=tag.y + tag.height).contains(&newest.y),
+            "{count} rows: {tag:?} is at {newest:?}"
+        );
+        assert_eq!(tag_values(&commands), [count.to_string()]);
+        assert_eq!(chart.chart.range, latest, "{count} rows: the range stays");
+    }
 }

@@ -17,7 +17,7 @@ use achart_draw::{Color, Command, Dash, Paint};
 use achart_host::settings_schema::SettingsSchema;
 use achart_host::{LayerValues, Source, View, WarningKind, read_settings_schema, with_section};
 use achart_series::Histogram;
-use achart_view::{Chart, ChartLayout, PaneLayout};
+use achart_view::{Chart, ChartLayout, ChartRange, PaneLayout};
 use achart_workspace::SavedWindow;
 
 use super::{NATIVE, PLUGIN, clipped, draw};
@@ -1077,7 +1077,7 @@ fn save_candles(
     };
     let id = graph.add_series(series.clone()).unwrap();
     let every_row = Chart {
-        viewport: None,
+        range: ChartRange::All,
         panes: PaneLayout::default(),
         link: None,
     };
