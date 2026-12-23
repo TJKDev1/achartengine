@@ -751,7 +751,8 @@ impl ChartView {
     /// where the chart puts it.
     ///
     /// A shell that draws over the chart's corner, such as a large price, moves the legend
-    /// below what it draws (ADR 0064). The next draw writes the legends again and calls no
+    /// below what it draws (ADR 0064). Above the end of the top pane's legend, the last-price line
+    /// starts right of the legend's widest row, so it clears a drawing that is no wider. The next draw writes the legends again and calls no
     /// series.
     pub fn set_legend_origin(&mut self, origin: Option<Point>) -> bool {
         let changed = self.legend_origin != origin;
@@ -1265,7 +1266,8 @@ impl ChartView {
             kept.extend(self.draw_pane(graph_chart, series, (last, out), &shown)?);
             if let Some(line) = &pane.marks.price_line {
                 out.mark(Part::LastPriceLine(line.series));
-                out.commands.push(line.command(plot));
+                let after_legend = self.right_of_legend(pane.pane.id, line.y);
+                out.commands.extend(line.command(plot, after_legend));
             }
             if let Some(draw) = overlay.as_deref_mut() {
                 draw(self, &shown, out)?;

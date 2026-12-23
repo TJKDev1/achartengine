@@ -34,6 +34,9 @@ pub(super) struct LegendRoom {
     until: Timestamp,
     /// The pixel the bars under the legend stay below: the end of its last row, plus a gap.
     bottom: f64,
+    /// The pixel the last-price line starts at beside the legend: the end of its widest row, plus a
+    /// gap.
+    right: f64,
     /// The width of the legend's backing, if an axis of the pane can't keep its bars from under the
     /// legend.
     backing_width: Option<f32>,
@@ -113,6 +116,7 @@ impl ChartView {
             pane: pane.id,
             until: scale.time_at(end + half_bar(reading, pane.id, scale, end)),
             bottom,
+            right: end,
             backing_width: needs_backing.then_some(width as f32),
         })
     }
@@ -237,6 +241,14 @@ impl ChartView {
             values.start,
             top.map_or(values.end, |top| top.max(values.end)),
         )
+    }
+
+    /// Where a line across `pane` at the pixel `y` starts to run clear of the legend, and of what an
+    /// app draws above it if that is no wider: right of the legend for a line above the end of its
+    /// last row, or `None` for any other.
+    pub(super) fn right_of_legend(&self, pane: PaneId, y: f64) -> Option<f64> {
+        let room = self.legend_rooms.iter().find(|room| room.pane == pane)?;
+        (y < room.bottom).then_some(room.right)
     }
 
     /// The width of the backing of `pane`'s legend, or `None` if it needs none.
