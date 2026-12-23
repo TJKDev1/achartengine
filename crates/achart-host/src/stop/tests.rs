@@ -1,9 +1,9 @@
-use achart_core::Timestamp;
+use achart_core::{NodeId, Timestamp};
 use alloc::rc::Rc;
 use alloc::string::{String, ToString as _};
 use alloc::vec::Vec;
 
-use super::{InstanceRole, StopReason, StopRecord, Stopped, Trial};
+use super::{StopReason, StopRecord, StopSlot, Stopped, Trial};
 use crate::{LogAuthor, Logs, PluginError};
 
 const PLUGIN: &str = "ind.sma";
@@ -85,37 +85,41 @@ fn reason(logs: &Logs) -> Option<StopReason> {
     logs.stopped(PLUGIN).map(|stopped| stopped.reason)
 }
 
-/// Drops an instance that stopped for `reason` as `role`, with its stop kept.
-fn close(logs: &Logs, role: InstanceRole, reason: StopReason) {
+/// Drops an instance that stopped for `reason`, with its stop kept for `slot`.
+fn close(logs: &Logs, slot: StopSlot, reason: StopReason) {
     let record = logs.written_by(PLUGIN).stop_record();
     record.note(reason);
-    record.keep(role);
+    record.keep(slot);
 }
 
-fn start(logs: &Logs, role: InstanceRole) -> StopRecord {
+fn start(logs: &Logs, slot: StopSlot) -> StopRecord {
     let record = logs.written_by(PLUGIN).stop_record();
-    record.note_started(role);
+    record.end_kept(slot);
     record
 }
 
 #[test]
-fn a_kept_stop_holds_until_the_plugin_starts_that_role_again() {
+fn a_kept_stop_holds_until_its_place_is_taken_again() {
     let logs = Logs::new();
-    close(&logs, InstanceRole::Catalog, StopReason::RanTooLong);
-    close(&logs, InstanceRole::Catalog, StopReason::Crashed);
+    close(&logs, StopSlot::Catalog, StopReason::RanTooLong);
+    close(&logs, StopSlot::Catalog, StopReason::Crashed);
     assert_eq!(reason(&logs), Some(StopReason::Crashed), "it outlives both");
-    let _node = start(&logs, InstanceRole::Node);
-    assert_eq!(reason(&logs), Some(StopReason::Crashed), "another role");
+    let _node = start(&logs, StopSlot::Node(NodeId::from_index(1)));
+    assert_eq!(reason(&logs), Some(StopReason::Crashed), "another place");
     let other = logs.written_by("ind.other").stop_record();
-    other.note_started(InstanceRole::Catalog);
+    other.end_kept(StopSlot::Catalog);
     assert_eq!(reason(&logs), Some(StopReason::Crashed), "another plugin");
-    let _catalog = start(&logs, InstanceRole::Catalog);
+    let _catalog = start(&logs, StopSlot::Catalog);
     assert_eq!(reason(&logs), None, "the newer took the older one's place");
 
     let running = logs.written_by(PLUGIN).stop_record();
-    running.keep(InstanceRole::Quotes);
+    running.keep(StopSlot::Quotes);
     drop(running);
     assert_eq!(reason(&logs), None, "it wasn't stopped");
+    close(&logs, StopSlot::Quotes, StopReason::Crashed);
+    let running = logs.written_by(PLUGIN).stop_record();
+    running.keep(StopSlot::Quotes);
+    assert_eq!(reason(&logs), Some(StopReason::Crashed), "the older stays");
 }
 
 #[test]
@@ -123,10 +127,23 @@ fn forgetting_a_plugins_stops_leaves_those_of_its_instances_and_of_others() {
     let logs = Logs::new();
     let other = logs.written_by("ind.other").stop_record();
     other.note(StopReason::Crashed);
-    other.keep(InstanceRole::Node);
+    other.keep(StopSlot::NewNode);
+    drop(other);
     let live = logs.written_by(PLUGIN).stop_record();
     live.note(StopReason::OutOfMemory);
-    close(&logs, InstanceRole::Node, StopReason::Crashed);
+    close(
+        &logs,
+        StopSlot::Node(NodeId::from_index(1)),
+        StopReason::Crashed,
+    );
+
+    let node = StopSlot::Node(NodeId::from_index(1));
+    logs.retain_stops(|plugin, slot| (plugin, slot) == (PLUGIN, node));
+    assert_eq!(reason(&logs), Some(StopReason::Crashed), "it was to stay");
+    assert!(logs.stopped("ind.other").is_none(), "it wasn't");
+    let other = logs.written_by("ind.other").stop_record();
+    other.note(StopReason::Crashed);
+    other.keep(node);
 
     logs.forget_stops(PLUGIN);
     assert_eq!(reason(&logs), Some(StopReason::OutOfMemory), "it still is");
@@ -134,7 +151,11 @@ fn forgetting_a_plugins_stops_leaves_those_of_its_instances_and_of_others() {
     assert_eq!(reason(&logs), None);
     assert!(logs.stopped("ind.other").is_some());
 
-    close(&logs, InstanceRole::Node, StopReason::Crashed);
+    close(
+        &logs,
+        StopSlot::Node(NodeId::from_index(1)),
+        StopReason::Crashed,
+    );
     logs.forget_plugin(PLUGIN);
     assert_eq!(reason(&logs), None);
     assert!(logs.plugin_lines(PLUGIN).is_empty());
@@ -143,21 +164,32 @@ fn forgetting_a_plugins_stops_leaves_those_of_its_instances_and_of_others() {
 #[test]
 fn a_trials_stop_says_what_stopped_and_doesnt_count_for_the_plugin() {
     let logs = Logs::new();
-    close(&logs, InstanceRole::Node, StopReason::RanTooLong);
+    close(
+        &logs,
+        StopSlot::Node(NodeId::from_index(1)),
+        StopReason::RanTooLong,
+    );
     let _before = messages(&logs);
     let on_trial = |trial| logs.written_by(PLUGIN).on_trial(trial).stop_record();
 
     let check = on_trial(Trial::Check);
-    check.note_started(InstanceRole::Node);
+    check.end_kept(StopSlot::Node(NodeId::from_index(1)));
     assert_eq!(
         reason(&logs),
         Some(StopReason::RanTooLong),
-        "its start ends no kept stop"
+        "it takes no place"
     );
     check.note(StopReason::OutOfMemory);
-    check.keep(InstanceRole::Node);
+    check.keep(StopSlot::Node(NodeId::from_index(1)));
     assert!(check.stopped().is_some(), "its own record knows");
+    assert_eq!(
+        reason(&logs),
+        Some(StopReason::RanTooLong),
+        "a trial's isn't kept"
+    );
     drop(check);
+    assert_eq!(reason(&logs), Some(StopReason::RanTooLong), "still there");
+    on_trial(Trial::Start).note(StopReason::Crashed);
     let build = on_trial(Trial::NewBuild);
     build.note(StopReason::Crashed);
     assert_eq!(reason(&logs), Some(StopReason::RanTooLong), "the old one's");
@@ -165,6 +197,7 @@ fn a_trials_stop_says_what_stopped_and_doesnt_count_for_the_plugin() {
         messages(&logs),
         [
             "Stopped in a check: ran out of memory",
+            "Stopped as it started: crashed",
             "The new build stopped: crashed",
         ]
     );

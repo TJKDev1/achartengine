@@ -19,21 +19,23 @@ use achart_core::WindowId;
 use achart_draw::theme::Theme;
 use achart_host::manifest::Role;
 use achart_host::{
-    Commands, Grants, HostServices, InstanceRole, Invocation, InvokeError, InvokedBy, Limits, Logs,
-    Measure, PluginError, PluginShell, Runtime, ShellActions, ShellCallError, ShellFailure,
-    StopRecord, Trial,
+    Commands, Grants, HostServices, Invocation, InvokeError, InvokedBy, Limits, Logs, Measure,
+    PluginError, PluginShell, Runtime, ShellActions, ShellCallError, ShellFailure, StopRecord,
+    StopSlot, Trial,
 };
 use achart_host_wasmtime::WasmtimePlugin;
 
 use super::panel::{HUNG_VIEW_TICKS, LateViews, PanelTheme, ViewWatch};
-use super::{CHART_TYPE_COMMAND, FUEL_PER_REQUEST, Host, MEMORY_BYTES, SERIES_COMMAND, note_start};
+use super::{
+    CHART_TYPE_COMMAND, FUEL_PER_REQUEST, Host, MEMORY_BYTES, SERIES_COMMAND, note_failed_start,
+};
 use crate::DesktopError;
 use crate::keymap::{CommandRef, Keymap, Owner, Platform, chord_label};
 use crate::shell::{ShellChoice, ShellContext};
 use crate::windows::{Windows, act_shell_call};
 
-/// A freshly instantiated shell and its optional desktop bridge.
-/// A shell that got no message yet, its record and its bridge.
+/// A shell that got no message yet, its record, which is on trial, and its bridge if it has the
+/// desktop's.
 type PreparedShell = (WasmShell, StopRecord, Option<Rc<RefCell<ShellBridge>>>);
 
 /// The host's shell slot (ADR 0064).
@@ -261,7 +263,7 @@ impl Host {
         theme: &Theme,
         actions: Option<Rc<RefCell<dyn ShellActions>>>,
     ) -> Result<(), DesktopError> {
-        let prepared = self.prepare_shell_instance(plugin, actions.clone(), None)?;
+        let prepared = self.prepare_shell_instance(plugin, actions.clone(), Trial::Start)?;
         if let Some(bytes) = state.as_ref() {
             self.shell_states.insert(plugin.to_owned(), bytes.clone());
         }
@@ -437,7 +439,8 @@ impl Host {
                 Ok(())
             }
             ShellChoice::Plugin(plugin) => {
-                let prepared = self.prepare_shell_instance(plugin, env.actions.clone(), None)?;
+                let prepared =
+                    self.prepare_shell_instance(plugin, env.actions.clone(), Trial::Start)?;
                 let _saved = self.save_shell_state();
                 let state = self.shell_states.get(plugin).cloned();
                 self.start_prepared(
@@ -471,7 +474,7 @@ impl Host {
         let Some(plugin) = self.shell.as_ref().map(|hosted| hosted.plugin.clone()) else {
             return Ok(false);
         };
-        let prepared = self.prepare_shell_instance(&plugin, env.actions.clone(), None)?;
+        let prepared = self.prepare_shell_instance(&plugin, env.actions.clone(), Trial::Start)?;
         let state = match mode {
             RelaunchState::Saved => self.shell_states.get(&plugin).cloned(),
             RelaunchState::Reset => None,
@@ -493,7 +496,7 @@ impl Host {
         &self,
         plugin: &str,
         actions: Option<Rc<RefCell<dyn ShellActions>>>,
-        trial: Option<Trial>,
+        trial: Trial,
     ) -> Result<PreparedShell, DesktopError> {
         let loaded = self
             .plugins
@@ -502,10 +505,7 @@ impl Host {
         if !loaded.manifest.roles.contains(&Role::Shell) {
             return Err(DesktopError::NotAShell(plugin.to_owned()));
         }
-        let mut logs = self.logs.written_by(&loaded.manifest.id);
-        if let Some(trial) = trial {
-            logs = logs.on_trial(trial);
-        }
+        let logs = self.logs.written_by(plugin).on_trial(trial);
         let (services, bridge) = self.shell_services(loaded, logs, actions);
         let link = services.link();
         let limits = Limits {
@@ -514,16 +514,33 @@ impl Host {
             deadline_ticks: None,
         };
         let record = link.stop_record().clone();
-        let instance = note_start(&record, InstanceRole::Shell, || {
-            Ok(self.runtime.instantiate(&loaded.module, limits, services)?)
-        })?;
+        let instance = self
+            .runtime
+            .instantiate(&loaded.module, limits, services)
+            .map_err(DesktopError::Plugin)
+            .inspect_err(|error| {
+                note_failed_start(&record, error);
+                // A shell of the plugin that is in place stays there.
+                if self.shell() != Some(plugin) {
+                    record.end_trial();
+                    record.keep(StopSlot::Shell);
+                }
+            })?;
         let shell = PluginShell::new(instance, link, FUEL_PER_REQUEST);
         Ok((shell, record, bridge))
     }
 
     fn start_prepared(&mut self, prepared: PreparedShell, launch: ShellLaunch<'_>) {
+        let record = prepared.1.clone();
         let hosted = self.started(prepared, launch);
+        self.put_in_place(hosted, &record);
+    }
+
+    /// Makes `hosted`, whose stops `record` notes, the app's shell. It may have failed already.
+    fn put_in_place(&mut self, hosted: HostedShell, record: &StopRecord) {
         self.shell = ShellSlot::Active(Box::new(hosted));
+        record.end_trial();
+        record.end_kept(StopSlot::Shell);
     }
 
     /// Starts `prepared` with `launch` and sends it the theme and the installed list, without
@@ -612,8 +629,8 @@ impl Host {
         };
         let (plugin, old_running) = (old.plugin.clone(), old.failed.is_none());
         let env = self.cached_shell_env();
-        let trial = old_running.then_some(Trial::NewBuild);
-        let Ok(prepared) = self.prepare_shell_instance(&plugin, env.actions.clone(), trial) else {
+        let prepared = self.prepare_shell_instance(&plugin, env.actions.clone(), Trial::NewBuild);
+        let Ok(prepared) = prepared else {
             return false;
         };
         let record = prepared.1.clone();
@@ -627,8 +644,7 @@ impl Host {
         let new = self.started(prepared, launch);
         let started = new.failed.is_none();
         if started || !old_running {
-            record.end_trial();
-            self.shell = ShellSlot::Active(Box::new(new));
+            self.put_in_place(new, &record);
         }
         started
     }

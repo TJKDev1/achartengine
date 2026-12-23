@@ -122,9 +122,40 @@ fn call_alloc(plugin: &mut dyn Plugin, len: u32) -> Result<u32, PluginError> {
 #[cfg(test)]
 mod tests {
     use super::{Region, copy_in, copy_out};
-    use crate::PluginError;
     use crate::test_runtime::TestPlugin;
+    use crate::{Plugin, PluginError};
     use alloc::vec::Vec;
+
+    /// A plugin whose `alloc` returns 0, on a backend that can't tell a refusal.
+    struct NoRoom;
+
+    impl Plugin for NoRoom {
+        fn call(&mut self, _: &str, _: &[u64]) -> Result<Vec<u64>, PluginError> {
+            Ok([0].into())
+        }
+
+        fn read(&mut self, _: u32, _: &mut [u8]) -> Result<(), PluginError> {
+            Ok(())
+        }
+
+        fn write(&mut self, _: u32, _: &[u8]) -> Result<(), PluginError> {
+            Ok(())
+        }
+
+        fn set_fuel(&mut self, _: u64) -> Result<(), PluginError> {
+            Ok(())
+        }
+
+        fn fuel(&self) -> Result<u64, PluginError> {
+            Ok(0)
+        }
+    }
+
+    #[test]
+    fn an_alloc_without_a_refusal_breaks_the_abi() {
+        let refused = copy_in(&mut NoRoom, b"x");
+        assert!(matches!(refused, Err(PluginError::Abi(_))), "{refused:?}");
+    }
 
     #[test]
     fn regions_pack_high_pointer_and_low_length() {

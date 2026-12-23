@@ -2,7 +2,7 @@
 
 use core::fmt;
 
-use achart_core::Timestamp;
+use achart_core::{NodeId, Timestamp};
 use alloc::rc::Rc;
 
 use crate::{Logs, PluginError};
@@ -18,7 +18,8 @@ pub enum StopReason {
     /// refusal and fails later can end in the same trap (ADR 0014).
     OutOfMemory,
     /// The instance failed in another way: it trapped, broke the ABI, or is a shell that
-    /// answered a message it can't run without, such as Start, with an error.
+    /// answered a message it can't run without, such as Start, with an error. ADR 0014 lists
+    /// exactly what counts.
     Crashed,
 }
 
@@ -55,16 +56,16 @@ pub struct Stopped {
     pub at: Option<Timestamp>,
 }
 
-/// What a plugin's instance runs as. A stop that outlives its instance holds until the plugin
-/// starts one of the same role.
+/// The place that an instance had, or was started for, and that is empty now. A stop that
+/// outlives its instance is kept for its place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum InstanceRole {
-    /// A node of the graph, a panel's included.
-    Node,
-    /// A series of the graph.
+pub enum StopSlot {
+    /// A node that the graph knows but couldn't build.
+    Node(NodeId),
+    /// A node that the user tried to add.
+    NewNode,
+    /// The graph's series of the plugin, which all start alike.
     Series,
-    /// A drawing tool.
-    Tool,
     /// The app's shell.
     Shell,
     /// A source's catalog.
@@ -75,9 +76,12 @@ pub enum InstanceRole {
     Palette,
 }
 
-/// Why an instance runs that isn't the user's: its stop says nothing about the plugin they use.
+/// Why an instance isn't one that the user has running, or not yet. The plugin doesn't count as
+/// stopped for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Trial {
+    /// It starts, and takes its place once the edit it is for succeeds.
+    Start,
     /// A new build of the plugin, which takes the old one's place only if it starts.
     NewBuild,
     /// A check of what the plugin can do, after which the instance is dropped.
@@ -88,6 +92,7 @@ pub enum Trial {
 pub(crate) fn stop_line(trial: Option<Trial>, reason: StopReason) -> alloc::string::String {
     match trial {
         None => alloc::format!("Stopped: {reason}"),
+        Some(Trial::Start) => alloc::format!("Stopped as it started: {reason}"),
         Some(Trial::NewBuild) => alloc::format!("The new build stopped: {reason}"),
         Some(Trial::Check) => alloc::format!("Stopped in a check: {reason}"),
     }
@@ -127,17 +132,17 @@ impl StopRecord {
     }
 
     /// Keeps the instance's stop, if it is stopped, after the instance is gone: one that didn't
-    /// start, or that the host closed because it failed. The plugin counts as stopped until
-    /// another instance of it [starts](Self::note_started) as `role`, or the host calls
-    /// [`Logs::forget_stops`]. The stop of a [trial](Logs::on_trial) isn't kept.
-    pub fn keep(&self, role: InstanceRole) {
-        self.0.logs.keep_stop(self.0.number, role);
+    /// start, or that the host closed because it failed. The plugin counts as stopped until the
+    /// host [ends](Self::end_kept) the stop kept for `slot` or drops it with
+    /// [`Logs::retain_stops`]. The stop of a [trial](Logs::on_trial) isn't kept.
+    pub fn keep(&self, slot: StopSlot) {
+        self.0.logs.keep_stop(self.0.number, slot);
     }
 
-    /// Notes that the instance started as `role`, which ends the stop kept for that role. The
-    /// start of a [trial](Logs::on_trial) ends none.
-    pub fn note_started(&self, role: InstanceRole) {
-        self.0.logs.end_kept_stop(role);
+    /// Ends the stop that the instance's plugin has kept for `slot`, since this instance is there
+    /// now. A [trial](Logs::on_trial) ends none.
+    pub fn end_kept(&self, slot: StopSlot) {
+        self.0.logs.end_kept_stop(slot);
     }
 
     /// Ends the instance's [trial](Logs::on_trial): from now on it is the plugin's own.

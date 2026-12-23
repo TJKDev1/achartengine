@@ -156,32 +156,6 @@ impl core::marker::Unpin for achart_host::HostCallKind
 impl core::marker::UnsafeUnpin for achart_host::HostCallKind
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::HostCallKind
 impl core::panic::unwind_safe::UnwindSafe for achart_host::HostCallKind
-pub enum achart_host::InstanceRole
-pub achart_host::InstanceRole::Catalog
-pub achart_host::InstanceRole::Node
-pub achart_host::InstanceRole::Palette
-pub achart_host::InstanceRole::Quotes
-pub achart_host::InstanceRole::Series
-pub achart_host::InstanceRole::Shell
-pub achart_host::InstanceRole::Tool
-impl core::clone::Clone for achart_host::InstanceRole
-pub fn achart_host::InstanceRole::clone(&self) -> Self
-impl core::cmp::Eq for achart_host::InstanceRole
-impl core::cmp::PartialEq for achart_host::InstanceRole
-pub fn achart_host::InstanceRole::eq(&self, &Self) -> bool
-impl core::fmt::Debug for achart_host::InstanceRole
-pub fn achart_host::InstanceRole::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for achart_host::InstanceRole
-impl core::marker::StructuralPartialEq for achart_host::InstanceRole
-impl core::marker::Forget for achart_host::InstanceRole
-impl core::marker::Freeze for achart_host::InstanceRole
-impl core::marker::Move for achart_host::InstanceRole
-impl core::marker::Send for achart_host::InstanceRole
-impl core::marker::Sync for achart_host::InstanceRole
-impl core::marker::Unpin for achart_host::InstanceRole
-impl core::marker::UnsafeUnpin for achart_host::InstanceRole
-impl core::panic::unwind_safe::RefUnwindSafe for achart_host::InstanceRole
-impl core::panic::unwind_safe::UnwindSafe for achart_host::InstanceRole
 pub enum achart_host::InvokeError
 pub achart_host::InvokeError::Full
 pub achart_host::InvokeError::InvalidArguments(achart_abi::settings_schema::InvalidSettings)
@@ -894,6 +868,32 @@ impl core::marker::Unpin for achart_host::StopReason
 impl core::marker::UnsafeUnpin for achart_host::StopReason
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::StopReason
 impl core::panic::unwind_safe::UnwindSafe for achart_host::StopReason
+pub enum achart_host::StopSlot
+pub achart_host::StopSlot::Catalog
+pub achart_host::StopSlot::NewNode
+pub achart_host::StopSlot::Node(achart_core::graph::NodeId)
+pub achart_host::StopSlot::Palette
+pub achart_host::StopSlot::Quotes
+pub achart_host::StopSlot::Series
+pub achart_host::StopSlot::Shell
+impl core::clone::Clone for achart_host::StopSlot
+pub fn achart_host::StopSlot::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::StopSlot
+impl core::cmp::PartialEq for achart_host::StopSlot
+pub fn achart_host::StopSlot::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::StopSlot
+pub fn achart_host::StopSlot::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_host::StopSlot
+impl core::marker::StructuralPartialEq for achart_host::StopSlot
+impl core::marker::Forget for achart_host::StopSlot
+impl core::marker::Freeze for achart_host::StopSlot
+impl core::marker::Move for achart_host::StopSlot
+impl core::marker::Send for achart_host::StopSlot
+impl core::marker::Sync for achart_host::StopSlot
+impl core::marker::Unpin for achart_host::StopSlot
+impl core::marker::UnsafeUnpin for achart_host::StopSlot
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::StopSlot
+impl core::panic::unwind_safe::UnwindSafe for achart_host::StopSlot
 pub enum achart_host::StorageCall
 pub achart_host::StorageCall::Delete
 pub achart_host::StorageCall::Delete::done: achart_host::Completion<()>
@@ -943,6 +943,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_host::TargetState
 pub enum achart_host::Trial
 pub achart_host::Trial::Check
 pub achart_host::Trial::NewBuild
+pub achart_host::Trial::Start
 impl core::clone::Clone for achart_host::Trial
 pub fn achart_host::Trial::clone(&self) -> Self
 impl core::cmp::Eq for achart_host::Trial
@@ -1584,6 +1585,7 @@ pub achart_host::LogLine::level: achart_abi::host_call::LogLevel
 pub achart_host::LogLine::message: alloc::string::String
 pub achart_host::LogLine::source: core::option::Option<achart_host::LogSource>
 pub achart_host::LogLine::step: core::option::Option<achart_core::column::Timestamp>
+pub achart_host::LogLine::trial: core::option::Option<achart_host::Trial>
 pub achart_host::LogLine::written_at: core::option::Option<achart_core::column::Timestamp>
 impl core::clone::Clone for achart_host::LogLine
 pub fn achart_host::LogLine::clone(&self) -> Self
@@ -1634,6 +1636,7 @@ pub fn achart_host::Logs::name_node(&self, achart_core::graph::NodeId)
 pub fn achart_host::Logs::new() -> Self
 pub fn achart_host::Logs::on_trial(self, achart_host::Trial) -> Self
 pub fn achart_host::Logs::plugin_lines(&self, &str) -> alloc::vec::Vec<achart_host::LogLine>
+pub fn achart_host::Logs::retain_stops(&self, impl core::ops::function::Fn(&str, achart_host::StopSlot) -> bool)
 pub fn achart_host::Logs::set_clock(&self, achart_host::LogClock)
 pub fn achart_host::Logs::stop_record(&self) -> achart_host::StopRecord
 pub fn achart_host::Logs::stopped(&self, &str) -> core::option::Option<achart_host::Stopped>
@@ -2557,10 +2560,10 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_host::SocketRequest
 impl core::panic::unwind_safe::UnwindSafe for achart_host::SocketRequest
 pub struct achart_host::StopRecord(_)
 impl achart_host::StopRecord
+pub fn achart_host::StopRecord::end_kept(&self, achart_host::StopSlot)
 pub fn achart_host::StopRecord::end_trial(&self)
-pub fn achart_host::StopRecord::keep(&self, achart_host::InstanceRole)
+pub fn achart_host::StopRecord::keep(&self, achart_host::StopSlot)
 pub fn achart_host::StopRecord::note_error(&self, &achart_host::PluginError)
-pub fn achart_host::StopRecord::note_started(&self, achart_host::InstanceRole)
 pub fn achart_host::StopRecord::stopped(&self) -> core::option::Option<achart_host::Stopped>
 impl core::clone::Clone for achart_host::StopRecord
 pub fn achart_host::StopRecord::clone(&self) -> Self

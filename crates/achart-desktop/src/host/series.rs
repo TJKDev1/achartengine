@@ -9,8 +9,8 @@ use achart_draw::text::Measure;
 use achart_host::manifest::{Manifest, Role};
 use achart_host::settings_schema::SettingsSchema;
 use achart_host::{
-    InstanceRole, Limits, Logs, NoHostCalls, PluginSeries, Runtime, StopRecord, Trial,
-    read_manifest, read_settings_schema,
+    Limits, Logs, NoHostCalls, PluginSeries, Runtime, StopRecord, StopSlot, Trial, read_manifest,
+    read_settings_schema,
 };
 use achart_host_wasmtime::{WasmtimePlugin, WasmtimeRuntime};
 use achart_series::{Bound, Drawn, Series};
@@ -180,6 +180,7 @@ impl Host {
         };
         self.series
             .before_frame(&mut self.graph, &mut kinds, charts);
+        self.forget_gone_stops();
     }
 
     pub(crate) fn window_draw_parts(
@@ -294,7 +295,7 @@ pub(super) fn start_plugin(
         memory_bytes: MEMORY_BYTES,
         deadline_ticks: None,
     };
-    let series = note_start(&record, InstanceRole::Series, || {
+    let series = note_start(&record, StopSlot::Series, || {
         Ok(PluginSeries::start_with_limits(
             runtime,
             module,

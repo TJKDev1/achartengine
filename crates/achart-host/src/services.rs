@@ -34,10 +34,10 @@ use crate::shell_role::{ShellActions, answer_shell_call};
 use crate::socket::check_connect;
 use crate::stop::stop_line;
 use crate::{
-    Bus, Completion, Delivered, Grants, HostCall, HttpRequest, InstanceRole, MAX_SOCKETS_PER_NODE,
+    Bus, Completion, Delivered, Grants, HostCall, HttpRequest, MAX_SOCKETS_PER_NODE,
     MAX_STORAGE_KEY_BYTES, NetBackend, NodeLink, Plugin, PluginError, Region, SecretBackend,
     SentMessage, ServerEvents, SocketEvents, SocketId, SocketRequest, StopReason, StopRecord,
-    Stopped, StorageBackend, StorageCall, Trial, copy_in, copy_out,
+    StopSlot, Stopped, StorageBackend, StorageCall, Trial, copy_in, copy_out,
 };
 
 pub use achart_abi::MAX_HOST_CALL_BYTES;
@@ -1877,8 +1877,9 @@ fn refuse(kind: ErrorKind, message: String) -> HostResponse {
 ///
 /// Beside both, the log keeps the newest lines of each plugin apart, at most
 /// [`MAX_PLUGIN_LOG_LINES`] and [`MAX_PLUGIN_LOG_BYTES`] of each, and the host's lines about a
-/// plugin apart from its own, so none that logs a lot pushes out why it or another one stopped. [`plugin_lines`](Self::plugin_lines) reads them without
-/// taking, and [`stopped`](Self::stopped) says whether and why the host stopped a plugin.
+/// plugin apart from its own, so none that logs a lot pushes out why it or another one stopped.
+/// [`plugin_lines`](Self::plugin_lines) reads them without taking, and
+/// [`stopped`](Self::stopped) says whether and why the host stopped a plugin.
 ///
 /// The app may print a message to a terminal or show it in a window, so the log replaces with
 /// U+FFFD each control character, such as escape, carriage return or NUL, each line and
@@ -1920,6 +1921,10 @@ pub struct LogLine {
     pub written_at: Option<Timestamp>,
     /// Whose words the message is in.
     pub author: LogAuthor,
+    /// What the instance was on trial for as it wrote the line, or that the line is about, if it
+    /// was. A line of a [new build](Trial::NewBuild) or a [check](Trial::Check) says nothing about
+    /// the plugin the user runs.
+    pub trial: Option<Trial>,
     /// The plugin and node the line is from or about, or `None` if it was written through a log made
     /// without [`Logs::written_by`].
     pub source: Option<LogSource>,
@@ -2002,8 +2007,8 @@ struct Stop {
     /// Who the instance is, or `None` for a log that names no plugin.
     writer: Option<Rc<RefCell<Writer>>>,
     stopped: Stopped,
-    /// What the instance ran as, if the stop outlives it.
-    kept: Option<InstanceRole>,
+    /// The place it is kept for, if it outlives the instance.
+    kept: Option<StopSlot>,
 }
 
 impl Stop {
@@ -2141,11 +2146,7 @@ impl Logs {
     pub fn history_after(&self, after: u64) -> Option<HistoryPage> {
         let book = self.book.borrow();
         let history = book.history.as_ref()?;
-        let oldest = history
-            .lines
-            .kept
-            .front()
-            .map_or(history.newest + 1, |line| line.number);
+        let oldest = history.lines.kept.front();
         Some(HistoryPage {
             lines: history
                 .lines
@@ -2154,7 +2155,10 @@ impl Logs {
                 .filter(|line| line.number > after)
                 .cloned()
                 .collect(),
-            dropped: oldest.saturating_sub(after.saturating_add(1)),
+            // Without a line it dropped none, since it always keeps the newest.
+            dropped: oldest.map_or(0, |line| {
+                line.number.saturating_sub(after.saturating_add(1))
+            }),
             newest: history.newest,
         })
     }
@@ -2188,10 +2192,18 @@ impl Logs {
     /// Forgets the [kept](StopRecord::keep) stops of `plugin`. The host calls it when the plugin
     /// gets a new module, about which they say nothing.
     pub fn forget_stops(&self, plugin: &str) {
-        self.book
-            .borrow_mut()
-            .stops
-            .retain(|stop| stop.kept.is_none() || !stop.is_of(plugin));
+        self.retain_stops(|of, _| of != plugin);
+    }
+
+    /// Forgets the [kept](StopRecord::keep) stops for which `keep` says no, given the plugin and
+    /// the place. The host calls it once a place may be gone, such as a removed node's.
+    pub fn retain_stops(&self, keep: impl Fn(&str, StopSlot) -> bool) {
+        self.book.borrow_mut().stops.retain(|stop| {
+            let Some((slot, writer)) = stop.kept.zip(stop.writer.as_ref()) else {
+                return true;
+            };
+            keep(&writer.borrow().source.plugin, slot)
+        });
     }
 
     /// Stamps each line written from now on with the time `clock` gives. The log reads no clock
@@ -2233,11 +2245,7 @@ impl Logs {
         if self.stop_of(instance).is_some() {
             return;
         }
-        let trial = self
-            .writer
-            .as_ref()
-            .and_then(|writer| writer.borrow().trial);
-        let message = stop_line(trial, reason);
+        let message = stop_line(self.trial(), reason);
         let line = self.line(LogLevel::Error, &message, LogAuthor::Host, None);
         // The line and the stop have the same time.
         let at = line.written_at;
@@ -2266,28 +2274,25 @@ impl Logs {
             .retain(|stop| stop.instance != instance || stop.kept.is_some());
     }
 
-    /// Keeps the stop of `instance`, which ran as `role`, in place of the one kept for the role
-    /// before. Does nothing if it isn't stopped or is a trial.
-    pub(crate) fn keep_stop(&self, instance: u64, role: InstanceRole) {
+    /// Keeps the stop of `instance` for `slot`, in place of the one kept there before. Does
+    /// nothing if it isn't stopped or is a trial.
+    pub(crate) fn keep_stop(&self, instance: u64, slot: StopSlot) {
         if self.is_on_trial() || self.stop_of(instance).is_none() {
             return;
         }
-        self.end_kept_stop(role);
+        self.end_kept_stop(slot);
         let mut book = self.book.borrow_mut();
         if let Some(stop) = book.stops.iter_mut().find(|stop| stop.instance == instance) {
-            stop.kept = Some(role);
+            stop.kept = Some(slot);
         }
     }
 
-    /// Ends the stop kept for `role` of the plugin this log names, unless it is a trial's log.
-    pub(crate) fn end_kept_stop(&self, role: InstanceRole) {
+    /// Ends the stop kept for `slot` of the plugin this log names, unless it is a trial's log.
+    pub(crate) fn end_kept_stop(&self, slot: StopSlot) {
         let Some(source) = self.source().filter(|_| !self.is_on_trial()) else {
             return;
         };
-        self.book
-            .borrow_mut()
-            .stops
-            .retain(|stop| stop.kept != Some(role) || !stop.is_of(&source.plugin));
+        self.retain_stops(|plugin, kept| kept != slot || plugin != source.plugin);
     }
 
     pub(crate) fn end_trial(&self) {
@@ -2297,9 +2302,11 @@ impl Logs {
     }
 
     fn is_on_trial(&self) -> bool {
-        self.writer
-            .as_ref()
-            .is_some_and(|writer| writer.borrow().trial.is_some())
+        self.trial().is_some()
+    }
+
+    fn trial(&self) -> Option<Trial> {
+        self.writer.as_ref()?.borrow().trial
     }
 
     pub(crate) fn stop_of(&self, instance: u64) -> Option<Stopped> {
@@ -2353,6 +2360,7 @@ impl Logs {
             step,
             written_at: self.now(),
             author,
+            trial: self.trial(),
             source: self.source(),
         }
     }

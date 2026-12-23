@@ -321,6 +321,7 @@ fn tool_calls_log_without_a_step() {
             step: None,
             written_at: None,
             author: LogAuthor::Plugin,
+            trial: None,
             source: None,
         })
         .collect();

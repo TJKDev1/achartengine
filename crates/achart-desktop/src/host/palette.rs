@@ -11,8 +11,8 @@ use achart_core::{NodeError, Timestamp};
 use achart_host::manifest::{Manifest, Permission};
 use achart_host::palette::{ASK_SERVICE, SEARCH_SERVICE};
 use achart_host::{
-    Grants, HostServices, InstanceRole, Limits, MemoryStorage, NetBackend, PaletteStorage,
-    PluginPalette, Runtime, StorageBackend,
+    Grants, HostServices, Limits, MemoryStorage, NetBackend, PaletteStorage, PluginPalette,
+    Runtime, StopSlot, StorageBackend,
 };
 use achart_host_wasmtime::WasmtimePlugin;
 
@@ -192,7 +192,7 @@ impl Host {
                 Ok(()) => true,
                 Err(error) => {
                     let record = open.instance.link().stop_record();
-                    record.keep(InstanceRole::Palette);
+                    record.keep(StopSlot::Palette);
                     failed.push(PaletteProviderFailed {
                         plugin: plugin.clone(),
                         error,
@@ -262,7 +262,7 @@ impl Host {
         };
         let record = link.stop_record().clone();
         let seed = self.catalog_seeds.next_u64();
-        note_start(&record, InstanceRole::Palette, || {
+        note_start(&record, StopSlot::Palette, || {
             let instance = self.runtime.instantiate(&loaded.module, limits, services)?;
             Ok(PluginPalette::open(
                 instance,

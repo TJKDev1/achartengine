@@ -8,7 +8,7 @@ use achart_core::{NodeError, Timestamp};
 use achart_host::catalog::SERVICE;
 use achart_host::manifest::Permission;
 use achart_host::{
-    Grants, HostServices, InstanceRole, Limits, NetBackend, PluginCatalog, Runtime, StorageBackend,
+    Grants, HostServices, Limits, NetBackend, PluginCatalog, Runtime, StopSlot, StorageBackend,
 };
 use achart_host_wasmtime::WasmtimePlugin;
 
@@ -164,7 +164,7 @@ impl Host {
                 Ok(()) => true,
                 Err(error) => {
                     let record = open.catalog.link().stop_record();
-                    record.keep(InstanceRole::Catalog);
+                    record.keep(StopSlot::Catalog);
                     failed.push(CatalogFailed {
                         plugin: plugin.clone(),
                         error,
@@ -204,7 +204,7 @@ impl Host {
         };
         let record = link.stop_record().clone();
         let seed = self.catalog_seeds.next_u64();
-        note_start(&record, InstanceRole::Catalog, || {
+        note_start(&record, StopSlot::Catalog, || {
             let instance = self.runtime.instantiate(&loaded.module, limits, services)?;
             Ok(PluginCatalog::open(
                 instance,

@@ -11,7 +11,7 @@ use super::{
     MAX_LOG_LINES, MAX_PLUGIN_LOG_BYTES, MAX_PLUGIN_LOG_LINES,
 };
 use crate::test_runtime::{TestPlugin, TestRuntime};
-use crate::{Grants, Limits, Plugin, PluginError, Region, Runtime, copy_in, copy_out};
+use crate::{Grants, Limits, Plugin, PluginError, Region, Runtime, Trial, copy_in, copy_out};
 
 fn refused(kind: ErrorKind, message: &str) -> HostResponse {
     HostResponse::Error(HostError {
@@ -86,6 +86,7 @@ fn a_log_line_reaches_the_nodes_log() {
             step: None,
             written_at: None,
             author: LogAuthor::Plugin,
+            trial: None,
             source: None,
         }],
         "the line is in the log"
@@ -325,6 +326,7 @@ fn a_line_longer_than_the_byte_cap_is_dropped_whole() {
             step: None,
             written_at: None,
             author: LogAuthor::Plugin,
+            trial: None,
             source: None,
         }],
         "the long line didn't push out the earlier one"
@@ -457,6 +459,7 @@ fn log_lines_carry_the_links_step_time_and_restore_it_on_drop() {
         step,
         written_at: None,
         author: LogAuthor::Plugin,
+        trial: None,
         source: None,
     };
     assert_eq!(
@@ -587,6 +590,21 @@ fn the_history_keeps_the_newest_lines_and_counts_the_dropped() {
 }
 
 #[test]
+fn a_history_without_lines_has_dropped_none() {
+    let logs = Logs::new();
+    logs.keep_history();
+    let empty = crate::HistoryPage {
+        lines: Vec::new(),
+        dropped: 0,
+        newest: 0,
+    };
+    assert_eq!(logs.history_after(0), Some(empty.clone()));
+    let too_long = "x".repeat(MAX_LOG_BYTES + 1);
+    logs.push(LogLevel::Info, &too_long, LogAuthor::Plugin, None);
+    assert_eq!(logs.history_after(0), Some(empty), "it gets no number");
+}
+
+#[test]
 fn only_the_hosts_own_lines_count_as_the_hosts() {
     let logs = Logs::new();
     let written = logs.written_by("ind.sma");
@@ -638,6 +656,14 @@ fn a_line_has_the_time_of_the_logs_clock() {
             (Some(Timestamp(9)), None),
         ]
     );
+}
+
+#[test]
+fn a_logs_debug_text_says_whether_it_has_a_clock() {
+    let logs = Logs::new();
+    assert!(alloc::format!("{logs:?}").contains("AppClock(false)"));
+    logs.set_clock(Rc::new(|| Timestamp(0)));
+    assert!(alloc::format!("{logs:?}").contains("AppClock(true)"));
 }
 
 /// The messages [`Logs::plugin_lines`] keeps of `plugin`.
@@ -700,4 +726,27 @@ fn a_plugins_lines_stay_within_its_bytes() {
         "one too long pushes none out"
     );
     assert_eq!(logs.take().len(), 4, "the whole log has room for it");
+
+    let half = "z".repeat(4 * 1024);
+    written.write(LogLevel::Info, "first");
+    written.write(LogLevel::Info, &half);
+    written.write(LogLevel::Info, &half);
+    assert_eq!(
+        kept(&logs, "ind.sma")[2..],
+        [half.clone(), half],
+        "the host's lines have 8 KiB of their own"
+    );
+}
+
+#[test]
+fn a_line_says_what_its_instance_was_on_trial_for() {
+    let logs = Logs::new();
+    let written = logs.written_by("ind.sma").on_trial(Trial::NewBuild);
+    let record = written.stop_record();
+    written.write_plugin_text(LogLevel::Info, "from the new build");
+    record.end_trial();
+    written.write_plugin_text(LogLevel::Info, "from the plugin");
+    logs.write(LogLevel::Info, "from nobody");
+    let trials: Vec<_> = logs.take().into_iter().map(|line| line.trial).collect();
+    assert_eq!(trials, [Some(Trial::NewBuild), None, None]);
 }

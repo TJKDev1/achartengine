@@ -8,7 +8,9 @@ use achart_host::{
     Runtime, SeriesCallError, copy_in, copy_out,
 };
 
-use crate::{TABLE_ELEMENTS, WasmtimePlugin, WasmtimeRuntime, no_memory};
+use wasmtime::{ResourceLimiter as _, StoreLimitsBuilder};
+
+use crate::{TABLE_ELEMENTS, WasmtimePlugin, WasmtimeRuntime, WatchedLimits, no_memory};
 
 /// A plugin with a bump allocator, an export that forwards to `host_call`, one that loops
 /// forever, and ones that grow its memory and its table.
@@ -548,6 +550,34 @@ impl HostCall for Silent {
     }
 }
 
+/// Tries to answer each host call with a few bytes, then with many, and notes what came of it.
+struct Answers(Rc<RefCell<Vec<PluginError>>>);
+
+impl HostCall for Answers {
+    fn host_call(&mut self, plugin: &mut dyn Plugin, _: u32, _: u32) -> Result<u64, PluginError> {
+        for answer in [&b"abc"[..], b"more than 8 bytes"] {
+            let refused = copy_in(plugin, answer).unwrap_err();
+            self.0.borrow_mut().push(refused);
+        }
+        Ok(0)
+    }
+}
+
+#[test]
+fn a_host_call_learns_whether_the_plugin_was_refused_memory_for_the_answer() {
+    let runtime = WasmtimeRuntime::new().unwrap();
+    let module = runtime.load(REFUSED.as_bytes()).unwrap();
+    let noted = Rc::new(RefCell::new(Vec::new()));
+    let host = Answers(Rc::clone(&noted));
+    let mut plugin = runtime.instantiate(&module, limits(), host).unwrap();
+    plugin.call("ask_host", &[]).unwrap_err();
+    let noted = noted.take();
+    assert!(
+        matches!(noted[..], [PluginError::Abi(_), PluginError::OutOfMemory]),
+        "{noted:?}"
+    );
+}
+
 #[test]
 fn a_trap_is_out_of_memory_only_if_a_refusal_caused_it() {
     let runtime = WasmtimeRuntime::new().unwrap();
@@ -678,4 +708,30 @@ fn a_start_function_can_run_out_of_memory() {
         PluginError::OutOfMemory
     );
     assert!(matches!(start(""), PluginError::Trap(_)));
+}
+
+#[test]
+fn watching_the_limits_changes_none() {
+    let mut watched = WatchedLimits {
+        limits: StoreLimitsBuilder::new()
+            .memory_size(PAGE)
+            .table_elements(2)
+            .instances(3)
+            .tables(4)
+            .memories(5)
+            .trap_on_grow_failure(true)
+            .build(),
+        memory_refused: false,
+    };
+    assert_eq!(watched.instances(), 3);
+    assert_eq!(watched.tables(), 4);
+    assert_eq!(watched.memories(), 5);
+    assert!(watched.table_growing(0, 2, None).unwrap());
+    assert!(watched.table_growing(0, 3, None).is_err());
+    assert!(watched.memory_growing(0, PAGE, None).unwrap());
+    let failed = || wasmtime::Error::msg("the computer has none left");
+    assert!(watched.table_grow_failed(failed()).is_err());
+    assert!(!watched.memory_refused, "a table isn't memory");
+    assert!(watched.memory_grow_failed(failed()).is_err());
+    assert!(watched.memory_refused);
 }

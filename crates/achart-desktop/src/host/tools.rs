@@ -8,11 +8,11 @@ use achart_draw::Command;
 use achart_draw::input::{Input, Key, KeyState, NamedKey};
 use achart_host::manifest::Role;
 use achart_host::tools::{Editor, Plot, Response, Tool};
-use achart_host::{InstanceRole, Limits, NoHostCalls, PluginTool, Runtime as _, read_manifest};
+use achart_host::{Limits, NoHostCalls, PluginTool, Runtime as _, read_manifest};
 use achart_host_wasmtime::WasmtimePlugin;
 use std::collections::BTreeMap;
 
-use super::{FUEL_PER_REQUEST, Host, MEMORY_BYTES, note_start};
+use super::{FUEL_PER_REQUEST, Host, MEMORY_BYTES};
 use crate::DesktopError;
 
 impl Host {
@@ -42,17 +42,15 @@ impl Host {
             memory_bytes: MEMORY_BYTES,
             deadline_ticks: None,
         };
-        let record = self.logs.written_by(&manifest.id).stop_record();
-        let instance = note_start(&record, InstanceRole::Tool, || {
-            Ok(self.runtime.instantiate(&module, limits, NoHostCalls)?)
-        })?;
+        let instance = self.runtime.instantiate(&module, limits, NoHostCalls)?;
         let listing = ToolPlugin {
             name: manifest.display_name().to_owned(),
             icon: manifest.icon,
             plugin: manifest.id.clone(),
         };
         let id = manifest.id;
-        let tool = PluginTool::new(instance, &id, FUEL_PER_REQUEST).with_stop_record(record);
+        let tool = PluginTool::new(instance, &id, FUEL_PER_REQUEST)
+            .with_stop_record(self.logs.written_by(&id).stop_record());
         self.drawings.plugins.insert(id.clone(), (listing, tool));
         self.forget_removal_if_back(&id);
         Ok(id)

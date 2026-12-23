@@ -597,6 +597,7 @@ fn a_wasm_error_or_trap_in_update_keeps_its_step_time_and_clears_it_after() {
         step,
         written_at: None,
         author: LogAuthor::Plugin,
+        trial: None,
         source: None,
     };
     let mut lines = logs.take();

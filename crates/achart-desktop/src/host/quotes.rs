@@ -10,8 +10,8 @@ use achart_abi::services::VersionRange;
 use achart_core::{NodeError, Timestamp};
 use achart_host::quotes::{MAX_ENTRIES, QuoteAnswer, SERVICE, valid_entry_id};
 use achart_host::{
-    Grants, HostServices, InstanceRole, Limits, LogLevel, NetBackend, PluginQuotes, Quoted,
-    Runtime, StorageBackend,
+    Grants, HostServices, Limits, LogLevel, NetBackend, PluginQuotes, Quoted, Runtime, StopSlot,
+    StorageBackend,
 };
 use achart_host_wasmtime::WasmtimePlugin;
 
@@ -393,7 +393,7 @@ impl Host {
         };
         let record = link.stop_record().clone();
         let seed = self.catalog_seeds.next_u64();
-        note_start(&record, InstanceRole::Quotes, || {
+        note_start(&record, StopSlot::Quotes, || {
             let instance = self.runtime.instantiate(&loaded.module, limits, services)?;
             Ok(PluginQuotes::open(
                 instance,
@@ -437,7 +437,7 @@ impl Running {
             self.updated_at = now;
             self.instance.update(now).inspect_err(|_| {
                 let record = self.instance.link().stop_record();
-                record.keep(InstanceRole::Quotes);
+                record.keep(StopSlot::Quotes);
             })?;
         }
         Ok(self)

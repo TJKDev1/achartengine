@@ -14,6 +14,7 @@ fn line(level: LogLevel, message: &str, step: Option<Timestamp>) -> LogLine {
         step,
         written_at: None,
         author: LogAuthor::Plugin,
+        trial: None,
         source: None,
     }
 }

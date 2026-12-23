@@ -16,8 +16,8 @@ use alloc::vec::Vec;
 use super::{PanelCallError, PluginPanel, SharedPlugin};
 use crate::test_runtime::{TestPlugin, TestRuntime};
 use crate::{
-    Grants, HostServices, Limits, LogAuthor, LogLine, Logs, PluginError, PluginNode, Runtime,
-    StopReason,
+    Grants, HostServices, Limits, LogAuthor, LogLine, Logs, Plugin as _, PluginError, PluginNode,
+    Runtime, StopReason, copy_in,
 };
 
 /// Fuel for each message: `alloc`, `call` and `free` cost one each, and each host call two more
@@ -586,7 +586,7 @@ fn text_isnt_measured_outside_a_panel_message() {
     // After a View, no panel message runs any more.
     assert_eq!(fixture.panel.view(view()), Ok(viewed()));
     let answer = fixture.plugin(|plugin| {
-        let region = crate::copy_in(plugin, &measure_call()).unwrap();
+        let region = copy_in(plugin, &measure_call()).unwrap();
         let results =
             crate::Plugin::call(plugin, "ask_host", &[region.ptr.into(), region.len.into()])
                 .unwrap();
@@ -684,7 +684,7 @@ fn the_licence_is_lent_only_during_the_input() {
     let mut fixture = networked(&[p(&PanelResponse::Handled(handled()))]);
     assert_eq!(fixture.panel.input(click()), Ok(handled()));
     let answer = fixture.plugin(|plugin| {
-        let region = crate::copy_in(plugin, &http_call()).unwrap();
+        let region = copy_in(plugin, &http_call()).unwrap();
         let results =
             crate::Plugin::call(plugin, "ask_host", &[region.ptr.into(), region.len.into()])
                 .unwrap();
@@ -872,6 +872,7 @@ fn info_line(message: &str, step: Option<Timestamp>) -> LogLine {
         step,
         written_at: None,
         author: LogAuthor::Plugin,
+        trial: None,
         source: None,
     }
 }
@@ -939,4 +940,13 @@ fn panel_messages_log_without_a_step_while_updates_carry_the_step_time() {
             info_line("input-after-err", None),
         ]
     );
+}
+
+#[test]
+fn a_shared_plugin_says_it_was_refused_memory() {
+    let mut plugin = TestPlugin::new();
+    plugin.memory_full = true;
+    let mut shared = SharedPlugin::new(plugin);
+    assert!(!shared.memory_refused(), "it asked for none yet");
+    assert_eq!(copy_in(&mut shared, b"x"), Err(PluginError::OutOfMemory));
 }

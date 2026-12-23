@@ -151,25 +151,54 @@ and learns how many lines it missed from the gap before the oldest one kept. Wit
 plugin, lines would go missing from the middle, and the gap would no longer say how many.
 
 **Why it stopped.** `Logs::stopped` gives a plugin's `Stopped`: a `StopReason` and the time. The
-reason is `RanTooLong` for fuel or a deadline, `OutOfMemory`, or `Crashed` for a trap or a broken
-ABI. A plugin that answers with an error isn't stopped, since the call ran to its end, whether it
-is a node or a source whose server is down. The shell is the exception: the host can't go on with
-one that answers Start with an error, so it counts as crashed.
+reason is `RanTooLong` for fuel or a deadline, `OutOfMemory`, or `Crashed`. These count as crashed:
+
+- a call into any instance, or a module's start, that traps or breaks the ABI
+- an answer that doesn't decode, from a node, catalog, quotes or palette provider
+- a shell's error or wrong answer to a message that the host can't go on without, such as Start
+
+An answer that decodes is no stop, since the call ran to its end. That holds for an error, such as
+that of a source whose server is down, and for an answer of the wrong kind. The host does close a
+catalog, quotes or palette provider for either, without a stop. A panel, series or tool whose
+answer doesn't decode fails that one message and stays in use, so it isn't stopped.
 
 Each instance has a `StopRecord`. A failed call into the instance sets it and writes one host
 line, such as `Stopped: ran too long`, and the next call that succeeds clears it. The record goes
-with its instance, so a restart or a removal ends the stop too. Two kinds of stop would be lost
-that way, and the host keeps them: that of an instance that didn't start, and that of a catalog,
-quotes or palette provider the host closed because it failed. A kept stop holds until the plugin
-starts an instance of the same `InstanceRole`, gets a new module or is unloaded. When the app
-closes a catalog itself, that changes nothing: a running one leaves no stop, and an earlier
-failure stays until a new start. A plugin counts as stopped while any of its instances is stopped
-or a stop is kept.
+with its instance, so a restart or a removal ends the stop too. A plugin counts as stopped while
+any of its instances is stopped.
 
-Some instances aren't the plugin the user runs: a new build that takes the old one's place only if
-it starts, and a check, such as whether a series can draw prices. They run as a `Trial`. The host's
-line says so (`The new build stopped: crashed`, `Stopped in a check: crashed`), and the plugin
-doesn't count as stopped. A new build that goes live is the plugin from then on.
+**A stop kept for a place.** Two kinds of stop would be lost with their instance: that of one that
+didn't start, and that of a catalog, quotes or palette provider the host closed because it failed.
+The host keeps these for the place that is empty now, a `StopSlot`, and the plugin counts as
+stopped until the place is filled or gone:
+
+| Place | Ends when |
+|-------|-----------|
+| a node that the graph couldn't build, by its id | that node runs, or is neither in the graph nor among the unbuilt nodes |
+| a node the user tried to add while the plugin had none | any node of the plugin runs |
+| the graph's series of the plugin | one starts, or none is left |
+| the shell, catalog, quotes or palette provider | another one starts |
+
+The node's id matters because a plugin has many nodes. One that starts says nothing about another
+that didn't, in whichever order the graph builds them. Series start without their settings, so if
+one can't start, none can, and they share a place. A new module or unloading the plugin forgets
+every kept stop, and opening another workspace those of nodes and series. When the app closes a
+catalog itself, that changes nothing. A tool that fails to load leaves neither a stop nor a line,
+since its plugin isn't loaded.
+
+**Trials.** Some instances aren't the plugin the user runs, or not yet. They run as a `Trial`, and
+the plugin doesn't count as stopped for them:
+
+- `Start`: a node or shell that starts for an edit. The host learns whether the edit succeeds only
+  after its instances started. A refused edit leaves the graph with its old instances, so their
+  failed replacement isn't a stop. If the graph keeps the node as unbuilt, the stop is kept.
+- `NewBuild`: a new build that takes the old one's place only if it starts. From then on it is the
+  plugin.
+- `Check`: for instance, whether a series can draw prices.
+
+The host's line says so, such as `Stopped as it started: crashed`, `The new build stopped: crashed`
+or `Stopped in a check: crashed`. `LogLine::trial` marks the plugin's own lines too, because the
+host adds no words to a plugin's text.
 
 **Out of memory.** This reason is a best guess. A refused `memory.grow` returns -1 and the plugin
 runs on, so the runtime notes the refusal and looks at how the call ends. Rust's collections can't

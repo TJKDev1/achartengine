@@ -202,6 +202,7 @@ fn logs_read_pages_through_the_lines_with_their_source() {
     assert_eq!(lines.len(), 1, "the limit");
     assert_eq!(text(get(&lines[0], "plugin")), "test.logger", "its plugin");
     assert_eq!(text(get(&lines[0], "author")), "plugin");
+    assert_eq!(text(get(&lines[0], "trial")), "start", "from Init");
     assert!(number(get(&lines[0], "written_at")) > 0, "the wall clock");
     assert_eq!(
         get(&lines[0], "node"),
@@ -235,6 +236,7 @@ fn logs_read_pages_through_the_lines_with_their_source() {
         .find(|line| text(get(line, "message")) == "from the host")
         .expect("the host's line");
     assert_eq!(text(get(from_host, "author")), "host");
+    assert_eq!(get(from_host, "trial"), &Json::Null);
     let stepped = rest_lines
         .iter()
         .find(|line| get(line, "step") == &Json::Number("20".to_owned()))

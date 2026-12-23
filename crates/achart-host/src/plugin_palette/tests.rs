@@ -544,6 +544,7 @@ fn palette_logs_carry_the_step_time_during_update_and_none_during_open() {
         step,
         written_at: None,
         author: LogAuthor::Plugin,
+        trial: None,
         source: None,
     };
     assert_eq!(
