@@ -538,3 +538,91 @@ fn raising_a_second_pane_s_axis_keeps_the_first_pane_s_line_and_decimals() {
     let legends: Vec<&str> = texts(&commands).map(|(content, ..)| content).collect();
     assert!(legends.contains(&"small 1.0000"), "{legends:?}");
 }
+
+/// The pixels the last-price line runs between, or `None` if it isn't drawn.
+fn price_line(commands: &[Command]) -> Option<[f32; 2]> {
+    commands.iter().find_map(|command| {
+        let Command::Segments { stroke, segments } = command else {
+            return None;
+        };
+        let [[from, to]] = segments.as_slice() else {
+            return None;
+        };
+        let is_price = stroke.color == Paint::Token(ColorToken::LastPrice);
+        is_price.then_some([from.x, to.x])
+    })
+}
+
+/// A chart of a line of `closes` with its last-price line.
+fn priced(closes: &[f64]) -> (Graph, ShownChart) {
+    let (graph, mut chart) = line_of(closes);
+    chart.view.set_last_values(LastValues::default());
+    (graph, chart)
+}
+
+/// Rising closes, so the last price is at the top of the plot, beside the legend.
+const RISING: [f64; 3] = [10.0, 15.0, 20.0];
+
+#[test]
+fn the_last_price_line_starts_right_of_a_legend_it_would_cross() {
+    let (mut graph, mut chart) = priced(&RISING);
+    let start = |graph: &mut Graph, chart: &mut ShownChart| {
+        price_line(&measured(graph, chart)).map(|[from, _]| from)
+    };
+    // The legend is 128 pixels from pixel 28, with a gap of 8.
+    let beside = Some(28.0 + 128.0 + 8.0);
+    assert_eq!(
+        start(&mut graph, &mut chart),
+        beside,
+        "the legend's own row"
+    );
+    chart.view.set_legend_origin(Some(Point::new(30.0, 60.0)));
+    assert_eq!(
+        start(&mut graph, &mut chart),
+        Some(30.0 + 128.0 + 8.0),
+        "above a moved legend, where an app draws"
+    );
+    chart.view.set_legend_origin(None);
+    chart.view.set_show_legend(false);
+    let across = start(&mut graph, &mut chart);
+    assert_eq!(across, Some(24.0), "no legend to cross");
+
+    let (mut graph, mut chart) = priced(&FALLING);
+    assert_eq!(start(&mut graph, &mut chart), across, "below the legend");
+    let room = f64::from(ONE_ROW);
+    assert_eq!(chart.view.right_of_legend(PANE, room), None, "at its end");
+    assert!(
+        chart.view.right_of_legend(PANE, room - 0.1).is_some(),
+        "just above its end"
+    );
+}
+
+#[test]
+fn the_crosshair_doesnt_move_the_last_price_lines_start() {
+    // The first closes have more digits, so the legend is wider under the crosshair.
+    let (mut graph, mut chart) = priced(&[-1_234_567_890.25, -1_234_567_890.25, 20.0]);
+    let still = price_line(&measured(&mut graph, &mut chart));
+    assert!(still.is_some_and(|[from, _]| from > 24.0), "{still:?}");
+    for x in [30.0, 300.0] {
+        let moved = pointer(PointerAction::Moved, x, 200.0);
+        chart.input(&graph, &moved, TALL).unwrap();
+        assert_eq!(
+            price_line(&measured(&mut graph, &mut chart)),
+            still,
+            "at {x}"
+        );
+    }
+}
+
+#[test]
+fn a_legend_that_reaches_the_plots_end_leaves_no_last_price_line() {
+    let (mut graph, mut chart) = priced(&RISING);
+    // The user's range keeps the last price at the top, under the legend.
+    fix_axis(&mut chart.chart, 10.0, 20.0);
+    // The legend and its gap are 136 pixels wide, and the plot ends at pixel 568.
+    for (x, shown) in [(431.0, Some([567.0, 568.0])), (432.0, None), (560.0, None)] {
+        chart.view.set_legend_origin(Some(Point::new(x, 20.0)));
+        let commands = measured(&mut graph, &mut chart);
+        assert_eq!(price_line(&commands), shown, "from {x}");
+    }
+}

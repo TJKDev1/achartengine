@@ -35,7 +35,8 @@ const EDGE_ROUNDING: f64 = 0.5;
 /// its legend.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LastValues {
-    /// The line across the pane at the main series' last value.
+    /// The line across the pane at the main series' last value, starting right of the legend where
+    /// it would cross it.
     pub line: bool,
     /// The tag on the value axis with each series' last value.
     pub tags: bool,
@@ -61,13 +62,16 @@ pub(super) struct PaneMarks {
 /// The line at the main series' last value.
 pub(super) struct LastPriceLine {
     pub(super) series: SeriesId,
-    y: f64,
+    pub(super) y: f64,
     color: Paint,
 }
 
 impl LastPriceLine {
-    pub(super) fn command(&self, plot: &Plot) -> Command {
-        Command::Segments {
+    /// The line across `plot`, or from the pixel `after_legend` if it would run through the legend.
+    /// `None` if the legend leaves it no room.
+    pub(super) fn command(&self, plot: &Plot, after_legend: Option<f64>) -> Option<Command> {
+        let start = plot.x.min().max(after_legend.unwrap_or(f64::MIN));
+        (start < plot.x.max()).then(|| Command::Segments {
             stroke: Stroke {
                 color: self.color,
                 width: Length::Token(LengthToken::ThinLineWidth),
@@ -75,8 +79,8 @@ impl LastPriceLine {
                 // chart, which more than doubles the cost of a crosshair move.
                 dash: DashPattern::new(&PRICE_LINE_DASH).map_or(Dash::SOLID, Dash::Pattern),
             },
-            segments: vec![[point(plot.x.min(), self.y), point(plot.x.max(), self.y)]],
-        }
+            segments: vec![[point(start, self.y), point(plot.x.max(), self.y)]],
+        })
     }
 }
 
