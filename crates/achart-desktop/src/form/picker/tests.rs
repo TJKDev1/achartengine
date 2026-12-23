@@ -7,9 +7,9 @@ use achart_draw::input::{
 };
 use achart_draw::theme::{ColorToken, Lengths, Theme};
 use achart_draw::{Command, Paint, Point, Rect};
-use achart_ui::Key;
+use achart_ui::{CardPlace, Key};
 
-use super::{Colours, HEX, Picker, hex, read, tile};
+use super::{ColourPicker, HEX, PickerColours, hex, read, tile};
 use crate::form::tests::{
     App, PAGE, control, drawn, find, layer_form, plain, schema, semantic_in, texts, window,
 };
@@ -29,14 +29,14 @@ fn open(value: &str) -> App {
     app
 }
 
-const COLOURS: Colours<'static> = Colours {
+const COLOURS: PickerColours<'static> = PickerColours {
     value: "{color.up}",
     default: "{color.up}",
     held: true,
 };
 
 fn focus(app: &App) -> Option<Key> {
-    app.screen.picker.as_ref()?.card.ui().focus()
+    app.screen.picker.as_ref()?.1.card.ui().focus()
 }
 
 fn set(value: &str) -> FormEdit {
@@ -126,7 +126,7 @@ fn the_arrows_stop_at_the_last_colour() {
 
 #[test]
 fn a_default_that_is_a_series_colour_is_offered_once() {
-    let colours = |default| Colours {
+    let colours = |default| PickerColours {
         value: "#123456",
         default,
         held: true,
@@ -156,7 +156,7 @@ fn over(app: &mut App, index: usize) -> Input {
     let mut screen = app.screen.clone();
     let form = app.form();
     let colours = colours_of(&form, "colour").expect("a colour");
-    let picker = screen.picker.as_mut().expect("an open picker");
+    let (_, picker) = screen.picker.as_mut().expect("an open picker");
     let tree = picker.tree(colours, &app.theme);
     let lengths = Lengths::from_theme(&app.theme);
     let ui = picker.card.ui_mut();
@@ -292,9 +292,9 @@ fn a_typed_value_needs_every_digit() {
 #[test]
 fn text_does_nothing_while_a_colour_has_focus() {
     let event = TextEvent::Commit("x".into());
-    let mut picker = Picker::new("colour".into(), COLOURS);
+    let mut picker = ColourPicker::new(COLOURS);
     let did = picker.text(COLOURS, &event, &Theme::default(), measure());
-    assert!(did.value.is_none() && !did.closed);
+    assert!(did.picked.is_none() && !did.closed);
 }
 
 #[test]
@@ -534,4 +534,57 @@ fn only_the_picker_shows_focus_while_it_is_open() {
     assert_eq!(rings(&mut app), 1, "round a colour of the picker");
     app.key(NamedKey::Escape);
     assert_eq!(rings(&mut app), 1, "and then round the field");
+}
+
+#[test]
+fn an_app_opens_a_picker_beside_a_colour_of_its_own() {
+    let theme = Theme::default();
+    let place = CardPlace {
+        anchor: Rect {
+            x: 500.0,
+            y: 40.0,
+            width: 96.0,
+            height: 28.0,
+        },
+        room: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 800.0,
+            height: 600.0,
+        },
+    };
+    let mut picker = ColourPicker::new(COLOURS);
+    let frame = picker.view(COLOURS, &theme, place, measure());
+    assert_eq!(frame.text_area, None, "a colour has focus first");
+    let Some(Command::Shadow { rect, .. }) = frame.commands.first() else {
+        panic!("the card: {:?}", frame.commands);
+    };
+    assert!((rect.x - 500.0).abs() < 0.01 && rect.y > 68.0, "{rect:?}");
+    let press = |named| {
+        Input::Key(KeyEvent {
+            key: KeyName::Named(named),
+            unmodified: KeyName::Named(named),
+            state: KeyState::Pressed,
+            modifiers: Modifiers::default(),
+        })
+    };
+    let did = picker.input(COLOURS, &press(NamedKey::ArrowDown), &theme, measure());
+    assert!(did.redraw && !did.closed && did.picked.is_none());
+    let did = picker.input(COLOURS, &press(NamedKey::Enter), &theme, measure());
+    assert_eq!(did.picked.as_deref(), Some("{color.series-1}"));
+    assert!(did.closed);
+
+    let mut picker = ColourPicker::new(COLOURS);
+    picker.input(COLOURS, &press(NamedKey::Tab), &theme, measure());
+    let frame = picker.view(COLOURS, &theme, place, measure());
+    let area = frame.text_area.expect("the hex field has focus");
+    assert!(area.field.x > 500.0 && area.caret.y > area.field.y);
+    let typed = TextEvent::Commit("3a7bd5".into());
+    let did = picker.text(COLOURS, &typed, &theme, measure());
+    assert!(did.redraw && !did.closed);
+    let did = picker.input(COLOURS, &press(NamedKey::Enter), &theme, measure());
+    assert_eq!(did.picked.as_deref(), Some("#3a7bd5"));
+    let mut picker = ColourPicker::new(COLOURS);
+    let did = picker.input(COLOURS, &press(NamedKey::Escape), &theme, measure());
+    assert!(did.closed && did.picked.is_none());
 }

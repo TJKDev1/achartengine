@@ -1,16 +1,17 @@
-//! The colour picker a settings form opens beside a colour: the field's default, the theme's
-//! series colours and a field for a hex value.
+//! The colour picker that opens beside a colour, in a settings form or anywhere in an app: the
+//! setting's default, the theme's series colours and a field for a hex value.
 
+use achart_abi::panel::{Cursor, TextArea};
 use achart_draw::input::{Input, Key as KeyName, KeyState, Modifiers, NamedKey, TextEvent};
 use achart_draw::text::Measure;
 use achart_draw::theme::{ColorToken, Lengths, Theme};
-use achart_draw::{Color, Paint};
+use achart_draw::{Color, Command, Paint};
 use achart_ui::{
-    Axis, Card, CardClosed, CardFrame, CardPlace, Cursor, FieldLook, Gap, Grid, Handler, Key,
-    Response, RowHeight, SwatchTile, TextField, TextStyle, Widget,
+    Axis, Card, CardClosed, CardPlace, FieldLook, Gap, Grid, Handler, Key, Response, RowHeight,
+    SwatchTile, TextField, TextStyle, Widget,
 };
 
-use super::{colour_label, hex, stack};
+use super::{colour_label, hex, panel_cursor, stack};
 
 const HEX: Key = Key::named("settings.picker.hex");
 const TILE: Key = Key::named("settings.picker.tile");
@@ -27,11 +28,19 @@ const SERIES: [ColorToken; 8] = [
     ColorToken::Series8,
 ];
 
-/// The open picker of one field.
+/// A colour picker, open beside what the user pressed.
+///
+/// A settings form opens its own. An app uses this for a colour it shows elsewhere, such as in the
+/// results of a search. It keeps the picker while it is open, draws it last with
+/// [`view`](Self::view), and gives it every event with [`input`](Self::input) and
+/// [`text`](Self::text) until one says that it closes.
+///
+/// The picker offers the setting's default, the theme's eight series colours and a field for a hex
+/// value, whose `#` may be left out. The arrows move through the colours, Tab goes to the hex field
+/// and back, and Enter picks. Escape closes the picker. So does a press outside, which picks a hex
+/// value the user typed.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct Picker {
-    /// The setting's name.
-    pub(super) field: String,
+pub struct ColourPicker {
     card: Card,
     /// The widget that the pointer or the focus moved to last. The heading names it if it is a
     /// colour, so that it names what Enter picks after an arrow, wherever the pointer rests.
@@ -42,23 +51,39 @@ pub(super) struct Picker {
     refused: bool,
 }
 
-/// The field's colour now and its default, as settings hold them.
-#[derive(Clone, Copy)]
-pub(super) struct Colours<'a> {
-    pub(super) value: &'a str,
-    pub(super) default: &'a str,
-    /// Whether the layer the form edits holds the value, so that setting it again does nothing.
-    pub(super) held: bool,
+/// What a [`ColourPicker`] picks a colour for. The colours are as settings hold them, such as
+/// `{color.series-2}` or `#2962FF`. Give it the same ones for as long as it is open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PickerColours<'a> {
+    /// The colour now, which has a tick.
+    pub value: &'a str,
+    /// The setting's default.
+    pub default: &'a str,
+    /// Whether the layer being edited holds `value` itself, so that picking it again changes
+    /// nothing. Otherwise picking it sets it there.
+    pub held: bool,
 }
 
-/// What an event did to the picker.
-pub(super) struct Picked {
-    /// The colour to set, if the user chose one other than the field's.
-    pub(super) value: Option<String>,
-    /// Whether the picker closes.
-    pub(super) closed: bool,
-    pub(super) redraw: bool,
-    pub(super) cursor: Cursor,
+/// What a [`ColourPicker`] draws.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PickerFrame {
+    /// The picker, in the window's pixels, to draw over everything else.
+    pub commands: Vec<Command>,
+    /// The hex field and its caret while it has focus, in the window's pixels.
+    pub text_area: Option<TextArea>,
+}
+
+/// What an event did to a [`ColourPicker`], which uses every event.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PickerResponse {
+    /// The colour to set, as a setting holds it, if the user picked one.
+    pub picked: Option<String>,
+    /// Whether the picker closes. It does when the user picks a colour.
+    pub closed: bool,
+    /// Whether the picker needs drawing again.
+    pub redraw: bool,
+    /// The pointer's cursor.
+    pub cursor: Cursor,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -68,7 +93,7 @@ enum Message {
     Submit,
 }
 
-impl Colours<'_> {
+impl PickerColours<'_> {
     /// The colours on offer: the default if it isn't one of the theme's series colours, then
     /// those.
     fn offered(self) -> Vec<String> {
@@ -99,17 +124,17 @@ fn tile(index: usize) -> Key {
     TILE.child(index as u64)
 }
 
-impl Picker {
-    /// The picker of `field`, with focus on the colour in use, or on the first on offer if that
+impl ColourPicker {
+    /// A picker of `colours`, with focus on the colour in use, or on the first on offer if that
     /// isn't among them.
-    pub(super) fn new(field: String, colours: Colours<'_>) -> Self {
+    #[must_use]
+    pub fn new(colours: PickerColours<'_>) -> Self {
         let mut offered = colours.offered().into_iter();
         let used = offered.position(|colour| is_same(&colour, colours.value));
         let mut card = Card::new();
         let focus = Some(tile(used.unwrap_or(0)));
         card.ui_mut().set_focus(focus);
         Self {
-            field,
             card,
             last: focus,
             typed: None,
@@ -117,30 +142,40 @@ impl Picker {
         }
     }
 
-    pub(super) fn view(
+    /// The picker below `place`'s anchor, or above it when it doesn't fit below, and inside its
+    /// room. `measure` measures its text, as [`Host::measurer`](crate::Host::measurer) does.
+    pub fn view(
         &mut self,
-        colours: Colours<'_>,
+        colours: PickerColours<'_>,
         theme: &Theme,
         place: CardPlace,
         measure: &dyn Measure,
-    ) -> CardFrame {
+    ) -> PickerFrame {
         let tree = self.tree(colours, theme);
         let lengths = Lengths::from_theme(theme);
-        self.card.view(&tree, place, &lengths, measure)
+        let card = self.card.view(&tree, place, &lengths, measure);
+        PickerFrame {
+            commands: card.commands,
+            text_area: card.text_area.map(|area| TextArea {
+                field: area.field,
+                caret: area.caret,
+            }),
+        }
     }
 
-    pub(super) fn input(
+    /// Applies `input`, in the window's pixels, to the picker as [`view`](Self::view) last drew it.
+    pub fn input(
         &mut self,
-        colours: Colours<'_>,
+        colours: PickerColours<'_>,
         input: &Input,
         theme: &Theme,
         measure: &dyn Measure,
-    ) -> Picked {
+    ) -> PickerResponse {
         if let Some(to) = self.moved_to(input, colours) {
             self.card.ui_mut().set_focus(Some(to));
             self.last = Some(to);
-            return Picked {
-                value: None,
+            return PickerResponse {
+                picked: None,
                 closed: false,
                 redraw: true,
                 cursor: Cursor::Arrow,
@@ -157,25 +192,26 @@ impl Picker {
         } else if ui.hovered() != hovered {
             self.last = ui.hovered().or(focus);
         }
-        let mut picked = self.apply(card.response, colours, theme);
+        let mut did = self.apply(card.response, colours, theme);
         if let Some(closed) = card.closed {
             // As in the form's own fields, a press elsewhere uses what was typed if it fits, and
             // Escape drops it.
             if closed == CardClosed::Outside {
-                picked.value = self.typed_colour(colours, theme);
+                did.picked = self.typed_colour(colours, theme);
             }
-            picked.closed = true;
+            did.closed = true;
         }
-        picked
+        did
     }
 
-    pub(super) fn text(
+    /// Applies text that the input method composed or committed to the hex field (ADR 0009).
+    pub fn text(
         &mut self,
-        colours: Colours<'_>,
+        colours: PickerColours<'_>,
         event: &TextEvent,
         theme: &Theme,
         measure: &dyn Measure,
-    ) -> Picked {
+    ) -> PickerResponse {
         let tree = self.tree(colours, theme);
         let lengths = Lengths::from_theme(theme);
         let response = self.card.text(&tree, event, &lengths, measure);
@@ -185,21 +221,21 @@ impl Picker {
     fn apply(
         &mut self,
         response: Response<Message>,
-        colours: Colours<'_>,
+        colours: PickerColours<'_>,
         theme: &Theme,
-    ) -> Picked {
-        let mut picked = Picked {
-            value: None,
+    ) -> PickerResponse {
+        let mut did = PickerResponse {
+            picked: None,
             closed: false,
             redraw: response.redraw,
-            cursor: response.cursor,
+            cursor: panel_cursor(response.cursor),
         };
         for message in response.messages {
             match message {
                 Message::Pick(colour) => {
                     let is_held = colours.held && is_same(&colour, colours.value);
-                    picked.value = (!is_held).then_some(colour);
-                    picked.closed = true;
+                    did.picked = (!is_held).then_some(colour);
+                    did.closed = true;
                 }
                 Message::Type(text) => {
                     self.typed = Some(text);
@@ -210,34 +246,34 @@ impl Picker {
                         .typed
                         .as_deref()
                         .is_none_or(|text| read(text).is_some());
-                    picked.value = self
+                    did.picked = self
                         .typed_colour(colours, theme)
                         .or_else(|| self.confirmed_colour(colours));
-                    picked.closed = is_colour;
+                    did.closed = is_colour;
                     self.refused = !is_colour;
                 }
             }
         }
-        picked
+        did
     }
 
     /// The typed colour in the form a setting holds, or `None` if it isn't a colour or is the one
     /// in use. An edit that the user took back leaves a theme's colour as it is.
-    fn typed_colour(&self, colours: Colours<'_>, theme: &Theme) -> Option<String> {
+    fn typed_colour(&self, colours: PickerColours<'_>, theme: &Theme) -> Option<String> {
         let typed = read(self.typed.as_deref()?)?;
         (Color::parse(&typed) != colours.in_use(theme)).then_some(typed)
     }
 
     /// The field's colour if the user typed it again and pressed Enter, and the layer the form
     /// edits doesn't hold it: they want it there, as when they pick it. A theme's colour stays one.
-    fn confirmed_colour(&self, colours: Colours<'_>) -> Option<String> {
+    fn confirmed_colour(&self, colours: PickerColours<'_>) -> Option<String> {
         read(self.typed.as_deref()?)?;
         (!colours.held).then(|| colours.value.to_owned())
     }
 
     /// Before Tab leaves the colours, puts the focus on the one at that end, since they are one
     /// stop. The card then moves it on to the hex field, whose text it selects.
-    fn leave_colours(&mut self, input: &Input, colours: Colours<'_>) {
+    fn leave_colours(&mut self, input: &Input, colours: PickerColours<'_>) {
         let last = colours.offered().len().saturating_sub(1);
         if self.focused_tile(colours).is_some()
             && let Some((NamedKey::Tab, modifiers)) = plain_key(input)
@@ -248,14 +284,14 @@ impl Picker {
     }
 
     /// Which of the colours on offer has the focus.
-    fn focused_tile(&self, colours: Colours<'_>) -> Option<usize> {
+    fn focused_tile(&self, colours: PickerColours<'_>) -> Option<usize> {
         let focus = self.card.ui().focus();
         (0..colours.offered().len()).find(|&index| focus == Some(tile(index)))
     }
 
     /// The colour that `input` moves the focus to: the arrows move through the colours, and Tab
     /// goes from the hex field to the one in use.
-    fn moved_to(&self, input: &Input, colours: Colours<'_>) -> Option<Key> {
+    fn moved_to(&self, input: &Input, colours: PickerColours<'_>) -> Option<Key> {
         let (named, _) = plain_key(input)?;
         let offered = colours.offered();
         let Some(at) = self.focused_tile(colours) else {
@@ -282,7 +318,7 @@ impl Picker {
         Some(tile(to))
     }
 
-    fn tree(&self, colours: Colours<'_>, theme: &Theme) -> Widget<'static, Message> {
+    fn tree(&self, colours: PickerColours<'_>, theme: &Theme) -> Widget<'static, Message> {
         let offered = colours.offered();
         let has_default = offered.len() > SERIES.len();
         let mut tiles = offered.iter().enumerate().map(|(index, colour)| {
@@ -319,7 +355,7 @@ impl Picker {
 
     /// The name of the colour that the pointer or the focus moved to last, or else of the one in
     /// use, and whether it is the field's default.
-    fn heading(&self, colours: Colours<'_>, offered: &[String]) -> Widget<'static, Message> {
+    fn heading(&self, colours: PickerColours<'_>, offered: &[String]) -> Widget<'static, Message> {
         let at = (0..offered.len()).find(|&index| self.last == Some(tile(index)));
         let named = at
             .and_then(|index| offered.get(index))
@@ -338,7 +374,7 @@ impl Picker {
     }
 
     /// The field for a hex value: what the user typed, or the colour in use.
-    fn hex_field(&self, colours: Colours<'_>, theme: &Theme) -> Widget<'static, Message> {
+    fn hex_field(&self, colours: PickerColours<'_>, theme: &Theme) -> Widget<'static, Message> {
         let in_use = || colours.in_use(theme).map(hex);
         let text = self.typed.clone().or_else(in_use).unwrap_or_default();
         Widget::TextField(TextField {

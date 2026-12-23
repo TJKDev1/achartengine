@@ -28,7 +28,7 @@ use crate::LogicalSize;
 use crate::host::{LayerTarget, TargetScope, Variant};
 use crate::trust::{fill, outline, panel_rect, translated};
 
-use picker::{Colours, Picked, Picker};
+pub use picker::{ColourPicker, PickerColours, PickerFrame, PickerResponse};
 
 mod picker;
 
@@ -133,8 +133,8 @@ pub struct FormResponse {
 pub struct SettingsScreen {
     ui: Ui,
     kept: Kept,
-    /// The colour picker, while one is open.
-    picker: Option<Picker>,
+    /// The setting whose colour picker is open, and the picker.
+    picker: Option<(String, ColourPicker)>,
     /// Where the form's top left corner was at the last draw, in the window's pixels, as x
     /// and y.
     origin: (f32, f32),
@@ -329,20 +329,17 @@ impl SettingsScreen {
             field: self.in_window(area.field),
             caret: self.in_window(area.caret),
         });
-        if let Some(mut picker) = self.picker.take() {
-            let field = key_of(&picker.field, Part::Control);
-            let place = self.ui.rect_of(&tree, field, &lengths, measure);
+        if let Some((field, mut picker)) = self.picker.take() {
+            let control = key_of(&field, Part::Control);
+            let place = self.ui.rect_of(&tree, control, &lengths, measure);
             // The picker goes with its field, as when the app hides it.
-            if let Some((place, colours)) = place.zip(colours_of(context.form, &picker.field)) {
+            if let Some((place, colours)) = place.zip(colours_of(context.form, &field)) {
                 let anchor = self.in_window(place);
                 let place = CardPlace { anchor, room };
                 let card = picker.view(colours, theme, place, measure);
                 commands.extend(card.commands);
-                text_area = card.text_area.map(|area| TextArea {
-                    field: area.field,
-                    caret: area.caret,
-                });
-                self.picker = Some(picker);
+                text_area = card.text_area;
+                self.picker = Some((field, picker));
             }
         }
         FormFrame {
@@ -364,22 +361,22 @@ impl SettingsScreen {
     fn picker_event(
         &mut self,
         form: &SettingsForm<'_>,
-        event: impl FnOnce(&mut Picker, Colours<'_>) -> Picked,
+        event: impl FnOnce(&mut ColourPicker, PickerColours<'_>) -> PickerResponse,
     ) -> Option<FormResponse> {
-        let mut picker = self.picker.take()?;
-        let colours = colours_of(form, &picker.field)?;
-        let outcome = event(&mut picker, colours);
-        let edit = outcome
-            .value
-            .and_then(|value| self.set(form, picker.field.clone(), Setting::Str(value)));
-        if !outcome.closed {
-            self.picker = Some(picker);
+        let (field, mut picker) = self.picker.take()?;
+        let colours = colours_of(form, &field)?;
+        let did = event(&mut picker, colours);
+        let edit = did
+            .picked
+            .and_then(|colour| self.set(form, field.clone(), Setting::Str(colour)));
+        if !did.closed {
+            self.picker = Some((field, picker));
         }
         Some(FormResponse {
             edits: edit.into_iter().collect(),
             used: true,
-            redraw: outcome.redraw || outcome.closed,
-            cursor: panel_cursor(outcome.cursor),
+            redraw: did.redraw || did.closed,
+            cursor: did.cursor,
         })
     }
 
@@ -521,8 +518,8 @@ impl SettingsScreen {
                 }
                 Owned::Pick(field) => {
                     self.ui.cancel_press();
-                    self.picker =
-                        colours_of(form, &field).map(|colours| Picker::new(field.clone(), colours));
+                    self.picker = colours_of(form, &field)
+                        .map(|colours| (field.clone(), ColourPicker::new(colours)));
                 }
                 Owned::Target(index) => edits.push(FormEdit::Target(index)),
                 Owned::Advanced(on) => self.kept.advanced = on,
@@ -669,7 +666,7 @@ fn is_held(entry: &FormEntry<'_>) -> bool {
 }
 
 /// The colours of `field`, if `form` has a colour called that which the user can change.
-fn colours_of<'f>(form: &'f SettingsForm<'_>, field: &str) -> Option<Colours<'f>> {
+fn colours_of<'f>(form: &'f SettingsForm<'_>, field: &str) -> Option<PickerColours<'f>> {
     if form.target != TargetState::Editable {
         return None;
     }
@@ -679,7 +676,7 @@ fn colours_of<'f>(form: &'f SettingsForm<'_>, field: &str) -> Option<Colours<'f>
         return None;
     };
     let held = is_held(entry);
-    Some(Colours {
+    Some(PickerColours {
         value,
         default,
         held,
