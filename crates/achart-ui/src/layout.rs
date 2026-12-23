@@ -81,8 +81,7 @@ pub(crate) enum Part {
     /// A button with room for its label and shortcut at their natural widths.
     #[cfg(feature = "button-shortcuts")]
     Shortcut { advance: f32, indent: f32 },
-    /// Each option's width, its label's and the padding on both sides, for a segmented
-    /// control.
+    /// Each option's width in a segmented control, from [`option_width`].
     Options(Vec<f32>),
     /// A text or number field.
     Field(FieldPart),
@@ -653,7 +652,7 @@ fn leaf_width<M>(ctx: Ctx<'_>, widget: &Widget<'_, M>) -> f32 {
         Widget::Segmented(choices) => choices
             .options
             .iter()
-            .map(|option| label(option) + 2.0 * pad)
+            .map(|option| option_width(ctx, option))
             .sum(),
         Widget::Dropdown(choices) => {
             let widest = choices
@@ -1278,14 +1277,20 @@ fn laid<'w, M>(widget: &'w Widget<'w, M>, rect: Rect, part: Part) -> Laid<'w, M>
 }
 
 fn options<M>(ctx: Ctx<'_>, choices: &Choices<'_, M>) -> Part {
-    let pad = 2.0 * ctx.pad_x();
     Part::Options(
         choices
             .options
             .iter()
-            .map(|option| ctx.measure(option, TextStyle::Body).advance + pad)
+            .map(|option| option_width(ctx, option))
             .collect(),
     )
+}
+
+/// The width of one option of a segmented control, with room for its label at either weight so
+/// that choosing it doesn't move the options after it.
+fn option_width(ctx: Ctx<'_>, option: &str) -> f32 {
+    let advance = |weight| ctx.measure_run(option, LengthToken::TextMd, weight).advance;
+    advance(WeightToken::Text).max(advance(WeightToken::Selected)) + 2.0 * ctx.pad_x()
 }
 
 /// Whether a row gives `widget` a share of its spare width.
