@@ -24,6 +24,9 @@ const PAGE_ROWS: usize = 1_000;
 /// fewer means that the request was too short.
 const MIN_PAGE_ROWS: usize = 100;
 
+/// How often [`PAGE_ROWS`] is doubled to get past [`MAX_LOADED_ROWS`].
+const PAGE_DOUBLINGS: u32 = 5;
+
 /// The most fuel a plugin the source feeds may need after rows arrive: three quarters of what
 /// it gets. Rows at the front make an indicator work its whole output out again in one update,
 /// and one that runs out of fuel stops until the user restarts it.
@@ -131,25 +134,31 @@ impl Host {
         }
         let mut searches = asked.map(AskedSource::searches_now).unwrap_or_default();
         let panned_on = latest.is_some_and(|latest| latest.was_panned_on(&shown));
-        let (port, gaps, step) = self.ports_to_search(&shown).into_iter().find_map(|port| {
-            let gaps = self.gaps_to_ask_by(port);
-            // Once the rows say how far apart they are, the search starts over.
+        let (port, own_gap, step) = self.ports_to_search(&shown).into_iter().find_map(|port| {
+            let own_gap = gaps_in(self.times(port)).is_some();
+            // Once its rows say how far apart they are, the search starts over.
             let search = searches
                 .get(&port)
-                .filter(|search| search.by_gap || gaps.is_empty());
+                .filter(|search| search.own_gap || !own_gap);
             let ended = search.and_then(|search| search.ended);
             let is_over = ended.is_some_and(|at| !panned_on || !self.has_passed(at, RETRY_WAIT));
-            (!is_over).then_some((port, gaps, search.map_or(0, |search| search.step)))
+            (!is_over).then_some((port, own_gap, search.map_or(0, |search| search.step)))
         })?;
         let first = *self.times(port).first()?;
-        let span = if gaps.is_empty() {
-            span_without_gap(first, step, *shown.starts.get(&port)?)
-        } else {
-            span_by_gaps(first, &gaps, step, room)
-        };
+        let mut gaps = self.gaps_to_ask_by(port);
+        let mut back = i128::from(first.0) - i128::from(shown.starts.get(&port)?.0);
+        if own_gap {
+            back = 0;
+        }
+        // Rows still come on another output alone, so a longer span would bring far too many there.
+        if let Some(gap) = latest.and_then(|latest| self.gap_of_others(latest, port)) {
+            gaps.retain(|&other| other <= gap);
+            back = 0;
+        }
+        let span = span_at(first, step, &span_lengths(&gaps, room, back));
         let search = Search {
             step,
-            by_gap: !gaps.is_empty(),
+            own_gap,
             at_limit: span.at_limit,
             ended: None,
         };
@@ -159,7 +168,6 @@ impl Host {
             shown,
             held: self.held_by(node),
             came: 0,
-            found: false,
             state: RequestState::Sent,
         };
         let asked = AskedSource {
@@ -168,6 +176,20 @@ impl Host {
             searches,
         };
         Some((asked, span.from))
+    }
+
+    /// The smallest usual gap of the outputs that got rows by the `latest` request, if that was
+    /// one for `port` and brought none there.
+    fn gap_of_others(&self, latest: &Request, port: OutputPort) -> Option<i128> {
+        if latest.port != port || latest.found() {
+            return None;
+        }
+        let outputs = self.outputs_of(port.node).zip(&latest.held);
+        outputs
+            .filter(|(_, held)| held.got_older)
+            .filter_map(|(port, _)| gaps_in(self.times(port)))
+            .map(|gaps| gaps.usual)
+            .min()
     }
 
     /// The outputs that a chart starts before the first row of, the longest first.
@@ -212,13 +234,15 @@ impl Host {
     pub(super) fn note_answers(&mut self, now: Timestamp, failed: &BTreeSet<NodeId>) {
         let mut asked = std::mem::take(&mut self.older.asked);
         asked.retain(|&node, _| self.graph.description(node).is_some());
-        for (&node, AskedSource { latest, .. }) in &mut asked {
+        for (&node, source) in &mut asked {
+            let latest = &mut source.latest;
             let held = self.held_by(node);
             if failed.contains(&node) {
                 latest.state = RequestState::Failed(now);
             } else if latest.got_older(&held) {
                 latest.note_rows(&held);
                 latest.state = RequestState::Answered(now);
+                source.go_on_from_new_rows();
             } else if latest.state == RequestState::Sent {
                 latest.state = RequestState::Read(now);
             }
@@ -346,6 +370,7 @@ impl Host {
                 Held {
                     first: times.first().copied(),
                     rows: times.len(),
+                    got_older: false,
                 }
             })
             .collect()
@@ -412,8 +437,6 @@ struct Request {
     held: Vec<Held>,
     /// How many rows came since, on the output that got the most.
     came: usize,
-    /// Whether some came on `port`.
-    found: bool,
     state: RequestState,
 }
 
@@ -422,6 +445,8 @@ struct Request {
 struct Held {
     first: Option<Timestamp>,
     rows: usize,
+    /// Whether older rows came since the request.
+    got_older: bool,
 }
 
 /// How far the search for the rows before those of an output got.
@@ -429,8 +454,8 @@ struct Held {
 struct Search {
     /// Which span the latest request had, counted from the shortest.
     step: usize,
-    /// Whether that span was worked out from the gaps between rows.
-    by_gap: bool,
+    /// Whether the output's rows said how far apart they are.
+    own_gap: bool,
     /// Whether it was the longest.
     at_limit: bool,
     /// When the source read a request with the longest span that brought nothing.
@@ -450,6 +475,17 @@ enum RequestState {
 }
 
 impl AskedSource {
+    /// Takes up the searches that had ended for the outputs that got older rows by the latest
+    /// request, which may have been for another output.
+    fn go_on_from_new_rows(&mut self) {
+        for (port, search) in &mut self.searches {
+            let held = self.latest.held.get(port.port);
+            if held.is_some_and(|held| held.got_older) {
+                search.ended = None;
+            }
+        }
+    }
+
     /// The searches, with what became of the latest request.
     fn searches_now(&self) -> BTreeMap<OutputPort, Search> {
         let mut searches = self.searches.clone();
@@ -473,9 +509,9 @@ impl Search {
                 ..self
             },
             RequestState::Read(_) => longer,
-            RequestState::Answered(_) if !self.by_gap => Self { step: 0, ..self },
+            RequestState::Answered(_) if !self.own_gap => Self { step: 0, ..self },
             // Asking for as long again would only bring the other outputs' rows again.
-            RequestState::Answered(_) if !request.found => longer,
+            RequestState::Answered(_) if !request.found() => longer,
             RequestState::Answered(_) if request.came >= PAGE_ROWS => Self {
                 step: self.step.saturating_sub(1),
                 ..self
@@ -497,6 +533,13 @@ impl Request {
         shown.earliest() < self.shown.earliest() && shown.ranges != self.shown.ranges
     }
 
+    /// Whether older rows came on `port`.
+    fn found(&self) -> bool {
+        self.held
+            .get(self.port.port)
+            .is_some_and(|held| held.got_older)
+    }
+
     /// Whether an output has older rows in `now` than the source had.
     fn got_older(&self, now: &[Held]) -> bool {
         let firsts = self.held.iter().zip(now);
@@ -516,15 +559,16 @@ impl Request {
 
     /// Notes the older rows in `now`.
     fn note_rows(&mut self, now: &[Held]) {
-        let first = |held: &[Held]| held.get(self.port.port).and_then(|held| held.first);
-        let moved = first(now).zip(first(&self.held));
-        self.found |= moved.is_some_and(|(now, then)| now < then);
         let came = self.held.iter().zip(now);
         self.came = came
             .map(|(then, now)| now.rows.saturating_sub(then.rows))
             .max()
             .unwrap_or(0);
         for (then, now) in self.held.iter_mut().zip(now) {
+            then.got_older |= now
+                .first
+                .zip(then.first)
+                .is_some_and(|(now, then)| now < then);
             then.first = now.first;
         }
     }
@@ -546,41 +590,35 @@ struct Span {
     at_limit: bool,
 }
 
-/// The span before `first` at `step`. For each of `gaps`, which ascend, there is the time that
-/// [`PAGE_ROWS`] rows that far apart would take, then twice as long each time, up to that of
-/// `room` rows, leaving out those that are no longer than the ones before. The source answers with
-/// every row in the span, so this limits how many come.
-fn span_by_gaps(first: Timestamp, gaps: &[i128], step: usize, room: usize) -> Span {
+/// The lengths of the spans to try one after another, in nanoseconds, ascending.
+///
+/// For each of `gaps`, which ascend, there is the time that [`PAGE_ROWS`] rows that far apart would
+/// take, then twice as long each time, up to that of `room` rows. The source answers with every row
+/// in the span, so this limits how many come. After those, or if there are none, come a 1024th of
+/// `back`, the time back to where the charts start, and four times as long each time, up to all of
+/// it. Lengths no longer than the ones before are left out.
+fn span_lengths(gaps: &[i128], room: usize, back: i128) -> Vec<i128> {
+    let by_gap = gaps.iter().flat_map(|gap| {
+        let rows = (0..=PAGE_DOUBLINGS).map(|doublings| PAGE_ROWS << doublings);
+        rows.map(move |rows| gap * as_i128(rows.min(room)))
+    });
+    let by_time = [10, 8, 6, 4, 2, 0].map(|shift| back >> shift);
     let mut lengths: Vec<i128> = Vec::new();
-    for gap in gaps {
-        let pages = std::iter::successors(Some(PAGE_ROWS), |rows| {
-            (*rows < room).then(|| rows.saturating_mul(2))
-        });
-        for rows in pages {
-            let length = gap * as_i128(rows.min(room));
-            if lengths.last().is_none_or(|&longest| length > longest) {
-                lengths.push(length);
-            }
+    for length in by_gap.chain(by_time) {
+        if length > lengths.last().copied().unwrap_or(0) {
+            lengths.push(length);
         }
     }
+    lengths
+}
+
+/// The span before `first` with the length at `step` of `lengths`, or the last one.
+fn span_at(first: Timestamp, step: usize, lengths: &[i128]) -> Span {
     let longest = lengths.len().saturating_sub(1);
     let length = lengths.get(step.min(longest)).copied();
     Span {
-        from: earlier(first, length.unwrap_or(0)),
+        from: earlier(first, length.unwrap_or(1)),
         at_limit: step >= longest,
-    }
-}
-
-/// The span before `first` when nothing says how far apart rows are: a 1024th of the time back to
-/// `start`, where the charts start, and four times as long for each `step`, up to all of it.
-fn span_without_gap(first: Timestamp, step: usize, start: Timestamp) -> Span {
-    /// How often a 1024th is taken four times to make the whole.
-    const STEPS: usize = 5;
-    let back = i128::from(first.0) - i128::from(start.0);
-    let left = STEPS.saturating_sub(step);
-    Span {
-        from: earlier(first, back >> (2 * left)),
-        at_limit: left == 0,
     }
 }
 
@@ -620,9 +658,9 @@ fn gaps_in(times: &[Timestamp]) -> Option<Gaps> {
     (wide > 0).then_some(Gaps { usual, wide })
 }
 
-/// `time` less `length` nanoseconds, at least 1.
+/// `time` less `length` nanoseconds.
 fn earlier(time: Timestamp, length: i128) -> Timestamp {
-    let earlier = i128::from(time.0) - length.max(1);
+    let earlier = i128::from(time.0) - length;
     Timestamp(i64::try_from(earlier).unwrap_or(i64::MIN))
 }
 

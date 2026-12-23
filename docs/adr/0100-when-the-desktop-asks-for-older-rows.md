@@ -97,11 +97,13 @@ rows of each output that a chart reads and starts before, the longest first. Whe
 goes on with the next. A request that brings rows only on other outputs is followed by a longer one.
 Its length comes from the gap of the source's densest output, and the room is counted from its longest
 one, whether or not a chart reads them. If the source has trades and bars, and no trades come, the
-search goes on with the larger gaps, up to that of the bars.
+search goes on with the larger gaps, up to that of the bars. While only trades come, it doesn't, since
+their gap still says how many a request brings.
 
 If almost all rows have one time, as a single bar does, they don't say how far apart others are, and neither do
 two bars. The first request then goes a 1024th of the way back to the chart's start, and each one
-after it four times as far. Once more rows say how far apart they are, the host starts again from
+after it four times as far. If other outputs of the source say how far apart their rows are, their
+gaps come first. Once more rows say how far apart they are, the host starts again from
 1,000 rows.
 
 **One request at a time.** Until a request brings older rows on some output, the host asks again only
@@ -172,6 +174,11 @@ pause before it.
 
 A source that always has a request open, such as one that polls its feed by HTTP and has the server
 hold each answer back, never looks done. It gets one request until its first row moves.
+
+A request asks the whole source for a time, so a source with bars far back and only recent trades gets
+one for the bars that also covers all the time before the trades. Its trades can then go far past the
+cap, unless the source limits what it sends. Asking one output alone would need a new field in the
+request, which plugins would have to read.
 
 The rows a request brings are an estimate. A source whose older rows are closer together than its
 newest ones sends more than the host counted on. So does one that starts with one or two rows, and one

@@ -752,11 +752,11 @@ fn a_source_of_one_bar_is_asked_for_a_little_first() {
     for _ in 0..12 {
         app.step_later(&feed);
     }
-    // The chart starts 490 ns back. A 1024th of that is under the 1 ns minimum, and a 256th is 1.
+    // The chart starts 490 ns back. A 1024th of that is less than 1 ns, so a 256th comes first.
     assert_eq!(
         feed.requests(),
-        [989, 989, 983, 960, -9_040],
-        "a 1024th of the way to the chart's start, four times as far until bars come, then a page"
+        [989, 983, 960, -9_040],
+        "a small part of the way to the chart's start, four times as far until bars come, then a page"
     );
     assert_eq!(app.times(feed.node).len(), 100);
 }
@@ -1102,14 +1102,14 @@ fn a_source_whose_outputs_take_turns_being_the_longest_stays_under_the_cap() {
     assert_eq!(rows(0), 2_000, "all of output 0");
     // Requests go back from the first row of output 0, which has no more after the first. From
     // the third on, spans go by output 1's 5 ns a bar. The sixth is that of the 11,800 rows there
-    // is room for. The last two go by output 0's 10 ns a bar, for 8,000 rows and then 3,800.
+    // is room for, and the last that of the 8,000 left, which it has already.
     assert_eq!(
         *requests.borrow(),
         [
-            480_000, 470_000, 470_000, 460_000, 440_000, 421_000, 400_000, 442_000
+            480_000, 470_000, 470_000, 460_000, 440_000, 421_000, 440_000
         ]
     );
-    assert_eq!(rows(1), 16_200, "none past the cap");
+    assert_eq!(rows(1), 12_000, "none past the cap");
 }
 
 #[test]
@@ -1292,13 +1292,13 @@ fn a_long_burst_of_trades_doesnt_end_the_search() {
     assert_eq!(app.times(feed.node).len(), 5_600, "every trade");
 }
 
-/// Opens a chart of each output of `ports` of a source of `outputs`, from time 0, and steps 60
-/// times. Returns the rows of each output, and the number of requests.
+/// Opens a chart of each output of `charts` of a source of `outputs`, from the time given with
+/// it, and steps 60 times. Returns the rows of each output, and the number of requests.
 fn load_outputs(
     test: &str,
     outputs: [Vec<i64>; 2],
     from: i64,
-    ports: &[usize],
+    charts: &[(usize, i64)],
 ) -> ([usize; 2], usize) {
     let mut app = App::new(test);
     let requests = Rc::new(RefCell::new(Vec::new()));
@@ -1309,7 +1309,7 @@ fn load_outputs(
     };
     let graph = app.host.graph_mut();
     let source = graph.add_node(Box::new(source), describe("two"));
-    for &port in ports {
+    for &(port, start) in charts {
         let pass = Pass {
             inputs: 1,
             seen: Rc::default(),
@@ -1317,7 +1317,7 @@ fn load_outputs(
         let graph = app.host.graph_mut();
         let chart = graph.add_node(Box::new(pass), describe("pass"));
         graph.connect(source.output(port), chart.input(0)).unwrap();
-        app.open(chart, Some((0, 10_000_000)));
+        app.open(chart, Some((start, 10_000_000)));
     }
     for step in 0..60 {
         app.host.graph_mut().wake(source);
@@ -1337,7 +1337,7 @@ fn an_output_loads_on_after_another_has_no_more_rows() {
         (48_000..50_000).map(|bar| bar * 10).collect(),
         (0..200).map(|bar| bar * 1_000).collect(),
     ];
-    let (rows, _) = load_outputs("older-one-ends", outputs, 190_000, &[0, 1]);
+    let (rows, _) = load_outputs("older-one-ends", outputs, 190_000, &[(0, 0), (1, 0)]);
     assert_eq!(rows, [2_000, 200]);
 }
 
@@ -1349,10 +1349,89 @@ fn dense_trades_dont_hold_back_the_bars_beside_them() {
         let last = 999 * gap;
         let trades = (0..2_000).map(|trade| last + trade).collect();
         let from = last - 10 * gap;
-        let (rows, asked) = load_outputs("older-dense", [trades, bars], from, &[1]);
+        let (rows, asked) = load_outputs("older-dense", [trades, bars], from, &[(1, 0)]);
         assert_eq!(rows, [2_000, 1_000], "bars {gap} ns apart");
         assert!(asked <= most, "{asked} requests for bars {gap} ns apart");
     }
+}
+
+#[test]
+fn trades_that_go_on_after_the_bars_end_stay_under_the_cap() {
+    let trades = (0..100_000).map(|trade| trade * 10).collect();
+    let bars = (900..1_000).map(|bar| bar * 1_000).collect();
+    let (rows, _) = load_outputs("older-bars-end", [trades, bars], 990_000, &[(1, 0)]);
+    assert_eq!(rows[1], 100, "there are no bars before those");
+    assert!((10_000..=MAX_LOADED_ROWS).contains(&rows[0]), "{rows:?}");
+}
+
+#[test]
+fn rows_past_a_pause_from_another_outputs_request_are_followed_on() {
+    // Output 0 pauses from 185,000 to 480,000, longer than its search goes. Output 1 has a row
+    // every 340 ns, so its requests get past that before its own chart, from 190,000, is full.
+    let outputs = [
+        (10_000..18_500)
+            .chain(48_000..50_000)
+            .map(|bar| bar * 10)
+            .collect(),
+        (0..1_470).map(|bar| bar * 340).collect(),
+    ];
+    let charts = [(0, 0), (1, 190_000)];
+    let (rows, _) = load_outputs("older-past-pause", outputs, 490_000, &charts);
+    assert_eq!(rows[0], 10_500, "all of output 0");
+}
+
+#[test]
+fn two_bars_beside_dense_trades_load_the_bars_before_them() {
+    let bars: Vec<i64> = (0..1_000).map(|bar| bar * 100_000).collect();
+    let last = 99_900_000;
+    let trades = (0..2_000).map(|trade| last + trade).collect();
+    let (rows, _) = load_outputs("older-two-bars", [trades, bars], last - 100_000, &[(1, 0)]);
+    assert_eq!(rows, [2_000, 1_000]);
+}
+
+#[test]
+fn a_source_that_drops_its_older_rows_without_failing_is_left_alone() {
+    /// Answers each request, and starts over with its newest bars in the update after.
+    #[derive(Debug)]
+    struct Forgets {
+        requests: Rc<RefCell<Vec<i64>>>,
+    }
+    impl Node for Forgets {
+        fn inputs(&self) -> Vec<Schema> {
+            Vec::new()
+        }
+        fn outputs(&self) -> Vec<Schema> {
+            vec![schema()]
+        }
+        fn update(
+            &mut self,
+            context: &mut Context<'_>,
+            _: &[NodeInput<'_>],
+        ) -> Result<Vec<Vec<Change>>, NodeError> {
+            let from = context.load_older().map(|from| from.0);
+            self.requests.borrow_mut().extend(from);
+            let mut times = bars(5_000);
+            times.retain(|&time| time >= from.unwrap_or(49_000));
+            Ok(vec![vec![Change::Reset(dataset(&times))]])
+        }
+    }
+    let mut app = App::new("older-forgets");
+    let requests = Rc::new(RefCell::new(Vec::new()));
+    let source = Forgets {
+        requests: Rc::clone(&requests),
+    };
+    let graph = app.host.graph_mut();
+    let node = graph.add_node(Box::new(source), describe("forgets"));
+    app.open(node, Some((38_000, 49_990)));
+    for step in 0..100 {
+        // It reads a request in the update it is asked in, and drops the rows in the next.
+        app.host.graph_mut().wake(node);
+        app.host.step(Timestamp(step * 2_000_000_000)).unwrap();
+        if step % 2 == 0 {
+            app.deliver();
+        }
+    }
+    assert_eq!(*requests.borrow(), [39_000]);
 }
 
 #[test]

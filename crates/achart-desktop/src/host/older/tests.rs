@@ -8,8 +8,8 @@ use achart_core::{ChartId, Edge, HostEdit, NodeId, OutputPort, Timestamp};
 use achart_view::{ChartRange, Latest};
 
 use super::{
-    Gaps, Held, PluginCost, Request, RequestState, Search, Shown, Span, gaps_in, span_by_gaps,
-    span_without_gap,
+    Gaps, Held, PluginCost, Request, RequestState, Search, Shown, Span, gaps_in, span_at,
+    span_lengths,
 };
 use crate::host::tests::{add, host, no_settings, wake_and_step, wasm};
 use crate::net::{Network, Tuning, Wake};
@@ -246,36 +246,33 @@ fn a_span_grows_by_steps_up_to_its_limit() {
         from: Timestamp(from),
         at_limit,
     };
-    let by_gap = |step, room| span_by_gaps(first, &[10], step, room);
+    let by_gap = |step, room| span_at(first, step, &span_lengths(&[10], room, 0));
     assert_eq!(by_gap(0, 1_001), span(90_000, false), "a page");
     assert_eq!(by_gap(0, 1_000), span(90_000, true), "room for a page");
     assert_eq!(by_gap(0, 300), span(97_000, true), "room for less");
     assert_eq!(by_gap(2, 5_000), span(60_000, false), "four pages");
     assert_eq!(by_gap(3, 5_000), span(50_000, true), "all the room");
     assert_eq!(by_gap(40, 5_000), span(50_000, true), "no more than that");
-    let by_two = |step| span_by_gaps(first, &[10, 30], step, 2_500);
+    let by_two = |step| span_at(first, step, &span_lengths(&[10, 30], 2_500, 0));
     assert_eq!(by_two(2), span(75_000, false), "all the room by the first");
     assert_eq!(by_two(3), span(70_000, false), "a page by the second");
     assert_eq!(by_two(4), span(40_000, false), "two");
     assert_eq!(by_two(5), span(25_000, true), "all the room by the second");
-    let without_gap = |step| span_without_gap(first, step, Timestamp(100_000 - 10_240));
-    assert_eq!(without_gap(0), span(99_990, false), "a 1024th");
-    assert_eq!(without_gap(1), span(99_960, false), "four times as long");
-    assert_eq!(without_gap(4), span(97_440, false), "a quarter");
-    assert_eq!(without_gap(5), span(89_760, true), "all of it");
-    assert_eq!(without_gap(9), span(89_760, true), "no more than that");
-    assert_eq!(
-        span_without_gap(first, 0, Timestamp(99_990)),
-        span(99_999, false),
-        "at least a nanosecond"
-    );
+    let level = span_lengths(&[10, 30], 3_000, 0);
+    assert_eq!(level, [10_000, 20_000, 30_000, 60_000, 90_000]);
+    // A 1024th of the way back, then four times as long each time.
+    let by_time = span_lengths(&[], 5_000, 10_240);
+    assert_eq!(by_time, [10, 40, 160, 640, 2_560, 10_240]);
+    assert_eq!(span_lengths(&[], 5_000, 40), [2, 10, 40], "whole ns only");
+    let both = span_lengths(&[1], 1_000, 10_240);
+    assert_eq!(both, [1_000, 2_560, 10_240], "by the gap first");
 }
 
 /// A search whose latest request had the span of step 3.
-fn search(by_gap: bool, at_limit: bool) -> Search {
+fn search(own_gap: bool, at_limit: bool) -> Search {
     Search {
         step: 3,
-        by_gap,
+        own_gap,
         at_limit,
         ended: None,
     }
@@ -284,10 +281,15 @@ fn search(by_gap: bool, at_limit: bool) -> Search {
 #[test]
 fn the_next_span_is_longer_after_one_that_brought_little() {
     let at = Timestamp(7);
+    let got = |got_older| Held {
+        first: Some(Timestamp(0)),
+        rows: 1,
+        got_older,
+    };
     let answer = |state, came| Request {
         state,
         came,
-        found: true,
+        held: vec![got(true)],
         ..request(&[Some(0)])
     };
     let step = |search: Search, state, came| {
@@ -307,7 +309,7 @@ fn the_next_span_is_longer_after_one_that_brought_little() {
     let by_time = search(false, true);
     assert_eq!(step(by_time, RequestState::Answered(at), 5), 0, "any");
     let elsewhere = Request {
-        found: false,
+        held: vec![got(false), got(true)],
         ..answer(RequestState::Answered(at), 5_000)
     };
     assert_eq!(by_gap.after(&elsewhere).step, 4, "on other outputs alone");
@@ -328,7 +330,6 @@ fn request(firsts: &[Option<i64>]) -> Request {
         shown: shown(node, -100),
         held: held(firsts, 10),
         came: 0,
-        found: false,
         state: RequestState::Sent,
     }
 }
@@ -337,6 +338,7 @@ fn held(firsts: &[Option<i64>], rows: usize) -> Vec<Held> {
     let first = |&first: &Option<i64>| Held {
         first: first.map(Timestamp),
         rows,
+        got_older: false,
     };
     firsts.iter().map(first).collect()
 }
@@ -365,19 +367,37 @@ fn rows_on_any_output_answer_a_request() {
 }
 
 #[test]
+fn only_rows_on_other_outputs_alone_limit_the_next_span() {
+    let mut host = host(&empty_folder("older-others"));
+    let node = testing::rows(host.graph_mut(), vec![0, 10, 20]).unwrap();
+    host.step(Timestamp(0)).unwrap();
+    let mut latest = request(&[Some(20)]);
+    latest.port = node.output(0);
+    latest.note_rows(&held(&[Some(0)], 12));
+    assert_eq!(host.gap_of_others(&latest, node.output(0)), None, "its own");
+    latest.port = node.output(1);
+    assert_eq!(host.gap_of_others(&latest, node.output(1)), Some(10));
+    assert_eq!(host.gap_of_others(&latest, node.output(0)), None);
+}
+
+#[test]
 fn an_answer_in_parts_counts_as_one() {
     let mut request = request(&[Some(50), Some(80)]);
     let mut part = held(&[Some(40), Some(80)], 14);
     part[1].rows = 10;
     request.note_rows(&part);
-    assert_eq!((request.came, request.found), (4, true));
+    assert_eq!((request.came, request.found()), (4, true));
     assert!(!request.got_older(&part));
     request.note_rows(&held(&[Some(30), Some(80)], 25));
     assert_eq!(request.came, 15, "since the request");
-    assert!(request.found);
+    assert!(request.found());
     let mut other = self::request(&[Some(50), Some(80)]);
     other.note_rows(&held(&[Some(50), Some(70)], 14));
-    assert_eq!((other.came, other.found), (4, false), "on the other output");
+    assert_eq!(
+        (other.came, other.found()),
+        (4, false),
+        "on the other output"
+    );
 }
 
 #[test]
