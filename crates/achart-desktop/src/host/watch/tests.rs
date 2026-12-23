@@ -2,12 +2,11 @@ use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
-use std::time::Duration;
 
 use achart_core::{NodeId, Timestamp};
 use achart_host::manifest::Permission;
 
-use super::WATCH_INTERVAL;
+use super::{Poll, WATCH_INTERVAL};
 use crate::host::loading::tests::{finish_after_wakes, rings};
 use crate::host::tests::{add, host, i64s, wake_and_step, wasm};
 use crate::tests::empty_folder;
@@ -47,42 +46,123 @@ fn finish_loads_after_quiet_wait(host: &mut Host, rings: &Receiver<()>) -> usize
     host.finish_loads().len()
 }
 
-/// Waits for `wait` without sleeping the thread on the wall clock, which clippy forbids; no
-/// worker rings `rings` meanwhile.
-fn pause(rings: &Receiver<()>, wait: Duration) {
-    let _woken = rings.recv_timeout(wait);
+/// A host as [`watching`] gives, with a watch that has no thread: the test calls
+/// [`Poll::check`] where the thread would, so nothing depends on when threads run.
+fn watching_by_hand(folder: &Path) -> (Host, NodeId, PathBuf, Receiver<()>, Poll) {
+    let (mut host, node, path, rings) = watching(folder);
+    let wake = host.loads.wake().clone();
+    // Registering it stops the watch that has a thread.
+    let poll = host
+        .loads
+        .watches
+        .register(COUNTER.into(), path.clone(), storage(), wake);
+    (host, node, path, rings, poll)
+}
+
+/// Puts `wasm` at `path` by renaming a finished file into place, so a watch's thread can't find
+/// it half written.
+fn replace_file(path: &Path, wasm: &[u8]) {
+    let written = path.with_extension("new");
+    fs::write(&written, wasm).unwrap();
+    fs::rename(&written, path).unwrap();
+}
+
+/// Appends `part` to the file at `path`, as a build that writes in parts does.
+fn append(path: &Path, part: &[u8]) {
+    let mut file = fs::OpenOptions::new().append(true).open(path).unwrap();
+    file.write_all(part).unwrap();
+}
+
+#[test]
+fn a_written_build_reloads_the_plugin() {
+    let folder = empty_folder("watch-whole");
+    let (mut host, node, path, rings) = watching(&folder);
+
+    replace_file(&path, &wasm("achart-test-plugin-counter-next"));
+    let finished = finish_after_wakes(&mut host, &rings, 1);
+
+    assert!(matches!(&finished[0].result, Ok(Some(_))), "{finished:?}");
+    wake_and_step(&mut host, node, 2);
+    assert_eq!(i64s(&host, node, "count"), [10], "the new build runs");
+    let _cleanup = fs::remove_dir_all(&folder);
 }
 
 #[test]
 fn a_build_written_in_parts_reloads_the_plugin_once() {
     let folder = empty_folder("watch-parts");
-    let (mut host, node, path, rings) = watching(&folder);
+    let (mut host, node, path, rings, mut poll) = watching_by_hand(&folder);
     let next = wasm("achart-test-plugin-counter-next");
-    let third = next.len() / 3;
+    let (first, rest) = next.split_at(next.len() / 3);
+    let (second, third) = rest.split_at(rest.len() / 2);
 
-    // The writes are half an interval apart, so the build takes a whole interval and a check
-    // lands while the file is unfinished.
-    fs::write(&path, next.get(..third).unwrap()).unwrap();
-    for part in [next.get(third..2 * third), next.get(2 * third..)] {
-        pause(&rings, WATCH_INTERVAL / 2);
-        let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
-        file.write_all(part.unwrap()).unwrap();
+    fs::write(&path, first).unwrap();
+    poll.check();
+    for part in [second, third] {
+        append(&path, part);
+        poll.check();
     }
+    assert!(rings.try_recv().is_err(), "the file changed at every check");
+    poll.check();
     let finished = finish_after_wakes(&mut host, &rings, 1);
 
     assert_eq!(finished.len(), 1, "{finished:?}");
-    assert!(
-        matches!(&finished[0].result, Ok(Some(_))),
-        "{:?}",
-        finished[0].result
-    );
+    assert!(matches!(&finished[0].result, Ok(Some(_))), "{finished:?}");
     wake_and_step(&mut host, node, 2);
     assert_eq!(i64s(&host, node, "count"), [10], "the new build runs");
-    assert_eq!(
-        finish_loads_after_quiet_wait(&mut host, &rings),
-        0,
-        "no second reload"
-    );
+    poll.check();
+    assert!(host.finish_loads().is_empty(), "nothing more to report");
+    assert!(!host.is_compiling(COUNTER), "no second reload");
+    let _cleanup = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_build_that_stalls_halfway_reloads_the_plugin_once_it_ends() {
+    let folder = empty_folder("watch-stalled");
+    let (mut host, node, path, rings, mut poll) = watching_by_hand(&folder);
+    let next = wasm("achart-test-plugin-counter-next");
+    let (first, rest) = next.split_at(next.len() / 2);
+
+    // The half holds for an interval, so the watch takes it for a finished build.
+    fs::write(&path, first).unwrap();
+    poll.check();
+    poll.check();
+    let finished = finish_after_wakes(&mut host, &rings, 1);
+    assert!(finished[0].result.is_err(), "{finished:?}");
+    wake_and_step(&mut host, node, 2);
+    assert_eq!(i64s(&host, node, "count"), [2], "the old module runs on");
+
+    append(&path, rest);
+    poll.check();
+    poll.check();
+    let finished = finish_after_wakes(&mut host, &rings, 1);
+    assert!(matches!(&finished[0].result, Ok(Some(_))), "{finished:?}");
+    wake_and_step(&mut host, node, 3);
+    assert_eq!(i64s(&host, node, "count"), [10], "the new build runs");
+    let _cleanup = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_build_that_arrives_while_the_previous_one_compiles_takes_its_place() {
+    let folder = empty_folder("watch-newer");
+    let (mut host, node, path, rings, mut poll) = watching_by_hand(&folder);
+
+    // The counter again with an empty custom section named `x`, so the file's length changes.
+    let mut previous = wasm("achart-test-plugin-counter");
+    previous.extend([0, 2, 1, b'x']);
+    replace_file(&path, &previous);
+    poll.check();
+    poll.check();
+    assert!(host.finish_loads().is_empty(), "the reload only began");
+    assert!(host.is_compiling(COUNTER));
+    replace_file(&path, &wasm("achart-test-plugin-counter-next"));
+    poll.check();
+    poll.check();
+    let finished = finish_after_wakes(&mut host, &rings, 1);
+
+    assert_eq!(finished.len(), 1, "{finished:?}");
+    assert!(matches!(&finished[0].result, Ok(Some(_))), "{finished:?}");
+    wake_and_step(&mut host, node, 2);
+    assert_eq!(i64s(&host, node, "count"), [10], "the newer build runs");
     let _cleanup = fs::remove_dir_all(&folder);
 }
 
@@ -91,7 +171,7 @@ fn a_build_that_cannot_replace_the_plugin_reaches_the_app() {
     let folder = empty_folder("watch-refused");
     let (mut host, node, path, rings) = watching(&folder);
 
-    fs::write(&path, wasm("achart-test-plugin-logger")).unwrap();
+    replace_file(&path, &wasm("achart-test-plugin-logger"));
     let finished = finish_after_wakes(&mut host, &rings, 1);
 
     assert_eq!(finished[0].plugin, COUNTER);

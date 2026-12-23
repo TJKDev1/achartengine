@@ -68,34 +68,40 @@ impl Watches {
     /// Starts the thread that watches `path` for `plugin`, in place of the plugin's earlier
     /// watch. A watch without its thread would never reload, so if the thread doesn't start,
     /// the plugin is left unwatched.
-    fn start(&mut self, plugin: String, path: PathBuf, approval: Approval, wake: Wake) {
+    fn start(&mut self, plugin: &str, path: PathBuf, approval: Approval, wake: Wake) {
+        let poll = self.register(plugin.to_owned(), path, approval, wake);
+        let started = thread::Builder::new()
+            .name("achart-plugin-watch".into())
+            .spawn(move || poll.run());
+        if started.is_err() {
+            self.watching.remove(plugin);
+        }
+    }
+
+    /// Registers a watch of `path` for `plugin`, in place of the plugin's earlier one, and
+    /// returns what checks the file.
+    fn register(&mut self, plugin: String, path: PathBuf, approval: Approval, wake: Wake) -> Poll {
         let ticket = self.next_ticket;
         self.next_ticket += 1;
         let (stop, stopped) = mpsc::channel();
         // The file as it is now, read here rather than on the thread, so a build that writes
         // the file before the thread first runs still counts as a change.
         let last_sent = stamp(&path);
-        let poll = Poll {
-            plugin: plugin.clone(),
+        let watch = Watch {
+            ticket,
+            approval,
+            _stop: stop,
+        };
+        self.watching.insert(plugin.clone(), watch);
+        Poll {
+            plugin,
             ticket,
             path,
             last_sent,
+            previous: last_sent,
             stopped,
             sender: self.sender.clone(),
             wake,
-        };
-        let started = thread::Builder::new()
-            .name("achart-plugin-watch".into())
-            .spawn(move || poll.run());
-        if started.is_ok() {
-            let watch = Watch {
-                ticket,
-                approval,
-                _stop: stop,
-            };
-            self.watching.insert(plugin, watch);
-        } else {
-            self.watching.remove(&plugin);
         }
     }
 }
@@ -133,9 +139,7 @@ impl Host {
             return Err(DesktopError::UnknownPlugin(plugin.to_owned()));
         }
         let wake = self.loads.wake().clone();
-        self.loads
-            .watches
-            .start(plugin.to_owned(), path, approval, wake);
+        self.loads.watches.start(plugin, path, approval, wake);
         Ok(())
     }
 
@@ -191,41 +195,44 @@ struct Poll {
     path: PathBuf,
     /// The file as it was when it was last sent, or when the watch started.
     last_sent: Option<Stamp>,
+    /// The file as it was at the previous check, or when the watch started.
+    previous: Option<Stamp>,
     stopped: Receiver<()>,
     sender: Sender<Built>,
     wake: Wake,
 }
 
 impl Poll {
-    /// Checks the file every interval until the watch stops, and sends each build that
-    /// changed it.
-    fn run(self) {
-        let mut last_sent = self.last_sent;
-        let mut previous = last_sent;
+    /// Checks the file every interval until the watch stops.
+    fn run(mut self) {
         // `recv_timeout` is the pause between checks. It ends early only when the host drops
         // the watch's `_stop` sender, which ends the loop.
         while let Err(RecvTimeoutError::Timeout) = self.stopped.recv_timeout(WATCH_INTERVAL) {
-            let now = stamp(&self.path);
-            let finished = is_finished_build(now, previous, last_sent);
-            previous = now;
-            if !finished {
-                continue;
-            }
-            let Ok(wasm) = fs::read(&self.path) else {
-                continue;
-            };
-            last_sent = now;
-            let built = Built {
-                ticket: self.ticket,
-                plugin: self.plugin.clone(),
-                wasm,
-            };
-            if self.sender.send(built).is_err() {
-                // The host is gone.
-                return;
-            }
-            self.wake.ring();
+            self.check();
         }
+    }
+
+    /// Checks the file once, and sends it to the loop if a build has finished writing it.
+    fn check(&mut self) {
+        let now = stamp(&self.path);
+        let finished = is_finished_build(now, self.previous, self.last_sent);
+        self.previous = now;
+        if !finished {
+            return;
+        }
+        let Ok(wasm) = fs::read(&self.path) else {
+            // The next check tries again, since `last_sent` still differs from the file.
+            return;
+        };
+        self.last_sent = now;
+        let built = Built {
+            ticket: self.ticket,
+            plugin: self.plugin.clone(),
+            wasm,
+        };
+        // Dropping the host also drops the watch's `_stop` sender, which ends `run`.
+        let _host_gone = self.sender.send(built);
+        self.wake.ring();
     }
 }
 
