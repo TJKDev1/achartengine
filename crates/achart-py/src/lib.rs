@@ -74,7 +74,8 @@ mod achart {
     impl PyChart {
         /// Adds the simple moving average of the closes over `period` bars, drawn as a line.
         ///
-        /// Raises `ValueError` if `period` is 0, and `OverflowError` if it's negative.
+        /// Raises `ValueError` if `period` isn't from 1 to 10,000, and `OverflowError` if it's
+        /// negative.
         fn add_sma(&mut self, period: u32) -> PyResult<()> {
             self.chart.add_sma(period).map_err(|error| py_error(&error))
         }

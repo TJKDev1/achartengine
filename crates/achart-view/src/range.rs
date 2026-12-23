@@ -165,21 +165,23 @@ fn bar_step(times: &[Timestamp], sessions: Option<&Sessions>) -> Option<f64> {
     // Gaps with closed time in them count only if there are no others: the last bar of a session
     // is often short, and so is the open time from it to the next one. Bars of a session or more
     // have closed time in every gap.
+    let newest_gaps = times
+        .windows(2)
+        .rev()
+        .filter_map(|pair| {
+            let &[earlier, later] = pair else { return None };
+            let gap = open_nanos(later, sessions).saturating_sub(open_nanos(earlier, sessions));
+            let is_open = gap == later.0.saturating_sub(earlier.0);
+            (gap > 0).then_some((gap, is_open))
+        })
+        .take(RECENT_GAPS);
     let mut open_gaps = Vec::new();
     let mut gaps_with_closed_time = Vec::new();
-    for pair in times.windows(2).rev() {
-        let &[earlier, later] = pair else { continue };
-        let gap = open_nanos(later, sessions).saturating_sub(open_nanos(earlier, sessions));
-        if gap <= 0 {
-            continue;
-        }
-        if gap == later.0.saturating_sub(earlier.0) {
+    for (gap, is_open) in newest_gaps {
+        if is_open {
             open_gaps.push(gap);
         } else {
             gaps_with_closed_time.push(gap);
-        }
-        if open_gaps.len() + gaps_with_closed_time.len() == RECENT_GAPS {
-            break;
         }
     }
     let gaps = if open_gaps.is_empty() {

@@ -22,7 +22,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::mem;
 
-use crate::series::{SeriesInstances, SeriesVersion};
+use crate::series::{LegendTitle, SeriesInstances, SeriesVersion};
 use crate::{ChartError, Size};
 use fingers::{Fingers, Gesture};
 pub use grid::GridLines;
@@ -71,10 +71,14 @@ const HIT_TOLERANCE: f64 = 4.0;
 /// How far into a pane's plot its legend starts by default, at the plot's top.
 /// [`ChartView::set_legend_origin`] moves it.
 const LEGEND_INSET: f32 = 4.0;
-/// How far below the top of a legend line its text's baseline is, and how far apart the lines
-/// are.
-const LEGEND_BASELINE: f32 = 13.0;
+/// How far apart the legend's lines are when labels aren't measured, which `size.text-xs` and
+/// `space.small` add up to in the base theme.
 const LEGEND_LINE: f32 = 14.0;
+/// How much of a legend line is above its text's baseline.
+const LEGEND_ASCENT: f32 = 13.0 / 14.0;
+/// How far a legend title starts from its row's left end, as a share of a legend line. The colour
+/// mark before it is a line long.
+const LEGEND_TITLE_INDENT: f32 = 1.4;
 /// What separates neighbouring values on one legend line.
 const LEGEND_SEPARATOR: &str = " ";
 const LABEL_SIZE: Length = Length::Token(LengthToken::TextXs);
@@ -713,8 +717,9 @@ impl ChartView {
     /// Moves the legend from now on, and says whether it changed. `origin` is measured from
     /// the top-left of the area the chart is drawn in, which the plot sits inside of: its `x`
     /// is the left edge of the legend's lines in every pane, and its `y` the top of the first
-    /// line in the top pane, whose lines are 14 pixels apart. Lower panes keep their legend at
-    /// the top of their plot. `None` puts it back where the chart puts it.
+    /// line in the top pane. Lines are `size.text-xs` plus `space.small` apart, 14 pixels in the
+    /// base theme. Lower panes keep their legend at the top of their plot. `None` puts it back
+    /// where the chart puts it.
     ///
     /// A shell that draws over the chart's corner, such as a large price, moves the legend
     /// below what it draws (ADR 0064). The next draw writes the legends again and calls no
@@ -1797,9 +1802,11 @@ impl ChartView {
     /// One line of legend for each series in the pane, the first with its top-left corner at
     /// `first`: the values its Bind declared, at the crosshair, or their last values without one.
     ///
-    /// On a measured draw, each value is emitted in its own paint, spaced by the measured width of
-    /// [`LEGEND_SEPARATOR`]. Without a measurer, or when the measurer gives no positive finite
-    /// width, the line falls back to one text in the paint of its first value.
+    /// A series with a [title](SeriesInstances::set_legend_titles) has a mark in its colour, then
+    /// the name and the detail, before its values. On a measured draw each of these pieces has its
+    /// own paint, spaced by the measured width of [`LEGEND_SEPARATOR`]. Without a measurer, or when
+    /// the measurer gives no positive finite width, the pieces are one text in the paint of the
+    /// first value, or of the main one after a title.
     fn legend(
         &self,
         reading: Reading<'_>,
@@ -1813,7 +1820,10 @@ impl ChartView {
             chart,
         } = reading;
         let mut shown: Vec<SeriesId> = Vec::new();
-        let mut origin = Point::new(first.x, first.y + LEGEND_BASELINE);
+        let line = draw.labels.map_or(LEGEND_LINE, |labels| {
+            labels.theme.pixels(LABEL_SIZE) + labels.theme.length(LengthToken::SmallSpace)
+        });
+        let mut origin = Point::new(first.x, first.y + line * LEGEND_ASCENT);
         for (id, on, placed) in graph.series_in_pane(chart, pane) {
             // A series placed on two axes of the pane gets one line, with the decimals of the
             // first.
@@ -1822,30 +1832,58 @@ impl ChartView {
             };
             shown.push(id);
             let min_decimals = self.axis_decimals(pane, on);
-            let pieces =
-                self.legend_pieces(graph, placed, &bound.legend, (draw.crosshair, min_decimals));
-            if pieces.is_empty() {
+            // A series without values, such as markers, has no row.
+            let Some(main) = bound.main_value() else {
                 continue;
-            }
+            };
+            let at = (draw.crosshair, min_decimals);
+            let mut pieces = self.legend_pieces(reading, (id, placed), &bound.legend, at);
+            let Some(mut paint) = pieces.first().map(|&(_, paint)| paint) else {
+                continue;
+            };
             out.mark(Part::Legend(id));
-            push_legend_line(&mut out.commands, origin, pieces, draw.labels);
-            origin.y += LEGEND_LINE;
+            let mut text = origin;
+            if let Some(title) = series.legend_title(id) {
+                // The mark is in the middle of the text.
+                let rise = draw.labels.map_or(LABEL_DROP, |labels| {
+                    label_drop(Some(&labels.measure(LEGEND_SEPARATOR)))
+                });
+                let mark = Point::new(origin.x, origin.y - rise);
+                out.commands.push(legend_mark(mark, line, main.paint));
+                text.x += line * LEGEND_TITLE_INDENT;
+                paint = main.paint;
+                let mut titled = title_pieces(title);
+                titled.append(&mut pieces);
+                pieces = titled;
+            }
+            push_legend_line(&mut out.commands, text, (pieces, paint), draw.labels);
+            origin.y += line;
         }
     }
 
     /// Formatted `(content, paint)` pieces for `legend`, leaving out any entry whose label and
     /// formatted value are both empty.
+    ///
+    /// A single value after a title has no label, because the title already names it: `EMA 20
+    /// 95,414.3`. It keeps the label when another series on the chart has the same title, as the
+    /// lines of one indicator do.
     fn legend_pieces(
         &self,
-        graph: &Graph,
-        placed: &Series,
+        reading: Reading<'_>,
+        (id, placed): (SeriesId, &Series),
         legend: &[LegendValue],
         at: (Option<Crosshair>, u8),
     ) -> Vec<(String, Paint)> {
+        let title_replaces_label = legend.len() == 1 && has_own_title(reading, id);
         let mut pieces = Vec::with_capacity(legend.len());
         for value in legend {
-            let formatted = self.legend_value_text(graph, placed, value, at);
-            let content = format_legend_piece(&value.label, &formatted);
+            let formatted = self.legend_value_text(reading.graph, placed, value, at);
+            let label = if title_replaces_label {
+                ""
+            } else {
+                &value.label
+            };
+            let content = format_legend_piece(label, &formatted);
             if !content.is_empty() {
                 pieces.push((content, value.paint));
             }
@@ -2847,16 +2885,57 @@ fn format_legend_piece(label: &str, value: &str) -> String {
     piece
 }
 
+/// Whether series `id` has a title that no other series on the chart has.
+fn has_own_title(reading: Reading<'_>, id: SeriesId) -> bool {
+    let Some(title) = reading.series.legend_title(id) else {
+        return false;
+    };
+    let on_chart = |series: &Series| {
+        let mut placements = series.placements.iter();
+        placements.any(|placement| placement.chart == reading.chart)
+    };
+    !reading.graph.series_in_order().any(|(other, series)| {
+        other != id && on_chart(series) && reading.series.legend_title(other) == Some(title)
+    })
+}
+
+/// The name and the detail of `title` in their paints, leaving out an empty one.
+fn title_pieces(title: &LegendTitle) -> Vec<(String, Paint)> {
+    let mut pieces = Vec::new();
+    for (part, color) in [
+        (&title.name, ColorToken::Text),
+        (&title.detail, ColorToken::TextMuted),
+    ] {
+        if !part.is_empty() {
+            pieces.push((part.clone(), color.into()));
+        }
+    }
+    pieces
+}
+
+/// The line in a series' colour before its legend title, from `start` to `length` pixels right
+/// of it.
+fn legend_mark(start: Point, length: f32, color: Paint) -> Command {
+    Command::Segments {
+        stroke: Stroke {
+            color,
+            width: Length::Token(LengthToken::LineWidth),
+            dash: Dash::SOLID,
+        },
+        segments: vec![[start, Point::new(start.x + length, start.y)]],
+    }
+}
+
 /// Appends the text commands for one series' legend `pieces` at `origin`.
 ///
 /// With `labels` and more than one piece, each piece is emitted in its own paint, spaced by the
 /// measured width of [`LEGEND_SEPARATOR`]. Without `labels`, or when the measurer gives no
 /// positive finite width for the separator or any piece before the last, all pieces join into one
-/// command in the first piece's paint.
+/// command in `joined`.
 fn push_legend_line(
     commands: &mut Vec<Command>,
     origin: Point,
-    pieces: Vec<(String, Paint)>,
+    (pieces, joined): (Vec<(String, Paint)>, Paint),
     labels: Option<LabelMeasure<'_>>,
 ) {
     let multiple = pieces
@@ -2872,14 +2951,14 @@ fn push_legend_line(
         return;
     }
     let mut iter = pieces.into_iter();
-    let Some((mut content, color)) = iter.next() else {
+    let Some((mut content, _)) = iter.next() else {
         return;
     };
     for (piece, _) in iter {
         content.push_str(LEGEND_SEPARATOR);
         content.push_str(&piece);
     }
-    commands.push(chart_text(origin, content, color));
+    commands.push(chart_text(origin, content, joined));
 }
 
 /// The origin of each piece in `pieces` along one legend line starting at `origin`, measured with

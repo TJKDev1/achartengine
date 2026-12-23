@@ -165,7 +165,7 @@ fn switching_off_the_add_a_toggle_needs_switches_off_the_toggle() {
     let ran = app.run(&plan).unwrap();
     assert_eq!(
         ran.steps,
-        ["Add achart.sma (Period 5, price pane)"],
+        ["Add SMA (Period 5, price pane)"],
         "the rest of the plan runs"
     );
 }

@@ -48,7 +48,7 @@ impl Chart {
     pub fn from_csv(text: &str) -> Result<Self, ChartError> {
         let bars = CsvBars::parse(text).map_err(ChartError::Csv)?;
         let mut graph = Graph::new();
-        let csv_node = graph.add_node(Box::new(bars), description(CSV, &Settings::new())?);
+        let csv_node = graph.add_node(Box::new(bars), description(CSV, &Settings::new(), 1)?);
         let window = WindowId(1);
         if !graph.add_window(window) {
             return Err(ChartError::Graph(format!("the graph has {window} already")));
@@ -79,14 +79,15 @@ impl Chart {
     ///
     /// # Errors
     ///
-    /// [`ChartError::Period`] if `period` is 0, and [`ChartError::Graph`] if the graph refuses
-    /// the node or the series, or the average fails.
+    /// [`ChartError::Period`] if `period` isn't from 1 to 10,000, and [`ChartError::Graph`] if the
+    /// graph refuses the node or the series, or the average fails.
     pub fn add_sma(&mut self, period: u32) -> Result<(), ChartError> {
         let sma = Sma::new("close", period).ok_or(ChartError::Period)?;
         let settings = Sma::SETTINGS.defaults().with("period", i64::from(period));
-        let node = self
-            .graph
-            .add_node(Box::new(sma), description(SMA, &settings)?);
+        let node = self.graph.add_node(
+            Box::new(sma),
+            description(SMA, &settings, Sma::SETTINGS.version)?,
+        );
         self.graph
             .connect(self.csv_node.output(0), node.input(0))
             .map_err(graph_error)?;
@@ -182,7 +183,7 @@ impl fmt::Display for ChartError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Csv(error) => write!(f, "can't read the bars: {error}"),
-            Self::Period => write!(f, "an average needs a period of at least 1 bar"),
+            Self::Period => write!(f, "an average needs a period from 1 to 10000 bars"),
             Self::Graph(message) => write!(f, "can't build the chart: {message}"),
             Self::Draw(message) | Self::Series(message) => {
                 write!(f, "can't draw the chart: {message}")
@@ -194,12 +195,17 @@ impl fmt::Display for ChartError {
 
 impl std::error::Error for ChartError {}
 
-/// The description of a node of `kind` with `settings`, as a workspace would save it.
-fn description(kind: &str, settings: &Settings) -> Result<NodeDescription, ChartError> {
+/// The description of a node of `kind` with `settings`, written for `settings_version`, as a
+/// workspace would save it.
+fn description(
+    kind: &str,
+    settings: &Settings,
+    settings_version: u32,
+) -> Result<NodeDescription, ChartError> {
     Ok(NodeDescription {
         kind: kind.to_owned(),
         settings: encode(settings)?,
-        settings_version: 1,
+        settings_version,
     })
 }
 

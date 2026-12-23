@@ -731,7 +731,7 @@ fn indicators_the_package_cant_build_or_connect_are_refused() {
         zero.map_err(|error| error.to_string()),
         Err(
             "the settings don't fit `achart.sma`: the setting `period` must be from 1 to \
-             4294967295"
+             10000"
                 .into()
         ),
         "a period the schema refuses"

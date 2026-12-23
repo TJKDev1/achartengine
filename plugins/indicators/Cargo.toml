@@ -16,3 +16,4 @@ workspace = true
 
 [dependencies]
 achart-core = { path = "../../crates/achart-core", version = "0.0.0" }
+achart-indicator-maths = { path = "../indicator-maths", version = "0.0.0" }

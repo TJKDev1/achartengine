@@ -90,4 +90,5 @@
   - [0093: Inspect finds what drew a pixel in a second draw that records parts](adr/0093-inspect-a-pixel.md)
   - [0094: Indicator maths in a crate of kernels that ChartScript shares](adr/0094-indicator-maths-crate.md)
   - [0095: The host derives a series' commands from its settings schema](adr/0095-series-commands.md)
+  - [0099: The app's last call when the session ends](adr/0099-the-last-call-when-a-session-ends.md)
   - [Template](adr/0000-template.md)

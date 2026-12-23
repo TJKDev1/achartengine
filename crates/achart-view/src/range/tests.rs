@@ -173,6 +173,11 @@ fn the_step_is_found_from_the_gaps() {
             4,
             "two bars a day, and two odd ones",
         ),
+        (
+            [10, 20, 20].repeat(10),
+            10,
+            "more gaps of two bars than of one",
+        ),
         ([24, 24, 24, 24, 72].repeat(10), 24, "days and weekends"),
         (
             [&[2], &[24, 24, 24, 24, 72].repeat(5)[..]].concat(),

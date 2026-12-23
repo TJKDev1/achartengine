@@ -146,6 +146,9 @@ A result is the same on every machine. Kernels use `+`, `-`, `*`, `/`, compariso
 `libm::sqrt`, all of which IEEE 754 rounds one way, and no fused multiply-add. `f64::max` and
 `f64::min` may return either zero when they compare 0 with -0, so the crate has its own.
 
+A window checks each value once, as it comes in, and keeps plain numbers. A kernel then reads a window
+with no missing value as slices, which costs a plugin a few instructions a value.
+
 Window kernels work each window out afresh, from the oldest value to the newest. A running sum
 costs one addition and one subtraction per bar, but its rounding errors depend on where the data
 started, so a revise, a replay and a script would give different last bits.
@@ -186,9 +189,10 @@ same bits.
   drops, and a clamped value isn't one, so the host reports the new version but not the shorter
   period. A web page passes settings without a version, so the lite build refuses a longer period.
 
-After a change at a row, the SMA node starts a new kernel `period - 1` rows earlier. The EMA node
-starts a new kernel and pushes the last average before the changed row into it. Both give the same
-bits as a run from the first row, so the nodes keep no kernels for old rows.
+The SMA node keeps its kernel as of the last closed bar, so a tick costs one sum. After a change to
+an older row it starts a new kernel `period - 1` rows earlier. The EMA node starts a new kernel on
+each update and pushes the last average before the changed row into it. Both give the same bits as a
+run from the first row, so the nodes keep no kernels for old rows.
 
 ## Consequences
 
