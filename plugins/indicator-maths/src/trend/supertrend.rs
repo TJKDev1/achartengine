@@ -84,15 +84,15 @@ impl Trend {
     /// This bar's trend, given the one before. A band only moves towards the price, unless the
     /// close before was already past it.
     fn following(self, previous: Self) -> Self {
-        let upper = if self.upper < previous.upper || previous.close > previous.upper {
+        let upper = if previous.close > previous.upper {
             self.upper
         } else {
-            previous.upper
+            self.upper.min(previous.upper)
         };
-        let lower = if self.lower > previous.lower || previous.close < previous.lower {
+        let lower = if previous.close < previous.lower {
             self.lower
         } else {
-            previous.lower
+            self.lower.max(previous.lower)
         };
         // A close on the line stays on its side.
         let is_long = if previous.is_long {

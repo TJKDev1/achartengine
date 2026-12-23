@@ -74,9 +74,9 @@ impl Prices {
     fn moves_since(self, previous: Self) -> (f64, f64) {
         let up = self.high - previous.high;
         let down = previous.low - self.low;
-        if up > down && up > 0.0 {
+        if up > down.max(0.0) {
             (up, 0.0)
-        } else if down > up && down > 0.0 {
+        } else if down > up.max(0.0) {
             (0.0, down)
         } else {
             (0.0, 0.0)
