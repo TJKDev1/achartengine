@@ -536,7 +536,8 @@ or longer ones, are a dropdown. A column shows as `Close` where the input has `c
 is a `Card`, a small `Ui` of its own that the form draws last. The card takes every event while it
 is open, so focus stays inside it without `Ui` having to know about layers, and an app can open the
 same card beside a dot. The picker offers the field's default, the theme's series colours and a hex
-value. A colour picked from the theme is stored as its token, so it follows the theme.
+value. A colour picked from the theme is stored as its token, so it follows the theme. An app
+opens the same picker beside a colour of its own with `ColourPicker` (#954).
 
 ## Amendment: what the watchlist settles (#18)
 

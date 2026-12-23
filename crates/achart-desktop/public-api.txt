@@ -2,6 +2,7 @@ pub mod achart_desktop
 pub use achart_desktop::AppCommand
 pub use achart_desktop::Beside
 pub use achart_desktop::CacheError
+pub use achart_desktop::CardPlace
 pub use achart_desktop::CommandOwner
 pub use achart_desktop::Cursor
 pub use achart_desktop::FramePosition
@@ -2322,6 +2323,28 @@ impl core::marker::Unpin for achart_desktop::ChartWindow
 impl core::marker::UnsafeUnpin for achart_desktop::ChartWindow
 impl !core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ChartWindow
 impl !core::panic::unwind_safe::UnwindSafe for achart_desktop::ChartWindow
+pub struct achart_desktop::ColourPicker
+impl achart_desktop::ColourPicker
+pub fn achart_desktop::ColourPicker::input(&mut self, achart_desktop::PickerColours<'_>, &achart_draw::input::Input, &achart_draw::theme::Theme, &dyn achart_draw::text::Measure) -> achart_desktop::PickerResponse
+pub fn achart_desktop::ColourPicker::new(achart_desktop::PickerColours<'_>) -> Self
+pub fn achart_desktop::ColourPicker::text(&mut self, achart_desktop::PickerColours<'_>, &achart_draw::input::TextEvent, &achart_draw::theme::Theme, &dyn achart_draw::text::Measure) -> achart_desktop::PickerResponse
+pub fn achart_desktop::ColourPicker::view(&mut self, achart_desktop::PickerColours<'_>, &achart_draw::theme::Theme, achart_ui::card::CardPlace, &dyn achart_draw::text::Measure) -> achart_desktop::PickerFrame
+impl core::clone::Clone for achart_desktop::ColourPicker
+pub fn achart_desktop::ColourPicker::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_desktop::ColourPicker
+pub fn achart_desktop::ColourPicker::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::ColourPicker
+pub fn achart_desktop::ColourPicker::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::ColourPicker
+impl core::marker::Forget for achart_desktop::ColourPicker
+impl !core::marker::Freeze for achart_desktop::ColourPicker
+impl core::marker::Move for achart_desktop::ColourPicker
+impl core::marker::Send for achart_desktop::ColourPicker
+impl !core::marker::Sync for achart_desktop::ColourPicker
+impl core::marker::Unpin for achart_desktop::ColourPicker
+impl core::marker::UnsafeUnpin for achart_desktop::ColourPicker
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ColourPicker
+impl !core::panic::unwind_safe::UnwindSafe for achart_desktop::ColourPicker
 pub struct achart_desktop::CommandRef
 pub achart_desktop::CommandRef::command: alloc::string::String
 pub achart_desktop::CommandRef::owner: achart_desktop::Owner
@@ -3976,6 +3999,68 @@ impl core::marker::Unpin for achart_desktop::PermissionText
 impl core::marker::UnsafeUnpin for achart_desktop::PermissionText
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PermissionText
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PermissionText
+pub struct achart_desktop::PickerColours<'a>
+pub achart_desktop::PickerColours::default: &'a str
+pub achart_desktop::PickerColours::held: bool
+pub achart_desktop::PickerColours::value: &'a str
+impl<'a> core::clone::Clone for achart_desktop::PickerColours<'a>
+pub fn achart_desktop::PickerColours<'a>::clone(&self) -> Self
+impl<'a> core::cmp::Eq for achart_desktop::PickerColours<'a>
+impl<'a> core::cmp::PartialEq for achart_desktop::PickerColours<'a>
+pub fn achart_desktop::PickerColours<'a>::eq(&self, &Self) -> bool
+impl<'a> core::fmt::Debug for achart_desktop::PickerColours<'a>
+pub fn achart_desktop::PickerColours<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for achart_desktop::PickerColours<'a>
+impl<'a> core::marker::StructuralPartialEq for achart_desktop::PickerColours<'a>
+impl<'a> core::marker::Forget for achart_desktop::PickerColours<'a>
+impl<'a> core::marker::Freeze for achart_desktop::PickerColours<'a>
+impl<'a> core::marker::Move for achart_desktop::PickerColours<'a>
+impl<'a> core::marker::Send for achart_desktop::PickerColours<'a>
+impl<'a> core::marker::Sync for achart_desktop::PickerColours<'a>
+impl<'a> core::marker::Unpin for achart_desktop::PickerColours<'a>
+impl<'a> core::marker::UnsafeUnpin for achart_desktop::PickerColours<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PickerColours<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for achart_desktop::PickerColours<'a>
+pub struct achart_desktop::PickerFrame
+pub achart_desktop::PickerFrame::commands: alloc::vec::Vec<achart_draw::Command>
+pub achart_desktop::PickerFrame::text_area: core::option::Option<achart_abi::panel::TextArea>
+impl core::clone::Clone for achart_desktop::PickerFrame
+pub fn achart_desktop::PickerFrame::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_desktop::PickerFrame
+pub fn achart_desktop::PickerFrame::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::PickerFrame
+pub fn achart_desktop::PickerFrame::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::PickerFrame
+impl core::marker::Forget for achart_desktop::PickerFrame
+impl core::marker::Freeze for achart_desktop::PickerFrame
+impl core::marker::Move for achart_desktop::PickerFrame
+impl core::marker::Send for achart_desktop::PickerFrame
+impl core::marker::Sync for achart_desktop::PickerFrame
+impl core::marker::Unpin for achart_desktop::PickerFrame
+impl core::marker::UnsafeUnpin for achart_desktop::PickerFrame
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PickerFrame
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PickerFrame
+pub struct achart_desktop::PickerResponse
+pub achart_desktop::PickerResponse::closed: bool
+pub achart_desktop::PickerResponse::cursor: achart_abi::panel::Cursor
+pub achart_desktop::PickerResponse::picked: core::option::Option<alloc::string::String>
+pub achart_desktop::PickerResponse::redraw: bool
+impl core::clone::Clone for achart_desktop::PickerResponse
+pub fn achart_desktop::PickerResponse::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_desktop::PickerResponse
+pub fn achart_desktop::PickerResponse::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::PickerResponse
+pub fn achart_desktop::PickerResponse::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::PickerResponse
+impl core::marker::Forget for achart_desktop::PickerResponse
+impl core::marker::Freeze for achart_desktop::PickerResponse
+impl core::marker::Move for achart_desktop::PickerResponse
+impl core::marker::Send for achart_desktop::PickerResponse
+impl core::marker::Sync for achart_desktop::PickerResponse
+impl core::marker::Unpin for achart_desktop::PickerResponse
+impl core::marker::UnsafeUnpin for achart_desktop::PickerResponse
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PickerResponse
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PickerResponse
 pub struct achart_desktop::PlacedPanel
 pub achart_desktop::PlacedPanel::area: achart_draw::Rect
 pub achart_desktop::PlacedPanel::node: achart_core::graph::NodeId

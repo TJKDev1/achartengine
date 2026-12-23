@@ -181,6 +181,16 @@ impl Card {
         lengths: &Lengths,
         measure: &dyn Measure,
     ) -> CardResponse<M> {
+        let is_pointed = !matches!(event, Input::Key(_));
+        if is_pointed && self.rect.is_none() {
+            // Nothing is drawn yet, so the event can't be meant for any place in the card.
+            let mut response = Response::unused(crate::Cursor::Arrow);
+            response.used = true;
+            return CardResponse {
+                response,
+                closed: None,
+            };
+        }
         if self.is_press_outside(event) {
             let mut response = Response::unused(crate::Cursor::Arrow);
             response.used = true;
