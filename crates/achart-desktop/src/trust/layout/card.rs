@@ -55,7 +55,8 @@ impl<'t> Panel<'t> {
             theme.length(LengthToken::MediumSpace),
         );
         let width = panel.frame.width.min(MAX_CARD_WIDTH);
-        panel.frame.x += (panel.frame.width - width) / 2.0;
+        // On a whole pixel, or the card's icons would blur.
+        panel.frame.x += ((panel.frame.width - width) / 2.0).floor();
         panel.frame.width = width;
         panel.left = panel.frame.x + medium + small;
         panel.width = (width - 2.0 * medium - small).max(0.0);
@@ -335,7 +336,7 @@ impl<'t> Panel<'t> {
             let height = height.min(room);
             let window = room + 2.0 * highest;
             let lower = (window / 8.0 - highest).min(room - height).max(0.0);
-            (highest + lower, height)
+            (highest + lower.floor(), height)
         });
         self.frame.y = top;
         self.frame.height = height;

@@ -3,7 +3,7 @@
 
 use achart_abi::shell::ToolPlugin;
 use achart_chart::DrawingPane;
-use achart_core::{ChartId, Graph};
+use achart_core::{ChartId, Graph, PaneId};
 use achart_draw::Command;
 use achart_draw::input::{Input, Key, KeyState, NamedKey};
 use achart_host::manifest::Role;
@@ -205,6 +205,17 @@ impl Host {
             return true;
         }
         false
+    }
+
+    /// Drops what the drawings keep of a pane that went: its frame from the last draw, and a
+    /// drawing in progress on it. A pane that gets its id later starts without them.
+    pub(crate) fn forget_drawing_pane(&mut self, id: ChartId, pane: PaneId) {
+        if let Some(chart) = self.drawings.charts.get_mut(&id) {
+            chart.panes.retain(|frame| frame.pane != pane);
+            if chart.editor.captured() == Some((id, pane)) {
+                chart.editor = Editor::new(TOLERANCE);
+            }
+        }
     }
 
     pub(crate) fn drawing_captured(&self, id: ChartId) -> bool {

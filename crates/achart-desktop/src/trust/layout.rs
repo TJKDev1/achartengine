@@ -889,7 +889,8 @@ pub(crate) fn panel_rect(theme: &Theme, size: LogicalSize<u32>) -> Rect {
     let (window_width, window_height) = (size.width as f32, size.height as f32);
     let width = (window_width - 2.0 * margin).max(0.0).min(MAX_PANEL_WIDTH);
     Rect {
-        x: (window_width - width) / 2.0,
+        // Half a pixel to the side would blur the panel's icons.
+        x: ((window_width - width) / 2.0).floor(),
         y: margin,
         width,
         height: (window_height - 2.0 * margin).max(0.0),

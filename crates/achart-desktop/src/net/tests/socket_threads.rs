@@ -245,6 +245,34 @@ fn a_close_goes_out_after_the_sends_before_it() {
     );
 }
 
+/// Closes the connection, and returns the error that ends the server's reads.
+fn close_and_read_to_end<S: Read + Write>(socket: &mut WebSocket<S>) -> tungstenite::Error {
+    socket.close(None).unwrap();
+    loop {
+        if let Err(error) = socket.read() {
+            return error;
+        }
+    }
+}
+
+#[test]
+fn a_servers_close_frame_is_answered() {
+    let (sent, ends) = mpsc::channel();
+    let wss_sent = sent.clone();
+    let (ws, _offered) = ws_server(None, move |socket| {
+        sent.send(close_and_read_to_end(socket)).unwrap();
+    });
+    let wss = wss_server(move |socket| wss_sent.send(close_and_read_to_end(socket)).unwrap());
+    for (port, scheme) in [(ws, Scheme::Ws), (wss, Scheme::Wss)] {
+        let (_net, _rings, _log, _id) = start(TUNING, port, scheme);
+        let end = ends.recv_timeout(PATIENCE).unwrap();
+        assert!(
+            matches!(end, tungstenite::Error::ConnectionClosed),
+            "the server sees a clean close over {scheme:?}: {end:?}"
+        );
+    }
+}
+
 #[test]
 fn a_server_that_ignores_the_close_frame_is_left_after_the_wait() {
     let (sent, code) = mpsc::channel();

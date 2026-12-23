@@ -202,7 +202,9 @@ const fn by_mode(mode: Mode, light: &'static str, dark: &'static str) -> &'stati
 const fn length(token: LengthToken) -> &'static str {
     match token {
         LengthToken::LineWidth | LengthToken::DrawingWidth => "2 * {knob.weight}",
-        LengthToken::ThinLineWidth => "1 * {knob.weight}",
+        // At 1.5 an icon's lines would round to 2 device pixels at scales 1 and 1.25, too heavy for
+        // a drawing 16 pixels wide.
+        LengthToken::ThinLineWidth | LengthToken::IconLineWidth => "1 * {knob.weight}",
         // A theme with hairlines shouldn't thin the focus ring or a selected row's mark, so
         // they don't follow the knob.
         LengthToken::FocusWidth | LengthToken::SelectedRowMarkWidth => "2",
@@ -213,7 +215,6 @@ const fn length(token: LengthToken) -> &'static str {
         LengthToken::TextLg => "14 * {knob.text-scale}",
         // Icons sit beside text, so they grow with it, and their lines follow the other lines.
         LengthToken::TextXl | LengthToken::IconSize => "16 * {knob.text-scale}",
-        LengthToken::IconLineWidth => "1.5 * {knob.weight}",
         // A denser theme packs controls closer, so they shrink with the spaces between them.
         LengthToken::ControlHeight => "28 * {knob.density}",
         LengthToken::SmallSpace => "4 * {knob.density}",

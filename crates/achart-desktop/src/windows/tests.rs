@@ -4,7 +4,10 @@ use std::error::Error as _;
 use achart_abi::bus::{Crosshair, CrosshairAt, SymbolChange, TopicMessage};
 use achart_chart::testing::{self, Kinds, key, pointer, touch, wheel};
 use achart_chart::{ChartView, GridLines, SeriesInstances};
-use achart_core::{AppEdit, ChartError, NodeId, Owner, Timestamp, Walked, WindowId};
+use achart_core::{
+    AppEdit, AxisId, ChartError, Drawing, DrawingPlacement, NodeId, Owner, PaneId, SeriesId,
+    Timestamp, Walked, WindowId,
+};
 use achart_draw::input::{Button, Input, Key, KeyState, NamedKey, PointerAction, TouchPhase};
 use achart_draw::theme::ColorToken;
 use achart_draw::{Command, Paint};
@@ -165,6 +168,26 @@ impl App {
         shown.end().0 - shown.start().0
     }
 
+    /// The panes of the chart `chart` of the window `key`.
+    fn panes(&self, key: WindowKey, chart: ChartId) -> PaneLayout {
+        let layout = self.windows.window(key).unwrap().layout().unwrap();
+        layout.chart(chart).unwrap().panes.clone()
+    }
+
+    /// Sets the panes of the chart `chart` of the window `key`, and returns whether they changed.
+    fn set_panes(&mut self, key: WindowKey, chart: ChartId, panes: &PaneLayout) -> bool {
+        self.windows
+            .set_panes(&mut self.host, key, chart, panes.clone())
+            .unwrap()
+    }
+
+    /// Puts a line of the rows' `half` on the pane and the axis `on` of the chart `chart`.
+    fn line_in(&mut self, chart: ChartId, on: (PaneId, AxisId)) -> SeriesId {
+        let mut line = testing::line(self.rows, "half", chart);
+        (line.placements[0].pane, line.placements[0].axis) = on;
+        self.host.graph_mut().add_series(line).unwrap()
+    }
+
     /// Undoes the latest step, and lays the windows out again.
     fn undo(&mut self) -> Vec<Vec<u8>> {
         let walked = self.host.undo().unwrap();
@@ -279,6 +302,178 @@ fn a_chart_s_grid_turns_off_alone_and_stays_off_in_an_export() {
     assert!(app.windows.view_mut(key, missing).is_none(), "no chart");
     app.windows.close(&mut app.host, key);
     assert!(app.windows.view_mut(key, left).is_none(), "a closed window");
+}
+
+#[test]
+fn a_chart_s_panes_change_in_one_step_with_what_the_app_adds() {
+    let mut app = App::new("windows-set-panes", true);
+    let key = app.open(None);
+    let chart = app.first(key);
+    let before = app.panes(key, chart);
+    let mut with_volume = before.clone();
+    let (pane, axis) = with_volume.add_pane(1, 0.5).unwrap();
+
+    app.host.graph_mut().begin_group();
+    assert!(
+        app.set_panes(key, chart, &with_volume),
+        "adding a pane is a change"
+    );
+    let volume = app.line_in(chart, (pane, axis));
+    app.host.graph_mut().end_group();
+    assert_eq!(app.panes(key, chart), with_volume);
+    app.undo();
+    assert_eq!(
+        app.panes(key, chart),
+        before,
+        "one undo takes back the pane"
+    );
+    assert!(app.host.graph().series(volume).is_none(), "and its series");
+    app.redo();
+    assert_eq!(app.panes(key, chart), with_volume, "a redo brings it back");
+}
+
+#[test]
+fn abandoning_the_app_s_group_restores_the_panes() {
+    let mut app = App::new("windows-abandon-panes", true);
+    let key = app.open(None);
+    let chart = app.first(key);
+    let one = app.panes(key, chart);
+    let mut two = one.clone();
+    let lower = two.add_pane(1, 0.5).unwrap();
+    assert!(app.set_panes(key, chart, &two));
+    let line = app.line_in(chart, lower);
+
+    app.host.graph_mut().begin_group();
+    assert!(app.set_panes(key, chart, &one));
+    let mut other = one.clone();
+    other.add_pane(0, 2.0).unwrap();
+    assert!(app.set_panes(key, chart, &other));
+    let walked = app
+        .host
+        .with_factory(|graph, factory| graph.abandon_group(factory));
+    app.walked(walked.unwrap());
+    assert_eq!(app.panes(key, chart), two);
+    let placed = &app.host.graph().series(line).unwrap().placements;
+    assert_eq!(placed.len(), 1, "the line is back in its pane");
+}
+
+#[test]
+fn removed_panes_take_their_series_and_drawings_until_an_undo() {
+    let mut app = App::new("windows-remove-panes", true);
+    let key = app.open(None);
+    let chart = app.first(key);
+    let one = app.panes(key, chart);
+    let mut three = one.clone();
+    let lower = three.add_pane(1, 0.5).unwrap();
+    let lowest = three.add_pane(2, 0.5).unwrap();
+    assert!(app.set_panes(key, chart, &three));
+    for (pane, axis) in [lower, lowest] {
+        app.line_in(chart, (pane, axis));
+        let placement = DrawingPlacement {
+            chart,
+            pane,
+            axis: None,
+        };
+        let drawing = Drawing {
+            tool: "trendline".into(),
+            state: Vec::new(),
+            placement,
+        };
+        app.host.graph_mut().add_drawing(drawing).unwrap();
+    }
+    app.draw(key, ONE);
+    app.input(key, &wheel(1.0, 100.0), ONE);
+    let zoomed = app.range(key, chart);
+    assert_ne!(zoomed, ChartRange::All);
+
+    // The panes, and how many series and drawings are in the two lower ones.
+    let shown = |app: &App| {
+        let graph = app.host.graph();
+        let series = [lower, lowest].map(|(pane, _)| graph.series_in_pane(chart, pane).count());
+        (app.panes(key, chart), series, graph.drawings().count())
+    };
+    assert!(app.set_panes(key, chart, &one));
+    assert_eq!(shown(&app), (one.clone(), [0, 0], 0), "all go");
+    app.undo();
+    assert_eq!(shown(&app), (three, [1, 1], 2), "one undo restores all");
+    app.redo();
+    assert_eq!(shown(&app), (one, [0, 0], 0), "a redo removes all again");
+    assert_eq!(app.range(key, chart), zoomed, "the chart stays zoomed");
+}
+
+#[test]
+fn setting_the_panes_a_chart_has_changes_nothing() {
+    let mut app = App::new("windows-same-panes", false);
+    let key = app.open(None);
+    let chart = app.first(key);
+    // Adding a pane and removing it leaves the same panes, but the next pane gets another id.
+    let mut same = app.panes(key, chart);
+    let (pane, _) = same.add_pane(1, 0.5).unwrap();
+    same.remove_pane(pane).unwrap();
+    assert_ne!(same, app.panes(key, chart));
+    assert!(!app.set_panes(key, chart, &same));
+    app.undo();
+    let series = app.host.graph().series_in_pane(chart, PaneId(0)).count();
+    assert_eq!(series, 0, "the last step is still the chart's line");
+}
+
+#[test]
+fn panes_set_during_a_divider_drag_leave_the_drag_its_own_step() {
+    let mut app = App::new("windows-set-panes-drag", true);
+    let key = app.two_charts(None);
+    let chart = app.first(key);
+    let area = |app: &App| {
+        let window = app.windows.window(key).unwrap();
+        window.area(chart, TWO).unwrap()
+    };
+    let start = area(&app);
+    app.input(
+        key,
+        &pointer(PointerAction::Pressed(Button::Primary), 248.0, 60.0),
+        TWO,
+    );
+    app.input(key, &pointer(PointerAction::Moved, 278.0, 60.0), TWO);
+    let dragged = area(&app);
+    assert!(dragged.x.max() > start.x.max(), "the divider moves");
+
+    let mut panes = app.panes(key, chart);
+    panes.add_pane(1, 0.5).unwrap();
+    assert!(app.set_panes(key, chart, &panes));
+    app.input(key, &pointer(PointerAction::Moved, 298.0, 60.0), TWO);
+    assert_eq!(area(&app), dragged, "the drag has ended");
+    app.undo();
+    assert_eq!(app.panes(key, chart), PaneLayout::default());
+    assert_eq!(area(&app), dragged, "the first undo takes back the panes");
+    app.undo();
+    assert_eq!(area(&app), start, "and the second the drag");
+}
+
+#[test]
+fn panes_are_refused_for_a_chart_the_window_lacks() {
+    let mut app = App::new("windows-set-panes-refused", false);
+    let (key, other) = (app.open(None), app.open(None));
+    let chart = app.first(other);
+    let undo = app.host.graph().undo_label().map(str::to_owned);
+    let mut panes = PaneLayout::default();
+    panes.add_pane(1, 1.0).unwrap();
+    assert!(matches!(
+        app.windows.set_panes(&mut app.host, key, chart, panes.clone()),
+        Err(WindowError::Layout(ChartLayoutError::NoSuchChart(missing))) if missing == chart
+    ));
+    let closed = WindowKey(99);
+    assert!(matches!(
+        app.windows.set_panes(&mut app.host, closed, chart, panes.clone()),
+        Err(WindowError::NoSuchWindow(missing)) if missing == closed
+    ));
+    assert_eq!(app.panes(other, chart), PaneLayout::default());
+    assert_eq!(app.host.graph().undo_label().map(str::to_owned), undo);
+    // The app can also remove a chart from the graph alone.
+    app.host.graph_mut().remove_chart(chart).unwrap();
+    assert!(matches!(
+        app.windows.set_panes(&mut app.host, other, chart, panes),
+        Err(WindowError::Layout(ChartLayoutError::NoSuchChart(missing))) if missing == chart
+    ));
+    assert_eq!(app.panes(other, chart), PaneLayout::default());
 }
 
 #[test]

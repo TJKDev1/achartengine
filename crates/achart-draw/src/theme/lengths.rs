@@ -119,8 +119,7 @@ impl Lengths {
 const fn base_pixels(token: LengthToken) -> f32 {
     match token {
         LengthToken::SelectedOptionUnderlineWidth | LengthToken::HeadingRuleWidth => 0.0,
-        LengthToken::ThinLineWidth => 1.0,
-        LengthToken::IconLineWidth => 1.5,
+        LengthToken::ThinLineWidth | LengthToken::IconLineWidth => 1.0,
         LengthToken::LineWidth
         | LengthToken::FocusWidth
         | LengthToken::DrawingWidth

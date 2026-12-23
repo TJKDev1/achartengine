@@ -1321,3 +1321,12 @@ fn wrapped_heading_with_trust_mark_keeps_body_below_all_heading_lines() {
         "body ({below_y}) sits SmallSpace below the wrapped heading ({expected_below_y})"
     );
 }
+
+#[test]
+fn a_panel_in_a_window_of_odd_width_starts_on_a_whole_pixel() {
+    let theme = Theme::default();
+    for (width, x) in [(800, 80.0), (801, 80.0), (802, 81.0)] {
+        let panel = super::panel_rect(&theme, LogicalSize::new(width, 600));
+        assert!((panel.x - x).abs() < 0.01, "{width}: {panel:?}");
+    }
+}

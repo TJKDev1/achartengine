@@ -526,7 +526,7 @@ fn lengths_follow_their_knobs() {
         (LengthToken::SelectedRowMarkWidth, 2.0),
         (LengthToken::SelectedOptionUnderlineWidth, 0.0),
         (LengthToken::HeadingRuleWidth, 0.0),
-        (LengthToken::IconLineWidth, 1.5),
+        (LengthToken::IconLineWidth, 1.0),
         (LengthToken::TextXs, 10.0),
         (LengthToken::TextSm, 11.0),
         (LengthToken::TextMd, 12.0),

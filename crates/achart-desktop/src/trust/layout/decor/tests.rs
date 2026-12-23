@@ -759,6 +759,20 @@ fn a_cards_rows_wrap_when_the_room_beside_an_icon_or_a_bar_is_under_26_text_size
 }
 
 #[test]
+fn a_card_starts_on_a_whole_pixel() {
+    let theme = Theme::default();
+    let window = |width, height| {
+        let panel = Panel::card(&theme, &Halves, LogicalSize::new(width, height), 0.0, None);
+        let left = panel.frame.x;
+        (left, panel.finish(&[]).frame.top)
+    };
+    // An eighth of the way down, and in the middle between the margins of 16.
+    assert_eq!(window(534, 600), (32.0, 75.0), "even");
+    assert_eq!(window(535, 607), (32.0, 75.0), "rounded down");
+    assert_eq!(window(536, 608), (33.0, 76.0), "even again");
+}
+
+#[test]
 fn a_card_is_square_in_a_theme_that_rounds_nothing() {
     let layer = ThemeFile::parse("square", "knob.roundness = 0")
         .unwrap()
