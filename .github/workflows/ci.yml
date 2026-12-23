@@ -38,7 +38,7 @@ jobs:
           persist-credentials: false
       - id: diff
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before || inputs.base }}
+          BASE: ${{ github.event.before || inputs.base }}
           HEAD_SHA: ${{ github.sha }}
           EVENT: ${{ github.event_name }}
         run: bash scripts/ci-changes.sh
@@ -439,7 +439,7 @@ jobs:
         if: github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
-          BASE: ${{ github.event.pull_request.base.sha }}
+          BASE: ${{ needs.changes.outputs.base }}
           ACCEPT_SLOWER: ${{ steps.labels.outputs.accept-slower }}
         run: bash scripts/bench-compare.sh --reuse
 
