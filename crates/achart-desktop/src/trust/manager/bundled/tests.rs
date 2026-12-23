@@ -9,7 +9,7 @@ use achart_draw::input::{
 };
 use achart_draw::text::{Measure, Metrics, Run};
 use achart_draw::theme::{ColorToken, LengthToken, Theme, WeightToken};
-use achart_draw::{Command, Paint, Point};
+use achart_draw::{Command, Paint, Point, Weight};
 use achart_view::{ControlId, Target};
 
 use super::super::super::describe::describe;
@@ -171,6 +171,39 @@ fn asking_turns_the_row_into_a_one_line_confirmation() {
         Some(ManagerRequest::RemoveBundled("app.candles".into())),
         "Remove in the confirmation asks the app"
     );
+}
+
+#[test]
+fn a_rows_name_and_subtitle_stay_in_place_when_it_asks() {
+    // The real font, because it is wider at a heavier weight.
+    let places = |manager: &PluginManager| {
+        let screen = manager.draw(&Theme::default(), window(), measure());
+        ["Candles", "Series · 4 charts"].map(|text| text_at(&screen.commands, text))
+    };
+    let mut manager = manager(candles(ConfirmLevel::Ask));
+    let listed = places(&manager);
+    let _asked = click(&mut manager, row_control(0));
+    assert!(has(&manager, CONFIRM), "the row asks");
+    assert_eq!(places(&manager), listed);
+}
+
+/// Where `commands` draw `text`, which they do once, and at which weight.
+fn text_at(commands: &[Command], text: &str) -> (Point, Weight) {
+    let mut found = Vec::new();
+    for command in leaves(commands) {
+        if let Command::Text {
+            content,
+            origin,
+            weight,
+            ..
+        } = command
+            && content == text
+        {
+            found.push((*origin, *weight));
+        }
+    }
+    assert_eq!(found.len(), 1, "{text:?} once");
+    found[0]
 }
 
 #[test]

@@ -188,7 +188,7 @@ impl ChartView {
             let digits: usize = row
                 .pieces
                 .iter()
-                .flat_map(|(content, _)| content.chars().chain([' ']))
+                .flat_map(|piece| piece.content.chars().chain([' ']))
                 .map(|character| if character.is_ascii() { 1 } else { 2 })
                 .sum();
             let indent = if row.is_titled {

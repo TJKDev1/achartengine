@@ -29,6 +29,8 @@ pub(crate) struct HalfEm {
     pub(crate) generation: Cell<u64>,
     /// How much wider a character is in `weight.selected`, in pixels.
     pub(crate) selected_extra: Cell<f32>,
+    /// The same in `weight.label`.
+    pub(crate) label_extra: Cell<f32>,
 }
 
 impl Measure for HalfEm {
@@ -37,6 +39,9 @@ impl Measure for HalfEm {
         let mut width = run.size / 2.0;
         if run.weight == Weight::Token(WeightToken::Selected) {
             width += self.selected_extra.get();
+        }
+        if run.weight == Weight::Token(WeightToken::Label) {
+            width += self.label_extra.get();
         }
         let mut boundaries = Vec::new();
         let mut x = 0.0;

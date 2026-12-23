@@ -87,6 +87,8 @@ const LEGEND_SEPARATOR: &str = " ";
 const LABEL_SIZE: Length = Length::Token(LengthToken::TextXs);
 const LABEL_FONT: FontToken = FontToken::Ui;
 const LABEL_WEIGHT: Weight = Weight::Token(WeightToken::Text);
+/// The weight of the name in a legend title.
+const NAME_WEIGHT: Weight = Weight::Token(WeightToken::Label);
 const LABEL_COLOR: Paint = Paint::Token(ColorToken::AxisText);
 /// How far a y-axis label sits from the plot's edge, and below its tick, in pixels.
 const LABEL_GAP: f32 = 6.0;
@@ -477,23 +479,31 @@ struct LabelMeasure<'a> {
     measure: &'a dyn Measure,
     /// The labels this draw has measured. Leaving room for the legend can lay the same labels out
     /// twice, and shaping them is much of a draw's work.
-    kept: &'a RefCell<Vec<(String, Metrics)>>,
+    kept: &'a RefCell<Vec<(String, Weight, Metrics)>>,
 }
 
 impl LabelMeasure<'_> {
     /// Measures a label in the chart's label font, weight and resolved pixel size.
     fn measure(self, content: &str) -> Metrics {
+        self.measure_in(content, LABEL_WEIGHT)
+    }
+
+    /// Measures a label as [`measure`](Self::measure) does, but in `weight`.
+    fn measure_in(self, content: &str, weight: Weight) -> Metrics {
         let mut kept = self.kept.borrow_mut();
-        if let Some((_, metrics)) = kept.iter().find(|(known, _)| known == content) {
+        if let Some((.., metrics)) = kept
+            .iter()
+            .find(|(known, in_weight, _)| known == content && *in_weight == weight)
+        {
             return metrics.clone();
         }
         let metrics = self.measure.measure(&Run {
             content,
             size: self.theme.pixels(LABEL_SIZE),
             font: self.theme.font(LABEL_FONT),
-            weight: Weight::Number(self.theme.weight(LABEL_WEIGHT)),
+            weight: Weight::Number(self.theme.weight(weight)),
         });
-        kept.push((content.into(), metrics.clone()));
+        kept.push((content.into(), weight, metrics.clone()));
         metrics
     }
 }
@@ -504,10 +514,17 @@ struct LegendRow {
     /// Whether the row has a [title](SeriesInstances::set_legend_titles), and so starts with a
     /// mark in the series' colour.
     is_titled: bool,
-    /// The title's texts and then the values', each in its paint.
-    pieces: Vec<(String, Paint)>,
+    /// The title's texts and then the values'.
+    pieces: Vec<LegendPiece>,
     /// The paint of the mark, and of the whole row when the pieces can't be placed apart.
     paint: Paint,
+}
+
+/// One text of a legend row: the name or the detail of its title, or a value.
+struct LegendPiece {
+    content: String,
+    paint: Paint,
+    weight: Weight,
 }
 
 /// A pane's plot and axis frames in window pixels, for drawing and hit testing.
@@ -1893,9 +1910,10 @@ impl ChartView {
     ///
     /// A series with a [title](SeriesInstances::set_legend_titles) has a mark in its colour, then
     /// the name and the detail, before its values. On a measured draw each of these pieces has its
-    /// own paint, spaced by the measured width of [`LEGEND_SEPARATOR`]. Without a measurer, or when
-    /// the measurer gives no positive finite width, the pieces are one text in the paint of the
-    /// first value, or of the main one after a title.
+    /// own paint, with the name in `weight.label`, and they are spaced by the measured width of
+    /// [`LEGEND_SEPARATOR`]. Without a measurer, or when the measurer gives no positive finite
+    /// width, the pieces are one text in the paint of the first value, or of the main one after a
+    /// title.
     ///
     /// Each row has a see-through backing where an axis can't keep its bars from under the legend.
     fn legend(
@@ -1925,12 +1943,7 @@ impl ChartView {
                 out.commands.push(legend_mark(mark, line, row.paint));
                 text.x += line * LEGEND_TITLE_INDENT;
             }
-            push_legend_line(
-                &mut out.commands,
-                text,
-                (row.pieces, row.paint),
-                draw.labels,
-            );
+            push_legend_line(&mut out.commands, text, row, draw.labels);
             origin.y += line;
         }
     }
@@ -1965,7 +1978,7 @@ impl ChartView {
             let min_decimals = self.axis_decimals(pane, on).max(least_decimals);
             let at = (crosshair, min_decimals);
             let mut pieces = self.legend_pieces(reading, (id, placed), &bound.legend, at);
-            let Some(mut paint) = pieces.first().map(|&(_, paint)| paint) else {
+            let Some(mut paint) = pieces.first().map(|piece| piece.paint) else {
                 continue;
             };
             let title = series.legend_title(id);
@@ -1985,8 +1998,8 @@ impl ChartView {
         rows
     }
 
-    /// Formatted `(content, paint)` pieces for `legend`, leaving out any entry whose label and
-    /// formatted value are both empty.
+    /// The pieces of the values in `legend`, leaving out any whose label and formatted value are
+    /// both empty.
     ///
     /// A single value after a title has no label, because the title already names it: `EMA 20
     /// 95,414.3`. The lines of one indicator keep theirs, since they share a title.
@@ -1996,7 +2009,7 @@ impl ChartView {
         (id, placed): (SeriesId, &Series),
         legend: &[LegendValue],
         at: (Option<Crosshair>, u8),
-    ) -> Vec<(String, Paint)> {
+    ) -> Vec<LegendPiece> {
         let title_replaces_label = match legend {
             [value] => title_names_value(reading, (id, placed), &value.label),
             _ => false,
@@ -2011,7 +2024,11 @@ impl ChartView {
             };
             let content = format_legend_piece(label, &formatted);
             if !content.is_empty() {
-                pieces.push((content, value.paint));
+                pieces.push(LegendPiece {
+                    content,
+                    paint: value.paint,
+                    weight: LABEL_WEIGHT,
+                });
             }
         }
         pieces
@@ -2990,13 +3007,18 @@ fn label(origin: Point, content: String) -> Command {
 
 /// Text at `origin` in the chart's label font, weight and size.
 fn chart_text(origin: Point, content: String, color: Paint) -> Command {
+    weighted_text(origin, content, (color, LABEL_WEIGHT))
+}
+
+/// Text as [`chart_text`] gives, but in `weight`.
+fn weighted_text(origin: Point, content: String, (color, weight): (Paint, Weight)) -> Command {
     Command::Text {
         origin,
         content,
         size: LABEL_SIZE,
         color,
         font: LABEL_FONT.into(),
-        weight: LABEL_WEIGHT,
+        weight,
     }
 }
 
@@ -3053,15 +3075,19 @@ fn legend_line(labels: Option<LabelMeasure<'_>>) -> f32 {
     })
 }
 
-/// The name and the detail of `title` in their paints, leaving out an empty one.
-fn title_pieces(title: &LegendTitle) -> Vec<(String, Paint)> {
+/// The name and the detail of `title`, leaving out an empty one.
+fn title_pieces(title: &LegendTitle) -> Vec<LegendPiece> {
     let mut pieces = Vec::new();
-    for (part, color) in [
-        (&title.name, ColorToken::Text),
-        (&title.detail, ColorToken::TextMuted),
+    for (part, color, weight) in [
+        (&title.name, ColorToken::Text, NAME_WEIGHT),
+        (&title.detail, ColorToken::TextMuted, LABEL_WEIGHT),
     ] {
         if !part.is_empty() {
-            pieces.push((part.clone(), color.into()));
+            pieces.push(LegendPiece {
+                content: part.clone(),
+                paint: color.into(),
+                weight,
+            });
         }
     }
     pieces
@@ -3080,39 +3106,41 @@ fn legend_mark(start: Point, length: f32, color: Paint) -> Command {
     }
 }
 
-/// Appends the text commands for one series' legend `pieces` at `origin`.
+/// Appends the text commands for one series' legend `row` at `origin`.
 ///
-/// With `labels` and more than one piece, each piece is emitted in its own paint, spaced by the
-/// measured width of [`LEGEND_SEPARATOR`]. Without `labels`, or when the measurer gives no
+/// With `labels` and more than one piece, each piece is emitted in its own paint and weight, spaced
+/// by the measured width of [`LEGEND_SEPARATOR`]. Without `labels`, or when the measurer gives no
 /// positive finite width for the separator or any piece before the last, all pieces join into one
-/// command in `joined`.
+/// command in the row's paint.
 fn push_legend_line(
     commands: &mut Vec<Command>,
     origin: Point,
-    (pieces, joined): (Vec<(String, Paint)>, Paint),
+    row: LegendRow,
     labels: Option<LabelMeasure<'_>>,
 ) {
-    let multiple = pieces
+    let multiple = row
+        .pieces
         .split_first()
         .is_some_and(|(_, rest)| !rest.is_empty());
     if multiple
         && let Some(labels) = labels
-        && let Some(placed) = place_legend_pieces(origin, &pieces, labels)
+        && let Some(placed) = place_legend_pieces(origin, &row.pieces, labels)
     {
-        for ((content, paint), at) in pieces.into_iter().zip(placed) {
-            commands.push(chart_text(at, content, paint));
+        for (piece, at) in row.pieces.into_iter().zip(placed) {
+            let look = (piece.paint, piece.weight);
+            commands.push(weighted_text(at, piece.content, look));
         }
         return;
     }
-    let mut iter = pieces.into_iter();
-    let Some((mut content, _)) = iter.next() else {
+    let mut iter = row.pieces.into_iter();
+    let Some(LegendPiece { mut content, .. }) = iter.next() else {
         return;
     };
-    for (piece, _) in iter {
+    for piece in iter {
         content.push_str(LEGEND_SEPARATOR);
-        content.push_str(&piece);
+        content.push_str(&piece.content);
     }
-    commands.push(chart_text(origin, content, joined));
+    commands.push(chart_text(origin, content, row.paint));
 }
 
 /// The origin of each piece in `pieces` along one legend line starting at `origin`, measured with
@@ -3120,16 +3148,16 @@ fn push_legend_line(
 /// advance, so the caller falls back to a single unmeasured text.
 fn place_legend_pieces(
     origin: Point,
-    pieces: &[(String, Paint)],
+    pieces: &[LegendPiece],
     labels: LabelMeasure<'_>,
 ) -> Option<Vec<Point>> {
     let (_, before) = pieces.split_last()?;
     let gap = positive_finite(labels.measure(LEGEND_SEPARATOR).advance)?;
     let mut origins = Vec::with_capacity(pieces.len());
     let mut x = origin.x;
-    for (content, _) in before {
+    for piece in before {
         origins.push(Point::new(x, origin.y));
-        let width = positive_finite(labels.measure(content).advance)?;
+        let width = positive_finite(labels.measure_in(&piece.content, piece.weight).advance)?;
         x += width + gap;
     }
     origins.push(Point::new(x, origin.y));

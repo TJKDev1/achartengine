@@ -120,7 +120,7 @@ fn texts() -> Vec<Command> {
     let a = Point::new(1.5, -2.0);
     let b = Point::new(f32::MAX, f32::MIN_POSITIVE);
     let c = Point::new(-0.0, 7.25);
-    vec![
+    let mut texts = vec![
         Command::Text {
             origin: c,
             content: "1.25 ↑".into(),
@@ -143,9 +143,18 @@ fn texts() -> Vec<Command> {
             size: Length::Pixels(11.0),
             color: Color::rgb(0, 0, 0).into(),
             font: FontToken::Axis.into(),
-            weight: WeightToken::Selected.into(),
+            weight: Weight::Number(0),
         },
-    ]
+    ];
+    texts.extend(WeightToken::ALL.map(|weight| Command::Text {
+        origin: a,
+        content: "x".into(),
+        size: Length::Pixels(11.0),
+        color: ColorToken::Text.into(),
+        font: FontToken::Ui.into(),
+        weight: weight.into(),
+    }));
+    texts
 }
 
 /// Every command but outlines and text, in every form of paint, length and dash.

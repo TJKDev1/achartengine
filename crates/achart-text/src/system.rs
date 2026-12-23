@@ -367,16 +367,14 @@ mod tests {
         assert_eq!(selected.fonts().first().unwrap().id(), first);
     }
 
-    #[test]
-    fn snapshot_keeps_only_requested_names_and_weights() {
-        use crate::{FontId, FontRegistry};
-        use achart_draw::theme::GenericFamily;
-
+    /// A catalog with one family at 400 and 700, which answers to the names `Example`,
+    /// `Échantillon` and `Mono`.
+    fn regular_and_bold() -> Catalog {
         let mut catalog = Catalog {
             faces: Vec::new(),
             prepared: Box::default(),
         };
-        // Give the two weights distinct cached instances without relying on installed fonts.
+        // Each weight has a cached instance of its own, so the test needs no installed fonts.
         for weight in [400, 700] {
             let mut face = face(weight);
             face.metadata.families.push("Mono".into());
@@ -389,6 +387,15 @@ mod tests {
                 .insert((face.path.clone(), 0), font);
             catalog.faces.push(face);
         }
+        catalog
+    }
+
+    #[test]
+    fn snapshot_keeps_only_requested_names_and_weights() {
+        use crate::{FontId, FontRegistry};
+        use achart_draw::theme::GenericFamily;
+
+        let catalog = regular_and_bold();
         let base = FontRegistry::new().unwrap();
         let mut snapshot = base.with_system_fonts(
             &catalog,
@@ -401,8 +408,16 @@ mod tests {
         );
         let names = ["échantillon".into()];
         for (request, matched, built_in) in [
-            (450, 400, [FontId::INTER, FontId::INTER_SEMIBOLD]),
-            (600, 700, [FontId::INTER_SEMIBOLD, FontId::INTER]),
+            (
+                450,
+                400,
+                [FontId::INTER_MEDIUM, FontId::INTER, FontId::INTER_SEMIBOLD],
+            ),
+            (
+                600,
+                700,
+                [FontId::INTER_SEMIBOLD, FontId::INTER, FontId::INTER_MEDIUM],
+            ),
         ] {
             let selected = snapshot.select(&names, request);
             assert!(selected.missing_families().is_empty());
@@ -411,17 +426,17 @@ mod tests {
             assert_eq!(ids[0], expected.id());
             assert_eq!(ids[1..], built_in);
         }
-        for (name, weight) in [
-            ("échantillon", 400),
-            ("Example", 450),
-            ("Unknown", 450),
-            ("mono", 450),
-            ("Mono", 450),
+        for (name, weight, built_in) in [
+            ("échantillon", 400, FontId::INTER),
+            ("Example", 450, FontId::INTER_MEDIUM),
+            ("Unknown", 450, FontId::INTER_MEDIUM),
+            ("mono", 450, FontId::INTER_MEDIUM),
+            ("Mono", 450, FontId::INTER_MEDIUM),
         ] {
             let selected = snapshot.select(&[name.into()], weight);
             assert_eq!(selected.missing_families(), [name]);
-            assert_eq!(selected.fonts().len(), 2, "only the built-in faces");
-            assert_eq!(selected.fonts().first().unwrap().id(), FontId::INTER);
+            assert_eq!(selected.fonts().len(), 3, "only the built-in faces");
+            assert_eq!(selected.fonts().first().unwrap().id(), built_in);
         }
         let app = PreparedFont::new(Font::new(INTER, 0).unwrap());
         snapshot.register("Échantillon", 900, GenericFamily::Mono, app.clone());
@@ -462,7 +477,15 @@ mod tests {
         ] {
             assert_eq!(selected.missing_families(), ["Xnter"]);
             let ids: Vec<_> = selected.fonts().iter().map(PreparedFont::id).collect();
-            assert_eq!(ids, [app.id(), FontId::INTER_SEMIBOLD, FontId::INTER]);
+            assert_eq!(
+                ids,
+                [
+                    app.id(),
+                    FontId::INTER_SEMIBOLD,
+                    FontId::INTER,
+                    FontId::INTER_MEDIUM
+                ]
+            );
         }
         let installed = catalog.prepared("Xnter", 600).unwrap().id();
         drop(catalog);

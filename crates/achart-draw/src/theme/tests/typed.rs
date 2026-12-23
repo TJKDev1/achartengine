@@ -45,7 +45,7 @@ fn the_base_draws_inter_at_400_with_solid_lines() {
         assert_eq!(families(&base, FontToken::Mono), ["mono"], "{mode}");
         assert_eq!(families(&base, FontToken::Axis), ["Inter", "ui"], "{mode}");
         let weights = WeightToken::ALL.map(|token| weight(&base, token));
-        assert_eq!(weights, [400, 600, 600], "{mode}");
+        assert_eq!(weights, [400, 500, 600, 600], "{mode}");
         for token in DashToken::ALL {
             assert_eq!(dash(&base, token), DashPattern::SOLID, "{mode} {token:?}");
         }

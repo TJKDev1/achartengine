@@ -1086,6 +1086,12 @@ impl BarMetrics {
         self.text_w(label, measure) + 2.0 * self.pad_x
     }
 
+    /// The width of a primary button, whose label `achart-ui` draws in `weight.label`.
+    fn primary_button_w(self, label: &str, measure: &dyn Measure) -> f32 {
+        let label = measure_in_weight(label, self.text_size, WeightToken::Label, measure);
+        label.advance + 2.0 * self.pad_x
+    }
+
     /// The width `achart-ui` gives a segmented control, whose options each have room for their
     /// label in `weight.selected`.
     fn segmented_w(self, options: &[Cow<'_, str>], measure: &dyn Measure) -> f32 {
@@ -1350,7 +1356,7 @@ fn trailing_buttons_width(model: &BarModel, metrics: BarMetrics, measure: &dyn M
 
 fn recovery_buttons_width(model: &BarModel, metrics: BarMetrics, measure: &dyn Measure) -> f32 {
     if model.show_recovery {
-        metrics.button_w("Restart", measure)
+        metrics.primary_button_w("Restart", measure)
             + metrics.gap
             + metrics.button_w("Reset layout", measure)
             + metrics.gap
@@ -2009,6 +2015,35 @@ mod tests {
             nodes.extend(node.children);
         }
         panic!("no tabs drawn");
+    }
+
+    #[test]
+    fn the_planned_recovery_buttons_are_as_wide_as_the_ones_drawn() {
+        // The real font, because it is wider at a heavier weight.
+        let measure = crate::trust::tests::measure();
+        let lengths = Lengths::default();
+        let metrics = BarMetrics::of(&lengths, bar_line_height(&lengths, measure));
+        let model = sample_model(&["Charts"], &["None"], None, (true, false));
+        let plan = plan_bar(&model, 800.0, metrics, measure);
+        let mut ui = Ui::new();
+        ui.set_semantic_tree(true);
+        let area = UiArea {
+            width: 800.0,
+            height: 40.0,
+            focused: false,
+        };
+        let row = Widget::row(model.control_widgets(&plan));
+        let frame = ui.view(&row, area, &lengths, measure);
+        let mut drawn = 0.0;
+        let mut nodes = vec![frame.semantic.unwrap()];
+        while let Some(node) = nodes.pop() {
+            if [RESTART_KEY.0, RESET_KEY.0].contains(&node.id) {
+                drawn += node.rect.width + metrics.gap;
+            }
+            nodes.extend(node.children);
+        }
+        let planned = recovery_buttons_width(&model, metrics, measure);
+        assert!((drawn - planned).abs() < 0.01, "{drawn} for {planned}");
     }
 
     #[test]

@@ -20,6 +20,7 @@ fn palette_roles() -> Roles {
         selected_row: ColorToken::PaletteSelectedRow,
         selected_row_text: ColorToken::PaletteText,
         row_height: Some(LengthToken::PaletteRowHeight),
+        ..Roles::default()
     }
 }
 
@@ -277,7 +278,7 @@ fn roles_restyle_dropdown_label_and_popover() {
         text: ColorToken::PaletteText,
         selected_row: ColorToken::PaletteSelectedRow,
         selected_row_text: ColorToken::UpText,
-        row_height: None,
+        ..Roles::default()
     });
     drop(panel.view());
     drop(panel.input(&press(10.0, 10.0)));

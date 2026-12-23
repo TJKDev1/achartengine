@@ -11,8 +11,8 @@ use achart_draw::input::{
     TouchPhase, WheelDelta, WheelEvent,
 };
 use achart_draw::semantic::{Node, Role, Sort};
-use achart_draw::theme::{ColorToken, LengthToken};
-use achart_draw::{Command, Paint, Point, Rect};
+use achart_draw::theme::{ColorToken, LengthToken, WeightToken};
+use achart_draw::{Command, Paint, Point, Rect, Weight};
 
 use super::{filled, flat, outlined, rect, texts};
 use crate::layout::{MAX_COLUMN_WIDTH, clamp_column_width, min_column_width};
@@ -165,6 +165,48 @@ fn apply_watchlist(state: &mut Watchlist, message: Message) {
 
 fn watchlist_panel(row_count: usize) -> Panel<Watchlist> {
     Panel::new(Watchlist::new(row_count), build_watchlist, apply_watchlist)
+}
+
+/// The weight of the cell or heading that reads `text`, which `commands` draw once.
+fn weight_of(commands: &[Command], text: &str) -> Weight {
+    let mut found = Vec::new();
+    for command in flat(commands) {
+        if let Command::Text {
+            content, weight, ..
+        } = command
+            && content == text
+        {
+            found.push(*weight);
+        }
+    }
+    assert_eq!(found.len(), 1, "{text:?} once");
+    found[0]
+}
+
+#[test]
+fn a_tables_rows_are_in_the_weights_of_its_roles() {
+    let mut panel = watchlist_panel(3);
+    panel.state.selected = Some(1);
+    let weights = |panel: &mut Panel<Watchlist>| {
+        let commands = panel.view().commands;
+        ["100.00", "101.00"].map(|cell| weight_of(&commands, cell))
+    };
+    let tokens = |row: WeightToken, selected: WeightToken| [row, selected].map(Weight::Token);
+    assert_eq!(
+        weights(&mut panel),
+        tokens(WeightToken::Text, WeightToken::Selected),
+        "by default"
+    );
+    // Two weights that no row has by default, so neither can be hard-coded.
+    panel.ui.set_roles(Roles {
+        row_weight: WeightToken::Label,
+        selected_row_weight: WeightToken::Strong,
+        ..Roles::default()
+    });
+    assert_eq!(
+        weights(&mut panel),
+        tokens(WeightToken::Label, WeightToken::Strong)
+    );
 }
 
 fn find_node(node: &Node, id: Key) -> Option<&Node> {
@@ -773,6 +815,7 @@ fn table_colors_are_theme_tokens_and_respect_custom_roles_and_scroll_reveal() {
         selected_row: ColorToken::PaletteSelectedRow,
         selected_row_text: ColorToken::UpText,
         row_height: Some(LengthToken::PaletteRowHeight),
+        ..Roles::default()
     });
     panel
         .lengths

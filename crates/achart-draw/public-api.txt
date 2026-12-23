@@ -1335,11 +1335,12 @@ impl core::marker::UnsafeUnpin for achart_draw::theme::Warning
 impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::theme::Warning
 impl core::panic::unwind_safe::UnwindSafe for achart_draw::theme::Warning
 pub enum achart_draw::theme::WeightToken
+pub achart_draw::theme::WeightToken::Label
 pub achart_draw::theme::WeightToken::Selected
 pub achart_draw::theme::WeightToken::Strong
 pub achart_draw::theme::WeightToken::Text
 impl achart_draw::theme::WeightToken
-pub const achart_draw::theme::WeightToken::ALL: [Self; 3]
+pub const achart_draw::theme::WeightToken::ALL: [Self; 4]
 pub fn achart_draw::theme::WeightToken::from_name(&str) -> core::option::Option<Self>
 pub const fn achart_draw::theme::WeightToken::name(self) -> &'static str
 impl core::clone::Clone for achart_draw::theme::WeightToken

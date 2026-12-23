@@ -33,7 +33,7 @@ pub(crate) fn draw(
 ) -> Option<GlyphMask> {
     let font = instance.face.font();
     let scaler = match size {
-        10.0 | 11.0 | 12.0 if [FontId::INTER, FontId::INTER_SEMIBOLD].contains(&instance.id()) => {
+        10.0 | 11.0 | 12.0 if FontId::BUILT_IN.contains(&instance.id()) => {
             let options = HintOptions::auto().with_preserve_linear_metrics(true);
             ScalerFont::hinted(font.clone(), size, options)
         }
@@ -117,7 +117,7 @@ impl PathSink for Path {
 #[cfg(test)]
 mod tests {
     use super::{GlyphMask, Path, draw, draw_outline, fill};
-    use crate::{GlyphKey, INTER, INTER_SEMIBOLD, Inter};
+    use crate::{GlyphKey, INTER, INTER_MEDIUM, INTER_SEMIBOLD, Inter};
     use achart_draw::Point;
     use skrifa::{Font, GlyphId, PathSink, ScalerFont};
     use zeno::{Command as PathCommand, Point as PathPoint};
@@ -145,6 +145,7 @@ mod tests {
     #[test]
     fn only_the_built_in_faces_hint_digits_at_selected_device_sizes() {
         hints_only_the_built_in_face(INTER, inter());
+        hints_only_the_built_in_face(INTER_MEDIUM, Inter::medium().unwrap().prepared());
         hints_only_the_built_in_face(INTER_SEMIBOLD, Inter::semibold().unwrap().prepared());
     }
 

@@ -288,7 +288,8 @@ fn tag_words(row: &BundledRow) -> Vec<(&'static str, TextStyle)> {
 /// Cancel and Remove.
 fn ask_tree(row: &BundledRow, lines: RowLines) -> (Tree, Vec<ControlId>) {
     let mut about = vec![
-        Widget::styled(row.name.clone(), TextStyle::Strong),
+        // The weight of the name in [`row_tree`], so asking moves nothing.
+        Widget::styled(row.name.clone(), TextStyle::Label),
         Widget::styled(subtitle(row), TextStyle::Small),
     ];
     let effect = row

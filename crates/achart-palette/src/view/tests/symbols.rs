@@ -17,7 +17,7 @@ use crate::test_support::{dark_theme, manifest_with};
 use crate::view::tree::build_groups;
 use crate::view::{Palette, PaletteEffect};
 
-fn entry(plugin: &str, id: &str) -> CatalogEntry {
+pub(super) fn entry(plugin: &str, id: &str) -> CatalogEntry {
     CatalogEntry {
         plugin_id: String::from(plugin),
         plugin_name: String::from(plugin),
@@ -35,7 +35,7 @@ fn entry(plugin: &str, id: &str) -> CatalogEntry {
     }
 }
 
-fn source(plugin: &str, current: bool) -> SymbolSource {
+pub(super) fn source(plugin: &str, current: bool) -> SymbolSource {
     SymbolSource {
         plugin_id: String::from(plugin),
         name: String::from(plugin),
@@ -191,7 +191,7 @@ fn a_quote_shows_its_price_and_change_coloured_by_its_trend() {
     let history = History::new();
     let mut palette = Palette::new();
     palette.open(Some(Scope::Symbols), &qctx(&sources, &history, 100));
-    let groups = build_groups(palette.rows());
+    let groups = build_groups(palette.rows(), palette.scope());
     let ends: Vec<_> = groups
         .iter()
         .flat_map(|group| group.items.iter())

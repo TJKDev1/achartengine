@@ -149,6 +149,7 @@ pub struct achart_text::Inter
 impl achart_text::Inter
 pub fn achart_text::Inter::draw(&self, achart_text::GlyphKey) -> core::option::Option<achart_text::GlyphMask>
 pub fn achart_text::Inter::measure(&self, &achart_draw::text::Run<'_>, f64) -> achart_draw::text::Metrics
+pub fn achart_text::Inter::medium() -> core::option::Option<Self>
 pub fn achart_text::Inter::new() -> core::option::Option<Self>
 pub fn achart_text::Inter::place(&self, achart_draw::Point, &str, f32) -> alloc::vec::Vec<achart_text::PlacedGlyph>
 pub fn achart_text::Inter::prepared(&self) -> &'static achart_text::PreparedFont

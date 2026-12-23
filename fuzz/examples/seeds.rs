@@ -979,6 +979,15 @@ fn bus_service_and_text_host_calls() -> Vec<(&'static str, HostRequest<'static>)
             }),
         ),
         (
+            "measure_text_label",
+            HostRequest::MeasureText(Run {
+                content: "EMA",
+                size: 11.0,
+                font: Font::Token(FontToken::Ui),
+                weight: Weight::Token(WeightToken::Label),
+            }),
+        ),
+        (
             "measure_text_axis",
             HostRequest::MeasureText(Run {
                 content: "97 512.40",

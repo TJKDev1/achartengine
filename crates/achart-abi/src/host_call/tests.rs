@@ -60,10 +60,7 @@ fn requests() -> Vec<HostRequest<'static>> {
             HostRequest::Subscribe { topic: "alert" },
         ])
         .chain(service_requests())
-        .chain([
-            HostRequest::MeasureText(run("Buy 100 →", Weight::Token(WeightToken::Strong))),
-            HostRequest::MeasureText(run("", Weight::Number(650))),
-        ])
+        .chain(measure_requests())
         .chain(HttpMethod::ALL.map(|method| HostRequest::Http {
             method,
             url: "",
@@ -147,6 +144,15 @@ fn stream_requests() -> [HostRequest<'static>; 7] {
             secrets: Vec::new(),
         },
     ]
+}
+
+/// Text to measure at each weight token and at a number.
+fn measure_requests() -> impl Iterator<Item = HostRequest<'static>> {
+    WeightToken::ALL
+        .map(Weight::Token)
+        .into_iter()
+        .chain([Weight::Number(650)])
+        .map(|weight| HostRequest::MeasureText(run("Buy 100 →", weight)))
 }
 
 /// A run of `content` in the mono font at 13 pixels.

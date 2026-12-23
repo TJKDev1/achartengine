@@ -492,7 +492,7 @@ impl Palette {
             default_enter,
             sent_to: Vec::new(),
         };
-        self.state.groups = super::tree::build_groups(&self.state.rows.rows);
+        self.state.groups = super::tree::build_groups(&self.state.rows.rows, self.state.scope);
         self.state.level = PaletteLevel::Symbol {
             title: entry.entry.title.clone(),
         };

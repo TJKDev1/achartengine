@@ -1,6 +1,6 @@
 # 0007: Shape text with harfrust and draw it from a glyph atlas, in Inter
 
-- Status: accepted, amended below (fallback, #87, and a second face, #956)
+- Status: accepted, amended below (fallback, #87, and more faces, #956 and #984)
 - Date: 2026-11-29
 - Issue: #84
 - Names: the crates were `ace-*` then and are `achart-*` now ([ADR 0011](0011-crate-names.md))
@@ -100,3 +100,17 @@ Python wheel. The lite web build doesn't link it, since the browser draws its te
 
 A variable Inter would replace both files and cover every weight. At about 880 KB it is some 50 KB
 larger than the two together, and no built-in theme asks for another weight.
+
+## Amendment: Inter Medium for names and labels (#984)
+
+The designs write names and labels at 500, which drew in Regular like the text beside them.
+`achart-text` now embeds Inter Medium too, from the same release, and `FontRegistry::new` registers
+it as `Inter` at 500. It has the same line metrics, glyphs and features as the other two, and is
+hinted at the same sizes.
+
+An app's own `Inter` at 500 now loses to the built-in face, as its 400 and 600 do. An app that wants
+its own registers it under another family name.
+
+The file adds 417 KB to everything that links `achart-text`. The three files are 1,249 KB together,
+so a variable Inter of about 880 KB would now be some 370 KB smaller. Moving to one means setting a
+variation for each weight and hinting it again, so it is a change of its own.

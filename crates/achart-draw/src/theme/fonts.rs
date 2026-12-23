@@ -82,6 +82,8 @@ impl GenericFamily {
 pub enum WeightToken {
     /// Body text, 400 by default.
     Text,
+    /// Names and labels, such as a button's or a legend's, 500 by default.
+    Label,
     /// Text that stands out, such as a heading, 600 by default.
     Strong,
     /// The text of a selected row or option, the same as [`Strong`](Self::Strong) by default.
@@ -90,13 +92,14 @@ pub enum WeightToken {
 
 impl WeightToken {
     /// Every weight token.
-    pub const ALL: [Self; 3] = [Self::Text, Self::Strong, Self::Selected];
+    pub const ALL: [Self; 4] = [Self::Text, Self::Label, Self::Strong, Self::Selected];
 
     /// The token's name, such as `weight.strong`.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
             Self::Text => "weight.text",
+            Self::Label => "weight.label",
             Self::Strong => "weight.strong",
             Self::Selected => "weight.selected",
         }
@@ -146,7 +149,15 @@ mod tests {
     #[test]
     fn weight_tokens_are_found_by_their_names() {
         let names = WeightToken::ALL.map(WeightToken::name);
-        assert_eq!(names, ["weight.text", "weight.strong", "weight.selected"]);
+        assert_eq!(
+            names,
+            [
+                "weight.text",
+                "weight.label",
+                "weight.strong",
+                "weight.selected"
+            ]
+        );
         for token in WeightToken::ALL {
             assert_eq!(
                 WeightToken::from_name(token.name()),

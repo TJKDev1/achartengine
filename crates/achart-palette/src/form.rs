@@ -573,7 +573,7 @@ fn line_style_widget<'a, M: 'static>(
         key,
         options: LineStyle::ALL
             .iter()
-            .map(|style| Cow::Borrowed(style.name()))
+            .map(|&style| Cow::Borrowed(line_style_label(style)))
             .collect(),
         selected,
         // A token's style is shown as chosen but isn't the stored value, so picking it must still
@@ -591,6 +591,15 @@ fn line_style_widget<'a, M: 'static>(
             ))
         })),
     })
+}
+
+/// What the form calls `style`, as the settings form does.
+const fn line_style_label(style: LineStyle) -> &'static str {
+    match style {
+        LineStyle::Solid => "Solid",
+        LineStyle::Dashed => "Dashed",
+        LineStyle::Dotted => "Dotted",
+    }
 }
 
 fn colour_widget<'a, M: 'static>(

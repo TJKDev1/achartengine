@@ -90,9 +90,13 @@ impl Painter<'_, '_> {
             out: &mut text,
         };
         let mut text_look = look;
-        // A selected row keeps its own ink, which reads on its fill.
+        // A selected row keeps its own colour, which reads on its fill.
         if parts.muted && !look.selected {
             text_look.ink.0 = look.muted;
+        }
+        // `weight.label` is for names, and a muted row isn't one, selected or not.
+        if parts.muted && look.ink.1 == WeightToken::Label {
+            text_look.ink.1 = WeightToken::Text;
         }
         painter.row_text((content, &parts.hint), rect, left, text_look);
         if right < rect.x + rect.width - self.ctx.pad_x() {

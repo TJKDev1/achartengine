@@ -480,8 +480,8 @@ fn names_find_their_tokens() {
     }
     let count = names.len();
     assert_eq!(
-        count, 130,
-        "75 colours, 26 lengths, 3 durations, 9 knobs, 3 fonts, 3 weights and 11 dashes"
+        count, 131,
+        "75 colours, 26 lengths, 3 durations, 9 knobs, 3 fonts, 4 weights and 11 dashes"
     );
     names.sort_unstable();
     names.dedup();

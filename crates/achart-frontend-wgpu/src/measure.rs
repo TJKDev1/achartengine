@@ -14,8 +14,8 @@ use crate::text::Selections;
 /// Measures text with the shaper and font a [`WindowRenderer`](crate::WindowRenderer) draws
 /// it with.
 ///
-/// The default registry contains bundled Inter Regular and SemiBold. Pass the renderer's registry to
-/// [`Self::set_fonts`] and its theme to [`Self::set_theme`]. Each run is shaped at its
+/// The default registry contains bundled Inter Regular, Medium and SemiBold. Pass the renderer's
+/// registry to [`Self::set_fonts`] and its theme to [`Self::set_theme`]. Each run is shaped at its
 /// logical size multiplied by the measurer's scale factor, matching the renderer, and metrics are
 /// returned in logical pixels.
 ///

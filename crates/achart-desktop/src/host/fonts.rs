@@ -29,7 +29,7 @@ impl Fonts {
 
     fn resolve<'a>(&self, run: &Run<'a>) -> Run<'a> {
         let [ui, mono, axis] = &self.families;
-        let [text, strong, selected] = self.weights;
+        let [text, label, strong, selected] = self.weights;
         let font = match &run.font {
             Font::Token(FontToken::Ui) => ui,
             Font::Token(FontToken::Mono) => mono,
@@ -38,6 +38,7 @@ impl Fonts {
         };
         let weight = match run.weight {
             Weight::Token(WeightToken::Text) => text,
+            Weight::Token(WeightToken::Label) => label,
             Weight::Token(WeightToken::Strong) => strong,
             Weight::Token(WeightToken::Selected) => selected,
             Weight::Number(number) => number,
@@ -371,6 +372,36 @@ mod tests {
     }
 
     #[test]
+    fn each_weight_token_resolves_to_the_themes_own_value() {
+        let mut layer = Layer::new("weights");
+        for (token, weight) in WeightToken::ALL
+            .into_iter()
+            .zip(["300", "500", "700", "900"])
+        {
+            layer.set(token, Value::parse_for(Kind::Weight, weight).unwrap());
+        }
+        let theme = Theme::default().with(layer.clone());
+        layer.set(
+            WeightToken::Label,
+            Value::parse_for(Kind::Weight, "800").unwrap(),
+        );
+        let bolder = Theme::default().with(layer);
+        let resolved = |theme: &Theme| {
+            WeightToken::ALL.map(|token| {
+                let run = Run {
+                    content: "Hi",
+                    size: 12.0,
+                    font: FontToken::Ui.into(),
+                    weight: token.into(),
+                };
+                Fonts::of(theme).resolve(&run).weight
+            })
+        };
+        assert_eq!(resolved(&theme), [300, 500, 700, 900].map(Weight::Number));
+        assert_eq!(resolved(&bolder), [300, 800, 700, 900].map(Weight::Number));
+    }
+
+    #[test]
     fn registered_names_skip_discovery_and_the_shaper_keeps_the_same_registry() {
         let mut host = host(&empty_folder("registered-fonts"));
         let measure = host.measurer.clone().unwrap();
@@ -526,14 +557,14 @@ mod tests {
             host.fonts.requests,
             ["Window Face", "Chart Face"]
                 .into_iter()
-                .flat_map(|name| [600, 700].map(|weight| (name.to_owned(), weight)))
+                .flat_map(|name| [500, 600, 700].map(|weight| (name.to_owned(), weight)))
                 .collect()
         );
         assert!(host.follow_fonts(themes.into_iter()).is_none());
         assert!(Arc::ptr_eq(host.fonts().unwrap(), &first));
         let second = host.follow_fonts([&base, &window].into_iter()).unwrap();
         assert!(!Arc::ptr_eq(second, &first));
-        assert_eq!(host.fonts.requests.len(), 2);
+        assert_eq!(host.fonts.requests.len(), 3);
         assert_eq!(
             host.fonts.catalog.as_ref().unwrap().faces().as_ptr(),
             catalog
