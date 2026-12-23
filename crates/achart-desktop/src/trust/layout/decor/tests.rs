@@ -1,13 +1,14 @@
 //! How styled widgets, bands, toasts and footer labels fit the panel.
 
-use achart_draw::theme::{ColorToken, LengthToken, Theme, WeightToken};
-use achart_draw::{Command, Length, Paint, Point, Rect, Weight};
+use achart_draw::theme::{ColorToken, LengthToken, Theme, ThemeFile, WeightToken};
+use achart_draw::{Color, Command, Length, Paint, Point, Rect, Weight};
 use achart_ui::{Gap, TextStyle, Widget};
-use achart_view::ControlId;
+use achart_view::{ControlId, Shape};
 
-use super::super::tests::Halves;
-use super::super::{ButtonKind, Panel, Tree, button_row, row};
+use super::super::tests::{Halves, bounds};
+use super::super::{ButtonKind, Panel, RowLines, Tree, row};
 use crate::LogicalSize;
+use crate::trust::mark::TrustMark;
 
 const ID: ControlId = ControlId(9);
 
@@ -70,7 +71,9 @@ fn a_tag_is_outlined_around_its_word() {
     );
     let commands = last(&panel);
     let (origin, size, ..) = text_of(&commands, "Required").unwrap();
-    let pad = theme.length(LengthToken::SmallSpace);
+    let pad = 1.5 * theme.length(LengthToken::SmallSpace);
+    let line = theme.length(LengthToken::ThinLineWidth);
+    let body = theme.length(LengthToken::TextMd);
     let borders: Vec<&[Point]> = commands
         .iter()
         .filter_map(|command| match command {
@@ -87,15 +90,16 @@ fn a_tag_is_outlined_around_its_word() {
     let [border] = borders.as_slice() else {
         panic!("one border, around Required only: {commands:?}");
     };
-    // `Halves`: "Required" is 8 half-sizes wide, its ascent 0.75 and its height 1 size. The
-    // line's middle is half its width inside the tag's edge.
-    let inset = theme.length(LengthToken::ThinLineWidth) / 2.0;
-    let (left, top) = (origin.x - pad, origin.y - 0.75 * size - pad / 2.0);
+    // `Halves`: "Required" is 8 half-sizes wide, and a tag takes the line of body text: its
+    // ascent 0.75 and its height 1 body size. The line's middle is half its width inside the
+    // tag's edge.
+    let inset = line / 2.0;
+    let (left, top) = (origin.x - pad, origin.y - 0.75 * body - line);
     let expected = Rect {
         x: left + inset,
         y: top + inset,
         width: 4.0 * size + 2.0 * pad - 2.0 * inset,
-        height: size + pad - 2.0 * inset,
+        height: body + 2.0 * line - 2.0 * inset,
     };
     assert_bounds(border, expected, "the tag's border");
 }
@@ -186,12 +190,22 @@ fn a_button_is_filled_and_its_label_drawn_over_the_fill() {
     disabled.custom_row(&button(None), &[ID]);
     assert_eq!(
         text_of(&last(&disabled), "Remove").unwrap().3,
-        Paint::Token(ColorToken::TextFaint)
+        Paint::Token(ColorToken::TextMuted),
+        "dimmed"
     );
-    assert!(matches!(
-        last(&disabled).as_slice(),
-        [Command::Polyline { .. }, Command::Text { .. }]
-    ));
+    let fills = last(&disabled)
+        .iter()
+        .filter(|command| {
+            matches!(
+                command,
+                Command::FillTriangles {
+                    color: Paint::Token(ColorToken::DownFill),
+                    ..
+                }
+            )
+        })
+        .count();
+    assert_eq!(fills, 2, "still red, but faint");
 }
 
 #[test]
@@ -259,33 +273,10 @@ fn a_link_is_underlined_from_its_start_to_its_end() {
     );
 }
 
-#[test]
-fn a_quiet_buttons_label_lines_up_with_the_column() {
-    let theme = Theme::default();
-    let mut panel = panel(&theme);
-    let (tree, ids) = button_row(&[(ID, "Kraken", ButtonKind::Quiet)], true);
-    panel.custom_row(&tree, &ids);
-    let before = panel.rows.last().unwrap().laid.controls[0].1;
-    let (label_before, ..) = text_of(&last(&panel), "Kraken").unwrap();
-    panel.align_first_label();
-    let after = panel.rows.last().unwrap().laid.controls[0].1;
-    let (label, ..) = text_of(&last(&panel), "Kraken").unwrap();
-    assert_eq!(
-        label.x.to_bits(),
-        before.x.to_bits(),
-        "the label starts where the button started"
-    );
-    assert_eq!(
-        after.x.to_bits(),
-        (before.x - (label_before.x - before.x)).to_bits(),
-        "the button moves left with it"
-    );
-}
-
 /// A screen of `rows` rows of one word each, scrolled `scroll` pixels, with a toast reading
 /// "Removed" and a button in the footer.
 fn toasted(theme: &Theme, rows: usize, scroll: f32) -> super::super::Screen {
-    let mut panel = Panel::new(theme, &Halves, LogicalSize::new(800, 600), scroll, None);
+    let mut panel = Panel::card(theme, &Halves, LogicalSize::new(800, 600), scroll, None);
     for _ in 0..rows {
         panel.custom_row(&words(&["Row"]), &[]);
     }
@@ -337,10 +328,10 @@ fn a_toast_stays_above_the_footer_however_far_the_list_scrolls() {
         .commands
         .iter()
         .find_map(|command| match command {
-            Command::FillRects {
+            Command::FillTriangles {
                 color: Paint::Token(ColorToken::Text),
-                rects,
-            } => rects.first().copied(),
+                triangles,
+            } => Some(bounds(triangles.iter().flatten().copied())),
             Command::Text { .. }
             | Command::FillRects { .. }
             | Command::FillTriangles { .. }
@@ -361,34 +352,6 @@ fn a_toast_stays_above_the_footer_however_far_the_list_scrolls() {
         ink,
         Paint::Token(ColorToken::Background),
         "in the toast's ink"
-    );
-}
-
-#[test]
-fn a_toasts_fill_hugs_its_words() {
-    let theme = Theme::default();
-    let mut panel = panel(&theme);
-    let tree = words(&["Removed"]);
-    panel.toast(&tree, &[], (ColorToken::Text, ColorToken::Background));
-    let at = Point::new(30.0, 200.0);
-    let toast = panel.toast.as_ref().unwrap();
-    let Command::FillRects { color, rects } = panel.toast_fill(toast, at) else {
-        panic!("a fill");
-    };
-    let (origin, size, ..) = text_of(&toast.laid.commands, "Removed").unwrap();
-    let margin = panel.padding / 2.0;
-    let pad = theme.length(LengthToken::SmallSpace) / 2.0;
-    assert_eq!(color, Paint::Token(ColorToken::Text));
-    // `Halves`: "Removed" is 7 half-sizes wide.
-    assert_eq!(
-        rects,
-        [Rect {
-            x: at.x - margin,
-            y: at.y - pad,
-            width: origin.x + 3.5 * size + 2.0 * margin,
-            height: toast.laid.height + 2.0 * pad,
-        }],
-        "from a margin before the column to a margin after the word"
     );
 }
 
@@ -475,31 +438,6 @@ fn a_wrapped_bullet_stays_inside_the_column() {
 }
 
 #[test]
-fn a_quiet_button_after_a_word_lines_its_label_up_where_it_started() {
-    let theme = Theme::default();
-    let mut panel = panel(&theme);
-    let (buttons, ids) = button_row(&[(ID, "Kraken", ButtonKind::Quiet)], true);
-    let tree = row(Gap::Medium, vec![Widget::text("Name".to_owned()), buttons]);
-    panel.custom_row(&tree, &ids);
-    let before = panel.rows.last().unwrap().laid.controls[0].1;
-    let (label_before, ..) = text_of(&last(&panel), "Kraken").unwrap();
-    panel.align_first_label();
-    let after = panel.rows.last().unwrap().laid.controls[0].1;
-    let (label, ..) = text_of(&last(&panel), "Kraken").unwrap();
-    assert!(before.x > 0.0, "the button isn't at the row's start");
-    assert_eq!(
-        label.x.to_bits(),
-        before.x.to_bits(),
-        "the label moves to where the button was"
-    );
-    assert_eq!(
-        after.x.to_bits(),
-        (before.x - (label_before.x - before.x)).to_bits(),
-        "the button moves left by the label's inset"
-    );
-}
-
-#[test]
 fn a_bullets_text_wraps_in_the_width_left_after_the_dot() {
     let theme = Theme::default();
     let mut panel = panel(&theme);
@@ -550,7 +488,7 @@ fn banded(theme: &Theme) -> Panel<'_> {
     panel.custom_row(&words(&["Before"]), &[]);
     let start = panel.row_count();
     panel.custom_row(&words(&["Inside"]), &[]);
-    panel.band(start, Some(ColorToken::Hover), ColorToken::Danger);
+    panel.band(start, Some(ColorToken::Hover.into()), ColorToken::Danger);
     panel
 }
 
@@ -703,9 +641,7 @@ fn a_long_footer_label_wraps_before_the_buttons() {
         .controls
         .iter()
         .find_map(|shape| match (shape.target, shape.shape) {
-            (achart_view::Target::Control(id), achart_view::Shape::Rect(rect)) if id == ID => {
-                Some(rect)
-            }
+            (achart_view::Target::Control(id), Shape::Rect(rect)) if id == ID => Some(rect),
             _other => None,
         })
         .unwrap();
@@ -797,4 +733,117 @@ fn the_footer_places_its_label_by_the_buttons_line_or_on_its_bottom() {
         (100.0 + 50.0 - 40.0, 130.0),
         "a tall one ending at the footer's bottom"
     );
+}
+
+#[test]
+fn a_cards_rows_wrap_when_the_room_beside_an_icon_or_a_bar_is_under_26_text_sizes() {
+    let theme = Theme::default();
+    // 26 sizes of 12 px, the 20 px beside the column and the 32 px beside the card.
+    let least = 26 * 12 + 20 + 32;
+    // An icon's 16 px or a block's 3 px bar, each with the space after it.
+    let (icon, bar) = (16 + 8, 3 + 8 + 2);
+    for (case, room) in [("plain", 0), ("icons", icon), ("block", bar)] {
+        let lines = |width| {
+            let size = LogicalSize::new(width, 600);
+            let mut panel = Panel::card(&theme, &Halves, size, 0.0, None);
+            match case {
+                "icons" => panel.make_room_for_icons(),
+                "block" => panel.start_block(),
+                _plain => {}
+            }
+            panel.row_lines()
+        };
+        assert_eq!(lines(least + room), RowLines::One, "{case}");
+        assert_eq!(lines(least + room - 1), RowLines::Wrapped, "{case}");
+    }
+}
+
+#[test]
+fn a_card_starts_on_a_whole_pixel() {
+    let theme = Theme::default();
+    let window = |width, height| {
+        let panel = Panel::card(&theme, &Halves, LogicalSize::new(width, height), 0.0, None);
+        let left = panel.frame.x;
+        (left, panel.finish(&[]).frame.top)
+    };
+    // An eighth of the way down, and in the middle between the margins of 16.
+    assert_eq!(window(534, 600), (32.0, 75.0), "even");
+    assert_eq!(window(535, 607), (32.0, 75.0), "rounded down");
+    assert_eq!(window(536, 608), (33.0, 76.0), "even again");
+}
+
+#[test]
+fn a_card_is_square_in_a_theme_that_rounds_nothing() {
+    let layer = ThemeFile::parse("square", "knob.roundness = 0")
+        .unwrap()
+        .layer;
+    let theme = Theme::default().with(layer);
+    let screen = toasted(&theme, 1, 0.0);
+    let square = |command: &&Command| {
+        matches!(
+            command,
+            Command::FillRects { .. } | Command::StrokeRects { .. }
+        )
+    };
+    assert_eq!(
+        screen
+            .commands
+            .iter()
+            .skip(1)
+            .take(2)
+            .filter(square)
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn a_control_lower_than_a_button_is_hit_where_a_card_draws_it() {
+    let theme = Theme::default();
+    let mut card = Panel::card(&theme, &Halves, LogicalSize::new(534, 600), 0.0, None);
+    let tick = Widget::Checkbox(achart_ui::Checkbox {
+        key: super::super::key_of(1),
+        label: "Ask".into(),
+        checked: false,
+        look: achart_ui::CheckLook::Box,
+        on_toggle: Some(achart_ui::Handler::new(|_| ID)),
+    });
+    card.custom_row(&tick, &[ID]);
+    let (_, hit) = card.rows[0].laid.controls[0];
+    // A line of 12 px in a row as tall as a 24 px button.
+    assert!((hit.y - 6.0).abs() < 1e-4, "{hit:?}");
+    let (label, ..) = text_of(&last(&card), "Ask").unwrap();
+    assert!((label.y - hit.y - 9.0).abs() < 1e-4, "{label:?} in {hit:?}");
+}
+
+#[test]
+fn a_card_shows_its_title_buttons_whole_or_not_at_all() {
+    let theme = Theme::default();
+    let mark = TrustMark::new("▲", Color::rgb(0x38, 0x82, 0xf6)).unwrap();
+    let buttons = [
+        (ID, "Install", ButtonKind::Quiet),
+        (ControlId(10), "Close", ButtonKind::Close),
+    ];
+    let mut shown = Vec::new();
+    for width in 80..240 {
+        let size = LogicalSize::new(width, 600);
+        let mut card = Panel::card(&theme, &Halves, size, 0.0, Some(&mark));
+        card.heading_with_buttons("Plugins", &buttons);
+        // Narrower than the title, so only the title can be too wide.
+        card.custom_row(&words(&["a"]), &[]);
+        let column = card.left + card.width;
+        let screen = card.finish(&[]);
+        for control in &screen.controls {
+            let Shape::Rect(rect) = control.shape else {
+                panic!("a button is a rectangle");
+            };
+            assert!(
+                rect.x + rect.width <= column + 0.01,
+                "{width} px wide: {rect:?} ends past {column}"
+            );
+        }
+        shown.push(screen.controls.len());
+    }
+    assert_eq!(shown.first(), Some(&0), "too narrow for the buttons");
+    assert_eq!(shown.last(), Some(&2), "wide enough for both");
 }

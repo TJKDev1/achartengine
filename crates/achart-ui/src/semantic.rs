@@ -235,7 +235,11 @@ fn button_node<M>(id: Key, rect: Rect, button: &crate::Button<'_, M>) -> Node {
 const fn pressed(kind: ButtonKind) -> Option<bool> {
     match kind {
         #[cfg(feature = "decorations")]
-        ButtonKind::Danger | ButtonKind::Link | ButtonKind::StrongQuiet => None,
+        ButtonKind::Danger
+        | ButtonKind::Link
+        | ButtonKind::StrongQuiet
+        | ButtonKind::Name
+        | ButtonKind::DimName => None,
         ButtonKind::On => Some(true),
         ButtonKind::Off => Some(false),
         ButtonKind::Primary

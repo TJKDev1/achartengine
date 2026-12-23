@@ -132,16 +132,22 @@ pub enum TextStyle {
     /// Body text in `weight.strong`, without a heading rule.
     #[cfg(feature = "decorations")]
     Strong,
-    /// Muted text in `size.text-sm` and `weight.strong`, over a group of settings or a column.
-    #[cfg(feature = "decorations")]
-    SmallStrong,
     /// Text in `color.text` and `size.text-lg`, such as the label of a form's primary field.
     #[cfg(feature = "decorations")]
     Lead,
-    /// Muted text with a thin border and padding, its corners `radius.large`. Rows and grids keep
-    /// it on one line.
+    /// Muted text at `size.text-xs` in a thin outline, its corners `radius.large`. Rows and grids
+    /// keep it on one line. Its baseline is that of body text beside it.
     #[cfg(feature = "decorations")]
     Tag,
+    /// A [`Tag`](Self::Tag) that stands out: `color.text`, outlined in `color.text-muted`.
+    #[cfg(feature = "decorations")]
+    StrongTag,
+    /// Muted text at `size.text-sm`, whose baseline is that of body text beside it.
+    #[cfg(feature = "decorations")]
+    Small,
+    /// [`Small`](Self::Small) text in `weight.strong`, such as a section's title.
+    #[cfg(feature = "decorations")]
+    SmallStrong,
     /// Body text with a dot in the given colour beside its first line: round, or square in a
     /// theme whose `radius.large` is 0.
     #[cfg(feature = "decorations")]
@@ -208,6 +214,7 @@ pub enum ButtonKind {
     /// look like the main action.
     Destructive,
     /// A destructive confirmation filled with `color.danger`, labelled in `color.on-accent`.
+    /// Disabled, it keeps a faint red fill with a muted label.
     #[cfg(feature = "decorations")]
     Danger,
     /// A quiet button with its label underlined.
@@ -216,6 +223,14 @@ pub enum ButtonKind {
     /// A quiet button with a bold label, such as Undo in a toast.
     #[cfg(feature = "decorations")]
     StrongQuiet,
+    /// An item's name that is itself a button, such as a row that opens its details: its text
+    /// alone, bold and at body size whatever size the other controls are, underlined under the
+    /// pointer.
+    #[cfg(feature = "decorations")]
+    Name,
+    /// The [`Name`](Self::Name) of an item that is off or removed: muted and not bold.
+    #[cfg(feature = "decorations")]
+    DimName,
     /// A toggle that is on, labelled in `color.selected-option-text`. By default it shares a
     /// selected option's fill and outline. A positive `width.selected-option-underline` replaces
     /// both with a line along the bottom edge in `color.selected-option-underline`.
@@ -230,9 +245,9 @@ impl ButtonKind {
     pub(crate) fn label_style(self) -> TextStyle {
         match self {
             #[cfg(feature = "decorations")]
-            Self::StrongQuiet => TextStyle::Strong,
+            Self::StrongQuiet | Self::Name => TextStyle::Strong,
             #[cfg(feature = "decorations")]
-            Self::Danger | Self::Link => TextStyle::Body,
+            Self::Danger | Self::Link | Self::DimName => TextStyle::Body,
             Self::Primary
             | Self::Secondary
             | Self::Quiet

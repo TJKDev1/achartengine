@@ -81,7 +81,8 @@ impl Ui {
     ) -> Response<M> {
         let mut measures = core::mem::take(&mut self.measures);
         measures.begin(lengths, measure);
-        let ctx = Ctx::with_row_height(lengths, measure, &measures, self.roles.row_height);
+        let ctx = Ctx::with_row_height(lengths, measure, &measures, self.roles.row_height)
+            .with_compact(self.compact);
         let laid = self.lay_out(ctx, root);
         let mut dispatch = Dispatch::new(self, ctx, &laid);
         handle(&mut dispatch);

@@ -47,7 +47,9 @@ impl core::panic::unwind_safe::UnwindSafe for achart_ui::ButtonIcon
 pub enum achart_ui::ButtonKind
 pub achart_ui::ButtonKind::Danger
 pub achart_ui::ButtonKind::Destructive
+pub achart_ui::ButtonKind::DimName
 pub achart_ui::ButtonKind::Link
+pub achart_ui::ButtonKind::Name
 pub achart_ui::ButtonKind::Off
 pub achart_ui::ButtonKind::On
 pub achart_ui::ButtonKind::Primary
@@ -274,8 +276,10 @@ pub achart_ui::TextStyle::Bullet(achart_draw::theme::tokens::ColorToken)
 pub achart_ui::TextStyle::Heading
 pub achart_ui::TextStyle::Lead
 pub achart_ui::TextStyle::Muted
+pub achart_ui::TextStyle::Small
 pub achart_ui::TextStyle::SmallStrong
 pub achart_ui::TextStyle::Strong
+pub achart_ui::TextStyle::StrongTag
 pub achart_ui::TextStyle::Tag
 pub achart_ui::TextStyle::Warning
 impl core::clone::Clone for achart_ui::TextStyle
@@ -1090,7 +1094,9 @@ pub fn achart_ui::Ui::new() -> Self
 pub fn achart_ui::Ui::rect_of<M>(&mut self, &achart_ui::Widget<'_, M>, achart_ui::Key, &achart_draw::theme::lengths::Lengths, &dyn achart_draw::text::Measure) -> core::option::Option<achart_draw::Rect>
 pub const fn achart_ui::Ui::roles(&self) -> achart_ui::Roles
 pub fn achart_ui::Ui::set_caret(&mut self, achart_ui::Key, usize)
+pub fn achart_ui::Ui::set_compact(&mut self, bool)
 pub fn achart_ui::Ui::set_focus(&mut self, core::option::Option<achart_ui::Key>)
+pub fn achart_ui::Ui::set_hover(&mut self, core::option::Option<achart_ui::Key>)
 pub fn achart_ui::Ui::set_popover_bounds(&mut self, core::option::Option<achart_draw::Rect>)
 pub fn achart_ui::Ui::set_roles(&mut self, achart_ui::Roles)
 pub fn achart_ui::Ui::set_semantic_tree(&mut self, bool)

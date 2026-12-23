@@ -26,8 +26,9 @@ use crate::state::{Field, State};
 #[cfg(feature = "row-parts")]
 use crate::widget::KeyHint;
 use crate::widget::{
-    Axis, ButtonIcon, CheckLook, Checkbox, Choices, FieldLook, Gap, Grid, List, Menu, MenuTrigger,
-    NumberField, RowHeight, Scroll, Stack, Table, Text, TextField, TextStyle, Track, Widget,
+    Axis, ButtonIcon, ButtonKind, CheckLook, Checkbox, Choices, FieldLook, Gap, Grid, List, Menu,
+    MenuTrigger, NumberField, RowHeight, Scroll, Stack, Table, Text, TextField, TextStyle, Track,
+    Widget,
 };
 #[cfg(feature = "decorations")]
 use crate::widget::{SwatchField, SwatchTile};
@@ -56,6 +57,8 @@ pub(crate) struct Ctx<'a> {
     line: f32,
     /// Optional length token for [`List`] row height.
     row_height: Option<LengthToken>,
+    /// Whether controls are compact.
+    compact: bool,
 }
 
 /// A widget with its place, and the places of the widgets inside it.
@@ -174,7 +177,84 @@ impl<'a> Ctx<'a> {
             measures,
             line,
             row_height,
+            compact: false,
         }
+    }
+
+    /// The same with compact controls, or not.
+    pub(crate) fn with_compact(self, compact: bool) -> Self {
+        Self { compact, ..self }
+    }
+
+    /// Whether controls are compact.
+    pub(crate) fn is_compact(&self) -> bool {
+        cfg!(feature = "decorations") && self.compact
+    }
+
+    /// The size of a button's label.
+    pub(crate) fn label_size(&self, kind: ButtonKind) -> LengthToken {
+        #[cfg(feature = "decorations")]
+        if matches!(kind, ButtonKind::Name | ButtonKind::DimName) {
+            return LengthToken::TextMd;
+        }
+        if self.is_compact() {
+            LengthToken::TextSm
+        } else {
+            text_look(kind.label_style()).0
+        }
+    }
+
+    /// The space beside a button's label. A compact link and a name have none, so they line up as
+    /// text does.
+    fn button_pad(&self, kind: ButtonKind) -> f32 {
+        #[cfg(feature = "decorations")]
+        if matches!(kind, ButtonKind::Name | ButtonKind::DimName)
+            || self.is_compact() && kind == ButtonKind::Link
+        {
+            return 0.0;
+        }
+        #[cfg(not(feature = "decorations"))]
+        let _ = kind;
+        self.pad_x()
+    }
+
+    /// How tall a button is.
+    pub(crate) fn button_height(&self) -> f32 {
+        if self.is_compact() {
+            (self.length(LengthToken::ControlHeight) - self.pad_y()).max(self.line)
+        } else {
+            self.control_height()
+        }
+    }
+
+    /// How tall a text field is: a little taller than the buttons beside it when compact, since
+    /// its text is larger than their labels.
+    fn field_height(&self) -> f32 {
+        if self.is_compact() {
+            self.button_height() + self.pad_y() / 2.0
+        } else {
+            self.control_height()
+        }
+    }
+
+    /// The ascent and height of a line of `style` text measured as `metrics`. Small text and tags
+    /// use body text's, so they share its baseline.
+    #[cfg_attr(
+        not(feature = "decorations"),
+        expect(clippy::unused_self, reason = "only decorations have small text")
+    )]
+    fn line_of(&self, style: TextStyle, metrics: &Metrics) -> (f32, f32) {
+        #[cfg(feature = "decorations")]
+        if matches!(
+            style,
+            TextStyle::Tag | TextStyle::StrongTag | TextStyle::Small | TextStyle::SmallStrong
+        ) {
+            let body = self.measure("", TextStyle::Body);
+            return (body.ascent, body.height());
+        }
+        #[cfg(not(feature = "decorations"))]
+        let _ = style;
+        (metrics.ascent, metrics.height())
     }
 
     pub(crate) fn length(&self, token: LengthToken) -> f32 {
@@ -398,14 +478,17 @@ impl Ctx<'_> {
     pub(crate) fn text_padding(self, style: TextStyle) -> (f32, f32, f32) {
         match style {
             #[cfg(feature = "decorations")]
-            TextStyle::Tag => {
-                let pad = self.space(Gap::Small);
-                (pad, pad, pad / 2.0)
+            TextStyle::Tag | TextStyle::StrongTag => {
+                // Room for the round ends, which cut into the corners of the label's box.
+                let pad = 1.5 * self.space(Gap::Small);
+                (pad, pad, self.length(LengthToken::ThinLineWidth))
             }
             #[cfg(feature = "decorations")]
             TextStyle::Bullet(_) => (self.dot_size() + 2.0 * self.space(Gap::Small), 0.0, 0.0),
             #[cfg(feature = "decorations")]
-            TextStyle::Strong | TextStyle::SmallStrong | TextStyle::Lead => (0.0, 0.0, 0.0),
+            TextStyle::Strong | TextStyle::Small | TextStyle::SmallStrong | TextStyle::Lead => {
+                (0.0, 0.0, 0.0)
+            }
             TextStyle::Body | TextStyle::Heading | TextStyle::Muted | TextStyle::Warning => {
                 (0.0, 0.0, 0.0)
             }
@@ -422,11 +505,15 @@ pub(crate) fn text_look(style: TextStyle) -> (LengthToken, WeightToken) {
         #[cfg(feature = "decorations")]
         TextStyle::Strong => (LengthToken::TextMd, WeightToken::Strong),
         #[cfg(feature = "decorations")]
+        TextStyle::Bullet(_) => (LengthToken::TextMd, WeightToken::Text),
+        #[cfg(feature = "decorations")]
+        TextStyle::Tag | TextStyle::StrongTag => (LengthToken::TextXs, WeightToken::Text),
+        #[cfg(feature = "decorations")]
+        TextStyle::Small => (LengthToken::TextSm, WeightToken::Text),
+        #[cfg(feature = "decorations")]
         TextStyle::SmallStrong => (LengthToken::TextSm, WeightToken::Strong),
         #[cfg(feature = "decorations")]
         TextStyle::Lead => (LengthToken::TextLg, WeightToken::Text),
-        #[cfg(feature = "decorations")]
-        TextStyle::Tag | TextStyle::Bullet(_) => (LengthToken::TextMd, WeightToken::Text),
         TextStyle::Heading => (LengthToken::TextLg, WeightToken::Strong),
     }
 }
@@ -532,12 +619,13 @@ fn button_layout<M>(ctx: Ctx<'_>, button: &crate::Button<'_, M>) -> (f32, f32) {
     let before = match button.icon {
         ButtonIcon::None => 0.0,
         ButtonIcon::Before(_) => ctx.icon_side() + ctx.space(Gap::Small),
-        ButtonIcon::Only(_) => return (ctx.control_height(), 0.0),
+        ButtonIcon::Only(_) => return (ctx.button_height(), 0.0),
     };
+    let (_, weight) = text_look(button.kind.label_style());
     let label = ctx
-        .measure(&button.label, button.kind.label_style())
+        .measure_run(&button.label, ctx.label_size(button.kind), weight)
         .advance;
-    (before + label + 2.0 * ctx.pad_x(), label)
+    (before + label + 2.0 * ctx.button_pad(button.kind), label)
 }
 
 /// The natural width and text positions when the button gets all the space it asks for.
@@ -872,7 +960,7 @@ impl Placer<'_, '_> {
             Widget::Text(text) => self.text(widget, text, slot),
             Widget::Icon(_) => leaf(ctx.icon_side(), Part::None),
             Widget::Button(button) => leaf(
-                ctx.control_height(),
+                ctx.button_height(),
                 Part::Label(button_layout(ctx, button).1),
             ),
             #[cfg(feature = "button-shortcuts")]
@@ -899,7 +987,7 @@ impl Placer<'_, '_> {
             }
             Widget::TextField(field) => {
                 let part = self.text_field(field, slot.width);
-                laid(widget, slot.rect(ctx.control_height()), Part::Field(part))
+                laid(widget, slot.rect(ctx.field_height()), Part::Field(part))
             }
             Widget::NumberField(field) => {
                 let part = self.number_field(field, natural.width);
@@ -931,15 +1019,16 @@ impl Placer<'_, '_> {
             &metrics,
             (slot.width - left - right).max(0.0),
         );
-        let mut height = float(lines.len()) * metrics.height() + 2.0 * top;
+        let (ascent, line) = self.ctx.line_of(text.style, &metrics);
+        let mut height = float(lines.len()) * line + 2.0 * top;
         let rule = self.ctx.length(LengthToken::HeadingRuleWidth);
         if text.style == TextStyle::Heading && rule > 0.0 {
             height += self.ctx.space(Gap::Small) + rule;
         }
         let part = Part::Lines {
             lines,
-            ascent: metrics.ascent,
-            line: metrics.height(),
+            ascent,
+            line,
         };
         laid(widget, slot.rect(height), part)
     }
@@ -1344,7 +1433,7 @@ fn wraps<M>(widget: &Widget<'_, M>) -> bool {
         // Keep a tag and its border together beside the next control.
         #[cfg(feature = "decorations")]
         Widget::Text(Text {
-            style: TextStyle::Tag,
+            style: TextStyle::Tag | TextStyle::StrongTag,
             ..
         }) => false,
         Widget::Text(_) | Widget::Checkbox(_) => true,

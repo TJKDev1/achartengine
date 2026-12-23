@@ -42,6 +42,8 @@ pub struct Ui {
     semantic: bool,
     /// Theme roles used when laying out and drawing widgets.
     pub(crate) roles: Roles,
+    /// Whether the controls are compact, from [`Ui::set_compact`].
+    pub(crate) compact: bool,
     pub(crate) focus: Option<Key>,
     pub(crate) hover: Option<Hover>,
     pub(crate) pressed: Option<Key>,
@@ -409,6 +411,26 @@ impl Ui {
         self.roles = roles;
     }
 
+    /// Draws compact controls, for a dense list with a button on each row: buttons
+    /// `space.small` lower than `size.control` with their labels at `size.text-sm`, and quiet
+    /// ones muted until the pointer is over them. Text fields are half of `space.small` taller than
+    /// the buttons and filled with `color.background`, and links lose their padding and hover
+    /// fill.
+    #[cfg(feature = "decorations")]
+    pub fn set_compact(&mut self, compact: bool) {
+        self.compact = compact;
+    }
+
+    /// Draws the button with `key` as if the pointer were over it, for a view that lays out each
+    /// of its rows on its own and finds what the pointer is over itself.
+    #[cfg(feature = "decorations")]
+    pub fn set_hover(&mut self, key: Option<Key>) {
+        self.hover = key.map(|key| Hover {
+            key,
+            spot: Spot::Whole,
+        });
+    }
+
     /// Forgets every run of text measured so far, so the next View measures again. A panel
     /// calls it on each Theme message.
     pub fn forget_measures(&mut self) {
@@ -429,7 +451,8 @@ impl Ui {
         let mut measures = core::mem::take(&mut self.measures);
         measures.begin(lengths, measure);
         measures.begin_view();
-        let ctx = Ctx::with_row_height(lengths, measure, &measures, self.roles.row_height);
+        let ctx = Ctx::with_row_height(lengths, measure, &measures, self.roles.row_height)
+            .with_compact(self.compact);
         let laid = self.lay_out(ctx, root);
         let look = self.look();
         let bounds = self.popover_room();
