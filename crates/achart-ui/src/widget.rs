@@ -129,6 +129,12 @@ pub enum TextStyle {
     /// Body text in `weight.strong`, without a heading rule.
     #[cfg(feature = "decorations")]
     Strong,
+    /// Muted text in `size.text-sm` and `weight.strong`, over a group of settings or a column.
+    #[cfg(feature = "decorations")]
+    SmallStrong,
+    /// Text in `color.text` and `size.text-lg`, such as the label of a form's primary field.
+    #[cfg(feature = "decorations")]
+    Lead,
     /// Muted text with a thin border and padding, its corners `radius.large`. Rows and grids keep
     /// it on one line.
     #[cfg(feature = "decorations")]

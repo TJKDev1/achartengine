@@ -1738,9 +1738,9 @@ impl Painter<'_, '_> {
         match style {
             TextStyle::Body | TextStyle::Heading => self.look.roles.text,
             #[cfg(feature = "decorations")]
-            TextStyle::Strong | TextStyle::Bullet(_) => self.look.roles.text,
+            TextStyle::Strong | TextStyle::Lead | TextStyle::Bullet(_) => self.look.roles.text,
             #[cfg(feature = "decorations")]
-            TextStyle::Tag => ColorToken::TextMuted,
+            TextStyle::Tag | TextStyle::SmallStrong => ColorToken::TextMuted,
             TextStyle::Muted => ColorToken::TextMuted,
             TextStyle::Warning => ColorToken::DownText,
         }

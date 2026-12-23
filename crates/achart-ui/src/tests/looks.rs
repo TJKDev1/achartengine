@@ -680,6 +680,20 @@ fn a_swatch_fills_its_square_with_its_colour() {
 
 #[cfg(feature = "decorations")]
 #[test]
+fn a_lead_is_large_and_small_strong_text_small_and_muted() {
+    let texts = || {
+        Widget::column(vec![
+            Widget::styled("Length", TextStyle::Lead),
+            Widget::styled("Inputs", TextStyle::SmallStrong),
+        ])
+    };
+    let shown = looks(texts, &[]);
+    assert!(shown.contains("14px Text/Text\n"), "{shown}");
+    assert!(shown.contains("11px TextMuted/Strong\n"), "{shown}");
+}
+
+#[cfg(feature = "decorations")]
+#[test]
 fn a_swatch_field_shows_its_colour_its_name_and_an_arrow() {
     let fields = || {
         let field = |key, name: &'static str, enabled: bool| {
