@@ -432,8 +432,8 @@ fn a_number_field_scrolls_a_long_number_to_show_the_caret() {
     let mut panel = form_panel();
     panel.ui.set_focus(Some(PERIOD));
     panel.text(&commit("123456789012"));
-    // The digits go in before 14, so the caret is 72 pixels in, in 60 less 16 of padding:
-    // scrolled 28 to show it.
+    // The digits go in before 14, so the caret is 72 pixels in, in a box of 39 less 12 of padding:
+    // scrolled 45 to show it. The box starts after the button, 16 in.
     let shown = flat(&panel.view().commands)
         .into_iter()
         .find_map(|command| {
@@ -447,7 +447,7 @@ fn a_number_field_scrolls_a_long_number_to_show_the_caret() {
                 None
             }
         });
-    assert_eq!(shown, Some(8.0 - 28.0));
+    assert_eq!(shown, Some(16.0 + 8.0 - 45.0));
 }
 
 #[test]
@@ -551,27 +551,28 @@ fn hits_stop_just_short_of_a_widgets_far_edges() {
 #[test]
 fn a_number_fields_parts_meet_at_exact_edges() {
     let mut panel = form_panel();
-    // The text runs to 60, the down button to 80, the up button to 100, then the unit.
+    // The down button runs to 16, the text to 55, its unit to 85 and the up button to 101.
     let cases = [
-        (59.9, Cursor::Text, "the text"),
-        (60.0, Cursor::Hand, "the down button"),
-        (80.0, Cursor::Hand, "the up button"),
-        (100.0, Cursor::Arrow, "the unit"),
+        (15.9, Cursor::Hand, "the down button"),
+        (16.0, Cursor::Text, "the text"),
+        (84.9, Cursor::Text, "the unit"),
+        (85.0, Cursor::Hand, "the up button"),
+        (101.0, Cursor::Arrow, "past it"),
     ];
     for (x, cursor, case) in cases {
         assert_eq!(panel.input(&moved(x, 38.0)).cursor, cursor, "{case}");
     }
     assert_eq!(
-        panel.inputs(&[press(60.0, 38.0)]),
+        panel.inputs(&[press(15.9, 38.0)]),
         [Message::Number(13.0)],
         "down"
     );
     assert_eq!(
-        panel.inputs(&[press(80.0, 38.0)]),
+        panel.inputs(&[press(85.0, 38.0)]),
         [Message::Number(14.0)],
         "up"
     );
-    assert!(panel.inputs(&[press(100.0, 38.0)]).is_empty(), "the unit");
+    assert!(panel.inputs(&[press(70.0, 38.0)]).is_empty(), "the unit");
     assert_eq!(panel.ui.focus(), Some(PERIOD));
 }
 

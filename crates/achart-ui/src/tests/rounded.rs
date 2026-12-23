@@ -313,20 +313,20 @@ fn a_segmented_control_rounds_only_its_outer_corners() {
 }
 
 #[test]
-fn a_number_field_rounds_its_outer_corners_and_its_ring_follows_the_text_box() {
+fn a_number_field_and_its_ring_are_one_round_shape() {
     let edges: Vec<[bool; 4]> = drawn_in(number_field, 2.0, &[], ColorToken::Border)
         .iter()
         .map(|points| square_corners(points))
         .collect();
-    assert_eq!(
-        edges,
-        [
-            [false, true, true, false],
-            [true; 4],
-            [true, false, false, true]
-        ],
-        "the text box, minus and plus"
-    );
+    assert_eq!(edges, [[false; 4]], "one outline");
+    for (x, corners, button) in [
+        (2.0, [false, true, true, false], "minus"),
+        (69.0, [true, false, false, true], "plus"),
+    ] {
+        let fills = drawn_in(number_field, 2.0, &[moved(x, 10.0)], ColorToken::Hover);
+        let fills: Vec<[bool; 4]> = fills.iter().map(|fill| square_corners(fill)).collect();
+        assert_eq!(fills, [[false; 4], corners], "the field, then {button}");
+    }
     let mut panel = rounded(number_field, 2.0);
     panel.lengths.set_length(LengthToken::FocusWidth, 2.0);
     panel.input(&press(6.0, 10.0));
@@ -336,8 +336,8 @@ fn a_number_field_rounds_its_outer_corners_and_its_ring_follows_the_text_box() {
         .collect();
     assert_eq!(
         square_corners(&ring[0].1),
-        [false, true, true, false],
-        "the ring round the text box"
+        [false; 4],
+        "the ring round the field"
     );
 }
 
@@ -605,7 +605,11 @@ fn a_control_with_no_room_draws_no_stray_line() {
                 if stroke.color == Paint::Token(ColorToken::Border))
         })
         .count();
-    assert_eq!(edges, 2, "minus and plus alone: {commands:?}");
+    assert_eq!(edges, 1, "the outline alone: {commands:?}");
+    // Each button takes half of it.
+    let steps = |panel: &mut Panel<()>, x| panel.inputs(&[press(x, 10.0)]);
+    assert_eq!(steps(&mut panel, 4.0), [Message::Number(2.0)]);
+    assert_eq!(steps(&mut panel, 6.0), [Message::Number(3.0)]);
 }
 
 #[test]

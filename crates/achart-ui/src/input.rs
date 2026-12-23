@@ -1954,16 +1954,12 @@ fn spot<M>(laid: &Laid<'_, M>, point: Point, row_height: f32) -> Spot {
         }
         (Widget::Table(table), Part::Table { .. }) => table_spot(laid, table, row_height, point),
         (Widget::NumberField(_), Part::Field(part)) => {
-            let text_box = field_box(rect, part);
-            let right = text_box.x + text_box.width;
-            if point.x < right {
-                Spot::Text
-            } else if point.x < right + rect.height {
+            if point.x < rect.x + part.button {
                 Spot::Down
-            } else if point.x < right + 2.0 * rect.height {
-                Spot::Up
+            } else if point.x < rect.x + rect.width - part.button {
+                Spot::Text
             } else {
-                Spot::Whole
+                Spot::Up
             }
         }
         (Widget::TextField(_), _) => Spot::Text,

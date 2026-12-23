@@ -577,16 +577,12 @@ impl Ui {
     }
 }
 
-/// Where a field's text goes: all of a text field, and a number field less its buttons and
-/// unit.
+/// Where a field's text goes: all of a text field, and a number field between its buttons, less
+/// its unit.
 pub(crate) fn field_box(rect: Rect, field: &FieldPart) -> Rect {
-    let buttons = if field.stepper {
-        2.0 * rect.height
-    } else {
-        0.0
-    };
     Rect {
-        width: (rect.width - buttons - field.unit).max(0.0),
+        x: rect.x + field.button,
+        width: (rect.width - 2.0 * field.button - field.unit).max(0.0),
         ..rect
     }
 }

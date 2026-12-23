@@ -53,8 +53,7 @@ const APPLY: Key = Key(15);
 /// A settings form, top to bottom: a name field at y 0, a period at 28, a checkbox at 56, a
 /// segmented control at 76, a dropdown at 104 and a button at 132.
 ///
-/// The period's text is 60 wide, its buttons from 60 to 80 and 80 to 100, and its unit after
-/// them.
+/// The period's minus is from 0 to 16, its number to 55, its unit to 85 and its plus to 101.
 fn form(state: &Form) -> Widget<'_, Message> {
     Widget::column(vec![
         Widget::text_field(NAME, "Name", state.name.clone(), Message::Typed),
