@@ -15,11 +15,12 @@ use achart_core::Setting;
 use achart_draw::input::{Input, Key as KeyName, KeyState, NamedKey, TextEvent};
 use achart_draw::text::Measure;
 use achart_draw::theme::{ColorToken, LengthToken, Lengths, Theme};
-use achart_draw::{Command, Paint, Point, Rect};
+use achart_draw::{Color, Command, Paint, Point, Rect};
 use achart_host::{FormEntry, SettingsForm, Source, TargetState};
 use achart_ui::{
     Area, Axis, Button, ButtonKind, CheckLook, Checkbox, Choices, FieldLook, Gap, Grid, Handler,
-    Key, NumberField, RowHeight, Scroll, Stack, Swatch, TextField, TextStyle, Track, Ui, Widget,
+    Key, NumberField, RowHeight, Scroll, Stack, SwatchField, TextField, TextStyle, Track, Ui,
+    Widget,
 };
 
 use crate::LogicalSize;
@@ -64,8 +65,8 @@ pub enum FormEdit {
     },
     /// Edit the layer at this index of [`FormContext::targets`] instead.
     Target(usize),
-    /// Open a colour picker for `field`. The picker sends the colour back as a
-    /// [`Set`](Self::Set). The user can also type the colour.
+    /// Open a colour picker for `field`, which is the only way to change a colour in the form.
+    /// Apply the colour the user picks as you would a [`Set`](Self::Set) of `field`.
     PickColour {
         /// The setting's name.
         field: String,
@@ -130,7 +131,7 @@ pub struct SettingsScreen {
 struct Kept {
     /// Whether the advanced fields show.
     advanced: bool,
-    /// Text the user typed into a text, colour or column field and hasn't sent, by setting.
+    /// Text the user typed into a text or column field and hasn't sent, by setting.
     drafts: BTreeMap<String, String>,
     /// What is wrong with a draft the user tried to send, by setting.
     refused: BTreeMap<String, Problem>,
@@ -184,7 +185,6 @@ const COLUMNS: [Track; 4] = [
 enum Part {
     Control = 1,
     Reset = 2,
-    Swatch = 3,
 }
 
 /// The key of `part` of the row of the setting `name`.
@@ -710,7 +710,7 @@ fn row<'f>(
 }
 
 /// The widget that edits `entry`'s value: a number field, a switch, a text field, a dropdown,
-/// a segmented control, or a swatch with a text field.
+/// a segmented control, or a colour that opens a picker.
 fn control<'f>(entry: &'f FormEntry<'_>, kept: &'f Kept, enabled: bool) -> Widget<'f, Message<'f>> {
     match &entry.field.kind {
         FieldKind::Int {
@@ -738,7 +738,7 @@ fn control<'f>(entry: &'f FormEntry<'_>, kept: &'f Kept, enabled: bool) -> Widge
             dropdown(entry, entry.columns.clone(), entry.columns.clone(), enabled)
         }
         FieldKind::Text { .. } | FieldKind::Column { .. } => text_field(entry, kept, enabled),
-        FieldKind::Colour { .. } => colour(entry, kept, enabled),
+        FieldKind::Colour { .. } => colour(entry, enabled),
     }
 }
 
@@ -861,7 +861,7 @@ fn line_style<'f>(entry: &'f FormEntry<'_>, enabled: bool) -> Widget<'f, Message
     })
 }
 
-/// A text field for a text, colour or column setting: what the user typed and hasn't sent, or
+/// A text field for a text or column setting: what the user typed and hasn't sent, or
 /// the value. It sends what was typed when the user presses Enter or leaves it.
 fn text_field<'f>(
     entry: &'f FormEntry<'_>,
@@ -885,25 +885,63 @@ fn text_field<'f>(
     })
 }
 
-/// A colour's swatch, which asks for a picker, beside a text field for its colour value.
-fn colour<'f>(entry: &'f FormEntry<'_>, kept: &'f Kept, enabled: bool) -> Widget<'f, Message<'f>> {
+/// A colour's square and name in a control whose press asks for a picker.
+fn colour<'f>(entry: &'f FormEntry<'_>, enabled: bool) -> Widget<'f, Message<'f>> {
     let name = entry.field.name.as_str();
-    let faint = Paint::Token(ColorToken::TextFaint);
-    let paint = match &entry.value {
-        Setting::Str(value) => Paint::from_setting(value).unwrap_or(faint),
-        Setting::Bool(_) | Setting::Int(_) | Setting::F64(_) => faint,
+    let value = match &entry.value {
+        Setting::Str(value) => value.as_str(),
+        Setting::Bool(_) | Setting::Int(_) | Setting::F64(_) => "",
     };
-    let swatch = Widget::Swatch(Swatch {
-        key: key_of(name, Part::Swatch),
-        paint,
-        label: "".into(),
+    Widget::SwatchField(SwatchField {
+        key: key_of(name, Part::Control),
+        paint: Paint::from_setting(value).unwrap_or(Paint::Token(ColorToken::TextFaint)),
+        name: colour_label(value).into(),
+        label: entry.field.label.as_str().into(),
         on_press: enabled.then_some(Message::Pick(name)),
-    });
-    stack(
-        Axis::Row,
-        Gap::Small,
-        vec![swatch, text_field(entry, kept, enabled)],
-    )
+    })
+}
+
+/// The name a settings form shows for the colour setting `value`.
+///
+/// An app's colour picker can call this to show the same names. A theme token such as
+/// `{color.series-2}` is `Series 2`, a plugin's `{plugin/acme.ma/accent}` is `Accent`, and any
+/// other colour is its hex value, such as `#2962FF`. The tokens for the parts of a candle are only
+/// `Up` or `Down`, since the field's label says which part it is. Text that is neither a colour nor
+/// a token, which only a damaged file holds, is `Invalid`.
+#[must_use]
+pub fn colour_label(value: &str) -> String {
+    match Paint::from_setting(value) {
+        Some(Paint::Token(
+            ColorToken::CandleUpBody | ColorToken::CandleUpBorder | ColorToken::CandleUpWick,
+        )) => "Up".to_owned(),
+        Some(Paint::Token(
+            ColorToken::CandleDownBody | ColorToken::CandleDownBorder | ColorToken::CandleDownWick,
+        )) => "Down".to_owned(),
+        Some(Paint::Color(Color {
+            r,
+            g,
+            b,
+            a: u8::MAX,
+        })) => format!("#{r:02X}{g:02X}{b:02X}"),
+        Some(Paint::Color(Color { r, g, b, a })) => format!("#{r:02X}{g:02X}{b:02X}{a:02X}"),
+        Some(Paint::Token(token)) => token_label(token.name()),
+        Some(Paint::Raised(..) | Paint::Surface(_)) | None => {
+            plugin_token(value).map_or_else(|| "Invalid".to_owned(), token_label)
+        }
+    }
+}
+
+/// The token's own name in a plugin token `{plugin/<plugin>/<token>}`.
+fn plugin_token(value: &str) -> Option<&str> {
+    let path = value.strip_prefix("{plugin/")?.strip_suffix('}')?;
+    let (plugin, token) = path.split_once('/')?;
+    (!plugin.is_empty() && !token.is_empty() && !token.contains('/')).then_some(token)
+}
+
+/// The last part of the token `token` in words, such as `Axis text` for `color.axis-text`.
+fn token_label(token: &str) -> String {
+    let last = token.rsplit(['.', '/']).next().unwrap_or(token);
+    capitalised(&last.replace('-', " "))
 }
 
 fn stack<'f>(
@@ -921,7 +959,11 @@ fn stack<'f>(
 
 /// `problem` as a short sentence under a field, such as "Must be from 1 to 500".
 fn sentence(problem: &Problem) -> String {
-    let text = problem.to_string();
+    capitalised(&problem.to_string())
+}
+
+/// `text` with its first letter in upper case.
+fn capitalised(text: &str) -> String {
     let mut chars = text.chars();
     chars.next().map_or_else(String::new, |first| {
         first.to_uppercase().chain(chars).collect()

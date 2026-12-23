@@ -75,6 +75,9 @@ pub enum Widget<'a, M> {
     Dropdown(Choices<'a, M>),
     /// A colour, shown as a square with its name.
     Swatch(Swatch<'a, M>),
+    /// A colour setting's control: the colour, its name and a chevron in an outline.
+    #[cfg(feature = "decorations")]
+    SwatchField(SwatchField<'a, M>),
     /// A list of rows, one of which may be selected.
     List(List<'a, M>),
     /// A table of columns and rows, with optional sorting, resizing and row selection.
@@ -344,6 +347,24 @@ pub struct Swatch<'a, M> {
     pub label: Cow<'a, str>,
     /// The message a click or Space sends, such as opening a colour picker, or `None` to
     /// disable it.
+    pub on_press: Option<M>,
+}
+
+/// A colour in a form, as a control that opens a picker: a square of the colour, its name and a
+/// dropdown's chevron, outlined and as tall as the other controls. It is at least 7.4 times
+/// `size.text-md` wide, so the fields of short names line up.
+#[cfg(feature = "decorations")]
+#[derive(Debug)]
+pub struct SwatchField<'a, M> {
+    /// The field's key.
+    pub key: Key,
+    /// The colour, usually a theme token, so the square follows the theme.
+    pub paint: Paint,
+    /// The colour's name, such as `Series 2` or `#FF8800`.
+    pub name: Cow<'a, str>,
+    /// What a screen reader calls the field, such as `Line colour`.
+    pub label: Cow<'a, str>,
+    /// The message a click, Enter or Space sends to open the picker, or `None` to disable the field.
     pub on_press: Option<M>,
 }
 
@@ -1288,6 +1309,8 @@ impl<'a, M> Widget<'a, M> {
             | Self::Table(Table { key, .. })
             | Self::Menu(Menu { key, .. })
             | Self::Scroll(Scroll { key, .. }) => Some(*key),
+            #[cfg(feature = "decorations")]
+            Self::SwatchField(field) => Some(field.key),
             Self::Text(_)
             | Self::Icon(_)
             | Self::Stack(_)
@@ -1311,6 +1334,8 @@ impl<'a, M> Widget<'a, M> {
             Self::NumberField(field) => field.on_change.is_some(),
             Self::Segmented(choices) | Self::Dropdown(choices) => choices.on_select.is_some(),
             Self::Swatch(swatch) => swatch.on_press.is_some(),
+            #[cfg(feature = "decorations")]
+            Self::SwatchField(field) => field.on_press.is_some(),
             Self::List(list) => list.on_select.is_some() && !list.rows.is_empty(),
             Self::Table(table) => table.body_takes_focus() || table.has_sortable_columns(),
             Self::Menu(menu) => match &menu.trigger {

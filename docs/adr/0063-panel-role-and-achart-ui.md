@@ -519,6 +519,10 @@ of the width left, and its rows can have a least height. Each section of a setti
 of its own, so columns as wide as their content moved the controls from section to section. Every
 section now sets the same columns.
 
+(Amended by #901.) A colour is one button: a square of it, its name and an arrow. `colour_label`
+gives the name, so a user never reads a token. The button asks the app for a picker, which is now
+the only place to type a hex value.
+
 ## Amendment: what the watchlist settles (#18)
 
 The watchlist and the sparkline of T7 are test plugins, `achart-test-plugin-watchlist` and

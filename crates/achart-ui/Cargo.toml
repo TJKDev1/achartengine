@@ -15,7 +15,8 @@ authors.workspace = true
 workspace = true
 
 [features]
-# Text and button styles for the plugin manager and other panels.
+# Text and button styles and the swatch field, for the plugin manager, settings forms and other
+# panels.
 decorations = []
 # The command palette's row grid for a list (`Rows::parts`), which only the host draws.
 row-parts = []

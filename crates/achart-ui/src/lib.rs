@@ -77,6 +77,8 @@ mod widget;
 pub use icon::Icon;
 pub use key::Key;
 pub use ui::{Area, Cursor, Frame, Popover, Response, Roles, TextArea, Ui};
+#[cfg(feature = "decorations")]
+pub use widget::SwatchField;
 pub use widget::{
     Axis, Button, ButtonIcon, ButtonKind, CheckLook, Checkbox, Choices, Column, FieldLook, Gap,
     Grid, Handler, List, Menu, MenuAction, MenuItem, MenuTrigger, NumberField, Picture, RowHeight,
