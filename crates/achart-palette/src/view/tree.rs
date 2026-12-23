@@ -148,6 +148,7 @@ fn row_parts(row: &PaletteRow) -> RowParts<'static> {
         // chevron, though a timeframe row's `OpenCatalogEntry` would draw one elsewhere.
         chevron: !row.id.is_symbol_level()
             && (opens_a_level(&row.action) || drill_label(row).is_some()),
+        muted: false,
     }
 }
 

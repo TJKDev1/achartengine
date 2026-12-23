@@ -309,6 +309,12 @@ fn paint_draws_the_frame_on_a_canvas_and_returns_its_events() {
     session
         .add_series(BROKEN, feed, Session::TOP_PANE, &Settings::new())
         .unwrap();
+    // The last-price line starts beside the legend only where the text is measured, and `draw`
+    // below measures none.
+    session.view.set_last_values(LastValues {
+        line: false,
+        tags: true,
+    });
     let mut canvas = Recorder::default();
     let events = session.paint(&mut canvas, 2.0);
     assert!(
