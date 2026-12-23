@@ -123,6 +123,8 @@ pub(crate) enum PanelMessage {
     View,
     /// An input event.
     Input,
+    /// What the app sets for the panel (ADR 0102).
+    AppData,
 }
 
 /// A message the host sends the shell (ADR 0064).
@@ -370,9 +372,9 @@ impl NodeLink {
         self.kind == InstanceKind::Palette
     }
 
-    /// The licence of every bus message, service request and service answer this instance has
-    /// received (ADR 0029, ADR 0046). It starts allowing everything and only gets stricter
-    /// over the instance's life.
+    /// The licence of every bus message, service request, service answer and app data this
+    /// instance has received (ADR 0029, ADR 0046, ADR 0102). It starts allowing everything and
+    /// only gets stricter over the instance's life.
     #[must_use]
     pub fn received_licence(&self) -> Licence {
         self.results.received_licence()
@@ -1032,6 +1034,12 @@ impl Inbox {
             results.received = results.received.and(licence);
         }
         results.arrived.push_back(CallResult { id, outcome });
+    }
+
+    /// Adds `licence` to what the node has received, for what the app hands a panel (ADR 0102).
+    pub(crate) fn receive_licence(&self, licence: Licence) {
+        let mut results = self.0.borrow_mut();
+        results.received = results.received.and(licence);
     }
 
     /// The licence of every message the node has received on the bus, and of every request and

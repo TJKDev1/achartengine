@@ -225,6 +225,7 @@ impl Host {
         self.drawings.charts.clear();
         // The old graph's nodes are gone, and a new node may have an old one's id.
         self.links.clear();
+        self.panel_data.clear();
         keep_links(&mut self.links, built);
         Ok(LoadReport {
             unbuilt: loaded.unbuilt,

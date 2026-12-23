@@ -1793,6 +1793,7 @@ impl<B> core::marker::UnsafeUnpin for achart_host::PaletteStorage<B> where B: co
 impl<B> core::panic::unwind_safe::RefUnwindSafe for achart_host::PaletteStorage<B> where B: core::panic::unwind_safe::RefUnwindSafe
 impl<B> core::panic::unwind_safe::UnwindSafe for achart_host::PaletteStorage<B> where B: core::panic::unwind_safe::UnwindSafe
 pub struct achart_host::PanelUsage
+pub achart_host::PanelUsage::app_data: achart_host::MessageUsage
 pub achart_host::PanelUsage::inputs: achart_host::MessageUsage
 pub achart_host::PanelUsage::themes: achart_host::MessageUsage
 pub achart_host::PanelUsage::views: achart_host::MessageUsage
@@ -1894,7 +1895,9 @@ impl<P> !core::panic::unwind_safe::RefUnwindSafe for achart_host::PluginPalette<
 impl<P> !core::panic::unwind_safe::UnwindSafe for achart_host::PluginPalette<P>
 pub struct achart_host::PluginPanel<P>
 impl<P: achart_host::Plugin> achart_host::PluginPanel<P>
+pub fn achart_host::PluginPanel<P>::app_data(&mut self, achart_abi::panel::AppData, achart_core::meta::Licence) -> core::result::Result<(), achart_host::PanelCallError>
 pub fn achart_host::PluginPanel<P>::failed(&self) -> core::option::Option<achart_host::PluginError>
+pub fn achart_host::PluginPanel<P>::hold_licence(&self, achart_core::meta::Licence)
 pub fn achart_host::PluginPanel<P>::input(&mut self, achart_abi::panel::Event) -> core::result::Result<achart_abi::panel::Handled, achart_host::PanelCallError>
 pub fn achart_host::PluginPanel<P>::new(achart_host::SharedPlugin<P>, achart_host::NodeLink, u64) -> Self
 pub fn achart_host::PluginPanel<P>::set_view_deadline(&mut self, u64) -> core::result::Result<(), achart_host::PluginError>

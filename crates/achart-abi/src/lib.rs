@@ -45,7 +45,7 @@
 //!   [`Response::SeriesDrawn`].
 //!
 //! A panel plugin, such as a watchlist, is a graph node that speaks the compute messages and
-//! also draws and takes input between steps. It answers three more requests, the [`panel`]
+//! also draws and takes input between steps. It answers four more requests, the [`panel`]
 //! module's [`PanelRequest`](panel::PanelRequest) and [`PanelResponse`](panel::PanelResponse),
 //! which are types of their own so that only a panel links their codec (ADR 0063):
 //!
@@ -55,6 +55,8 @@
 //!   plugin answers with its draw list, a title, the focused text field and a popover.
 //! - **Input**, with one pointer, wheel, key, touch or text event. The plugin answers whether it
 //!   used it (`Handled::used`), needs a View, wants its node woken, and the cursor to show.
+//! - **App data**, with bytes the app sets for the panel, such as a watchlist's rows, under a name
+//!   that says what they are. The plugin keeps what it shows and answers Done (ADR 0102).
 //!
 //! A shell plugin arranges every window of the app (ADR 0064). It is one instance outside the
 //! graph, which answers the [`shell`] module's [`ShellRequest`](shell::ShellRequest) with a
@@ -138,6 +140,7 @@
 //! | `InitCatalog` request | `[17, abi_version, settings: bin]` |
 //! | `InitPalette` request | `[18, abi_version, settings: bin]` |
 //! | `InitQuotes` request | `[19, abi_version, settings: bin]` |
+//! | App data request | `[20, name: str, data: bin]`, to a panel |
 //! | Call result, in Update | `[id, 0, value: bin]`, or `[id, 1, kind, message: str]` if the call failed |
 //! | Ports response | `[0, inputs: [schema, ...], outputs: [schema, ...]]` |
 //! | Changes response | `[1, outputs: [changes, ...], rng]`, or `[1, outputs: [changes, ...], rng, update_again: bool]` when the node asks to update again |
@@ -239,7 +242,7 @@
 //! | Role | Manifest | Requests | Responses | Host calls |
 //! |------|----------|----------|-----------|------------|
 //! | Series ([ADR 0065](https://github.com/TJKDev1/achartengine/blob/main/docs/adr/0065-series-plugins.md)) | `3` | Bind `6`, Feed `7`, Draw series `8` | Bound `7`, Fed `8`, Series drawn `9` | none |
-//! | Panel ([ADR 0063](https://github.com/TJKDev1/achartengine/blob/main/docs/adr/0063-panel-role-and-achart-ui.md)) | `4` | Theme `9`, View `10`, Input `11` | Done `10`, Viewed `11`, Handled `12` | Measure text `16`, answered with the value form `[3, value: bin]`, and write clipboard `35` during an Input |
+//! | Panel ([ADR 0063](https://github.com/TJKDev1/achartengine/blob/main/docs/adr/0063-panel-role-and-achart-ui.md)) | `4` | Theme `9`, View `10`, Input `11`, App data `20` | Done `10`, Viewed `11`, Handled `12` | Measure text `16`, answered with the value form `[3, value: bin]`, and write clipboard `35` during an Input |
 //! | Shell ([ADR 0064](https://github.com/TJKDev1/achartengine/blob/main/docs/adr/0064-shell-role.md)) | `5` | Theme `9` and Input `11` as a panel's, Start `12`, Installed `13`, View `14`, Command `15`, Save `16` | Done `10`, Handled `12`, Viewed `13`, Saved `14` | `17` to `33` |
 //!
 //! A panel's Input is `[11, nil, event]` and the shell's `[11, window, event, chart or nil]`,

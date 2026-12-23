@@ -1495,6 +1495,7 @@ impl core::marker::UnsafeUnpin for achart_abi::panel::Event
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::panel::Event
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::panel::Event
 pub enum achart_abi::panel::PanelRequest
+pub achart_abi::panel::PanelRequest::AppData(achart_abi::panel::AppData)
 pub achart_abi::panel::PanelRequest::Input(achart_abi::panel::Event)
 pub achart_abi::panel::PanelRequest::Theme(achart_abi::panel::ThemeValues)
 pub achart_abi::panel::PanelRequest::View(achart_abi::panel::View)
@@ -1542,6 +1543,26 @@ impl core::marker::Unpin for achart_abi::panel::PanelResponse
 impl core::marker::UnsafeUnpin for achart_abi::panel::PanelResponse
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::panel::PanelResponse
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::panel::PanelResponse
+pub struct achart_abi::panel::AppData
+pub achart_abi::panel::AppData::data: alloc::vec::Vec<u8>
+pub achart_abi::panel::AppData::name: alloc::string::String
+impl core::clone::Clone for achart_abi::panel::AppData
+pub fn achart_abi::panel::AppData::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::panel::AppData
+impl core::cmp::PartialEq for achart_abi::panel::AppData
+pub fn achart_abi::panel::AppData::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::panel::AppData
+pub fn achart_abi::panel::AppData::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::panel::AppData
+impl core::marker::Forget for achart_abi::panel::AppData
+impl core::marker::Freeze for achart_abi::panel::AppData
+impl core::marker::Move for achart_abi::panel::AppData
+impl core::marker::Send for achart_abi::panel::AppData
+impl core::marker::Sync for achart_abi::panel::AppData
+impl core::marker::Unpin for achart_abi::panel::AppData
+impl core::marker::UnsafeUnpin for achart_abi::panel::AppData
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::panel::AppData
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::panel::AppData
 pub struct achart_abi::panel::Handled
 pub achart_abi::panel::Handled::cursor: achart_abi::panel::Cursor
 pub achart_abi::panel::Handled::redraw: bool
@@ -1677,6 +1698,7 @@ impl core::marker::Unpin for achart_abi::panel::Viewed
 impl core::marker::UnsafeUnpin for achart_abi::panel::Viewed
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::panel::Viewed
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::panel::Viewed
+pub const achart_abi::panel::MAX_APP_DATA_BYTES: usize
 pub mod achart_abi::quotes
 pub enum achart_abi::quotes::QuoteAnswer
 pub achart_abi::quotes::QuoteAnswer::Quote(achart_abi::quotes::Quote)

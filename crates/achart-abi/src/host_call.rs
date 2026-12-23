@@ -281,8 +281,8 @@ pub enum HostRequest<'a> {
     /// Measures a run of text as the host's frontend draws it, for a panel's layout, carets and
     /// hit-testing in text (ADR 0063). The host answers it at once with
     /// [`HostResponse::Value`], whose value is the run's
-    /// [`Metrics`](achart_draw::text::Metrics), during a panel's Theme, View and Input. It
-    /// refuses it as Denied during an Update or an `OutputsFor`, so a node's outputs can't come
+    /// [`Metrics`](achart_draw::text::Metrics), during a panel's Theme, View, Input and
+    /// App data. It refuses it as Denied during an Update or an `OutputsFor`, so a node's outputs can't come
     /// to depend on the fonts of the machine.
     MeasureText(Run<'a>),
     /// One of the shell's calls, which change the app for the user, tags 17 to 33, 36 and 39

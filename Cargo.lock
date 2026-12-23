@@ -474,6 +474,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "achart-test-plugin-quote-list"
+version = "0.0.0"
+dependencies = [
+ "achart-sdk",
+]
+
+[[package]]
 name = "achart-test-plugin-quotes"
 version = "0.0.0"
 dependencies = [

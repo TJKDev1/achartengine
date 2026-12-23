@@ -10,7 +10,7 @@ use achart_abi::manifest::{Orders, Role, SECTION, StaticManifest, StaticPermissi
 use achart_abi::palette::{AskAnswer, PanePlace, PlanStep, Row, RowAction, Scope, SearchAnswer};
 use achart_abi::quotes::{EntryAnswer, Quote, QuoteAnswer, QuoteChange, QuoteSince, Report};
 use achart_abi::panel::{
-    Cursor, Event, Handled, PanelRequest, PanelResponse, Popover, TextArea, ThemeValues, View,
+    AppData, Cursor, Event, Handled, PanelRequest, PanelResponse, Popover, TextArea, ThemeValues, View,
     Viewed,
 };
 use achart_abi::settings_schema::{
@@ -171,6 +171,14 @@ fn requests() -> Result<Seeds, Box<dyn std::error::Error>> {
             achart_abi::encode_draw_series(&histogram_settings()?, &session_frame()?)?,
         ),
         ("theme", PanelRequest::Theme(theme_values()).encode()?),
+        (
+            "app_data",
+            PanelRequest::AppData(AppData {
+                name: "watchlist.rows.1".into(),
+                data: b"rows".to_vec(),
+            })
+            .encode()?,
+        ),
         (
             "view",
             PanelRequest::View(View {

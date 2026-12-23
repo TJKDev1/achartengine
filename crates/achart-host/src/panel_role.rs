@@ -1,6 +1,9 @@
 //! Runs a panel plugin's messages between steps, on the instance its node runs (ADR 0063).
 
-use achart_abi::panel::{Event, Handled, PanelRequest, PanelResponse, ThemeValues, View, Viewed};
+use achart_abi::panel::{
+    AppData, Event, Handled, PanelRequest, PanelResponse, ThemeValues, View, Viewed,
+};
+use achart_core::Licence;
 use achart_draw::input::{Input, Key, NamedKey};
 use alloc::format;
 use alloc::rc::Rc;
@@ -108,8 +111,8 @@ impl<P: Plugin> Plugin for SharedPlugin<P> {
     }
 }
 
-/// A panel plugin's side between steps: the Theme, View and Input messages, sent to the
-/// instance its node runs (ADR 0063).
+/// A panel plugin's side between steps: the Theme, View, Input and App data messages, sent to
+/// the instance its node runs (ADR 0063, ADR 0102).
 ///
 /// The app starts the plugin, shares it with [`SharedPlugin::new`], builds the node with
 /// [`PluginNode::new`](crate::PluginNode::new) and [`Role::Panel`](achart_abi::manifest::Role)
@@ -128,10 +131,10 @@ impl<P: Plugin> Plugin for SharedPlugin<P> {
 /// deadline, or a broken buffer) fails the plugin, so its node's next Update fails too, and the
 /// app shows the panel's notice with restart and close.
 ///
-/// While the plugin answers a Theme or a View, its [`HostServices`](crate::HostServices)
-/// refuse every host call but a log and a text measure. During an Input it may make any call
-/// its grants allow, with the licence of what its node read by its last Update, and the
-/// results of the pending ones arrive in its next Update.
+/// While the plugin answers a Theme, a View or an App data, its
+/// [`HostServices`](crate::HostServices) refuse every host call but a log and a text measure.
+/// During an Input it may make any call its grants allow, with the licence of what its node read
+/// by its last Update, and the results of the pending ones arrive in its next Update.
 #[derive(Debug)]
 pub struct PluginPanel<P> {
     plugin: SharedPlugin<P>,
@@ -237,6 +240,32 @@ impl<P: Plugin> PluginPanel<P> {
             return Err(wrong_answer("Input", &answer));
         };
         Ok(handled)
+    }
+
+    /// Hands the panel `data`, which the app set and whose content `licence` covers (ADR 0102).
+    /// Send it before the first View and whenever it changes, and ask for a View after it.
+    ///
+    /// The panel [holds the licence](Self::hold_licence) before the message goes out.
+    ///
+    /// # Errors
+    ///
+    /// The [`PanelCallError`] of the message. A plugin built before App data existed answers
+    /// with an error, which fails only this message.
+    pub fn app_data(&mut self, data: AppData, licence: Licence) -> Result<(), PanelCallError> {
+        self.hold_licence(licence);
+        let answer = self.ask(PanelMessage::AppData, &PanelRequest::AppData(data))?;
+        let PanelResponse::Done = answer else {
+            return Err(wrong_answer("App data", &answer));
+        };
+        Ok(())
+    }
+
+    /// Adds `licence` to what the panel's node has received, as for data it already has whose
+    /// licence turns out stricter. The services then refuse its network calls if the licence
+    /// forbids redistribution, and its copies if it forbids export, for as long as the instance
+    /// runs (ADR 0016).
+    pub fn hold_licence(&self, licence: Licence) {
+        self.link.inbox().receive_licence(licence);
     }
 
     /// Runs `ask` with the plugin's deadline set to `ticks`, and puts the deadline back after.

@@ -8,7 +8,9 @@
 //! - **Theme**, with the theme's resolved lengths and durations as [`ThemeValues`], answered
 //!   with Done;
 //! - **View**, with a [`View`], answered with a [`Viewed`];
-//! - **Input**, with one [`Event`], answered with a [`Handled`].
+//! - **Input**, with one [`Event`], answered with a [`Handled`];
+//! - **App data**, with bytes the app sets for the panel as [`AppData`], answered with Done
+//!   (ADR 0102).
 //!
 //! They are types of their own, apart from the compute messages, so a plugin of another role
 //! doesn't link their codec: only a panel's decodes a panel request. A panel tells the two kinds
@@ -27,6 +29,7 @@ use achart_draw::{Command, Rect};
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use crate::manifest::valid_id;
 use crate::message::ERROR;
 use crate::read::{Reader, malformed};
 use crate::tool::{
@@ -40,9 +43,14 @@ pub(crate) const THEME: u64 = 9;
 pub(crate) const VIEW: u64 = 10;
 /// `[11, window or nil, event]`, the window nil for a panel.
 pub(crate) const INPUT: u64 = 11;
+/// After the requests that set up an instance outside the graph (ADR 0102).
+pub(crate) const APP_DATA: u64 = 20;
+
+/// The most bytes of [`AppData::data`]: 256 KiB, room for 2,000 rows of 128 bytes.
+pub const MAX_APP_DATA_BYTES: usize = 256 * 1024;
 
 // The tags of `PanelResponse`'s variants, beside the compute messages' error, 2.
-/// The answer to Theme, and to the shell's Start, Installed and Command.
+/// The answer to Theme and App data, and to the shell's Start, Installed and Command.
 pub(crate) const DONE: u64 = 10;
 pub(crate) const VIEWED: u64 = 11;
 /// `[12, used, redraw, wake, cursor]`, wake always false for a shell.
@@ -61,19 +69,35 @@ pub enum PanelRequest {
     /// `[11, nil, event]`: a panel's input names no window, and the shell's, which does, is
     /// [`ShellRequest::Input`](crate::shell::ShellRequest::Input).
     Input(Event),
+    /// What the app sets for the panel to show, such as a watchlist's rows, which no node of the
+    /// graph has (ADR 0102). The host sends it before the next View or Input after it changed.
+    /// The panel answers [`PanelResponse::Done`].
+    AppData(AppData),
+}
+
+/// Bytes the app hands a panel, in a layout the app defines.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppData {
+    /// What the bytes are, such as `watchlist.rows.1`: 1 to 64 bytes of `a-z`, `0-9`, `.`, `-`
+    /// and `_`, as a bus topic. The app that defines a name defines the layout of its bytes, and
+    /// picks a new name when it changes the layout so that older panels can't read it. A panel
+    /// ignores a name it doesn't know.
+    pub name: String,
+    /// The bytes, at most [`MAX_APP_DATA_BYTES`].
+    pub data: Vec<u8>,
 }
 
 impl PanelRequest {
     /// Whether `bytes` start as a panel request: an array whose first element is the tag of
-    /// Theme, View or Input. A panel decodes such a request with [`decode`](Self::decode) and
-    /// any other with [`Request::decode`](crate::Request::decode).
+    /// Theme, View, Input or App data. A panel decodes such a request with
+    /// [`decode`](Self::decode) and any other with [`Request::decode`](crate::Request::decode).
     #[must_use]
     pub fn is_panel_request(bytes: &[u8]) -> bool {
         let mut reader = Reader::new(bytes);
         reader.array("a request: an array").is_ok()
             && reader
                 .uint("a request's tag")
-                .is_ok_and(|tag| (THEME..=INPUT).contains(&tag))
+                .is_ok_and(|tag| (THEME..=INPUT).contains(&tag) || tag == APP_DATA)
     }
 
     /// Encodes the request.
@@ -101,6 +125,13 @@ impl PanelRequest {
                 writer.nil();
                 write_event(&mut writer, event);
             }
+            Self::AppData(AppData { name, data }) => {
+                writer.array(3);
+                writer.uint(APP_DATA);
+                writer.str(name);
+                writer.bin_len(data.len());
+                writer.raw(data);
+            }
         }
         writer.finish()
     }
@@ -113,14 +144,15 @@ impl PanelRequest {
     pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
         let mut reader = Reader::new(bytes);
         let fields = reader.array("a panel request: an array")?;
-        let tag = reader.uint("a panel request's tag: 9 to 11")?;
+        let tag = reader.uint("a panel request's tag: 9 to 11 or 20")?;
         let request = match (tag, fields) {
             (THEME, 5) => Self::Theme(read_theme(&mut reader)?),
             (VIEW, 4) => Self::View(read_view(&mut reader)?),
             (INPUT, 3) => Self::Input(read_input(&mut reader)?),
+            (APP_DATA, 3) => Self::AppData(read_app_data(&mut reader)?),
             _ => {
                 return Err(malformed(
-                    "a panel request: tag 9 to 11, with its fields",
+                    "a panel request: tag 9 to 11 or 20, with its fields",
                     0,
                 ));
             }
@@ -130,10 +162,29 @@ impl PanelRequest {
     }
 }
 
+fn read_app_data(reader: &mut Reader<'_>) -> Result<AppData, DecodeError> {
+    const NAME: &str = "a name of app data: 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'";
+    const DATA: &str = "app data: a bin of at most 256 KiB";
+    let at = reader.at();
+    let name = reader.str(NAME)?;
+    if !valid_id(name) {
+        return Err(malformed(NAME, at));
+    }
+    let at = reader.at();
+    let data = reader.bin(DATA)?;
+    if data.len() > MAX_APP_DATA_BYTES {
+        return Err(malformed(DATA, at));
+    }
+    Ok(AppData {
+        name: name.into(),
+        data: data.to_vec(),
+    })
+}
+
 /// A panel's answer to a [`PanelRequest`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum PanelResponse {
-    /// The answer to [`PanelRequest::Theme`]: the panel took the values.
+    /// The answer to [`PanelRequest::Theme`] and [`PanelRequest::AppData`]: the panel took them.
     Done,
     /// The answer to [`PanelRequest::View`]: what the panel draws.
     Viewed(Viewed),

@@ -1,9 +1,9 @@
-//! A panel plugin: a node behind the compute messages that also answers Theme, View and Input
-//! between steps (ADR 0063).
+//! A panel plugin: a node behind the compute messages that also answers Theme, View, Input and
+//! App data between steps (ADR 0063, ADR 0102).
 
 use core::fmt;
 
-use achart_abi::panel::{Event, Handled, PanelRequest, PanelResponse, View, Viewed};
+use achart_abi::panel::{AppData, Event, Handled, PanelRequest, PanelResponse, View, Viewed};
 use achart_abi::{Request, Response, Settings};
 use achart_core::Node;
 use achart_draw::text::{Measure, Metrics, Run};
@@ -45,6 +45,48 @@ pub trait Panel: Node {
         lengths: &Lengths,
         measure: &dyn Measure,
     ) -> Result<Handled, String>;
+
+    /// Takes data the app sets for the panel, such as a watchlist's rows, which comes from no
+    /// node of the graph (ADR 0102). It comes whole each time it changes, before the View or
+    /// Input after the change, and again after the panel is built anew. A panel that doesn't
+    /// override this ignores it.
+    ///
+    /// Only log and measure calls work here. The data's licence counts as something the panel
+    /// has read, so it may stop later network calls and copies.
+    ///
+    /// ```
+    /// use achart_sdk::panel::AppData;
+    ///
+    /// struct List {
+    ///     rows: Vec<String>,
+    /// }
+    ///
+    /// impl List {
+    ///     /// The body of a panel's `app_data`, whose app sends one row a line.
+    ///     fn app_data(&mut self, data: &AppData) -> Result<(), String> {
+    ///         if data.name != "example.rows.1" {
+    ///             return Ok(()); // Not for this panel, so it keeps the rows it has.
+    ///         }
+    ///         let text = std::str::from_utf8(&data.data).map_err(|error| error.to_string())?;
+    ///         self.rows = text.lines().map(str::to_owned).collect();
+    ///         Ok(())
+    ///     }
+    /// }
+    /// # let mut list = List { rows: Vec::new() };
+    /// # let mut data = AppData { name: "example.rows.1".into(), data: b"BTC 64000.5".to_vec() };
+    /// # list.app_data(&data).unwrap();
+    /// # data.name = "example.other.1".into();
+    /// # list.app_data(&data).unwrap();
+    /// # assert_eq!(list.rows, ["BTC 64000.5"]);
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Why the panel can't read it. The host drops the error and doesn't send this data to the
+    /// instance again, so log it if someone should see it. The panel keeps running.
+    fn app_data(&mut self, _data: &AppData) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// A panel plugin's state between requests: its node, its copy of each input, and the theme's
@@ -118,9 +160,9 @@ impl PanelPlugin {
     /// Answers an encoded request with an encoded response, as the `call` export does.
     ///
     /// Theme keeps the lengths, moves the measurer's generation on, and answers Done; a name
-    /// the SDK doesn't know is skipped. View
-    /// and Input call the panel's [`Panel::view`] and [`Panel::input`]. The compute messages
-    /// are answered as a [`ComputePlugin`](crate::ComputePlugin) answers them, with no catalog,
+    /// the SDK doesn't know is skipped. View, Input and App data call the panel's
+    /// [`Panel::view`], [`Panel::input`] and [`Panel::app_data`]. The compute messages are
+    /// answered as a [`ComputePlugin`](crate::ComputePlugin) answers them, with no catalog,
     /// and the tool and series messages with an error.
     #[must_use]
     pub fn answer(&mut self, request: &[u8]) -> Vec<u8> {
@@ -163,6 +205,10 @@ impl PanelPlugin {
                 panel
                     .input(&event, &self.lengths, &self.measure)
                     .map(PanelResponse::Handled)
+            }
+            PanelRequest::AppData(data) => {
+                let panel = self.state.node_mut().ok_or("App data came before Init")?;
+                panel.app_data(&data).map(|()| PanelResponse::Done)
             }
         }
     }

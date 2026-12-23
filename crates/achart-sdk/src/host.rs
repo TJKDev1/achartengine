@@ -71,7 +71,7 @@ thread_local! {
 /// Measures `run` as the host's frontend draws it, for a panel's layout, its carets and
 /// hit-testing in its text (ADR 0063). It needs no permission.
 ///
-/// The host answers during a panel's Theme, View and Input, and refuses the call as
+/// The host answers during a panel's Theme, View, Input and App data, and refuses the call as
 /// [`ErrorKind::Denied`] in a node's update or while it builds, so a node's outputs can't depend
 /// on the fonts of the machine. A panel usually measures through [`Measurer`] instead.
 ///
