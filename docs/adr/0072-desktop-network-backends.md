@@ -139,6 +139,10 @@ thread. It needs `unsafe` code to wait on Unix and again on Windows, where `WSAP
 sockets, so the pipe would be a loopback connection. The second thread costs its stack, and is
 the same code on every platform but for the one `CancelIoEx` call.
 
+When the server closes a WebSocket, tungstenite queues the answer to its close frame and leaves
+the write to the next read or flush. The WebSocket's thread flushes it before it shuts the
+connection down, so the server sees a clean close (#835).
+
 **Redirects.** None are followed, for requests, event streams or WebSocket handshakes. A 3xx
 reaches the plugin as a response with its `location`, and the plugin's next request passes the
 host's checks like any other, so the grant check sees each hop. An event stream's 3xx fails
