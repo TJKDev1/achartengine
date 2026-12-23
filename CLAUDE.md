@@ -29,25 +29,15 @@ yourself before pushing: the pre-push hook runs them and blocks the push on a fa
 runs everything. Several agents often build on this machine at once, and each workspace-wide
 run in a fresh worktree compiles wasmtime and Cranelift.
 
-Hooks: rustfmt runs after every Edit/Write, an edit that adds a dependency to a `Cargo.toml`
-asks the user first, and a Stop hook runs clippy when `.rs`/`.toml`
-files changed. Fix what it reports; never silence it.
-
 ## Rules
 
-- The lints are strict and denied (see `docs/CONTRIBUTING.md`). No `unwrap`/`expect`/`panic` in
-  library code. Suppress a lint only with `#[expect(lint, reason = "...")]`, never `#[allow]`.
-- Determinism: no wall clock, sleep, env vars, std float transcendentals (use `libm`) or std
-  `HashMap`/`HashSet` in engine code. clippy.toml enforces this.
-- `achart-core` is `#![no_std]` + `alloc` (ADR 0002): no I/O, no threads, no OS APIs. Import from
-  `core`/`alloc`, and add dependencies with `default-features = false`.
-- No panicking indexing either (`v[i]`, `&s[a..b]`): use `get`, iterators or checked ranges.
-  No `_ =>` arms on our own enums; list the variants.
+- The lints deny panics, indexing, wildcard matches, wall clocks and std float maths, and say what
+  to use instead (`Cargo.toml`, `clippy.toml`). Fix the code; to suppress one, use
+  `#[expect(lint, reason = "...")]`.
+- `achart-core` is `#![no_std]` + `alloc` (ADR 0002): no I/O, no threads, no OS APIs. Add
+  dependencies with `default-features = false`.
 - Tests must fail when the behaviour breaks. CI's `cargo mutants` checks this on every change.
 - Don't add a dependency without asking first.
-- Simple over clever. Add complexity only when the simple version fails a requirement, with a
-  comment explaining why.
-- Modules use `foo.rs` + `foo/`, not `mod.rs`.
 - Code, comments, docs and commit messages follow `docs/STYLE.md`. Reread what you wrote for its
   "patterns to avoid" before committing; you won't notice them while writing.
 - Crate layering lives in `scripts/check-layering.sh`. A new crate needs an entry there, and
@@ -55,8 +45,8 @@ files changed. Fix what it reports; never silence it.
 
 ## Workflow
 
-- Conventional Commits (`feat(core): ...`); a hook checks them. Put user-facing changelog
-  entries in `changelog.d/<slug>.<section>.md` rather than editing `CHANGELOG.md` directly.
+- Conventional Commits, such as `feat(core): ...`. Put user-facing changelog entries in
+  `changelog.d/<slug>.<section>.md` rather than editing `CHANGELOG.md` directly.
 - Every change goes through a PR: `main` requires CI's `required` job (ADR 0069). Turn on
   auto-merge with `gh pr merge --auto --squash` and move on; don't poll CI with sleep loops.
   A docs-only change skips the Rust jobs. Larger changes (new crate or dependency, ABI/public
