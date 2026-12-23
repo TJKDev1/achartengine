@@ -1520,7 +1520,11 @@ impl Windows {
     /// joins it, so adding a pane and the series in it can be undone together.
     ///
     /// If `panes` leaves out a pane the chart had, the graph removes that pane's drawings and takes
-    /// the pane out of every series' placements ([`Graph::remove_pane`]). An undo restores both.
+    /// the pane out of every series' placements ([`Graph::remove_pane`]). An undo restores both. A
+    /// drawing in progress on the chart ends without a trace.
+    ///
+    /// A drag of a divider between the window's charts ends where it is. It keeps an undo step of its
+    /// own, unless the app has a group open, which it then joins.
     ///
     /// A series placed on an axis the chart doesn't have isn't drawn. Before removing an axis from
     /// a pane that stays, move its series to another axis.
@@ -1557,8 +1561,10 @@ impl Windows {
             .map(|pane| pane.id)
             .filter(|&id| panes.pane(id).is_none())
             .collect();
-        // A divider drag in progress gets its own undo step.
         let _ended = end_divider_drag(window, key, host.graph_mut());
+        if !gone.is_empty() {
+            host.cancel_drawing_drag(chart);
+        }
         let before = window.layout.clone();
         if let Some(state) = window
             .layout

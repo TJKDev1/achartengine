@@ -760,10 +760,21 @@ fn no_drawing_lands_on_a_pane_that_just_went() {
     app.input(key, &press(100.0, 300.0));
     assert!(app.host.drawing_captured(chart), "a line is being drawn");
     redo(&mut app);
-    app.input(key, &moved(220.0, 310.0));
     assert!(!app.host.drawing_captured(chart), "it ends with its pane");
+    undo(&mut app);
+    app.input(key, &moved(220.0, 310.0));
     app.input(key, &release(220.0, 310.0));
-    assert_eq!(lines(&app), 0);
+    assert_eq!(lines(&app), 1, "and not when the pane is back");
+
+    app.host.set_active_tool(Some(TRENDLINE)).unwrap();
+    app.input(key, &press(100.0, 300.0));
+    assert!(app.host.drawing_captured(chart), "another line");
+    assert!(set_panes(&mut app, &one));
+    assert!(!app.host.drawing_captured(chart), "it ends too");
+    undo(&mut app);
+    app.input(key, &moved(220.0, 310.0));
+    app.input(key, &release(220.0, 310.0));
+    assert_eq!(lines(&app), 1);
 }
 
 #[test]

@@ -124,7 +124,11 @@ impl Host {
         keep_links(&mut self.links, built);
         // An undo or a redo is the app's walk of the history, whoever pressed the chord, and an
         // invocation that reaches no node then needs no notice (#512).
-        self.rerun_walked_toggles(result, InvokedBy::App)
+        let walked = self.rerun_walked_toggles(result, InvokedBy::App);
+        if matches!(walked, Ok(Walked::Step { .. })) {
+            self.cancel_drawing_drags();
+        }
+        walked
     }
 
     /// Builds a node from `description`, whose kind names a loaded plugin, and puts it in

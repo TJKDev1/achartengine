@@ -208,6 +208,15 @@ impl Host {
         false
     }
 
+    /// Drops every draft, as [`cancel_drawing_drag`](Self::cancel_drawing_drag) does, after an undo
+    /// or a redo, which can remove the pane a drawing is in progress on.
+    pub(super) fn cancel_drawing_drags(&mut self) {
+        let charts: Vec<ChartId> = self.drawings.charts.keys().copied().collect();
+        for id in charts {
+            self.cancel_drawing_drag(id);
+        }
+    }
+
     pub(crate) fn drawing_captured(&self, id: ChartId) -> bool {
         self.drawings
             .charts
@@ -219,7 +228,7 @@ impl Host {
     /// whether they used it.
     ///
     /// The frames are those of the last draw. A pane that has gone since, as when an undo removes
-    /// it, takes no drawing, and a drawing in progress on it ends.
+    /// it, takes no drawing.
     pub(crate) fn drawing_input(&mut self, id: ChartId, panes: &PaneLayout, input: &Input) -> bool {
         if let Input::Key(event) = input
             && event.state == KeyState::Pressed

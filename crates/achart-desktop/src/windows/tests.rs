@@ -333,6 +333,31 @@ fn a_chart_s_panes_change_in_one_step_with_what_the_app_adds() {
 }
 
 #[test]
+fn abandoning_the_app_s_group_restores_the_panes() {
+    let mut app = App::new("windows-abandon-panes", true);
+    let key = app.open(None);
+    let chart = app.first(key);
+    let one = app.panes(key, chart);
+    let mut two = one.clone();
+    let lower = two.add_pane(1, 0.5).unwrap();
+    assert!(app.set_panes(key, chart, &two));
+    let line = app.line_in(chart, lower);
+
+    app.host.graph_mut().begin_group();
+    assert!(app.set_panes(key, chart, &one));
+    let mut other = one.clone();
+    other.add_pane(0, 2.0).unwrap();
+    assert!(app.set_panes(key, chart, &other));
+    let walked = app
+        .host
+        .with_factory(|graph, factory| graph.abandon_group(factory));
+    app.walked(walked.unwrap());
+    assert_eq!(app.panes(key, chart), two);
+    let placed = &app.host.graph().series(line).unwrap().placements;
+    assert_eq!(placed.len(), 1, "the line is back in its pane");
+}
+
+#[test]
 fn removed_panes_take_their_series_and_drawings_until_an_undo() {
     let mut app = App::new("windows-remove-panes", true);
     let key = app.open(None);
@@ -358,8 +383,8 @@ fn removed_panes_take_their_series_and_drawings_until_an_undo() {
     }
     app.draw(key, ONE);
     app.input(key, &wheel(1.0, 100.0), ONE);
-    let zoomed = app.viewport(key, chart);
-    assert!(zoomed.is_some());
+    let zoomed = app.range(key, chart);
+    assert_ne!(zoomed, ChartRange::All);
 
     // The panes, and how many series and drawings are in the two lower ones.
     let shown = |app: &App| {
@@ -373,7 +398,7 @@ fn removed_panes_take_their_series_and_drawings_until_an_undo() {
     assert_eq!(shown(&app), (three, [1, 1], 2), "one undo restores all");
     app.redo();
     assert_eq!(shown(&app), (one, [0, 0], 0), "a redo removes all again");
-    assert_eq!(app.viewport(key, chart), zoomed, "the chart stays zoomed");
+    assert_eq!(app.range(key, chart), zoomed, "the chart stays zoomed");
 }
 
 #[test]
