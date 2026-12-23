@@ -318,7 +318,7 @@ fn semantic_of(screen: &SettingsScreen, context: &FormContext<'_>, theme: &Theme
 
 /// The semantic tree of `context`'s form with the state `screen` holds, laid out in `inner` of
 /// the window.
-fn semantic_in(
+pub(super) fn semantic_in(
     screen: &SettingsScreen,
     context: &FormContext<'_>,
     theme: &Theme,
@@ -350,7 +350,7 @@ fn shift(node: &mut Node, dx: f32, dy: f32) {
     }
 }
 
-fn find(node: &Node, id: u64) -> Option<&Node> {
+pub(super) fn find(node: &Node, id: u64) -> Option<&Node> {
     if node.id == id {
         return Some(node);
     }
@@ -1009,7 +1009,7 @@ fn the_form_sits_inside_the_panels_padding_and_its_caret_in_the_window() {
 }
 
 /// Where the test page puts its form.
-const PAGE: Rect = Rect {
+pub(super) const PAGE: Rect = Rect {
     x: 240.0,
     y: 60.0,
     width: 400.0,
@@ -1019,11 +1019,16 @@ const PAGE: Rect = Rect {
 /// Where a form in [`PAGE`] is laid out: 4 pixels further out on each side, one `width.focus` for
 /// the form's focus ring and one for its scroll area's.
 fn drawn_page() -> Rect {
+    drawn(PAGE)
+}
+
+/// The same for a form in `area`.
+pub(super) fn drawn(area: Rect) -> Rect {
     Rect {
-        x: PAGE.x - 4.0,
-        y: PAGE.y - 4.0,
-        width: PAGE.width + 8.0,
-        height: PAGE.height + 8.0,
+        x: area.x - 4.0,
+        y: area.y - 4.0,
+        width: area.width + 8.0,
+        height: area.height + 8.0,
     }
 }
 

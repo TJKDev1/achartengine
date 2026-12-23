@@ -10,7 +10,9 @@ use achart_draw::{Command, Paint, Point, Rect};
 use achart_ui::Key;
 
 use super::{Colours, HEX, Picker, hex, read, tile};
-use crate::form::tests::{App, control, layer_form, plain, schema, texts, window};
+use crate::form::tests::{
+    App, PAGE, control, drawn, find, layer_form, plain, schema, semantic_in, texts, window,
+};
 use crate::form::{FormContext, FormEdit, SettingsScreen, colours_of};
 use crate::trust::tests::measure;
 
@@ -466,4 +468,66 @@ fn the_colour_shown_can_be_set_in_a_layer_that_does_not_hold_it() {
     assert!(entry.expect("drawn").problem.is_some());
     let [picked, _] = confirmed(&plain(&form), "#2962ff");
     assert_eq!(picked, [set("#2962ff")]);
+}
+
+#[test]
+fn a_picker_in_a_page_opens_inside_the_form() {
+    let mut app = App::new();
+    app.settings = Settings::new().with("colour", "{color.up}");
+    let form = app.form();
+    let context = plain(&form);
+    let mut screen = SettingsScreen::new();
+    // Just tall enough for the form, so there is no room for the card below the colour.
+    let area = Rect {
+        height: 330.0,
+        ..PAGE
+    };
+    let mut open_at = |area| {
+        screen.picker = None;
+        screen.ui.set_focus(Some(control("colour")));
+        screen.draw_in(&context, &app.theme, area, measure());
+        let enter = Input::Key(KeyEvent {
+            key: KeyName::Named(NamedKey::Enter),
+            unmodified: KeyName::Named(NamedKey::Enter),
+            state: KeyState::Pressed,
+            modifiers: Modifiers::default(),
+        });
+        screen.input(&context, &enter, &app.theme, measure());
+        let frame = screen.draw_in(&context, &app.theme, area, measure());
+        let tree = semantic_in(&screen, &context, &app.theme, drawn(area));
+        let field = find(&tree, control("colour").0).expect("drawn").rect;
+        let card = frame.commands.iter().find_map(|command| {
+            if let Command::Shadow { rect, .. } = command {
+                Some(*rect)
+            } else {
+                None
+            }
+        });
+        (field, card.expect("an open picker"))
+    };
+    let (field, card) = open_at(area);
+    assert!(card.y + card.height < field.y, "above {field:?}: {card:?}");
+    assert!(card.y >= area.y - 4.0);
+    let (field, card) = open_at(Rect {
+        height: 700.0,
+        ..PAGE
+    });
+    assert!(card.y > field.y + field.height, "below {field:?}: {card:?}");
+}
+
+#[test]
+fn only_the_picker_shows_focus_while_it_is_open() {
+    let rings = |app: &mut App| {
+        leaves(&app.draw().commands)
+            .into_iter()
+            .filter(|command| {
+                matches!(command, Command::Polyline { stroke, .. }
+                    if stroke.color == Paint::Token(ColorToken::Focus))
+            })
+            .count()
+    };
+    let mut app = open("{color.up}");
+    assert_eq!(rings(&mut app), 1, "round a colour of the picker");
+    app.key(NamedKey::Escape);
+    assert_eq!(rings(&mut app), 1, "and then round the field");
 }
