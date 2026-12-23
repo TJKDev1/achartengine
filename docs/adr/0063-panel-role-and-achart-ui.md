@@ -509,6 +509,11 @@ when the target holds a value of its own, the target below that gave its value, 
 above that overrides it. A field that doesn't apply, or a target the host can't edit, is drawn
 disabled. The app makes each `FormEdit` with `Host::set_layer_value` and builds the form again.
 
+(Amended by #899.) `draw` puts the form in a panel with its title, the layer picker and the
+advanced switch. An app with a settings page of its own calls `draw_in`, which draws only the
+sections. The app then draws the title, the picker and the switch itself, and passes the switch's
+state to `set_advanced`.
+
 ## Amendment: what the watchlist settles (#18)
 
 The watchlist and the sparkline of T7 are test plugins, `achart-test-plugin-watchlist` and
