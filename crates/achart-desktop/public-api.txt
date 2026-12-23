@@ -2917,6 +2917,12 @@ pub fn achart_desktop::Host::is_watched(&self, &str) -> bool
 pub fn achart_desktop::Host::unwatch_plugin_file(&mut self, &str) -> bool
 pub fn achart_desktop::Host::watch_plugin_file(&mut self, &str, std::path::PathBuf, achart_desktop::Approval) -> core::result::Result<(), achart_desktop::DesktopError>
 impl achart_desktop::Host
+pub fn achart_desktop::Host::lost_stores(&self) -> &[alloc::string::String]
+pub fn achart_desktop::Host::open_workspace(&mut self, &std::path::Path) -> core::result::Result<achart_desktop::Opened, achart_desktop::WorkspaceError>
+pub fn achart_desktop::Host::save_workspace(&mut self, &std::path::Path, &[achart_workspace::SavedWindow]) -> core::result::Result<(), achart_desktop::WorkspaceError>
+pub fn achart_desktop::Host::workspace_migration_backups(&self) -> &[std::path::PathBuf]
+pub fn achart_desktop::Host::workspace_summary(&std::path::Path) -> core::result::Result<achart_desktop::WorkspaceSummary, achart_desktop::WorkspaceError>
+impl achart_desktop::Host
 pub fn achart_desktop::Host::missing_plugin(&self, achart_core::chart::ChartId) -> core::option::Option<achart_desktop::MissingPlugin>
 pub fn achart_desktop::Host::removed_plugins(&self) -> &alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub fn achart_desktop::Host::unbuilt_nodes(&self) -> &[achart_core::graph::saved::Unbuilt]
@@ -2925,11 +2931,6 @@ pub fn achart_desktop::Host::unload_plugin(&mut self, &str) -> core::result::Res
 pub fn achart_desktop::Host::unload_plugin_keeping(&mut self, &str) -> core::result::Result<achart_desktop::Kept, achart_desktop::UnloadError>
 impl achart_desktop::Host
 pub fn achart_desktop::Host::open_entry(&mut self, &achart_desktop::OpenEntry<'_>) -> core::result::Result<achart_desktop::OpenedEntry, achart_desktop::EntryError>
-impl achart_desktop::Host
-pub fn achart_desktop::Host::open_workspace(&mut self, &std::path::Path) -> core::result::Result<achart_desktop::Opened, achart_desktop::WorkspaceError>
-pub fn achart_desktop::Host::save_workspace(&mut self, &std::path::Path, &[achart_workspace::SavedWindow]) -> core::result::Result<(), achart_desktop::WorkspaceError>
-pub fn achart_desktop::Host::workspace_migration_backups(&self) -> &[std::path::PathBuf]
-pub fn achart_desktop::Host::workspace_summary(&std::path::Path) -> core::result::Result<achart_desktop::WorkspaceSummary, achart_desktop::WorkspaceError>
 impl achart_desktop::Host
 pub fn achart_desktop::Host::outdated_defaults_copies(&self) -> alloc::vec::Vec<alloc::string::String>
 pub fn achart_desktop::Host::update_defaults_copy(&mut self, &str, achart_desktop::YourDefaults<'_>) -> core::result::Result<(), achart_desktop::StackError>
@@ -3510,6 +3511,7 @@ pub struct achart_desktop::Opened
 pub achart_desktop::Opened::dropped_drawings: alloc::vec::Vec<achart_core::graph::saved::DroppedDrawing>
 pub achart_desktop::Opened::history_dropped: core::option::Option<achart_core::graph::saved::HistoryDropped>
 pub achart_desktop::Opened::migrated_layers: alloc::vec::Vec<achart_desktop::LayerMigration>
+pub achart_desktop::Opened::missing_stores: core::option::Option<std::path::PathBuf>
 pub achart_desktop::Opened::rewritten_nodes: alloc::vec::Vec<achart_core::graph::NodeId>
 pub achart_desktop::Opened::rewritten_series: alloc::vec::Vec<achart_core::series::SeriesId>
 pub achart_desktop::Opened::seeded_layers: alloc::vec::Vec<achart_core::graph::NodeId>

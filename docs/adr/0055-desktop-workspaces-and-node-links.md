@@ -1,6 +1,7 @@
 # 0055: The desktop host opens and saves workspaces, and keeps each node's link
 
-- Status: accepted, amended by [ADR 0066](0066-windows-in-workspace-json.md)
+- Status: accepted, amended by [ADR 0066](0066-windows-in-workspace-json.md) and
+  [ADR 0096](0096-one-rename-per-save.md) (how a save writes, and which stores it copies)
 - Date: 2026-12-10
 - Issues: #56, #239
 - Amends: [ADR 0053](0053-desktop-host-layering.md)

@@ -27,7 +27,9 @@ use crate::series::tests::CountingKinds;
 use crate::testing::{
     AXIS, PANE, chart, graph, key, leaves, line, pointer, range, rows, touch, wheel, wheel_by,
 };
-use crate::{ChartError, LastValues, SeriesInstance, SeriesInstances, SeriesKinds, Size};
+use crate::{
+    ChartError, LastValues, LegendTitle, SeriesInstance, SeriesInstances, SeriesKinds, Size,
+};
 
 mod grid;
 mod last_values;
@@ -3148,13 +3150,15 @@ fn measured_legend_follows_crosshair_row_and_theme_label_size() {
 
     let large = harness.draw_measured(SIZE, &large_theme, &EmSquare);
     // At TextXs = 20px: "O 100" = 100px, " " = 20px -> "H 105" at 148, "L 98" at 268, "C 103" at 368.
+    // A line is 24 pixels, 20 of text and 4 of space, with 13 of 14 parts above its baseline.
+    let baseline = 24.0 + 24.0 * (13.0 / 14.0);
     assert_eq!(
         legend_items(&large),
         [
-            ("O 100", OHLC_PAINTS[0], Point::new(28.0, 37.0)),
-            ("H 105", OHLC_PAINTS[1], Point::new(148.0, 37.0)),
-            ("L 98", OHLC_PAINTS[2], Point::new(268.0, 37.0)),
-            ("C 103", OHLC_PAINTS[3], Point::new(368.0, 37.0)),
+            ("O 100", OHLC_PAINTS[0], Point::new(28.0, baseline)),
+            ("H 105", OHLC_PAINTS[1], Point::new(148.0, baseline)),
+            ("L 98", OHLC_PAINTS[2], Point::new(268.0, baseline)),
+            ("C 103", OHLC_PAINTS[3], Point::new(368.0, baseline)),
         ],
         "legend advances scale with the theme's resolved TextXs size"
     );
@@ -3180,6 +3184,172 @@ fn measured_legend_follows_crosshair_row_and_theme_label_size() {
         ],
         "shorter values at row 0 tighten x positions without overlap"
     );
+}
+
+/// `harness` with its series titled `name` and `detail`.
+fn titled(mut harness: LegendHarness, name: &str, detail: &str) -> LegendHarness {
+    let (id, _) = harness.graph.series_in_order().next().unwrap();
+    let title = LegendTitle {
+        name: name.into(),
+        detail: detail.into(),
+    };
+    harness.series.set_legend_titles(vec![(id, title.clone())]);
+    assert_eq!(harness.series.legend_title(id), Some(&title));
+    assert_eq!(harness.series.legend_title(SeriesId(99)), None);
+    harness
+}
+
+/// The marks before the legend's titles: their paint and their two ends.
+fn legend_marks(commands: &[Command]) -> Vec<(Paint, [Point; 2])> {
+    let mut marks = Vec::new();
+    for command in commands {
+        if let Command::Segments { stroke, segments } = command
+            && stroke.width == LengthToken::LineWidth.into()
+        {
+            marks.extend(segments.iter().map(|&ends| (stroke.color, ends)));
+        }
+    }
+    marks
+}
+
+/// Ten pixels for each character.
+const TEN_PIXELS: FixedMeasure = FixedMeasure {
+    char_width: 10.0,
+    ascent: 9.0,
+    descent: 3.0,
+};
+
+/// A chart of `lines` line series of one column of closes, 1 and then 103.
+fn close_lines(lines: usize) -> LegendHarness {
+    let dataset = ohlc_dataset(&[(0, [1.0; 4]), (10, [103.0; 4])], None);
+    LegendHarness::new(dataset, Vec::new(), &vec![("line", &b"close"[..]); lines])
+}
+
+/// The contents of the legend's texts on a draw of ten pixels a character.
+fn legend_contents(harness: &mut LegendHarness) -> Vec<String> {
+    let commands = harness.draw_measured(SIZE, &Theme::default(), &TEN_PIXELS);
+    let items = legend_items(&commands);
+    items.iter().map(|item| String::from(item.0)).collect()
+}
+
+#[test]
+fn a_titled_legend_row_has_a_mark_the_name_the_detail_and_the_value() {
+    let mut harness = titled(close_lines(1), "EMA", "20");
+    let commands = harness.draw_measured(SIZE, &Theme::default(), &TEN_PIXELS);
+    let line = Paint::Token(ColorToken::Line);
+    // The row starts at pixel 28 with its baseline at 37, and the text 1.4 times 14 pixels
+    // further. A character is 10 pixels wide, and so is each space.
+    let start = 28.0 + 14.0 * 1.4;
+    assert_eq!(
+        legend_items(&commands),
+        [
+            ("EMA", ColorToken::Text.into(), Point::new(start, 37.0)),
+            (
+                "20",
+                ColorToken::TextMuted.into(),
+                Point::new(start + 40.0, 37.0)
+            ),
+            ("103", line, Point::new(start + 70.0, 37.0)),
+        ],
+        "the value without its column's name"
+    );
+    assert_eq!(
+        legend_marks(&commands),
+        [(line, [Point::new(28.0, 34.0), Point::new(42.0, 34.0)])],
+        "a mark 14 pixels long, half of 9 less 3 above the baseline"
+    );
+
+    let commands = harness.draw(SIZE);
+    assert_eq!(
+        legend_items(&commands),
+        [("EMA 20 103", line, Point::new(start, 37.0))],
+        "unmeasured, one text in the series' colour"
+    );
+    assert_eq!(
+        legend_marks(&commands),
+        [(line, [Point::new(28.0, 33.0), Point::new(42.0, 33.0)])],
+        "4 pixels above the baseline"
+    );
+}
+
+#[test]
+fn an_empty_detail_leaves_no_gap() {
+    let mut harness = titled(close_lines(1), "VWAP", "");
+    assert_eq!(legend_contents(&mut harness), ["VWAP", "103"]);
+}
+
+#[test]
+fn an_untitled_row_has_its_label_and_no_mark() {
+    let mut harness = close_lines(1);
+    assert_eq!(legend_contents(&mut harness), ["close 103"]);
+    assert_eq!(legend_marks(&harness.draw(SIZE)), []);
+}
+
+#[test]
+fn series_that_share_a_title_keep_their_labels() {
+    let mut harness = close_lines(2);
+    let title = |detail: &str| LegendTitle {
+        name: "MACD".into(),
+        detail: detail.into(),
+    };
+    let ids: Vec<_> = harness.graph.series_in_order().map(|(id, _)| id).collect();
+    let same = vec![(ids[0], title("9")), (ids[1], title("9"))];
+    harness.series.set_legend_titles(same);
+    assert_eq!(
+        legend_contents(&mut harness),
+        ["MACD", "9", "close 103", "MACD", "9", "close 103"]
+    );
+    let apart = vec![(ids[0], title("9")), (ids[1], title("20"))];
+    harness.series.set_legend_titles(apart);
+    assert_eq!(
+        legend_contents(&mut harness),
+        ["MACD", "9", "103", "MACD", "20", "103"]
+    );
+
+    // The second line moves to another chart, with the first one's title.
+    let window = harness.graph.windows().next().unwrap();
+    let other = harness
+        .graph
+        .add_chart(ChartState {
+            symbol: String::new(),
+            timeframe: String::new(),
+            window,
+        })
+        .unwrap();
+    let mut moved = harness.graph.series(ids[1]).unwrap().clone();
+    moved.placements[0].chart = other;
+    harness.graph.set_series(ids[1], moved).unwrap();
+    let same = vec![(ids[0], title("9")), (ids[1], title("9"))];
+    harness.series.set_legend_titles(same);
+    assert_eq!(
+        legend_contents(&mut harness),
+        ["MACD", "9", "103"],
+        "a series on another chart doesn't count"
+    );
+}
+
+#[test]
+fn a_titled_row_of_several_values_keeps_their_labels_and_takes_the_main_ones_colour() {
+    let mut harness = titled(ohlc_harness(), "Bars", "");
+    assert_eq!(
+        legend_contents(&mut harness),
+        ["Bars", "O 100", "H 105", "L 98", "C 103"]
+    );
+    let marks: Vec<_> = legend_marks(&harness.draw(SIZE))
+        .iter()
+        .map(|mark| mark.0)
+        .collect();
+    assert_eq!(marks, [OHLC_PAINTS[3]], "the colour of the main value");
+}
+
+#[test]
+fn a_titled_series_without_values_has_no_row() {
+    let dataset = ohlc_dataset(&[(0, [1.0; 4]), (10, [103.0; 4])], None);
+    let blank = legend_bound(dataset.schema(), &[]);
+    let harness = LegendHarness::new(dataset, vec![("blank", blank)], &[("blank", b"")]);
+    let mut harness = titled(harness, "Signals", "14");
+    assert_eq!(legend_contents(&mut harness), [""; 0]);
+    assert_eq!(legend_marks(&harness.draw(SIZE)), []);
 }
 
 #[test]

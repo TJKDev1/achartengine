@@ -4,12 +4,16 @@ use std::error::Error as _;
 use std::fs;
 use std::path::Path;
 
-use achart_core::{
-    AppEdit, AxisId, ChartState, Drawing, DrawingPlacement, DroppedDrawing, HistoryDropped,
-    LayerScope, Missing, NodeDescription, NodeId, Owner, PaneId, Placement, SavedGraph,
-    SavedHistory, SavedNode, Series, SeriesId, SettingsLayer, Timestamp, Unplaced, Walked,
-    WindowId,
+use achart_abi::settings_schema::{
+    SECTION, StaticField, StaticGroup, StaticSettingsSchema, encode_static, static_len,
 };
+use achart_core::{
+    AppEdit, AxisId, ChartState, ColumnType, Drawing, DrawingPlacement, DroppedDrawing,
+    HistoryDropped, LayerScope, Missing, NodeDescription, NodeId, Owner, PaneId, Placement,
+    SavedGraph, SavedHistory, SavedNode, Series, SeriesId, SettingsLayer, Timestamp, Unplaced,
+    Walked, WindowId,
+};
+use achart_host::with_section;
 use achart_view::ChartId;
 use achart_view::{Chart, ChartLayout, LinkGroup, PaneLayout, Viewport};
 use achart_workspace::{
@@ -106,6 +110,7 @@ fn add_sma(host: &mut Host, period: i64) -> NodeId {
     let wasm = wasm(PLUGINS[1]);
     if host.manifest("achart.sma").is_none() {
         host.load_plugin(&wasm, &[]).unwrap();
+        pin_sma_at_version_1(host);
     }
     let schema = achart_host::read_settings_schema(&wasm).unwrap().unwrap();
     let settings = schema.defaults().with("period", period).encode().unwrap();
@@ -126,7 +131,33 @@ fn reopening_host(stores: &Path, plugins: &[&str]) -> Host {
         let manifest = achart_host::read_manifest(&wasm).unwrap();
         host.load_plugin(&wasm, &manifest.permissions).unwrap();
     }
+    pin_sma_at_version_1(&mut host);
     host
+}
+
+/// Version 1 of the plugin's own schema, whose period went up to `u32::MAX`.
+const SMA_1: StaticSettingsSchema = StaticSettingsSchema::new(&[StaticGroup::inputs(
+    "Inputs",
+    &[
+        StaticField::column("column", "Source", "close", &[ColumnType::F64]),
+        StaticField::int("period", "Period", 20, 1..=u32::MAX as i64, 1),
+    ],
+)]);
+
+/// The SMA plugin's module with its [`SMA_1`] schema, for a test that loads the plugin again.
+fn sma_version_1() -> Vec<u8> {
+    let bytes = encode_static::<{ static_len(&SMA_1) }>(&SMA_1).unwrap();
+    with_section(&wasm(PLUGINS[1]), SECTION, &bytes).unwrap()
+}
+
+/// Puts the SMA's settings schema, if the plugin is loaded, at version 1 without steps. The tests
+/// upgrade it to a version 2 of their own, whatever version the plugin is at.
+fn pin_sma_at_version_1(host: &mut Host) {
+    if let Ok(mut schema) = host.schema_of("achart.sma").cloned() {
+        schema.version = 1;
+        schema.steps.clear();
+        host.set_schema_for_test("achart.sma", schema);
+    }
 }
 
 /// Adds the graph's windows 1 and 3 of [`windows`], with chart 0 in window 1 and chart 1 in
@@ -260,16 +291,16 @@ fn saving_to_another_folder_moves_the_stores_there() {
     session.run(1);
     let stale = folder.join(PLUGINS_FOLDER).join("test.gone");
     fs::create_dir_all(&stale).unwrap();
-    fs::write(stale.join("store"), b"old").unwrap();
+    fs::write(stale.join("store"), b"ACHS\x01").unwrap();
     session.host.save_workspace(&folder, &[]).unwrap();
     assert!(
         !stale.join("store").exists(),
-        "a store of a plugin with none in the session is deleted"
+        "a store no saved workspace names is deleted"
     );
     let counter_store = |folder: &Path| folder.join("test.counter").join("store");
     let count = fs::read(counter_store(&stores)).unwrap();
     assert_eq!(
-        fs::read(counter_store(&folder.join(PLUGINS_FOLDER))).unwrap(),
+        fs::read(counter_store(session.host.storage.borrow().folder())).unwrap(),
         count,
         "the counter's store was copied"
     );
@@ -363,6 +394,7 @@ fn a_workspace_that_doesnt_open_leaves_the_host_as_it_was() {
         },
         windows: Vec::new(),
         shells: BTreeMap::new(),
+        stores: achart_workspace::StoresFolder::Plugins,
     };
     fs::write(folder.join(WORKSPACE_FILE), out_of_order.to_json()).unwrap();
     let error = host.open_workspace(&folder).unwrap_err();
@@ -468,16 +500,14 @@ fn a_save_copies_only_the_stores_of_plugin_ids() {
         b"theirs",
         "a folder that isn't a plugin's is neither replaced nor deleted"
     );
+    let saved = session.host.storage.borrow().folder().to_path_buf();
+    assert_eq!(saved, folder.join("stores-1"), "`plugins` is taken");
     assert!(
-        folder
-            .join(PLUGINS_FOLDER)
-            .join("test.counter")
-            .join("store")
-            .is_file(),
+        saved.join("test.counter").join("store").is_file(),
         "a plugin's store is copied"
     );
     assert!(
-        !folder.join(PLUGINS_FOLDER).join("test.empty").exists(),
+        !saved.join("test.empty").exists(),
         "a plugin's folder without a store isn't"
     );
     fs::remove_dir_all(&stores).unwrap();
@@ -678,6 +708,7 @@ fn the_shells_states_save_again_as_they_were_read() {
         graph: SavedGraph::default(),
         windows: Vec::new(),
         shells: shells.clone(),
+        stores: achart_workspace::StoresFolder::Plugins,
     };
     fs::write(folder.join(WORKSPACE_FILE), workspace.to_json()).unwrap();
     let mut host = reopening_host(&empty_folder("workspace-shells-stores"), &[]);
@@ -1200,5 +1231,6 @@ mod legacy;
 mod migration;
 mod summary;
 
+mod atomic;
 mod backups;
 mod implicit_backups;

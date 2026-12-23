@@ -20,10 +20,11 @@ use std::collections::BTreeMap;
 use achart_frontend_wgpu::{InputTranslator, RendererError};
 
 use super::{
-    DrawFailure, IconSize, ImeArea, ImeUpdate, MultiWindowApp, ONLY, OneWindow, PendingDrops,
-    SentCaret, SinceRebuild, apply_scale_change, attributes, cursor_icon, deliver_file_answers,
-    deliver_plugin_loads, draw_failure, ending_failure, ime_update, last_call, logical_size,
-    monotonic_now, next_step_at, system_mode_change, text_event, typed, windows_to_change,
+    DrawFailure, IconSize, ImeArea, ImeUpdate, LastCall, MultiWindowApp, ONLY, OneWindow,
+    PendingDrops, SentCaret, SinceRebuild, apply_scale_change, attributes, cursor_icon,
+    deliver_file_answers, deliver_plugin_loads, draw_failure, ending_failure, ime_update,
+    last_call, logical_size, monotonic_now, next_step_at, system_mode_change, text_event, typed,
+    windows_to_change,
 };
 use crate::folder_dialog::{DialogRequest, FilePicker, Picked};
 use crate::tests::empty_folder;
@@ -984,6 +985,33 @@ fn an_app_with_open_windows_gets_a_last_call_as_the_loop_ends() {
         last_call(&mut one, &mut host, &mut failure);
         assert_eq!(one.app.exits, exits, "{case}");
         assert_eq!(left(failure.as_ref()), expected, "{case}");
+    }
+    let _cleanup = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn an_app_gets_its_last_call_once_however_often_the_loop_ends() {
+    let folder = empty_folder("last-call-once");
+    let mut host = Host::new(
+        1,
+        FileStorage::new(&folder, 1000),
+        FileStorage::new(folder.with_extension("catalogs"), 1000),
+    )
+    .unwrap();
+    let mut one = OneWindow {
+        title: "chart".into(),
+        app: Recorder {
+            exit_fails: true,
+            ..Recorder::default()
+        },
+        open: true,
+    };
+    let mut failure = None;
+    let mut last_call = LastCall::default();
+    for ending in ["first", "second"] {
+        last_call.give(&mut one, &mut host, &mut failure);
+        assert_eq!(one.app.exits, [false], "the {ending} ending");
+        assert_eq!(left(failure.as_ref()), Left::Save, "the {ending} ending");
     }
     let _cleanup = fs::remove_dir_all(&folder);
 }
