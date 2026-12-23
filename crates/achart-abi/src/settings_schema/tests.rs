@@ -1069,27 +1069,48 @@ fn f64_range_problem_formats_large_bounds_without_grouping() {
     );
 }
 
-#[test]
-fn the_line_style_shown_is_the_named_one_or_the_one_the_theme_gives_a_token() {
+/// The default theme with `pattern` for the token `dash.series-2`.
+fn theme_with(pattern: &str) -> Theme {
     let token = Token::Dash(DashToken::Series2);
-    let theme_with = |dash: &str| {
-        let mut layer = Layer::new("dash");
-        layer.set(token, Value::parse_for(token.kind(), dash).unwrap());
-        Theme::default().with(layer)
-    };
-    for (dash, shown) in [
+    let mut layer = Layer::new("dash");
+    layer.set(token, Value::parse_for(token.kind(), pattern).unwrap());
+    Theme::default().with(layer)
+}
+
+#[test]
+fn a_dash_token_shows_the_line_style_with_its_pattern() {
+    for (pattern, shown) in [
         ("none", Some(LineStyle::Solid)),
         ("4 2", Some(LineStyle::Dashed)),
         ("0 2", Some(LineStyle::Dotted)),
         ("6 2 0 2", None),
     ] {
-        let theme = theme_with(dash);
-        assert_eq!(line_style_shown("{dash.series-2}", &theme), shown, "{dash}");
+        let theme = theme_with(pattern);
+        assert_eq!(
+            line_style_shown("{dash.series-2}", &theme),
+            shown,
+            "{pattern}"
+        );
     }
+}
+
+#[test]
+fn a_named_line_style_shows_itself_whatever_the_theme() {
+    for pattern in ["none", "4 2"] {
+        let theme = theme_with(pattern);
+        for style in LineStyle::ALL {
+            assert_eq!(
+                line_style_shown(style.name(), &theme),
+                Some(style),
+                "{style:?} where the theme's pattern is {pattern}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_value_without_a_pattern_shows_no_line_style() {
     let theme = theme_with("4 2");
-    for style in LineStyle::ALL {
-        assert_eq!(line_style_shown(style.name(), &theme), Some(style));
-    }
     for value in ["{dash.series-9}", "{plugin/acme.plug/dash}", "wavy", ""] {
         assert_eq!(line_style_shown(value, &theme), None, "{value:?}");
     }

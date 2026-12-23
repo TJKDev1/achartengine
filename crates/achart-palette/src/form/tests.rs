@@ -485,7 +485,11 @@ impl DrawnForm {
         };
         let schema = crate::test_support::plugin_token_schema("acme.plug");
         let form = FormState::new(target, schema, &Settings::new().with("dash", value));
-        assert_eq!(form.values.get("dash"), Some(&Setting::from(value)));
+        assert_eq!(
+            form.values.get("dash"),
+            Some(&Setting::from(value)),
+            "the form kept the value instead of its default"
+        );
         let token = Token::Dash(DashToken::Series2);
         let mut layer = Layer::new("dash");
         layer.set(token, Value::parse_for(token.kind(), pattern).unwrap());
@@ -534,7 +538,8 @@ impl DrawnForm {
     }
 }
 
-/// The first node under `node` with children and the name `name`.
+/// The control named `name` under `node`. The text beside a control has the same name, but only the
+/// control has children, its options.
 fn labelled<'a>(node: &'a Node, name: &str) -> Option<&'a Node> {
     if node.name == name && !node.children.is_empty() {
         return Some(node);

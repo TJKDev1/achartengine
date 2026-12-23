@@ -1,2 +1,2 @@
-- **abi:** `settings_schema::line_style_shown` gives the line style a form shows as chosen for a
-  value: the named one, or the one a theme gives a dash token (#969).
+- **abi:** `settings_schema::line_style_shown` returns the line style a form shows as chosen for a
+  value: the style it names, or the style that matches a dash token's pattern in the theme (#969).

@@ -305,8 +305,8 @@ impl FormState {
     }
 }
 
-/// Builds the `achart-ui` widget tree for `form`, wrapping each widget message with `wrap`. A line
-/// style that follows the theme shows the one `theme` gives it.
+/// Builds the `achart-ui` widget tree for `form`, wrapping each widget message with `wrap`.
+/// `theme` decides which style a line-style token shows as chosen.
 pub(crate) fn form_tree<'a, M: Clone + 'static>(
     form: &'a FormState,
     scroll_height: f32,
@@ -551,8 +551,8 @@ fn choice_widget<'a, M: 'static>(
     })
 }
 
-/// A segmented control of the line styles. A theme token shows the style `theme` gives it, or none
-/// if there is no such style.
+/// A segmented control of the line styles. `theme` decides which one a line-style token shows as
+/// chosen, if any.
 fn line_style_widget<'a, M: 'static>(
     field: &'a Field,
     (key, value): (Key, &Setting),
@@ -576,8 +576,8 @@ fn line_style_widget<'a, M: 'static>(
             .map(|style| Cow::Borrowed(style.name()))
             .collect(),
         selected,
-        // Picking the style a token resolves to replaces the token, so the style no longer follows
-        // the theme.
+        // A token's style is shown as chosen but isn't the stored value, so picking it must still
+        // send it. That replaces the token, and the line stops following the theme.
         sends_shown: LineStyle::from_name(value).is_none(),
         label: Cow::Borrowed(field.label.as_str()),
         on_select: Some(Handler::new(move |index: usize| {

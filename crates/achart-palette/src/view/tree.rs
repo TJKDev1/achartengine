@@ -386,8 +386,8 @@ fn list_room(height: f32) -> f32 {
     (height - CHROME_HEIGHT).max(MIN_LIST_HEIGHT)
 }
 
-/// Builds the `achart-ui` tree for `palette`'s current level inside `height` pixels, drawn in
-/// `theme`.
+/// Builds the `achart-ui` tree for `palette`'s current level inside `height` pixels.
+/// Only a form reads `theme`, which decides the style a line-style token shows as chosen.
 pub(crate) fn build_tree<'a>(
     palette: &'a PaletteState,
     height: f32,

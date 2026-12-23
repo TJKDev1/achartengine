@@ -529,12 +529,15 @@ pub const fn colour_rgba(value: &str) -> Option<[u8; 4]> {
     Some(rgba)
 }
 
-/// The line style a form shows as chosen for `value`, the value of a
-/// [line-style field](FieldKind::LineStyle): the named one, or the one whose pattern `theme` gives
-/// an engine dash token.
+/// The line style a form shows as chosen for `value`, a
+/// [line-style field](FieldKind::LineStyle)'s value.
 ///
-/// It is `None` if `theme` gives the token a pattern that isn't one of the three, and for a plugin's
-/// own token, whose pattern a theme doesn't give. A form then shows no style as chosen.
+/// A style's name gives that style. An engine dash token such as `{dash.series-2}` gives the style
+/// with the same pattern as the token has in `theme`.
+///
+/// `None` means the form shows no style as chosen: the token's pattern matches none of the three
+/// styles, the token is a plugin's own, which a theme has no pattern for, or `value` isn't a line
+/// style.
 #[must_use]
 pub fn line_style_shown(value: &str, theme: &Theme) -> Option<LineStyle> {
     let pattern = |value: &str| Dash::from_setting(value).map(|dash| theme.dash(dash));
