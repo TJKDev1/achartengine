@@ -21,7 +21,7 @@
     "dev:test": "tsc -p tsconfig.build.json && vite --config test/page/vite.config.js"
   },
   "devDependencies": {
-    "@playwright/test": "1.66.0",
+    "@playwright/test": "1.66.1",
     "esbuild": "0.28.2",
     "typescript": "7.1.2",
     "vite": "8.4.4"
