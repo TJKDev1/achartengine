@@ -882,8 +882,7 @@ const PLAIN: StaticManifest = StaticManifest {
     version: "1.0.0",
     roles: &[Role::Compute],
     permissions: &[],
-    name: None,
-    icon: None,
+    ..StaticManifest::BLANK
 };
 const GRANTED: StaticManifest = StaticManifest {
     id: "test.granted",

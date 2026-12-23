@@ -129,8 +129,7 @@ fn plugin_node_in_sends_a_panel_to_plugin_panel_in() {
         version: "1.0.0",
         roles: &[Role::Panel],
         permissions: &[],
-        name: None,
-        icon: None,
+        ..StaticManifest::BLANK
     };
     let bytes = PANEL.encode::<{ PANEL.encoded_len() }>().unwrap();
     let wasm = with_section(&sma_wasm(), manifest::SECTION, &bytes).unwrap();
@@ -312,8 +311,7 @@ fn plugin_node_in_sends_a_shell_to_plugin_shell_in() {
         version: "1.0.0",
         roles: &[Role::Shell],
         permissions: &[],
-        name: None,
-        icon: None,
+        ..StaticManifest::BLANK
     };
     let bytes = SHELL.encode::<{ SHELL.encoded_len() }>().unwrap();
     let wasm = with_section(&sma_wasm(), manifest::SECTION, &bytes).unwrap();
@@ -342,8 +340,7 @@ fn a_plugin_runs_under_the_manifest_with_section_gives_it() {
         version: "2.0.0",
         roles: &[Role::Compute],
         permissions: &[],
-        name: None,
-        icon: None,
+        ..StaticManifest::BLANK
     };
     let bytes = NEXT.encode::<{ NEXT.encoded_len() }>().unwrap();
     let wasm = with_section(&sma_wasm(), manifest::SECTION, &bytes).unwrap();
@@ -488,7 +485,7 @@ fn the_plugin_carries_the_manifest_its_macro_wrote() {
             roles: vec![Role::Compute],
             permissions: Vec::new(),
             name: Some("SMA".into()),
-            icon: None,
+            ..Manifest::BLANK
         }),
         "every crate in the workspace shares its version"
     );
@@ -611,5 +608,18 @@ fn a_wasm_error_or_trap_in_update_keeps_its_step_time_and_clears_it_after() {
             entry(Some(Timestamp(99))),
         ],
         "Init and OutputsFor after a failed update have no step; both Updates carry theirs"
+    );
+}
+
+#[test]
+fn the_sdks_macro_writes_what_the_plugin_says_of_itself() {
+    let wasm = build_plugin!("achart-test-plugin-exchange").unwrap();
+    let manifest = read_manifest(&wasm).unwrap();
+    assert_eq!(manifest.name.as_deref(), Some("Test exchange"));
+    assert_eq!(manifest.icon, None);
+    assert_eq!(manifest.author.as_deref(), Some("AChart tests"));
+    assert_eq!(
+        manifest.summary.as_deref(),
+        Some("Reports its connection and makes a bar in each update")
     );
 }

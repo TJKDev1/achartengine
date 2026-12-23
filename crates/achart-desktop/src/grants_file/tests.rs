@@ -38,8 +38,7 @@ fn manifest(permissions: Vec<Permission>) -> Manifest {
         version: "1.0.0".into(),
         roles: vec![Role::Compute],
         permissions,
-        name: None,
-        icon: None,
+        ..Manifest::BLANK
     }
 }
 

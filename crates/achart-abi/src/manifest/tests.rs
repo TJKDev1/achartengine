@@ -3,8 +3,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::{
-    MAX_NAME_LEN, Manifest, ManifestError, Orders, Permission, Role, StaticManifest,
-    StaticPermission, valid_id, valid_name,
+    MAX_AUTHOR_LEN, MAX_NAME_LEN, MAX_SUMMARY_LEN, Manifest, ManifestError, Orders, Permission,
+    Role, StaticManifest, StaticPermission, valid_author, valid_id, valid_name, valid_summary,
 };
 use crate::{ABI_VERSION, DecodeError};
 
@@ -13,8 +13,7 @@ const SMA: StaticManifest = StaticManifest {
     version: "0.1.0",
     roles: &[Role::Compute],
     permissions: &[],
-    name: None,
-    icon: None,
+    ..StaticManifest::BLANK
 };
 
 const EVERY_PERMISSION: StaticManifest = StaticManifest {
@@ -36,8 +35,7 @@ const EVERY_PERMISSION: StaticManifest = StaticManifest {
         },
         StaticPermission::UserHosts,
     ],
-    name: None,
-    icon: None,
+    ..StaticManifest::BLANK
 };
 
 /// Encodes `manifest` at run time, without its check, so tests can encode bad manifests too.
@@ -79,8 +77,7 @@ fn a_manifest_survives_a_round_trip() {
                 },
                 Permission::UserHosts,
             ],
-            name: None,
-            icon: None,
+            ..Manifest::BLANK
         })
     );
 }
@@ -419,10 +416,10 @@ fn decode_refuses_a_bad_id_or_version() {
 #[test]
 fn decode_refuses_other_shapes_and_trailing_bytes() {
     assert_eq!(malformed_at(&[0x94, 11]), 0, "an array of 4");
-    let mut eight_fields = encode(&SMA);
-    eight_fields[0] = 0x98;
-    eight_fields.extend_from_slice(&[0xa1, b'a', 0xa1, b'i', 0xc0]);
-    assert_eq!(malformed_at(&eight_fields), 0, "an array of 8");
+    let mut ten_fields = encode(&SMA);
+    ten_fields[0] = 0x9a;
+    ten_fields.extend_from_slice(b"\xa1a\xa1i\xa1b\xa1s\xa1x");
+    assert_eq!(malformed_at(&ten_fields), 0, "an array of 10");
     let mut six_with_nil = encode(&SMA);
     let name_at = six_with_nil.len();
     six_with_nil[0] = 0x96;
@@ -594,6 +591,86 @@ fn an_icon_is_the_seventh_field_after_the_name_or_nil() {
     }
     let named = Manifest::decode(&encode(&SMA.with_name("SMA"))).unwrap();
     assert_eq!(named.icon, None, "a 6-field manifest has no icon");
+}
+
+#[test]
+fn the_author_and_the_summary_end_the_shortest_manifest_that_has_them() {
+    let cases: [(StaticManifest, u8, &[u8]); 5] = [
+        (SMA.with_author("Kite"), 8, b"\xc0\xc0\xa4Kite"),
+        (SMA.with_summary("Fast"), 9, b"\xc0\xc0\xc0\xa4Fast"),
+        (
+            SMA.with_name("SMA").with_author("Kite"),
+            8,
+            b"\xa3SMA\xc0\xa4Kite",
+        ),
+        (
+            SMA.with_icon("line").with_summary("Fast"),
+            9,
+            b"\xc0\xa4line\xc0\xa4Fast",
+        ),
+        (
+            SMA.with_name("SMA")
+                .with_icon("line")
+                .with_author("Kite")
+                .with_summary("Fast"),
+            9,
+            b"\xa3SMA\xa4line\xa4Kite\xa4Fast",
+        ),
+    ];
+    for (manifest, fields, tail) in cases {
+        let mut expected = encode(&SMA);
+        expected[0] = 0x90 + fields;
+        expected.extend_from_slice(tail);
+        let bytes = encode(&manifest);
+        assert_eq!(bytes, expected, "{manifest:?}");
+        assert_eq!(manifest.check(), Ok(()), "{manifest:?}");
+        let decoded = Manifest::decode(&bytes).unwrap();
+        assert_eq!(
+            [
+                decoded.name.as_deref(),
+                decoded.icon.as_deref(),
+                decoded.author.as_deref(),
+                decoded.summary.as_deref(),
+            ],
+            [
+                manifest.name,
+                manifest.icon,
+                manifest.author,
+                manifest.summary,
+            ]
+        );
+    }
+    for last in [8, 9] {
+        let mut nil_last = encode(&SMA);
+        nil_last[0] = 0x90 + last;
+        nil_last.extend(core::iter::repeat_n(0xc0, usize::from(last) - 5));
+        assert_eq!(
+            malformed_at(&nil_last),
+            nil_last.len() - 1,
+            "a manifest of {last} fields that ends in nil has a shorter form"
+        );
+    }
+}
+
+#[test]
+fn an_author_and_a_summary_follow_the_rules_of_a_name_with_their_own_lengths() {
+    let author_at = encode(&SMA).len() + 2;
+    for &(bad, label) in INVALID_DISPLAY_NAMES {
+        let author = SMA.with_author(bad);
+        let message = author.check().unwrap_err();
+        assert!(message.contains("the author"), "{message:?} for {label}");
+        assert_eq!(malformed_at(&encode(&author)), author_at, "{label}");
+        let summary = SMA.with_summary(bad);
+        let message = summary.check().unwrap_err();
+        assert!(message.contains("the summary"), "{message:?} for {label}");
+        assert_eq!(malformed_at(&encode(&summary)), author_at + 1, "{label}");
+    }
+    assert!(valid_author(&"a".repeat(MAX_AUTHOR_LEN)));
+    assert!(!valid_author(&"a".repeat(MAX_AUTHOR_LEN + 1)));
+    assert!(valid_summary(&"a".repeat(MAX_SUMMARY_LEN)));
+    assert!(!valid_summary(&"a".repeat(MAX_SUMMARY_LEN + 1)));
+    assert!(valid_author("Žofie & Søn, 東京"));
+    assert!(valid_summary("Footprint and delta per bar."));
 }
 
 #[test]

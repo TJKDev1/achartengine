@@ -80,7 +80,13 @@ fn exchange(_settings: &Settings) -> Result<Exchange, String> {
     Ok(Exchange::default())
 }
 
-achart_sdk::compute_plugin!(exchange, id = "test.exchange", name = "Test exchange");
+achart_sdk::compute_plugin!(
+    exchange,
+    id = "test.exchange",
+    name = "Test exchange",
+    author = "AChart tests",
+    summary = "Reports its connection and makes a bar in each update",
+);
 
 #[cfg(test)]
 mod tests;

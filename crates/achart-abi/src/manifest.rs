@@ -1,5 +1,5 @@
-//! A plugin's manifest: its id, version, roles and permissions, with an optional display name and
-//! icon, in a custom section of its module (ADR 0012).
+//! A plugin's manifest: its id, version, roles and permissions, with an optional display name,
+//! icon, author and summary, in a custom section of its module (ADR 0012).
 //!
 //! The SDK writes a [`StaticManifest`] into the module at compile time, with
 //! [`StaticManifest::encode`], which runs in `const`. The host reads the section back with
@@ -23,16 +23,21 @@ pub const MAX_ID_LEN: usize = 64;
 /// The longest display name a plugin may have, in UTF-8 bytes.
 pub const MAX_NAME_LEN: usize = 64;
 
-/// How many fields a manifest has without a display name: the ABI version, id, version, roles and
-/// permissions.
+/// The longest author a plugin may name, in UTF-8 bytes.
+pub const MAX_AUTHOR_LEN: usize = 64;
+
+/// The longest summary a plugin may have, in UTF-8 bytes. A sentence of this length in Latin
+/// letters is about 680 pixels wide in the plugin manager, whose card has some 425 for a line, so
+/// it takes two. One in capitals may take three.
+pub const MAX_SUMMARY_LEN: usize = 120;
+
+/// How many fields every manifest has: the ABI version, id, version, roles and permissions.
 const FIELDS: usize = 5;
 
-/// How many fields a manifest has with an optional display name after permissions.
-const FIELDS_WITH_NAME: usize = 6;
-
-/// How many fields a manifest has with an icon. The display name before it is nil if the plugin
-/// declares none.
-const FIELDS_WITH_ICON: usize = 7;
+/// How many optional fields may follow: the display name, icon, author and summary, in the order
+/// the ABI gained them. A manifest ends with the last one it has, and those before it that it
+/// lacks are nil.
+const OPTIONAL_FIELDS: usize = 4;
 
 /// The tags of [`Permission`]'s variants.
 const NET: u64 = 0;
@@ -139,12 +144,16 @@ pub enum Permission {
 }
 
 /// What a manifest is, as a decode error says it.
-const EXPECTED_MANIFEST: &str = "a manifest: an array of 5, 6 or 7";
+const EXPECTED_MANIFEST: &str = "a manifest: an array of 5 to 9";
 /// What a valid id is, as a decode error says it.
 const EXPECTED_ID: &str = "an id: 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'";
 /// What a valid display name is, as a decode error says it.
 const EXPECTED_NAME: &str = "a display name: 1 to 64 bytes, no leading or trailing whitespace, \
      control or invisible format characters, or bare joiners or variation selectors";
+/// What a valid author is, as a decode error says it.
+const EXPECTED_AUTHOR: &str = "an author: 1 to 64 bytes, by the rules of a display name";
+/// What a valid summary is, as a decode error says it.
+const EXPECTED_SUMMARY: &str = "a summary: 1 to 120 bytes, by the rules of a display name";
 /// What a valid icon name is, as a decode error says it.
 const EXPECTED_ICON: &str = "an icon's name: 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'";
 /// What a shell's permissions are, as a decode error says it.
@@ -169,9 +178,29 @@ pub struct Manifest {
     /// declared. It follows [`valid_id`]'s rule. The host doesn't check that the icon exists
     /// (ADR 0012).
     pub icon: Option<String>,
+    /// Who made the plugin, such as `"Kite Labs"`, if declared. This is the plugin's own claim,
+    /// which nothing checks: a trust screen shows it as one (ADR 0059).
+    pub author: Option<String>,
+    /// What the plugin does, in one line, if declared. Like [`author`](Self::author), it is the
+    /// plugin's own claim.
+    pub summary: Option<String>,
 }
 
 impl Manifest {
+    /// A manifest with nothing in it, to fill in the rest of a literal from:
+    /// `Manifest { id, version, roles, permissions, ..Manifest::BLANK }`. On its own it breaks
+    /// the rules [`decode`](Self::decode) applies.
+    pub const BLANK: Self = Self {
+        id: String::new(),
+        version: String::new(),
+        roles: Vec::new(),
+        permissions: Vec::new(),
+        name: None,
+        icon: None,
+        author: None,
+        summary: None,
+    };
+
     /// The plugin's display name, falling back to its [`id`](Self::id) when it declares none.
     #[must_use]
     pub fn display_name(&self) -> &str {
@@ -195,9 +224,10 @@ impl Manifest {
         if abi_version != ABI_VERSION {
             return Err(ManifestError::AbiVersion(abi_version));
         }
-        if !(FIELDS..=FIELDS_WITH_ICON).contains(&fields) {
-            return Err(malformed(EXPECTED_MANIFEST, 0).into());
-        }
+        let optional = fields
+            .checked_sub(FIELDS)
+            .filter(|&optional| optional <= OPTIONAL_FIELDS)
+            .ok_or_else(|| malformed(EXPECTED_MANIFEST, 0))?;
         let at = reader.at();
         let id = reader.str("an id: a str")?;
         if !valid_id(id) {
@@ -214,7 +244,14 @@ impl Manifest {
         if roles.contains(&Role::Shell) && !permissions.is_empty() {
             return Err(malformed(EXPECTED_SHELL_PERMISSIONS, at).into());
         }
-        let (name, icon) = read_name_and_icon(&mut reader, fields)?;
+        let mut optional = OptionalFields {
+            reader: &mut reader,
+            left: optional,
+        };
+        let name = optional.next(EXPECTED_NAME, valid_name)?;
+        let icon = optional.next(EXPECTED_ICON, valid_id)?;
+        let author = optional.next(EXPECTED_AUTHOR, valid_author)?;
+        let summary = optional.next(EXPECTED_SUMMARY, valid_summary)?;
         let manifest = Self {
             id: id.into(),
             version: version.into(),
@@ -222,52 +259,44 @@ impl Manifest {
             permissions,
             name,
             icon,
+            author,
+            summary,
         };
         reader.end()?;
         Ok(manifest)
     }
 }
 
-/// Reads the display name and the icon of a manifest of `fields` fields.
-fn read_name_and_icon(
-    reader: &mut Reader<'_>,
-    fields: usize,
-) -> Result<(Option<String>, Option<String>), DecodeError> {
-    if fields == FIELDS {
-        return Ok((None, None));
-    }
-    let has_icon = fields == FIELDS_WITH_ICON;
-    // A nil name is valid only when an icon follows it.
-    let name = if has_icon && reader.nil() {
-        None
-    } else {
-        Some(read_name(reader)?)
-    };
-    let icon = if has_icon {
-        Some(read_icon(reader)?)
-    } else {
-        None
-    };
-    Ok((name, icon))
+/// The optional strs at the end of a manifest, read in order.
+struct OptionalFields<'r, 'b> {
+    reader: &'r mut Reader<'b>,
+    /// How many of them the manifest still has.
+    left: usize,
 }
 
-fn read_name(reader: &mut Reader<'_>) -> Result<String, DecodeError> {
-    let at = reader.at();
-    let name = reader.str("a display name: a str")?;
-    if !valid_name(name) {
-        return Err(malformed(EXPECTED_NAME, at));
+impl OptionalFields<'_, '_> {
+    /// The next field, which must pass `valid`, or `None` if the manifest has ended or has nil
+    /// there. The last field a manifest has can't be nil, since the encoder writes the shortest
+    /// form.
+    fn next(
+        &mut self,
+        expected: &'static str,
+        valid: fn(&str) -> bool,
+    ) -> Result<Option<String>, DecodeError> {
+        let Some(after) = self.left.checked_sub(1) else {
+            return Ok(None);
+        };
+        self.left = after;
+        if after > 0 && self.reader.nil() {
+            return Ok(None);
+        }
+        let at = self.reader.at();
+        let text = self.reader.str(expected)?;
+        if !valid(text) {
+            return Err(malformed(expected, at));
+        }
+        Ok(Some(text.into()))
     }
-    Ok(name.into())
-}
-
-/// Reads an icon's name, which this host's icon set may not have.
-fn read_icon(reader: &mut Reader<'_>) -> Result<String, DecodeError> {
-    let at = reader.at();
-    let icon = reader.str("an icon's name: a str")?;
-    if !valid_id(icon) {
-        return Err(malformed(EXPECTED_ICON, at));
-    }
-    Ok(icon.into())
 }
 
 /// Reads the roles. A role this host has no number for is [`ManifestError::UnknownRole`]
@@ -423,10 +452,29 @@ pub const fn valid_id(id: &str) -> bool {
 /// whitespace (ADR 0012).
 #[must_use]
 pub const fn valid_name(name: &str) -> bool {
-    if name.is_empty() || name.len() > MAX_NAME_LEN {
+    valid_line(name, MAX_NAME_LEN)
+}
+
+/// Whether `author` is a valid author: 1 to [`MAX_AUTHOR_LEN`] UTF-8 bytes, with the characters
+/// that [`valid_name`] allows (ADR 0012).
+#[must_use]
+pub const fn valid_author(author: &str) -> bool {
+    valid_line(author, MAX_AUTHOR_LEN)
+}
+
+/// Whether `summary` is a valid summary: 1 to [`MAX_SUMMARY_LEN`] UTF-8 bytes, with the characters
+/// that [`valid_name`] allows, so it is one line of text (ADR 0012).
+#[must_use]
+pub const fn valid_summary(summary: &str) -> bool {
+    valid_line(summary, MAX_SUMMARY_LEN)
+}
+
+/// Whether `text` is 1 to `max_len` UTF-8 bytes that follow the rules of [`valid_name`].
+const fn valid_line(text: &str, max_len: usize) -> bool {
+    if text.is_empty() || text.len() > max_len {
         return false;
     }
-    let mut bytes = name.as_bytes();
+    let mut bytes = text.as_bytes();
     let mut first = true;
     let mut trailing_space = false;
     loop {
@@ -447,7 +495,7 @@ pub const fn valid_name(name: &str) -> bool {
             | [0xef, 0xbb, 0xbf, ..]
             | [0xf3, 0xa0, 0x80..=0x81, ..] => return false,
             // Joiners (U+200C..=U+200D) and variation selectors (U+FE00..=U+FE0F) may only follow
-            // a visible character, never stand alone, lead the name, or follow whitespace.
+            // a visible character, never stand alone, lead the text, or follow whitespace.
             [0xe2, 0x80, 0x8c..=0x8d, rest @ ..] | [0xef, 0xb8, 0x80..=0x8f, rest @ ..] => {
                 if first || trailing_space {
                     return false;
@@ -581,9 +629,25 @@ pub struct StaticManifest {
     pub name: Option<&'static str>,
     /// [`Manifest::icon`].
     pub icon: Option<&'static str>,
+    /// [`Manifest::author`].
+    pub author: Option<&'static str>,
+    /// [`Manifest::summary`].
+    pub summary: Option<&'static str>,
 }
 
 impl StaticManifest {
+    /// A manifest with nothing in it, as [`Manifest::BLANK`]. It fails [`check`](Self::check).
+    pub const BLANK: Self = Self {
+        id: "",
+        version: "",
+        roles: &[],
+        permissions: &[],
+        name: None,
+        icon: None,
+        author: None,
+        summary: None,
+    };
+
     /// This manifest with `name` as its display name.
     #[must_use]
     pub const fn with_name(mut self, name: &'static str) -> Self {
@@ -595,6 +659,20 @@ impl StaticManifest {
     #[must_use]
     pub const fn with_icon(mut self, icon: &'static str) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    /// This manifest with `author` as who made the plugin.
+    #[must_use]
+    pub const fn with_author(mut self, author: &'static str) -> Self {
+        self.author = Some(author);
+        self
+    }
+
+    /// This manifest with `summary` as what the plugin does.
+    #[must_use]
+    pub const fn with_summary(mut self, summary: &'static str) -> Self {
+        self.summary = Some(summary);
         self
     }
 
@@ -619,6 +697,16 @@ impl StaticManifest {
             && !valid_id(icon)
         {
             return Err("the icon's name must be 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'");
+        }
+        if let Some(author) = self.author
+            && !valid_author(author)
+        {
+            return Err("the author must be 1 to 64 bytes, by the rules of a display name");
+        }
+        if let Some(summary) = self.summary
+            && !valid_summary(summary)
+        {
+            return Err("the summary must be 1 to 120 bytes, by the rules of a display name");
         }
         if self.version.is_empty() {
             return Err("the version must not be empty");
@@ -676,14 +764,13 @@ impl StaticManifest {
 
     const fn write<const N: usize>(&self) -> ConstWriter<N> {
         let mut writer = ConstWriter::new();
-        let fields = if self.icon.is_some() {
-            FIELDS_WITH_ICON
-        } else if self.name.is_some() {
-            FIELDS_WITH_NAME
-        } else {
-            FIELDS
-        };
-        writer.array(fields);
+        let optional: [Option<&str>; OPTIONAL_FIELDS] =
+            [self.name, self.icon, self.author, self.summary];
+        let mut optional = optional.as_slice();
+        while let [before @ .., None] = optional {
+            optional = before;
+        }
+        writer.array(FIELDS + optional.len());
         writer.uint(ABI_VERSION as u64);
         writer.str(self.id);
         writer.str(self.version);
@@ -699,13 +786,12 @@ impl StaticManifest {
             write_permission(&mut writer, permission);
             permissions = rest;
         }
-        match self.name {
-            Some(name) => writer.str(name),
-            None if self.icon.is_some() => writer.nil(),
-            None => {}
-        }
-        if let Some(icon) = self.icon {
-            writer.str(icon);
+        while let [field, rest @ ..] = optional {
+            match field {
+                Some(text) => writer.str(text),
+                None => writer.nil(),
+            }
+            optional = rest;
         }
         writer
     }

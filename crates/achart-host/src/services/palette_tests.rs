@@ -118,8 +118,7 @@ fn instance_with_net(
         version: "1.0.0".into(),
         roles: vec![Role::Compute],
         permissions: permissions.clone(),
-        name: None,
-        icon: None,
+        ..Manifest::BLANK
     };
     let commands = Commands {
         commands: vec![Command::new("run", "Run")],
@@ -545,8 +544,7 @@ fn a_palette_instance_drops_bus_clipboard_files_and_read_graph_grants() {
         version: "1.0.0".into(),
         roles: vec![Role::Compute],
         permissions: permissions.clone(),
-        name: None,
-        icon: None,
+        ..Manifest::BLANK
     };
     let host = HostServices::new(Logs::new(), Grants::new(&manifest, &permissions)).for_palette();
     let refused = [
@@ -718,8 +716,7 @@ fn a_catalog_and_a_palette_instance_record_their_refusals_and_a_node_does_not() 
         version: "1.0.0".into(),
         roles: vec![Role::Compute],
         permissions: vec![Permission::Storage],
-        name: None,
-        icon: None,
+        ..Manifest::BLANK
     };
     for (kind, recorded) in [
         (Instance::Node, false),

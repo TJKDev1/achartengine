@@ -61,8 +61,7 @@ fn services(catalog: bool) -> HostServices {
         version: "1.0.0".into(),
         roles: vec![Role::Compute],
         permissions: Vec::new(),
-        name: None,
-        icon: None,
+        ..Manifest::BLANK
     };
     let services = HostServices::new(Logs::new(), Grants::new(&manifest, &[]));
     if catalog {
@@ -505,8 +504,7 @@ fn catalog_logs_carry_the_step_time_during_update_and_none_during_open() {
         version: "1.0.0".into(),
         roles: vec![Role::Compute],
         permissions: Vec::new(),
-        name: None,
-        icon: None,
+        ..Manifest::BLANK
     };
     let logs = Logs::new();
     let services = HostServices::new(logs.clone(), Grants::new(&manifest, &[])).for_catalog();

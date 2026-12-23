@@ -684,8 +684,7 @@ mod tests {
             version: "1".to_owned(),
             roles: vec![Role::Compute],
             permissions,
-            name: None,
-            icon: None,
+            ..Manifest::BLANK
         };
         let cases = [
             (vec![Permission::Secrets(Vec::new())], true, "secrets"),

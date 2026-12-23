@@ -32,8 +32,7 @@ fn grants(names: &[&str]) -> GrantCheck<'static> {
         version: "1.0.0".into(),
         roles: vec![Role::Compute],
         permissions: vec![secrets.clone()],
-        name: None,
-        icon: None,
+        ..Manifest::BLANK
     };
     GrantCheck::from(&*Box::leak(Box::new(Grants::new(&manifest, &[secrets]))))
 }

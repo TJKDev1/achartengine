@@ -128,6 +128,7 @@ fn a_tool_with_an_icon_this_host_lacks_loads_and_keeps_its_name() {
         permissions: &[],
         name: Some("Newer"),
         icon: Some("from-a-newer-set"),
+        ..StaticManifest::BLANK
     };
     const BYTES: Result<[u8; NEWER.encoded_len()], &str> = NEWER.encode();
     let trendline = wasm("achart-plugin-trendline");
