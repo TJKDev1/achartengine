@@ -1,8 +1,8 @@
 //! Native text shaped with harfrust and drawn into coverage masks with zeno (ADR 0007).
 //!
-//! [`PreparedFont`] measures and draws one font instance. Both native frontends use the
-//! built-in [`Inter`] until they take fonts from the app (#87). The wgpu frontend copies
-//! masks into its glyph atlas and `achart-render-cpu` blends them into its pixmap.
+//! [`PreparedFont`] measures and draws one font instance. Both native frontends draw from
+//! a [`FontRegistry`], which starts with the built-in [`Inter`] faces and takes the app's fonts
+//! too. The wgpu frontend copies masks into its glyph atlas and `achart-render-cpu` blends them into its pixmap.
 //! Plugins never ship fonts (DESIGN §4.2).
 
 #[cfg(test)]
@@ -30,6 +30,9 @@ use shape::PreparedFace;
 /// The built-in Inter Regular face.
 const INTER: &[u8] = include_bytes!("../fonts/Inter-Regular.ttf");
 
+/// The built-in Inter SemiBold face, from the same release.
+const INTER_SEMIBOLD: &[u8] = include_bytes!("../fonts/Inter-SemiBold.ttf");
+
 /// How many positions a glyph can start at between two whole pixels. Each position is drawn
 /// on its own, so the spacing follows the font. Snapping every glyph to a whole pixel would
 /// leave uneven gaps in small text.
@@ -40,7 +43,7 @@ pub const SUBPIXEL_STEPS: u8 = 4;
 /// gigabytes at the sizes a broken draw list can ask for.
 pub const MAX_SIZE: f32 = 1024.0;
 
-/// Inter Regular, ready to shape, measure and draw.
+/// A built-in Inter face, Regular or SemiBold, ready to shape, measure and draw.
 #[derive(Clone)]
 pub struct Inter {
     font: &'static PreparedFont,
@@ -59,6 +62,9 @@ pub struct FontId(u64);
 
 impl FontId {
     const INTER: Self = Self(0);
+    const INTER_SEMIBOLD: Self = Self(1);
+    /// The id of the first font that isn't built in.
+    const FIRST_SUPPLIED: u64 = 2;
 }
 
 impl fmt::Debug for PreparedFont {
@@ -105,12 +111,19 @@ impl Inter {
     /// tests rule out.
     #[must_use]
     pub fn new() -> Option<Self> {
-        static FONT: LazyLock<Option<PreparedFont>> = LazyLock::new(|| {
-            Some(PreparedFont {
-                face: Arc::new(PreparedFace::new(Font::new(INTER, 0)?)),
-                id: FontId::INTER,
-            })
-        });
+        static FONT: LazyLock<Option<PreparedFont>> =
+            LazyLock::new(|| PreparedFont::built_in(INTER, FontId::INTER));
+        Some(Self {
+            font: FONT.as_ref()?,
+        })
+    }
+
+    /// Inter SemiBold, weight 600. `None` only if the file built into the crate isn't a font,
+    /// which the tests rule out.
+    #[must_use]
+    pub fn semibold() -> Option<Self> {
+        static FONT: LazyLock<Option<PreparedFont>> =
+            LazyLock::new(|| PreparedFont::built_in(INTER_SEMIBOLD, FontId::INTER_SEMIBOLD));
         Some(Self {
             font: FONT.as_ref()?,
         })
@@ -122,19 +135,19 @@ impl Inter {
         self.font
     }
 
-    /// Places glyphs in Inter Regular. See [`PreparedFont::place`] for units and limits.
+    /// Places glyphs in this face. See [`PreparedFont::place`] for units and limits.
     #[must_use]
     pub fn place(&self, origin: Point, content: &str, size: f32) -> Vec<PlacedGlyph> {
         self.font.place(origin, content, size)
     }
 
-    /// Draws an Inter Regular glyph as described by [`PreparedFont::draw`].
+    /// Draws a glyph of this face as described by [`PreparedFont::draw`].
     #[must_use]
     pub fn draw(&self, key: GlyphKey) -> Option<GlyphMask> {
         self.font.draw(key)
     }
 
-    /// Measures a run in Inter Regular. See [`PreparedFont::measure`] for units and limits.
+    /// Measures a run in this face. See [`PreparedFont::measure`] for units and limits.
     #[must_use]
     pub fn measure(&self, run: &Run<'_>, scale: f64) -> Metrics {
         self.font.measure(run, scale)
@@ -142,13 +155,20 @@ impl Inter {
 }
 
 impl PreparedFont {
+    fn built_in(bytes: &'static [u8], id: FontId) -> Option<Self> {
+        Some(Self {
+            face: Arc::new(PreparedFace::new(Font::new(bytes, 0)?)),
+            id,
+        })
+    }
+
     /// Prepares an owned font, such as one returned by `system::Face::load`.
     ///
     /// Each call assigns a fresh [`FontId`], even for the same font bytes. Prepare once
     /// per face and variation setting, then clone to share plans and cache entries.
     #[must_use]
     pub fn new(font: Font) -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(1);
+        static NEXT: AtomicU64 = AtomicU64::new(FontId::FIRST_SUPPLIED);
         Self {
             face: Arc::new(PreparedFace::new(font)),
             id: FontId(NEXT.fetch_add(1, Ordering::Relaxed)),
@@ -189,7 +209,7 @@ impl PreparedFont {
 
     /// The coverage mask of the glyph `key` names. `None` for a glyph with no ink, such as a
     /// space, or one the font can't draw. Use the same instance that placed the glyph.
-    /// Only bundled Inter uses automatic hinting, at 10, 11 and 12 device pixels per em.
+    /// Only the built-in Inter faces use automatic hinting, at 10, 11 and 12 device pixels per em.
     /// Invalid sizes and masks wider or taller than 4096 pixels return `None`.
     #[must_use]
     pub fn draw(&self, key: GlyphKey) -> Option<GlyphMask> {
@@ -319,9 +339,38 @@ mod tests {
     }
 
     #[test]
-    fn the_built_in_font_loads() {
+    fn the_built_in_fonts_load() {
         assert!(Inter::new().is_some(), "Inter Regular is a font");
+        assert!(Inter::semibold().is_some(), "Inter SemiBold is a font");
         assert_eq!(format!("{:?}", inter()), "Inter { .. }");
+    }
+
+    #[test]
+    fn semibold_draws_and_measures_wider_than_regular_on_the_same_line() {
+        let semibold = Inter::semibold().unwrap();
+        assert_ne!(semibold.prepared().id(), inter().prepared().id());
+        let run = Run {
+            content: "Settings",
+            size: 20.0,
+            font: FontToken::Ui.into(),
+            weight: WeightToken::Strong.into(),
+        };
+        let semibold_line = semibold.measure(&run, 1.0);
+        let regular_line = inter().measure(&run, 1.0);
+        assert!(
+            semibold_line.advance > regular_line.advance,
+            "{semibold_line:?} {regular_line:?}"
+        );
+        assert_eq!(semibold_line.ascent, regular_line.ascent, "ascent");
+        assert_eq!(semibold_line.descent, regular_line.descent, "descent");
+
+        // A stem is thicker in SemiBold, so its mask has more ink.
+        let ink = |face: &Inter| {
+            let placed = face.place(Point::new(0.0, 0.0), "l", 20.0);
+            let mask = face.draw(placed[0].key).unwrap();
+            mask.coverage.into_iter().map(u32::from).sum::<u32>()
+        };
+        assert!(ink(&semibold) > ink(&inter()));
     }
 
     #[test]
@@ -336,6 +385,7 @@ mod tests {
         let prepare = || PreparedFont::new(Font::new(INTER, 0).unwrap());
         let font = prepare();
         assert_ne!(font.id(), inter().prepared().id());
+        assert_ne!(font.id(), Inter::semibold().unwrap().prepared().id());
         assert_ne!(font.id(), prepare().id());
         assert_eq!(font.id(), font.clone().id());
         assert_eq!(

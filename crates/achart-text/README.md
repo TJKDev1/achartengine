@@ -8,15 +8,18 @@ with [zeno](https://crates.io/crates/zeno) (ADR 0007).
 into a pixmap. Both place glyphs and measure runs through this crate, so a draw list's text lands
 on the same pixels in each.
 
-Use `Inter::new()` for bundled Inter Regular. For a font file, pass its bytes to
-`PreparedFont::from_bytes(bytes, index)` with the face index in a collection or 0 for a
-single font. For an owned `skrifa::Font`, including one
+Use `Inter::new()` for bundled Inter Regular and `Inter::semibold()` for Inter SemiBold. For
+a font file, pass its bytes to `PreparedFont::from_bytes(bytes, index)` with the face index in
+a collection or 0 for a single font. For an owned `skrifa::Font`, including one
 from `system::Face::load` with the `system-fonts` feature, call `PreparedFont::new(font)`.
 Use the same instance for `measure`, `place` and `draw`. Clones share shaping plans and
 a `FontId`. Cache masks by `(font.id(), glyph.key)` across fonts. `Inter::prepared()` gives
-the bundled instance, the only one hinted at 10, 11 and 12 device pixels per em.
+the bundled instance. Only the two bundled faces are hinted, at 10, 11 and 12 device pixels
+per em.
 
-`FontRegistry::new()` starts with Inter Regular as `ui`. Register each prepared font with
+`FontRegistry::new()` starts with the family `Inter` as `ui`: Regular at weight 400 and SemiBold
+at 600. A theme that asks for another weight gets the closest face by CSS's rules, so 500 draws
+in Regular and 700 in SemiBold. Register each prepared font with
 its family name, weight and `achart_draw::theme::GenericFamily`. For the font and weight on
 `Command::Text`, call
 `registry.select(theme.families(&font), theme.weight(weight))`. The selection lists
@@ -46,5 +49,17 @@ Reuse the catalog to keep cached faces or discover a new one to pick up file cha
 
 For a single selection at setup, `select_with_system` consults the supplied catalog
 directly. Both setup methods can read font files. `select` never reads files.
+
+## Bundled fonts
+
+Both faces are unmodified files from `extras/ttf/` in
+[Inter 4.1](https://github.com/rsms/inter/releases/tag/v4.1)'s `Inter-4.1.zip` (SHA-256
+`9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e`). They have the same glyphs,
+OpenType features and line metrics.
+
+| File | Bytes | SHA-256 |
+|------|-------|---------|
+| `Inter-Regular.ttf` | 411,640 | `40d692fce188e4471e2b3cba937be967878f631ad3ebbbdcd587687c7ebe0c82` |
+| `Inter-SemiBold.ttf` | 419,744 | `78a843fade9d4612a5567302fb595b56976eb5fcebf4fea5a5912d638bafcde3` |
 
 Inter is under the SIL Open Font License 1.1; its license is in `fonts/`.

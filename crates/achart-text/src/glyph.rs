@@ -24,7 +24,7 @@ pub struct GlyphMask {
 /// right of a whole pixel. `None` for a glyph with no ink, such as a space, or one the font
 /// can't draw.
 ///
-/// Only bundled Inter is hinted, at the device sizes chosen in ADR 0007.
+/// Only the built-in Inter faces are hinted, at the device sizes chosen in ADR 0007.
 pub(crate) fn draw(
     instance: &PreparedFont,
     glyph: GlyphId,
@@ -33,7 +33,7 @@ pub(crate) fn draw(
 ) -> Option<GlyphMask> {
     let font = instance.face.font();
     let scaler = match size {
-        10.0 | 11.0 | 12.0 if instance.id() == FontId::INTER => {
+        10.0 | 11.0 | 12.0 if [FontId::INTER, FontId::INTER_SEMIBOLD].contains(&instance.id()) => {
             let options = HintOptions::auto().with_preserve_linear_metrics(true);
             ScalerFont::hinted(font.clone(), size, options)
         }
@@ -117,7 +117,7 @@ impl PathSink for Path {
 #[cfg(test)]
 mod tests {
     use super::{GlyphMask, Path, draw, draw_outline, fill};
-    use crate::{GlyphKey, INTER, Inter};
+    use crate::{GlyphKey, INTER, INTER_SEMIBOLD, Inter};
     use achart_draw::Point;
     use skrifa::{Font, GlyphId, PathSink, ScalerFont};
     use zeno::{Command as PathCommand, Point as PathPoint};
@@ -143,8 +143,14 @@ mod tests {
     }
 
     #[test]
-    fn only_bundled_inter_hints_digits_at_selected_device_sizes() {
-        let font = font();
+    fn only_the_built_in_faces_hint_digits_at_selected_device_sizes() {
+        hints_only_the_built_in_face(INTER, inter());
+        hints_only_the_built_in_face(INTER_SEMIBOLD, Inter::semibold().unwrap().prepared());
+    }
+
+    /// Checks that `built_in` hints a zero and that an app's copy of its `bytes` doesn't.
+    fn hints_only_the_built_in_face(bytes: &'static [u8], built_in: &super::PreparedFont) {
+        let font = Font::new(bytes, 0).unwrap();
         let supplied = super::PreparedFont::new(font.clone());
         let zero = glyph_id('0');
         for size in [9.0, 10.0, 10.5, 11.0, 11.75, 12.0, 13.0, 24.0] {
@@ -155,7 +161,7 @@ mod tests {
                 unhinted,
                 "{size} px"
             );
-            let actual = draw(inter(), zero, size, 0.25).unwrap();
+            let actual = draw(built_in, zero, size, 0.25).unwrap();
             let hinted = [10.0, 11.0, 12.0].contains(&size);
             assert_eq!(actual != unhinted, hinted, "{size} px");
         }

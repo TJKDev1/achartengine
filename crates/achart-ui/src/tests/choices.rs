@@ -101,6 +101,42 @@ fn a_segmented_control_chooses_on_a_press_or_the_arrows() {
 }
 
 #[test]
+fn options_stay_in_place_when_the_choice_is_wider() {
+    let mut panel = form_panel();
+    // A label's two characters are 6 wide each, or 7 when chosen. An option leaves room for 14
+    // and has 8 on each side, so it is 30 wide.
+    panel.measure.selected_extra.set(1.0);
+    let labels = |panel: &mut Panel<super::Form>| {
+        let commands = panel.view().commands;
+        let chosen = filled(&commands, ColorToken::SelectedOption);
+        let starts: Vec<f32> = flat(&commands)
+            .into_iter()
+            .filter_map(|command| {
+                if let Command::Text {
+                    origin, content, ..
+                } = command
+                    && ["1m", "1h", "1D"].contains(&content.as_str())
+                {
+                    Some(origin.x)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        (chosen, starts)
+    };
+    let first = (vec![rect(0.0, 76.0, 30.0, 20.0)], vec![8.0, 39.0, 69.0]);
+    assert_eq!(labels(&mut panel), first, "a regular label is centred");
+    panel.input(&press(40.0, 80.0));
+    let second = (vec![rect(30.0, 76.0, 30.0, 20.0)], vec![9.0, 38.0, 69.0]);
+    assert_eq!(
+        labels(&mut panel),
+        second,
+        "the options stay and the labels are centred again"
+    );
+}
+
+#[test]
 fn an_underline_marks_the_chosen_option_when_the_theme_asks() {
     let mut panel = form_panel();
     assert!(filled(&panel.view().commands, ColorToken::SelectedOptionUnderline).is_empty());

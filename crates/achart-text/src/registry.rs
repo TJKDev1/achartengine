@@ -31,9 +31,9 @@ pub struct FontSelection {
 }
 
 impl FontRegistry {
-    /// Starts with Inter Regular registered as `ui` at weight 400.
+    /// Starts with Inter Regular at weight 400 and Inter SemiBold at 600, both as `ui`.
     ///
-    /// Returns `None` only if the bundled font cannot be opened.
+    /// Returns `None` only if a built-in font cannot be opened.
     #[must_use]
     pub fn new() -> Option<Self> {
         let mut registry = Self {
@@ -41,19 +41,16 @@ impl FontRegistry {
             #[cfg(all(feature = "system-fonts", not(target_family = "wasm")))]
             system: BTreeMap::new(),
         };
-        registry.register(
-            "Inter",
-            400,
-            GenericFamily::Ui,
-            Inter::new()?.prepared().clone(),
-        );
+        for (weight, face) in [(400, Inter::new()?), (600, Inter::semibold()?)] {
+            registry.register("Inter", weight, GenericFamily::Ui, face.prepared().clone());
+        }
         Some(registry)
     }
 
     /// Adds one prepared instance. Family names compare in Unicode lowercase.
     ///
     /// Use the face’s numeric weight (400 for regular). Weights are not rounded or clamped.
-    /// Earlier registrations win ties, including the built-in Inter at weight 400.
+    /// Earlier registrations win ties, including the built-in Inter at weights 400 and 600.
     pub fn register(
         &mut self,
         family: &str,
@@ -265,8 +262,9 @@ mod tests {
             [
                 bold.id(),
                 other.id(),
-                FontId::INTER,
+                FontId::INTER_SEMIBOLD,
                 serif.id(),
+                FontId::INTER,
                 light.id(),
                 tied.id()
             ]
@@ -290,7 +288,13 @@ mod tests {
         assert!(selected.missing_families().is_empty());
         assert_eq!(
             ids(&selected),
-            [bold.id(), FontId::INTER, regular.id(), tied.id()]
+            [
+                bold.id(),
+                FontId::INTER_SEMIBOLD,
+                FontId::INTER,
+                regular.id(),
+                tied.id()
+            ]
         );
     }
 
@@ -306,11 +310,23 @@ mod tests {
         let families = ["ui".into()];
         assert_eq!(
             ids(&registry.select(&families, 400)),
-            [FontId::INTER, regular.id(), other.id(), bold.id()]
+            [
+                FontId::INTER,
+                regular.id(),
+                other.id(),
+                FontId::INTER_SEMIBOLD,
+                bold.id()
+            ]
         );
         assert_eq!(
             ids(&registry.select(&families, 600)),
-            [FontId::INTER, bold.id(), other.id(), regular.id()]
+            [
+                FontId::INTER_SEMIBOLD,
+                bold.id(),
+                other.id(),
+                FontId::INTER,
+                regular.id()
+            ]
         );
     }
 
@@ -328,6 +344,34 @@ mod tests {
             400,
         );
         assert_eq!(selected.missing_families(), ["mono", "Unknown", "serif"]);
-        assert_eq!(ids(&selected), [FontId::INTER]);
+        assert_eq!(ids(&selected), [FontId::INTER, FontId::INTER_SEMIBOLD]);
+    }
+
+    #[test]
+    fn any_weight_draws_in_the_closest_built_in_face() {
+        let registry = FontRegistry::new().unwrap();
+        for (weight, face) in [
+            (100, FontId::INTER),
+            (400, FontId::INTER),
+            (500, FontId::INTER),
+            (501, FontId::INTER_SEMIBOLD),
+            (600, FontId::INTER_SEMIBOLD),
+            (900, FontId::INTER_SEMIBOLD),
+        ] {
+            for family in ["Inter", "ui", "Unknown"] {
+                let selected = registry.select(&[family.into()], weight);
+                assert_eq!(ids(&selected).first(), Some(&face), "{family} at {weight}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_app_can_add_other_weights_of_inter() {
+        let mut registry = FontRegistry::new().unwrap();
+        let bold = instance();
+        registry.register("Inter", 700, GenericFamily::Ui, bold.clone());
+        let first = |weight| ids(&registry.select(&["ui".into()], weight))[0];
+        assert_eq!(first(700), bold.id());
+        assert_eq!(first(600), FontId::INTER_SEMIBOLD);
     }
 }

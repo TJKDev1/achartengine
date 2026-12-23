@@ -7,13 +7,13 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::Cell;
 
-use achart_draw::Point;
 use achart_draw::input::{
     Button, Input, Key as KeyName, KeyEvent, KeyState, Modifiers, NamedKey, PointerAction,
     PointerEvent, TextEvent, TouchEvent, TouchPhase, WheelDelta, WheelEvent,
 };
 use achart_draw::text::{Boundary, Measure, Metrics, Run};
-use achart_draw::theme::Lengths;
+use achart_draw::theme::{Lengths, WeightToken};
+use achart_draw::{Point, Weight};
 
 use crate::{Area, Frame, Key, Response, Ui, Widget};
 
@@ -27,12 +27,17 @@ pub(crate) struct HalfEm {
     pub(crate) runs: Cell<usize>,
     /// What [`Measure::generation`] gives, which a test moves on as a font change would.
     pub(crate) generation: Cell<u64>,
+    /// How much wider a character is in `weight.selected`, in pixels.
+    pub(crate) selected_extra: Cell<f32>,
 }
 
 impl Measure for HalfEm {
     fn measure(&self, run: &Run<'_>) -> Metrics {
         self.runs.set(self.runs.get() + 1);
-        let width = run.size / 2.0;
+        let mut width = run.size / 2.0;
+        if run.weight == Weight::Token(WeightToken::Selected) {
+            width += self.selected_extra.get();
+        }
         let mut boundaries = Vec::new();
         let mut x = 0.0;
         for (offset, _) in run.content.char_indices() {

@@ -607,10 +607,10 @@ fn a_shadow_darkens_under_and_around_a_surface_and_fades_out() {
     assert!(image == draw(&[shadow], 160, 160), "deterministic");
 }
 
-/// Gives Inter a format 12 character map with one entry: 'i' draws a zero.
-/// A following '0' has to come from the fallback face.
+/// Gives Inter SemiBold a format 12 character map with one entry: 'i' draws a zero.
+/// A following '0' has to come from the fallback face, which is the built-in SemiBold at 800.
 fn zero_for_i() -> achart_text::PreparedFont {
-    let mut bytes = include_bytes!("../../achart-text/fonts/Inter-Regular.ttf").to_vec();
+    let mut bytes = include_bytes!("../../achart-text/fonts/Inter-SemiBold.ttf").to_vec();
     // The table directory follows the 12-byte header, one 16-byte record per table.
     let record = bytes[12..]
         .chunks_exact(16)
@@ -618,7 +618,9 @@ fn zero_for_i() -> achart_text::PreparedFont {
         .unwrap();
     // Bytes 8 to 11 give the table offset from the start of the font.
     let offset = u32::from_be_bytes(record[8..12].try_into().unwrap()) as usize;
-    let zero = Inter::new().unwrap().place(Point::new(0.0, 0.0), "0", 20.0)[0]
+    let zero = Inter::semibold()
+        .unwrap()
+        .place(Point::new(0.0, 0.0), "0", 20.0)[0]
         .key
         .glyph;
     let i = u32::from('i');

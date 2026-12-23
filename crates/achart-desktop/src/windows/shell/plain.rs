@@ -1086,10 +1086,15 @@ impl BarMetrics {
         self.text_w(label, measure) + 2.0 * self.pad_x
     }
 
+    /// The width `achart-ui` gives a segmented control, whose options each have room for their
+    /// label in `weight.selected`.
     fn segmented_w(self, options: &[Cow<'_, str>], measure: &dyn Measure) -> f32 {
+        let selected_w = |option| {
+            measure_in_weight(option, self.text_size, WeightToken::Selected, measure).advance
+        };
         options
             .iter()
-            .map(|opt| self.text_w(opt, measure) + 2.0 * self.pad_x)
+            .map(|opt| self.text_w(opt, measure).max(selected_w(opt)) + 2.0 * self.pad_x)
             .sum()
     }
 
@@ -1448,11 +1453,20 @@ fn panel_tab_label(host: &Host, node: NodeId) -> String {
 }
 
 fn measure_ui_text(content: &str, size: f32, measure: &dyn Measure) -> Metrics {
+    measure_in_weight(content, size, WeightToken::Text, measure)
+}
+
+fn measure_in_weight(
+    content: &str,
+    size: f32,
+    weight: WeightToken,
+    measure: &dyn Measure,
+) -> Metrics {
     measure.measure(&Run {
         content,
         size,
         font: Font::Token(FontToken::Ui),
-        weight: Weight::Token(WeightToken::Text),
+        weight: Weight::Token(weight),
     })
 }
 
@@ -1949,6 +1963,51 @@ mod tests {
             show_recovery: recovery_return.0,
             show_return: recovery_return.1,
         }
+    }
+
+    #[test]
+    fn the_planned_tabs_are_as_wide_as_the_ones_drawn() {
+        use achart_ui::{Axis, Choices, Gap, Stack};
+
+        let measure = crate::trust::tests::measure();
+        let lengths = Lengths::default();
+        let options: Vec<Cow<'_, str>> = ["Charts", "Watchlist", "Strategy tester"]
+            .map(Cow::Borrowed)
+            .to_vec();
+        let planned = BarMetrics::of(&lengths, bar_line_height(&lengths, measure))
+            .segmented_w(&options, measure);
+
+        let tabs = Widget::<()>::Segmented(Choices {
+            key: TABS_KEY,
+            options,
+            selected: 0,
+            label: Cow::Borrowed("Tabs"),
+            on_select: None,
+        });
+        let row = Widget::Stack(Stack {
+            axis: Axis::Row,
+            gap: Gap::None,
+            padding: Gap::None,
+            children: vec![tabs, Widget::Fill],
+        });
+        let mut ui = Ui::new();
+        ui.set_semantic_tree(true);
+        let area = UiArea {
+            width: 800.0,
+            height: 40.0,
+            focused: false,
+        };
+        let frame = ui.view(&row, area, &lengths, measure);
+        let mut nodes = vec![frame.semantic.unwrap()];
+        while let Some(node) = nodes.pop() {
+            if node.id == TABS_KEY.0 {
+                let drawn = node.rect.width;
+                assert!((drawn - planned).abs() < 0.01, "{drawn} for {planned}");
+                return;
+            }
+            nodes.extend(node.children);
+        }
+        panic!("no tabs drawn");
     }
 
     #[test]

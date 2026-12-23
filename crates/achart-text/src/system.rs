@@ -400,12 +400,16 @@ mod tests {
             ],
         );
         let names = ["échantillon".into()];
-        for (request, matched) in [(450, 400), (600, 700)] {
+        for (request, matched, built_in) in [
+            (450, 400, [FontId::INTER, FontId::INTER_SEMIBOLD]),
+            (600, 700, [FontId::INTER_SEMIBOLD, FontId::INTER]),
+        ] {
             let selected = snapshot.select(&names, request);
             assert!(selected.missing_families().is_empty());
             let expected = catalog.prepared("Example", matched).unwrap();
             let ids: Vec<_> = selected.fonts().iter().map(PreparedFont::id).collect();
-            assert_eq!(ids, [expected.id(), FontId::INTER]);
+            assert_eq!(ids[0], expected.id());
+            assert_eq!(ids[1..], built_in);
         }
         for (name, weight) in [
             ("échantillon", 400),
@@ -416,7 +420,7 @@ mod tests {
         ] {
             let selected = snapshot.select(&[name.into()], weight);
             assert_eq!(selected.missing_families(), [name]);
-            assert_eq!(selected.fonts().len(), 1);
+            assert_eq!(selected.fonts().len(), 2, "only the built-in faces");
             assert_eq!(selected.fonts().first().unwrap().id(), FontId::INTER);
         }
         let app = PreparedFont::new(Font::new(INTER, 0).unwrap());
@@ -458,7 +462,7 @@ mod tests {
         ] {
             assert_eq!(selected.missing_families(), ["Xnter"]);
             let ids: Vec<_> = selected.fonts().iter().map(PreparedFont::id).collect();
-            assert_eq!(ids, [app.id(), FontId::INTER]);
+            assert_eq!(ids, [app.id(), FontId::INTER_SEMIBOLD, FontId::INTER]);
         }
         let installed = catalog.prepared("Xnter", 600).unwrap().id();
         drop(catalog);

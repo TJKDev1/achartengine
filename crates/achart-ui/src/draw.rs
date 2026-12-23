@@ -916,7 +916,6 @@ impl Painter<'_, '_> {
     fn segmented<M>(&mut self, choices: &Choices<'_, M>, rect: Rect, widths: &[f32]) {
         let enabled = choices.on_select.is_some();
         self.control_fill(ColorToken::Track, rect, Corners::All);
-        let pad = self.ctx.pad_x();
         let hovered = self.look.hovered(choices.key);
         let mut x = rect.x;
         for (i, (option, &width)) in choices.options.iter().zip(widths).enumerate() {
@@ -932,12 +931,8 @@ impl Painter<'_, '_> {
                 option_rect,
                 corners,
             );
-            self.label(
-                option,
-                option_rect,
-                pad,
-                (self.text_color(enabled), WeightToken::Text),
-            );
+            let ink = (self.text_color(enabled), WeightToken::Text);
+            self.centred_label(option, option_rect, ink);
         }
         self.ring(choices.key, rect, Corners::All);
     }
@@ -954,10 +949,10 @@ impl Painter<'_, '_> {
         } else {
             ColorToken::TextFaint
         };
-        let pad = self.ctx.pad_x();
-        self.label(option, rect, pad, (text, WeightToken::Selected));
+        self.centred_label(option, rect, (text, WeightToken::Selected));
         let underline = self.ctx.length(LengthToken::SelectedOptionUnderlineWidth);
         if underline > 0.0 {
+            let pad = self.ctx.pad_x();
             let line = self.ctx.line_height();
             let bar = Rect {
                 x: rect.x + pad,
@@ -1635,6 +1630,15 @@ impl Painter<'_, '_> {
         let origin = Point::new(rect.x + indent, top + metrics.ascent);
         let size = self.ctx.length(LengthToken::TextMd);
         self.push(text_command(content, origin, size, (color, weight)));
+    }
+
+    /// `content` on one line in the middle of `rect`.
+    fn centred_label(&mut self, content: &str, rect: Rect, (color, weight): Ink) {
+        let advance = self
+            .ctx
+            .measure_run(content, LengthToken::TextMd, weight)
+            .advance;
+        self.label(content, rect, (rect.width - advance) / 2.0, (color, weight));
     }
 
     /// A row's text in its ink, then its hint, smaller and muted.
