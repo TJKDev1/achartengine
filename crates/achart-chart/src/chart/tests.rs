@@ -3426,6 +3426,17 @@ fn a_preview_of_the_same_indicator_leaves_the_rows_of_the_first_as_they_were() {
 }
 
 #[test]
+fn another_nodes_row_doesnt_count_even_if_its_label_differs() {
+    let mut harness = macd_lines(&["close"]);
+    add_same_indicator(&mut harness, &["high"]);
+    assert_eq!(
+        legend_contents(&mut harness),
+        ["MACD", "9", "103", "MACD", "9", "105"],
+        "each row is the only one of its node"
+    );
+}
+
+#[test]
 fn a_column_drawn_twice_has_no_label_because_both_rows_would_have_the_same() {
     let mut harness = macd_lines(&["close", "close"]);
     assert_eq!(
