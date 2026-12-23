@@ -1,17 +1,17 @@
 use achart_abi::settings_schema::FieldKind;
-use achart_abi::{Setting, Settings};
+use achart_abi::{Setting, Settings, SettingsCodec};
 use achart_chart::testing::leaves;
 use achart_draw::input::{
     Button, Input, Key as KeyName, KeyEvent, KeyState, Modifiers, NamedKey, PointerAction,
     PointerEvent, TextEvent, TouchEvent, TouchPhase,
 };
-use achart_draw::theme::Theme;
+use achart_draw::theme::{ColorToken, Theme};
 use achart_draw::{Command, Paint, Point, Rect};
 use achart_ui::Key;
 
-use super::{Colours, HEX, Picker, read, tile};
-use crate::form::tests::{App, control, plain, texts, window};
-use crate::form::{FormContext, FormEdit};
+use super::{Colours, HEX, Picker, hex, read, tile};
+use crate::form::tests::{App, control, layer_form, plain, schema, texts, window};
+use crate::form::{FormContext, FormEdit, SettingsScreen};
 use crate::trust::tests::measure;
 
 /// An app whose colour is `value`, with its picker open. The field's default is `#2962ff`.
@@ -30,6 +30,7 @@ fn open(value: &str) -> App {
 const COLOURS: Colours<'static> = Colours {
     value: "{color.up}",
     default: "{color.up}",
+    held: true,
 };
 
 fn focus(app: &App) -> Option<Key> {
@@ -126,6 +127,7 @@ fn a_default_that_is_a_series_colour_is_offered_once() {
     let colours = |default| Colours {
         value: "#123456",
         default,
+        held: true,
     };
     assert_eq!(colours("{color.series-2}").offered().len(), 8);
     let offered = colours("{color.up}").offered();
@@ -381,4 +383,79 @@ fn a_finger_still_down_when_a_key_opens_the_picker_is_forgotten() {
     app.input(&touch(2, TouchPhase::Started, bands));
     app.input(&touch(2, TouchPhase::Ended, bands));
     assert_eq!(app.edits.len(), 1, "another finger works: {:?}", app.edits);
+}
+
+/// What Enter on the colour in use, and then on its hex value typed again, set in the form of
+/// `context`.
+fn confirmed(context: &FormContext<'_>, hex: &str) -> [Vec<FormEdit>; 2] {
+    let theme = Theme::default();
+    let key = |named| {
+        Input::Key(KeyEvent {
+            key: KeyName::Named(named),
+            unmodified: KeyName::Named(named),
+            state: KeyState::Pressed,
+            modifiers: Modifiers::default(),
+        })
+    };
+    let run = |typed: Option<&str>| {
+        let mut screen = SettingsScreen::new();
+        screen.draw(context, &theme, window(), measure());
+        screen.ui.set_focus(Some(control("colour")));
+        screen.input(context, &key(NamedKey::Enter), &theme, measure());
+        assert!(screen.picker.is_some());
+        screen.draw(context, &theme, window(), measure());
+        if let Some(typed) = typed {
+            screen.input(context, &key(NamedKey::Tab), &theme, measure());
+            screen.text(context, &TextEvent::Commit(typed.into()), &theme, measure());
+        }
+        screen
+            .input(context, &key(NamedKey::Enter), &theme, measure())
+            .edits
+    };
+    [run(None), run(Some(hex))]
+}
+
+#[test]
+fn the_colour_shown_can_be_set_in_a_layer_that_does_not_hold_it() {
+    let schema = schema();
+    let form_of = |layers: [Settings; 2], target| {
+        let values: Vec<Vec<u8>> = layers
+            .iter()
+            .map(|values| values.encode().expect("encodes"))
+            .collect();
+        layer_form(&schema, &values, target)
+    };
+    // On offer, so that Enter picks it, and set as the theme's colour even when its hex is typed.
+    let orange = || Settings::new().with("colour", "{color.series-3}");
+    let digits = hex(Theme::default().color(ColorToken::Series3));
+    let empty = Settings::new;
+    let cases = [
+        ("held", [orange(), empty()], 0, false),
+        (
+            "overridden by the layer above",
+            [empty(), orange()],
+            0,
+            true,
+        ),
+        ("overridden with the same", [orange(), orange()], 0, true),
+        ("from the layer below", [orange(), empty()], 1, true),
+    ];
+    for (case, layers, target, is_set) in cases {
+        let form = form_of(layers, target);
+        let expected = if is_set {
+            vec![set("{color.series-3}")]
+        } else {
+            vec![]
+        };
+        let [picked, typed] = confirmed(&plain(&form), &digits);
+        assert_eq!(picked, expected, "picked, {case}");
+        assert_eq!(typed, expected, "typed, {case}");
+    }
+    // A damaged value shows the default, which can be picked to repair it.
+    let form = form_of([Settings::new().with("colour", "blue"), empty()], 0);
+    let entry = form.sections.iter().flat_map(|section| &section.entries);
+    let entry = entry.into_iter().find(|entry| entry.field.name == "colour");
+    assert!(entry.expect("drawn").problem.is_some());
+    let [picked, _] = confirmed(&plain(&form), "#2962ff");
+    assert_eq!(picked, [set("#2962ff")]);
 }

@@ -40,7 +40,7 @@ fn field(name: &str, label: &str, kind: FieldKind, importance: Importance) -> Fi
 /// A schema with a field of every kind, an advanced one, and one that applies only with
 /// another on.
 #[expect(clippy::too_many_lines, reason = "a field of every kind, written out")]
-fn schema() -> SettingsSchema {
+pub(super) fn schema() -> SettingsSchema {
     let int = FieldKind::Int {
         default: 14,
         min: 1,
@@ -614,6 +614,33 @@ fn text_is_sent_on_enter_or_when_the_field_is_left_and_only_if_it_fits() {
 }
 
 #[test]
+fn enter_sets_the_text_shown_in_a_layer_that_does_not_hold_it() {
+    let typed = |settings: Settings, leave: NamedKey| {
+        let mut app = App::new();
+        app.input = None;
+        app.settings = settings;
+        app.click(control("source"));
+        app.key(NamedKey::End);
+        app.text("x");
+        app.key(NamedKey::Backspace);
+        app.key(leave);
+        app.edits
+    };
+    let close = FormEdit::Set {
+        field: "source".into(),
+        value: Setting::Str("close".into()),
+    };
+    assert_eq!(
+        typed(Settings::new(), NamedKey::Enter),
+        [close],
+        "the default"
+    );
+    assert_eq!(typed(Settings::new(), NamedKey::Tab), [], "taken back");
+    let held = Settings::new().with("source", "close");
+    assert_eq!(typed(held, NamedKey::Enter), [], "held already");
+}
+
+#[test]
 fn tab_moves_through_the_controls_in_order_and_escape_closes() {
     let mut app = App::new();
     let mut visited = Vec::new();
@@ -709,7 +736,7 @@ fn stack() -> Vec<Vec<u8>> {
 
 const NAMES: [&str; 3] = ["Workspace", "This chart", "This one"];
 
-fn layer_form<'a>(
+pub(super) fn layer_form<'a>(
     schema: &'a SettingsSchema,
     values: &[Vec<u8>],
     target: usize,

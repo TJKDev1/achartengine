@@ -151,6 +151,15 @@ struct Kept {
     chrome: Chrome,
 }
 
+/// How the user sent what they typed into a field.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sent {
+    /// They pressed Enter.
+    Enter,
+    /// They went elsewhere.
+    Left,
+}
+
 /// What a form draws around its fields.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Chrome {
@@ -493,10 +502,10 @@ impl SettingsScreen {
                     self.kept.refused.remove(&field);
                     self.kept.drafts.insert(field, text);
                 }
-                Owned::Submit(field) => edits.extend(self.submit(form, &field)),
+                Owned::Submit(field) => edits.extend(self.submit(form, &field, Sent::Enter)),
                 Owned::Origin(field, anchor) => {
                     // A tap in a form that scrolls leaves the field and presses the dot at once.
-                    edits.extend(self.submit(form, &field));
+                    edits.extend(self.submit(form, &field, Sent::Left));
                     self.kept.drafts.remove(&field);
                     self.kept.refused.remove(&field);
                     let y = anchor.y.min(self.height - anchor.height).max(0.0);
@@ -539,11 +548,11 @@ impl SettingsScreen {
             .map(|entry| entry.field.name.as_str())
             .find(|name| key_of(name, Part::Control) == left)?
             .to_owned();
-        self.submit(form, &name)
+        self.submit(form, &name, Sent::Left)
     }
 
     /// Sends the draft of `field` if it fits, or keeps it with what is wrong with it.
-    fn submit(&mut self, form: &SettingsForm<'_>, field: &str) -> Option<FormEdit> {
+    fn submit(&mut self, form: &SettingsForm<'_>, field: &str, sent: Sent) -> Option<FormEdit> {
         let draft = self.kept.drafts.get(field)?;
         let entry = entries(form).find(|entry| entry.field.name == field)?;
         let value = Setting::Str(draft.trim().to_owned());
@@ -553,7 +562,10 @@ impl SettingsScreen {
         }
         self.kept.drafts.remove(field);
         self.kept.refused.remove(field);
-        (value != entry.value).then(|| FormEdit::Set {
+        // Enter also sets the value shown in a layer that doesn't hold it. Leaving the field
+        // doesn't, since the user may have taken an edit back.
+        let confirms = sent == Sent::Enter && !is_held(entry);
+        (value != entry.value || confirms).then(|| FormEdit::Set {
             field: field.to_owned(),
             value,
         })
@@ -642,6 +654,13 @@ fn inside(theme: &Theme, panel: Rect) -> Rect {
     }
 }
 
+/// Whether the layer the form edits holds the value that `entry` shows, so that setting it again
+/// changes nothing. Otherwise another layer or the default gives it, or the layer's own value
+/// doesn't fit.
+fn is_held(entry: &FormEntry<'_>) -> bool {
+    entry.own && entry.problem.is_none() && entry.overridden_by.is_none()
+}
+
 /// The colours of `field`, if `form` has a colour called that which the user can change.
 fn colours_of<'f>(form: &'f SettingsForm<'_>, field: &str) -> Option<Colours<'f>> {
     if form.target != TargetState::Editable {
@@ -652,7 +671,12 @@ fn colours_of<'f>(form: &'f SettingsForm<'_>, field: &str) -> Option<Colours<'f>
     else {
         return None;
     };
-    Some(Colours { value, default })
+    let held = is_held(entry);
+    Some(Colours {
+        value,
+        default,
+        held,
+    })
 }
 
 /// Every entry of `form`, section by section.

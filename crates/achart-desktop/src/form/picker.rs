@@ -44,6 +44,8 @@ pub(super) struct Picker {
 pub(super) struct Colours<'a> {
     pub(super) value: &'a str,
     pub(super) default: &'a str,
+    /// Whether the layer the form edits holds the value, so that setting it again does nothing.
+    pub(super) held: bool,
 }
 
 /// What an event did to the picker.
@@ -182,7 +184,8 @@ impl Picker {
         for message in response.messages {
             match message {
                 Message::Pick(colour) => {
-                    picked.value = (!is_same(&colour, colours.value)).then_some(colour);
+                    let is_held = colours.held && is_same(&colour, colours.value);
+                    picked.value = (!is_held).then_some(colour);
                     picked.closed = true;
                 }
                 Message::Type(text) => {
@@ -194,7 +197,9 @@ impl Picker {
                         .typed
                         .as_deref()
                         .is_none_or(|text| read(text).is_some());
-                    picked.value = self.typed_colour(colours, theme);
+                    picked.value = self
+                        .typed_colour(colours, theme)
+                        .or_else(|| self.confirmed_colour(colours));
                     picked.closed = is_colour;
                     self.refused = !is_colour;
                 }
@@ -208,6 +213,13 @@ impl Picker {
     fn typed_colour(&self, colours: Colours<'_>, theme: &Theme) -> Option<String> {
         let typed = read(self.typed.as_deref()?)?;
         (Color::parse(&typed) != colours.in_use(theme)).then_some(typed)
+    }
+
+    /// The field's colour if the user typed it again and pressed Enter, and the layer the form
+    /// edits doesn't hold it: they want it there, as when they pick it. A theme's colour stays one.
+    fn confirmed_colour(&self, colours: Colours<'_>) -> Option<String> {
+        read(self.typed.as_deref()?)?;
+        (!colours.held).then(|| colours.value.to_owned())
     }
 
     /// Before Tab leaves the colours, puts the focus on the one at that end, since they are one
