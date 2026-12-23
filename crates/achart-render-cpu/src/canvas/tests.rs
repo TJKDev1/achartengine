@@ -403,7 +403,7 @@ fn canvas_measures_the_selected_faces_and_caches_both_zeros() {
     };
     let mut cache = MeasureCache::new();
     let actual = cache.measurer(&mut canvas, &theme).measure(&run);
-    let inter = Inter::new().unwrap();
+    let inter = Inter::semibold().unwrap();
     let expected = inter.measure(
         &Run {
             content: "00",

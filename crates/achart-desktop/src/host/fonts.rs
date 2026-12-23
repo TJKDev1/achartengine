@@ -504,8 +504,9 @@ mod tests {
             let _window = host.enter_theme(&window);
             assert_eq!(host.measurer().measure(&run), expected.measure(&run, 1.0));
             // Headless CI can lack all three families.
-            if expected.fonts().len() > 1 {
-                assert_ne!(host.measurer().measure(&run), app);
+            if expected.missing_families().len() < 3 {
+                let built_in = Inter::semibold().unwrap().measure(&run, 1.0);
+                assert_ne!(host.measurer().measure(&run), built_in);
             }
         }
         assert_eq!(host.measurer().measure(&run), app);

@@ -14,6 +14,7 @@ doc-valid-idents = [
   "Canvas2D",
   "MessagePack",
   "OKLab",
+  "SemiBold",
   "WebAssembly",
   "PyO3",
   "SplitMix64",

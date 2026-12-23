@@ -152,6 +152,7 @@ pub fn achart_text::Inter::measure(&self, &achart_draw::text::Run<'_>, f64) -> a
 pub fn achart_text::Inter::new() -> core::option::Option<Self>
 pub fn achart_text::Inter::place(&self, achart_draw::Point, &str, f32) -> alloc::vec::Vec<achart_text::PlacedGlyph>
 pub fn achart_text::Inter::prepared(&self) -> &'static achart_text::PreparedFont
+pub fn achart_text::Inter::semibold() -> core::option::Option<Self>
 impl core::clone::Clone for achart_text::Inter
 pub fn achart_text::Inter::clone(&self) -> Self
 impl core::fmt::Debug for achart_text::Inter
