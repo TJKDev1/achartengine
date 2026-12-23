@@ -171,8 +171,10 @@ fn an_icon_between_pixels_moves_onto_whole_ones() {
         )
     };
     assert_eq!(drawn_in(10.4, 19.7, 16.0), drawn_in(10.0, 20.0, 16.0));
-    // A side of 15.6 rounds to 16, about the same middle.
+    // A side of 15.6 rounds to 16 about the same middle, so the corner moves back by 0.2 before it
+    // rounds: from 10.3 to 10.1, and from 10.8 to 10.6.
     assert_eq!(drawn_in(10.3, 20.3, 15.6), drawn_in(10.0, 20.0, 16.0));
+    assert_eq!(drawn_in(10.8, 20.8, 15.6), drawn_in(11.0, 21.0, 16.0));
 }
 
 #[test]
