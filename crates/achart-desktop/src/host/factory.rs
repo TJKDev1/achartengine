@@ -215,6 +215,9 @@ impl Host {
         let loaded = Graph::load(saved, &mut factory)?;
         let built = factory.built;
         self.graph = loaded.graph;
+        // A preview was in the old graph.
+        self.previewing = false;
+        self.graphs_opened += 1;
         self.drawings.charts.clear();
         // The old graph's nodes are gone, and a new node may have an old one's id.
         self.links.clear();

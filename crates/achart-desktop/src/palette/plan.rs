@@ -262,6 +262,7 @@ impl PaletteLayer {
             | PaletteEffect::QueryChanged { .. }
             | PaletteEffect::DisableSearchAsYouType { .. }
             | PaletteEffect::UpdatePreview { .. }
+            | PaletteEffect::PreviewRow { .. }
             | PaletteEffect::AbandonPreview
             | PaletteEffect::SubmitAsk { .. }
             | PaletteEffect::SymbolSearchChanged(_)
