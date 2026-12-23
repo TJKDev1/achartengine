@@ -26,7 +26,7 @@ use achart_ui::{
 
 use crate::LogicalSize;
 use crate::host::{LayerTarget, TargetScope, Variant};
-use crate::trust::{SURFACE_STEP, panel_rect, raised_panel, translated};
+use crate::trust::{panel_rect, raised_panel, translated};
 
 pub use picker::{ColourPicker, PickerColours, PickerFrame, PickerResponse};
 
@@ -178,16 +178,13 @@ enum Chrome {
 
 impl Chrome {
     /// The step of the ladder of surfaces the fields are on.
-    const fn step(self, theme: &Theme) -> u8 {
+    const fn step(self) -> u8 {
         match self {
-            Self::Panel => theme.raised_step(SURFACE_STEP),
+            Self::Panel => Theme::RAISED_STEP,
             Self::Page => Theme::BACKGROUND_STEP,
         }
     }
 }
-
-/// The step of the ladder of surfaces an open dropdown's list is on.
-const POPOVER_STEP: u8 = 2;
 
 /// What a form's widgets send.
 #[derive(Clone, Debug, PartialEq)]
@@ -264,7 +261,7 @@ impl SettingsScreen {
         let places = (inside(theme, panel), panel);
         let mut frame = self.draw_widgets(context, theme, places, measure);
         let mut behind = raised_panel(theme, panel);
-        raise(&mut behind, self.kept.chrome.step(theme));
+        raise(&mut behind, self.kept.chrome.step());
         frame.commands.splice(0..0, behind);
         frame
     }
@@ -333,9 +330,9 @@ impl SettingsScreen {
             },
             commands: frame.commands,
         }];
-        raise(&mut commands, self.kept.chrome.step(theme));
+        raise(&mut commands, self.kept.chrome.step());
         if let Some(mut popover) = frame.popover {
-            raise(&mut popover.commands, POPOVER_STEP);
+            raise(&mut popover.commands, Theme::RAISED_STEP);
             commands.extend(translated(popover.commands, self.origin.0, self.origin.1));
         }
         let mut text_area = frame.text_area.map(|area| TextArea {

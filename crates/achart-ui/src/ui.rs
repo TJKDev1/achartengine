@@ -148,7 +148,8 @@ pub struct TextArea {
 pub struct Popover {
     /// Where it is, in the panel's pixels. It may reach outside the panel.
     pub rect: Rect,
-    /// What it draws, in the panel's pixels, on surface step 2.
+    /// What it draws, in the panel's pixels, on surface step 2. Its shadow reaches past `rect`, so a
+    /// host that clips it to the window or not at all shows the shadow whole.
     pub commands: Vec<Command>,
 }
 

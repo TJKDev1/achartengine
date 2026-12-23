@@ -106,7 +106,7 @@ fn every_built_in_theme_meets_wcag_aa() {
             back,
             step,
             minimum,
-        } in pairs(theme.raised_step(1))
+        } in pairs()
         {
             let front_color = theme.paint(Paint::Raised(front, step), 0);
             let back_color = theme.paint(Paint::Raised(back, step), 0);
@@ -120,7 +120,7 @@ fn every_built_in_theme_meets_wcag_aa() {
         }
     }
     assert_eq!(
-        pairs(1).len(),
+        pairs().len(),
         171,
         "6 colours on steps 0 to 4, 31 on steps 0 to 3, 6 on steps 0 and 1, 2 on the chrome, and 3 on the palette"
     );
@@ -141,7 +141,7 @@ fn text_needs_4_5_and_marks_3() {
         ColorToken::OnAccent,
         ColorToken::PaletteText,
     ];
-    for pair in pairs(1) {
+    for pair in pairs() {
         let minimum = if text.contains(&pair.front) {
             4.5
         } else if pair.front == ColorToken::Divider {
@@ -1336,7 +1336,7 @@ fn reasons_explain_themselves() {
 fn assert_palette_defaults_match_base(base: &Theme, mode: Mode) {
     assert_eq!(
         base.color(ColorToken::PaletteSurface),
-        base.color(ColorToken::surface(base.raised_step(1))),
+        base.color(ColorToken::surface(Theme::RAISED_STEP)),
         "{mode}: the surface of a raised panel"
     );
     for step in 0..=Theme::TOP_STEP {
@@ -1369,8 +1369,12 @@ fn assert_palette_defaults_match_base(base: &Theme, mode: Mode) {
 }
 
 #[test]
-fn palette_tokens_default_to_trust_screen_roles_in_both_modes() {
+fn palette_tokens_default_to_floating_panel_roles_in_both_modes() {
     let expected_sources = [
+        (
+            Token::Color(ColorToken::PaletteSurface),
+            "{color.surface-2}",
+        ),
         (
             Token::Color(ColorToken::PaletteSelectedRow),
             "{color.selected-row}",
@@ -1386,12 +1390,7 @@ fn palette_tokens_default_to_trust_screen_roles_in_both_modes() {
     for mode in Mode::ALL {
         let base = Theme::new(mode);
         assert_eq!(base.warnings(), [], "{mode}");
-        let surface = match mode {
-            Mode::Light => "{color.surface-2}",
-            Mode::Dark => "{color.surface-1}",
-        };
-        let surface = (Token::Color(ColorToken::PaletteSurface), surface);
-        for (token, written) in expected_sources.into_iter().chain([surface]) {
+        for (token, written) in expected_sources {
             let source = base.source(token);
             assert_eq!(source.origin, Origin::Base, "{mode} {token:?}");
             assert_eq!(source.value.to_string(), written, "{mode} {token:?}");
@@ -1407,7 +1406,7 @@ fn overriding_base_roles_propagates_to_palette_tokens() {
             "roles",
             &[
                 (
-                    Token::Color(ColorToken::surface(Theme::new(mode).raised_step(1))),
+                    Token::Color(ColorToken::surface(Theme::RAISED_STEP)),
                     "#202428",
                 ),
                 (Token::Color(ColorToken::SelectedRow), "#303840"),
@@ -1536,7 +1535,7 @@ height.palette-row = 36
 /// selected text in these two, on any surface up to a dialog's.
 #[test]
 fn the_contrast_check_covers_a_fields_selected_text() {
-    let checked = pairs(1);
+    let checked = pairs();
     for step in 0..=3 {
         let selected_text = Pair {
             front: ColorToken::SelectedRowText,
@@ -1591,7 +1590,7 @@ fn palette_contrast_checks_text_on_surface_and_selected_row() {
             Warning::LowContrast {
                 front: ColorToken::PaletteText,
                 back: ColorToken::PaletteSelectedRow,
-                step: 1,
+                step: 2,
                 minimum,
                 ..
             } if *minimum == 4.5

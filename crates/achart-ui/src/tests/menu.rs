@@ -66,6 +66,28 @@ fn popover_rect<S: 'static>(panel: &mut Panel<S>) -> Option<Rect> {
 }
 
 #[test]
+fn a_press_on_the_space_around_a_menus_rows_does_nothing() {
+    let mut panel = fixed(|| Widget::menu_button(MENU_BTN, "Actions", sample_items()));
+    panel.input(&press(10.0, 10.0));
+    let pop = panel.view().popover.expect("menu popover open");
+    // The list is 106 tall from y 20, and its rows lie 4 inside it.
+    // The space around the rows, at the top, the bottom, the left and the right.
+    let right = pop.rect.width - 2.0;
+    for (x, y) in [(15.0, 22.0), (15.0, 124.0), (2.0, 60.0), (right, 60.0)] {
+        let around = panel.input(&press(x, y));
+        assert!(around.used && around.messages.is_empty(), "({x}, {y})");
+        assert_eq!(panel.input(&moved(x, y)).cursor, Cursor::Arrow);
+        let secondary = panel.input(&right_press(x, y));
+        assert!(secondary.used, "({x}, {y})");
+        let pop = panel.view().popover.expect("stays open around the rows");
+        assert_eq!(filled(&pop.commands, ColorToken::Hover), [], "({x}, {y})");
+    }
+    let below = panel.input(&press(15.0, 127.0));
+    assert!(below.messages.is_empty());
+    assert_eq!(popover_rect(&mut panel), None, "a press outside closes it");
+}
+
+#[test]
 fn menu_button_opens_step2_popover_renders_items_and_activates_on_click() {
     let mut panel = fixed(|| {
         Widget::column(vec![
@@ -81,16 +103,11 @@ fn menu_button_opens_step2_popover_renders_items_and_activates_on_click() {
 
     let frame = panel.view();
     let pop = frame.popover.expect("menu popover open");
-    // 4 action rows (80px) + 2 separators (2 * (8 + 1) = 18px) = 98px tall, below button at y=20.
-    assert_eq!((pop.rect.y, pop.rect.height), (20.0, 98.0));
-    assert_eq!(
-        pop.commands.first(),
-        Some(&Command::FillRects {
-            color: Paint::Surface(0),
-            rects: vec![pop.rect],
-        }),
-        "popover background fills Surface(0) for step 2"
-    );
+    // 4 action rows (80px) + 2 separators (2 * (8 + 1) = 18px) + 4px around = 106px tall, below
+    // the button at y=20.
+    assert_eq!((pop.rect.y, pop.rect.height), (20.0, 106.0));
+    let shadow = pop.commands.first();
+    assert!(matches!(shadow, Some(Command::Shadow { rect, .. }) if *rect == pop.rect));
     let pop_texts = texts(&pop.commands);
     assert!(pop_texts.contains(&String::from("Copy")));
     assert!(pop_texts.contains(&String::from("Ctrl+C")));
@@ -105,26 +122,26 @@ fn menu_button_opens_step2_popover_renders_items_and_activates_on_click() {
         );
     }
 
-    // Clicking disabled item (y=25) or separator (y=42) consumes input without closing.
-    let dis = panel.input(&press(15.0, 25.0));
+    // Clicking disabled item (y=29) or separator (y=46) consumes input without closing.
+    let dis = panel.input(&press(15.0, 29.0));
     assert!(dis.used && dis.messages.is_empty());
     assert!(popover_rect(&mut panel).is_some(), "stays open on disabled");
-    let sep = panel.input(&press(15.0, 42.0));
+    let sep = panel.input(&press(15.0, 46.0));
     assert!(sep.used && sep.messages.is_empty());
     assert!(
         popover_rect(&mut panel).is_some(),
         "stays open on separator"
     );
 
-    // Hovering enabled item "Delete" (y = 20 + 20 + 9 + 20 + 20 + 9 = 98..118) highlights it.
-    let hov_dis = panel.input(&moved(15.0, 25.0));
+    // Hovering enabled item "Delete" (y = 24 + 20 + 9 + 20 + 20 + 9 = 102..122) highlights it.
+    let hov_dis = panel.input(&moved(15.0, 29.0));
     assert_eq!(hov_dis.cursor, Cursor::Arrow);
     let hov_del = panel.input(&moved(15.0, 105.0));
     assert_eq!(hov_del.cursor, Cursor::Hand);
     let pop = panel.view().popover.expect("open");
     assert_eq!(
         filled(&pop.commands, ColorToken::Hover),
-        [rect(0.0, 98.0, pop.rect.width, 20.0)]
+        [rect(4.0, 102.0, pop.rect.width - 8.0, 20.0)]
     );
 
     // Clicking "Delete" activates it, closes menu, and keeps focus on the button.
@@ -494,14 +511,14 @@ fn menu_semantic_tree_reports_expanded_menu_and_items_and_focus_loss_closes() {
     // 4 Action items (2 separators omitted from semantic tree) with exact rects.
     assert_eq!(menu_node.children.len(), 4);
     let item_rects: Vec<Rect> = menu_node.children.iter().map(|n| n.rect).collect();
-    let w = menu_node.rect.width;
+    let w = menu_node.rect.width - 8.0;
     assert_eq!(
         item_rects,
         [
-            rect(0.0, 48.0, w, 20.0),
-            rect(0.0, 77.0, w, 20.0),
-            rect(0.0, 97.0, w, 20.0),
-            rect(0.0, 126.0, w, 20.0),
+            rect(4.0, 52.0, w, 20.0),
+            rect(4.0, 81.0, w, 20.0),
+            rect(4.0, 101.0, w, 20.0),
+            rect(4.0, 130.0, w, 20.0),
         ]
     );
     assert_eq!(
@@ -653,10 +670,10 @@ fn menu_button_exact_size_and_chevron_geometry() {
 #[test]
 fn menu_popover_exact_separator_shortcut_clips_and_boundary_hits() {
     let mut panel = offset_menu_button_panel();
-    // Open menu: width = "Copy"(24) + LargeSpace(16) + "Ctrl+C"(36) + 2*pad(16) = 92.
+    // Open menu: width = "Copy"(24) + LargeSpace(16) + "Ctrl+C"(36) + 2*pad(16) + 4 around = 100.
     panel.input(&press(20.0, 25.0));
     let pop = panel.view().popover.expect("open");
-    assert_eq!(pop.rect, rect(14.0, 40.0, 92.0, 49.0));
+    assert_eq!(pop.rect, rect(14.0, 40.0, 100.0, 57.0));
     let dividers: Vec<[Point; 2]> = flat(&pop.commands)
         .into_iter()
         .filter_map(|cmd| {
@@ -672,7 +689,7 @@ fn menu_popover_exact_separator_shortcut_clips_and_boundary_hits() {
         .collect();
     assert_eq!(
         dividers,
-        [[Point::new(14.0, 64.5), Point::new(106.0, 64.5)]]
+        [[Point::new(18.0, 68.5), Point::new(110.0, 68.5)]]
     );
     let clips: Vec<Rect> = flat(&pop.commands)
         .into_iter()
@@ -684,20 +701,20 @@ fn menu_popover_exact_separator_shortcut_clips_and_boundary_hits() {
             }
         })
         .collect();
-    assert_eq!(clips[0], rect(22.0, 40.0, 24.0, 20.0));
-    assert_eq!(clips[1], rect(62.0, 40.0, 36.0, 20.0));
-    // Exact boundary click at y == 60.0 hits item 1 (separator), not item 0 ("Copy").
-    assert!(panel.input(&press(30.0, 60.0)).messages.is_empty());
-    // Exact boundary click at y == 69.0 hits item 2 ("Cut").
+    assert_eq!(clips[0], rect(26.0, 44.0, 24.0, 20.0));
+    assert_eq!(clips[1], rect(66.0, 44.0, 36.0, 20.0));
+    // Exact boundary click at y == 64.0 hits item 1 (separator), not item 0 ("Copy").
+    assert!(panel.input(&press(30.0, 64.0)).messages.is_empty());
+    // Exact boundary click at y == 73.0 hits item 2 ("Cut").
     assert_eq!(
-        panel.input(&press(30.0, 69.0)).messages,
+        panel.input(&press(30.0, 73.0)).messages,
         [Message::Pressed(2)]
     );
 }
 
 #[test]
 fn menu_popover_exact_clamping_for_point_anchors() {
-    // Separator-only context menu has min width 2*pad = 16px, height = 9px.
+    // Separator-only context menu has min width 2*pad = 16px, height = 9px, and 4px around.
     let mut sep_only = fixed(|| {
         Widget::context_menu(
             CTX_MENU,
@@ -709,7 +726,7 @@ fn menu_popover_exact_clamping_for_point_anchors() {
     sep_only.input(&right_press(10.0, 5.0));
     assert_eq!(
         popover_rect(&mut sep_only),
-        Some(rect(10.0, 5.0, 16.0, 9.0))
+        Some(rect(10.0, 5.0, 24.0, 17.0))
     );
 
     let mut ctx = fixed(|| {
@@ -729,17 +746,17 @@ fn menu_popover_exact_clamping_for_point_anchors() {
     });
     ctx.area.width = 100.0;
     ctx.area.height = 60.0;
-    // Exact primary fit: 24 + 76 == 100, 20 + 40 == 60.
-    ctx.input(&right_press(24.0, 20.0));
-    assert_eq!(popover_rect(&mut ctx), Some(rect(24.0, 20.0, 76.0, 40.0)));
+    // Exact primary fit: 16 + 84 == 100, 12 + 48 == 60.
+    ctx.input(&right_press(16.0, 12.0));
+    assert_eq!(popover_rect(&mut ctx), Some(rect(16.0, 12.0, 84.0, 48.0)));
     ctx.input(&key(NamedKey::Escape));
-    // Exact fallback == 0: 76 - 76 == 0, 40 - 40 == 0.
-    ctx.input(&right_press(76.0, 40.0));
-    assert_eq!(popover_rect(&mut ctx), Some(rect(0.0, 0.0, 76.0, 40.0)));
+    // Exact fallback == 0: 84 - 84 == 0, 48 - 48 == 0.
+    ctx.input(&right_press(84.0, 48.0));
+    assert_eq!(popover_rect(&mut ctx), Some(rect(0.0, 0.0, 84.0, 48.0)));
     ctx.input(&key(NamedKey::Escape));
-    // Neither primary nor fallback fits: clamps to limit - size = (24, 20).
+    // Neither primary nor fallback fits: clamps to limit - size = (16, 12).
     ctx.input(&right_press(50.0, 30.0));
-    assert_eq!(popover_rect(&mut ctx), Some(rect(24.0, 20.0, 76.0, 40.0)));
+    assert_eq!(popover_rect(&mut ctx), Some(rect(16.0, 12.0, 84.0, 48.0)));
 }
 
 #[test]
@@ -763,11 +780,11 @@ fn menu_popover_exact_clamping_for_widget_anchors() {
         ])
     });
     // In 130x80: "xx" is 12px + 8px gap => button sits at x=70..110 (not flush with 130 edge!).
-    // Primary x=70+76=146>130 overflows, so fallback right-aligns to 70+40-76 = 34 (strictly < 54).
+    // Primary x=70+84=154>130 overflows, so fallback right-aligns to 70+40-84 = 26 (strictly < 46).
     btn.area.width = 130.0;
-    btn.area.height = 80.0;
+    btn.area.height = 88.0;
     btn.input(&press(80.0, 45.0));
-    assert_eq!(popover_rect(&mut btn), Some(rect(34.0, 0.0, 76.0, 40.0)));
+    assert_eq!(popover_rect(&mut btn), Some(rect(26.0, 40.0, 84.0, 48.0)));
 
     let mut mid_btn = fixed(|| {
         Widget::column(vec![
@@ -785,10 +802,10 @@ fn menu_popover_exact_clamping_for_widget_anchors() {
     mid_btn.area.width = 120.0;
     mid_btn.area.height = 70.0;
     mid_btn.input(&press(10.0, 25.0));
-    // Fits neither below nor above: clamps y to 70 - 40 = 30.
+    // Fits neither below nor above: clamps y to 70 - 48 = 22.
     assert_eq!(
         popover_rect(&mut mid_btn),
-        Some(rect(0.0, 30.0, 76.0, 40.0))
+        Some(rect(0.0, 22.0, 84.0, 48.0))
     );
 }
 
@@ -1036,12 +1053,12 @@ fn touch_pending_scroll_and_menu_tap_trailing_move_do_not_leak() {
 
     // Touch-start on disabled menu item keeps menu open so dragging updates menu highlight.
     btn_panel.input(&press(10.0, 10.0));
-    btn_panel.input(&touch(TouchPhase::Started, 3, 15.0, 25.0));
+    btn_panel.input(&touch(TouchPhase::Started, 3, 15.0, 29.0));
     btn_panel.input(&touch(TouchPhase::Moved, 3, 15.0, 105.0));
     let pop = btn_panel.view().popover.expect("still open");
     assert_eq!(
         filled(&pop.commands, ColorToken::Hover),
-        [rect(0.0, 98.0, pop.rect.width, 20.0)]
+        [rect(4.0, 102.0, pop.rect.width - 8.0, 20.0)]
     );
     assert!(
         btn_panel
@@ -1185,7 +1202,7 @@ fn a_dropdown_in_a_strip_opens_below_it_into_the_bounds() {
         .set_popover_bounds(Some(rect(0.0, -100.0, 300.0, 130.0)));
     let above = popover_rect(&mut panel).expect("still open");
     assert_eq!(
-        above.y, -40.0,
-        "two options of 20 above, with no room below"
+        above.y, -48.0,
+        "two options of 20 with 4 around them above, with no room below"
     );
 }

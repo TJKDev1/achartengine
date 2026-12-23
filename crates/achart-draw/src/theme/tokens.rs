@@ -12,11 +12,12 @@ use super::{DashToken, FontToken, WeightToken};
 pub enum ColorToken {
     /// Behind a chart, step 0 of the ladder of surfaces (ADR 0061).
     Background,
-    /// Step 1 of the ladder: behind panels.
+    /// Step 1 of the ladder: behind docked panels.
     Surface1,
-    /// Step 2: behind menus and popovers, and in light mode every raised panel (ADR 0103).
+    /// Step 2: behind every floating panel, such as a menu, a dialog or the command palette (ADR
+    /// 0103).
     Surface2,
-    /// Step 3: behind dialogs in dark mode.
+    /// Step 3: what stands out on a floating panel, such as a selected row in dark mode.
     Surface3,
     /// Step 4. No draw list is drawn on it: it is what `{surface+1}` gives on step 3, such as a
     /// control's fill in a dialog.
@@ -161,8 +162,8 @@ pub enum ColorToken {
     HandleFill,
     /// The edge of a selected drawing's handles.
     HandleOutline,
-    /// The command palette's background: in the base [`Surface2`](Self::Surface2) in light mode and
-    /// [`Surface1`](Self::Surface1) in dark mode (ADR 0075, ADR 0103).
+    /// The command palette's background: [`Surface2`](Self::Surface2) in the base (ADR 0075, ADR
+    /// 0103).
     PaletteSurface,
     /// The command palette's selected row fill: [`SelectedRow`](Self::SelectedRow) in the base
     /// (ADR 0075).

@@ -1,7 +1,6 @@
 //! A card of widgets that opens beside something the user pressed, such as a colour picker below
 //! its field.
 
-use alloc::vec;
 use alloc::vec::Vec;
 
 use achart_draw::input::{
@@ -9,11 +8,11 @@ use achart_draw::input::{
     TextEvent, TouchEvent, TouchPhase, WheelEvent,
 };
 use achart_draw::text::Measure;
-use achart_draw::theme::{ColorToken, LengthToken, Lengths};
-use achart_draw::{Command, Length, Paint, Point, Rect, raise};
+use achart_draw::theme::{LengthToken, Lengths};
+use achart_draw::{Command, Point, Rect, raise};
 
 use crate::draw::place_axis;
-use crate::draw::shapes::{Corners, rounded_fill, rounded_outline};
+use crate::draw::shapes::{inset, raised_ground};
 use crate::layout::{Ctx, wants};
 use crate::ui::{Area, Response, Roles, TextArea, Ui};
 use crate::widget::{Gap, Widget};
@@ -126,7 +125,9 @@ impl Card {
         if frame.popover.is_some() {
             frame = self.ui.view(content, area, lengths, measure);
         }
-        let mut commands = ground(lengths, measure, rect);
+        let measures = crate::measures::Measures::default();
+        let ctx = Ctx::with_roles(lengths, measure, &measures, Roles::default());
+        let mut commands = raised_ground(ctx, rect);
         commands.push(Command::Clip {
             offset,
             rect: Rect {
@@ -137,9 +138,12 @@ impl Card {
             },
             commands: frame.commands,
         });
+        // Its shadow reaches past the list, by its offset and its blur at most.
+        let reach =
+            lengths.length(LengthToken::ShadowOffset) + lengths.length(LengthToken::ShadowBlur);
         commands.extend(frame.popover.map(|popover| Command::Clip {
             offset,
-            rect: popover.rect,
+            rect: inset(popover.rect, -reach),
             commands: popover.commands,
         }));
         raise(&mut commands, STEPS_ABOVE_VIEW);
@@ -285,23 +289,4 @@ fn beside(anchor: Rect, room: Rect, (width, height): (f32, f32), gap: f32) -> Re
         width,
         height,
     }
-}
-
-/// What lies under a card's widgets: its shadow, its surface and its edge.
-fn ground(lengths: &Lengths, measure: &dyn Measure, rect: Rect) -> Vec<Command> {
-    let measures = crate::measures::Measures::default();
-    let ctx = Ctx::with_roles(lengths, measure, &measures, Roles::default());
-    let round = (LengthToken::LargeRadius, Corners::All);
-    let edge = (ColorToken::Divider, LengthToken::ThinLineWidth);
-    vec![
-        Command::Shadow {
-            rect,
-            radius: Length::Token(LengthToken::LargeRadius),
-            color: ColorToken::Shadow.into(),
-            offset: Length::Token(LengthToken::ShadowOffset),
-            blur: Length::Token(LengthToken::ShadowBlur),
-        },
-        rounded_fill(ctx, Paint::Surface(0), rect, round),
-        rounded_outline(ctx, edge, rect, round),
-    ]
 }

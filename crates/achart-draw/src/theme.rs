@@ -72,6 +72,13 @@ impl Theme {
     /// The step of the ladder of surfaces a chart on the background is drawn on.
     pub const BACKGROUND_STEP: u8 = 0;
 
+    /// The step of the ladder of surfaces every floating panel is drawn on: a menu, a dialog, a
+    /// trust screen or the command palette (ADR 0103). Docked panels are on step 1, and steps 3 and
+    /// 4 are for what stands out on a floating one.
+    ///
+    /// Pass it to [`raise`](crate::raise()) or [`Theme::resolve_tokens`].
+    pub const RAISED_STEP: u8 = 2;
+
     /// The highest step of the ladder of surfaces a draw list can be drawn on: a panel on a panel
     /// on a panel. `color.surface-4` lies one step above it, for what `{surface+1}` raises there.
     pub const TOP_STEP: u8 = 3;
@@ -79,19 +86,6 @@ impl Theme {
     /// The ladder's last step, which lies under a control on a selected row or a track of
     /// [`Theme::TOP_STEP`].
     const LAST_STEP: u8 = Self::TOP_STEP + 1;
-
-    /// The step to draw a floating panel on, such as a dialog, given its step in dark mode.
-    ///
-    /// Dark mode returns `dark_step`, since panels get lighter as they rise. Light mode always
-    /// returns 2, the surface of raised panels. Steps 3 and 4 are for what stands out on one
-    /// (ADR 0103). Pass the result to [`raise`](crate::raise()) or [`Theme::resolve_tokens`].
-    #[must_use]
-    pub const fn raised_step(&self, dark_step: u8) -> u8 {
-        match self.mode {
-            Mode::Light => 2,
-            Mode::Dark => dark_step,
-        }
-    }
 
     /// The base alone, in `mode`.
     #[must_use]
@@ -447,9 +441,7 @@ impl Theme {
         warnings.extend(resolved);
         warnings.extend(mark_warnings);
         warnings.extend(contrast::ladder(&self.table));
-        warnings.extend(contrast::check(self.raised_step(1), |token, step| {
-            self.color_on(token, step)
-        }));
+        warnings.extend(contrast::check(|token, step| self.color_on(token, step)));
         self.warnings = warnings;
     }
 }

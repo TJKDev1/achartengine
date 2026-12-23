@@ -15,7 +15,7 @@ use alloc::vec::Vec;
 use achart_draw::Rect;
 use achart_draw::semantic::{Node, Role};
 
-use crate::draw::{Look, menu_item_height, menu_popover_rect, popover_rect};
+use crate::draw::{Look, menu_item_height, menu_popover_rect, popover_rect, popover_rows};
 use crate::layout::{Ctx, Laid, Part, float};
 use crate::number;
 use crate::ui::{Area, MenuAnchor, Open};
@@ -92,11 +92,12 @@ impl Walk<'_, '_> {
         let menu_id = id.child(u64::MAX);
         let mut menu = Node::new(menu_id.0, Role::Menu, choices.label.as_ref(), rect);
         let row = self.ctx.line_box();
+        let rows = popover_rows(self.ctx, rect);
         for (i, option) in (0_u64..).zip(&choices.options) {
             let item_rect = Rect {
-                y: rect.y + row * float(menu.children.len()),
+                y: rows.y + row * float(menu.children.len()),
                 height: row,
-                ..rect
+                ..rows
             };
             let mut item = Node::new(
                 menu_id.child(i).0,
@@ -124,11 +125,12 @@ impl Walk<'_, '_> {
         let rect = menu_popover_rect(self.ctx, menu, laid.rect, anchor, self.bounds)?;
         let menu_id = id.child(u64::MAX);
         let mut node = Node::new(menu_id.0, Role::Menu, menu.label.as_ref(), rect);
-        let mut y = rect.y;
+        let rows = popover_rows(self.ctx, rect);
+        let mut y = rows.y;
         for (i, item) in menu.items.iter().enumerate() {
             let height = menu_item_height(self.ctx, item);
             if let MenuItem::Action(action) = item {
-                let item_rect = Rect { y, height, ..rect };
+                let item_rect = Rect { y, height, ..rows };
                 let mut entry = Node::new(
                     menu_id.child(i as u64).0,
                     Role::MenuItem,

@@ -803,19 +803,19 @@ fn an_open_dropdown_describes_its_options_as_a_menu_and_the_tree_is_opt_in() {
             achart_draw::semantic::Role::MenuItem,
             String::from(name),
             selected,
-            rect(0.0, y, 58.0, 20.0),
+            rect(4.0, y, 50.0, 20.0),
         )
     };
     assert_eq!(
         menu,
         Some((
             achart_draw::semantic::Role::Menu,
-            rect(0.0, 124.0, 58.0, 80.0),
+            rect(0.0, 124.0, 58.0, 88.0),
             vec![
-                item("close", true, 124.0),
-                item("open", false, 144.0),
-                item("high", false, 164.0),
-                item("low", false, 184.0),
+                item("close", true, 128.0),
+                item("open", false, 148.0),
+                item("high", false, 168.0),
+                item("low", false, 188.0),
             ]
         ))
     );

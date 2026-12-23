@@ -100,9 +100,8 @@ still draw a blue of its own inside its panel. To keep the marks meaning what th
 ### The ladder of surfaces
 
 There are five surfaces. `color.background` is step 0, behind the chart. `color.surface-1` holds
-panels, `color.surface-2` menus and popovers, and in dark mode `color.surface-3` dialogs above those.
-No draw list is on `color.surface-4`: it is what `{surface+1}` gives on step 3, such as a selected row
-in a dialog. In dark mode the base writes step `n` as
+panels and `color.surface-2` everything that floats (ADR 0103). No draw list is on
+`color.surface-4`: it is what `{surface+1}` gives on step 3. In dark mode the base writes step `n` as
 `mix({knob.canvas}, {knob.ink}, n * 0.07 * {knob.contrast})`, so that step 1 is today's surface
 colour. In light mode step 1 is 0.04 of the way to the ink, and the steps above it follow ADR 0103.
 

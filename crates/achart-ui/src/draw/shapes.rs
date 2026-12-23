@@ -44,6 +44,7 @@ impl Corners {
 
 /// `rect` filled with `color`, `corners` rounded by the length `radius`. A radius of 0 gives a
 /// plain rectangle.
+#[inline(never)]
 pub(crate) fn rounded_fill(
     ctx: Ctx<'_>,
     color: impl Into<Paint>,
@@ -68,6 +69,7 @@ pub(crate) fn rounded_fill(
 
 /// A line of `width` just inside `rect`'s edge, rounded as [`rounded_fill`] rounds a fill, so the
 /// two cover the same shape.
+#[inline(never)]
 pub(crate) fn rounded_outline(
     ctx: Ctx<'_>,
     (color, width): (ColorToken, LengthToken),
@@ -232,8 +234,26 @@ pub(crate) fn whole(value: f32) -> f32 {
     if part < 0.0 { floor - 1.0 } else { floor }
 }
 
+/// What lies under a panel that floats in `rect`, such as a card or a menu: its shadow, its surface
+/// and its edge (ADR 0103).
+pub(crate) fn raised_ground(ctx: Ctx<'_>, rect: Rect) -> Vec<Command> {
+    let round = (LengthToken::LargeRadius, Corners::All);
+    let edge = (ColorToken::Divider, LengthToken::ThinLineWidth);
+    vec![
+        Command::Shadow {
+            rect,
+            radius: Length::Token(LengthToken::LargeRadius),
+            color: ColorToken::Shadow.into(),
+            offset: Length::Token(LengthToken::ShadowOffset),
+            blur: Length::Token(LengthToken::ShadowBlur),
+        },
+        rounded_fill(ctx, Paint::Surface(0), rect, round),
+        rounded_outline(ctx, edge, rect, round),
+    ]
+}
+
 /// `rect` with each edge moved in by `by`, or out when it's negative.
-fn inset(rect: Rect, by: f32) -> Rect {
+pub(crate) fn inset(rect: Rect, by: f32) -> Rect {
     Rect {
         x: rect.x + by,
         y: rect.y + by,
@@ -242,6 +262,7 @@ fn inset(rect: Rect, by: f32) -> Rect {
     }
 }
 
+#[inline(never)]
 pub(super) fn fill(color: impl Into<Paint>, rect: Rect) -> Command {
     Command::FillRects {
         color: color.into(),

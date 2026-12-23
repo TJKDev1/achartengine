@@ -2017,7 +2017,21 @@ fn an_open_dropdown_is_the_popover_not_a_box_command() {
 
     drop(palette.input(&named_key(NamedKey::Enter), &ctx, &draw));
     let open = palette.draw(placement(), &draw);
-    assert_eq!(open.popover.len(), 1, "the open list is the popover");
+    let [Command::Clip { offset, rect, .. }] = open.popover.as_slice() else {
+        panic!("the open list is the popover: {:?}", open.popover);
+    };
+    let window = Rect {
+        x: offset.x + rect.x,
+        y: offset.y + rect.y,
+        ..*rect
+    };
+    let whole = Rect {
+        x: 0.0,
+        y: 0.0,
+        width: 960.0,
+        height: 700.0,
+    };
+    assert_eq!(window, whole, "its shadow may reach past the list");
     assert_eq!(
         open.commands.len(),
         closed.commands.len(),

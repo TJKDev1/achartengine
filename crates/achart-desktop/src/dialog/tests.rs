@@ -9,7 +9,7 @@ use achart_view::{ControlId, Shape, Target};
 
 use super::{
     Answer, Answered, CANCEL_BUTTON, CONFIRM_BUTTON, Confirm, ConfirmId, ConfirmStyle, DialogError,
-    DialogPart, DialogResponse, Dialogs, MAX_WIDTH, OK_BUTTON, SLACK, SURFACE_STEP,
+    DialogPart, DialogResponse, Dialogs, MAX_WIDTH, OK_BUTTON, SLACK,
 };
 use crate::LogicalSize;
 use crate::trust::Screen;
@@ -142,11 +142,11 @@ fn filled(screen: &Screen, color: ColorToken) -> Vec<Rect> {
         .into_iter()
         .filter_map(|command| match command {
             Command::FillRects {
-                color: Paint::Raised(token, SURFACE_STEP),
+                color: Paint::Raised(token, Theme::RAISED_STEP),
                 rects,
             } if *token == color => Some(rects.clone()),
             Command::FillTriangles {
-                color: Paint::Raised(token, SURFACE_STEP),
+                color: Paint::Raised(token, Theme::RAISED_STEP),
                 triangles,
             } if *token == color => Some(vec![bounds(triangles.as_flattened())]),
             Command::FillRects { .. }
@@ -168,7 +168,7 @@ fn cards(screen: &Screen) -> Vec<Rect> {
         .into_iter()
         .filter_map(|command| match command {
             Command::FillTriangles { color, triangles }
-                if *color == Paint::Surface(SURFACE_STEP) =>
+                if *color == Paint::Surface(Theme::RAISED_STEP) =>
             {
                 Some(bounds(triangles.as_flattened()))
             }
@@ -204,12 +204,13 @@ fn outlined(screen: &Screen, color: ColorToken) -> Vec<Rect> {
     for command in leaves(&screen.commands) {
         match command {
             Command::StrokeRects { stroke, rects: rs }
-                if stroke.color == Paint::Raised(color, SURFACE_STEP) =>
+                if stroke.color == Paint::Raised(color, Theme::RAISED_STEP) =>
             {
                 rects.extend(rs.iter().copied());
             }
             Command::Polyline { stroke, points }
-                if stroke.color == Paint::Raised(color, SURFACE_STEP) && !points.is_empty() =>
+                if stroke.color == Paint::Raised(color, Theme::RAISED_STEP)
+                    && !points.is_empty() =>
             {
                 rects.push(bounds(points));
             }
@@ -248,7 +249,7 @@ fn text_colors(screen: &Screen, label: &str) -> Vec<ColorToken> {
         .filter_map(|command| match command {
             Command::Text {
                 content,
-                color: Paint::Raised(token, SURFACE_STEP),
+                color: Paint::Raised(token, Theme::RAISED_STEP),
                 ..
             } if content == label => Some(*token),
             Command::FillRects { .. }

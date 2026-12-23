@@ -7,10 +7,10 @@ use achart_draw::input::{Input, KeyState, Modifiers, NamedKey};
 use achart_draw::theme::{ColorToken, WeightToken};
 use achart_draw::{Command, Weight};
 
-use super::{SOURCE, TIMEFRAME, filled, flat, form_panel, outlined, rect};
+use super::{SOURCE, TIMEFRAME, filled, flat, form_panel, outlined, rect, strings};
 use crate::testing::{Message, Panel, fixed, key, key_with, moved, press, release, wheel};
 use crate::widget::{Choices, Handler, List, Scroll};
-use crate::{Key, Widget};
+use crate::{Cursor, Key, Widget};
 
 #[test]
 fn a_checkbox_toggles_on_a_click_or_space() {
@@ -156,8 +156,8 @@ fn a_dropdown_opens_its_options_as_the_popover_and_a_press_picks_one() {
     let opened = panel.input(&press(5.0, 110.0));
     assert!(opened.used && opened.redraw, "opened");
     let popover = panel.view().popover.map(|popover| popover.rect);
-    // Under the dropdown, as wide as it, four options of 20.
-    assert_eq!(popover, Some(rect(0.0, 124.0, 58.0, 80.0)));
+    // Under the dropdown, as wide as it, four options of 20 with 4 around them.
+    assert_eq!(popover, Some(rect(0.0, 124.0, 58.0, 88.0)));
     panel.input(&moved(5.0, 150.0));
     let frame = panel.view();
     let commands = frame
@@ -166,12 +166,12 @@ fn a_dropdown_opens_its_options_as_the_popover_and_a_press_picks_one() {
         .unwrap_or_default();
     assert_eq!(
         filled(&commands, ColorToken::Hover),
-        [rect(0.0, 144.0, 58.0, 20.0)],
+        [rect(4.0, 148.0, 50.0, 20.0)],
         "highlighted"
     );
     assert_eq!(
         filled(&commands, ColorToken::SelectedRow),
-        [rect(0.0, 124.0, 58.0, 20.0)],
+        [rect(4.0, 128.0, 50.0, 20.0)],
         "chosen"
     );
     assert_eq!(
@@ -181,6 +181,69 @@ fn a_dropdown_opens_its_options_as_the_popover_and_a_press_picks_one() {
     );
     assert_eq!(panel.view().popover, None, "closed");
     assert_eq!(panel.ui.focus(), Some(SOURCE), "the dropdown keeps focus");
+}
+
+#[test]
+fn the_space_around_a_dropdowns_options_is_on_the_list_but_on_no_option() {
+    let mut panel = form_panel();
+    panel.area.height = 260.0;
+    panel.input(&press(5.0, 110.0));
+    // The list is 58 by 88 from (0, 124), and the options lie 4 inside it.
+    panel.input(&moved(30.0, 170.0));
+    let highlighted = |panel: &mut Panel<super::Form>| {
+        let popover = panel.view().popover.expect("still open");
+        filled(&popover.commands, ColorToken::Hover)
+    };
+    let third = [rect(4.0, 168.0, 50.0, 20.0)];
+    assert_eq!(highlighted(&mut panel), third);
+    for (x, y) in [(30.0, 126.0), (30.0, 210.0), (2.0, 170.0), (56.0, 170.0)] {
+        let over = panel.input(&moved(x, y));
+        assert!(over.used && !over.redraw, "({x}, {y})");
+        assert_eq!(over.cursor, Cursor::Arrow, "({x}, {y})");
+        let pressed = panel.input(&press(x, y));
+        assert!(pressed.used && pressed.messages.is_empty(), "({x}, {y})");
+        assert_eq!(highlighted(&mut panel), third, "({x}, {y})");
+    }
+    assert_eq!(panel.input(&moved(30.0, 129.0)).cursor, Cursor::Hand);
+    assert_eq!(
+        panel.inputs(&[press(30.0, 207.0)]),
+        [Message::Selected(3)],
+        "the last pixel row of the last option"
+    );
+    panel.input(&press(5.0, 110.0));
+    panel.input(&press(30.0, 213.0));
+    assert_eq!(panel.view().popover, None, "below the list");
+}
+
+#[test]
+fn a_dropdowns_options_are_cut_at_the_padding_of_their_rows() {
+    let mut panel = fixed(|| {
+        let options = strings(&["a long option", "b"]);
+        Widget::dropdown(Key(1), "Pick", options, 0, Message::Selected)
+    });
+    // Narrower than the longest option, which is 78 wide.
+    panel.area.width = 60.0;
+    panel.input(&press(5.0, 5.0));
+    let popover = panel.view().popover.expect("open");
+    assert_eq!(popover.rect, rect(0.0, 20.0, 60.0, 48.0));
+    let clips: Vec<_> = popover
+        .commands
+        .iter()
+        .filter_map(|command| match command {
+            Command::Clip { rect, .. } => Some(*rect),
+            Command::FillRects { .. }
+            | Command::FillTriangles { .. }
+            | Command::Segments { .. }
+            | Command::Polyline { .. }
+            | Command::StrokeRects { .. }
+            | Command::Shadow { .. }
+            | Command::Text { .. } => None,
+        })
+        .collect();
+    assert_eq!(
+        clips,
+        [rect(12.0, 24.0, 36.0, 20.0), rect(12.0, 44.0, 36.0, 20.0)]
+    );
 }
 
 #[test]
@@ -231,13 +294,7 @@ fn a_dropdown_with_no_room_above_or_below_opens_below() {
     let mut panel = fixed(|| {
         Widget::column(vec![
             Widget::text("Source"),
-            Widget::dropdown(
-                Key(1),
-                "Source",
-                super::strings(&["a", "b"]),
-                0,
-                Message::Chose,
-            ),
+            Widget::dropdown(Key(1), "Source", strings(&["a", "b"]), 0, Message::Chose),
         ])
     });
     panel.area.height = 50.0;
@@ -278,25 +335,25 @@ fn the_popover_shows_only_while_the_panel_has_focus_and_flips_above_near_the_bot
     assert_eq!(panel.view().popover, None, "hidden without focus");
     panel.area.focused = true;
     panel.area.height = 150.0;
-    // 124 + 80 is past 150, and 104 - 80 is still inside the panel.
+    // 124 + 88 is past 150, and 104 - 88 is still inside the panel.
     assert_eq!(
         panel.view().popover.map(|popover| popover.rect),
-        Some(rect(0.0, 24.0, 58.0, 80.0))
+        Some(rect(0.0, 16.0, 58.0, 88.0))
     );
     let picked = panel.inputs(&[press(5.0, 50.0)]);
     assert_eq!(picked, [Message::Selected(1)], "picked from above");
     panel.input(&press(5.0, 110.0));
-    panel.area.height = 204.0;
+    panel.area.height = 212.0;
     let rect_at = |panel: &mut Panel<super::Form>| panel.view().popover.map(|popover| popover.rect);
     assert_eq!(
         rect_at(&mut panel),
-        Some(rect(0.0, 124.0, 58.0, 80.0)),
+        Some(rect(0.0, 124.0, 58.0, 88.0)),
         "fits exactly below"
     );
-    panel.area.height = 203.0;
+    panel.area.height = 211.0;
     assert_eq!(
         rect_at(&mut panel).map(|r| r.y),
-        Some(24.0),
+        Some(16.0),
         "a pixel short: above"
     );
 }
@@ -507,7 +564,7 @@ fn the_arrows_on_a_segmented_control_with_none_chosen_start_at_its_ends() {
         Widget::segmented(
             TIMEFRAME,
             "Side",
-            super::strings(&["a", "b", "c"]),
+            strings(&["a", "b", "c"]),
             3,
             Message::Chose,
         )
@@ -542,7 +599,7 @@ fn right_on_a_segmented_control_with_its_last_option_chosen_stays_there() {
         Widget::segmented(
             TIMEFRAME,
             "Side",
-            super::strings(&["a", "b", "c"]),
+            strings(&["a", "b", "c"]),
             2,
             Message::Chose,
         )

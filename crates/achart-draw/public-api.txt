@@ -1558,6 +1558,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_draw::theme::Source
 pub struct achart_draw::theme::Theme
 impl achart_draw::theme::Theme
 pub const achart_draw::theme::Theme::BACKGROUND_STEP: u8
+pub const achart_draw::theme::Theme::RAISED_STEP: u8
 pub const achart_draw::theme::Theme::TOP_STEP: u8
 pub fn achart_draw::theme::Theme::about(&self) -> core::option::Option<&achart_draw::theme::About>
 pub fn achart_draw::theme::Theme::color(&self, achart_draw::theme::ColorToken) -> achart_draw::Color
@@ -1575,7 +1576,6 @@ pub fn achart_draw::theme::Theme::paint(&self, achart_draw::Paint, u8) -> achart
 pub fn achart_draw::theme::Theme::pixels(&self, achart_draw::Length) -> f32
 pub fn achart_draw::theme::Theme::pop(&mut self) -> core::option::Option<achart_draw::theme::Layer>
 pub fn achart_draw::theme::Theme::push(&mut self, achart_draw::theme::Layer)
-pub const fn achart_draw::theme::Theme::raised_step(&self, u8) -> u8
 pub fn achart_draw::theme::Theme::resolved(&self, achart_draw::theme::Token) -> achart_draw::theme::Resolved
 pub fn achart_draw::theme::Theme::set_mode(&mut self, achart_draw::theme::Mode)
 pub fn achart_draw::theme::Theme::source(&self, achart_draw::theme::Token) -> achart_draw::theme::Source

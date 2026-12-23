@@ -170,14 +170,13 @@ pub struct PaletteFrame {
     /// Draw commands in window pixels: the shadow, the surface, the border and the clipped
     /// widgets.
     ///
-    /// Commands sit on the step [`Theme::raised_step`] gives for 1, matching `achart-draw`'s
-    /// palette contrast checks, so hosts must resolve [`Paint::Token`]s there (for example via
-    /// [`Theme::resolve_tokens`] or [`Theme::paint`]). In dark mode, resolving a step lower
-    /// collapses
+    /// Commands sit on [`Theme::RAISED_STEP`], matching `achart-draw`'s palette contrast checks,
+    /// so hosts must resolve [`Paint::Token`]s there (for example via [`Theme::resolve_tokens`] or
+    /// [`Theme::paint`]). In dark mode, resolving a step lower collapses
     /// [`ColorToken::PaletteSelectedRow`] (`{surface+1}`) onto [`ColorToken::PaletteSurface`].
     pub commands: Vec<Command>,
-    /// An open dropdown's list in window pixels, drawn after
-    /// [`commands`](Self::commands) on surface step 2, or empty when none is open.
+    /// An open dropdown's list in window pixels, drawn after [`commands`](Self::commands) on the
+    /// same step, or empty when none is open.
     pub popover: Vec<Command>,
     /// Focused text field and caret in window pixels for the OS input method.
     pub text_area: Option<TextArea>,
@@ -818,7 +817,7 @@ impl Palette {
         self.state.rect = rect;
         self.state.inner = inner;
         self.state.room = layout_height;
-        assemble_frame(self.state.style, rect, inner, radius, frame)
+        assemble_frame(self.state.style, (rect, inner), radius, frame, placement)
     }
 
     fn has_active_preview(&self) -> bool {
@@ -873,10 +872,10 @@ fn make_ui(style: PaletteStyle) -> Ui {
 
 fn assemble_frame(
     style: PaletteStyle,
-    rect: Rect,
-    inner: Rect,
+    (rect, inner): (Rect, Rect),
     radius: f32,
     frame: achart_ui::Frame,
+    window: Placement,
 ) -> PaletteFrame {
     let [surface_cmd, border_cmd] = box_commands(style, rect, radius);
     let commands = vec![
@@ -899,7 +898,13 @@ fn assemble_frame(
         .into_iter()
         .map(|popover| Command::Clip {
             offset: Point::new(inner.x, inner.y),
-            rect: popover.rect,
+            // The whole window, since the list's shadow reaches past it.
+            rect: Rect {
+                x: -inner.x,
+                y: -inner.y,
+                width: window.window_width,
+                height: window.window_height,
+            },
             commands: popover.commands,
         })
         .collect();

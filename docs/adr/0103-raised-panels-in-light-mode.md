@@ -1,6 +1,7 @@
 # 0103: Raised panels are lighter than the window in light mode
 
-- Status: accepted
+- Status: accepted, amended below: one surface for every floating panel in dark mode too (#993), and
+  the lists of dropdowns and menus (#989)
 - Date: 2026-12-23
 - Issue: #920
 - Amends: [ADR 0061](0061-theme-roles-surfaces-fonts-dashes.md) (the light ladder of surfaces),
@@ -87,3 +88,31 @@ corners and an edge in `color.border`.
   without a theme.
 - An app that draws its own dialogs into a window does the same, with `Theme::raised_step` and
   `achart_draw::raise`.
+
+## Amendment: one floating surface in dark mode too (#993)
+
+Dark mode kept trust screens, the settings panel and the palette on step 1, menus on step 2 and
+dialogs on step 3. Side by side in one app those were three greys. The approved designs have one
+fill for everything that floats, `#172629`, over docked panels in `#0e1d20`. A theme couldn't say
+that, because its step 1 coloured both the docked panels and the trust screens.
+
+Every floating panel is now on step 2 in both modes: menus, popovers, trust screens, the settings
+panel, the command palette and dialogs. Docked panels stay on step 1. A theme picks one colour for
+each. Steps 3 and 4 are for what stands out on a floating panel, such as a selected row in dark mode.
+
+The step no longer depends on the mode or on the kind of panel, so the constant `Theme::RAISED_STEP`
+replaces `Theme::raised_step`, and `color.palette-surface` is `{color.surface-2}` in both modes. The
+table under Decision describes light mode only.
+
+A list opened from a floating panel has the panel's own fill, in dark mode as in light mode. Its
+shadow and its edge set it apart.
+
+## Amendment: the lists of dropdowns and menus (#989)
+
+The open list of a `Dropdown` or a `Menu` has the same look: corners of `radius.large`, the shadow
+and an edge in `color.divider`. `space.small` separates its edge from its rows, so no row reaches a
+round corner, and the hover and the selected row are filled with corners of `radius.small`. A press on
+that space does nothing: it neither picks a row nor closes the list.
+
+`Popover::rect` is the list without its shadow. A host that clips a popover has to leave room for
+the shadow, and it still decides by `rect` whether a press is on the list.

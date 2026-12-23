@@ -9,9 +9,7 @@ use achart_frontend_wgpu::TextMeasurer;
 use achart_view::{ControlId, HitShape, Shape, Target};
 
 use super::super::mark::TrustMark;
-use super::{
-    ButtonKind, Laid, MORE_BELOW, Panel, Row, SURFACE_STEP, Screen, Tone, button_row, scroll_by,
-};
+use super::{ButtonKind, Laid, MORE_BELOW, Panel, Row, Screen, Tone, button_row, scroll_by};
 use crate::LogicalSize;
 
 /// The renderer's measurer, which shapes with the font the window draws with.
@@ -67,7 +65,7 @@ pub(crate) fn texts(screen: &Screen) -> Vec<&str> {
 
 /// `token` as a finished screen draws it, on the step of its panel.
 pub(crate) const fn on_panel(token: ColorToken) -> Paint {
-    Paint::Raised(token, SURFACE_STEP)
+    Paint::Raised(token, Theme::RAISED_STEP)
 }
 
 /// Whether every colour and line width in `screen` is a theme token, so a theme restyles all
@@ -430,7 +428,7 @@ pub(crate) fn assert_draws_trust_mark(
         badge_rect.width > 0.0 && badge_rect.height > 0.0,
         "{case}: badge has non-empty area: {badge_rect:?}"
     );
-    let border = Paint::Raised(ColorToken::Border, theme.raised_step(SURFACE_STEP));
+    let border = Paint::Raised(ColorToken::Border, Theme::RAISED_STEP);
     let has_border = leaves.iter().any(|command| {
         matches!(
             command,
@@ -463,7 +461,7 @@ pub(crate) fn assert_draws_trust_mark(
     );
     let border_contrast = theme
         .paint(border, Theme::BACKGROUND_STEP)
-        .contrast(theme.color(ColorToken::surface(theme.raised_step(SURFACE_STEP))));
+        .contrast(theme.color(ColorToken::surface(Theme::RAISED_STEP)));
     assert!(
         border_contrast >= 3.0,
         "{case}: badge border contrast against the panel {border_contrast} < 3.0"
@@ -845,16 +843,16 @@ fn lays_out_by_the_lengths(theme: &Theme) {
         (ControlId(2), "Yes", ButtonKind::Primary),
     ]);
     let text = |color: &str, x: &str, y: &str, content: &str| {
-        format!("text Raised({color}, 1) Pixels(12.0) {x},{y} {content}")
+        format!("text Raised({color}, 2) Pixels(12.0) {x},{y} {content}")
     };
     let expected = [
         // The panel's shadow, its surface and its edge.
         "other".to_owned(),
-        "fill Surface(1) 16.0 16.0 368.0 268.0".to_owned(),
-        "stroke Raised(Divider, 1) 16.0 16.0 368.0 268.0".to_owned(),
+        "fill Surface(2) 16.0 16.0 368.0 268.0".to_owned(),
+        "stroke Raised(Divider, 2) 16.0 16.0 368.0 268.0".to_owned(),
         // The toggle: a ticked box, its label on two lines, and its state at the right.
-        "fill Raised(Accent, 1) 32.0 32.0 12.0 12.0".to_owned(),
-        "line Raised(OnAccent, 1) 35.0,38.0 37.0,40.2 41.0,35.8".to_owned(),
+        "fill Raised(Accent, 2) 32.0 32.0 12.0 12.0".to_owned(),
+        "line Raised(OnAccent, 2) 35.0,38.0 37.0,40.2 41.0,35.8".to_owned(),
         text(
             "Text",
             "48.0",
@@ -866,15 +864,15 @@ fn lays_out_by_the_lengths(theme: &Theme) {
         // The detail, in line with the label.
         text("TextMuted", "48.0", "65.0", "Under it"),
         // A gap, then a row of buttons in the column.
-        "stroke Raised(Border, 1) 32.0 76.0 28.0 28.0".to_owned(),
+        "stroke Raised(Border, 2) 32.0 76.0 28.0 28.0".to_owned(),
         text("Text", "40.0", "93.0", "Go"),
-        "stroke Raised(Border, 1) 68.0 76.0 28.0 28.0".to_owned(),
+        "stroke Raised(Border, 2) 68.0 76.0 28.0 28.0".to_owned(),
         text("Text", "76.0", "93.0", "Re"),
         text("DownText", "32.0", "113.0", "After"),
         // The footer's buttons, right-aligned.
-        "stroke Raised(Border, 1) 298.0 240.0 28.0 28.0".to_owned(),
+        "stroke Raised(Border, 2) 298.0 240.0 28.0 28.0".to_owned(),
         text("Text", "306.0", "257.0", "No"),
-        "fill Raised(Accent, 1) 334.0 240.0 34.0 28.0".to_owned(),
+        "fill Raised(Accent, 2) 334.0 240.0 34.0 28.0".to_owned(),
         text("OnAccent", "342.0", "257.0", "Yes"),
         "control Control(ControlId(5)) 32.0 32.0 278.0 24.0".to_owned(),
         "control Control(ControlId(6)) 32.0 76.0 28.0 28.0".to_owned(),

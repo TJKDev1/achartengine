@@ -849,7 +849,7 @@ fn draws_with_the_themes_values_on_the_surface_steps() {
             })
             .sum()
     }
-    for (mode, step) in [(Mode::Dark, 1), (Mode::Light, 2)] {
+    for mode in Mode::ALL {
         let mut fixture = Fixture::new();
         fixture.theme = Theme::new(mode);
         let mut layer = opened(&fixture, None);
@@ -864,10 +864,10 @@ fn draws_with_the_themes_values_on_the_surface_steps() {
         else {
             panic!("the box is a filled rounded rectangle with an edge");
         };
-        let painted = |token| Paint::Color(fixture.theme.paint(Paint::Token(token), step));
+        let painted = |token| Paint::Color(fixture.theme.paint(Paint::Token(token), 2));
         assert_eq!(
             *color,
-            Paint::Color(fixture.theme.color(ColorToken::surface(step))),
+            Paint::Color(fixture.theme.color(ColorToken::Surface2)),
             "{mode}"
         );
         assert_eq!(

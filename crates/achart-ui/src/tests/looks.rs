@@ -1048,7 +1048,9 @@ fn a_dropdown_shows_its_choice_and_an_arrow() {
     );
     assert_eq!(looks(dropdowns, &[moved(5.0, 5.0)]), expected);
     let mut open = fixed(|| dropdown(1, true));
-    open.inputs(&[press(5.0, 5.0), moved(5.0, 25.0)]);
+    open.inputs(&[press(5.0, 5.0), moved(5.0, 30.0)]);
+    // Square corners, to compare the places.
+    open.lengths.set_length(LengthToken::LargeRadius, 0.0);
     let popover = open
         .view()
         .popover
@@ -1056,12 +1058,15 @@ fn a_dropdown_shows_its_choice_and_an_arrow() {
         .unwrap_or_default();
     let expected = lines(
         r#"
-        |fill surface+0 0,20 58x40
-        |outline Border/ThinLineWidth 0,20 58x40
-        |fill Hover 0,20 58x20
-        |text "close" 8,33 12px Text/Text
-        |fill SelectedRow 0,40 58x20
-        |text "open" 8,53 12px SelectedRowText/Selected
+        |shadow 0,20 58x48 Shadow LargeRadius ShadowOffset/ShadowBlur
+        |fill surface+0 0,20 58x48
+        |outline Divider/ThinLineWidth 0,20 58x48
+        |fill Hover 4,24 50x20
+        |clip 12,24 34x20 by 0,0
+        |  text "close" 12,37 12px Text/Text
+        |fill SelectedRow 4,44 50x20
+        |clip 12,44 34x20 by 0,0
+        |  text "open" 12,57 12px SelectedRowText/Selected
         "#,
     );
     assert_eq!(
@@ -1069,6 +1074,58 @@ fn a_dropdown_shows_its_choice_and_an_arrow() {
         expected,
         "on its own surface, the choice selected"
     );
+}
+
+#[test]
+fn an_open_lists_corners_and_its_rows_corners_are_round() {
+    let mut open = fixed(|| dropdown(1, true));
+    open.lengths.set_length(LengthToken::SmallRadius, 4.0);
+    open.inputs(&[press(5.0, 5.0), moved(5.0, 30.0)]);
+    let popover = open.view().popover.expect("open");
+    let shapes: Vec<String> = render(&popover.commands)
+        .lines()
+        .map(|line| line.split(' ').take(2).collect::<Vec<_>>().join(" "))
+        .collect();
+    assert_eq!(
+        shapes,
+        [
+            "shadow 0,20",
+            "triangles surface+0",
+            "line Divider/ThinLineWidth",
+            "triangles Hover",
+            "clip 12,24",
+            " ",
+            "triangles SelectedRow",
+            "clip 12,44",
+            " ",
+        ]
+    );
+}
+
+#[test]
+fn the_fills_of_two_rows_meet_when_a_row_is_no_whole_number_of_pixels_high() {
+    let mut open = fixed(|| dropdown(1, true));
+    open.lengths.set_length(LengthToken::SmallRadius, 4.0);
+    // Rows 20.5 high, from 24.75 and 45.25.
+    open.lengths.set_length(LengthToken::SmallSpace, 4.25);
+    open.inputs(&[press(5.0, 5.0), moved(5.0, 32.0)]);
+    let popover = open.view().popover.expect("open");
+    let ends = |fill: ColorToken| -> (f32, f32) {
+        let triangles = popover.commands.iter().find_map(|command| {
+            let Command::FillTriangles { color, triangles } = command else {
+                return None;
+            };
+            (*color == fill.into()).then_some(triangles)
+        });
+        let ys = || triangles.expect("filled").iter().flatten().map(|p| p.y);
+        (
+            ys().fold(f32::INFINITY, f32::min),
+            ys().fold(f32::NEG_INFINITY, f32::max),
+        )
+    };
+    let (hovered, selected) = (ends(ColorToken::Hover), ends(ColorToken::SelectedRow));
+    let apart = (selected.0 - hovered.1).abs();
+    assert!(apart < 1e-3, "{hovered:?} then {selected:?}");
 }
 
 #[test]

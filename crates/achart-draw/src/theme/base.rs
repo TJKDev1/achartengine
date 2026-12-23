@@ -73,8 +73,8 @@ const fn color(token: ColorToken, mode: Mode) -> &'static str {
             "mix({knob.canvas}, {knob.ink}, 0.28 * {knob.contrast})",
         ),
         ColorToken::Chrome => "{color.surface-1}",
-        // The surface of `Theme::raised_step(1)`.
-        ColorToken::PaletteSurface => by_mode(mode, "{color.surface-2}", "{color.surface-1}"),
+        // The surface of `Theme::RAISED_STEP`.
+        ColorToken::PaletteSurface => "{color.surface-2}",
         ColorToken::Scrim => by_mode(mode, "alpha(#000000, 0.4)", "alpha(#000000, 0.6)"),
         // The palette mock's raised shadow: faint on a light canvas, deep on a dark one.
         ColorToken::Shadow => by_mode(mode, "alpha({knob.ink}, 0.16)", "alpha(#000000, 0.7)"),

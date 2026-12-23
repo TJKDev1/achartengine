@@ -112,8 +112,13 @@ fn a_card_and_its_dropdowns_list_are_on_the_step_of_popovers() {
     );
     assert_eq!(
         looks.matches("outline Border+2/").count(),
-        3,
-        "the button, the dropdown and the list: {looks}"
+        2,
+        "the button and the dropdown: {looks}"
+    );
+    assert_eq!(
+        looks.matches("line Divider+2/").count(),
+        2,
+        "the card's edge and the list's: {looks}"
     );
     assert!(!looks.contains("outline Border/"), "{looks}");
 }
@@ -195,19 +200,49 @@ fn a_card_acts_on_events_where_it_is_drawn() {
     assert_eq!(card.ui().focus(), Some(Key(1)));
 }
 
+/// Where the open list that `commands`, a card's, draw last is, in the view's pixels. Its shadow
+/// says so, and the clip around it has room for the whole shadow.
+fn list_rect(commands: &[Command]) -> Rect {
+    let Some(Command::Clip {
+        offset,
+        rect: clip,
+        commands,
+    }) = commands.last()
+    else {
+        panic!("the list: {commands:?}");
+    };
+    let Some(Command::Shadow { rect, .. }) = commands.first() else {
+        panic!("its shadow first: {commands:?}");
+    };
+    let lengths = lengths();
+    let (down, blur) = (
+        lengths.length(LengthToken::ShadowOffset),
+        lengths.length(LengthToken::ShadowBlur),
+    );
+    assert!(blur > 0.0, "a shadow to cut");
+    assert!(clip.x <= rect.x - blur && clip.y <= rect.y - blur);
+    assert!(clip.x + clip.width >= rect.x + rect.width + blur);
+    assert!(clip.y + clip.height >= rect.y + rect.height + down + blur);
+    Rect {
+        x: offset.x + rect.x,
+        y: offset.y + rect.y,
+        ..*rect
+    }
+}
+
 #[test]
 fn escape_closes_a_list_in_a_card_before_the_card() {
     let mut card = opened();
     input(&mut card, &press(113.0, 115.0));
-    let frame = view(&mut card, rect(100.0, 50.0, 40.0, 20.0), ROOM);
+    // The dropdown ends at 134, so the list of 68 fits below it.
+    let room = rect(0.0, 0.0, 300.0, 202.0);
+    let frame = view(&mut card, rect(100.0, 50.0, 40.0, 20.0), room);
     // The list reaches past the card, and a press there picks from it.
-    let Some(Command::Clip { offset, rect, .. }) = frame.commands.last() else {
-        panic!("the list: {:?}", frame.commands);
-    };
-    let bottom = offset.y + rect.y + rect.height;
+    let list = list_rect(&frame.commands);
+    let bottom = list.y + list.height;
     assert!(bottom > frame.rect.y + frame.rect.height, "{bottom}");
     let mut other = card.clone();
-    let did = input(&mut other, &press(113.0, bottom - 2.0));
+    let did = input(&mut other, &press(118.0, bottom - 6.0));
     assert_eq!((did.closed, did.response.messages.len()), (None, 1));
 
     assert_eq!(input(&mut card, &key(NamedKey::Escape)).closed, None);
@@ -221,14 +256,12 @@ fn a_list_in_a_low_card_opens_upwards() {
     let mut card = Card::new();
     let anchor = rect(100.0, 100.0, 40.0, 20.0);
     view(&mut card, anchor, ROOM);
-    // The card ends 4 above the room's bottom, so the list of 60 fits only above its field.
+    // The card ends 4 above the room's bottom, so the list of 68 fits only above its field.
     input(&mut card, &press(113.0, 165.0));
     let frame = view(&mut card, anchor, ROOM);
-    let Some(Command::Clip { offset, rect, .. }) = frame.commands.last() else {
-        panic!("the list: {:?}", frame.commands);
-    };
-    assert_eq!((offset.y + rect.y, rect.height), (104.0, 60.0));
-    let did = input(&mut card, &press(113.0, 135.0));
+    let list = list_rect(&frame.commands);
+    assert_eq!((list.y, list.height), (96.0, 68.0));
+    let did = input(&mut card, &press(118.0, 135.0));
     assert_eq!(
         did.response.messages,
         [Message::Chose(1)],
@@ -253,11 +286,9 @@ fn a_menu_in_a_card_stays_in_the_room() {
     let at = (frame.rect.x + 14.0, frame.rect.y + 14.0);
     card.input(&build(), &press(at.0, at.1), &lengths, &measure);
     let frame = card.view(&build(), place, &lengths, &measure);
-    let Some(Command::Clip { offset, rect, .. }) = frame.commands.last() else {
-        panic!("the menu: {:?}", frame.commands);
-    };
+    let menu = list_rect(&frame.commands);
     let right = frame.rect.x + frame.rect.width - 12.0;
-    let menu_right = offset.x + rect.x + rect.width;
+    let menu_right = menu.x + menu.width;
     assert!(
         (menu_right - right).abs() < 0.01,
         "{menu_right} is from its button's right, {right}"

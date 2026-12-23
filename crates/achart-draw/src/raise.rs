@@ -5,21 +5,20 @@ use crate::{Command, Paint};
 /// Raises `commands` by `steps` of the ladder of surfaces, the commands inside clips too.
 ///
 /// A host that draws a panel of its own into a draw list that lies lower, such as a dialog over a
-/// window, raises the panel's commands to the panel's step, which [`Theme::raised_step`] gives. Tokens then resolve on that step instead
-/// of the window's, and a [`Paint::Color`] stays as it is. [`Theme::paint`] stops tokens at step 4
+/// window, raises the panel's commands to [`Theme::RAISED_STEP`]. Tokens then resolve on that step
+/// instead of the window's, and a [`Paint::Color`] stays as it is. [`Theme::paint`] stops tokens at step 4
 /// and surfaces at step 3. Raising by 0 changes nothing.
 ///
 /// [`Theme::paint`]: crate::theme::Theme::paint
-/// [`Theme::raised_step`]: crate::theme::Theme::raised_step
+/// [`Theme::RAISED_STEP`]: crate::theme::Theme::RAISED_STEP
 ///
 /// ```
-/// use achart_draw::theme::{Mode, Theme};
+/// use achart_draw::theme::Theme;
 /// use achart_draw::{Command, Paint, raise};
 ///
-/// let theme = Theme::new(Mode::Dark);
 /// let mut dialog = [Command::FillRects { color: Paint::Surface(0), rects: Vec::new() }];
-/// raise(&mut dialog, theme.raised_step(3));
-/// assert_eq!(dialog, [Command::FillRects { color: Paint::Surface(3), rects: Vec::new() }]);
+/// raise(&mut dialog, Theme::RAISED_STEP);
+/// assert_eq!(dialog, [Command::FillRects { color: Paint::Surface(2), rects: Vec::new() }]);
 /// ```
 pub fn raise(commands: &mut [Command], steps: u8) {
     if steps == 0 {

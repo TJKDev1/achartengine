@@ -6,7 +6,7 @@ use achart_ui::{Gap, TextStyle, Widget};
 use achart_view::{ControlId, Shape};
 
 use super::super::tests::{Halves, bounds, on_panel};
-use super::super::{ButtonKind, Panel, RowLines, SURFACE_STEP, Tree, row};
+use super::super::{ButtonKind, Panel, RowLines, Tree, row};
 use crate::LogicalSize;
 use crate::trust::mark::TrustMark;
 
@@ -329,7 +329,7 @@ fn a_toast_stays_above_the_footer_however_far_the_list_scrolls() {
         .iter()
         .find_map(|command| match command {
             Command::FillTriangles {
-                color: Paint::Raised(ColorToken::Text, SURFACE_STEP),
+                color: Paint::Raised(ColorToken::Text, Theme::RAISED_STEP),
                 triangles,
             } => Some(bounds(triangles.iter().flatten().copied())),
             Command::Text { .. }

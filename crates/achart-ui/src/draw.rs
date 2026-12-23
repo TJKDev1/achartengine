@@ -5,6 +5,9 @@
 //! the selected-row tokens for a list's selection and a dropdown's chosen option, and the
 //! selected-option tokens for a segmented control. Text sizes are drawn in the pixels they were
 //! measured at, so what was laid out is what is drawn.
+//!
+//! The helpers that most widgets call, here and in [`shapes`], aren't inlined. A plugin links every
+//! widget's code, so a copy in each of them would add to its size (#699).
 
 #[cfg(feature = "row-parts")]
 use alloc::borrow::Cow;
@@ -33,7 +36,8 @@ use crate::widget::{
 use crate::widget::{Dot, SwatchField, SwatchTile};
 
 use shapes::{
-    Corners, fill, focus_ring, outline, rounded_fill, rounded_outline, square_focus_ring, stroke,
+    Corners, fill, focus_ring, inset, raised_ground, rounded_fill, rounded_outline,
+    square_focus_ring, stroke,
 };
 
 #[cfg(feature = "row-parts")]
@@ -144,11 +148,9 @@ fn dropdown_popover<M>(
         return None;
     }
     let rect = popover_rect(ctx, dropdown.rect, choices.options.len(), room);
+    let rows = popover_rows(ctx, rect);
     let row = ctx.line_box();
-    let mut out = vec![
-        fill(Paint::Surface(0), rect),
-        outline(ColorToken::Border, LengthToken::ThinLineWidth, rect),
-    ];
+    let mut out = raised_ground(ctx, rect);
     let mut painter = Painter {
         ctx,
         look,
@@ -156,22 +158,24 @@ fn dropdown_popover<M>(
     };
     for (i, option) in choices.options.iter().enumerate() {
         let option_rect = Rect {
-            y: rect.y + row * float(i),
+            y: rows.y + row * float(i),
             height: row,
-            ..rect
+            ..rows
         };
         let selected = i == choices.selected;
         if selected {
-            painter.push(fill(look.roles.selected_row, option_rect));
+            painter.list_row_fill(look.roles.selected_row.into(), option_rect);
         } else if i == highlight {
-            painter.push(fill(ColorToken::Hover, option_rect));
+            painter.list_row_fill(ColorToken::Hover.into(), option_rect);
         }
         let (color, weight) = if selected {
             (look.roles.selected_row_text, WeightToken::Selected)
         } else {
             (look.roles.text, WeightToken::Text)
         };
-        painter.label(option, option_rect, ctx.pad_x(), (color, weight));
+        let pad = ctx.pad_x();
+        let room = (option_rect.width - 2.0 * pad).max(0.0);
+        painter.clipped_label(option, option_rect, (pad, room), (color, weight));
     }
     Some(Popover {
         rect,
@@ -191,25 +195,23 @@ fn menu_popover<M>(
         return None;
     };
     let rect = menu_popover_rect(ctx, menu, laid.rect, anchor, room)?;
-    let mut out = vec![
-        fill(Paint::Surface(0), rect),
-        outline(ColorToken::Border, LengthToken::ThinLineWidth, rect),
-    ];
+    let rows = popover_rows(ctx, rect);
+    let mut out = raised_ground(ctx, rect);
     let mut painter = Painter {
         ctx,
         look,
         out: &mut out,
     };
-    let mut y = rect.y;
+    let mut y = rows.y;
     for (i, item) in menu.items.iter().enumerate() {
         let height = menu_item_height(ctx, item);
-        let item_rect = Rect { y, height, ..rect };
+        let item_rect = Rect { y, height, ..rows };
         match item {
             MenuItem::Separator => {
                 let mid = y + height / 2.0;
                 let line = [
-                    Point::new(rect.x, mid),
-                    Point::new(rect.x + rect.width, mid),
+                    Point::new(rows.x, mid),
+                    Point::new(rows.x + rows.width, mid),
                 ];
                 painter.push(segments(ColorToken::Divider, vec![line]));
             }
@@ -223,6 +225,16 @@ fn menu_popover<M>(
         rect,
         commands: out,
     })
+}
+
+/// The space between the edge of a popover's list and its rows.
+fn popover_pad(ctx: Ctx<'_>) -> f32 {
+    ctx.space(Gap::Small).max(0.0)
+}
+
+/// Where the rows of a popover in `rect` lie.
+pub(crate) fn popover_rows(ctx: Ctx<'_>, rect: Rect) -> Rect {
+    inset(rect, popover_pad(ctx))
 }
 
 /// The height of one entry in a menu popover.
@@ -247,11 +259,12 @@ pub(crate) fn menu_popover_rect<M>(
     }
     let pad = ctx.pad_x();
     let gap = ctx.space(Gap::Large);
+    let around = 2.0 * popover_pad(ctx);
     let mut natural_width = match anchor {
         MenuAnchor::Widget => anchor_rect.width.max(0.0),
-        MenuAnchor::Point(_) => 2.0 * pad,
+        MenuAnchor::Point(_) => 2.0 * pad + around,
     };
-    let mut height = 0.0;
+    let mut height = around;
     for item in &menu.items {
         height += menu_item_height(ctx, item);
         if let MenuItem::Action(action) = item {
@@ -261,7 +274,7 @@ pub(crate) fn menu_popover_rect<M>(
             } else {
                 gap + ctx.measure(&action.shortcut, TextStyle::Muted).advance
             };
-            natural_width = natural_width.max(label + shortcut + 2.0 * pad);
+            natural_width = natural_width.max(label + shortcut + 2.0 * pad + around);
         }
     }
     let width = natural_width.min(finite_non_neg(room.width));
@@ -333,7 +346,7 @@ fn finite_non_neg(value: f32) -> f32 {
 /// Where a dropdown at `field` shows `count` options: below it, or above it when they don't
 /// fit below in `room` and do fit above.
 pub(crate) fn popover_rect(ctx: Ctx<'_>, field: Rect, count: usize, room: Rect) -> Rect {
-    let total = ctx.line_box() * float(count);
+    let total = ctx.line_box() * float(count) + 2.0 * popover_pad(ctx);
     let below = field.y + field.height;
     let fits_above = field.y - total >= room.y;
     let y = if below + total > room.y + room.height && fits_above {
@@ -1697,7 +1710,9 @@ impl Painter<'_, '_> {
 
     fn menu_action<M>(&mut self, action: &MenuAction<'_, M>, rect: Rect, highlighted: bool) {
         let enabled = action.on_select.is_some();
-        self.hover_fill(enabled && highlighted, rect);
+        if enabled && highlighted {
+            self.list_row_fill(ColorToken::Hover.into(), rect);
+        }
         let pad = self.ctx.pad_x();
         let shortcut_w = if action.shortcut.is_empty() {
             0.0
@@ -1733,6 +1748,7 @@ impl Painter<'_, '_> {
     }
 
     /// Draws `content` inside `rect` starting at `indent` and clipped to `clip_width` pixels.
+    #[inline(never)]
     fn clipped_label(
         &mut self,
         content: &str,
@@ -1897,6 +1913,15 @@ impl Painter<'_, '_> {
         }
     }
 
+    /// The fill of a row in a popover's list. Its top and its bottom each move onto a whole pixel,
+    /// so the fills of two rows meet and don't overlap where a row isn't a whole number of pixels
+    /// high.
+    fn list_row_fill(&mut self, color: Paint, rect: Rect) {
+        let y = whole(rect.y);
+        let height = whole(rect.y + rect.height) - y;
+        self.control_fill(color, Rect { y, height, ..rect }, Corners::All);
+    }
+
     /// The focus ring just outside a list, a table or one of its headings, which stay square.
     fn square_ring(&mut self, key: Key, rect: Rect) {
         if self.look.focused(key) {
@@ -1970,6 +1995,7 @@ fn tag_edge(style: TextStyle) -> Option<ColorToken> {
     }
 }
 
+#[inline(never)]
 fn segments(color: ColorToken, lines: Vec<[Point; 2]>) -> Command {
     Command::Segments {
         stroke: stroke(color, LengthToken::ThinLineWidth),
@@ -1978,8 +2004,6 @@ fn segments(color: ColorToken, lines: Vec<[Point; 2]>) -> Command {
 }
 
 /// Text in the interface's font with its baseline starting at `origin`, `size` pixels tall.
-///
-/// It isn't inlined: a plugin links every widget's code, so each copy would add to its size.
 #[inline(never)]
 fn text_command(content: &str, origin: Point, size: f32, (color, weight): Ink) -> Command {
     Command::Text {

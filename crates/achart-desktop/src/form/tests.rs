@@ -1346,17 +1346,32 @@ fn border_steps(frame: &super::FormFrame) -> Vec<u8> {
 #[test]
 fn a_form_and_its_lists_follow_the_surface_under_them() {
     let mut app = App::new();
-    let panel = app.draw();
-    assert!(has_fill(&panel.commands, Paint::Surface(1)), "the panel");
-    assert_eq!(border_steps(&panel), [1], "its fields");
+    // The surfaces drawn: a panel's or a list's.
+    let surfaces = |frame: &super::FormFrame| -> Vec<Paint> {
+        leaves(&frame.commands)
+            .into_iter()
+            .filter_map(|command| match command {
+                Command::FillTriangles { color, .. } => Some(*color),
+                Command::FillRects { .. }
+                | Command::Segments { .. }
+                | Command::Polyline { .. }
+                | Command::StrokeRects { .. }
+                | Command::Shadow { .. }
+                | Command::Text { .. }
+                | Command::Clip { .. } => None,
+            })
+            .filter(|color| matches!(color, Paint::Surface(_)))
+            .collect()
+    };
+    for mode in Mode::ALL {
+        app.theme.set_mode(mode);
+        let panel = app.draw();
+        assert_eq!(surfaces(&panel), [Paint::Surface(2)], "{mode}: the panel");
+        assert_eq!(border_steps(&panel), [2], "{mode}: its fields");
+    }
     app.click(control("source"));
-    let open = app.draw();
-    assert!(has_fill(&open.commands, Paint::Surface(2)), "the list");
-    assert_eq!(border_steps(&open), [1, 2], "the fields and the list");
-
-    app.theme.set_mode(Mode::Light);
-    let light = app.draw();
-    assert_eq!(border_steps(&light), [2], "the same white surface for both");
+    let both = [Paint::Surface(2), Paint::Surface(2)];
+    assert_eq!(surfaces(&app.draw()), both, "the panel and the list");
 
     let form = SettingsForm::new(&app.schema, &app.settings, app.input.as_ref());
     let mut screen = SettingsScreen::new();
