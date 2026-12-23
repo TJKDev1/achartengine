@@ -137,7 +137,7 @@ fn a_focused_search_field_draws_a_magnifier_but_no_outline_or_ring() {
 
 /// Where a box field's text starts: its padding.
 const BOX_TEXT_START: f32 = 8.0;
-/// Where a search field's text starts: the padding, the 12-pixel magnifier and an 8-pixel gap.
+/// Where a search field's text starts: the padding, the magnifier's 12-pixel column and an 8-pixel gap.
 const SEARCH_TEXT_START: f32 = 8.0 + 12.0 + 8.0;
 /// How wide two characters are with the half-em measurer.
 const TWO_CHARACTERS: f32 = 12.0;
@@ -229,13 +229,13 @@ fn a_frame_says_how_tall_its_tree_is() {
 fn an_empty_search_field_draws_its_magnifier_and_placeholder_exactly() {
     let mut panel = field_panel(FieldLook::Search, "");
     // The line is 12 high, and the magnifier is 16 square in the middle of it, from (6, 2): a ring
-    // of radius 4.5 round (12.5, 8.5), and a handle from its lower right to (19.7, 15.7). The
+    // of radius 5 round (12.5, 8.5), and a handle from its lower right to (19.7, 15.7). The
     // placeholder starts at 28 and is clipped 8 short of the field's right edge.
     let expected = "\
-line TextMuted/IconLineWidth 17,8.5 16.66,10.22 15.68,11.68 14.22,12.66 12.5,13 \
-10.78,12.66 9.32,11.68 8.34,10.22 8,8.5 8.34,6.78 9.32,5.32 10.78,4.34 12.5,4 \
-14.22,4.34 15.68,5.32 16.66,6.78 17,8.5
-line TextMuted/IconLineWidth 15.7,11.7 19.7,15.7
+line TextMuted/IconLineWidth 17.5,8.5 17.12,10.41 16.04,12.04 14.41,13.12 12.5,13.5 \
+10.59,13.12 8.96,12.04 7.88,10.41 7.5,8.5 7.88,6.59 8.96,4.96 10.59,3.88 12.5,3.5 \
+14.41,3.88 16.04,4.96 17.12,6.59 17.5,8.5
+line TextMuted/IconLineWidth 16,12 19.7,15.7
 clip 24,0 272x20 by 0,0
   text \"\" 28,13 12px Text/Text
 clip 28,0 264x20 by 0,0

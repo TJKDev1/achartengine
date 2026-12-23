@@ -289,7 +289,7 @@ impl<'a> Ctx<'a> {
 }
 
 /// How far a text field's text starts from its left edge: the padding, then for a search
-/// field a magnifier a line high and a small gap.
+/// field a column a line wide for the magnifier, and a gap.
 pub(crate) fn field_lead(ctx: Ctx<'_>, look: FieldLook) -> f32 {
     match look {
         FieldLook::Box => ctx.pad_x(),

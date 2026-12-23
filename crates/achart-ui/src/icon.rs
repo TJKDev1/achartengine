@@ -12,7 +12,7 @@ use crate::draw::whole;
 /// [`Widget::Icon`](crate::Widget::Icon), such as [`Icon::SEARCH`].
 ///
 /// Each is drawn with `width.icon` lines in one colour inside a square, so it follows the theme.
-/// It is `size.icon` square, on whole pixels.
+/// It is `size.icon` square, on whole layout pixels.
 #[derive(Clone, Copy)]
 pub struct Icon(&'static Drawing);
 
@@ -35,8 +35,8 @@ impl Icon {
     /// A magnifier: search.
     pub const SEARCH: Self = Self(&Drawing {
         name: "search",
-        lines: &[&[g(9.7, 9.7), g(13.7, 13.7)]],
-        circles: &[(g(6.5, 6.5), 4.5 / 16.0)],
+        lines: &[&[g(10.0, 10.0), g(13.7, 13.7)]],
+        circles: &[(g(6.5, 6.5), 5.0 / 16.0)],
     });
     /// A return arrow: something Enter runs, such as a command.
     pub const RUN: Self = Self(&Drawing {
@@ -196,7 +196,7 @@ impl Icon {
             &[g(10.6, 4.4), g(12.1, 2.9)],
             &[g(10.6, 10.6), g(12.1, 12.1)],
         ],
-        circles: &[(g(7.5, 7.5), 2.5 / 16.0)],
+        circles: &[(g(7.5, 7.5), 3.0 / 16.0)],
     });
     /// A crescent moon: switch to the dark theme.
     pub const MOON: Self = Self(&Drawing {
@@ -239,7 +239,12 @@ impl Icon {
     /// Three dots in a row: more actions.
     pub const MORE: Self = Self(&Drawing {
         name: "more",
-        lines: &[],
+        // Fills the dots' middles, which a circle's line may not reach on a dense screen.
+        lines: &[
+            &[g(2.0, 7.5), g(3.0, 7.5)],
+            &[g(7.0, 7.5), g(8.0, 7.5)],
+            &[g(12.0, 7.5), g(13.0, 7.5)],
+        ],
         circles: &[
             (g(2.5, 7.5), 0.7 / 16.0),
             (g(7.5, 7.5), 0.7 / 16.0),
@@ -249,25 +254,28 @@ impl Icon {
     /// An eye: shown.
     pub const EYE: Self = Self(&Drawing {
         name: "eye",
-        lines: &[&[
-            g(1.3, 7.5),
-            g(2.3, 5.9),
-            g(3.8, 4.6),
-            g(5.6, 3.8),
-            g(7.5, 3.5),
-            g(9.4, 3.8),
-            g(11.2, 4.6),
-            g(12.7, 5.9),
-            g(13.7, 7.5),
-            g(12.7, 9.1),
-            g(11.2, 10.4),
-            g(9.4, 11.2),
-            g(7.5, 11.5),
-            g(5.6, 11.2),
-            g(3.8, 10.4),
-            g(2.3, 9.1),
-            g(1.3, 7.5),
-        ]],
+        lines: &[
+            &[
+                g(1.3, 7.5),
+                g(2.3, 5.9),
+                g(3.8, 4.6),
+                g(5.6, 3.8),
+                g(7.5, 3.5),
+                g(9.4, 3.8),
+                g(11.2, 4.6),
+                g(12.7, 5.9),
+                g(13.7, 7.5),
+                g(12.7, 9.1),
+                g(11.2, 10.4),
+                g(9.4, 11.2),
+                g(7.5, 11.5),
+                g(5.6, 11.2),
+                g(3.8, 10.4),
+                g(2.3, 9.1),
+                g(1.3, 7.5),
+            ],
+            &[g(7.0, 7.5), g(8.0, 7.5)],
+        ],
         circles: &[(g(7.5, 7.5), 0.8 / 16.0)],
     });
     /// A five-pointed star: a favourite.

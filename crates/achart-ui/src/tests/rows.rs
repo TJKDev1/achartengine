@@ -5,6 +5,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use achart_draw::semantic::Role;
+use achart_draw::theme::LengthToken;
 
 use super::looks::render;
 use crate::testing::{Message, Panel};
@@ -52,6 +53,17 @@ fn panel(selected: Option<usize>) -> Panel<Option<usize>> {
         },
         |_, _| {},
     )
+}
+
+#[test]
+fn an_icon_larger_than_its_row_shrinks_to_the_rows_height() {
+    let mut panel = panel(None);
+    panel.lengths.set_length(LengthToken::IconSize, 48.0);
+    // Rows are 20 high, and the icon's column is 12 wide from x 8, so it spans 4 to 24.
+    // `Icon::RUN`'s first line starts at (12.5, 3) of 16.
+    let drawn = render(&panel.view().commands);
+    let first = "line TextMuted/IconLineWidth 19.62,3.75 19.62,10.62 7.12,10.62";
+    assert!(drawn.contains(first), "{drawn}");
 }
 
 #[test]

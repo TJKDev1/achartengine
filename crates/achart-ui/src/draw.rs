@@ -452,10 +452,10 @@ impl Painter<'_, '_> {
         self.icon_in(icon, column, color);
     }
 
-    /// `icon` `size.icon` square in the middle of `rect`, which may be a little smaller, as the
-    /// line-high column of a list row is in small text.
+    /// `icon` `size.icon` square in the middle of `rect`, and at most as tall. `rect` may be a
+    /// little narrower than the icon, as the line-wide column of a list row is in small text.
     fn icon_in(&mut self, icon: Icon, rect: Rect, color: ColorToken) {
-        let side = self.ctx.icon_side();
+        let side = self.ctx.icon_side().min(rect.height);
         let square = Rect {
             x: rect.x + (rect.width - side) / 2.0,
             y: rect.y + (rect.height - side) / 2.0,
@@ -962,17 +962,15 @@ impl Painter<'_, '_> {
         }
     }
 
-    /// A magnifier in `color.text-muted` in the middle of a square one line high after the
+    /// A magnifier in `color.text-muted` in the middle of a column one line wide after the
     /// field's left padding.
     fn magnifier(&mut self, rect: Rect) {
-        let side = self.ctx.line_height();
-        let square = Rect {
+        let column = Rect {
             x: rect.x + self.ctx.pad_x(),
-            y: rect.y + (rect.height - side) / 2.0,
-            width: side,
-            height: side,
+            width: self.ctx.line_height(),
+            ..rect
         };
-        self.icon_in(Icon::SEARCH, square, ColorToken::TextMuted);
+        self.icon_in(Icon::SEARCH, column, ColorToken::TextMuted);
     }
 
     fn number_field<M>(&mut self, field: &NumberField<'_, M>, rect: Rect, part: &FieldPart) {
