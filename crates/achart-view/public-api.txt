@@ -1439,6 +1439,7 @@ impl achart_view::Span
 pub const fn achart_view::Span::max(self) -> f64
 pub const fn achart_view::Span::min(self) -> f64
 pub const fn achart_view::Span::new(f64, f64) -> Self
+pub fn achart_view::Span::widened(self) -> Self
 impl core::clone::Clone for achart_view::Span
 pub fn achart_view::Span::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_view::Span
@@ -1607,6 +1608,7 @@ pub achart_view::YAxis::side: achart_view::AxisSide
 pub achart_view::YAxis::y: achart_view::YRange
 impl achart_view::YAxis
 pub fn achart_view::YAxis::pixels(&self, achart_view::Span) -> achart_view::Span
+pub fn achart_view::YAxis::y_extent(&self, &achart_view::Viewport, &[achart_view::SeriesFit<'_>]) -> core::option::Option<achart_view::Span>
 pub fn achart_view::YAxis::y_scale(&self, &achart_view::Viewport, &[achart_view::SeriesFit<'_>], achart_view::Span) -> core::option::Option<achart_view::YScale>
 pub fn achart_view::YAxis::y_span(&self, &achart_view::Viewport, &[achart_view::SeriesFit<'_>]) -> core::option::Option<achart_view::Span>
 impl core::clone::Clone for achart_view::YAxis

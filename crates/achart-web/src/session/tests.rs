@@ -397,6 +397,8 @@ fn measure_count(recorder: &Recorder) -> usize {
 fn paint_measures_labels_on_the_canvas_caches_them_and_remeasures_after_clear() {
     let (mut session, _, _) = candles_and_sma();
     draw_no_last_values(&mut session);
+    // The legend's room would move the scale, and with it the labels.
+    assert!(session.set_legend(false), "the legend was shown");
 
     // Frame 1: 10px/char. Right axis widest label "40" = 20px -> gutter max(24, 32) = 32 ->
     // plot.x.max = 368 -> label x = 374, baseline drop = (9 - 3) / 2 = 3.

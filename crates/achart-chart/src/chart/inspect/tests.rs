@@ -256,7 +256,7 @@ fn chart_parts_name_their_tokens() {
         (
             Point::new(divider_x, divider),
             Part::PaneDividers,
-            ColorToken::Grid,
+            ColorToken::Divider,
             "the line between panes",
         ),
         (

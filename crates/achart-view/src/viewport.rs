@@ -307,7 +307,7 @@ pub(crate) fn rows_between(times: &[Timestamp], start: Timestamp, end: Timestamp
 /// The lowest to the highest finite value of `columns` in `rows`, widened if they are equal.
 fn fit(columns: &[&[f64]], rows: Range<usize>) -> Option<Span> {
     let (low, high) = extent(columns, rows)?;
-    Some(widened(low, high))
+    Some(Span::new(low, high).widened())
 }
 
 /// The lowest and the highest finite value of `columns` in `rows`, or `None` if there is none.
@@ -317,16 +317,6 @@ fn extent(columns: &[&[f64]], rows: Range<usize>) -> Option<(f64, f64)> {
         .flat_map(|column| column.iter().take(rows.end).skip(rows.start))
         .copied();
     extent_of(values)
-}
-
-/// The span from `low` to `high`, widened by 1% of their absolute value each way (or by 1 around
-/// zero) if they are equal, because a scale needs a range with some width.
-pub(crate) fn widened(low: f64, high: f64) -> Span {
-    if low < high {
-        return Span::new(low, high);
-    }
-    let margin = if low == 0.0 { 1.0 } else { low.abs() / 100.0 };
-    Span::new(low - margin, high + margin)
 }
 
 /// `nanos` times `factor`, rounded to the nearest nanosecond. Huge factors saturate at the

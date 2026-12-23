@@ -85,7 +85,15 @@ fn a_grid_line_runs_through_every_labelled_tick_behind_the_series() {
         .view
         .set_sessions(sessions(&[(0, 30), (60, 100)]))
         .unwrap();
-    let (two_graph, two_panes) = two_pane_chart();
+    let (two_graph, mut two_panes) = two_pane_chart();
+    // The lower pane's highest tick would be on the divider, so its label would be left out.
+    let lower = two_panes.chart.panes.panes()[1].axes[0];
+    let margins = AxisMargins {
+        top: 0.2,
+        bottom: 0.0,
+    };
+    let lowered = YAxis { margins, ..lower };
+    two_panes.chart.panes.set_axis(lowered).unwrap();
     let log = ShownChart::with_panes(id, log_panes());
     for (mut graph, mut chart, least_across, case) in [
         (graph, ShownChart::new(id), 2, "one pane"),

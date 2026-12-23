@@ -392,7 +392,7 @@ fn push_up(tags: &mut [ValueTag], side: AxisSide, mut edge: f64) {
 }
 
 /// The height of a line of text, measured or [`LINE_HEIGHT`].
-fn line_height(metrics: Option<&Metrics>) -> f64 {
+pub(super) fn line_height(metrics: Option<&Metrics>) -> f64 {
     metrics
         .map(|metrics| f64::from(metrics.height()))
         .filter(|height| height.is_finite() && *height > 0.0)

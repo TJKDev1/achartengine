@@ -11,7 +11,7 @@ use achart_core::{AxisId, PaneId};
 use crate::fit::{AxisScale, SeriesFit};
 use crate::frame::YScale;
 use crate::scale::{LinearScale, LogScale, Span};
-use crate::viewport::{Viewport, YRange, widened};
+use crate::viewport::{Viewport, YRange};
 
 /// A pane: one plot of the chart, with its share of the height and its y-axes.
 #[derive(Clone, Debug, PartialEq)]
@@ -154,23 +154,29 @@ impl YAxis {
     /// Each series is fitted over its own rows in view, so series with different keys can share
     /// an axis. With no values to fit the answer is `None`, as it is on a log axis whose values
     /// are all at or below zero. Equal lowest and highest values are widened as
-    /// [`Viewport::y_span`] widens them, which keeps a positive value above zero. A fixed span
+    /// [`Span::widened`] widens them, which keeps a positive value above zero. A fixed span
     /// is the user's and comes back as it is on a log axis too, where an end at or below zero
     /// makes [`LogScale::new`] fail.
     #[must_use]
     pub fn y_span(&self, viewport: &Viewport, series: &[SeriesFit<'_>]) -> Option<Span> {
         match self.y {
             YRange::Fixed(span) => Some(span),
-            YRange::Auto => {
-                let (low, high) = series
-                    .iter()
-                    .filter_map(|one| one.extent(viewport, self.scale))
-                    .reduce(|(low, high), (other_low, other_high)| {
-                        (low.min(other_low), high.max(other_high))
-                    })?;
-                Some(widened(low, high))
-            }
+            YRange::Auto => self.y_extent(viewport, series).map(Span::widened),
         }
+    }
+
+    /// The lowest to the highest value that `series` ask the axis to fit in `viewport`, whatever
+    /// its [`y`](Self::y) range. The two are equal when there is one value, which
+    /// [`y_span`](Self::y_span) widens.
+    #[must_use]
+    pub fn y_extent(&self, viewport: &Viewport, series: &[SeriesFit<'_>]) -> Option<Span> {
+        let (low, high) = series
+            .iter()
+            .filter_map(|one| one.extent(viewport, self.scale))
+            .reduce(|(low, high), (other_low, other_high)| {
+                (low.min(other_low), high.max(other_high))
+            })?;
+        Some(Span::new(low, high))
     }
 
     /// The pixels the axis maps its values onto, inside its [`margins`](Self::margins).

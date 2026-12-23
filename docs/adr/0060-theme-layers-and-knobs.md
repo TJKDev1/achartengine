@@ -294,9 +294,12 @@ The base's greys are mixes from `knob.canvas` toward `knob.ink` by these amounts
 | Token | Light | Dark |
 |---|---|---|
 | `color.surface` | 0.04 | 0.07 |
-| `color.grid` | 0.06 | 0.14 |
+| `color.grid` | 0.05 | 0.07 |
 | `color.border` | 0.49 | 0.57 |
 | `color.text-muted` | 0.65 | 0.71 |
+
+(Amended by #875: `color.grid` was 0.06 and 0.14, near 0039's grey. It is fainter now so that the line
+between two panes stands out from the grid lines of #826.)
 
 The `color-blind` layer keeps 0039's colours in light mode. In dark mode its blue is `#3e99dc`, the
 light mode's blue at OKLCH lightness 0.66 with the same hue and chroma, which reaches 4.5:1 under

@@ -53,6 +53,21 @@ impl Span {
         self.start.max(self.end)
     }
 
+    /// This span from a lower to a higher value, widened by 1% of their absolute value each way (or
+    /// by 1 around zero) if they are equal, because a scale needs a range with some width.
+    #[must_use]
+    pub fn widened(self) -> Self {
+        if self.start < self.end {
+            return self;
+        }
+        let margin = if self.start == 0.0 {
+            1.0
+        } else {
+            self.start.abs() / 100.0
+        };
+        Self::new(self.start - margin, self.end + margin)
+    }
+
     /// The point a `fraction` of the way from `start` to `end`. An empty span gives `start`
     /// for any fraction, even an infinite one, which would otherwise make NaN.
     fn at_fraction(self, fraction: f64) -> f64 {
