@@ -96,6 +96,7 @@ pub fn save(graph: &Graph, windows: &[SavedWindow]) -> String {
         graph: graph.save(),
         windows: windows.to_vec(),
         shells: BTreeMap::new(),
+        stores: achart_workspace::StoresFolder::Plugins,
     }
     .to_json()
 }

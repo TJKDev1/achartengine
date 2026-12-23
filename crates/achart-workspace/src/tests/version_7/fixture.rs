@@ -43,6 +43,7 @@ pub(super) fn version_7() -> Workspace {
             (String::from("desk"), vec![0x81, 0xa1]),
             (String::from("grid"), Vec::new()),
         ]),
+        stores: crate::StoresFolder::Plugins,
     }
 }
 

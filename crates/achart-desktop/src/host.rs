@@ -36,6 +36,7 @@ pub use unload::{Kept, MissingPlugin, UnloadError, Unloaded};
 pub use watch::WATCH_INTERVAL;
 
 use crate::clipboard::SystemClipboard;
+use crate::disk::Disk;
 use crate::folder_dialog::FileDialogs;
 use crate::net::{Network, Tuning, Wake};
 use crate::storage::FileStorage;
@@ -110,6 +111,8 @@ pub struct Host {
     /// What the latest opened workspace couldn't load, which each save keeps.
     pub(crate) left_out: LeftOut,
     pub(crate) workspace_file: WorkspaceFile,
+    /// What a save writes the workspace's folder through.
+    pub(crate) disk: Disk,
     /// Outcomes of the settings upgrades that loads ran, until the app takes them.
     pub(crate) load_upgrades: Vec<LoadUpgrade>,
     /// The plugins [`unload_plugin_keeping`](Self::unload_plugin_keeping) unloaded, by id, with
@@ -277,6 +280,8 @@ impl Host {
         runtime: WasmtimeRuntime,
     ) -> Self {
         let measurer = TextMeasurer::new().map(Rc::new);
+        let mut storage = storage;
+        storage.track();
         Self {
             graph: Graph::with_seed(seed),
             runtime,
@@ -299,6 +304,7 @@ impl Host {
             links: BTreeMap::new(),
             left_out: LeftOut::default(),
             workspace_file: WorkspaceFile::default(),
+            disk: Disk::default(),
             load_upgrades: Vec::new(),
             removed: BTreeMap::new(),
             unreached: Vec::new(),
@@ -693,6 +699,7 @@ impl Host {
             links: BTreeMap::new(),
             left_out: LeftOut::default(),
             workspace_file: WorkspaceFile::default(),
+            disk: Disk::default(),
             load_upgrades: Vec::new(),
             removed: BTreeMap::new(),
             unreached: Vec::new(),
