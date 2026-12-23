@@ -2,13 +2,16 @@ use alloc::string::String;
 use alloc::vec;
 
 use achart_draw::input::{
-    Button, Input, Modifiers, NamedKey, PointerAction, PointerEvent, TextEvent,
+    Button, Input, Modifiers, NamedKey, PointerAction, PointerEvent, TextEvent, TouchPhase,
 };
 use achart_draw::theme::ColorToken;
 use achart_draw::{Command, Point};
 
 use super::{NAME, PERIOD, filled, flat, form_panel, rect, texts};
-use crate::testing::{Message, Panel, command, commit, key, key_with, moved, press, release};
+use crate::testing::{
+    Message, Panel, command, commit, fixed, key, key_with, moved, press, release, three_buttons,
+    touch,
+};
 use crate::{Cursor, Key, TextArea, Widget};
 
 /// The form with its name field focused from the keyboard, holding `name` all selected.
@@ -74,7 +77,7 @@ fn caret_follows_the_filtered_insert_before_the_suffix() {
 
 #[test]
 fn enter_submits_a_field_that_asks_for_it() {
-    let mut panel = crate::testing::fixed(|| {
+    let mut panel = fixed(|| {
         let mut field = Widget::text_field(Key(1), "Symbol", "btc", Message::Typed);
         if let Widget::TextField(field) = &mut field {
             field.on_submit = Some(Message::Submitted);
@@ -436,4 +439,34 @@ fn a_set_caret_takes_the_next_key_and_stays_within_the_text() {
         drop(panel.view());
         assert_eq!(panel.ui.caret(NAME), Some(kept), "{asked} draws at {kept}");
     }
+}
+
+#[test]
+fn a_field_composes_until_the_text_is_committed() {
+    let mut panel = named("ab");
+    assert!(!panel.ui.is_composing());
+    panel.text(&preedit("n", None));
+    assert!(panel.ui.is_composing());
+    panel.text(&commit("ñ"));
+    assert!(!panel.ui.is_composing());
+}
+
+#[test]
+fn a_cancelled_press_or_touch_waits_for_no_release() {
+    let mut panel = fixed(three_buttons);
+    panel.input(&press(5.0, 5.0));
+    panel.ui.cancel_press();
+    assert_eq!(panel.inputs(&[release(5.0, 5.0)]), []);
+
+    panel.input(&touch(TouchPhase::Started, 1, 5.0, 5.0));
+    panel.ui.cancel_press();
+    let other = [
+        touch(TouchPhase::Started, 2, 5.0, 60.0),
+        touch(TouchPhase::Ended, 2, 5.0, 60.0),
+    ];
+    assert_eq!(
+        panel.inputs(&other),
+        [Message::Pressed(3)],
+        "another finger"
+    );
 }
