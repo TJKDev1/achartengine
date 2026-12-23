@@ -106,6 +106,9 @@ struct Edges<'c> {
     /// For each edge, the edge of another triangle that runs between the same points the other
     /// way, or `None` for an edge on the outline.
     twins: Vec<Option<Index>>,
+    /// How many slots of the table were looked at, which is what its speed depends on.
+    #[cfg(test)]
+    probes: core::cell::Cell<usize>,
 }
 
 impl<'c> Edges<'c> {
@@ -116,6 +119,8 @@ impl<'c> Edges<'c> {
         let mut edges = Self {
             corners,
             twins: vec![None; corners.len()],
+            #[cfg(test)]
+            probes: core::cell::Cell::new(0),
         };
         // At most half full, so a free slot is always near. A slot holds an edge's number plus 1
         // in 4 bytes, so that the table of a wide area stays in the processor's cache.
@@ -150,6 +155,8 @@ impl<'c> Edges<'c> {
         let [from, to] = self.ends(edge)?;
         let mut slot = first_slot(from, to, table.len());
         loop {
+            #[cfg(test)]
+            self.probes.set(self.probes.get() + 1);
             let Some(taken) = *table.get(slot)? else {
                 return Some((slot, None));
             };
@@ -311,10 +318,13 @@ const fn previous(index: Index) -> Index {
 /// Where to look for the edge between two points in a table of `size` slots, a power of two. It
 /// is the same in both directions.
 fn first_slot(from: Point, to: Point, size: usize) -> usize {
+    // Each point is mixed on its own before the two are added. Points at even steps along a level
+    // line would otherwise add up to the same few sums.
     let mixed = |point: Point| {
         // Adding 0 turns -0 into 0, which equals it.
         let [x, y] = [point.x, point.y].map(|value| u64::from((value + 0.0).to_bits()));
-        ((x << 32) | (x ^ y)).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        let product = ((x << 32) | y).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        (product ^ (product >> 32)).wrapping_mul(0xd6e8_feb8_6659_fd93)
     };
     // The high bits, since a product's low bits don't depend on all of what was multiplied.
     let high = mixed(from).wrapping_add(mixed(to)) >> 32;
@@ -344,4 +354,57 @@ fn dot(a: Point, b: Point) -> f32 {
 /// Above 0 if `b` lies clockwise of `a` on the screen.
 fn cross(a: Point, b: Point) -> f32 {
     a.x * b.y - a.y * b.x
+}
+
+#[cfg(test)]
+mod tests {
+    use achart_draw::Point;
+
+    use super::{Edges, wound};
+
+    /// How many slots the search looks at for each edge of `shape`, on average.
+    fn probes_per_edge(shape: &[[(f32, f32); 3]]) -> f64 {
+        let corners: Vec<Point> = shape
+            .iter()
+            .map(|corners| corners.map(|(x, y)| Point::new(x, y)))
+            .filter_map(wound)
+            .flatten()
+            .collect();
+        let probes = Edges::new(&corners).probes.get();
+        f64::from(u32::try_from(probes).unwrap()) / f64::from(u32::try_from(corners.len()).unwrap())
+    }
+
+    /// The strip between `top` and y 900 over 8,000 points a quarter of a pixel apart.
+    fn strip(top: impl Fn(u16) -> f32) -> Vec<[(f32, f32); 3]> {
+        (0..7_999_u16)
+            .flat_map(|i| {
+                let (from, to) = (f32::from(i) / 4.0, f32::from(i + 1) / 4.0);
+                let (a, b) = ((from, top(i)), (to, top(i + 1)));
+                [[a, b, (to, 900.0)], [a, (to, 900.0), (from, 900.0)]]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_search_looks_at_few_slots_whatever_the_shape() {
+        let corners = [(10.0, 10.0), (50.0, 12.0), (30.0, 50.0)];
+        let turned = [corners[0], corners[2], corners[1]];
+        let cases = [
+            ("a level area", strip(|_| 300.0)),
+            (
+                "an area at two levels",
+                strip(|i| if i % 2 == 0 { 300.0 } else { 301.0 }),
+            ),
+            (
+                "an uneven area",
+                strip(|i| 300.0 + f32::from(i % 17 * 37 % 17)),
+            ),
+            ("copies of a triangle", vec![corners; 16_000]),
+            ("copies wound both ways", [corners, turned].repeat(8_000)),
+        ];
+        for (case, shape) in cases {
+            let probes = probes_per_edge(&shape);
+            assert!(probes < 2.0, "{case}: {probes} slots for each edge");
+        }
+    }
 }

@@ -627,18 +627,6 @@ fn a_translucent_shape_with_room_for_its_bands_draws_directly() {
 }
 
 #[test]
-fn many_copies_of_a_triangle_dont_slow_the_search_down() {
-    // Without a slot shared by the copies this takes seconds.
-    let corners = [(10.0, 10.0), (50.0, 12.0), (30.0, 50.0)];
-    let copies = vec![corners; 50_000];
-    assert_eq!(draw(&[fill(&copies)]).vertices.len() % 50_000, 0);
-    // Copies wound both ways, whose edges pair up and leave their slot to the next.
-    let turned = [corners[0], corners[2], corners[1]];
-    let mixed: Vec<_> = copies.iter().flat_map(|_| [corners, turned]).collect();
-    assert!(!draw(&[fill(&mixed)]).vertices.is_empty());
-}
-
-#[test]
 fn a_sharp_point_fades_close_to_it() {
     // The tip at (50, 32) is about 6 degrees wide.
     let spike = [(10.0, 30.0), (50.0, 32.0), (10.0, 34.0)];
