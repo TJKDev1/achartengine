@@ -26,6 +26,8 @@ use crate::{Decision, DesktopError, PermissionPrompt};
 use frame::{Seen, next_frame, still_settling, with_frame};
 
 mod frame;
+#[cfg(windows)]
+mod session_end;
 #[cfg(unix)]
 mod terminate;
 
@@ -191,15 +193,16 @@ pub trait App {
         Err(error)
     }
 
-    /// The loop is ending while the window is still open, after a quit from the macOS app menu,
-    /// a SIGTERM on Linux or macOS, or a `failure` that stopped the app. This is the app's last
-    /// call with `host`, and it comes once, so the app saves what it can. The system may end the
-    /// process if the save takes long (ADR 0099). The default does nothing.
+    /// The loop is ending while the window is still open, after a quit from the macOS app menu, a
+    /// SIGTERM on Linux or macOS, the end of a Windows session, or a `failure` that stopped the
+    /// app. This is the app's last call with `host`, and it comes once, so the app saves what it
+    /// can. The system may end the process if the save takes long (ADR 0099). The default does
+    /// nothing.
     ///
-    /// A save that failed in [`close_requested`](Self::close_requested) kept the window open,
-    /// so the app tries again here. After a quit from the macOS app menu the process ends when
-    /// this returns and [`run`] never returns, so the app reports a failed save itself. On
-    /// macOS, logging off and shutting down reach this too. On Windows they don't yet (#396).
+    /// A save that failed in [`close_requested`](Self::close_requested) kept the window open, so
+    /// the app tries again here. The app reports a failed save itself, because [`run`] may never
+    /// return: after a quit from the macOS app menu the process ends when this returns, and
+    /// Windows may end it then too. Logging off and shutting down reach this on both.
     ///
     /// An app that handles SIGTERM itself keeps its handler, and gets this call only if it ends
     /// the loop.
@@ -496,10 +499,10 @@ pub trait MultiWindowApp {
     }
 
     /// The loop is ending while [`windows`](Self::windows) still lists windows, after a quit
-    /// from the macOS app menu, a SIGTERM or a `failure`, as [`App::exiting`] says. A
-    /// loop that ends because the list is empty doesn't call it, since the app saved in
-    /// [`close_requested`](Self::close_requested). A save that failed there kept a window
-    /// listed, so the app tries again here. The default does nothing.
+    /// from the macOS app menu, a SIGTERM, the end of a Windows session or a `failure`, as
+    /// [`App::exiting`] says. A loop that ends because the list is empty doesn't call it, since
+    /// the app saved in [`close_requested`](Self::close_requested). A save that failed there kept
+    /// a window listed, so the app tries again here. The default does nothing.
     ///
     /// # Errors
     ///
@@ -1399,7 +1402,10 @@ impl<A: MultiWindowApp> Runner<A> {
         let window = Arc::new(event_loop.create_window(attributes)?);
         let scale_factor = sanitize_scale(window.scale_factor());
         #[cfg(windows)]
-        self.fit_icon(&window, scale_factor);
+        {
+            session_end::watch(&window);
+            self.fit_icon(&window, scale_factor);
+        }
         let renderer =
             Self::open_renderer(event_loop, &mut self.gpu, &window, scale_factor, &self.host)?;
         self.host.use_scale_factor(scale_factor);
@@ -1964,12 +1970,19 @@ impl<A: MultiWindowApp> ApplicationHandler<Woke> for Runner<A> {
             cause,
             StartCause::Init | StartCause::ResumeTimeReached { .. }
         );
-        if timer && let Err(failure) = self.step_if_due(event_loop) {
+        // After the last call the graph mustn't step again.
+        if timer
+            && !self.last_call.given
+            && let Err(failure) = self.step_if_due(event_loop)
+        {
             self.fail(event_loop, failure);
         }
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Woke) {
+        if self.last_call.given {
+            return;
+        }
         match event {
             Woke::Network => self.network_woke(event_loop),
             Woke::DevChannel => {
@@ -2010,6 +2023,15 @@ impl<A: MultiWindowApp> ApplicationHandler<Woke> for Runner<A> {
         window_id: WindowId,
         event: WindowEvent,
     ) {
+        #[cfg(windows)]
+        if session_end::has_ended() {
+            // `session_end` sends each window's end of the session here as a `CloseRequested`.
+            // The first gives the last call, before Windows may end the process, and no later
+            // event matters.
+            self.give_last_call();
+            event_loop.exit();
+            return;
+        }
         let Some(key) = self.key_of(window_id) else {
             return;
         };
@@ -2020,6 +2042,9 @@ impl<A: MultiWindowApp> ApplicationHandler<Woke> for Runner<A> {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.last_call.given {
+            return;
+        }
         // Every window that redraws in this pass of the loop has drawn, so the frame ends here
         // for the series' budget.
         self.host.series_mut().end_frame();
