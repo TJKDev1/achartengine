@@ -82,6 +82,9 @@ undo or a redo, which the app runs. `ABI_VERSION` stays as it is: plugins don't 
 
 ## Consequences
 
+- `Graph::remove` reaches the code for owners and layers through a function pointer, which the first
+  owner or layer sets. The lite web build ([ADR 0068](0068-lite-web-build.md)) sets neither, so it
+  leaves that code out.
 - To open a watchlist from the shell, an app takes `PanelOpened`, calls `reopen_step`, adds the sources
   with the panel as their owner, sets its state and ends the group. Closing needs an edit only if the
   app's state changes with it.

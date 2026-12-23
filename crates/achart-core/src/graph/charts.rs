@@ -337,10 +337,10 @@ impl Graph {
         owned: &[NodeId],
         kept: &mut SortedMap<NodeId, Option<Owner>>,
     ) {
-        // One of them may feed another that is kept, so look again until nothing is added.
-        let mut added = true;
-        while added {
-            added = false;
+        // One of them may feed another that is kept, so look again until nothing is added. Each
+        // round but the last adds one, so there are at most as many as sources.
+        for _ in owned {
+            let mut added = false;
             for &source in owned {
                 if !kept.contains_key(&source)
                     && let Some((_, next_owner)) = self.kept_for_reader(source, node, owned, kept)
@@ -348,6 +348,9 @@ impl Graph {
                     kept.insert(source, next_owner);
                     added = true;
                 }
+            }
+            if !added {
+                return;
             }
         }
     }
@@ -400,7 +403,10 @@ impl Graph {
             return false;
         }
         let old = match owner {
-            Some(owner) => self.owners.insert(node, owner),
+            Some(owner) => {
+                self.remove_in_group = Some(Self::remove_in_group);
+                self.owners.insert(node, owner)
+            }
             None => self.owners.remove(&node),
         };
         if old != owner {

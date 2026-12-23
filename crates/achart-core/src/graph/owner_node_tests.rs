@@ -477,6 +477,9 @@ fn only_the_latest_step_reopens_and_only_with_nothing_to_redo() {
 fn no_repair_starts_once_a_step_was_reopened() {
     let (graph, panel) = opened();
     let mut loaded = Graph::load(&graph.save(), &mut build).unwrap().graph;
+    loaded.begin_repair().unwrap();
+    assert!(!loaded.reopen_step(panel), "a repair is open");
+    loaded.end_repair();
     assert!(loaded.reopen_step(panel));
     assert_eq!(
         loaded.begin_repair(),

@@ -465,6 +465,9 @@ pub struct Graph {
     owners: SortedMap<NodeId, Owner>,
     /// The settings layers, by the key the host gave each (ADR 0062).
     layers: SortedMap<Vec<u8>, SettingsLayer>,
+    /// [`remove_in_group`](Self::remove_in_group), once a node has had an owner or the graph a
+    /// layer. The lite web build has neither, so it doesn't link what only that calls (ADR 0068).
+    remove_in_group: Option<fn(&mut Self, NodeId) -> bool>,
     /// The series, in the order the panes draw them (ADR 0065), each with what is queued for
     /// it. Each owner is in `charts` or `windows`, and so is each placement's chart.
     series: Vec<KeptSeries>,
@@ -597,6 +600,15 @@ impl Graph {
     /// node go, in order of key, and its [owner](Self::owner). All of it is in a group with the
     /// remove, so one undo puts back the node, its owner, its layers and the nodes it owned.
     pub fn remove(&mut self, node: NodeId) -> bool {
+        match self.remove_in_group {
+            Some(remove) => remove(self, node),
+            None => self.remove_unowned(node),
+        }
+    }
+
+    /// Removes `node` with its layers, its owner and the nodes it owns, in a group if it has any,
+    /// for [`remove`](Self::remove).
+    fn remove_in_group(&mut self, node: NodeId) -> bool {
         let scope = LayerScope::Node(node);
         let owned = self.owners.contains_key(&node);
         let owns = self.owned_by(Owner::Node(node));
