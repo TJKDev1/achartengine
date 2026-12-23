@@ -62,12 +62,16 @@ GPU.
 | Frame, 1,000 rows in view | 0.73 to 0.78 ms, 45,696 vertices | 0.78 to 0.79 ms, 45,720 vertices |
 | Frame, 100,000 rows | 3.4 to 3.5 ms, 132,000 vertices | 3.9 to 4.2 ms, 161,478 vertices |
 | Frame, 1,000,000 rows | 7.9 to 12.2 ms, 148,404 vertices | 9.2 to 10.9 ms, 188,490 vertices |
-| Triangles of an area of 8,000 points, 4 to a pixel column | 0.21 ms, 47,994 vertices | 1.9 ms, 148,242 vertices |
+| Triangles of an area of 8,000 points, 4 to a pixel column | 0.21 ms, 47,994 vertices | 1.9 to 2.6 ms, 148,242 vertices |
 
 A line of moderate turns takes no more vertices than before. The dense views take more because
-most of their turns are too tight to share corners. A fill takes three times the vertices, for the
-band, and an area nine times as long, because its triangles' edges are looked up in a hash table to
-find the outline. The vertex buffer of the largest frame grows from 3.0 to 3.8 MB.
+most of their turns are too tight to share corners. The vertex buffer of the largest frame grows
+from 3.0 to 3.8 MB.
+
+A fill takes three times the vertices, for the band, and an area about ten times as long. Finding
+the outline with a hash table is 0.3 to 0.5 ms of the 2.2 to 2.6 ms a random area of 8,000 points
+takes. Most of the rest is placing the corners and converting them to vertices, which #932 is to
+make cheaper.
 
 **Lines.** Where a polyline turns, the quads on both sides share the corners of a miter join, with
 Canvas2D's limit of 10, so they neither overlap nor leave a notch. A polyline that ends where it
@@ -82,6 +86,10 @@ hash table finds the edges that only one triangle has. The corners on that outli
 pixel into the shape, in every triangle that has them, and the band runs from there to half a
 pixel outside. A shape thinner than a pixel is drawn back to its middle, so it shows about as a
 line 1 pixel wide does, as a thin rectangle does.
+
+Two points of an area that share an x, such as the rows at a session's close and at the next open,
+give a triangle with no area. It covers nothing, but it stays in the search, because the triangles
+to its left and right share an edge with it and not with each other.
 
 **Translucent shapes that overlap themselves** draw in three steps in the same render pass, using
 the target's alpha, which is 1 everywhere else, to hold the shape's coverage: set it to 0 around
