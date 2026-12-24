@@ -3111,7 +3111,9 @@ pub const achart_abi::shell::MAX_TIMEFRAME_BYTES: usize
 pub const achart_abi::shell::TOOL_USE_COMMAND: &str
 pub mod achart_abi::tags
 pub const achart_abi::tags::LIVE_ORDERS: &str
+pub const achart_abi::tags::LIVE_ORDERS_BY_HAND: &str
 pub const achart_abi::tags::ORDERS: &str
+pub const achart_abi::tags::ORDERS_BY_HAND: &str
 pub enum achart_abi::ConnectionState
 pub achart_abi::ConnectionState::Connected
 pub achart_abi::ConnectionState::Connecting

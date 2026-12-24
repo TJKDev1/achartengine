@@ -2149,6 +2149,7 @@ pub fn achart_core::Graph::revision(&self) -> u64
 pub fn achart_core::Graph::step(&mut self, achart_core::Timestamp) -> core::result::Result<(), alloc::vec::Vec<achart_core::RunError>>
 pub fn achart_core::Graph::take_journal(&mut self) -> achart_core::Journal
 pub fn achart_core::Graph::wake(&mut self, achart_core::NodeId) -> bool
+pub fn achart_core::Graph::will_start_over(&self, achart_core::NodeId) -> core::option::Option<bool>
 pub fn achart_core::Graph::with_seed(u64) -> Self
 impl achart_core::Graph
 pub fn achart_core::Graph::add_drawing(&mut self, achart_core::Drawing) -> core::result::Result<achart_core::DrawingId, achart_core::DrawingError>

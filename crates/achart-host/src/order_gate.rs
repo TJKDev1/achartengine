@@ -1,12 +1,13 @@
 //! The gate on a live broker's orders input, which passes orders only while the user has armed
-//! the broker (ADR 0031).
+//! the broker (ADR 0031), and the one on any broker's input for orders placed by hand (ADR 0105).
 
 use achart_core::{Change, ColumnValues, Dataset, NodeError, Timestamp};
 use alloc::vec::Vec;
 
 use crate::link::Arming;
 
-/// Passes the orders that reach a live broker's input while it's armed.
+/// Passes each new order that reaches a broker's input once: on a live broker's input for a
+/// strategy's orders while it's armed, and on an input for orders [by hand](Self::by_hand) always.
 ///
 /// Only an append's rows can be new orders. An update or a revise passes nothing, because it
 /// rewrites rows the gate has seen or carries history: the graph sends a node's appends on as a
@@ -35,8 +36,15 @@ use crate::link::Arming;
 /// Anything that makes the broker start over disarms it, on any of its inputs. So does the first
 /// dataset of a strategy that had none, even if the user armed the broker after connecting it. The
 /// app has to show it, so the user can arm the broker again.
+///
+/// A gate for orders [by hand](Self::by_hand) passes rows by the same rules, but has nothing to do
+/// with arming: it passes them while the broker is disarmed, and a reset of its input disarms
+/// nothing. It has a time of its own, so an order by hand at 12:30 doesn't hold back the row an
+/// hourly strategy dates 12:00.
 #[derive(Debug, Default)]
 pub(crate) struct OrderGate {
+    /// Whether the input takes orders placed by hand, which need no arming.
+    by_hand: bool,
     /// The time of the last row the gate saw, passed or not.
     last_seen: Option<Timestamp>,
     /// Whether the input's first reset has come, so the next one disarms.
@@ -44,6 +52,19 @@ pub(crate) struct OrderGate {
 }
 
 impl OrderGate {
+    /// The gate of an input for orders placed by hand.
+    pub(crate) fn by_hand() -> Self {
+        Self {
+            by_hand: true,
+            ..Self::default()
+        }
+    }
+
+    /// Whether the user has to arm the broker for the gate to pass orders.
+    pub(crate) const fn needs_arming(&self) -> bool {
+        !self.by_hand
+    }
+
     /// The changes to give the broker for `changes` on its orders input.
     ///
     /// # Errors
@@ -58,7 +79,7 @@ impl OrderGate {
         for change in changes {
             match change {
                 Change::Reset(rows) => {
-                    if self.seen_reset {
+                    if self.seen_reset && self.needs_arming() {
                         arming.disarm();
                     }
                     self.seen_reset = true;
@@ -69,7 +90,8 @@ impl OrderGate {
                 Change::Append(rows) => {
                     let first_new = self.mark_seen(rows)?;
                     let new_rows = rows_from(rows, first_new)?;
-                    if arming.armed() && new_rows.row_count() > 0 {
+                    let may_pass = !self.needs_arming() || arming.armed();
+                    if may_pass && new_rows.row_count() > 0 {
                         passed.push(Change::Append(new_rows));
                     }
                 }

@@ -27,5 +27,7 @@ hmac = { version = "0.13.0", default-features = false }
 sha2 = { version = "0.11.3", default-features = false }
 
 [dev-dependencies]
+# A test checks that the host writes the orders placed by hand that a broker reads (ADR 0105).
+achart-trading = { path = "../../plugins/trading", version = "0.0.0" }
 # The tests build frames for `PluginTool` from scales.
 achart-view = { path = "../achart-view", version = "0.0.0" }

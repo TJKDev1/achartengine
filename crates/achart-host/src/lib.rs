@@ -74,6 +74,7 @@ mod claims;
 mod clipboard;
 mod event_stream;
 mod grants;
+mod hand_orders;
 mod link;
 mod manifest_section;
 mod memory;
@@ -156,6 +157,10 @@ pub use claims::{Claims, LockReason, MAX_CLAIM_BYTES, MAX_CLAIMS, MAX_CLAIMS_PER
 pub use clipboard::{Clipboard, MemoryClipboard};
 pub use event_stream::{EVENT_STREAM_TYPE, ServerEvents};
 pub use grants::Grants;
+pub use hand_orders::{
+    HAND_ORDER_WAIT, HAND_ORDERS_KIND, HandOrderAct, HandOrderRow, HandOrdersNode,
+    HandOrdersOutbox, NewOrder, hand_orders_schema,
+};
 pub use link::{ArmState, NodeLink};
 pub use manifest_section::{
     read_commands, read_manifest, read_services, read_settings_schema, with_section,

@@ -1,0 +1,87 @@
+use std::fmt;
+
+/// Why an order placed by hand can't be placed, or wasn't sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum HandOrderError {
+    /// The graph has no such node.
+    NoSuchBroker,
+    /// The node takes no orders by hand: it isn't a broker, or one without the ports for them.
+    TakesNone,
+    /// The broker trades for real. An order for it needs the host's screen, which there isn't yet.
+    Live,
+    /// Something other than the host's node feeds the broker's input for orders by hand.
+    InputTaken,
+    /// The broker's input for orders by hand asks for a column the host doesn't write.
+    OtherColumns,
+    /// The broker has no node of the host's yet:
+    /// [`Host::connect_hand_orders`](crate::Host::connect_hand_orders) adds it.
+    NotConnected,
+    /// The host's node feeds something besides its broker, which would get the user's orders too.
+    FeedsOthers,
+    /// The broker hasn't run yet, as while its bars haven't come, it hasn't read its account, or
+    /// the orders that rest at it can't be read.
+    NotReady,
+    /// The size or a price isn't a finite number.
+    NotANumber,
+    /// The size is 0.
+    NoSize,
+    /// The stop or the target is on the wrong side of the order's own price.
+    WrongSide,
+    /// A closing order can't have a stop-loss.
+    StopLossOnClosing,
+    /// A closing order can have a target only if it is a stop.
+    TargetOnClosing,
+    /// No such order rests at the broker: it has ended, or there never was one.
+    UnknownOrder,
+    /// The order is a strategy's, which would place its own again. It can only be cancelled.
+    StrategyOrder,
+    /// The order protects the position, so the host has to ask the user before it cancels it.
+    CancelsStop,
+    /// The order protects the position and the one to take its place wouldn't, so the host has to
+    /// ask the user first.
+    ReplacesStop,
+    /// Too many orders wait for this broker already.
+    TooManyWaiting,
+    /// The broker couldn't take the order in time, and one that comes late is dangerous.
+    TooLate,
+    /// The broker was removed, or its workspace closed, before the order went out.
+    BrokerGone,
+    /// The broker or what feeds it was changed before the order went out, so it might have reached
+    /// another account or market. Only a change of the broker itself ends a cancel.
+    BrokerChanged,
+}
+
+impl fmt::Display for HandOrderError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::NoSuchBroker => "there is no such broker",
+            Self::TakesNone => "the broker takes no orders by hand",
+            Self::Live => "the broker trades for real, which orders by hand can't do yet",
+            Self::InputTaken => "something else feeds the broker's input for orders by hand",
+            Self::OtherColumns => "the broker asks for more than an order by hand has",
+            Self::NotConnected => "the broker isn't set up for orders by hand",
+            Self::FeedsOthers => "the orders by hand would reach more than this broker",
+            Self::NotReady => "the broker isn't running yet",
+            Self::NotANumber => "the size and the prices have to be numbers",
+            Self::NoSize => "the order has no size",
+            Self::WrongSide => "the stop or the target is on the wrong side of the order's price",
+            Self::StopLossOnClosing => "an order that closes a position can't have a stop-loss",
+            Self::TargetOnClosing => {
+                "an order that closes a position can have a target only if it is a stop"
+            }
+            Self::UnknownOrder => "no such order rests at the broker",
+            Self::StrategyOrder => "a strategy's order can only be cancelled",
+            Self::CancelsStop => "the order is a stop that protects the position",
+            Self::ReplacesStop => {
+                "the order is a stop, and the new one wouldn't protect the position"
+            }
+            Self::TooManyWaiting => "too many orders wait for the broker",
+            Self::TooLate => "the broker couldn't take the order in time",
+            Self::BrokerGone => "the broker is gone",
+            Self::BrokerChanged => "the broker was changed before the order went out",
+        })
+    }
+}
+
+impl std::error::Error for HandOrderError {}
