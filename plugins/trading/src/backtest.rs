@@ -8,13 +8,14 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::datasets::{
-    F64Column, f64_column, keyed_by_time, optional_f64, time_key, wrong_input_count,
+    F64Column, f64_column, keyed_by_time, missing_f64, optional_f64, optional_str,
+    optional_timestamp, time_key, wrong_input_count,
 };
 use crate::schemas::{
     ORDERS_TAG, fills_schema, hand_orders_schema, open_orders_schema, positions_schema,
 };
 use account::{Account, PositionRow, Replay};
-use book::{BySource, Fill, FillBody, Source};
+use book::{Asked, BySource, Fill, FillBody, Reason, Source};
 use in_bar::BarPrices;
 use open_orders::OpenRow;
 use order_input::Orders;
@@ -41,14 +42,18 @@ mod order_input;
 /// change on go out, so a change that ends the list's first order replaces all of it. It is a reset
 /// only when every output is.
 ///
+/// It has no starting balance, only the sum of what its trades brought in and paid, so `cash` and
+/// `free_cash` are missing. It has no fees and no exchange behind it either, so `fee` and `message`
+/// are missing too, and it has no output of [`terms_schema`](crate::terms_schema).
+///
 /// At each bar the broker first takes in the order rows dated before it, in the order of their
 /// times, so a strategy that decided on a bar's close can't trade at a price from before it. A
 /// cancel ends the order it names if it rests, and does nothing if the order filled, ended, or was
-/// never placed. A second order with the time and id of one taken in before on the same input is
-/// skipped. Then the orders it holds trade in the bar: first the closing orders for one bar or
-/// without a price, those placed by hand before a strategy's, then the others in the order they
-/// came, and targets last. An order that fills
-/// fills in full: there are no partial fills, fees, slippage or limit on the position.
+/// never placed, nor to a closing order whose time is over. A second order with the time and id of
+/// one taken in before on the same input is skipped. Then the orders it holds trade in the bar:
+/// first the closing orders for one bar or without a price, those placed by hand before a
+/// strategy's, then the others in the order they came, and targets last. An order that fills fills
+/// in full: there are no partial fills, fees, slippage or limit on the position.
 ///
 /// A row that replaces an order ends that one and takes its place. It is refused, and the old order
 /// stays, if the old one trades the other way or came on the other input, or if the new order's
@@ -535,20 +540,40 @@ fn fills_dataset(
     inputs: &Inputs<'_>,
 ) -> Result<Dataset, NodeError> {
     let times = fills.iter().map(|fill| fill.time).collect();
-    let order_times = fills.iter().map(|fill| fill.body.name.time).collect();
-    let ids = fills.iter().map(|fill| fill.body.name.id).collect();
+    let order_times = fills.iter().map(|fill| fill.body.order.name.time).collect();
+    let ids = fills.iter().map(|fill| fill.body.order.name.id).collect();
     let quantities = fills.iter().map(|fill| fill.body.quantity).collect();
     let prices: Vec<Option<f64>> = fills.iter().map(|fill| fill.body.price).collect();
     let remaining = fills.iter().map(|fill| fill.body.remaining).collect();
+    let of_order = |column: fn(&Asked) -> Option<f64>| -> Vec<Option<f64>> {
+        fills.iter().map(|fill| column(&fill.body.order)).collect()
+    };
+    let closes = fills.iter().map(|fill| fill.body.order.closes).collect();
+    let came_with: Vec<Option<Timestamp>> = fills.iter().map(|fill| fill.body.order.of).collect();
+    let reasons = fills.iter().map(|fill| fill.body.reason.map(Reason::word));
     let quantity_meta = inputs.orders.get(source).quantity.meta();
+    let price_meta = inputs.bars.open.meta();
     let columns = vec![
         Column::new("time", ColumnValues::Timestamp(times)),
         Column::new("order", ColumnValues::Timestamp(order_times)),
         Column::new("id", ColumnValues::I64(ids)),
         Column::new("quantity", ColumnValues::F64(quantities)).with_meta(quantity_meta.clone()),
-        optional_f64("price", &prices, inputs.bars.open.meta().clone()),
+        optional_f64("price", &prices, price_meta.clone()),
         Column::new("remaining", ColumnValues::F64(remaining)).with_meta(quantity_meta.clone()),
         Column::new("live", ColumnValues::Bool(vec![false; fills.len()])),
+        optional_f64(
+            "asked",
+            &of_order(|order| order.size),
+            quantity_meta.clone(),
+        ),
+        // There are no fees here, and no exchange that says anything.
+        missing_f64("fee", fills.len()),
+        optional_f64("limit", &of_order(|order| order.limit), price_meta.clone()),
+        optional_f64("stop", &of_order(|order| order.stop), price_meta.clone()),
+        Column::new("closes", ColumnValues::Bool(closes)),
+        optional_timestamp("of", &came_with),
+        optional_str("reason", reasons)?,
+        optional_str("message", fills.iter().map(|_| None))?,
     ];
     keyed_by_time(columns, "fills")
 }
@@ -561,11 +586,18 @@ fn positions_dataset(
 ) -> Result<Dataset, NodeError> {
     let positions = rows.iter().map(|row| row.position).collect();
     let pnl: Vec<Option<f64>> = rows.iter().map(|row| row.pnl).collect();
+    let averages: Vec<Option<f64>> = rows.iter().map(|row| row.average).collect();
+    let free = rows.iter().map(|row| row.free).collect();
+    let quantity_meta = quantity_meta(&inputs.orders);
     let columns = vec![
         Column::new("time", ColumnValues::Timestamp(times.to_vec())),
-        Column::new("position", ColumnValues::F64(positions))
-            .with_meta(quantity_meta(&inputs.orders)),
+        Column::new("position", ColumnValues::F64(positions)).with_meta(quantity_meta.clone()),
         optional_f64("pnl", &pnl, pnl_meta(inputs)),
+        optional_f64("average", &averages, average_meta(inputs)),
+        Column::new("free", ColumnValues::F64(free)).with_meta(quantity_meta),
+        // It has no starting balance, only the sum of what its trades brought in and paid.
+        missing_f64("cash", rows.len()),
+        missing_f64("free_cash", rows.len()),
     ];
     keyed_by_time(columns, "positions")
 }
@@ -591,6 +623,14 @@ fn quantity_meta(orders: &BySource<Orders<'_>>) -> ColumnMeta {
     meta
 }
 
+/// The metadata of the average price paid: the open's unit and decimals, and a licence that allows
+/// only what the opens and the quantities both allow.
+fn average_meta(inputs: &Inputs<'_>) -> ColumnMeta {
+    let mut meta = inputs.bars.open.meta().derived();
+    meta.licence = meta.licence.and(quantity_meta(&inputs.orders).licence);
+    meta
+}
+
 /// The profit's metadata: the close's unit and decimals, and a licence that allows only what
 /// the opens, the closes and the quantities all allow.
 fn pnl_meta(inputs: &Inputs<'_>) -> ColumnMeta {
@@ -606,6 +646,8 @@ fn pnl_meta(inputs: &Inputs<'_>) -> ColumnMeta {
 mod claims_tests;
 #[cfg(test)]
 mod closing_tests;
+#[cfg(test)]
+mod columns_tests;
 #[cfg(test)]
 mod exit_tests;
 #[cfg(test)]

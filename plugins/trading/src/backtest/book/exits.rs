@@ -5,9 +5,7 @@
 
 use achart_core::Timestamp;
 
-use super::order::{
-    ClaimId, Exits, Fill, Lifetime, OrderName, OrderRequest, Roots, Side, WorkingOrder,
-};
+use super::order::{ClaimId, Exits, Fill, Lifetime, OrderName, OrderRequest, Roots, WorkingOrder};
 use super::{Book, News, Part};
 use crate::UNTIL_CANCELLED;
 
@@ -86,18 +84,21 @@ impl Book {
             let claim = order.roots.claim;
             if let Some((seq, resting)) = self.on_claim(claim, time, same_kind) {
                 let grown = WorkingOrder {
+                    size: resting.size + opened,
                     quantity: resting.quantity + opened,
                     whole_size: resting.whole_size + opened.abs(),
                     ..resting
                 };
-                if grown.answered {
+                if grown.is_answered() {
                     news.tell(Fill::resting(time, &grown));
                 }
                 self.put(seq, grown);
                 self.parts.push(Part {
                     first: grown.roots.first,
+                    claim,
                     time,
                     quantity: -opened,
+                    claimed: None,
                 });
             } else {
                 let until_cancelled = Lifetime::Until(UNTIL_CANCELLED);
@@ -118,9 +119,6 @@ impl Book {
         (claim, lifetime): (ClaimId, Lifetime),
         quantity: f64,
     ) {
-        let Some(side) = Side::of(quantity) else {
-            return;
-        };
         let (first_multiple, stop, limit) = match exit {
             Exit::Stop(price) => (1, Some(price), None),
             Exit::Target(price) => (2, None, Some(price)),
@@ -137,15 +135,15 @@ impl Book {
         let Some(name) = names.find(|name| !self.names_seen.contains(name)) else {
             return;
         };
+        let Some(at_market) = OrderRequest::market(name, quantity) else {
+            return;
+        };
         let request = OrderRequest {
-            name,
-            quantity,
-            side,
             limit,
             stop,
             lifetime,
             closes: true,
-            exits: Exits::default(),
+            ..at_market
         };
         let roots = Roots {
             claim,
@@ -153,7 +151,10 @@ impl Book {
             is_target: matches!(exit, Exit::Target(_)),
             ..Roots::none(self.next_seq)
         };
-        self.insert(WorkingOrder::new(request, roots));
+        self.insert(WorkingOrder {
+            is_made: true,
+            ..WorkingOrder::new(request, roots)
+        });
     }
 
     /// The first working order on `claim` that `is_wanted` and whose time isn't over at `time`, and

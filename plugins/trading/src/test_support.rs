@@ -6,6 +6,7 @@ use achart_core::{
     Timestamp, Validity,
 };
 use alloc::borrow::ToOwned;
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -266,6 +267,21 @@ pub(crate) fn older_orders_schema() -> Schema {
         columns: orders_dataset(&[]).schema().columns,
         ..orders_schema()
     }
+}
+
+/// The values of the string column `name` of `dataset`, `None` where missing.
+pub(crate) fn strings(dataset: &Dataset, name: &str) -> Vec<Option<String>> {
+    let column = dataset.column(name).unwrap();
+    let ColumnValues::Str(values) = &column.values else {
+        panic!("expected a string column {name}, got {column:?}");
+    };
+    let rows = 0..dataset.row_count();
+    rows.map(|row| {
+        column
+            .is_valid(row)
+            .then(|| values.get(row).unwrap().into())
+    })
+    .collect()
 }
 
 /// The values of the bool column `name` of `dataset`, `None` where missing.

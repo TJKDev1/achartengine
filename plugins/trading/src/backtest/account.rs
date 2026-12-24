@@ -4,7 +4,7 @@ use achart_core::Timestamp;
 use alloc::vec::Vec;
 
 use super::Inputs;
-use super::book::{Book, BySource, End, Mark, News, Source, Trade, WorkingOrder};
+use super::book::{Book, BySource, Mark, News, Reason, Source, Trade, WorkingOrder, same_bits};
 use super::in_bar::{BarPrices, Outcome};
 use super::order_input::Orders;
 
@@ -13,13 +13,26 @@ use super::order_input::Orders;
 pub(super) struct PositionRow {
     pub(super) position: f64,
     pub(super) pnl: Option<f64>,
+    /// What each unit held cost on average.
+    pub(super) average: Option<f64>,
+    /// The part of the position that none of the open orders is there to close, with its sign.
+    pub(super) free: f64,
 }
 
 impl PositionRow {
     /// Whether both rows have the same IEEE-754 float bits (including `-0.0`).
     pub(super) fn same_bits(self, other: Self) -> bool {
-        self.position.to_bits() == other.position.to_bits()
-            && self.pnl.map(f64::to_bits) == other.pnl.map(f64::to_bits)
+        let Self {
+            position,
+            pnl,
+            average,
+            free,
+        } = self;
+
+        position.to_bits() == other.position.to_bits()
+            && same_bits(pnl, other.pnl)
+            && same_bits(average, other.average)
+            && free.to_bits() == other.free.to_bits()
     }
 }
 
@@ -91,7 +104,12 @@ impl Account {
                 .close
                 .get(row)
                 .map(|close| self.book.cash() + position * close);
-            positions.push(PositionRow { position, pnl });
+            positions.push(PositionRow {
+                position,
+                pnl,
+                average: self.book.average(),
+                free: self.book.free(),
+            });
             if let Some(close) = bars.close.get(row) {
                 self.book.see_price(close);
             }
@@ -114,7 +132,7 @@ impl Account {
         // of an order doesn't depend on its size.
         let has_news = |order: &WorkingOrder| {
             let stop_reached = order.stop_reached;
-            !order.answered || order.trade(time, bar) != Outcome::Rests { stop_reached }
+            !order.is_answered() || order.trade(time, bar) != Outcome::Rests { stop_reached }
         };
         self.book.put_in_trading_order(has_news, &mut self.trading);
         // The claims whose stop this bar reached without filling it, as a limit on it can do. The
@@ -138,7 +156,7 @@ impl Account {
                     }
                 }
                 Outcome::Ended => {
-                    self.book.end(seq, End::Expired, time, news);
+                    self.book.end(seq, Reason::Expired, time, news);
                 }
                 Outcome::Rests { stop_reached } => {
                     if stop_reached && !order.stop_reached {

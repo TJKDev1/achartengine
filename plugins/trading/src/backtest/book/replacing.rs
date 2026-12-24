@@ -2,34 +2,19 @@
 
 use achart_core::Timestamp;
 
-use super::order::{End, Exits, OrderName, OrderRequest, Roots, Side, WorkingOrder, is_dust};
+use super::order::{Asked, Exits, OrderName, OrderRequest, Reason, Roots, WorkingOrder, is_dust};
 use super::{Book, Expired, News};
-
-/// Why an order can't take the place of another.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Misfit {
-    /// It trades the other way or came on the other input.
-    Unlike,
-    /// Its time is over, so it could never fill.
-    Late,
-    /// The old order has filled all that the new one asks for.
-    NothingLeft,
-    /// It can't have the exits it asks for, or would be a second stop on one claim.
-    Invalid,
-    /// Nothing is there for it to close that no other order claims.
-    NothingFree,
-}
 
 impl Book {
     /// Puts the order that `new` asks for in the place of the one called `old`, for what hasn't
     /// filled at or after the time of `new`.
     ///
-    /// If that one has ended or `new` [doesn't fit](Misfit), it refuses `new` and leaves the old
-    /// one alone, so that no stop is lost. Only an opening order ends too if nothing is left to
-    /// fill, since the user wants less than has filled.
+    /// If that one has ended or `new` doesn't fit, it refuses `new` and leaves the old one alone,
+    /// so that no stop is lost. Only an opening order ends too if nothing is left to fill, since
+    /// the user wants no more than has filled.
     pub(super) fn replace(
         &mut self,
-        old: OrderName,
+        name: OrderName,
         new: OrderRequest,
         time: Timestamp,
         news: &mut News,
@@ -37,13 +22,14 @@ impl Book {
         if self.names_seen.contains(&new.name) {
             return;
         }
-        let Some((seq, old)) = self.replaceable(old, new.name.time, time) else {
-            self.refuse(new.name, time, news);
+        let refused = self.as_refused(new.asked(), Some(name), time);
+        let Some((seq, old)) = self.replaceable(name, new.name.time, time) else {
+            self.refuse(refused, Reason::Gone, time, news);
             return;
         };
         match self.fit_in_place_of(&old, seq, new, time) {
             Ok(new) => {
-                if self.end(seq, End::Replaced, time, news).is_none() {
+                if self.end(seq, Reason::Replaced, time, news).is_none() {
                     self.expired.push(Expired {
                         time,
                         seq,
@@ -54,12 +40,41 @@ impl Book {
                 self.update_later_parts(&old, Some(&new), time);
                 self.take_in(new, self.roots_after(&old), time);
             }
-            Err(misfit) => {
-                if misfit == Misfit::NothingLeft && !old.closes {
-                    self.end(seq, End::Cancelled, time, news);
-                }
-                self.refuse(new.name, time, news);
+            Err(Reason::AlreadyFilled) if self.order(seq).is_none() => {
+                // It could be replaced after its time, but the other order on its claim has sold
+                // everything since.
+                self.refuse(refused, Reason::Gone, time, news);
             }
+            Err(reason) => {
+                if reason == Reason::AlreadyFilled && !old.closes {
+                    self.end(seq, Reason::Replaced, time, news);
+                }
+                self.refuse(refused, reason, time, news);
+            }
+        }
+    }
+
+    /// `new` as the answer that refuses it repeats it, if its row was to replace the order called
+    /// `old` or none.
+    ///
+    /// What replaces a closing order is one too, also if its row forgot to say so, and belongs to
+    /// the same order. If the book doesn't have the old order any more, only the row counts, and
+    /// nothing says what the new one belongs to: with its own time it would look like an order that
+    /// the book made.
+    pub(super) fn as_refused(&self, new: Asked, old: Option<OrderName>, time: Timestamp) -> Asked {
+        let Some(old) = old else {
+            // A stop placed on its own gives its own time.
+            let is_stop = new.closes && new.stop.is_some();
+            let of = is_stop.then_some(new.name.time);
+            return Asked { of, ..new };
+        };
+        let working = self.find(old).and_then(|seq| self.order(seq));
+        let expired = || Some(self.replaceable(old, new.name.time, time)?.1);
+        let known = working.or_else(expired);
+        Asked {
+            closes: new.closes || known.is_some_and(|order| order.closes),
+            of: known.and_then(|order| order.roots.of),
+            ..new
         }
     }
 
@@ -96,9 +111,9 @@ impl Book {
         seq: usize,
         mut new: OrderRequest,
         time: Timestamp,
-    ) -> Result<OrderRequest, Misfit> {
+    ) -> Result<OrderRequest, Reason> {
         if old.side != new.side || old.name.source != new.name.source {
-            return Err(Misfit::Unlike);
+            return Err(Reason::Invalid);
         }
         new.closes |= old.closes;
         if (old.is_stop() || old.is_target()) && new.ends_at_once() && !new.is_market() {
@@ -106,13 +121,13 @@ impl Book {
             new.lifetime = old.lifetime;
         }
         if new.lifetime.is_over(time) {
-            return Err(Misfit::Late);
+            return Err(Reason::Late);
         }
-        let left = new.quantity - self.filled_since(old.roots.first, new.name.time);
-        if Side::of(left) != Some(new.side) || is_dust(left.abs(), new.quantity.abs()) {
-            return Err(Misfit::NothingLeft);
+        let left = self.left_of(&new, old);
+        if is_dust(left, new.quantity.abs()) {
+            return Err(Reason::AlreadyFilled);
         }
-        new.quantity = left;
+        new.quantity = left.copysign(new.quantity);
         // An opening order's claim is that of the stop and the target it made.
         let own = old.closes.then_some(old.roots.claim);
         // Two stops or two targets on one claim would leave open which of them grows with later
@@ -124,19 +139,32 @@ impl Book {
             is_second && Some(other.roots.claim) == own && !other.is_over(time)
         });
         if has_other || !self.may_have_its_exits(&new) {
-            return Err(Misfit::Invalid);
+            return Err(Reason::Invalid);
         }
-        self.cut_to_free(new, own, time).ok_or(Misfit::NothingFree)
+        self.cut_to_free(new, own, time)
     }
 
-    /// How much has filled, at or after `time`, of the orders in the row of replacements that began
-    /// with the order at `first`, less what they grew by. It has their sign.
-    fn filled_since(&self, first: usize, time: Timestamp) -> f64 {
-        let parts = self.parts.iter();
-        parts
-            .filter(|part| part.first == first && part.time >= time)
-            .map(|part| part.quantity)
-            .sum()
+    /// How much of `new` is still to fill if it takes the place of `old`, without its sign. It is
+    /// less than nothing if more has filled.
+    ///
+    /// Its size is what its writer wanted at the time of its row. What `old` and those before it
+    /// filled since then comes off, and what they grew by is added. If the other order on the claim
+    /// sold, no more is left than what both would still close.
+    fn left_of(&self, new: &OrderRequest, old: &WorkingOrder) -> f64 {
+        let first = self.parts.partition_point(|part| part.time < new.name.time);
+        let buys = new.quantity.is_sign_positive();
+        let mut left = new.quantity.abs();
+        for part in self.parts.get(first..).unwrap_or_default() {
+            if part.first == old.roots.first {
+                left -= if buys { part.quantity } else { -part.quantity };
+            } else if let Some(claimed) = part.claimed
+                && old.closes
+                && part.claim == old.roots.claim
+            {
+                left = left.min(claimed.max(left) - part.quantity.abs());
+            }
+        }
+        left
     }
 
     /// What an order takes over from `old`, whose place it takes. A closing order takes the claim.

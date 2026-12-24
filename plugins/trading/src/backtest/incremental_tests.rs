@@ -1,6 +1,8 @@
 //! Incremental update, differential and feedback-loop tests for [`BacktestBroker`].
 
-use super::book::{BySource, End, Instruction, OrderName, Roots, Source, Trade, WorkingOrder};
+use super::book::{
+    BySource, Instruction, OrderName, Reason, Roots, Source, Told, Trade, WorkingOrder,
+};
 use super::in_bar::Outcome;
 use super::order_input::Orders;
 use super::{
@@ -41,6 +43,7 @@ struct ReferenceAccount {
     names_seen: BTreeSet<OrderName>,
     working: Vec<WorkingOrder>,
     position: f64,
+    average: Option<f64>,
     cash: f64,
     fills: Vec<Fill>,
     positions: Vec<PositionRow>,
@@ -59,18 +62,33 @@ impl ReferenceAccount {
                 }
                 Some(Instruction::Cancel(name)) => {
                     if let Some(index) = self.working.iter().position(|o| o.name == name) {
-                        self.working.remove(index);
-                        self.fills.push(Fill::ended(time, name, End::Cancelled));
+                        let order = self.working.remove(index).asked();
+                        self.fills.push(Fill::ended(time, order, Reason::Cancelled));
                     }
                 }
-                Some(Instruction::Refuse(name)) if self.names_seen.insert(name) => {
-                    self.fills.push(Fill::ended(time, name, End::Refused));
+                Some(Instruction::Refuse { order, .. }) if self.names_seen.insert(order.name) => {
+                    self.fills.push(Fill::ended(time, order, Reason::Invalid));
                 }
                 Some(Instruction::Replace { .. }) => panic!("it knows no replacements"),
-                Some(Instruction::Place(_) | Instruction::Refuse(_)) | None => {}
+                Some(Instruction::Place(_) | Instruction::Refuse { .. }) | None => {}
             }
         }
         self.next_row = end;
+    }
+
+    /// What each unit held costs once `quantity` has filled at `price`.
+    fn average_after(&self, quantity: f64, price: f64) -> Option<f64> {
+        let (before, after) = (self.position, self.position + quantity);
+        if after.abs() <= 1e-9 {
+            None
+        } else if before * after <= 0.0 {
+            Some(price)
+        } else if after.abs() < before.abs() {
+            self.average
+        } else {
+            let average = self.average.unwrap();
+            Some(average + (price - average) * (quantity / after))
+        }
     }
 
     fn trade(&mut self, time: Timestamp, bars: &Bars<'_>, row: usize) {
@@ -79,11 +97,12 @@ impl ReferenceAccount {
         for mut order in core::mem::take(&mut self.working) {
             match order.trade(time, bar) {
                 Outcome::Filled(price) => {
+                    self.average = self.average_after(order.quantity, price);
                     self.position += order.quantity;
                     self.cash -= order.quantity * price;
                     self.fills.push(Fill::filled(
                         time,
-                        order.name,
+                        &order,
                         Trade {
                             quantity: order.quantity,
                             price,
@@ -91,12 +110,15 @@ impl ReferenceAccount {
                         0.0,
                     ));
                 }
-                Outcome::Ended => self.fills.push(Fill::ended(time, order.name, End::Expired)),
+                Outcome::Ended => {
+                    self.fills
+                        .push(Fill::ended(time, order.asked(), Reason::Expired));
+                }
                 Outcome::Rests { stop_reached } => {
                     order.stop_reached = stop_reached;
-                    if !order.answered {
+                    if !order.is_answered() {
                         self.fills.push(Fill::resting(time, &order));
-                        order.answered = true;
+                        order.told = Told::All;
                     }
                     resting.push(order);
                 }
@@ -110,6 +132,9 @@ impl ReferenceAccount {
         self.positions.push(PositionRow {
             position: self.position,
             pnl,
+            average: self.average,
+            // Its orders claim nothing.
+            free: self.position,
         });
     }
 }

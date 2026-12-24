@@ -1,9 +1,11 @@
 //! Reading a node's input datasets and building its output datasets.
 
 use achart_core::{
-    Column, ColumnMeta, ColumnValues, Dataset, DatasetError, NodeError, Timestamp, Validity,
+    Column, ColumnMeta, ColumnValues, Dataset, DatasetError, NodeError, StrValues, Timestamp,
+    Validity,
 };
 use alloc::format;
+use alloc::vec;
 use alloc::vec::Vec;
 
 /// The time key of `input`, which the error calls `what`.
@@ -178,6 +180,15 @@ pub(crate) fn optional_f64(name: &str, values: &[Option<f64>], meta: ColumnMeta)
     Column::with_validity(name, ColumnValues::F64(placeholders), validity).with_meta(meta)
 }
 
+/// An `f64` column called `name` that is missing in all of its `len` rows.
+///
+/// It makes the bits of the validity at once, as all zero, which is faster than row by row. They
+/// always have the length that `from_bytes` asks for, so the default is never used.
+pub(crate) fn missing_f64(name: &str, len: usize) -> Column {
+    let validity = Validity::from_bytes(&vec![0; len.div_ceil(8)], len).unwrap_or_default();
+    Column::with_validity(name, ColumnValues::F64(vec![0.0; len]), validity)
+}
+
 /// A timestamp column called `name`, missing where a value is `None`.
 pub(crate) fn optional_timestamp(name: &str, values: &[Option<Timestamp>]) -> Column {
     let placeholders = values
@@ -193,6 +204,27 @@ pub(crate) fn optional_bool(name: &str, values: &[Option<bool>]) -> Column {
     let placeholders = values.iter().map(|value| value.unwrap_or(false)).collect();
     let validity = Validity::from_bools(values.iter().map(Option::is_some));
     Column::with_validity(name, ColumnValues::Bool(placeholders), validity)
+}
+
+/// A string column called `name`, missing where a value is `None`.
+///
+/// # Errors
+///
+/// When there are more distinct strings than a column can hold.
+pub(crate) fn optional_str<'a>(
+    name: &str,
+    values: impl Iterator<Item = Option<&'a str>> + Clone,
+) -> Result<Column, NodeError> {
+    let validity = Validity::from_bools(values.clone().map(|value| value.is_some()));
+    let strings = StrValues::from_strs(values.map(Option::unwrap_or_default));
+    let strings = strings.ok_or_else(|| NodeError {
+        message: format!("the column `{name}` has too many different strings"),
+    })?;
+    Ok(Column::with_validity(
+        name,
+        ColumnValues::Str(strings),
+        validity,
+    ))
 }
 
 /// A dataset of `columns` keyed by `time`, the first of them, which the error calls `what`.
