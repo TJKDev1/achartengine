@@ -8,7 +8,7 @@ use crate::keymap::ReservedAction;
 
 impl App {
     /// The View the shell was last sent of the window `key`.
-    fn asked(&self, key: WindowKey) -> WindowView {
+    pub(super) fn asked(&self, key: WindowKey) -> WindowView {
         self.host.shell_asked(WindowId(key.0)).unwrap().clone()
     }
 
@@ -49,7 +49,7 @@ impl App {
 
 /// `at` as a pointer event has it.
 #[expect(clippy::cast_possible_truncation, reason = "a pixel of a small window")]
-fn pixel(at: f64) -> f32 {
+pub(super) fn pixel(at: f64) -> f32 {
     at as f32
 }
 

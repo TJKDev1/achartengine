@@ -454,8 +454,9 @@ pub struct WindowView {
     /// The window's panels.
     pub panels: Vec<WindowPanel>,
     /// The chart to mark as active, one of [`charts`](Self::charts): the one that has the
-    /// [`keyboard`](Self::keyboard) or had it last. A chart shown alone is always the one. `None`
-    /// while the window shows no chart.
+    /// [`keyboard`](Self::keyboard) or had it last. A chart shown alone is always the one, unless the
+    /// shell just gave the keyboard to a hidden chart: that one stays active if the answer to this
+    /// View shows it. `None` while the window shows no chart.
     pub active: Option<ChartId>,
     /// What has the window's keyboard.
     pub keyboard: KeyboardTarget,
@@ -655,7 +656,7 @@ pub struct WindowPanel {
 pub enum KeyboardTarget {
     /// The shell, which then gets the window's keys and text.
     Shell,
-    /// A chart of the window.
+    /// A chart of the window. A hidden one keeps the keyboard only if the shell's next View shows it.
     Chart(ChartId),
     /// A panel of the window, by its node.
     Panel(u64),

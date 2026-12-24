@@ -1,17 +1,17 @@
 //! A chart the shell hides never has the keyboard, and no key acts on it (#1119).
 
+use achart_abi::shell::ShellCall;
 use achart_draw::input::NamedKey;
 
-use super::super::{follow_items, lend_shell_keys};
-use super::calls::{attach_price_series, show_close};
+use super::super::follow_answer;
+use super::calls::{act, attach_price_series, show_close};
+use super::chart_places::pixel;
+use super::plain::ctrl_shift_f12;
 use super::view_data::{TRENDLINE, app_with_trendline};
 use super::*;
+use crate::InspectedObject;
 
 impl App {
-    fn keyboard(&self, key: WindowKey) -> Option<KeyboardTarget> {
-        self.windows.window(key).unwrap().keyboard_target()
-    }
-
     fn press_key(&mut self, key: WindowKey, named: NamedKey) -> bool {
         self.input(key, &key_press(Key::Named(named))).used
     }
@@ -50,6 +50,15 @@ impl App {
         assert_eq!(shown.len(), 1, "{symbol} alone");
     }
 
+    /// Gives the keyboard to `chart` with the shell's own call.
+    fn shell_names(&mut self, key: WindowKey, chart: ChartId) {
+        let call = ShellCall::KeyboardTarget {
+            window: WindowId(key.0),
+            target: KeyboardTarget::Chart(chart),
+        };
+        act(self, call).unwrap();
+    }
+
     /// Does what the host does with a View that shows the charts, or only something else.
     fn answer_view(&mut self, key: WindowKey, charts: bool) {
         let items = arranged(
@@ -58,8 +67,7 @@ impl App {
             None,
         );
         let window = self.windows.open.get_mut(&key).unwrap();
-        follow_items(&mut self.host, WindowId(key.0), window, items);
-        lend_shell_keys(&mut self.host, WindowId(key.0), window);
+        follow_answer(&mut self.host, WindowId(key.0), window, Some(items));
     }
 }
 
@@ -126,14 +134,29 @@ fn a_panel_with_the_keyboard_keeps_it_and_the_shown_chart_is_next() {
 }
 
 #[test]
-fn a_chart_that_is_closed_while_another_is_shown_alone_never_has_the_keyboard() {
+fn closing_a_hidden_chart_that_had_the_keyboard_gives_it_to_no_other_hidden_one() {
     let mut app = App::new("shell-hidden-closed", true);
     let (key, left, right) = app.two_charts();
-    app.show_alone(key, "ETH");
-    app.windows.close_chart(&mut app.host, key, left).unwrap();
-    assert_eq!(app.focus(key), Some(right));
+    let beside = Beside {
+        next_to: right,
+        direction: Direction::LeftToRight,
+        place: Place::After,
+    };
+    let third = app
+        .windows
+        .split(&mut app.host, key, beside, new_chart("SOL"))
+        .unwrap();
+    app.windows
+        .set_keyboard_target(&mut app.host, key, KeyboardTarget::Chart(right))
+        .unwrap();
+    app.show_alone(key, "SOL");
+    app.windows.close_chart(&mut app.host, key, right).unwrap();
+    assert_eq!(app.focus(key), Some(third), "not the first of the layout");
     app.draw(key);
-    assert_eq!(app.keyboard(key), Some(KeyboardTarget::Chart(right)));
+    app.click(key, "All");
+    app.draw(key);
+    assert_eq!(app.keyboard(key), Some(KeyboardTarget::Chart(third)));
+    assert_ne!(third, left);
 }
 
 #[test]
@@ -153,17 +176,174 @@ fn closing_the_chart_shown_alone_gives_no_hidden_chart_the_keyboard() {
 }
 
 #[test]
-fn a_hidden_chart_gets_the_keyboard_the_shell_gives_it_once_it_is_shown() {
-    let mut app = App::new("shell-hidden-target", true);
+fn commands_act_on_the_chart_the_shell_is_about_to_show() {
+    let (mut app, key, left, right) = two_drawn_charts("shell-hidden-target");
+    app.show_alone(key, "ETH");
+    app.shell_names(key, left);
+    // In the same press, a command like the symbol picker reads the focus.
+    assert_eq!(app.focus(key), Some(left));
+    assert!(!app.press_key(key, NamedKey::Delete));
+    assert_eq!(app.drawn_on(), [right, left], "nobody sees it yet");
+
+    app.answer_view(key, true);
+    assert_eq!(app.keyboard(key), Some(KeyboardTarget::Chart(left)));
+    assert!(app.press_key(key, NamedKey::Delete));
+    assert_eq!(app.drawn_on(), [right]);
+}
+
+#[test]
+fn a_chart_the_shell_names_but_does_not_show_never_gets_the_keyboard() {
+    let mut app = App::new("shell-hidden-unanswered", true);
     let (key, left, right) = app.two_charts();
     app.show_alone(key, "ETH");
-    app.windows
-        .set_keyboard_target(&mut app.host, key, KeyboardTarget::Chart(left))
-        .unwrap();
-    assert_eq!(app.focus(key), Some(right), "not while it is hidden");
+    app.shell_names(key, left);
+    app.draw(key);
+    let kept = KeyboardTarget::Chart(right);
+    assert_eq!(app.focus(key), Some(right));
+    assert_eq!(app.keyboard(key), Some(kept));
+    assert_eq!(app.asked(key).active, Some(right), "the shell knows");
+    assert_eq!(app.asked(key).keyboard, kept);
     app.click(key, "All");
     app.draw(key);
+    assert_eq!(app.keyboard(key), Some(kept), "the request is over");
+}
+
+#[test]
+fn a_shell_that_hides_all_charts_hears_that_the_one_it_names_has_the_keyboard() {
+    let mut app = App::new("shell-search", true);
+    let (key, left, right) = app.two_charts();
+    app.draw(key);
+    app.answer_view(key, false);
+    assert_eq!(app.view(key).keyboard, KeyboardTarget::Shell);
+    assert_eq!(app.view(key).active, None);
+
+    app.shell_names(key, right);
+    let named = KeyboardTarget::Chart(right);
+    let view = app.view(key);
+    assert_eq!((view.active, view.keyboard), (Some(right), named));
+    app.answer_view(key, true);
+    assert_eq!(app.keyboard(key), Some(named));
+
+    // It goes on hiding them, so it has the keyboard again.
+    app.answer_view(key, false);
+    app.shell_names(key, left);
+    app.answer_view(key, false);
+    assert_eq!(app.keyboard(key), Some(KeyboardTarget::Shell));
+    app.answer_view(key, true);
+    assert_eq!(app.keyboard(key), Some(named));
+}
+
+#[test]
+fn something_else_that_takes_the_keyboard_ends_the_shells_request() {
+    let mut app = App::new("shell-hidden-overtaken", true);
+    let (key, left, right) = app.two_charts();
+    let node = app.panel(key);
+    app.show_alone(key, "ETH");
+    let area = app.windows.window(key).unwrap().area(right, SIZE).unwrap();
+    let at = (pixel(area.x.start) + 40.0, 200.0);
+
+    app.shell_names(key, left);
+    app.input(key, &press(at.0, at.1));
+    app.input(key, &release(at.0, at.1));
+    assert_eq!(app.focus(key), Some(right), "by a click");
+
+    app.shell_names(key, left);
+    app.input(key, &touch(TouchPhase::Started, 1, at.0, at.1));
+    app.input(key, &touch(TouchPhase::Ended, 1, at.0, at.1));
+    assert_eq!(app.focus(key), Some(right), "by a tap");
+
+    app.shell_names(key, left);
+    app.windows
+        .focus_panel(&mut app.host, key, Some(node))
+        .unwrap();
+    assert_eq!(app.focus(key), Some(right), "by a panel");
+
+    app.shell_names(key, left);
+    app.windows.close_chart(&mut app.host, key, left).unwrap();
+    assert_eq!(app.focus(key), Some(right), "the chart is gone");
+}
+
+#[test]
+fn the_plain_window_ends_the_shells_request() {
+    let mut app = App::new("shell-hidden-plain", true);
+    let (key, left, right) = app.two_charts();
+    app.show_alone(key, "ETH");
+    app.shell_names(key, left);
+    app.input(key, &ctrl_shift_f12(KeyState::Pressed));
+    assert_eq!(app.focus(key), Some(right));
+}
+
+#[test]
+fn the_chart_shown_alone_has_the_keyboard_again_after_the_plain_window() {
+    let mut app = App::new("shell-hidden-plain-back", true);
+    let (key, left, right) = app.two_charts();
+    app.show_alone(key, "ETH");
+    app.input(key, &ctrl_shift_f12(KeyState::Pressed));
+    app.input(key, &key_press(Key::Named(NamedKey::Escape)));
+    app.draw(key);
+    app.input(key, &press(60.0, 200.0));
+    app.input(key, &release(60.0, 200.0));
+    assert_eq!(app.focus(key), Some(left), "the plain window shows both");
+    app.click(key, "Return");
+    app.draw(key);
+    assert_eq!(app.focus(key), Some(right));
+    app.click(key, "All");
+    app.draw(key);
+    assert_eq!(app.keyboard(key), Some(KeyboardTarget::Chart(right)));
+}
+
+#[test]
+fn keyboard_inspect_looks_at_the_chart_shown_alone() {
+    let mut app = App::new("shell-hidden-inspect", true);
+    let (key, left, right) = app.two_charts();
+    app.show_alone(key, "ETH");
+    // Back from the plain window, before the next draw, the layout's focus is still the other one.
+    app.input(key, &ctrl_shift_f12(KeyState::Pressed));
+    app.input(key, &key_press(Key::Named(NamedKey::Escape)));
+    app.draw(key);
+    app.input(key, &press(60.0, 200.0));
+    app.input(key, &release(60.0, 200.0));
     assert_eq!(app.focus(key), Some(left));
+    app.click(key, "Return");
+    let (_, found) = app.inspect_focused(key).unwrap();
+    let InspectedObject::Chart { chart, .. } = found.object else {
+        panic!("{:?}", found.object);
+    };
+    assert_eq!(chart, right);
+}
+
+#[test]
+fn a_window_without_the_systems_keyboard_tells_who_has_it_once_it_is_back() {
+    let gained = Event::Text(TextEvent::FocusGained);
+    let lost = Event::Text(TextEvent::FocusLost);
+    let mut app = App::new("shell-inactive-lent", true);
+    let (key, left, _) = app.two_charts();
+    let node = app.panel(key);
+    app.draw(key);
+    app.host.take_shell_inputs();
+    app.windows.set_focused(&mut app.host, key, false);
+    app.answer_view(key, false);
+    assert_eq!(app.keyboard(key), Some(KeyboardTarget::Shell));
+    assert_eq!(app.host.take_shell_inputs(), [], "not yet");
+    app.windows.set_focused(&mut app.host, key, true);
+    assert_eq!(app.host.take_shell_inputs(), [gained]);
+
+    app.windows.set_focused(&mut app.host, key, false);
+    assert_eq!(app.host.take_shell_inputs(), [lost]);
+    app.answer_view(key, true);
+    assert_eq!(app.keyboard(key), Some(KeyboardTarget::Chart(left)));
+    app.inputs(node);
+    app.windows
+        .focus_panel(&mut app.host, key, Some(node))
+        .unwrap();
+    assert_eq!(app.inputs(node), 0, "a panel hears of it later too");
+    app.windows.set_focused(&mut app.host, key, true);
+    assert_eq!(app.inputs(node), 1);
+    app.windows.set_focused(&mut app.host, key, false);
+    assert_eq!(app.inputs(node), 1);
+    app.windows.focus_panel(&mut app.host, key, None).unwrap();
+    assert_eq!(app.inputs(node), 0, "it heard already");
+    assert_eq!(app.host.take_shell_inputs(), [], "it lost it only once");
 }
 
 #[test]

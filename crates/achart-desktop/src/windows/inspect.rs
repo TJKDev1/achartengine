@@ -206,7 +206,7 @@ impl Windows {
             let placed = shown.iter().find(|placed| placed.node == node)?;
             return Some(Focused::Window(inside(placed.area)));
         }
-        let chart = window.focus?;
+        let chart = window.focus()?;
         let area = window.area(chart, size)?;
         Some(Focused::Chart(inside(rect_of(area))))
     }

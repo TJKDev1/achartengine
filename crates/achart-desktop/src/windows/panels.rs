@@ -23,8 +23,8 @@ use winit::dpi::LogicalSize;
 
 use super::empty::EmptyStates;
 use super::shell::{
-    Arranged, ContextPress, HiddenMarks, PlainState, PlainTab, ShellEffect, ShellKeys, ShellSend,
-    ShellState, Target, is_paste, send_to_shell,
+    Arranged, ContextPress, HiddenMarks, PlainState, ShellEffect, ShellKeys, ShellSend, ShellState,
+    Target, is_paste, send_to_shell,
 };
 use super::{ChartWindow, WindowError, WindowKey, Windows, end_divider_drag, holds_nothing};
 use crate::host::{PanelFrame, PanelTheme};
@@ -239,6 +239,7 @@ impl PanelState {
         self.captured = None;
         self.touches.clear();
         self.pointer = None;
+        self.shell.asked = None;
         self.shell.pointer = false;
         self.shell.title_bar_press = false;
         self.cursor = Cursor::Arrow;
@@ -282,7 +283,7 @@ impl ChartWindow {
     }
 
     /// Which charts the window shows, or `None` if the shell's items or a plain-window panel tab
-    /// hide them.
+    /// hide them. A plain window too small to draw a chart counts as showing its layout.
     pub(super) fn shown(&self) -> Option<Shown> {
         let plain = &self.panel_state.plain;
         if plain.is_active() {
@@ -295,34 +296,27 @@ impl ChartWindow {
         Some(alone.map_or(Shown::Layout, Shown::Alone))
     }
 
-    /// Where the window shows its charts in a window of `size`: the area, and the chart shown
-    /// alone there, or `None` for the whole layout. `None` if the shell's items or a plain-window
-    /// panel tab hide them.
-    pub(super) fn charts_shown(&self, size: LogicalSize<u32>) -> Option<(Area, Option<ChartId>)> {
-        let area = |rect: Rect| Area {
-            x: Span::new(f64::from(rect.x), f64::from(rect.x + rect.width)),
-            y: Span::new(f64::from(rect.y), f64::from(rect.y + rect.height)),
+    /// The charts the window [shows](Self::shown), and the area it gives them in a window of `size`.
+    /// `None` too if a plain window has no room for them.
+    pub(super) fn charts_shown(&self, size: LogicalSize<u32>) -> Option<(Area, Shown)> {
+        let shown = self.shown()?;
+        let plain = &self.panel_state.plain;
+        let rect = if plain.is_active() {
+            let rect = plain.content_rect(size, self.panel_state.shell.title_bar);
+            Some(Some(rect).filter(|&rect| has_area(rect))?)
+        } else if let Some(arranged) = self.arranged() {
+            Some(arranged.charts()?.0)
+        } else {
+            self.panel_state.placement.charts
         };
-        if self.panel_state.plain.is_active() {
-            return match self.panel_state.plain.tab() {
-                PlainTab::Charts => {
-                    let rect = self
-                        .panel_state
-                        .plain
-                        .content_rect(size, self.panel_state.shell.title_bar);
-                    has_area(rect).then(|| (area(rect), None))
-                }
-                PlainTab::Panel(_) => None,
-            };
-        }
-        if let Some(arranged) = self.arranged() {
-            let (rect, alone) = arranged.charts().filter(|&(rect, _)| has_area(rect))?;
-            return Some((area(rect), alone));
-        }
-        Some(match self.panel_state.placement.charts {
-            Some(rect) => (area(rect), None),
-            None => (super::window_area(size), None),
-        })
+        let area = rect.map_or_else(
+            || super::window_area(size),
+            |rect| Area {
+                x: Span::new(f64::from(rect.x), f64::from(rect.x + rect.width)),
+                y: Span::new(f64::from(rect.y), f64::from(rect.y + rect.height)),
+            },
+        );
+        Some((area, shown))
     }
 
     /// Where the shell puts the legends of the charts it shows, and the width of its header above
@@ -1348,17 +1342,20 @@ fn drawn(key: DrawKey, viewed: &Viewed, theme: &Theme) -> Drawn {
 }
 
 /// Gives the panel `to` the window `window`'s keyboard, or the charts with `None`, and tells
-/// the panel or the shell that loses it and the panel that gets it. Returns whether the focus
-/// moved.
+/// the panel or the shell that loses it and the panel that gets it. In a window without the
+/// system's keyboard it tells nobody: the one that lost it heard so when the window did, and the
+/// one that gets it hears of it when the window does. Returns whether the focus moved.
 pub(super) fn move_focus(
     host: &mut Host,
     window: WindowId,
     state: &mut PanelState,
     to: Option<NodeId>,
 ) -> bool {
+    let tell = !state.inactive;
     let from_shell = state.shell.has_keys();
     state.shell.keys = ShellKeys::None;
-    if from_shell {
+    state.shell.asked = None;
+    if from_shell && tell {
         let _handled = host.shell_input(ShellInput {
             window,
             event: Event::Text(TextEvent::FocusLost),
@@ -1368,12 +1365,12 @@ pub(super) fn move_focus(
     if state.focus == to {
         return from_shell;
     }
-    if let Some(lost) = state.focus {
+    if let Some(lost) = state.focus.filter(|_| tell) {
         let _handled = host.panel_input(lost, Event::Text(TextEvent::FocusLost));
     }
     state.focus = to;
     state.notice_button = NoticeButton::Restart;
-    if let Some(gained) = to {
+    if let Some(gained) = to.filter(|_| tell) {
         let _handled = host.panel_input(gained, Event::Text(TextEvent::FocusGained));
     }
     true

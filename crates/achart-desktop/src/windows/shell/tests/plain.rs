@@ -157,7 +157,7 @@ fn char_with(ch: &str, modifiers: Modifiers, state: KeyState) -> Input {
     })
 }
 
-fn ctrl_shift_f12(state: KeyState) -> Input {
+pub(super) fn ctrl_shift_f12(state: KeyState) -> Input {
     key_with(
         NamedKey::F12,
         Modifiers {
@@ -790,10 +790,7 @@ fn cycle_focus_takes_the_keyboard_from_the_shell_and_preserves_the_chart() {
     );
     assert_eq!(app.inputs(panel), 1);
     assert!(app.input(key, &key_press(Key::Named(NamedKey::F6))).redraw);
-    assert_eq!(
-        app.windows.window(key).unwrap().keyboard_target(),
-        Some(KeyboardTarget::Chart(right))
-    );
+    assert_eq!(app.keyboard(key), Some(KeyboardTarget::Chart(right)));
     assert_eq!(app.inputs(panel), 1);
     assert!(app.windows.take_shell_effects().is_empty());
 }
@@ -808,8 +805,7 @@ fn cycle_focus_reaches_the_chart_the_shell_shows_alone() {
         .set_keyboard_target(&mut app.host, key, KeyboardTarget::Shell)
         .unwrap();
     assert!(app.input(key, &key_press(Key::Named(NamedKey::F6))).redraw);
-    let target = app.windows.window(key).unwrap().keyboard_target();
-    assert_eq!(target, Some(KeyboardTarget::Chart(right)));
+    assert_eq!(app.keyboard(key), Some(KeyboardTarget::Chart(right)));
 }
 
 #[test]
@@ -830,10 +826,7 @@ fn cycle_focus_without_panels_moves_from_the_shell_to_the_chart() {
         app.host.take_shell_inputs(),
         [Event::Text(TextEvent::FocusLost)]
     );
-    assert_eq!(
-        app.windows.window(key).unwrap().keyboard_target(),
-        Some(KeyboardTarget::Chart(chart))
-    );
+    assert_eq!(app.keyboard(key), Some(KeyboardTarget::Chart(chart)));
 }
 
 #[test]
