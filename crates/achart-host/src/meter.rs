@@ -236,6 +236,10 @@ impl Metered {
     }
 }
 
+#[deny(
+    clippy::missing_trait_methods,
+    reason = "a method left to its default hides the wrapped node's own"
+)]
 impl Node for Metered {
     fn inputs(&self) -> Vec<Schema> {
         self.node.inputs()
@@ -266,6 +270,10 @@ impl Node for Metered {
 
     fn live_window(&self) -> u64 {
         self.node.live_window()
+    }
+
+    fn outputs_for(&self, inputs: &[Schema]) -> Vec<Schema> {
+        self.node.outputs_for(inputs)
     }
 }
 

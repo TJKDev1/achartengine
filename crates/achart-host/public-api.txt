@@ -1763,6 +1763,7 @@ pub fn achart_host::Metered::inputs(&self) -> alloc::vec::Vec<achart_core::schem
 pub fn achart_host::Metered::journaled(&self) -> bool
 pub fn achart_host::Metered::live_window(&self) -> u64
 pub fn achart_host::Metered::outputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>
+pub fn achart_host::Metered::outputs_for(&self, &[achart_core::schema::Schema]) -> alloc::vec::Vec<achart_core::schema::Schema>
 pub fn achart_host::Metered::update(&mut self, &mut achart_core::graph::Context<'_>, &[achart_core::graph::Input<'_>]) -> core::result::Result<alloc::vec::Vec<alloc::vec::Vec<achart_core::change::Change>>, achart_core::graph::NodeError>
 impl core::fmt::Debug for achart_host::Metered
 pub fn achart_host::Metered::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
