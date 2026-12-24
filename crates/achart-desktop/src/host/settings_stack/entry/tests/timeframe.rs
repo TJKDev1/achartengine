@@ -101,6 +101,54 @@ fn a_source_loads_the_timeframe_and_names_its_chart_in_one_step() {
 }
 
 #[test]
+fn a_source_without_an_owner_stays_without_one() {
+    let (mut host, [first, second], walk) = timed("timeframe-unowned");
+    host.set_owner(Subject::Node(walk), None).unwrap();
+    // A value for the timeframe holds for the nodes a chart owns, so not for this one.
+    let on_4h = walks_own(walk, Variant::Timeframe("4h".into()));
+    let fixed = Settings::new().with("interval", "1m");
+    host.set_settings_layer(&on_4h, &fixed).unwrap();
+    let before = host.graph().save();
+    let state = |host: &Host| (owner(host, walk), interval(host, walk), named(host, first));
+    let on = |timeframe: &str| (None, timeframe.to_owned(), timeframe.to_owned());
+
+    let set = host.load_timeframe(first, Some(walk), "4h");
+    assert_eq!(set, Ok(loaded(walk)));
+    assert_eq!(state(&host), on("4h"));
+    undo(&mut host);
+    assert_as_before(&host, &before);
+    assert_eq!(state(&host), on("1h"));
+    assert!(host.redo().unwrap().is_step());
+    assert_eq!(state(&host), on("4h"));
+
+    // Once another chart draws it too, this one gets a copy, which it owns.
+    draw(&mut host, walk, &[second]);
+    let set = host.load_timeframe(first, Some(walk), "1h").unwrap();
+    let TimeframeOutcome::Loaded { opened, .. } = set else {
+        panic!("{set:?}");
+    };
+    assert_eq!(owner(&host, opened.node), Some(Owner::Chart(first)));
+    assert_eq!(
+        (owner(&host, walk), interval(&host, walk)),
+        (None, "4h".into())
+    );
+}
+
+#[test]
+fn the_step_of_a_timeframe_has_a_label_unless_it_joins_a_group() {
+    let (mut host, [first, _], walk) = timed("timeframe-label");
+    host.load_timeframe(first, Some(walk), "4h").unwrap();
+    let label = Some("Timeframe changed");
+    assert_eq!(host.undo().unwrap().label(), label);
+    assert_eq!(host.redo().unwrap().label(), label);
+
+    host.graph_mut().begin_group_with_label("Layout loaded");
+    host.load_timeframe(first, Some(walk), "1m").unwrap();
+    host.graph_mut().end_group();
+    assert_eq!(host.undo().unwrap().label(), Some("Layout loaded"));
+}
+
+#[test]
 fn a_source_added_with_its_settings_keeps_them() {
     let (mut host, first, _) = charted("timeframe-description");
     mark(&mut host, WALK);
@@ -284,8 +332,8 @@ fn a_copy_keeps_what_the_other_charts_layers_give_the_source() {
 }
 
 #[test]
-fn a_source_that_nothing_owns_passes_to_the_only_chart_that_draws_it() {
-    let (mut host, [first, second], _) = timed("timeframe-unowned");
+fn a_source_that_nothing_owns_keeps_its_other_settings() {
+    let (mut host, [first, second], _) = timed("timeframe-unowned-settings");
     let unowned = |host: &mut Host| {
         let schema = host.schema_of(WALK).unwrap();
         let settings = schema.defaults().with("start", 250.0).encode().unwrap();
@@ -295,7 +343,7 @@ fn a_source_that_nothing_owns_passes_to_the_only_chart_that_draws_it() {
     draw(&mut host, alone, &[second]);
     let set = host.load_timeframe(second, Some(alone), "4h");
     assert_eq!(set, Ok(loaded(alone)));
-    assert_eq!(owner(&host, alone), Some(Owner::Chart(second)));
+    assert_eq!(owner(&host, alone), None);
     let settings = settings_of(&host, alone);
     assert_eq!(
         (settings.str("interval"), settings.f64("start")),

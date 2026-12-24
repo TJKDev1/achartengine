@@ -686,6 +686,14 @@ fn set_timeframe_loads_the_charts_source_and_tells_the_app() {
 
     let refused = act(&mut app, set("5m")).unwrap_err();
     assert_eq!(refused.kind, ErrorKind::Malformed);
+    let not_offered = ShellEffect::TimeframeRefused {
+        window,
+        chart,
+        timeframe: "5m".into(),
+        reason: crate::TimeframeRefusal::NotOffered,
+    };
+    assert_eq!(app.windows.take_shell_effects(), [not_offered]);
+    assert_eq!(tf(&app, chart), "1h");
     act_done(&mut app, set("1h"));
     assert_eq!(app.windows.take_shell_effects(), [], "nothing to load");
 
@@ -707,6 +715,37 @@ fn set_timeframe_loads_the_charts_source_and_tells_the_app() {
     assert_eq!(loaded.str("interval"), Ok("4h"));
     undo(&mut app);
     assert_eq!(tf(&app, chart), "1h");
+}
+
+#[test]
+fn the_app_hears_of_a_timeframe_that_the_source_offers_and_cant_load() {
+    let mut app = App::new("shell-timeframe-fails", false);
+    let (window, chart) = app.chart_window();
+    let source = show_timed_walk(&mut app, chart);
+    let kind = app.host.graph().description(source).unwrap().kind.clone();
+    let on_4h = LayerTarget {
+        plugin: kind,
+        scope: TargetScope::Node(source),
+        variant: Variant::Timeframe("4h".into()),
+    };
+    let fixed = Settings::new().with("interval", "1h");
+    app.host.set_settings_layer(&on_4h, &fixed).unwrap();
+    let before = app.host.graph().revision();
+    let call = ShellCall::SetTimeframe {
+        chart,
+        timeframe: "4h",
+    };
+    let error = act(&mut app, call).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Failed);
+    let refused = ShellEffect::TimeframeRefused {
+        window,
+        chart,
+        timeframe: "4h".into(),
+        reason: crate::TimeframeRefusal::NotLoaded(error.message),
+    };
+    assert_eq!(app.windows.take_shell_effects(), [refused]);
+    assert_eq!(tf(&app, chart), "1h");
+    assert_eq!(app.host.graph().revision(), before);
 }
 
 #[test]
@@ -746,6 +785,9 @@ fn set_symbol_and_link_group_record_undoable_edits() {
         },
     );
     assert_eq!((sym(&app, c1), sym(&app, c2)), ("ADA", "ADA"));
+    let label = Some("Symbol changed");
+    assert_eq!(app.host.undo().unwrap().label(), label);
+    assert_eq!(app.host.redo().unwrap().label(), label);
     let rev = app.host.graph().revision();
     act_done(
         &mut app,

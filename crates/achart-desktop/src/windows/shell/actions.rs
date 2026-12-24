@@ -31,6 +31,17 @@ use crate::{
     TimeframeOutcome, Variant,
 };
 
+/// Why a chart's source doesn't load a timeframe the shell asked for
+/// ([`ShellEffect::TimeframeRefused`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TimeframeRefusal {
+    /// The source doesn't offer it ([`TimeframeOutcome::NotOffered`]).
+    NotOffered,
+    /// The source offers it but can't load it, as when a value for the chart's symbol overrides
+    /// it. Holds the message of the error.
+    NotLoaded(String),
+}
+
 /// Something the app should act on — recorded by a shell's host calls, by the plain window's
 /// `Shells` menu ([`ShellEffect::ShellChanged`]), or by a host-reserved chord
 /// ([`ShellEffect::Reserved`]) — while [`Windows::input`], [`Windows::text`],
@@ -102,6 +113,18 @@ pub enum ShellEffect {
         chart: ChartId,
         /// The timeframe the shell asked for.
         timeframe: String,
+    },
+    /// The shell asked for a timeframe (`SetTimeframe`) that the chart's source doesn't load. The
+    /// shell's call was refused and nothing changed, so the app can tell the user why.
+    TimeframeRefused {
+        /// The window the chart is in.
+        window: WindowKey,
+        /// The chart.
+        chart: ChartId,
+        /// The timeframe the shell asked for.
+        timeframe: String,
+        /// Why the source doesn't load it.
+        reason: TimeframeRefusal,
     },
     /// The shell ran one of the app's own commands (`RunCommand` with `plugin: None`).
     RunCommand {
@@ -494,9 +517,20 @@ fn set_timeframe_call(
     timeframe: &str,
 ) -> Result<ShellCallAnswer, HostError> {
     let window = existing_chart_window(windows, chart)?;
-    let set = windows
-        .set_timeframe(host, window, chart, timeframe)
-        .map_err(|error| window_error(&error))?;
+    let refused = |reason| ShellEffect::TimeframeRefused {
+        window,
+        chart,
+        timeframe: timeframe.to_owned(),
+        reason,
+    };
+    let set = match windows.set_timeframe(host, window, chart, timeframe) {
+        Ok(set) => set,
+        Err(error) => {
+            let reason = TimeframeRefusal::NotLoaded(error.to_string());
+            windows.effects.push(refused(reason));
+            return Err(window_error(&error));
+        }
+    };
     let effect = match set {
         TimeframeOutcome::Unchanged => return Ok(ShellCallAnswer::Done),
         TimeframeOutcome::Loaded { old, opened } => ShellEffect::TimeframeChanged {
@@ -511,6 +545,7 @@ fn set_timeframe_call(
             timeframe: timeframe.to_owned(),
         },
         TimeframeOutcome::NotOffered => {
+            windows.effects.push(refused(TimeframeRefusal::NotOffered));
             return Err(malformed(format!(
                 "the source of {chart} doesn't offer {timeframe}"
             )));

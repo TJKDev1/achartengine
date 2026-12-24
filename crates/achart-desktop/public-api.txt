@@ -1829,6 +1829,11 @@ pub achart_desktop::ShellEffect::TimeframeChanged::chart: achart_core::chart::Ch
 pub achart_desktop::ShellEffect::TimeframeChanged::old: alloc::string::String
 pub achart_desktop::ShellEffect::TimeframeChanged::opened: achart_desktop::OpenedEntry
 pub achart_desktop::ShellEffect::TimeframeChanged::window: achart_desktop::WindowKey
+pub achart_desktop::ShellEffect::TimeframeRefused
+pub achart_desktop::ShellEffect::TimeframeRefused::chart: achart_core::chart::ChartId
+pub achart_desktop::ShellEffect::TimeframeRefused::reason: achart_desktop::TimeframeRefusal
+pub achart_desktop::ShellEffect::TimeframeRefused::timeframe: alloc::string::String
+pub achart_desktop::ShellEffect::TimeframeRefused::window: achart_desktop::WindowKey
 pub achart_desktop::ShellEffect::WindowOpened
 pub achart_desktop::ShellEffect::WindowOpened::chart: achart_core::chart::ChartId
 pub achart_desktop::ShellEffect::WindowOpened::window: achart_desktop::WindowKey
@@ -2046,6 +2051,26 @@ impl core::marker::Unpin for achart_desktop::TimeframeOutcome
 impl core::marker::UnsafeUnpin for achart_desktop::TimeframeOutcome
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::TimeframeOutcome
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::TimeframeOutcome
+pub enum achart_desktop::TimeframeRefusal
+pub achart_desktop::TimeframeRefusal::NotLoaded(alloc::string::String)
+pub achart_desktop::TimeframeRefusal::NotOffered
+impl core::clone::Clone for achart_desktop::TimeframeRefusal
+pub fn achart_desktop::TimeframeRefusal::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::TimeframeRefusal
+impl core::cmp::PartialEq for achart_desktop::TimeframeRefusal
+pub fn achart_desktop::TimeframeRefusal::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::TimeframeRefusal
+pub fn achart_desktop::TimeframeRefusal::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::TimeframeRefusal
+impl core::marker::Forget for achart_desktop::TimeframeRefusal
+impl core::marker::Freeze for achart_desktop::TimeframeRefusal
+impl core::marker::Move for achart_desktop::TimeframeRefusal
+impl core::marker::Send for achart_desktop::TimeframeRefusal
+impl core::marker::Sync for achart_desktop::TimeframeRefusal
+impl core::marker::Unpin for achart_desktop::TimeframeRefusal
+impl core::marker::UnsafeUnpin for achart_desktop::TimeframeRefusal
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::TimeframeRefusal
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::TimeframeRefusal
 pub enum achart_desktop::TrustMarkError
 pub achart_desktop::TrustMarkError::ControlCharacter
 pub achart_desktop::TrustMarkError::EmptySymbol

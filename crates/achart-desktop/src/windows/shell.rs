@@ -28,7 +28,7 @@ use achart_view::{Area, ChartLayoutError};
 use winit::dpi::LogicalSize;
 
 pub(crate) use actions::act_shell_call;
-pub use actions::{ShellEffect, place_palette};
+pub use actions::{ShellEffect, TimeframeRefusal, place_palette};
 pub use hidden::HiddenPanel;
 pub(crate) use hidden::{HiddenMarks, draw_hidden_marks, hidden_marks_input};
 pub(crate) use plain::{
