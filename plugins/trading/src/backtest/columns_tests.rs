@@ -1,0 +1,462 @@
+//! What the outputs say beyond what a strategy needs: why an order ended, what was asked for, and
+//! what a position cost and has free (ADR 0105).
+
+use super::BacktestBroker;
+use super::test_rows::{closing, limit, quiet, resting, stop, with_name};
+use crate::test_support::{
+    Bar, TestOrder, bars_with_range, bools, full_orders_dataset, hand_orders_dataset, integers,
+    no_hand_orders, run_node, strings, timestamps, values,
+};
+use crate::{reason, terms_schema};
+use achart_core::{ColumnMeta, ColumnType, Dataset, Licence, LicenceRule, Precision, Unit};
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+
+/// What the broker makes of `orders` in bars at 10, 20 and so on, which trade from 99 to 101.
+fn run(bars: usize, orders: &[TestOrder]) -> Vec<Dataset> {
+    let bars: Vec<Bar> = (1..).map(|n| quiet(n * 10)).take(bars).collect();
+    let inputs = [
+        &bars_with_range(&bars),
+        &full_orders_dataset(orders),
+        &no_hand_orders(),
+    ];
+    run_node(&mut BacktestBroker::new(), &inputs)
+}
+
+/// Each row of the fills that has a reason, as `(order, id, reason)`.
+fn reasons(fills: &Dataset) -> Vec<(i64, i64, String)> {
+    let names = timestamps(fills, "order")
+        .into_iter()
+        .zip(integers(fills, "id"));
+    names
+        .zip(strings(fills, "reason"))
+        .filter_map(|((order, id), reason)| Some((order, id, reason?)))
+        .collect()
+}
+
+/// 2 bought at 10 with id 9.
+fn bought() -> TestOrder {
+    with_name(TestOrder::market(10, 2.0), 9)
+}
+
+/// `order`, in the place of the one placed at `old` with its id.
+fn replacing(old: i64, order: TestOrder) -> TestOrder {
+    TestOrder {
+        replaces: Some(old),
+        ..order
+    }
+}
+
+/// Rows, and the orders they refuse, end or cut down, each with its reason.
+type ReasonCase = (&'static str, Vec<TestOrder>, Vec<(i64, i64, &'static str)>);
+
+fn refusals() -> Vec<ReasonCase> {
+    let over = |order: TestOrder| TestOrder {
+        until: Some(order.time),
+        ..order
+    };
+    let nan = TestOrder {
+        limit: Some(f64::NAN),
+        ..TestOrder::market(20, 1.0)
+    };
+    let nothing = TestOrder {
+        quantity: None,
+        ..limit(20, 1.0, 90.0)
+    };
+    vec![
+        (
+            "a replacement whose time is over",
+            vec![
+                limit(10, 1.0, 90.0),
+                replacing(10, over(limit(20, 1.0, 91.0))),
+            ],
+            vec![(20, 0, reason::LATE)],
+        ),
+        (
+            "a price that is no number",
+            vec![nan],
+            vec![(20, 0, reason::INVALID)],
+        ),
+        (
+            "a replacement without a size",
+            vec![limit(10, 1.0, 90.0), replacing(10, nothing)],
+            vec![(20, 0, reason::INVALID)],
+        ),
+        (
+            "a replacement on the other side",
+            vec![limit(10, 1.0, 90.0), replacing(10, limit(20, -1.0, 110.0))],
+            vec![(20, 0, reason::INVALID)],
+        ),
+    ]
+}
+
+fn sales_of_nothing() -> Vec<ReasonCase> {
+    vec![
+        (
+            "a sale of nothing",
+            vec![closing(limit(20, -1.0, 110.0))],
+            vec![(20, 0, reason::NOTHING_FREE)],
+        ),
+        (
+            "a purchase that only closes, while more is held",
+            vec![bought(), closing(limit(20, 1.0, 90.0))],
+            vec![(20, 0, reason::NOTHING_FREE)],
+        ),
+        (
+            "a sale of what another order claims",
+            vec![
+                bought(),
+                closing(stop(20, -2.0, 90.0)),
+                closing(limit(30, -1.0, 110.0)),
+            ],
+            vec![(30, 0, reason::NOTHING_FREE)],
+        ),
+        (
+            "a replacement of an order that filled",
+            vec![
+                TestOrder::market(10, 1.0),
+                replacing(10, limit(20, 1.0, 90.0)),
+            ],
+            vec![(20, 0, reason::GONE)],
+        ),
+        (
+            "a stop for one bar moved after it",
+            vec![
+                bought(),
+                closing(TestOrder {
+                    until: None,
+                    ..stop(20, -1.0, 90.0)
+                }),
+                replacing(20, closing(stop(31, -1.0, 91.0))),
+            ],
+            vec![(20, 0, reason::EXPIRED), (31, 0, reason::GONE)],
+        ),
+    ]
+}
+
+fn ends() -> Vec<ReasonCase> {
+    let one_bar = TestOrder {
+        limit: Some(90.0),
+        ..TestOrder::market(10, 1.0)
+    };
+    vec![
+        (
+            "a cancel",
+            vec![limit(10, 1.0, 90.0), TestOrder::cancel(20, 10, 0)],
+            vec![(10, 0, reason::CANCELLED)],
+        ),
+        (
+            "a replacement",
+            vec![limit(10, 1.0, 90.0), replacing(10, limit(20, 1.0, 91.0))],
+            vec![(10, 0, reason::REPLACED)],
+        ),
+        ("one bar", vec![one_bar], vec![(10, 0, reason::EXPIRED)]),
+        (
+            "a sale of everything",
+            vec![
+                bought(),
+                closing(stop(20, -2.0, 90.0)),
+                TestOrder::market(30, -2.0),
+            ],
+            vec![(20, 0, reason::FLAT)],
+        ),
+        (
+            "a sale of a part",
+            vec![
+                bought(),
+                closing(stop(20, -1.0, 90.0)),
+                with_name(closing(limit(20, -1.0, 110.0)), 1),
+                TestOrder::market(30, -1.0),
+            ],
+            vec![(20, 1, reason::NOTHING_FREE)],
+        ),
+    ]
+}
+
+fn cuts() -> Vec<ReasonCase> {
+    vec![
+        (
+            "a sale of more than is held",
+            vec![bought(), closing(TestOrder::market(20, -5.0))],
+            vec![(20, 0, reason::CUT_TO_FREE)],
+        ),
+        (
+            "a stop for more than is held, told once",
+            vec![bought(), closing(stop(20, -5.0, 90.0))],
+            vec![(20, 0, reason::CUT_TO_FREE)],
+        ),
+        (
+            "a stop for what is held",
+            vec![bought(), closing(stop(20, -2.0, 90.0))],
+            vec![],
+        ),
+        (
+            "a stop that rests while a part is sold",
+            vec![
+                bought(),
+                closing(stop(20, -2.0, 90.0)),
+                TestOrder::market(30, -1.5),
+            ],
+            vec![(20, 0, reason::CUT_TO_FREE)],
+        ),
+        (
+            "a stop that comes with the sale of a part",
+            vec![
+                bought(),
+                closing(stop(20, -2.0, 90.0)),
+                with_name(closing(TestOrder::market(20, -1.5)), 1),
+            ],
+            vec![(20, 0, reason::CUT_TO_FREE)],
+        ),
+    ]
+}
+
+#[test]
+fn the_fills_say_why_an_order_was_refused_cut_or_ended() {
+    for (case, orders, expected) in [refusals(), sales_of_nothing(), ends(), cuts()].concat() {
+        let fills = run(5, &orders).swap_remove(0);
+        let expected: Vec<(i64, i64, String)> = expected
+            .into_iter()
+            .map(|(order, id, reason)| (order, id, reason.into()))
+            .collect();
+        assert_eq!(reasons(&fills), expected, "{case}");
+    }
+}
+
+#[test]
+fn a_strategys_sale_that_leaves_what_the_user_claims_was_cut() {
+    let bars: Vec<Bar> = (1..5).map(|n| quiet(n * 10)).collect();
+    let inputs = [
+        &bars_with_range(&bars),
+        &full_orders_dataset(&[bought(), closing(TestOrder::market(30, -2.0))]),
+        &hand_orders_dataset(&[
+            closing(limit(20, -0.5, 110.0)),
+            with_name(closing(stop(30, -1.0, 90.0)), 1),
+        ]),
+    ];
+    let fills = run_node(&mut BacktestBroker::new(), &inputs).swap_remove(0);
+    assert_eq!(values(&fills, "quantity"), [Some(2.0), Some(-0.5)]);
+    assert_eq!(values(&fills, "asked"), [Some(2.0), Some(-2.0)]);
+    assert_eq!(reasons(&fills), [(30, 0, reason::CUT_TO_FREE.into())]);
+}
+
+#[test]
+fn every_row_about_an_order_repeats_what_it_asked_for() {
+    let nan = TestOrder {
+        id: Some(1),
+        quantity: Some(f64::NAN),
+        replaces: Some(10),
+        ..TestOrder::blank(30)
+    };
+    let orders = [
+        TestOrder {
+            stop_loss: Some(90.0),
+            ..bought()
+        },
+        TestOrder {
+            limit: Some(80.0),
+            ..closing(stop(20, 3.0, 120.0))
+        },
+        closing(TestOrder::market(30, -5.0)),
+        nan,
+    ];
+    let fills = run(5, &orders).swap_remove(0);
+    let stop_id = 9 + (1 << 32);
+    let rows = integers(&fills, "id")
+        .into_iter()
+        .zip(values(&fills, "asked"));
+    assert_eq!(
+        rows.collect::<Vec<_>>(),
+        [
+            (9, Some(2.0)),
+            // The refused purchase, and then the stop that rests.
+            (0, Some(3.0)),
+            (stop_id, Some(-2.0)),
+            (1, None),
+            (0, Some(-5.0)),
+            (stop_id, Some(-2.0)),
+        ]
+    );
+    assert_eq!(
+        values(&fills, "quantity")[4],
+        Some(-2.0),
+        "it was cut to what is held"
+    );
+    let no = None;
+    let its_stop = Some(90.0);
+    assert_eq!(values(&fills, "limit"), [no, Some(80.0), no, no, no, no]);
+    assert_eq!(
+        values(&fills, "stop"),
+        [no, Some(120.0), its_stop, no, no, its_stop]
+    );
+    let closes = [false, true, true, false, true, true];
+    assert_eq!(bools(&fills, "closes"), closes.map(Some));
+    assert_eq!(values(&fills, "fee"), [None; 6]);
+    assert_eq!(strings(&fills, "message"), vec![None; 6]);
+}
+
+/// A bar at `time` that trades at `price` alone.
+fn bar_at(time: i64, price: f64) -> Bar {
+    let price = Some(price);
+    Bar {
+        time,
+        open: price,
+        high: price,
+        low: price,
+        close: price,
+    }
+}
+
+#[test]
+fn the_average_is_what_the_units_held_cost() {
+    let trades = [
+        (100.0, 1.0, Some(100.0)),
+        (130.0, 2.0, Some(120.0)),
+        // A sale of a part leaves it.
+        (200.0, -1.0, Some(120.0)),
+        // Beyond the position, the rest opens at its own price.
+        (90.0, -5.0, Some(90.0)),
+        (60.0, -2.0, Some(78.0)),
+        (50.0, 1.0, Some(78.0)),
+        (70.0, 4.0, None),
+        (40.0, 3.0, Some(40.0)),
+    ];
+    let times = || (0..).map(|n| n * 10);
+    let bars: Vec<Bar> = times()
+        .zip(&trades)
+        .map(|(time, trade)| bar_at(time + 5, trade.0))
+        .collect();
+    let orders: Vec<TestOrder> = times()
+        .zip(&trades)
+        .map(|(time, trade)| TestOrder::market(time, trade.1))
+        .collect();
+    let inputs = [
+        &bars_with_range(&bars),
+        &full_orders_dataset(&orders),
+        &no_hand_orders(),
+    ];
+    let positions = run_node(&mut BacktestBroker::new(), &inputs).swap_remove(1);
+    let averages: Vec<Option<f64>> = trades.iter().map(|trade| trade.2).collect();
+    assert_eq!(values(&positions, "average"), averages);
+    for unknown in ["cash", "free_cash"] {
+        assert_eq!(values(&positions, unknown), [None; 8], "{unknown}");
+    }
+}
+
+#[test]
+fn what_is_free_is_what_no_resting_order_claims() {
+    let long = [
+        TestOrder {
+            quantity: Some(3.0),
+            stop_loss: Some(90.0),
+            take_profit: Some(110.0),
+            ..bought()
+        },
+        with_name(TestOrder::market(20, 2.0), 8),
+        closing(TestOrder {
+            until: Some(40),
+            ..limit(30, -0.5, 105.0)
+        }),
+        // An order that opens claims nothing of it.
+        with_name(limit(30, -1.0, 120.0), 7),
+    ];
+    let short = long.map(|order| TestOrder {
+        quantity: order.quantity.map(|size| -size),
+        limit: order.limit.map(|price| 200.0 - price),
+        stop_loss: order.stop_loss.map(|price| 200.0 - price),
+        take_profit: order.take_profit.map(|price| 200.0 - price),
+        ..order
+    });
+    let free = |orders: &[TestOrder]| values(&run(5, orders)[1], "free");
+    let bits = |rows: Vec<Option<f64>>| -> Vec<u64> {
+        rows.into_iter().map(|row| row.unwrap().to_bits()).collect()
+    };
+    // The stop and the target are one claim. The limit order's time is over after the bar at 40.
+    let expected = [0.0, 0.0, 2.0, 1.5, 2.0];
+    assert_eq!(bits(free(&long)), expected.map(f64::to_bits));
+    let expected = [0.0, 0.0, -2.0, -1.5, -2.0];
+    assert_eq!(bits(free(&short)), expected.map(f64::to_bits));
+}
+
+/// `dataset` with this licence and unit on the column `name`.
+fn licensed(dataset: &Dataset, name: &str, licence: Licence) -> Dataset {
+    let meta = ColumnMeta {
+        licence,
+        precision: Precision::Step(0.5),
+        unit: Unit::Label(name.into()),
+    };
+    let columns = dataset.columns().iter().cloned();
+    let columns = columns.map(|column| {
+        if column.name == name {
+            column.with_meta(meta.clone())
+        } else {
+            column
+        }
+    });
+    Dataset::new(columns.collect(), Some("time")).unwrap()
+}
+
+#[test]
+fn the_new_columns_keep_the_metadata_of_what_they_come_from() {
+    let no_export = Licence {
+        export: LicenceRule::Forbidden,
+        ..Licence::default()
+    };
+    let no_redistribution = Licence {
+        redistribute: LicenceRule::Forbidden,
+        ..Licence::default()
+    };
+    let bars = bars_with_range(&[quiet(10), quiet(20)]);
+    let bars = licensed(&bars, "open", no_export);
+    let orders = full_orders_dataset(&[bought(), resting(limit(10, 1.0, 90.0))]);
+    let orders = licensed(&orders, "quantity", no_redistribution);
+    let outputs = run_node(
+        &mut BacktestBroker::new(),
+        &[&bars, &orders, &hand_orders_dataset(&[])],
+    );
+    let meta = |port: usize, name: &str| outputs[port].column(name).unwrap().meta.clone();
+    let (price, size) = (meta(0, "price"), meta(0, "quantity"));
+    assert_eq!(price.unit, Unit::Label("open".into()));
+    assert_eq!(size.unit, Unit::Label("quantity".into()));
+    for (port, name) in [(0, "limit"), (0, "stop"), (3, "limit")] {
+        assert_eq!(meta(port, name), price, "{name}");
+    }
+    for (port, name) in [(0, "asked"), (1, "free"), (3, "filled")] {
+        assert_eq!(meta(port, name), size, "{name}");
+    }
+    let average = meta(1, "average");
+    assert_eq!(average.licence, no_export.and(no_redistribution));
+    assert_eq!(
+        average,
+        ColumnMeta {
+            licence: average.licence,
+            ..price.derived()
+        },
+        "a mean of prices is off their tick size"
+    );
+}
+
+#[test]
+fn the_terms_are_one_row_of_what_an_order_costs_and_may_be() {
+    let schema = terms_schema();
+    assert_eq!(schema.key, Some(ColumnType::Timestamp));
+    let columns = schema.columns.iter();
+    let columns: Vec<(&str, ColumnType)> = columns
+        .map(|column| (column.name.as_str(), column.column_type))
+        .collect();
+    let number = |name| (name, ColumnType::F64);
+    assert_eq!(
+        columns,
+        [
+            ("time", ColumnType::Timestamp),
+            number("taker_fee"),
+            number("maker_fee"),
+            number("min_size"),
+            number("min_value"),
+            number("size_step"),
+            number("price_step"),
+            ("exits", ColumnType::I64),
+        ]
+    );
+}

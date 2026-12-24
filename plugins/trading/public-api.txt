@@ -1,4 +1,26 @@
 pub mod achart_trading
+pub mod achart_trading::reason
+pub const achart_trading::reason::ALREADY_FILLED: &str
+pub const achart_trading::reason::CANCELLED: &str
+pub const achart_trading::reason::CUT_TO_CASH: &str
+pub const achart_trading::reason::CUT_TO_FREE: &str
+pub const achart_trading::reason::EXCHANGE: &str
+pub const achart_trading::reason::EXPIRED: &str
+pub const achart_trading::reason::FLAT: &str
+pub const achart_trading::reason::GONE: &str
+pub const achart_trading::reason::INVALID: &str
+pub const achart_trading::reason::IN_USE: &str
+pub const achart_trading::reason::LATE: &str
+pub const achart_trading::reason::NOTHING_FREE: &str
+pub const achart_trading::reason::NO_ACCOUNT: &str
+pub const achart_trading::reason::NO_CASH: &str
+pub const achart_trading::reason::NO_PRICE: &str
+pub const achart_trading::reason::PARTNER_FILLED: &str
+pub const achart_trading::reason::REPLACED: &str
+pub const achart_trading::reason::RESET: &str
+pub const achart_trading::reason::TOO_LARGE: &str
+pub const achart_trading::reason::TOO_MANY: &str
+pub const achart_trading::reason::TOO_SMALL: &str
 pub struct achart_trading::BacktestBroker
 impl achart_trading::BacktestBroker
 pub fn achart_trading::BacktestBroker::new() -> Self
@@ -93,3 +115,4 @@ pub fn achart_trading::hand_orders_schema() -> achart_core::schema::Schema
 pub fn achart_trading::open_orders_schema() -> achart_core::schema::Schema
 pub fn achart_trading::orders_schema() -> achart_core::schema::Schema
 pub fn achart_trading::positions_schema() -> achart_core::schema::Schema
+pub fn achart_trading::terms_schema() -> achart_core::schema::Schema

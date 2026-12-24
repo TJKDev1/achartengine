@@ -86,11 +86,12 @@ impl Book {
             let claim = order.roots.claim;
             if let Some((seq, resting)) = self.on_claim(claim, time, same_kind) {
                 let grown = WorkingOrder {
+                    size: resting.size + opened,
                     quantity: resting.quantity + opened,
                     whole_size: resting.whole_size + opened.abs(),
                     ..resting
                 };
-                if grown.answered {
+                if grown.is_answered() {
                     news.tell(Fill::resting(time, &grown));
                 }
                 self.put(seq, grown);
@@ -139,7 +140,9 @@ impl Book {
         };
         let request = OrderRequest {
             name,
+            size: quantity,
             quantity,
+            is_cut: false,
             side,
             limit,
             stop,

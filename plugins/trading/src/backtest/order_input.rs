@@ -2,7 +2,7 @@
 
 use achart_core::{Dataset, NodeError, Timestamp};
 
-use super::book::{Exits, Instruction, Lifetime, OrderName, OrderRequest, Side, Source};
+use super::book::{Asked, Exits, Instruction, Lifetime, OrderName, OrderRequest, Side, Source};
 use crate::datasets::{
     F64Column, OptionalColumn, f64_column, optional_bool_column, optional_i64_column,
     optional_timestamp_column, time_key,
@@ -83,36 +83,13 @@ impl<'a> Orders<'a> {
             }));
         }
         let source = self.source;
-        let name = OrderName { time, id, source };
+        let asked = self.asked(row, OrderName { time, id, source });
         let replaces = self.replaces.and_then(|replaces| replaces.get(row));
-        let quantity = self.quantity.get(row);
-        let Some((quantity, side)) = quantity.and_then(|size| Some((size, Side::of(size)?))) else {
-            return replaces.map(|_| Instruction::Refuse(name));
-        };
-        if has_non_finite_value(self.limit, row) || has_non_finite_value(self.stop, row) {
-            return Some(Instruction::Refuse(name));
+        if asked.size.is_none() {
+            return replaces.map(|_| Instruction::Refuse(asked));
         }
-        let exits = [self.stop_loss, self.take_profit];
-        let is_bad = |price: F64Column<'_>| has_non_finite_value(price, row);
-        if exits.into_iter().flatten().any(is_bad) {
-            return Some(Instruction::Refuse(name));
-        }
-        let [stop_loss, take_profit] = exits.map(|price| price.and_then(|price| price.get(row)));
-        let new = OrderRequest {
-            name,
-            quantity,
-            side,
-            limit: self.limit.get(row),
-            stop: self.stop.get(row),
-            lifetime: self
-                .until
-                .get(row)
-                .map_or(Lifetime::AtOnce, Lifetime::Until),
-            closes: is_set(self.closes, row),
-            exits: Exits {
-                stop_loss,
-                take_profit,
-            },
+        let Some(new) = self.request(row, asked) else {
+            return Some(Instruction::Refuse(asked));
         };
         let Some(time) = replaces else {
             return Some(Instruction::Place(new));
@@ -123,6 +100,46 @@ impl<'a> Orders<'a> {
             source: named_source,
         };
         Some(Instruction::Replace { old, new })
+    }
+
+    /// What the broker's answers repeat of the order called `name`, which row `row` asks for.
+    fn asked(&self, row: usize, name: OrderName) -> Asked {
+        let size = self.quantity.get(row);
+        Asked {
+            name,
+            size: size.filter(|&size| Side::of(size).is_some()),
+            limit: self.limit.get(row),
+            stop: self.stop.get(row),
+            closes: is_set(self.closes, row),
+        }
+    }
+
+    /// The order that row `row` asks for, or `None` if a price of it isn't a finite number.
+    fn request(&self, row: usize, asked: Asked) -> Option<OrderRequest> {
+        let size = asked.size?;
+        let prices = [Some(self.limit), Some(self.stop)];
+        let exits = [self.stop_loss, self.take_profit];
+        let is_bad = |price: F64Column<'_>| has_non_finite_value(price, row);
+        if prices.into_iter().chain(exits).flatten().any(is_bad) {
+            return None;
+        }
+        let [stop_loss, take_profit] = exits.map(|price| price.and_then(|price| price.get(row)));
+        let until = self.until.get(row);
+        Some(OrderRequest {
+            name: asked.name,
+            size,
+            quantity: size,
+            is_cut: false,
+            side: Side::of(size)?,
+            limit: asked.limit,
+            stop: asked.stop,
+            lifetime: until.map_or(Lifetime::AtOnce, Lifetime::Until),
+            closes: asked.closes,
+            exits: Exits {
+                stop_loss,
+                take_profit,
+            },
+        })
     }
 }
 

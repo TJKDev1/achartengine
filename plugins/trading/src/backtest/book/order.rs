@@ -3,6 +3,8 @@
 use achart_core::Timestamp;
 use core::cmp::Ordering;
 
+use crate::reason;
+
 /// The largest part of an order or a position that sums of binary fractions may leave of it, such
 /// as what is left of 0.1 and 0.2 once 0.3 is sold.
 const DUST: f64 = 1e-12;
@@ -39,16 +41,21 @@ pub(crate) enum Instruction {
     Replace { old: OrderName, new: OrderRequest },
     /// Cancel the order with this name, if it rests.
     Cancel(OrderName),
-    /// Refuse the order with this name: a number of it is missing, none or not finite.
-    Refuse(OrderName),
+    /// Refuse the order: a number of it is missing, none or not finite.
+    Refuse(Asked),
 }
 
 /// An order as a row asks for it, or as the book makes one.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct OrderRequest {
     pub(crate) name: OrderName,
-    /// With the order's sign.
+    /// The size the row asks for, with the order's sign.
+    pub(crate) size: f64,
+    /// What there is to fill of that, with the same sign: less than `size` once some has filled of
+    /// the order that this one replaces, or once it was cut.
     pub(crate) quantity: f64,
+    /// Whether it was cut down to what it may close.
+    pub(crate) is_cut: bool,
     pub(crate) side: Side,
     pub(crate) limit: Option<f64>,
     pub(crate) stop: Option<f64>,
@@ -93,8 +100,20 @@ impl OrderRequest {
         self.exits.take_profit.filter(|_| self.is_stop())
     }
 
+    pub(crate) fn asked(&self) -> Asked {
+        Asked {
+            name: self.name,
+            size: Some(self.size),
+            limit: self.limit,
+            stop: self.stop,
+            closes: self.closes,
+        }
+    }
+
     /// Makes the order no larger than `size`.
     pub(crate) fn cut_to(&mut self, size: f64) {
+        let quantity = self.quantity.abs();
+        self.is_cut |= !is_dust(quantity - size, quantity);
         self.quantity = cut(self.quantity, size);
     }
 }
@@ -142,8 +161,12 @@ impl Roots {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct WorkingOrder {
     pub(crate) name: OrderName,
+    /// The size its row asked for, or that a stop or a target was made for, with its sign.
+    pub(crate) size: f64,
     /// What is still open, with the order's sign.
     pub(crate) quantity: f64,
+    /// What has filled of it so far, with its sign.
+    pub(crate) filled: f64,
     /// All that it was to fill, without a sign: its size when the book took it in, and what a stop
     /// or a target has grown by since.
     pub(crate) whole_size: f64,
@@ -158,8 +181,18 @@ pub(crate) struct WorkingOrder {
     pub(crate) roots: Roots,
     /// Whether the price has reached the stop, which makes a stop-limit order a limit order.
     pub(crate) stop_reached: bool,
-    /// Whether the broker has written a row about the order yet.
-    pub(crate) answered: bool,
+    pub(crate) told: Told,
+}
+
+/// What the broker's rows have said of an order so far.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Told {
+    /// No row is about it yet.
+    Nothing,
+    /// No row is about it yet, and it was cut down in the meantime, which the first has to say.
+    NothingOfTheCut,
+    /// The last row about it says what is open.
+    All,
 }
 
 /// The prices at which what an order opens is closed again: at a loss and at a gain.
@@ -189,7 +222,9 @@ impl WorkingOrder {
     pub(crate) fn new(request: OrderRequest, roots: Roots) -> Self {
         let OrderRequest {
             name,
+            size,
             quantity,
+            is_cut,
             side,
             limit,
             stop,
@@ -199,7 +234,9 @@ impl WorkingOrder {
         } = request;
         Self {
             name,
+            size,
             quantity,
+            filled: 0.0,
             whole_size: quantity.abs(),
             side,
             limit,
@@ -209,7 +246,11 @@ impl WorkingOrder {
             exits: if closes { Exits::default() } else { exits },
             roots,
             stop_reached: false,
-            answered: false,
+            told: if is_cut {
+                Told::NothingOfTheCut
+            } else {
+                Told::Nothing
+            },
         }
     }
 
@@ -251,9 +292,30 @@ impl WorkingOrder {
         self.closes && self.stop.is_none() && self.limit.is_some() && self.roots.is_target
     }
 
+    pub(crate) fn asked(&self) -> Asked {
+        Asked {
+            name: self.name,
+            size: Some(self.size),
+            limit: self.limit,
+            stop: self.stop,
+            closes: self.closes,
+        }
+    }
+
+    /// Whether the broker has written a row about the order yet.
+    pub(crate) fn is_answered(&self) -> bool {
+        self.told == Told::All
+    }
+
+    /// The reason that the next row about the order gives if it was cut down since the last.
+    fn untold_cut(&self) -> Option<Reason> {
+        (self.told == Told::NothingOfTheCut).then_some(Reason::CutToFree)
+    }
+
     /// Makes the order no larger than `size`.
     pub(crate) fn cut_to(&mut self, size: f64) {
         self.quantity = cut(self.quantity, size);
+        self.told = Told::NothingOfTheCut;
     }
 
     /// The order with what is left of it after `quantity` filled, or `None` if that was all of it.
@@ -263,26 +325,56 @@ impl WorkingOrder {
             return None;
         }
         self.quantity = left;
-        self.answered = true;
+        self.filled += quantity;
+        self.told = Told::All;
         Some(self)
     }
 }
 
-/// Why an order ended without filling whole.
+/// Why an order was refused, cut down or ended without filling whole.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum End {
-    /// The broker never took it in.
-    Refused,
+pub(crate) enum Reason {
+    /// It was refused, since its time was over when its row came.
+    Late,
+    /// It was refused, since its row is wrong by itself or asks for what the broker can't do.
+    Invalid,
+    /// Nothing is there for it to close that no other order claims.
+    NothingFree,
+    /// It was refused, since the order it names no longer rests.
+    Gone,
+    /// It was refused, since the order it names has filled all that it asks for.
+    AlreadyFilled,
+    /// It was cut down to what is there for it to close.
+    CutToFree,
     /// A row cancelled it.
     Cancelled,
-    /// Another order took its place.
+    /// Another order took its place, or its row asked for less than had filled.
     Replaced,
     /// Its time was over.
     Expired,
     /// The stop it was the target of sold what both claimed, or the other way round.
     PartnerFilled,
-    /// Another order sold what it would have closed.
-    NothingLeft,
+    /// The position it would have closed reached zero or changed side.
+    Flat,
+}
+
+impl Reason {
+    /// What the `reason` column of the fills says.
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            Self::Late => reason::LATE,
+            Self::Invalid => reason::INVALID,
+            Self::NothingFree => reason::NOTHING_FREE,
+            Self::Gone => reason::GONE,
+            Self::AlreadyFilled => reason::ALREADY_FILLED,
+            Self::CutToFree => reason::CUT_TO_FREE,
+            Self::Cancelled => reason::CANCELLED,
+            Self::Replaced => reason::REPLACED,
+            Self::Expired => reason::EXPIRED,
+            Self::PartnerFilled => reason::PARTNER_FILLED,
+            Self::Flat => reason::FLAT,
+        }
+    }
 }
 
 /// Which way an order trades.
@@ -319,30 +411,55 @@ pub(crate) struct Trade {
     pub(crate) price: f64,
 }
 
+/// What a row of the fills repeats of the order it is about.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Asked {
+    pub(crate) name: OrderName,
+    /// The size its row asked for, with its sign, before any cut, or `None` if that is no size. For
+    /// a stop or a target that the book made, the size it was made for.
+    pub(crate) size: Option<f64>,
+    pub(crate) limit: Option<f64>,
+    pub(crate) stop: Option<f64>,
+    pub(crate) closes: bool,
+}
+
+impl Asked {
+    /// Whether both have the same name and prices, with the same IEEE-754 float bits.
+    fn same_bits(self, other: Self) -> bool {
+        self.name == other.name
+            && same_bits(self.size, other.size)
+            && same_bits(self.limit, other.limit)
+            && same_bits(self.stop, other.stop)
+            && self.closes == other.closes
+    }
+}
+
+/// Whether both are missing or have the same IEEE-754 bits (including `-0.0`).
+pub(crate) fn same_bits(one: Option<f64>, other: Option<f64>) -> bool {
+    one.map(f64::to_bits) == other.map(f64::to_bits)
+}
+
 /// What a row of the fills says about one order, aside from the row's time.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct FillBody {
     /// The order the row is about.
-    pub(crate) name: OrderName,
+    pub(crate) order: Asked,
     pub(crate) quantity: f64,
     pub(crate) price: Option<f64>,
     /// The quantity still open after this row.
     pub(crate) remaining: f64,
-    /// Why the order ended, if it did without filling whole.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the fills have no column for it before #1018")
-    )]
-    pub(crate) end: Option<End>,
+    /// Why the order ended without filling whole, or that it was cut down.
+    pub(crate) reason: Option<Reason>,
 }
 
 impl FillBody {
-    /// Whether both rows have the same order name and IEEE-754 float bits (including `-0.0`).
+    /// Whether both rows say the same, with the same IEEE-754 float bits.
     pub(crate) fn same_bits(self, other: Self) -> bool {
-        self.name == other.name
+        self.order.same_bits(other.order)
             && self.quantity.to_bits() == other.quantity.to_bits()
-            && self.price.map(f64::to_bits) == other.price.map(f64::to_bits)
+            && same_bits(self.price, other.price)
             && self.remaining.to_bits() == other.remaining.to_bits()
+            && self.reason == other.reason
     }
 }
 
@@ -354,46 +471,49 @@ pub(crate) struct Fill {
 }
 
 impl Fill {
-    /// The row at `time` that fills `trade` of the order called `name`, with `remaining` still
-    /// open.
-    pub(crate) fn filled(time: Timestamp, name: OrderName, trade: Trade, remaining: f64) -> Self {
+    /// The row at `time` that fills `trade` of `order`, with `remaining` still open.
+    pub(crate) fn filled(
+        time: Timestamp,
+        order: &WorkingOrder,
+        trade: Trade,
+        remaining: f64,
+    ) -> Self {
         Self {
             time,
             body: FillBody {
-                name,
+                order: order.asked(),
                 quantity: trade.quantity,
                 price: Some(trade.price),
                 remaining,
-                end: None,
+                reason: order.untold_cut(),
             },
         }
     }
 
-    /// The row at `time` that ends the order called `name` for the reason `end`, with what was open
-    /// of it unfilled.
-    pub(crate) fn ended(time: Timestamp, name: OrderName, end: End) -> Self {
+    /// The row at `time` that ends `order` for this `reason`, with what was open of it unfilled.
+    pub(crate) fn ended(time: Timestamp, order: Asked, reason: Reason) -> Self {
         Self {
             time,
             body: FillBody {
-                name,
+                order,
                 quantity: 0.0,
                 price: None,
                 remaining: 0.0,
-                end: Some(end),
+                reason: Some(reason),
             },
         }
     }
 
-    /// The row at `time` that says `order` rests, with all of it open.
+    /// The row at `time` that says how much of `order` rests.
     pub(crate) fn resting(time: Timestamp, order: &WorkingOrder) -> Self {
         Self {
             time,
             body: FillBody {
-                name: order.name,
+                order: order.asked(),
                 quantity: 0.0,
                 price: None,
                 remaining: order.quantity,
-                end: None,
+                reason: order.untold_cut(),
             },
         }
     }

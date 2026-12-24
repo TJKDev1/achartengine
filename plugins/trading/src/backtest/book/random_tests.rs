@@ -6,7 +6,7 @@
 use super::order::{
     Exits, Instruction, Lifetime, OrderName, OrderRequest, Side, Source, Trade, WorkingOrder,
 };
-use super::{Book, End, News};
+use super::{Book, News, Reason};
 use crate::UNTIL_CANCELLED;
 use achart_core::{Rng, Timestamp};
 use alloc::collections::BTreeSet;
@@ -470,7 +470,9 @@ fn request(order: &Plain) -> OrderRequest {
     let quantity = float(order.left);
     OrderRequest {
         name: order.name,
+        size: quantity,
         quantity,
+        is_cut: false,
         side: Side::of(quantity).unwrap(),
         limit: order.limit.map(float),
         stop: order.stop.map(float),
@@ -575,12 +577,12 @@ fn tell_book(book: &mut Book, event: Event, time: i64) {
         Event::Price(price) => book.see_price(float(price)),
         Event::Expire => {
             while let Some(seq) = seq_of(book, |order| order.is_over(at)) {
-                book.end(seq, End::Expired, at, &mut news);
+                book.end(seq, Reason::Expired, at, &mut news);
             }
         }
         Event::Miss(name) => {
             let seq = seq_of(book, |order| order.name == name).unwrap();
-            book.end(seq, End::Expired, at, &mut news);
+            book.end(seq, Reason::Expired, at, &mut news);
         }
     }
 }

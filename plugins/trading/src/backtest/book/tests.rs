@@ -2,11 +2,14 @@
 
 use super::order::is_dust;
 use super::order::{
-    Exits, Fill, Instruction, Lifetime, OrderName, OrderRequest, Side, Source, Trade, WorkingOrder,
+    Exits, Fill, Instruction, Lifetime, OrderName, OrderRequest, Reason, Side, Source, Trade,
+    WorkingOrder,
 };
-use super::{Book, End, Mark, News};
+use super::{Book, Mark, News};
 use crate::UNTIL_CANCELLED;
-use achart_core::Timestamp;
+use crate::backtest::open_orders::{self, OpenRow};
+use crate::test_support::values;
+use achart_core::{ColumnMeta, Timestamp};
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -18,7 +21,9 @@ fn order(time: i64, quantity: f64) -> OrderRequest {
             id: 0,
             source: Source::Strategy,
         },
+        size: quantity,
         quantity,
+        is_cut: false,
         side: Side::of(quantity).unwrap(),
         limit: Some(100.0),
         stop: None,
@@ -85,7 +90,21 @@ impl Told {
     fn rows(&mut self) -> Vec<Row> {
         let rows = core::mem::take(&mut self.news.strategy);
         rows.into_iter()
-            .map(|Fill { time, body }| (time.0, body.name.time.0, body.quantity, body.remaining))
+            .map(|Fill { time, body }| {
+                (
+                    time.0,
+                    body.order.name.time.0,
+                    body.quantity,
+                    body.remaining,
+                )
+            })
+            .collect()
+    }
+
+    /// The orders that ended or were refused since the last call of `rows`, each with its reason.
+    fn reasons(&self) -> Vec<(i64, Reason)> {
+        let rows = self.news.strategy.iter();
+        rows.filter_map(|row| Some((row.body.order.name.time.0, row.body.reason?)))
             .collect()
     }
 
@@ -339,7 +358,7 @@ fn a_rewind_takes_back_everything_since_the_mark() {
             new: closing(5, -8.0),
         };
         told.follow(&instruction, 6);
-        told.follow(&Instruction::Refuse(order(6, 1.0).name), 6);
+        told.follow(&Instruction::Refuse(order(6, 1.0).asked()), 6);
         let sale = told.place(order(7, -9.0));
         told.fill(sale, -9.0, 8);
         told.follow(&Instruction::Cancel(order(1, 1.0).name), 9);
@@ -457,7 +476,7 @@ fn a_rewind_forgets_which_orders_were_over() {
     let sale = told.place(closing(2, -1.0));
     let mark = told.book.mark();
     told.book
-        .end(sale, End::Expired, Timestamp(5), &mut told.news);
+        .end(sale, Reason::Expired, Timestamp(5), &mut told.news);
     told.book.rewind_to(mark);
     let cancel = Instruction::Cancel(order(2, 1.0).name);
     told.follow(&cancel, 5);
@@ -472,7 +491,7 @@ fn a_rewind_to_before_a_position_closed_lets_its_orders_be_replaced() {
     told.fill(held, 5.0, 1);
     let sale = told.place(closing(2, -1.0));
     told.book
-        .end(sale, End::Expired, Timestamp(5), &mut told.news);
+        .end(sale, Reason::Expired, Timestamp(5), &mut told.news);
     let mark = told.book.mark();
     let all = told.place(closing(3, -5.0));
     told.fill(all, -5.0, 5);
@@ -487,6 +506,53 @@ fn a_rewind_to_before_a_position_closed_lets_its_orders_be_replaced() {
     told.book.rewind_to(mark);
     move_at_5(&mut told, 6);
     assert_eq!(told.open(), [(5, -1.0)]);
+}
+
+/// What the book tells after 4 of the order at 1 filled since 2, and a row from 2 wants 3 in its
+/// place.
+fn told_of_a_late_change(old: OrderRequest) -> Told {
+    let mut told = Told::default();
+    let sign = old.quantity.signum();
+    if old.closes {
+        let held = told.place(order(0, -old.quantity));
+        told.fill(held, -old.quantity, 1);
+    }
+    let seq = told.place(old);
+    told.fill(seq, 4.0 * sign, 3);
+    told.rows();
+    let new = OrderRequest {
+        name: order(2, 1.0).name,
+        ..order(2, 3.0 * sign)
+    };
+    let old = old.name;
+    told.follow(&Instruction::Replace { old, new }, 4);
+    told
+}
+
+#[test]
+fn a_replacement_for_no_more_than_filled_since_is_told_so() {
+    let told = told_of_a_late_change(order(1, 10.0));
+    let refused = (2, Reason::AlreadyFilled);
+    assert_eq!(told.reasons(), [(1, Reason::Replaced), refused]);
+    assert_eq!(told.open(), [], "what is bought is all that was asked for");
+    let told = told_of_a_late_change(closing(1, -10.0));
+    assert_eq!(told.reasons(), [refused]);
+    assert_eq!(told.open(), [(1, -6.0)], "a closing order stays");
+}
+
+#[test]
+fn the_open_orders_say_how_much_of_each_filled() {
+    let mut told = Told::default();
+    let seq = told.place(order(1, 10.0));
+    told.place(order(2, 5.0));
+    told.fill(seq, 3.0, 5);
+    told.fill(seq, 0.5, 6);
+    let open = told.book.open_orders();
+    let rows: Vec<OpenRow> = open.iter().map(OpenRow::of).collect();
+    let dataset = open_orders::dataset(&rows, ColumnMeta::default(), &ColumnMeta::default());
+    let dataset = dataset.unwrap();
+    assert_eq!(values(&dataset, "filled"), [Some(3.5), Some(0.0)]);
+    assert_eq!(values(&dataset, "remaining"), [Some(6.5), Some(5.0)]);
 }
 
 /// The stop that the book made for the order placed at `time`.

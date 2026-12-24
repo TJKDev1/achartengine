@@ -4,6 +4,9 @@ use achart_core::{ColumnSpec, ColumnType, Schema, Timestamp};
 use alloc::vec;
 use alloc::vec::Vec;
 
+#[cfg(doc)]
+use crate::reason;
+
 /// The tag of a port that carries orders (ADR 0031). A strategy's orders output has it, and a
 /// broker's orders input needs it, so an output that only happens to have a `quantity` column
 /// can't feed a broker. The host gives it to a plugin's output only with the `orders` grant.
@@ -108,7 +111,8 @@ fn order_columns() -> Vec<ColumnSpec> {
 }
 
 /// What a broker writes about the orders of one of its inputs: `time`, `order`, `id`, `quantity`,
-/// `price`, `remaining` and `live`, keyed by `time`.
+/// `price`, `remaining`, `live`, `asked`, `fee`, `limit`, `stop`, `closes`, `reason` and `message`,
+/// keyed by `time`.
 ///
 /// Each row is news about one order: `time` is when the broker had it, and `order` and `id`
 /// name the order, so a strategy that reads its fills over a feedback edge can tell which order
@@ -124,6 +128,20 @@ fn order_columns() -> Vec<ColumnSpec> {
 /// `live` is `true` only when the fill was a real trade, so a fill on paper or in a backtest
 /// can never be taken for one (ADR 0020).
 ///
+/// The rest says more to whoever reads a row, and is missing where the broker doesn't know it (ADR
+/// 0105):
+///
+/// - `asked` is the size the order's row asked for, with its sign, before the broker cut it. Every
+///   row has it, so a refused order still shows its side and its size. For a stop or a target that
+///   the broker makes, it is the size it was made for. It is missing if the order's row had no
+///   valid size.
+/// - `fee` is what the fill cost in fees, in the quote currency, below 0 if the exchange paid.
+/// - `limit`, `stop` and `closes` are the order's own.
+/// - `reason` says why the order was refused, ended or cut down, with a word of [`reason`]. An
+///   ordinary fill has none.
+/// - `message` is what the exchange said, in its own words. It comes from outside, so show it as
+///   plain text only.
+///
 /// A broker that takes orders by hand has two outputs with these columns. The first answers the
 /// strategy's orders and the second those placed by hand, and a reader tells them apart by that
 /// order (ADR 0105).
@@ -138,6 +156,13 @@ pub fn fills_schema() -> Schema {
             ColumnSpec::new("price", ColumnType::F64),
             ColumnSpec::new("remaining", ColumnType::F64),
             ColumnSpec::new("live", ColumnType::Bool),
+            ColumnSpec::new("asked", ColumnType::F64),
+            ColumnSpec::new("fee", ColumnType::F64),
+            ColumnSpec::new("limit", ColumnType::F64),
+            ColumnSpec::new("stop", ColumnType::F64),
+            ColumnSpec::new("closes", ColumnType::Bool),
+            ColumnSpec::new("reason", ColumnType::Str),
+            ColumnSpec::new("message", ColumnType::Str),
         ],
         key: Some(ColumnType::Timestamp),
         tags: vec![],
@@ -150,8 +175,9 @@ pub fn fills_schema() -> Schema {
 /// The rows are sorted by `time`, then by `id`, and then a strategy's order comes before one placed
 /// by hand. `strategy`, `time` and `id` are the order's name: whether it came from the strategy's
 /// orders, and not from those placed by hand, when it was placed, and its id. `remaining` is what
-/// is still open, with the order's sign. `limit`, `stop`, `until`, `closes`, `stop_loss` and
-/// `take_profit` are the order's own.
+/// is still open, with the order's sign, and `filled` what has filled of it so far. The two
+/// together are its whole size, which may be less than it asked for if the broker cut it down.
+/// `limit`, `stop`, `until`, `closes`, `stop_loss` and `take_profit` are the order's own.
 ///
 /// `of` is the time of the order that a stop or a target came with, so the two can be shown as a
 /// pair. What replaces one of them keeps it, a limit order in the place of a stop too. A stop
@@ -166,6 +192,7 @@ pub fn open_orders_schema() -> Schema {
             ColumnSpec::new("strategy", ColumnType::Bool),
             ColumnSpec::new("id", ColumnType::I64),
             ColumnSpec::new("remaining", ColumnType::F64),
+            ColumnSpec::new("filled", ColumnType::F64),
             ColumnSpec::new("limit", ColumnType::F64),
             ColumnSpec::new("stop", ColumnType::F64),
             ColumnSpec::new("until", ColumnType::Timestamp),
@@ -180,10 +207,21 @@ pub fn open_orders_schema() -> Schema {
     }
 }
 
-/// What a broker writes for each bar: `time`, `position` and `pnl`, keyed by `time`.
+/// What a broker writes for each bar: `time`, `position`, `pnl`, `average`, `free`, `cash` and
+/// `free_cash`, keyed by `time`.
 ///
 /// `position` is the quantity held after the bar's fills. `pnl` is the profit or loss so far at
-/// the bar's close, counting what is held at that close.
+/// the bar's close, counting what is held at that close, and after fees where there are any. It is
+/// that of the whole account since its start: one position's follows from `average` and the price.
+///
+/// The rest is missing where the broker doesn't know it (ADR 0105):
+///
+/// - `average` is what each unit held cost, on average and before fees. It is missing when nothing
+///   is held, or when the broker doesn't know what was paid, as for coins bought elsewhere.
+/// - `free` is the part of `position` that no resting order claims, with its sign. A stop and its
+///   target claim the same part. So a ticket can offer it without taking what a stop protects.
+/// - `cash` is the money in the account, in the market's quote currency, and `free_cash` the part
+///   of it that no resting order claims.
 #[must_use]
 pub fn positions_schema() -> Schema {
     Schema {
@@ -191,6 +229,40 @@ pub fn positions_schema() -> Schema {
             ColumnSpec::new("time", ColumnType::Timestamp),
             ColumnSpec::new("position", ColumnType::F64),
             ColumnSpec::new("pnl", ColumnType::F64),
+            ColumnSpec::new("average", ColumnType::F64),
+            ColumnSpec::new("free", ColumnType::F64),
+            ColumnSpec::new("cash", ColumnType::F64),
+            ColumnSpec::new("free_cash", ColumnType::F64),
+        ],
+        key: Some(ColumnType::Timestamp),
+        tags: vec![],
+    }
+}
+
+/// What an order costs on a broker's market and what it may be (ADR 0105): `time`, `taker_fee`,
+/// `maker_fee`, `min_size`, `min_value`, `size_step`, `price_step` and `exits`, keyed by `time`.
+///
+/// A broker that knows these has an output for them with one row, which it replaces when something
+/// changes. `time` is when it last learned them. A ticket shows the fee and the cost from it before
+/// the order goes. It decides nothing: the broker, and for a live order the host, check each order
+/// themselves.
+///
+/// `taker_fee` and `maker_fee` are shares of an order's value, so 0.0026 is 0.26 %. `min_size` and
+/// `min_value` are the smallest order, in units and in the quote currency. `size_step` and
+/// `price_step` are the steps of sizes and prices. `exits` is how many of a stop and a target an
+/// order may carry: 0, 1 or 2. What the broker doesn't know is missing.
+#[must_use]
+pub fn terms_schema() -> Schema {
+    Schema {
+        columns: vec![
+            ColumnSpec::new("time", ColumnType::Timestamp),
+            ColumnSpec::new("taker_fee", ColumnType::F64),
+            ColumnSpec::new("maker_fee", ColumnType::F64),
+            ColumnSpec::new("min_size", ColumnType::F64),
+            ColumnSpec::new("min_value", ColumnType::F64),
+            ColumnSpec::new("size_step", ColumnType::F64),
+            ColumnSpec::new("price_step", ColumnType::F64),
+            ColumnSpec::new("exits", ColumnType::I64),
         ],
         key: Some(ColumnType::Timestamp),
         tags: vec![],

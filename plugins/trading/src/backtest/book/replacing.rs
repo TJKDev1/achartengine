@@ -2,29 +2,14 @@
 
 use achart_core::Timestamp;
 
-use super::order::{End, Exits, OrderName, OrderRequest, Roots, Side, WorkingOrder, is_dust};
+use super::order::{Exits, OrderName, OrderRequest, Reason, Roots, Side, WorkingOrder, is_dust};
 use super::{Book, Expired, News};
-
-/// Why an order can't take the place of another.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Misfit {
-    /// It trades the other way or came on the other input.
-    Unlike,
-    /// Its time is over, so it could never fill.
-    Late,
-    /// The old order has filled all that the new one asks for.
-    NothingLeft,
-    /// It can't have the exits it asks for, or would be a second stop on one claim.
-    Invalid,
-    /// Nothing is there for it to close that no other order claims.
-    NothingFree,
-}
 
 impl Book {
     /// Puts the order that `new` asks for in the place of the one called `old`, for what hasn't
     /// filled at or after the time of `new`.
     ///
-    /// If that one has ended or `new` [doesn't fit](Misfit), it refuses `new` and leaves the old
+    /// If that one has ended or `new` doesn't fit, it refuses `new` and leaves the old
     /// one alone, so that no stop is lost. Only an opening order ends too if nothing is left to
     /// fill, since the user wants less than has filled.
     pub(super) fn replace(
@@ -38,12 +23,12 @@ impl Book {
             return;
         }
         let Some((seq, old)) = self.replaceable(old, new.name.time, time) else {
-            self.refuse(new.name, time, news);
+            self.refuse(new.asked(), Reason::Gone, time, news);
             return;
         };
         match self.fit_in_place_of(&old, seq, new, time) {
             Ok(new) => {
-                if self.end(seq, End::Replaced, time, news).is_none() {
+                if self.end(seq, Reason::Replaced, time, news).is_none() {
                     self.expired.push(Expired {
                         time,
                         seq,
@@ -54,11 +39,11 @@ impl Book {
                 self.update_later_parts(&old, Some(&new), time);
                 self.take_in(new, self.roots_after(&old), time);
             }
-            Err(misfit) => {
-                if misfit == Misfit::NothingLeft && !old.closes {
-                    self.end(seq, End::Cancelled, time, news);
+            Err(reason) => {
+                if reason == Reason::AlreadyFilled && !old.closes {
+                    self.end(seq, Reason::Replaced, time, news);
                 }
-                self.refuse(new.name, time, news);
+                self.refuse(new.asked(), reason, time, news);
             }
         }
     }
@@ -96,9 +81,9 @@ impl Book {
         seq: usize,
         mut new: OrderRequest,
         time: Timestamp,
-    ) -> Result<OrderRequest, Misfit> {
+    ) -> Result<OrderRequest, Reason> {
         if old.side != new.side || old.name.source != new.name.source {
-            return Err(Misfit::Unlike);
+            return Err(Reason::Invalid);
         }
         new.closes |= old.closes;
         if (old.is_stop() || old.is_target()) && new.ends_at_once() && !new.is_market() {
@@ -106,11 +91,11 @@ impl Book {
             new.lifetime = old.lifetime;
         }
         if new.lifetime.is_over(time) {
-            return Err(Misfit::Late);
+            return Err(Reason::Late);
         }
         let left = new.quantity - self.filled_since(old.roots.first, new.name.time);
         if Side::of(left) != Some(new.side) || is_dust(left.abs(), new.quantity.abs()) {
-            return Err(Misfit::NothingLeft);
+            return Err(Reason::AlreadyFilled);
         }
         new.quantity = left;
         // An opening order's claim is that of the stop and the target it made.
@@ -124,9 +109,9 @@ impl Book {
             is_second && Some(other.roots.claim) == own && !other.is_over(time)
         });
         if has_other || !self.may_have_its_exits(&new) {
-            return Err(Misfit::Invalid);
+            return Err(Reason::Invalid);
         }
-        self.cut_to_free(new, own, time).ok_or(Misfit::NothingFree)
+        self.cut_to_free(new, own, time)
     }
 
     /// How much has filled, at or after `time`, of the orders in the row of replacements that began

@@ -2,13 +2,13 @@
 
 use super::BacktestBroker;
 use super::account::Account;
-use super::book::{BySource, End, Fill, News, Source, Trade};
+use super::book::{BySource, Fill, News, Source, Trade};
 use super::in_bar::BarPrices;
 use super::order_input::Orders;
 use super::test_rows::{bar, closed, filled, quiet, rests, run, stop, with_id};
 use crate::UNTIL_CANCELLED;
 use crate::exit_cases::{
-    Bar, CASES, Case, Dated, Lives, Market, Name, Order, Part, Resting, Row, Scope, Step, Then, Why,
+    Bar, CASES, Case, Dated, Lives, Market, Name, Order, Part, Resting, Row, Scope, Step, Then,
 };
 use crate::test_support::{
     Bar as TestBar, TestOrder, bars_with_range, bools, full_orders_dataset, hand_orders_dataset,
@@ -130,25 +130,14 @@ impl Way {
     }
 }
 
-fn why(end: End) -> Why {
-    match end {
-        End::Refused => Why::Refused,
-        End::Cancelled => Why::Cancelled,
-        End::Replaced => Why::Replaced,
-        End::Expired => Why::Expired,
-        End::PartnerFilled => Why::PartnerFilled,
-        End::NothingLeft => Why::NothingLeft,
-    }
-}
-
 fn step_of(time: Timestamp) -> i64 {
     (time.0 + 5).div_euclid(10)
 }
 
 fn name_in(fill: &Fill) -> Name {
     Name {
-        step: step_of(fill.body.name.time),
-        id: fill.body.name.id,
+        step: step_of(fill.body.order.name.time),
+        id: fill.body.order.name.id,
     }
 }
 
@@ -205,9 +194,11 @@ fn check_step(account: &Account, told: &[Fill], step: &Step, way: Way, label: &s
         .collect();
     let expected: Vec<Part> = step.fills.iter().map(|&part| way.part(part)).collect();
     assert_eq!(fills, expected, "{label}: fills");
-    let ended: Vec<(Name, Why)> = told
+    let has_ended = |fill: &&Fill| fill.body.price.is_none() && fill.body.remaining.abs() <= 0.0;
+    let ended: Vec<(Name, &str)> = told
         .iter()
-        .filter_map(|fill| Some((name_in(fill), why(fill.body.end?))))
+        .filter(has_ended)
+        .map(|fill| (name_in(fill), fill.body.reason.unwrap().word()))
         .collect();
     assert_eq!(ended, step.ended, "{label}: ended");
     let open = account.book.open_orders().into_iter();

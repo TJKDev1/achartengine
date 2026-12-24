@@ -4,7 +4,7 @@ use achart_core::{Column, ColumnMeta, ColumnValues, Dataset, NodeError, Timestam
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::book::{Exits, OrderName, Source, WorkingOrder};
+use super::book::{Exits, OrderName, Source, WorkingOrder, same_bits};
 use crate::datasets::{keyed_by_time, optional_bool, optional_f64, optional_timestamp};
 
 /// One open order: every column of its row that can change.
@@ -15,6 +15,7 @@ use crate::datasets::{keyed_by_time, optional_bool, optional_f64, optional_times
 pub(super) struct OpenRow {
     pub(super) name: OrderName,
     remaining: f64,
+    filled: f64,
     limit: Option<f64>,
     stop: Option<f64>,
     until: Option<Timestamp>,
@@ -28,6 +29,7 @@ impl OpenRow {
         Self {
             name: order.name,
             remaining: order.quantity,
+            filled: order.filled,
             limit: order.limit,
             stop: order.stop,
             until: order.until(),
@@ -42,6 +44,7 @@ impl OpenRow {
         let Self {
             name,
             remaining,
+            filled,
             limit,
             stop,
             until,
@@ -52,15 +55,16 @@ impl OpenRow {
             },
             of,
         } = *self;
-        let bits = |price: Option<f64>| price.map(f64::to_bits);
+
         name == other.name
             && remaining.to_bits() == other.remaining.to_bits()
-            && bits(limit) == bits(other.limit)
-            && bits(stop) == bits(other.stop)
+            && filled.to_bits() == other.filled.to_bits()
+            && same_bits(limit, other.limit)
+            && same_bits(stop, other.stop)
             && until == other.until
             && closes == other.closes
-            && bits(stop_loss) == bits(other.exits.stop_loss)
-            && bits(take_profit) == bits(other.exits.take_profit)
+            && same_bits(stop_loss, other.exits.stop_loss)
+            && same_bits(take_profit, other.exits.take_profit)
             && of == other.of
     }
 }
@@ -76,6 +80,7 @@ pub(super) fn dataset(
     let mut by_strategy = Vec::with_capacity(rows.len());
     let mut ids = Vec::with_capacity(rows.len());
     let mut sizes = Vec::with_capacity(rows.len());
+    let mut filled_sizes = Vec::with_capacity(rows.len());
     let (mut limits, mut stops) = (Vec::new(), Vec::new());
     let (mut ends, mut closing) = (Vec::new(), Vec::new());
     let (mut stop_losses, mut take_profits) = (Vec::new(), Vec::new());
@@ -84,6 +89,7 @@ pub(super) fn dataset(
         let OpenRow {
             name,
             remaining,
+            filled,
             limit,
             stop,
             until,
@@ -95,6 +101,7 @@ pub(super) fn dataset(
         by_strategy.push(name.source == Source::Strategy);
         ids.push(name.id);
         sizes.push(remaining);
+        filled_sizes.push(filled);
         limits.push(limit);
         stops.push(stop);
         ends.push(until);
@@ -110,7 +117,8 @@ pub(super) fn dataset(
         Column::new("time", ColumnValues::Timestamp(times)),
         Column::new("strategy", ColumnValues::Bool(by_strategy)),
         Column::new("id", ColumnValues::I64(ids)),
-        Column::new("remaining", ColumnValues::F64(sizes)).with_meta(quantity_meta),
+        Column::new("remaining", ColumnValues::F64(sizes)).with_meta(quantity_meta.clone()),
+        Column::new("filled", ColumnValues::F64(filled_sizes)).with_meta(quantity_meta),
         optional_f64("limit", &limits, price_meta.clone()),
         optional_f64("stop", &stops, price_meta.clone()),
         optional_timestamp("until", &ends),
