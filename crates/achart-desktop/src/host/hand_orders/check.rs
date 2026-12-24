@@ -134,13 +134,13 @@ impl HandOrders {
             })
             .collect();
         let mut line = vec![order];
-        let mut next = 0;
-        while let Some(&name) = line.get(next) {
-            next += 1;
+        let mut to_look_at = line.clone();
+        while let Some(name) = to_look_at.pop() {
             for link in links.iter().filter(|link| link.contains(&name)) {
                 // One end is `name`, so at most the other is new.
-                let other = link.iter().find(|other| !line.contains(other));
+                let other = link.iter().find(|other| !line.contains(other)).copied();
                 line.extend(other);
+                to_look_at.extend(other);
             }
         }
         for &name in &line {
@@ -313,7 +313,7 @@ pub(super) fn check_new(order: NewOrder) -> Result<(), HandOrderError> {
     }
     // What a buy bought is sold at a gain above its price. The target beside a stop is that of the
     // position the stop closes: a stop that sells has it above.
-    let gains_above = (quantity > 0.0) != closes;
+    let gains_above = quantity.is_sign_positive() != closes;
     let gains_from = |from: f64, to: f64| if gains_above { from < to } else { from > to };
     let own = [limit, stop];
     let loses = |loss: f64| own.iter().flatten().all(|&own| gains_from(loss, own));

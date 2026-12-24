@@ -1,6 +1,6 @@
 //! Which broker an order was meant for.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use achart_abi::tags::{LIVE_ORDERS, LIVE_ORDERS_BY_HAND, ORDERS, ORDERS_BY_HAND};
 use achart_core::{Connection, Graph, NodeDescription, NodeId, Schema};
@@ -31,14 +31,15 @@ impl Origin {
         let brings_no_orders =
             |wire: &Connection| !inputs.get(wire.to.port).is_some_and(takes_orders);
         let mut wires: Vec<Connection> = into(broker).filter(brings_no_orders).collect();
+        let mut to_follow = wires.clone();
         let mut sources = BTreeMap::new();
-        let mut next = 0;
-        while let Some(wire) = wires.get(next) {
+        // A feedback edge may lead back to the broker or to a node that was here before.
+        let mut seen = BTreeSet::from([broker]);
+        while let Some(wire) = to_follow.pop() {
             let node = wire.from.node;
-            next += 1;
-            // A feedback edge may lead back to the broker or to a node that was here before.
-            if node != broker && !sources.contains_key(&node) {
+            if seen.insert(node) {
                 sources.insert(node, graph.description(node)?.clone());
+                to_follow.extend(into(node));
                 wires.extend(into(node));
             }
         }

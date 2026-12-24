@@ -8,15 +8,15 @@ use std::rc::Rc;
 use achart_abi::{Settings, SettingsCodec as _};
 use achart_core::{
     Change, ChartId, Column, ColumnSpec, ColumnType, ColumnValues, ConnectError, Context, Dataset,
-    HostEdit, Input, InputPort, Node, NodeDescription, NodeError, NodeId, Owner, Schema,
+    Graph, HostEdit, Input, InputPort, Node, NodeDescription, NodeError, NodeId, Owner, Schema,
     SchemaMismatch, Timestamp, Validity,
 };
 use achart_draw::theme::About;
-use achart_host::{HandOrdersNode, HandOrdersOutbox, read_manifest};
+use achart_host::{HAND_ORDERS_KIND, HandOrdersNode, HandOrdersOutbox, read_manifest};
 
 use super::check::{Position, Resting, check_new};
 use super::origin::Origin;
-use super::ports::{flag, number, open_row, times};
+use super::ports::{feeding_node, flag, number, open_row, times};
 use super::{
     HandOrder, HandOrderError, HandOrderRequest, HandOrderState, MAX_REMEMBERED, MAX_WAITING,
     NewOrder, OrderName, Request, node_description,
@@ -1067,6 +1067,25 @@ fn a_cancel_reaches_two_replacements_of_one_order() {
 }
 
 #[test]
+fn a_cancel_takes_back_only_what_waits_to_replace_its_own_order() {
+    let mut desk = Desk::new("hand-cancel-other-change", "paper");
+    let orders = [(); 2].map(|()| desk.sent(HandOrder::Place(LIMIT)));
+    let changes = orders.map(|order| {
+        let change = HandOrder::Replace { order, with: MOVED };
+        desk.ask(change).unwrap()
+    });
+    let cancel = desk.ask(HandOrder::Cancel(orders[0])).unwrap();
+    assert_eq!(desk.state(changes[0]), HandOrderState::Withdrawn);
+    assert_eq!(desk.state(changes[1]), HandOrderState::Waiting);
+    desk.step();
+    assert_eq!(desk.state(cancel), HandOrderState::Answered(orders[0]));
+    let HandOrderState::Answered(moved) = desk.state(changes[1]) else {
+        panic!("{:?}", desk.state(changes[1]));
+    };
+    assert_eq!(desk.open(), [moved], "the other order, as it was changed");
+}
+
+#[test]
 fn a_cancel_of_a_replacement_leaves_an_old_order_that_is_a_stop() {
     let mut desk = Desk::new("hand-cancel-replaced-stop", "mute");
     desk.close.set(1000.0);
@@ -1130,6 +1149,33 @@ fn an_order_is_bound_to_bars_on_an_optional_input_too() {
     desk.step();
     let changed = HandOrderState::NotSent(HandOrderError::BrokerChanged);
     assert_eq!(desk.state(order), changed);
+}
+
+#[test]
+fn only_a_node_of_the_hosts_kind_on_a_forward_wire_feeds_a_broker() {
+    // A plugin's tags don't fit the input, so nodes of the test's take the places here.
+    let mut graph = Graph::new();
+    let bars = || Box::new(Bars::new(&Rc::default()));
+    let relay = |kind: &str| NodeDescription {
+        kind: kind.into(),
+        ..bars_description()
+    };
+    let to = graph.add_node(Box::new(Relay), relay("relay"));
+    let input = to.input(0);
+    assert_eq!(
+        feeding_node(&graph, input),
+        Err(HandOrderError::NotConnected)
+    );
+    let other = graph.add_node(bars(), bars_description());
+    graph.connect(other.output(0), input).unwrap();
+    assert_eq!(feeding_node(&graph, input), Err(HandOrderError::InputTaken));
+    graph.disconnect(input).unwrap();
+    let hosts = graph.add_node(bars(), relay(HAND_ORDERS_KIND));
+    graph.connect(hosts.output(0), input).unwrap();
+    assert_eq!(feeding_node(&graph, input), Ok(hosts));
+    graph.disconnect(input).unwrap();
+    graph.connect_feedback(hosts.output(0), input).unwrap();
+    assert_eq!(feeding_node(&graph, input), Err(HandOrderError::InputTaken));
 }
 
 #[test]
