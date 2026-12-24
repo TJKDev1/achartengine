@@ -14,7 +14,8 @@ use core::fmt;
 
 use crate::link::PanelMessage;
 use crate::node::call_export;
-use crate::{NodeLink, Plugin, PluginError};
+use crate::order_asks::take_orders;
+use crate::{AskedOrder, NodeLink, Plugin, PluginError, RefusedOrders};
 
 /// One plugin instance that a panel's [`PluginNode`](crate::PluginNode) and its
 /// [`PluginPanel`] share. Clones share the instance. It holds an `Rc`, so the node and the
@@ -139,9 +140,9 @@ impl<P: Plugin> Plugin for SharedPlugin<P> {
 /// app shows the panel's notice with restart and close.
 ///
 /// While the plugin answers a Theme, a View or an App data, its
-/// [`HostServices`](crate::HostServices) refuse every host call but a log and a text measure.
-/// During an Input it may make any call its grants allow, with the licence of what its node read
-/// by its last Update, and the results of the pending ones arrive in its next Update.
+/// [`HostServices`](crate::HostServices) refuse every host call but a log, a text measure and a can
+/// order. During an Input it may make any call its grants allow, with the licence of what its node
+/// read by its last Update, and the results of the pending ones arrive in its next Update.
 #[derive(Debug)]
 pub struct PluginPanel<P> {
     plugin: SharedPlugin<P>,
@@ -240,7 +241,12 @@ impl<P: Plugin> PluginPanel<P> {
         // The panel's calls may carry what it read out of the app, so they get the licence of
         // what its node read by its last Update, as the node's own calls do (ADR 0016).
         self.link.read_licence().set(self.link.last_read());
-        let answer = self.ask(PanelMessage::Input, &PanelRequest::Input(event));
+        self.link.order_asks().borrow_mut().presses.begin(&event);
+        let request = PanelRequest::Input(event);
+        let answer = self.ask(PanelMessage::Input, &request);
+        if let PanelRequest::Input(event) = &request {
+            self.link.order_asks().borrow_mut().presses.end(event);
+        }
         self.link.read_licence().set(None);
         let answer = answer?;
         let PanelResponse::Handled(handled) = answer else {
@@ -273,6 +279,31 @@ impl<P: Plugin> PluginPanel<P> {
     /// runs (ADR 0016).
     pub fn hold_licence(&self, licence: Licence) {
         self.link.inbox().receive_licence(licence);
+    }
+
+    /// Says whether the user has connected the panel to a broker, which the plugin can ask with
+    /// [`HostRequest::CanOrder`](achart_abi::HostRequest::CanOrder), and returns whether that
+    /// changed (ADR 0105). After a change ask for a View, so the panel notices. It isn't connected
+    /// at first.
+    #[must_use = "after a change the panel needs a View"]
+    pub fn connect_orders(&self, is_connected: bool) -> bool {
+        self.link.order_asks().borrow_mut().connect(is_connected)
+    }
+
+    /// Takes what the panel has asked for in the user's name since the last call (ADR 0105), at
+    /// most one for each press or key. Take it after each Input: what the panel asks for goes
+    /// nowhere else.
+    #[must_use]
+    pub fn take_orders(&self) -> Vec<AskedOrder> {
+        take_orders(self.link.order_asks(), self.link.inbox())
+    }
+
+    /// Takes how often the host has refused the panel an ask for an order since the last call, and
+    /// why, or `None` if it hasn't. The app never hears of these from
+    /// [`take_orders`](Self::take_orders).
+    #[must_use]
+    pub fn take_refused_orders(&self) -> Option<RefusedOrders> {
+        self.link.order_asks().borrow_mut().take_refused()
     }
 
     /// Runs `ask` with the plugin's deadline set to `ticks`, and puts the deadline back after.
@@ -401,5 +432,7 @@ pub(crate) fn hide_menu_from_abi_11_plugins(event: &mut Event) {
 
 #[cfg(test)]
 mod clipboard_tests;
+#[cfg(test)]
+mod order_tests;
 #[cfg(test)]
 mod tests;

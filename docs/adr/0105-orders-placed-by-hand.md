@@ -477,14 +477,40 @@ stop would otherwise sell the next position.
 
 ### Asking
 
-The user connects a panel to a broker node on a control the host draws. The panel then asks with a
-host call, which gives the side, the kind and the numbers of an order. It needs the `orders`
-permission, and `orders: live` for a broker that trades for real. It may ask only while it handles a
-press or a key ([ADR 0064](0064-shell-role.md)), and once for each. On a live broker a request for an
-order, a change or a close opens the host's screen and does nothing else. On a paper broker it is
-carried out at once, unless the user turned the screen on for paper. A request to cancel is carried
-out at once on both, but for a stop the host asks first. A change that replaces a stop with an order
-that isn't one asks the same question.
+The user connects a panel to a broker node, on a control of the app's own code and never of a
+plugin's. A panel has one broker at a time, and a broker can have many panels. Connecting isn't an
+edit: it takes no undo step, and the panel doesn't start over. It isn't saved with the workspace
+either, since a file from someone else could then connect a panel to the user's account. The app
+connects its panels again after it has opened a workspace, and disconnects them when it locks or
+the user blocks one. A connection ends by itself when the panel, its plugin or the broker is gone,
+or the broker's settings change.
+
+**The panel asks** with a host call, 43, which gives the side, the kind and the numbers of an
+order: a new one, one in place of another, a cancel or a close. It has no field for a broker, so a
+panel can't name one, and it never learns which it has. It can ask only whether it has one, with
+call 44. It needs the `orders` permission, and `orders: live` for a broker that trades for real.
+With its request it can say where the control is that the user pressed, so the app can draw a
+question beside it. That decides nothing else.
+
+**One request for each press or key.** The host counts, before the plugin sees the event:
+
+- The primary button, a finger and a key each have one request, from the event in which they go
+  down to the one in which they come up. So a button can act on release, and a drag can end with a
+  request, or use it while it moves. Several that are down at once have one each.
+- A held key's repeats have none of their own.
+- Nothing else has any: other buttons, a pointer that moves with nothing pressed, the wheel, typed
+  and pasted text, focus, and every message that isn't an input. When the panel loses the focus,
+  what is held loses its request.
+- A request that is refused because no broker is connected has used up its press.
+
+The host counts what it refuses, and the app hears how often and why, so a panel that asks all the
+time can't flood it. The panel hears what became of each of its own requests, and the names of its
+own orders only. Everything else it reads from the broker's outputs, if it is wired to them.
+
+On a live broker a request for an order, a change or a close opens the host's screen and does
+nothing else. On a paper broker it is carried out at once, unless the user turned the screen on for
+paper. A request to cancel is carried out at once on both, but for a stop the host asks first. A
+change that replaces a stop with an order that isn't one asks the same question.
 
 After a panel's cancel or paper order, the host shows what was done and which panel asked, with the
 control that blocks the panel's requests. What the screen would warn of, it says beside the order

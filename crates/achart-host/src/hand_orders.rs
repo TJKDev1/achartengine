@@ -4,6 +4,7 @@
 //! to it, through the [`HandOrdersOutbox`] they share. Its output has the tag a broker's input for
 //! such orders needs, which the host drops from every plugin's output.
 
+use achart_abi::orders::NewOrder;
 use achart_abi::tags::ORDERS_BY_HAND;
 use achart_core::{
     Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Input, Node, NodeError,
@@ -83,51 +84,6 @@ pub enum HandOrderAct {
         /// Whether the order came from the strategy's input.
         strategy: bool,
     },
-}
-
-/// An order to place: what it asks for, without its name.
-///
-/// Without a limit and a stop it is a market order, and with both it becomes a limit order once its
-/// stop has traded. A broker may refuse an order for what it can't do, such as a `stop_loss` or a
-/// `take_profit`.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct NewOrder {
-    /// How much: above 0 buys and below 0 sells.
-    pub quantity: f64,
-    /// The worst price it may fill at.
-    pub limit: Option<f64>,
-    /// The price that has to trade before it counts.
-    pub stop: Option<f64>,
-    /// The last bar it may fill in, by the time that bar opens. Without it, the order lives for one
-    /// bar. During its last bar an order is placed or replaced later than its `until`, so a host
-    /// mustn't refuse it for that: only the broker knows its bars, and answers one that comes late.
-    /// [`UNTIL_CANCELLED`](Self::UNTIL_CANCELLED) makes it rest until it fills or is cancelled.
-    pub until: Option<Timestamp>,
-    /// Whether it can only make a position smaller.
-    pub closes: bool,
-    /// The price at which what it buys or sells is closed again at a loss.
-    pub stop_loss: Option<f64>,
-    /// The price at which it is closed again at a gain.
-    pub take_profit: Option<f64>,
-}
-
-impl NewOrder {
-    /// The [`until`](Self::until) of an order that rests until it fills or is cancelled.
-    pub const UNTIL_CANCELLED: Timestamp = Timestamp(i64::MAX);
-
-    /// An order for `quantity` at the market, to start from: above 0 buys and below 0 sells.
-    #[must_use]
-    pub const fn market(quantity: f64) -> Self {
-        Self {
-            quantity,
-            limit: None,
-            stop: None,
-            until: None,
-            closes: false,
-            stop_loss: None,
-            take_profit: None,
-        }
-    }
 }
 
 /// The rows the host's node sends in its next update, which the host fills right before a step.

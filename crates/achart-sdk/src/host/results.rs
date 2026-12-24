@@ -5,6 +5,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 
+use achart_abi::orders::OrderNews;
 use achart_abi::{CallResult, CallValue, HostError, SocketEvent};
 
 /// A call's value, or why it failed.
@@ -38,6 +39,8 @@ pub(crate) enum Kind {
     Stream,
     /// A subscription's messages, which only a failure ends.
     Subscription,
+    /// The news of an order, which a failure or the last of them ends.
+    Order,
 }
 
 impl Kind {
@@ -47,6 +50,9 @@ impl Kind {
             Self::Once => true,
             Self::Stream => ends_stream(outcome),
             Self::Subscription => outcome.is_err(),
+            Self::Order => outcome.as_ref().map_or(true, |bytes| {
+                OrderNews::decode(bytes).is_ok_and(|news| news.is_last())
+            }),
         }
     }
 }
@@ -67,7 +73,7 @@ enum Waiting {
 pub(crate) fn wait_for(id: u64, kind: Kind) {
     let waiting = match kind {
         Kind::Once => Waiting::Once(None),
-        Kind::Stream | Kind::Subscription => Waiting::Stream {
+        Kind::Stream | Kind::Subscription | Kind::Order => Waiting::Stream {
             kind,
             events: VecDeque::new(),
             ended: false,

@@ -241,7 +241,33 @@ port is tagged `orders`, and a live broker's input also needs `orders-live`
 a node of its own that feeds one broker. No plugin's output can have the tag that input needs, and
 the gate on it passes each row once, without arming (#1018).
 
-So far plugins export `compute`, `sink`, `tool`, `series`, `panel` and `shell`. A `series` lives in the graph as host edits, answers Bind, Feed and Draw, gets no Init or Update, and keeps a copy of its inputs, so a frame sends it only the settings and the scales ([ADR 0065](adr/0065-series-plugins.md)). A `panel` is a graph node, with any ports and always journaled, that between steps also answers Theme, View, Input and App data: it draws its area on a surface step, and at most one popover above other content while it has focus, and handles the events the host routes to it ([ADR 0063](adr/0063-panel-role-and-achart-ui.md)). Its settings are its node's, layered as [ADR 0062](adr/0062-layered-settings-presets-and-sharing.md) decides, so its look comes from theme tokens and the UI state it keeps from its store. ABI version 11 numbers the manifest and message tags of these three roles, which `achart-abi`'s crate docs list. The host runs a panel's messages on the instance its node runs, with the node's fuel, and a View may also get a deadline; during a Theme, a View or an App data the panel may only log and measure text. A `shell` is one plugin instance per app, outside the graph and with no permissions or services, that arranges every window and changes the app through host calls it may make only while it handles a button press or release, a key press, typed text or one of its commands ([ADR 0064](adr/0064-shell-role.md)). A `tool` is the three stateless calls of ADR 0038, which `achart-tools` defines as a trait and a tool plugin answers as the Create, Drag and Draw messages, which carry draw commands with their theme tokens by name ([ADR 0048](adr/0048-tool-plugins.md)). A sink speaks the compute messages, and the host refuses one that declares outputs ([ADR 0029](adr/0029-bus-and-sinks.md)). A `service` is a plugin that declares a service it provides, rather than a role of its own: it runs as a compute or sink node, without ports if it is only a service, so that it is woken when a request arrives ([ADR 0046](adr/0046-service-contracts.md)). A source lists what it can load through a catalog, an instance of the plugin outside the graph (§6.4, [ADR 0067](adr/0067-sources-list-what-they-can-load.md)).
+So far plugins export `compute`, `sink`, `tool`, `series`, `panel` and `shell`. A `series` lives in
+the graph as host edits, answers Bind, Feed and Draw, gets no Init or Update, and keeps a copy of
+its inputs, so a frame sends it only the settings and the scales
+([ADR 0065](adr/0065-series-plugins.md)). A `panel` is a graph node, with any ports and always
+journaled, that between steps also answers Theme, View, Input and App data: it draws its area on a
+surface step, and at most one popover above other content while it has focus, and handles the events
+the host routes to it ([ADR 0063](adr/0063-panel-role-and-achart-ui.md)). Its settings are its
+node's, layered as [ADR 0062](adr/0062-layered-settings-presets-and-sharing.md) decides, so its look
+comes from theme tokens and the UI state it keeps from its store. ABI version 11 numbers the
+manifest and message tags of these three roles, which `achart-abi`'s crate docs list. The host runs
+a panel's messages on the instance its node runs, with the node's fuel, and a View may also get a
+deadline; during a Theme, a View or an App data the panel may only log, measure text and ask whether
+it can order. While it handles a press or a key it may ask for one order in the user's name, at the
+broker the user connected it to, which it can't name
+([ADR 0105](adr/0105-orders-placed-by-hand.md)). A `shell` is one plugin instance per app, outside
+the graph and with no permissions or services, that arranges every window and changes the app
+through host calls it may make only while it handles a button press or release, a key press, typed
+text or one of its commands ([ADR 0064](adr/0064-shell-role.md)). A `tool` is the three stateless
+calls of ADR 0038, which `achart-tools` defines as a trait and a tool plugin answers as the Create,
+Drag and Draw messages, which carry draw commands with their theme tokens by name
+([ADR 0048](adr/0048-tool-plugins.md)). A sink speaks the compute messages, and the host refuses one
+that declares outputs ([ADR 0029](adr/0029-bus-and-sinks.md)). A `service` is a plugin that declares
+a service it provides, rather than a role of its own: it runs as a compute or sink node, without
+ports if it is only a service, so that it is woken when a request arrives
+([ADR 0046](adr/0046-service-contracts.md)). A source lists what it can load through a catalog, an
+instance of the plugin outside the graph (§6.4,
+[ADR 0067](adr/0067-sources-list-what-they-can-load.md)).
 
 ### 6.2 Graph
 Nodes have typed **ports** described by a dataset schema (column names and types, key type), and a native or plugin series declares a schema for each of its inputs the same way. The engine:

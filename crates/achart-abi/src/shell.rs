@@ -34,11 +34,11 @@ use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-pub(crate) use call::is_shell_call;
 pub use call::{
     CommandName, FormView, MAX_SYMBOL_BYTES, MAX_TIMEFRAME_BYTES, SettingsTarget, SettingsVariant,
     ShellCall, ShellCallAnswer,
 };
+pub(crate) use call::{is_shell_call, read_anchor};
 
 use crate::ConnectionState;
 use crate::commands::{Availability, Chord, MenuContext};

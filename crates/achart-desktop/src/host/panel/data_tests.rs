@@ -330,7 +330,7 @@ fn a_panel_makes_no_calls_while_it_takes_data() {
     host.set_panel_data(node, probe, FREE).unwrap();
     assert_eq!(
         shown(&mut host, node).0,
-        "0: a panel makes only log and measure calls while it lays out, draws or takes app data"
+        "0: a panel makes only log, measure and can order calls while it lays out, draws or takes app data"
     );
 }
 

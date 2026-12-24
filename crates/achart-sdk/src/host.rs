@@ -39,6 +39,7 @@ pub use achart_abi::{
 pub mod bus;
 pub mod command;
 pub mod net;
+pub mod order;
 pub(crate) mod results;
 pub mod service;
 pub mod shell;

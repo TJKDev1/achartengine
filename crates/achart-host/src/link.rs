@@ -14,6 +14,7 @@ use alloc::vec::Vec;
 use core::cell::{Cell, Ref, RefCell};
 use core::mem;
 
+use crate::order_asks::OrderAsks;
 use crate::quote_board::QuoteBoard;
 use crate::recording::{RecordConfig, RecordError, RecorderSlot, Recording};
 use crate::socket::{MAX_UNREAD_SOCKET_BYTES, MAX_UNREAD_SOCKET_EVENTS, StreamEnded};
@@ -85,6 +86,8 @@ pub struct NodeLink {
     shell_installed: Rc<RefCell<Option<Installed>>>,
     /// Whether the host stopped the instance, and why.
     stop_record: StopRecord,
+    /// What a panel asks for in the user's name (ADR 0105).
+    order_asks: Rc<RefCell<OrderAsks>>,
 }
 
 /// Which kind of plugin instance a [`NodeLink`] connects to its services.
@@ -432,6 +435,11 @@ impl NodeLink {
     /// it journaled.
     pub(crate) fn make_palette(&mut self) {
         self.kind = InstanceKind::Palette;
+    }
+
+    /// What the panel asks for in the user's name.
+    pub(crate) fn order_asks(&self) -> &Rc<RefCell<OrderAsks>> {
+        &self.order_asks
     }
 
     pub(crate) fn probing(&self) -> bool {
@@ -874,6 +882,13 @@ impl Inbox {
     /// now.
     pub(crate) fn push_from_app(&self, id: u64, value: &[u8]) -> Result<(), StreamEnded> {
         self.push_counted(id, value.len(), Licence::default(), || Ok(value.to_vec()))
+    }
+
+    /// Ends stream `id` after what it has got, which the node still takes.
+    pub(crate) fn finish_stream(&self, id: u64) {
+        if let Some(stream) = self.0.borrow_mut().streams.get_mut(&id) {
+            stream.ended = true;
+        }
     }
 
     /// Queues the value `encode` gives, of `len` bytes, for stream `id`, counting it against

@@ -7,6 +7,7 @@ use std::path::Path;
 use achart_abi::catalog::{CatalogAnswer, Entry, EntryKind, Page, Problem, TimeUnit, Timeframe};
 use achart_abi::commands::{Availability, Chord, ChordKey, MenuContext};
 use achart_abi::manifest::{Orders, Role, SECTION, StaticManifest, StaticPermission};
+use achart_abi::orders::{NewOrder, OrderAsk, OrderName};
 use achart_abi::palette::{AskAnswer, PanePlace, PlanStep, Row, RowAction, Scope, SearchAnswer};
 use achart_abi::panel::{
     AppData, Cursor, Event, Handled, PanelRequest, PanelResponse, Popover, TextArea, ThemeValues,
@@ -974,6 +975,41 @@ fn bus_service_and_text_host_calls() -> Vec<(&'static str, HostRequest<'static>)
             "report_quotes",
             HostRequest::ReportQuotes { report: b"report" },
         ),
+        (
+            "ask_order_replace",
+            HostRequest::AskOrder {
+                ask: OrderAsk::Replace {
+                    order: OrderName {
+                        strategy: false,
+                        time: Timestamp(-1),
+                        id: 1 << 32,
+                    },
+                    with: NewOrder {
+                        limit: Some(90.0),
+                        stop: Some(95.0),
+                        until: Some(NewOrder::UNTIL_CANCELLED),
+                        closes: true,
+                        stop_loss: Some(80.0),
+                        take_profit: Some(120.0),
+                        ..NewOrder::market(-1.0)
+                    },
+                },
+                anchor: Some(Rect {
+                    x: 1.0,
+                    y: 2.0,
+                    width: 30.0,
+                    height: 4.0,
+                }),
+            },
+        ),
+        (
+            "ask_order_close",
+            HostRequest::AskOrder {
+                ask: OrderAsk::Close,
+                anchor: None,
+            },
+        ),
+        ("can_order", HostRequest::CanOrder),
         (
             "measure_text_mono",
             HostRequest::MeasureText(Run {

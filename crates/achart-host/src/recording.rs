@@ -53,7 +53,7 @@
 //! | Node setup | `role: u8` (`0` compute, `1` sink, `4` panel), `orders: u8` (`0` none, `1` paper, `2` live), `fuel: u64` |
 //! | Declared ports | `inputs: vec<Schema>`, `outputs: vec<Schema>` |
 //! | Init host calls | `vec<RecordedHostCall>` (`kind: u8`, `response`: `0` Done, `1` Pending + `u64`, `2` Error + `HostError`, `3` Value + `bytes`) |
-//! | `HostCallKind` | `1` `StorageGet`, `2` `StorageSet`, `3` `StorageDelete`, `4` `StorageKeys`, `5` `Forget`, `6` `Http`, `7` `Connect`, `8` `Send`, `9` `EventStream`, `10` `Publish`, `11` `Subscribe`, `12` `CallService`, `13` `Serve`, `14` `Respond`, `15` `HandleCommands`, `16` `MeasureText`, `17` `Shell`, `18` `CommandState`, `19` `WriteClipboard`, `20` `CommandAvailability`, `21` `ConnectionState`, `255` `Invalid` |
+//! | `HostCallKind` | `1` `StorageGet`, `2` `StorageSet`, `3` `StorageDelete`, `4` `StorageKeys`, `5` `Forget`, `6` `Http`, `7` `Connect`, `8` `Send`, `9` `EventStream`, `10` `Publish`, `11` `Subscribe`, `12` `CallService`, `13` `Serve`, `14` `Respond`, `15` `HandleCommands`, `16` `MeasureText`, `17` `Shell`, `18` `CommandState`, `19` `WriteClipboard`, `20` `CommandAvailability`, `21` `ConnectionState`, `22` `QuotedEntries`, `23` `ReportQuotes`, `25` `AskOrder`, `26` `CanOrder`, `255` `Invalid` |
 //! | `HostError` | `kind: u8` (`0` `Denied`, `1` `UnknownCall`, `2` `TooLarge`, `3` `Malformed`, `4` `Failed`), `message: str` |
 //! | Initial RNG | `option<[u64; 4]>` (rejected if all zero; required when `steps` is non-empty) |
 //! | `OutputsFor` calls | `vec<(before_step: u32, inputs: vec<Schema>, host_calls: vec<RecordedHostCall>, outputs: option<vec<Schema>>)>` (ascending `before_step <= steps.len()`) |
@@ -341,6 +341,10 @@ pub enum HostCallKind {
     QuotedEntries,
     /// `HostRequest::ReportQuotes`
     ReportQuotes,
+    /// `HostRequest::AskOrder`
+    AskOrder,
+    /// `HostRequest::CanOrder`
+    CanOrder,
     /// A request that couldn't be read or decoded (empty, out of bounds, oversized, malformed or
     /// unknown tag).
     Invalid,
@@ -372,6 +376,8 @@ impl fmt::Display for HostCallKind {
             Self::ConnectionState => "connection_state",
             Self::QuotedEntries => "quoted_entries",
             Self::ReportQuotes => "report_quotes",
+            Self::AskOrder => "ask_order",
+            Self::CanOrder => "can_order",
             Self::Invalid => "invalid",
         })
     }
@@ -405,6 +411,8 @@ pub(crate) const fn host_call_kind(request: &HostRequest<'_>) -> Option<HostCall
         HostRequest::ConnectionState(_) => Some(HostCallKind::ConnectionState),
         HostRequest::QuotedEntries => Some(HostCallKind::QuotedEntries),
         HostRequest::ReportQuotes { .. } => Some(HostCallKind::ReportQuotes),
+        HostRequest::AskOrder { .. } => Some(HostCallKind::AskOrder),
+        HostRequest::CanOrder => Some(HostCallKind::CanOrder),
     }
 }
 

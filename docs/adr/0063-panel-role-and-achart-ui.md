@@ -190,7 +190,8 @@ step that updated the node, an Input answered with redraw, a resize, a focus cha
 Otherwise it draws the list it has. A View gets the same fuel as any message and a deadline of
 16 ms of wall time (2 s since the amendment for #843); a View that runs past either fails the
 panel as a trap does. A View may make
-only the log and measure host calls, since the host asks for one whenever it needs a frame.
+only the log and measure host calls, and ask whether it can order (ADR 0105), since the host
+asks for one whenever it needs a frame.
 
 **Input** carries one event, in the panel's pixels:
 
@@ -318,7 +319,9 @@ engine's, which `achart_draw::theme::Lengths` keeps apart too. The shell reuses 
 a plugin of another role doesn't link their codec.
 
 **Which calls a panel may make when.** A Theme is limited as a View is, to the log and measure
-calls: like a View it comes when the host needs a layout, not from the user. The measure call is
+calls: like a View it comes when the host needs a layout, not from the user. Both may also ask
+whether the panel can order, host call 44 of [ADR 0105](0105-orders-placed-by-hand.md), which the
+host answers at once as it does a measure. The measure call is
 answered during a Theme, a View and an Input, and refused as denied during Init, an Update and an
 `OutputsFor`, and from a plugin that isn't answering a panel message. A size that isn't a positive
 number is malformed, and text past 4096 bytes too large.

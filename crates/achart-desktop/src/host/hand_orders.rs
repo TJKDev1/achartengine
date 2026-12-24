@@ -7,6 +7,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
+pub use achart_abi::orders::OrderName;
 use achart_core::{
     Graph, Node, NodeDescription, NodeError, NodeId, OutputVersion, Owner, Timestamp,
 };
@@ -55,17 +56,6 @@ pub enum HandOrder {
     /// and so on through a line of replacements. One that still waits is withdrawn. A replacement
     /// that is a stop stays if its answer was lost and the cancel names another order.
     Cancel(OrderName),
-}
-
-/// The name of an order at its broker, as `open_orders` lists it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct OrderName {
-    /// Whether it came from the strategy's orders, and not from those placed by hand.
-    pub strategy: bool,
-    /// When it was placed.
-    pub time: Timestamp,
-    /// Its id, which tells apart the orders of one time.
-    pub id: i64,
 }
 
 /// A request made with [`Host::order_by_hand`], to ask what became of it.

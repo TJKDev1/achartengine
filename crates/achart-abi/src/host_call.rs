@@ -48,6 +48,10 @@
 //! [`HostRequest::WriteClipboard`] puts the text a panel's user copied or cut on the system
 //! clipboard (ADR 0009).
 //!
+//! [`HostRequest::AskOrder`] asks for an order in the user's name, for a panel whose user just
+//! pressed something, and its call gets the [`OrderNews`](crate::orders::OrderNews) about it.
+//! [`HostRequest::CanOrder`] says whether the user has connected the panel to a broker (ADR 0105).
+//!
 //! Each of the four network calls ends with a list of [`SecretUse`]s, with which the host puts the
 //! user's tokens and signatures into the call without the plugin seeing them (ADR 0026).
 //!
@@ -59,12 +63,14 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
+use achart_draw::Rect;
 use achart_draw::text::Run;
 
 use crate::commands::Availability;
+use crate::orders::OrderAsk;
 use crate::read::Reader;
-use crate::shell::{ShellCall, is_shell_call};
-use crate::tool::{read_font, read_weight, write_font, write_weight};
+use crate::shell::{ShellCall, is_shell_call, read_anchor};
+use crate::tool::{read_font, read_weight, write_font, write_rect, write_weight};
 use crate::write::Writer;
 use crate::{DecodeError, TooLarge};
 
@@ -121,6 +127,11 @@ const CONNECTION_STATE: u64 = 38;
 const QUOTED_ENTRIES: u64 = 40;
 /// Reports quotes, for a source's quotes instance (ADR 0102).
 const REPORT_QUOTES: u64 = 41;
+// 42 is the storage claim's.
+/// Asks for an order in the user's name, for a panel (ADR 0105).
+const ASK_ORDER: u64 = 43;
+/// Whether the user has connected the panel to a broker (ADR 0105).
+const CAN_ORDER: u64 = 44;
 
 // The tags of `HostResponse`'s variants.
 const DONE: u64 = 0;
@@ -344,6 +355,29 @@ pub enum HostRequest<'a> {
         /// The text, at most the 64 KiB a host call carries.
         text: &'a str,
     },
+    /// Asks for an order in the user's name, at the broker the user connected the panel to
+    /// (ADR 0105).
+    ///
+    /// The host takes it only while a panel handles a press or a key, once for each, and with the
+    /// `orders` permission. A press lasts until the button, the finger or the key comes up, so a
+    /// button that acts on release and a drag have their request too. The host answers
+    /// [`HostResponse::Pending`], and each [`OrderNews`](crate::orders::OrderNews) arrives as a
+    /// result of the call until the last. Forgetting the call only stops the news: the order goes
+    /// on.
+    ///
+    /// The call names no broker. A plugin can't choose one and never learns which it is.
+    AskOrder {
+        /// What the user asked for.
+        ask: OrderAsk,
+        /// Where the control is that the user pressed, in the panel's own pixels, for a question
+        /// the app draws beside it. It decides nothing else.
+        anchor: Option<Rect>,
+    },
+    /// Asks whether the user has connected the panel to a broker, so that an
+    /// [`AskOrder`](Self::AskOrder) can reach one. The host answers a `bool` at once, in a
+    /// [`HostResponse::Value`], while the panel answers any of its messages. It asks the panel for
+    /// a View when the answer changes.
+    CanOrder,
 }
 
 /// How much a log line matters, from [`LogLevel::Error`] down to [`LogLevel::Trace`].
@@ -472,6 +506,16 @@ impl<'a> HostRequest<'a> {
                 writer.bin_len(report.len());
                 writer.raw(report);
             }
+            Self::AskOrder { ask, anchor } => {
+                writer.array(3);
+                writer.uint(ASK_ORDER);
+                ask.write(&mut writer);
+                match anchor {
+                    Some(anchor) => write_rect(&mut writer, *anchor),
+                    None => writer.nil(),
+                }
+            }
+            Self::CanOrder => write_bare(&mut writer, CAN_ORDER),
         }
         // The network calls each end with their secret uses.
         if let Some(secrets) = self.secrets() {
@@ -507,6 +551,8 @@ impl<'a> HostRequest<'a> {
             | Self::ConnectionState(_)
             | Self::QuotedEntries
             | Self::ReportQuotes { .. }
+            | Self::AskOrder { .. }
+            | Self::CanOrder
             | Self::WriteClipboard { .. } => None,
         }
     }
@@ -635,6 +681,21 @@ impl<'a> HostRequest<'a> {
                 Self::WriteClipboard {
                     text: reader.str("the text to copy: a str")?,
                 }
+            }
+            ASK_ORDER => {
+                check_fields(fields, 3, "an ask for an order: an array of 3")?;
+                Self::AskOrder {
+                    ask: OrderAsk::read(reader)?,
+                    anchor: if reader.nil() {
+                        None
+                    } else {
+                        Some(read_anchor(reader)?)
+                    },
+                }
+            }
+            CAN_ORDER => {
+                check_fields(fields, 1, "a can order call: an array of 1")?;
+                Self::CanOrder
             }
             tag if is_shell_call(tag) => Self::Shell(ShellCall::read(reader, tag, fields)?),
             tag => return Err(Unread::Unknown(tag)),

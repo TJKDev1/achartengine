@@ -82,7 +82,7 @@ pub(super) fn refusal(kind: ErrorKind, message: &str) -> Vec<u8> {
 pub(super) fn panel_refusal() -> Vec<u8> {
     refusal(
         ErrorKind::Denied,
-        "a panel makes only log and measure calls while it lays out, draws or takes app data",
+        "a panel makes only log, measure and can order calls while it lays out, draws or takes app data",
     )
 }
 
