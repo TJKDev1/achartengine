@@ -1,6 +1,6 @@
 //! Incremental update, differential and feedback-loop tests for [`BacktestBroker`].
 
-use super::book::{BySource, End, Instruction, OrderName, Source, Trade, WorkingOrder};
+use super::book::{BySource, End, Instruction, OrderName, Roots, Source, Trade, WorkingOrder};
 use super::in_bar::Outcome;
 use super::order_input::Orders;
 use super::{
@@ -53,13 +53,14 @@ impl ReferenceAccount {
         let end = self.next_row + due;
         for row in self.next_row..end {
             match orders.instruction(row) {
-                Some(Instruction::Place(order)) if self.names_seen.insert(order.name) => {
+                Some(Instruction::Place(request)) if self.names_seen.insert(request.name) => {
+                    let order = WorkingOrder::new(request, Roots::none(self.names_seen.len()));
                     self.working.push(order);
                 }
                 Some(Instruction::Cancel(name)) => {
                     if let Some(index) = self.working.iter().position(|o| o.name == name) {
                         self.working.remove(index);
-                        self.fills.push(Fill::ended(time, name, End::Refused));
+                        self.fills.push(Fill::ended(time, name, End::Cancelled));
                     }
                 }
                 Some(Instruction::Refuse(name)) if self.names_seen.insert(name) => {

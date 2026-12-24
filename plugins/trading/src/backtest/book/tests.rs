@@ -2,40 +2,47 @@
 
 use super::order::is_dust;
 use super::order::{
-    Exits, Fill, Instruction, Lifetime, OrderName, Side, Source, Trade, WorkingOrder,
+    Exits, Fill, Instruction, Lifetime, OrderName, OrderRequest, Side, Source, Trade, WorkingOrder,
 };
 use super::{Book, Mark, News};
+use crate::UNTIL_CANCELLED;
 use achart_core::Timestamp;
 use alloc::vec;
 use alloc::vec::Vec;
 
 /// An order at `time` with id 0 that rests until it is cancelled.
-fn order(time: i64, quantity: f64) -> WorkingOrder {
-    WorkingOrder {
+fn order(time: i64, quantity: f64) -> OrderRequest {
+    OrderRequest {
         name: OrderName {
             time: Timestamp(time),
             id: 0,
             source: Source::Strategy,
         },
         quantity,
-        first_size: quantity.abs(),
         side: Side::of(quantity).unwrap(),
-        limit: None,
+        limit: Some(100.0),
         stop: None,
-        lifetime: Lifetime::Until(Timestamp(i64::MAX)),
+        lifetime: Lifetime::Until(UNTIL_CANCELLED),
         closes: false,
         exits: Exits::default(),
-        claim: None,
-        of: None,
-        stop_reached: false,
-        answered: false,
     }
 }
 
-fn closing(time: i64, quantity: f64) -> WorkingOrder {
-    WorkingOrder {
+fn closing(time: i64, quantity: f64) -> OrderRequest {
+    OrderRequest {
         closes: true,
         ..order(time, quantity)
+    }
+}
+
+/// `order`, with a stop loss at 95.
+fn with_stop(order: OrderRequest) -> OrderRequest {
+    OrderRequest {
+        exits: Exits {
+            stop_loss: Some(95.0),
+            take_profit: None,
+        },
+        ..order
     }
 }
 
@@ -47,7 +54,7 @@ struct Told {
 }
 
 impl Told {
-    fn place(&mut self, order: WorkingOrder) -> usize {
+    fn place(&mut self, order: OrderRequest) -> usize {
         self.follow(&Instruction::Place(order), order.name.time.0);
         self.seq(order.name.time.0)
     }
@@ -137,7 +144,7 @@ fn replaced(fills: &[(i64, f64)], quantity: f64) -> (Vec<(i64, f64)>, Vec<Row>) 
     let old = order(1, 1.0).name;
     let instruction = Instruction::Replace {
         old,
-        order: order(6, quantity),
+        new: order(6, quantity),
     };
     told.follow(&instruction, 9);
     (told.open(), told.rows())
@@ -187,7 +194,7 @@ fn a_replacement_that_leaves_nothing_keeps_a_closing_order() {
     told.rows();
     let instruction = Instruction::Replace {
         old: closing(3, -1.0).name,
-        order: closing(5, -4.0),
+        new: closing(5, -4.0),
     };
     told.follow(&instruction, 7);
     assert_eq!(told.open(), [(3, -6.0)], "no protection is lost");
@@ -203,7 +210,7 @@ fn a_replacement_that_is_wrong_by_itself_changes_nothing() {
         told.fill(seq, 3.0, 5);
         told.rows();
         let old = order(1, 1.0).name;
-        told.follow(&Instruction::Replace { old, order: wrong }, 9);
+        told.follow(&Instruction::Replace { old, new: wrong }, 9);
         assert_eq!(told.rows(), [(9, 6, 0.0, 0.0)], "{wrong:?}");
         assert_eq!(told.open(), [(1, 7.0)], "{wrong:?}");
     }
@@ -247,7 +254,7 @@ fn a_closing_order_that_ends_at_once_and_still_fits_is_left_alone() {
     let mut told = Told::default();
     let bought = told.place(order(1, 10.0));
     told.fill(bought, 10.0, 2);
-    let waits = told.place(WorkingOrder {
+    let waits = told.place(OrderRequest {
         lifetime: Lifetime::AtOnce,
         ..closing(3, -6.0)
     });
@@ -280,7 +287,7 @@ fn a_replacement_counts_only_the_old_orders_own_fills() {
     told.fill(first, 1.0, 7);
     let instruction = Instruction::Replace {
         old: order(1, 1.0).name,
-        order: order(6, 4.0),
+        new: order(6, 4.0),
     };
     told.follow(&instruction, 9);
     assert_eq!(told.open(), [(2, 5.0), (6, 3.0)]);
@@ -293,13 +300,7 @@ fn a_replacement_fits_only_an_order_of_its_own_input() {
     let mut by_hand = order(6, 4.0);
     by_hand.name.source = Source::Hand;
     let old = order(1, 1.0).name;
-    told.follow(
-        &Instruction::Replace {
-            old,
-            order: by_hand,
-        },
-        9,
-    );
+    told.follow(&Instruction::Replace { old, new: by_hand }, 9);
     assert_eq!(told.open(), [(1, 10.0)]);
     assert_eq!(told.news.hand.len(), 1, "refused");
 }
@@ -314,7 +315,7 @@ fn a_rewind_forgets_the_parts_that_filled_since() {
     told.book.rewind_to(mark);
     let instruction = Instruction::Replace {
         old: order(1, 1.0).name,
-        order: order(6, 4.0),
+        new: order(6, 4.0),
     };
     told.follow(&instruction, 9);
     assert_eq!(told.open(), [(6, 3.0)]);
@@ -335,7 +336,7 @@ fn a_rewind_takes_back_everything_since_the_mark() {
         told.fill(stop, -1.0, 5);
         let instruction = Instruction::Replace {
             old: closing(3, -1.0).name,
-            order: closing(5, -8.0),
+            new: closing(5, -8.0),
         };
         told.follow(&instruction, 6);
         told.follow(&Instruction::Refuse(order(6, 1.0).name), 6);
@@ -359,17 +360,11 @@ fn a_rewind_takes_back_everything_since_the_mark() {
 #[test]
 fn a_part_that_fills_after_its_stops_time_gets_a_new_stop() {
     let mut told = Told::default();
-    let entry = told.place(WorkingOrder {
-        exits: Exits {
-            stop_loss: Some(95.0),
-            take_profit: None,
-        },
-        ..order(1, 2.0)
-    });
+    let entry = told.place(with_stop(order(1, 2.0)));
     told.fill(entry, 1.0, 5);
     let made = told.book.open_orders().into_iter().find(|made| made.closes);
     let name = made.unwrap().name;
-    let moved = WorkingOrder {
+    let moved = OrderRequest {
         name: OrderName {
             time: Timestamp(6),
             ..name
@@ -380,7 +375,7 @@ fn a_part_that_fills_after_its_stops_time_gets_a_new_stop() {
     };
     let replace = Instruction::Replace {
         old: name,
-        order: moved,
+        new: moved,
     };
     told.follow(&replace, 6);
     told.fill(entry, 1.0, 20);
@@ -400,13 +395,7 @@ fn rounding_in_a_stop_that_grew_is_judged_by_all_it_had() {
     let mut told = Told::default();
     let other = told.place(order(1, 10.0));
     told.fill(other, 10.0, 3);
-    let entry = told.place(WorkingOrder {
-        exits: Exits {
-            stop_loss: Some(95.0),
-            take_profit: None,
-        },
-        ..order(2, 3001.0)
-    });
+    let entry = told.place(with_stop(order(2, 3001.0)));
     told.fill(entry, 3000.0, 5);
     told.fill(entry, 0.0001, 6);
     let mut seqs = Vec::new();
@@ -438,13 +427,13 @@ fn a_replacement_counts_what_filled_of_every_order_it_goes_back_to() {
     let old = |time| order(time, 1.0).name;
     let second = Instruction::Replace {
         old: old(1),
-        order: order(6, 10.0),
+        new: order(6, 10.0),
     };
     told.follow(&second, 9);
     assert_eq!(told.open(), [(6, 6.0)]);
     let third = Instruction::Replace {
         old: old(6),
-        order: order(7, 8.0),
+        new: order(7, 8.0),
     };
     told.follow(&third, 9);
     assert_eq!(told.open(), [(7, 4.0)]);

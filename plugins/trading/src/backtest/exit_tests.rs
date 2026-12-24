@@ -197,7 +197,7 @@ fn check_step(account: &Account, told: &[Fill], step: &Step, way: Way, label: &s
             size: order.quantity,
             limit: order.limit,
             stop: order.stop,
-            of: order.of.map(step_of),
+            of: order.roots.of.map(step_of),
         })
         .collect();
     let expected: Vec<Resting> = step
@@ -344,36 +344,6 @@ const STOP: i64 = 1 << 32;
 const TARGET: i64 = 2 << 32;
 
 #[test]
-fn a_target_doesnt_fill_in_a_bar_that_reached_a_stop_that_couldnt() {
-    let stop_limit = TestOrder {
-        id: Some(STOP),
-        stop: Some(95.0),
-        limit: Some(96.0),
-        until: Some(UNTIL_CANCELLED.0),
-        closes: Some(true),
-        replaces: Some(10),
-        ..TestOrder::market(20, -1.0)
-    };
-    let bars = [
-        quiet(10),
-        quiet(20),
-        bar(30, 94.0, 106.0),
-        bar(40, 99.0, 106.0),
-    ];
-    let orders = [bought_with_exits(), stop_limit];
-    let answers = run(&bars[..3], &orders, &[]);
-    assert_eq!(
-        answers.open,
-        [(10, TARGET, true, -1.0), (20, STOP, true, -1.0)],
-        "which came first can't be told, so neither fills"
-    );
-    // From the next bar the stop is a limit order, and the target counts again.
-    let answers = run(&bars, &orders, &[]);
-    assert_eq!(answers.position, Some(0.0));
-    assert_eq!(answers.open, []);
-}
-
-#[test]
 fn the_exits_of_an_order_by_hand_are_answered_with_it() {
     let bars = [quiet(10), quiet(20), quiet(30), bar(40, 94.0, 101.0)];
     let answers = run(&bars, &[], &[bought_with_exits()]);
@@ -409,20 +379,6 @@ fn a_strategys_stop_can_be_cancelled_by_hand_and_not_moved() {
     let answers = run(&bars, &[bought_with_exits()], &[moves]);
     assert_eq!(answers.hand_fills, [with_id(closed(30, 20), STOP)]);
     assert_eq!(answers.open.len(), 2, "both stay");
-}
-
-#[test]
-fn a_stop_that_the_user_makes_an_ordinary_order_still_shares_with_its_target() {
-    let bars = [quiet(10), quiet(20), quiet(30), bar(40, 99.0, 103.5)];
-    let not_a_stop = TestOrder {
-        id: Some(STOP),
-        replaces: Some(10),
-        closes: Some(true),
-        ..limit(20, -1.0, 103.0)
-    };
-    let answers = run(&bars, &[bought_with_exits(), not_a_stop], &[]);
-    assert_eq!(answers.position, Some(0.0));
-    assert_eq!(answers.fills.last(), Some(&with_id(closed(40, 10), TARGET)));
 }
 
 #[test]
@@ -485,17 +441,4 @@ fn the_open_orders_show_exits_and_what_they_came_with() {
         bools(&open, "closes"),
         [Some(false), Some(true), Some(true), Some(true)]
     );
-}
-
-#[test]
-fn an_order_that_doesnt_only_close_cant_replace_a_stop() {
-    let bars = [quiet(10), quiet(20), quiet(30), bar(40, 94.0, 101.0)];
-    let forgets_to_close = TestOrder {
-        id: Some(STOP),
-        replaces: Some(10),
-        take_profit: Some(90.0),
-        ..limit(20, -1.0, 103.0)
-    };
-    let answers = run(&bars, &[bought_with_exits(), forgets_to_close], &[]);
-    assert_eq!(answers.position, Some(0.0), "the stop is still there");
 }

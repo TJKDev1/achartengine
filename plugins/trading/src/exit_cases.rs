@@ -2,7 +2,10 @@
 //!
 //! The table is plain values, so that every broker that makes stops and targets can run it: the
 //! backtest, a paper account and a live broker. Each knows its own orders and bars, and compares
-//! what it did with what a step says.
+//! what it did with what a step says. A [`Scope`] says which of them a case is for.
+//!
+//! So far only the tests of this crate can see the table. A feature that is off by default will
+//! open it to other brokers' tests (#1017).
 //!
 //! In each [`Step`] the rows come after the last bar and before the next one. Prices and sizes are
 //! whole steps of the market and exact in `f64`. There are no fees and no slippage, and cash never
@@ -20,6 +23,9 @@ pub(crate) struct Market {
 pub(crate) enum Scope {
     /// Every broker.
     All,
+    /// Brokers that trade by whole bars, as the backtest does. The case turns on what such a bar
+    /// can't tell: which of two prices came first, or what the market did after a fill.
+    WholeBars,
     /// Brokers that let a position go below zero, as the backtest does.
     ShortPositions,
     /// Brokers that keep the rules apart from their market, and can be told of a fill in parts.
@@ -175,6 +181,7 @@ const TARGET: Name = name(0, target_id(0, 1));
 /// The order placed in step 0 with id 0.
 const ENTRY: Name = name(0, 0);
 
+/// An order without a price, which lives one bar.
 const fn market(size: f64) -> Order {
     Order {
         size,
@@ -274,6 +281,11 @@ const fn target_rests(name: Name, size: f64, limit: f64, of: i64) -> Resting {
     }
 }
 
+/// A limit order that took the place of a stop, and still belongs to the order of the step `of`.
+const fn limit_rests(name: Name, size: f64, limit: f64, of: i64) -> Resting {
+    target_rests(name, size, limit, of)
+}
+
 const fn plain_rests(name: Name, size: f64, limit: f64) -> Resting {
     Resting {
         name,
@@ -359,13 +371,25 @@ const fn case_for(scope: Scope, name: &'static str, steps: &'static [Step]) -> C
 
 /// Every case.
 pub(crate) const CASES: &[&[Case]] = &[
-    HITS, GAPS, ENTRIES, CHANGES, LIFETIMES, SIZES, CANCELS, CLOSES, TWICE, NAMES, SHORTS, PARTS,
+    HITS,
+    GAPS,
+    ENTRIES,
+    CHANGES,
+    OTHER_KINDS,
+    LIFETIMES,
+    SIZES,
+    CANCELS,
+    CLOSES,
+    TWICE,
+    NAMES,
+    SHORTS,
+    PARTS,
 ];
 
 /// A stop and a target that the price reaches, each alone and both.
 const HITS: &[Case] = &[
     case(
-        "a stop alone",
+        "a stop fills when the price falls to it, and not when it rises",
         &[
             BOUGHT_WITH_STOP,
             Step {
@@ -382,7 +406,7 @@ const HITS: &[Case] = &[
         ],
     ),
     case(
-        "a target alone",
+        "a target fills when the price rises to it, and not when it falls",
         &[
             BOUGHT_WITH_TARGET,
             Step {
@@ -399,7 +423,7 @@ const HITS: &[Case] = &[
         ],
     ),
     case(
-        "both, and the stop first",
+        "a stop that fills ends its target",
         &[
             BOUGHT,
             HELD,
@@ -411,7 +435,7 @@ const HITS: &[Case] = &[
         ],
     ),
     case(
-        "both, and the target first",
+        "a target that fills ends its stop",
         &[
             BOUGHT,
             HELD,
@@ -422,8 +446,9 @@ const HITS: &[Case] = &[
             },
         ],
     ),
-    case(
-        "both in one bar",
+    case_for(
+        Scope::WholeBars,
+        "a bar that reaches both fills the stop",
         &[
             BOUGHT,
             Step {
@@ -433,7 +458,7 @@ const HITS: &[Case] = &[
         ],
     ),
     case(
-        "at the very price",
+        "a stop fills at its very price, and not a step before",
         &[
             BOUGHT,
             Step {
@@ -446,12 +471,65 @@ const HITS: &[Case] = &[
             },
         ],
     ),
+    case(
+        "a target fills at its very price, and not a step before",
+        &[
+            BOUGHT,
+            Step {
+                then: bar(100.0, 104.5, 95.5, 100.0),
+                ..HELD
+            },
+            Step {
+                then: bar(100.0, 105.0, 99.0, 100.0),
+                ..SOLD_AT_TARGET
+            },
+        ],
+    ),
+    case_for(
+        Scope::WholeBars,
+        "a stop with a limit that is reached and can't fill keeps the target from filling",
+        &[
+            BOUGHT,
+            Step {
+                rows: &[Row::Replace(STOP, STOP_WITH_LIMIT)],
+                ended: &[(STOP, Why::Replaced)],
+                resting: WITH_LIMITED_STOP,
+                ..HELD
+            },
+            Step {
+                then: bar(100.0, 106.0, 94.0, 104.0),
+                resting: WITH_LIMITED_STOP,
+                ..HELD
+            },
+            // From here the stop is a limit order, and the target counts again.
+            Step {
+                then: RISES,
+                fills: &[part(MOVED_STOP, -2.0, 100.0)],
+                ended: &[(TARGET, Why::PartnerFilled)],
+                ..NOTHING
+            },
+        ],
+    ),
+];
+
+/// A stop at 95 that sells for no less than 96, and what rests once it took the first one's place.
+const STOP_WITH_LIMIT: Order = Order {
+    limit: Some(96.0),
+    ..closing_stop(-2.0, 95.0)
+};
+const WITH_LIMITED_STOP: &[Resting] = &[
+    target_rests(TARGET, -2.0, 105.0, 0),
+    Resting {
+        limit: Some(96.0),
+        ..stop_rests(MOVED_STOP, -2.0, 95.0, 0)
+    },
 ];
 
 /// Bars that open past a price.
 const GAPS: &[Case] = &[
-    case(
-        "a gap past the stop",
+    case_for(
+        Scope::WholeBars,
+        "a bar that opens past the stop fills it at the open",
         &[
             BOUGHT,
             Step {
@@ -461,8 +539,9 @@ const GAPS: &[Case] = &[
             },
         ],
     ),
-    case(
-        "a gap past the target",
+    case_for(
+        Scope::WholeBars,
+        "a bar that opens past the target fills it at the open",
         &[
             BOUGHT,
             Step {
@@ -472,8 +551,9 @@ const GAPS: &[Case] = &[
             },
         ],
     ),
-    case(
-        "a gap past the target in a bar that falls to the stop",
+    case_for(
+        Scope::WholeBars,
+        "a bar that opens past the target and falls to the stop fills the stop",
         &[
             BOUGHT,
             Step {
@@ -506,7 +586,8 @@ const ENTRIES: &[Case] = &[
             SOLD_AT_TARGET,
         ],
     ),
-    case(
+    case_for(
+        Scope::WholeBars,
         "the bar that fills an entry fills neither of its exits",
         &[
             Step {
@@ -517,8 +598,9 @@ const ENTRIES: &[Case] = &[
             STOPPED,
         ],
     ),
-    case(
-        "the price is past the stop when the next bar opens",
+    case_for(
+        Scope::WholeBars,
+        "a price past the stop when the next bar opens fills it at the open",
         &[
             Step {
                 then: bar(100.0, 101.0, 90.0, 91.0),
@@ -536,6 +618,14 @@ const ENTRIES: &[Case] = &[
 /// The stop as the user moved it in step 1, and the target likewise.
 const MOVED_STOP: Name = name(1, stop_id(0, 1));
 const MOVED_TARGET: Name = name(1, target_id(0, 1));
+
+/// `order`, from a row that doesn't say that it only closes.
+const fn unsaid_to_close(order: Order) -> Order {
+    Order {
+        closes: false,
+        ..order
+    }
+}
 
 /// Rows that move a stop or a target, or add one.
 const CHANGES: &[Case] = &[
@@ -574,7 +664,7 @@ const CHANGES: &[Case] = &[
                 ..HELD
             },
             Step {
-                then: bar(100.0, 104.0, 94.0, 96.0),
+                then: FALLS,
                 fills: &[part(STOP, -2.0, 95.0)],
                 ended: &[(MOVED_TARGET, Why::PartnerFilled)],
                 ..NOTHING
@@ -714,6 +804,123 @@ const CHANGES: &[Case] = &[
     ),
 ];
 
+/// Rows that put an order of another kind in the place of a stop or a target.
+const OTHER_KINDS: &[Case] = &[
+    case(
+        "a row that moves a stop and forgets `closes` makes a stop",
+        &[
+            BOUGHT,
+            Step {
+                rows: &[Row::Replace(
+                    STOP,
+                    unsaid_to_close(closing_stop(-2.0, 97.0)),
+                )],
+                ended: &[(STOP, Why::Replaced)],
+                resting: &[
+                    target_rests(TARGET, -2.0, 105.0, 0),
+                    stop_rests(MOVED_STOP, -2.0, 97.0, 0),
+                ],
+                ..HELD
+            },
+            Step {
+                then: RISES,
+                fills: &[part(TARGET, -2.0, 105.0)],
+                ended: &[(MOVED_STOP, Why::PartnerFilled)],
+                ..NOTHING
+            },
+            // Nothing is left that could sell what nobody holds.
+            Step {
+                then: FALLS,
+                ..NOTHING
+            },
+        ],
+    ),
+    case(
+        "a limit order in the place of a stop shares with the target",
+        &[
+            BOUGHT,
+            Step {
+                rows: &[Row::Replace(STOP, closing_limit(-2.0, 103.0))],
+                ended: &[(STOP, Why::Replaced)],
+                resting: &[
+                    target_rests(TARGET, -2.0, 105.0, 0),
+                    limit_rests(MOVED_STOP, -2.0, 103.0, 0),
+                ],
+                ..HELD
+            },
+            Step {
+                then: bar(100.0, 104.0, 99.0, 104.0),
+                fills: &[part(MOVED_STOP, -2.0, 103.0)],
+                ended: &[(TARGET, Why::PartnerFilled)],
+                ..NOTHING
+            },
+        ],
+    ),
+    case(
+        "a limit order in the place of a stop only closes, and can't have a target",
+        &[
+            BOUGHT,
+            Step {
+                rows: &[Row::Replace(
+                    STOP,
+                    with_exits(
+                        unsaid_to_close(closing_limit(-2.0, 103.0)),
+                        None,
+                        Some(110.0),
+                    ),
+                )],
+                ended: &[(MOVED_STOP, Why::Refused)],
+                ..HELD
+            },
+            STOPPED,
+        ],
+    ),
+    case(
+        "a stop that was a limit order for a while is still its order's stop",
+        &[
+            BOUGHT_WITH_STOP,
+            Step {
+                rows: &[Row::Replace(STOP, closing_limit(-2.0, 103.0))],
+                ended: &[(STOP, Why::Replaced)],
+                resting: &[limit_rests(MOVED_STOP, -2.0, 103.0, 0)],
+                ..HELD
+            },
+            Step {
+                rows: &[Row::Replace(MOVED_STOP, closing_stop(-2.0, 96.0))],
+                ended: &[(MOVED_STOP, Why::Replaced)],
+                resting: &[stop_rests(name(2, stop_id(0, 1)), -2.0, 96.0, 0)],
+                ..HELD
+            },
+        ],
+    ),
+    case(
+        "a sale at the market in the place of a target sells before the stop can",
+        &[
+            BOUGHT,
+            Step {
+                rows: &[Row::Replace(TARGET, closing_market(-2.0))],
+                then: FALLS,
+                fills: &[part(MOVED_TARGET, -2.0, 100.0)],
+                ended: &[(TARGET, Why::Replaced), (STOP, Why::PartnerFilled)],
+                ..NOTHING
+            },
+        ],
+    ),
+    case(
+        "a sale at the market in the place of a stop sells before the target can",
+        &[
+            BOUGHT,
+            Step {
+                rows: &[Row::Replace(STOP, closing_market(-2.0))],
+                then: RISES,
+                fills: &[part(MOVED_STOP, -2.0, 100.0)],
+                ended: &[(STOP, Why::Replaced), (TARGET, Why::PartnerFilled)],
+                ..NOTHING
+            },
+        ],
+    ),
+];
+
 /// Rows that say how long an order lives, or don't.
 const LIFETIMES: &[Case] = &[
     case(
@@ -734,6 +941,10 @@ const LIFETIMES: &[Case] = &[
                 ..HELD
             },
             Step {
+                resting: &[stop_rests(MOVED_STOP, -2.0, 97.0, 0)],
+                ..HELD
+            },
+            Step {
                 then: FALLS,
                 fills: &[part(MOVED_STOP, -2.0, 97.0)],
                 ..NOTHING
@@ -741,7 +952,7 @@ const LIFETIMES: &[Case] = &[
         ],
     ),
     case(
-        "a target moved without a lifetime does too",
+        "a target moved without a lifetime lives as long as the old one",
         &[
             BOUGHT_WITH_TARGET,
             Step {
@@ -761,7 +972,7 @@ const LIFETIMES: &[Case] = &[
         ],
     ),
     case(
-        "a target that becomes a stop without a lifetime does too",
+        "a target that becomes a stop without a lifetime lives as long as the target",
         &[
             BOUGHT_WITH_TARGET,
             Step {
@@ -876,6 +1087,158 @@ const LIFETIMES: &[Case] = &[
             },
         ],
     ),
+    case(
+        "a stop moved with a lifetime that is over is refused, and the old one stays",
+        &[
+            BOUGHT,
+            Step {
+                rows: &[Row::Replace(
+                    STOP,
+                    living(closing_stop(-2.0, 97.0), Lives::Until(0)),
+                )],
+                ended: &[(MOVED_STOP, Why::Refused)],
+                ..HELD
+            },
+            HELD,
+            STOPPED,
+        ],
+    ),
+    case(
+        "an entry moved with a lifetime that is over is refused, and the old one stays",
+        &[
+            Step {
+                rows: &[Row::Place(0, resting_limit(2.0, 98.0))],
+                resting: &[plain_rests(ENTRY, 2.0, 98.0)],
+                ..NOTHING
+            },
+            Step {
+                rows: &[Row::Replace(
+                    ENTRY,
+                    living(resting_limit(2.0, 97.0), Lives::Until(0)),
+                )],
+                ended: &[(name(1, 0), Why::Refused)],
+                resting: &[plain_rests(ENTRY, 2.0, 98.0)],
+                ..NOTHING
+            },
+            Step {
+                then: bar(100.0, 101.0, 97.0, 99.0),
+                fills: &[part(ENTRY, 2.0, 98.0)],
+                position: 2.0,
+                ..NOTHING
+            },
+        ],
+    ),
+    case(
+        "an order whose time is over can't be replaced",
+        &[
+            Step {
+                rows: &[Row::Place(
+                    0,
+                    living(resting_limit(2.0, 98.0), Lives::Until(0)),
+                )],
+                resting: &[plain_rests(ENTRY, 2.0, 98.0)],
+                ..NOTHING
+            },
+            Step {
+                rows: &[Row::Replace(ENTRY, resting_limit(2.0, 97.0))],
+                ended: &[(name(1, 0), Why::Refused), (ENTRY, Why::Expired)],
+                ..NOTHING
+            },
+        ],
+    ),
+    case(
+        "a target whose time is over can't come back beside the next one",
+        &[
+            BOUGHT,
+            Step {
+                rows: &[Row::Replace(
+                    TARGET,
+                    living(closing_limit(-2.0, 106.0), Lives::Until(1)),
+                )],
+                ended: &[(TARGET, Why::Replaced)],
+                resting: &[
+                    stop_rests(STOP, -2.0, 95.0, 0),
+                    target_rests(MOVED_TARGET, -2.0, 106.0, 0),
+                ],
+                ..HELD
+            },
+            Step {
+                rows: &[
+                    Row::Replace(
+                        STOP,
+                        with_exits(closing_stop(-2.0, 96.0), None, Some(105.0)),
+                    ),
+                    Row::Replace(MOVED_TARGET, closing_limit(-2.0, 104.0)),
+                ],
+                ended: &[
+                    (STOP, Why::Replaced),
+                    (name(2, target_id(0, 1)), Why::Refused),
+                    (MOVED_TARGET, Why::Expired),
+                ],
+                resting: &[
+                    target_rests(name(0, target_id(0, 2)), -2.0, 105.0, 0),
+                    stop_rests(name(2, stop_id(0, 1)), -2.0, 96.0, 0),
+                ],
+                ..HELD
+            },
+        ],
+    ),
+    case(
+        "a target made beside a stop lives as long as the stop",
+        &[
+            BOUGHT_WITH_STOP,
+            Step {
+                rows: &[Row::Replace(
+                    STOP,
+                    with_exits(
+                        living(closing_stop(-2.0, 97.0), Lives::Until(1)),
+                        None,
+                        Some(105.0),
+                    ),
+                )],
+                ended: &[(STOP, Why::Replaced)],
+                resting: &[
+                    target_rests(TARGET, -2.0, 105.0, 0),
+                    stop_rests(MOVED_STOP, -2.0, 97.0, 0),
+                ],
+                ..HELD
+            },
+            Step {
+                ended: &[(MOVED_STOP, Why::Expired), (TARGET, Why::Expired)],
+                resting: &[],
+                ..HELD
+            },
+        ],
+    ),
+    case(
+        "a stop for one bar can't have a target, and a purchase cuts no other stop",
+        &[
+            BOUGHT,
+            Step {
+                rows: &[Row::Place(
+                    0,
+                    with_exits(
+                        living(closing_stop(-2.0, 97.0), Lives::Unsaid),
+                        None,
+                        Some(110.0),
+                    ),
+                )],
+                ended: &[(name(1, 0), Why::Refused)],
+                ..HELD
+            },
+            Step {
+                rows: &[Row::Place(0, with_exits(market(1.0), Some(90.0), None))],
+                fills: &[part(name(2, 0), 1.0, 100.0)],
+                resting: &[
+                    stop_rests(STOP, -2.0, 95.0, 0),
+                    target_rests(TARGET, -2.0, 105.0, 0),
+                    stop_rests(name(2, stop_id(0, 1)), -1.0, 90.0, 2),
+                ],
+                position: 3.0,
+                ..NOTHING
+            },
+        ],
+    ),
 ];
 
 /// A stop and a target of different size.
@@ -964,6 +1327,27 @@ const SIZES: &[Case] = &[
                 ended: &[(STOP, Why::Replaced)],
                 resting: &[stop_rests(MOVED_STOP, -2.0, 96.0, 0)],
                 ..HELD
+            },
+        ],
+    ),
+    case_for(
+        Scope::WholeBars,
+        "a bar that reaches a small stop and a larger target sells the rest at the target",
+        &[
+            BOUGHT,
+            Step {
+                rows: &[Row::Replace(STOP, closing_stop(-0.5, 95.0))],
+                ended: &[(STOP, Why::Replaced)],
+                resting: &[
+                    target_rests(TARGET, -2.0, 105.0, 0),
+                    stop_rests(MOVED_STOP, -0.5, 95.0, 0),
+                ],
+                ..HELD
+            },
+            Step {
+                then: bar(100.0, 106.0, 94.0, 104.0),
+                fills: &[part(MOVED_STOP, -0.5, 95.0), part(TARGET, -1.5, 105.0)],
+                ..NOTHING
             },
         ],
     ),
@@ -1083,8 +1467,8 @@ const CLOSES: &[Case] = &[
                 fills: &[part(name(1, 0), 2.0, 100.0)],
                 resting: &[
                     target_rests(TARGET, -2.0, 105.0, 0),
-                    stop_rests(MOVED_STOP, -2.0, 95.0, 1),
-                    target_rests(MOVED_TARGET, -2.0, 110.0, 1),
+                    stop_rests(name(1, stop_id(0, 1)), -2.0, 95.0, 1),
+                    target_rests(name(1, target_id(0, 1)), -2.0, 110.0, 1),
                 ],
                 position: 4.0,
                 ..NOTHING
@@ -1094,8 +1478,8 @@ const CLOSES: &[Case] = &[
                 fills: &[part(name(2, 0), -3.0, 100.0)],
                 ended: &[(TARGET, Why::NothingLeft)],
                 resting: &[
-                    stop_rests(MOVED_STOP, -1.0, 95.0, 1),
-                    target_rests(MOVED_TARGET, -1.0, 110.0, 1),
+                    stop_rests(name(1, stop_id(0, 1)), -1.0, 95.0, 1),
+                    target_rests(name(1, target_id(0, 1)), -1.0, 110.0, 1),
                 ],
                 position: 1.0,
                 ..NOTHING
@@ -1156,6 +1540,98 @@ const CLOSES: &[Case] = &[
                 ended: &[(name(1, 2), Why::NothingLeft)],
                 resting: &[plain_rests(name(2, 1), -1.0, 107.0)],
                 position: 1.0,
+                ..NOTHING
+            },
+        ],
+    ),
+    case(
+        "a sale of a part cuts a limit order and leaves the stop that came before it",
+        &[
+            Step {
+                rows: &[Row::Place(0, market(2.0))],
+                resting: &[],
+                ..BOUGHT
+            },
+            Step {
+                rows: &[
+                    Row::Place(1, closing_stop(-0.5, 95.0)),
+                    Row::Place(2, closing_limit(-1.5, 105.0)),
+                ],
+                resting: &[
+                    stop_rests(name(1, 1), -0.5, 95.0, 1),
+                    plain_rests(name(1, 2), -1.5, 105.0),
+                ],
+                ..HELD
+            },
+            Step {
+                rows: &[Row::Place(0, closing_market(-1.0))],
+                fills: &[part(name(2, 0), -1.0, 100.0)],
+                resting: &[
+                    stop_rests(name(1, 1), -0.5, 95.0, 1),
+                    plain_rests(name(1, 2), -0.5, 105.0),
+                ],
+                position: 1.0,
+                ..NOTHING
+            },
+            Step {
+                then: FALLS,
+                fills: &[part(name(1, 1), -0.5, 95.0)],
+                resting: &[plain_rests(name(1, 2), -0.5, 105.0)],
+                position: 0.5,
+                ..NOTHING
+            },
+        ],
+    ),
+    case(
+        "a sale of a part cuts a limit order and leaves the stop that came after it",
+        &[
+            Step {
+                rows: &[Row::Place(0, market(2.0))],
+                resting: &[],
+                ..BOUGHT
+            },
+            Step {
+                rows: &[
+                    Row::Place(1, closing_limit(-1.5, 105.0)),
+                    Row::Place(2, closing_stop(-0.5, 95.0)),
+                ],
+                resting: &[
+                    plain_rests(name(1, 1), -1.5, 105.0),
+                    stop_rests(name(1, 2), -0.5, 95.0, 1),
+                ],
+                ..HELD
+            },
+            Step {
+                rows: &[Row::Place(0, closing_market(-1.0))],
+                fills: &[part(name(2, 0), -1.0, 100.0)],
+                resting: &[
+                    plain_rests(name(1, 1), -0.5, 105.0),
+                    stop_rests(name(1, 2), -0.5, 95.0, 1),
+                ],
+                position: 1.0,
+                ..NOTHING
+            },
+            Step {
+                then: FALLS,
+                fills: &[part(name(1, 2), -0.5, 95.0)],
+                resting: &[plain_rests(name(1, 1), -0.5, 105.0)],
+                position: 0.5,
+                ..NOTHING
+            },
+        ],
+    ),
+    case(
+        "a sale without a price sells at the open, however long it may live",
+        &[
+            BOUGHT,
+            Step {
+                rows: &[Row::Place(
+                    0,
+                    living(closing_market(-2.0), Lives::UntilCancelled),
+                )],
+                fills: &[part(name(1, 0), -2.0, 100.0)],
+                ended: &[(STOP, Why::NothingLeft), (TARGET, Why::NothingLeft)],
+                then: FALLS,
                 ..NOTHING
             },
         ],
@@ -1569,6 +2045,25 @@ const PARTS: &[Case] = &[
             Step {
                 fills: &[part(TARGET, -1.5, 105.0)],
                 ..SOLD_AT_TARGET
+            },
+        ],
+    ),
+    case_for(
+        Scope::Parts,
+        "parts that fill after a limit order took the place of the stop get none",
+        &[
+            ORDERED,
+            FIRST_PART,
+            Step {
+                rows: &[Row::Replace(STOP, closing_limit(-0.5, 103.0))],
+                then: REST,
+                fills: REST_FILLS,
+                ended: &[(STOP, Why::Replaced)],
+                resting: &[
+                    target_rests(TARGET, -2.0, 105.0, 0),
+                    limit_rests(name(2, stop_id(0, 1)), -0.5, 103.0, 0),
+                ],
+                position: 2.0,
             },
         ],
     ),
