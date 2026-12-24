@@ -60,6 +60,11 @@ pub enum HandOrderError {
     /// The broker or what feeds it was changed before the order went out, so it might have reached
     /// another account or market. Only a change of the broker itself ends a cancel.
     BrokerChanged,
+    /// A panel requested it, and the panel's [connection](crate::Host::connect_panel_to_broker) to
+    /// the broker ended before it went out.
+    Disconnected,
+    /// The [question](crate::Host::settle_stop) about the stop was settled or closed before.
+    QuestionOver,
 }
 
 impl fmt::Display for HandOrderError {
@@ -93,6 +98,8 @@ impl fmt::Display for HandOrderError {
             Self::TooLate => "the broker couldn't take the order in time",
             Self::BrokerGone => "the broker is gone",
             Self::BrokerChanged => "the broker was changed before the order went out",
+            Self::Disconnected => "the panel was disconnected before the order went out",
+            Self::QuestionOver => "the question about the stop is over",
         })
     }
 }

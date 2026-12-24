@@ -687,6 +687,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_desktop::HandOrder
 pub achart_desktop::HandOrderError::BrokerChanged
 pub achart_desktop::HandOrderError::BrokerGone
 pub achart_desktop::HandOrderError::CancelsStop
+pub achart_desktop::HandOrderError::Disconnected
 pub achart_desktop::HandOrderError::FeedsOthers
 pub achart_desktop::HandOrderError::InputTaken
 pub achart_desktop::HandOrderError::Live
@@ -699,6 +700,7 @@ pub achart_desktop::HandOrderError::NothingHeld
 pub achart_desktop::HandOrderError::OtherColumns
 pub achart_desktop::HandOrderError::PositionNotTold
 pub achart_desktop::HandOrderError::PositionUnsure
+pub achart_desktop::HandOrderError::QuestionOver
 pub achart_desktop::HandOrderError::ReplacesStop
 pub achart_desktop::HandOrderError::StopLossOnClosing
 pub achart_desktop::HandOrderError::StrategyOrder
@@ -1118,6 +1120,31 @@ impl core::marker::Unpin for achart_desktop::PaneChoice
 impl core::marker::UnsafeUnpin for achart_desktop::PaneChoice
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PaneChoice
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PaneChoice
+#[non_exhaustive] pub enum achart_desktop::PanelConnectError
+pub achart_desktop::PanelConnectError::Broker(achart_desktop::HandOrderError)
+pub achart_desktop::PanelConnectError::NoPermission
+pub achart_desktop::PanelConnectError::NotAPanel
+impl core::clone::Clone for achart_desktop::PanelConnectError
+pub fn achart_desktop::PanelConnectError::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::PanelConnectError
+impl core::cmp::PartialEq for achart_desktop::PanelConnectError
+pub fn achart_desktop::PanelConnectError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_desktop::PanelConnectError
+impl core::fmt::Debug for achart_desktop::PanelConnectError
+pub fn achart_desktop::PanelConnectError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_desktop::PanelConnectError
+pub fn achart_desktop::PanelConnectError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_desktop::PanelConnectError
+impl core::marker::StructuralPartialEq for achart_desktop::PanelConnectError
+impl core::marker::Forget for achart_desktop::PanelConnectError
+impl core::marker::Freeze for achart_desktop::PanelConnectError
+impl core::marker::Move for achart_desktop::PanelConnectError
+impl core::marker::Send for achart_desktop::PanelConnectError
+impl core::marker::Sync for achart_desktop::PanelConnectError
+impl core::marker::Unpin for achart_desktop::PanelConnectError
+impl core::marker::UnsafeUnpin for achart_desktop::PanelConnectError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PanelConnectError
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PanelConnectError
 pub enum achart_desktop::PanelDataError
 pub achart_desktop::PanelDataError::BadName
 pub achart_desktop::PanelDataError::NotAPanel
@@ -1143,6 +1170,28 @@ impl core::marker::Unpin for achart_desktop::PanelDataError
 impl core::marker::UnsafeUnpin for achart_desktop::PanelDataError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PanelDataError
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PanelDataError
+pub enum achart_desktop::PanelOrderOutcome
+pub achart_desktop::PanelOrderOutcome::AsksAboutStop(achart_desktop::StopQuestion)
+pub achart_desktop::PanelOrderOutcome::NotSent(achart_desktop::HandOrderError)
+pub achart_desktop::PanelOrderOutcome::Requested(achart_desktop::HandOrderRequest)
+impl core::clone::Clone for achart_desktop::PanelOrderOutcome
+pub fn achart_desktop::PanelOrderOutcome::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::PanelOrderOutcome
+impl core::cmp::PartialEq for achart_desktop::PanelOrderOutcome
+pub fn achart_desktop::PanelOrderOutcome::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::PanelOrderOutcome
+pub fn achart_desktop::PanelOrderOutcome::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_desktop::PanelOrderOutcome
+impl core::marker::StructuralPartialEq for achart_desktop::PanelOrderOutcome
+impl core::marker::Forget for achart_desktop::PanelOrderOutcome
+impl core::marker::Freeze for achart_desktop::PanelOrderOutcome
+impl core::marker::Move for achart_desktop::PanelOrderOutcome
+impl core::marker::Send for achart_desktop::PanelOrderOutcome
+impl core::marker::Sync for achart_desktop::PanelOrderOutcome
+impl core::marker::Unpin for achart_desktop::PanelOrderOutcome
+impl core::marker::UnsafeUnpin for achart_desktop::PanelOrderOutcome
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PanelOrderOutcome
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PanelOrderOutcome
 pub enum achart_desktop::PlanError
 pub achart_desktop::PlanError::Failed
 pub achart_desktop::PlanError::Failed::app_edits: alloc::vec::Vec<alloc::vec::Vec<u8>>
@@ -2020,6 +2069,28 @@ impl core::marker::Unpin for achart_desktop::StepError
 impl core::marker::UnsafeUnpin for achart_desktop::StepError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::StepError
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::StepError
+pub enum achart_desktop::StopAnswer
+pub achart_desktop::StopAnswer::Closed
+pub achart_desktop::StopAnswer::Keep
+pub achart_desktop::StopAnswer::Remove
+impl core::clone::Clone for achart_desktop::StopAnswer
+pub fn achart_desktop::StopAnswer::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::StopAnswer
+impl core::cmp::PartialEq for achart_desktop::StopAnswer
+pub fn achart_desktop::StopAnswer::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::StopAnswer
+pub fn achart_desktop::StopAnswer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_desktop::StopAnswer
+impl core::marker::StructuralPartialEq for achart_desktop::StopAnswer
+impl core::marker::Forget for achart_desktop::StopAnswer
+impl core::marker::Freeze for achart_desktop::StopAnswer
+impl core::marker::Move for achart_desktop::StopAnswer
+impl core::marker::Send for achart_desktop::StopAnswer
+impl core::marker::Sync for achart_desktop::StopAnswer
+impl core::marker::Unpin for achart_desktop::StopAnswer
+impl core::marker::UnsafeUnpin for achart_desktop::StopAnswer
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::StopAnswer
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::StopAnswer
 pub enum achart_desktop::Subject
 pub achart_desktop::Subject::Node(achart_core::graph::NodeId)
 pub achart_desktop::Subject::Series(achart_core::series::SeriesId)
@@ -3291,6 +3362,13 @@ pub fn achart_desktop::Host::stop_shell(&mut self)
 pub fn achart_desktop::Host::swap_shell(&mut self, &achart_desktop::ShellChoice, &achart_desktop::ShellContext<'_>) -> core::result::Result<(), achart_desktop::DesktopError>
 pub const fn achart_desktop::Host::uses_shells(&self) -> bool
 impl achart_desktop::Host
+pub fn achart_desktop::Host::connect_panel_to_broker(&mut self, achart_core::graph::NodeId, core::option::Option<achart_core::graph::NodeId>) -> core::result::Result<bool, achart_desktop::PanelConnectError>
+pub fn achart_desktop::Host::is_stop_question_open(&self, achart_desktop::StopQuestion) -> bool
+pub fn achart_desktop::Host::panel_broker(&self, achart_core::graph::NodeId) -> core::option::Option<achart_core::graph::NodeId>
+pub fn achart_desktop::Host::settle_stop(&mut self, achart_desktop::StopQuestion, achart_desktop::StopAnswer) -> core::result::Result<core::option::Option<achart_desktop::HandOrderRequest>, achart_desktop::HandOrderError>
+pub fn achart_desktop::Host::take_panel_orders(&mut self) -> alloc::vec::Vec<achart_desktop::PanelOrder>
+pub fn achart_desktop::Host::take_refused_panel_orders(&mut self, achart_core::graph::NodeId) -> core::option::Option<achart_host::panel_orders::RefusedOrders>
+impl achart_desktop::Host
 pub fn achart_desktop::Host::dev_channel_open(&self) -> bool
 pub fn achart_desktop::Host::open_dev_channel(&mut self, &std::path::Path, core::option::Option<&std::path::Path>, &str) -> core::result::Result<achart_desktop::DevChannel, achart_desktop::DevChannelError>
 impl achart_desktop::Host
@@ -4335,6 +4413,51 @@ impl core::marker::Unpin for achart_desktop::PaletteSources
 impl core::marker::UnsafeUnpin for achart_desktop::PaletteSources
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PaletteSources
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PaletteSources
+pub struct achart_desktop::PanelAnchor
+pub achart_desktop::PanelAnchor::control: core::option::Option<achart_draw::Rect>
+pub achart_desktop::PanelAnchor::panel: achart_draw::Rect
+pub achart_desktop::PanelAnchor::window: achart_desktop::WindowKey
+impl core::clone::Clone for achart_desktop::PanelAnchor
+pub fn achart_desktop::PanelAnchor::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_desktop::PanelAnchor
+pub fn achart_desktop::PanelAnchor::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::PanelAnchor
+pub fn achart_desktop::PanelAnchor::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_desktop::PanelAnchor
+impl core::marker::StructuralPartialEq for achart_desktop::PanelAnchor
+impl core::marker::Forget for achart_desktop::PanelAnchor
+impl core::marker::Freeze for achart_desktop::PanelAnchor
+impl core::marker::Move for achart_desktop::PanelAnchor
+impl core::marker::Send for achart_desktop::PanelAnchor
+impl core::marker::Sync for achart_desktop::PanelAnchor
+impl core::marker::Unpin for achart_desktop::PanelAnchor
+impl core::marker::UnsafeUnpin for achart_desktop::PanelAnchor
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PanelAnchor
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PanelAnchor
+pub struct achart_desktop::PanelOrder
+pub achart_desktop::PanelOrder::after_unknown: bool
+pub achart_desktop::PanelOrder::anchor: core::option::Option<achart_draw::Rect>
+pub achart_desktop::PanelOrder::broker: achart_core::graph::NodeId
+pub achart_desktop::PanelOrder::outcome: achart_desktop::PanelOrderOutcome
+pub achart_desktop::PanelOrder::panel: achart_core::graph::NodeId
+pub achart_desktop::PanelOrder::plugin: alloc::string::String
+pub achart_desktop::PanelOrder::request: achart_abi::orders::OrderRequest
+impl core::clone::Clone for achart_desktop::PanelOrder
+pub fn achart_desktop::PanelOrder::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_desktop::PanelOrder
+pub fn achart_desktop::PanelOrder::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::PanelOrder
+pub fn achart_desktop::PanelOrder::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::PanelOrder
+impl core::marker::Forget for achart_desktop::PanelOrder
+impl core::marker::Freeze for achart_desktop::PanelOrder
+impl core::marker::Move for achart_desktop::PanelOrder
+impl core::marker::Send for achart_desktop::PanelOrder
+impl core::marker::Sync for achart_desktop::PanelOrder
+impl core::marker::Unpin for achart_desktop::PanelOrder
+impl core::marker::UnsafeUnpin for achart_desktop::PanelOrder
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PanelOrder
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PanelOrder
 pub struct achart_desktop::PermissionPrompt
 impl achart_desktop::PermissionPrompt
 pub fn achart_desktop::PermissionPrompt::approval(&self) -> achart_desktop::Approval
@@ -5241,6 +5364,31 @@ impl<'a> core::marker::Unpin for achart_desktop::ShellContext<'a>
 impl<'a> core::marker::UnsafeUnpin for achart_desktop::ShellContext<'a>
 impl<'a> !core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ShellContext<'a>
 impl<'a> !core::panic::unwind_safe::UnwindSafe for achart_desktop::ShellContext<'a>
+pub struct achart_desktop::StopQuestion(_)
+impl core::clone::Clone for achart_desktop::StopQuestion
+pub fn achart_desktop::StopQuestion::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::StopQuestion
+impl core::cmp::Ord for achart_desktop::StopQuestion
+pub fn achart_desktop::StopQuestion::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for achart_desktop::StopQuestion
+pub fn achart_desktop::StopQuestion::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for achart_desktop::StopQuestion
+pub fn achart_desktop::StopQuestion::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for achart_desktop::StopQuestion
+pub fn achart_desktop::StopQuestion::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_desktop::StopQuestion
+pub fn achart_desktop::StopQuestion::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_desktop::StopQuestion
+impl core::marker::StructuralPartialEq for achart_desktop::StopQuestion
+impl core::marker::Forget for achart_desktop::StopQuestion
+impl core::marker::Freeze for achart_desktop::StopQuestion
+impl core::marker::Move for achart_desktop::StopQuestion
+impl core::marker::Send for achart_desktop::StopQuestion
+impl core::marker::Sync for achart_desktop::StopQuestion
+impl core::marker::Unpin for achart_desktop::StopQuestion
+impl core::marker::UnsafeUnpin for achart_desktop::StopQuestion
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::StopQuestion
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::StopQuestion
 pub struct achart_desktop::SymbolChanged
 pub achart_desktop::SymbolChanged::chart: achart_core::chart::ChartId
 pub achart_desktop::SymbolChanged::old: alloc::string::String
@@ -5654,6 +5802,8 @@ impl achart_desktop::Windows
 pub fn achart_desktop::Windows::open_shells_menu(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey) -> bool
 pub fn achart_desktop::Windows::shells_menu_open(&self, achart_desktop::WindowKey) -> bool
 pub fn achart_desktop::Windows::title_bar_shells_rect(&self, achart_desktop::WindowKey) -> core::option::Option<achart_draw::Rect>
+impl achart_desktop::Windows
+pub fn achart_desktop::Windows::panel_anchor(&self, &achart_desktop::PanelOrder) -> core::option::Option<achart_desktop::PanelAnchor>
 impl achart_desktop::Windows
 pub fn achart_desktop::Windows::set_time_zone(&mut self, achart_desktop::TimeZone)
 pub fn achart_desktop::Windows::time_zone(&self) -> &achart_desktop::TimeZone

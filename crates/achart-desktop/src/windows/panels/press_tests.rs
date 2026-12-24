@@ -17,18 +17,18 @@ use crate::host::tests::{connect_orders, taken_orders, wasm};
 use crate::{WindowKey, WindowPresses};
 
 /// A point on the panel.
-const ON: (f32, f32) = (AREA.x + 40.0, AREA.y + 40.0);
+pub(super) const ON: (f32, f32) = (AREA.x + 40.0, AREA.y + 40.0);
 /// A point on the chart beside it.
 const OFF: (f32, f32) = (60.0, 60.0);
 
 /// Windows with tickets, and a clock the test moves on.
-struct Desk {
-    app: App,
+pub(super) struct Desk {
+    pub(super) app: App,
     clock: Rc<Cell<u64>>,
 }
 
 impl Desk {
-    fn new(test: &str) -> Self {
+    pub(super) fn new(test: &str) -> Self {
         let mut app = App::new(test);
         let wasm = wasm("achart-test-plugin-ticket");
         let manifest = read_manifest(&wasm).unwrap();
@@ -45,6 +45,13 @@ impl Desk {
     }
 
     fn ticket_with(&mut self, settings: &Settings) -> (WindowKey, NodeId) {
+        let ticket = self.ticket_unconnected(settings);
+        assert!(connect_orders(&self.app.host, ticket.1, 1));
+        ticket
+    }
+
+    /// A window with a chart and a ticket that has the keyboard.
+    pub(super) fn ticket_unconnected(&mut self, settings: &Settings) -> (WindowKey, NodeId) {
         let key = self.app.chart_window();
         let settings = settings.encode().unwrap();
         let host = &mut self.app.host;
@@ -53,7 +60,6 @@ impl Desk {
             .windows
             .open_panel(host, key, "test.ticket", settings)
             .unwrap();
-        assert!(connect_orders(host, node, 1));
         self.place(key, node);
         let App { host, windows, .. } = &mut self.app;
         windows.focus_panel(host, key, Some(node)).unwrap();
@@ -61,7 +67,7 @@ impl Desk {
     }
 
     /// Shows the ticket `node` in the window `key`, beside its chart.
-    fn place(&mut self, key: WindowKey, node: NodeId) {
+    pub(super) fn place(&mut self, key: WindowKey, node: NodeId) {
         let chart = super::tests::rect(0.0, 0.0, 190.0, 148.0);
         let panel = PlacedPanel {
             node,
@@ -77,7 +83,7 @@ impl Desk {
         self.app.draw(key);
     }
 
-    fn wait(&self, milliseconds: u64) {
+    pub(super) fn wait(&self, milliseconds: u64) {
         self.clock.set(self.clock.get() + milliseconds * 1_000_000);
     }
 
@@ -96,13 +102,13 @@ impl Desk {
     }
 
     /// Makes the window `key` the active one, and lets it settle.
-    fn settle(&mut self, key: WindowKey) {
+    pub(super) fn settle(&mut self, key: WindowKey) {
         self.activate(key);
         self.wait(300);
     }
 
     /// Sends `input` to the window `key` as the loop does.
-    fn send(&mut self, key: WindowKey, input: &Input) {
+    pub(super) fn send(&mut self, key: WindowKey, input: &Input) {
         let App { host, windows, .. } = &mut self.app;
         let size = super::tests::SIZE;
         host.with_input(key, input, |host| windows.input(host, key, input, size))
@@ -122,7 +128,7 @@ impl Desk {
     }
 }
 
-fn enter(state: KeyState) -> Input {
+pub(super) fn enter(state: KeyState) -> Input {
     key_input(Key::Named(NamedKey::Enter), state)
 }
 

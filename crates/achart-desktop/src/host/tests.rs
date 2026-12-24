@@ -54,6 +54,10 @@ pub(super) fn sources() -> Vec<(String, String)> {
     found
 }
 
+pub(crate) use super::hand_orders::tests::{
+    Market, add as add_broker, change_market, refuse_for_a_stop,
+};
+
 /// Connects the panel `node` for orders, as if to a broker, under `connection`.
 pub(crate) fn connect_orders(host: &Host, node: NodeId, connection: u64) -> bool {
     let panel = host.links.get(&node).unwrap().panel.as_ref().unwrap();

@@ -31,6 +31,9 @@ pub use hand_orders::{
 pub(crate) use loading::Loads;
 pub use loading::PluginLoaded;
 pub use palette::{PaletteProvider, PaletteProviderFailed};
+pub use panel_orders::{
+    PanelConnectError, PanelOrder, PanelOrderOutcome, StopAnswer, StopQuestion,
+};
 pub use presses::{PressMark, WindowPresses};
 pub(crate) use quotes::cut_error;
 pub use quotes::{EntryRef, QuoteState, QuotesStatus};
@@ -44,6 +47,7 @@ pub use unload::{Kept, MissingPlugin, UnloadError, Unloaded};
 pub use watch::WATCH_INTERVAL;
 
 use self::hand_orders::HandOrders;
+use self::panel_orders::PanelRequests;
 pub(crate) use self::presses::{Loop, Presses};
 use crate::clipboard::SystemClipboard;
 use crate::disk::Disk;
@@ -206,8 +210,17 @@ pub struct Host {
     clipboard: Rc<RefCell<dyn Clipboard>>,
     /// The orders the user places by hand, and what became of them (ADR 0105).
     hand_orders: HandOrders,
+    /// What panels request of brokers in the user's name (ADR 0105).
+    panel_requests: PanelRequests,
     /// Which presses the user meant for the window they went to (ADR 0105).
     pub(crate) presses: Presses,
+}
+
+/// The network that plugins' calls go through. ureq reads the proxy from the environment, as
+/// `ALL_PROXY`, `HTTPS_PROXY` or `HTTP_PROXY` and `NO_PROXY` (ADR 0072).
+fn desktop_network() -> Network {
+    let proxy = ureq::Proxy::try_from_env();
+    Network::new(Tuning::DESKTOP, proxy, Wake::default())
 }
 
 /// An empty log that stamps its lines with the wall clock's time.
@@ -353,13 +366,7 @@ impl Host {
             logs: logs_with_wall_clock(),
             storage: Rc::new(RefCell::new(storage)),
             catalog_storage: Rc::new(RefCell::new(catalog_storage)),
-            // ureq reads the proxy from the environment, as `ALL_PROXY`, `HTTPS_PROXY` or
-            // `HTTP_PROXY` and `NO_PROXY` (ADR 0072).
-            network: Rc::new(RefCell::new(Network::new(
-                Tuning::DESKTOP,
-                ureq::Proxy::try_from_env(),
-                Wake::default(),
-            ))),
+            network: Rc::new(RefCell::new(desktop_network())),
             plugins: BTreeMap::new(),
             catalogs: BTreeMap::new(),
             palettes: BTreeMap::new(),
@@ -385,6 +392,7 @@ impl Host {
             active_tool: None,
             stepped_at: None,
             hand_orders: HandOrders::new(Rc::new(wall_clock_nanos)),
+            panel_requests: PanelRequests::default(),
             presses: Presses::new(monotonic_clock()),
             // The font is built into the renderer, so it doesn't fail to load in practice.
             fonts: Registries::new(measurer.as_deref()),
@@ -637,9 +645,13 @@ impl Host {
         self.links.retain(|&node, linked| {
             linked.is_alive() && (!linked.link.has_results() || graph.wake(node))
         });
+        self.end_panel_connections();
         self.send_hand_orders(now);
+        // A panel hears the name of its order before any answer to it can reach the panel.
+        self.tell_panels();
         let stepped = self.graph.step(now);
         self.note_hand_answers();
+        self.tell_panels();
         let failed = older::failed_nodes(stepped.as_ref().err().map_or(&[], Vec::as_slice));
         self.note_answers(now, &failed);
         self.note_fuel(now, &failed);
@@ -851,6 +863,7 @@ impl Host {
             active_tool: None,
             stepped_at: None,
             hand_orders: HandOrders::new(Rc::new(wall_clock_nanos)),
+            panel_requests: PanelRequests::default(),
             presses: Presses::new(monotonic_clock()),
             measurer: None,
             fonts: Registries::default(),
@@ -995,6 +1008,7 @@ pub(crate) mod loading;
 mod older;
 mod palette;
 mod panel;
+mod panel_orders;
 mod presses;
 mod quotes;
 mod reload;

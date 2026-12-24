@@ -42,6 +42,8 @@ pub mod not_sent {
     pub const LATE: &str = "late";
     /// The broker was changed or removed before the order went out.
     pub const BROKER_CHANGED: &str = "broker-changed";
+    /// It was taken back while it waited, as by a cancel of the order it was to replace.
+    pub const WITHDRAWN: &str = "withdrawn";
     /// The order is a stop, the host asked the user, and the user kept it.
     pub const KEPT: &str = "kept";
     /// The order is a stop, and the question about it closed by itself, as when nobody answered or
@@ -54,6 +56,9 @@ pub mod not_sent {
 /// Without a limit and a stop it is a market order, and with both it becomes a limit order once its
 /// stop has traded. A broker may refuse an order for what it can't do, such as a `stop_loss` or a
 /// `take_profit`.
+///
+/// A host doesn't know a market's limits, so an order with a price below 0 or a size that can't be
+/// traded goes out, and the broker refuses it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NewOrder {
     /// How much: above 0 buys and below 0 sells.

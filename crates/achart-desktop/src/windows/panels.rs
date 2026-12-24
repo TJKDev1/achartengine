@@ -30,6 +30,10 @@ use super::{ChartWindow, WindowError, WindowKey, Windows, end_divider_drag, hold
 use crate::host::{PanelFrame, PanelTheme};
 use crate::{DesktopError, Host};
 
+mod anchor;
+
+pub use anchor::PanelAnchor;
+
 /// Where a window shows its charts and which of its panels it shows where, in the window's
 /// pixels.
 ///
@@ -1629,6 +1633,8 @@ fn text(content: &str, origin: Point, size: f32, color: Paint) -> Command {
 
 #[cfg(test)]
 mod clipboard_tests;
+#[cfg(test)]
+mod order_tests;
 #[cfg(test)]
 mod press_tests;
 #[cfg(test)]

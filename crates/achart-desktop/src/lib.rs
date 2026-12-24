@@ -127,9 +127,10 @@ pub use host::{
     DefaultsError, EntryError, EntryRef, FUEL_PER_REQUEST, FormWithoutNode, HandOrder,
     HandOrderError, HandOrderRequest, HandOrderState, Host, Kept, LayerTarget, LoadUpgrade,
     MAX_LOADED_ROWS, MEMORY_BYTES, MissingPlugin, Narrower, NotRestarted, OpenEntry, OpenedEntry,
-    OrderName, PaletteProvider, PaletteProviderFailed, PaletteReview, PaneChoice, PanelDataError,
-    PluginForm, PluginLoaded, PreferencesUndoError, PressMark, QuoteState, QuotesStatus, Regranted,
-    ReloadRefused, Reloaded, ReviewOutcome, SERIES_COMMAND, SeriesCommandError, StackError,
+    OrderName, PaletteProvider, PaletteProviderFailed, PaletteReview, PaneChoice,
+    PanelConnectError, PanelDataError, PanelOrder, PanelOrderOutcome, PluginForm, PluginLoaded,
+    PreferencesUndoError, PressMark, QuoteState, QuotesStatus, Regranted, ReloadRefused, Reloaded,
+    ReviewOutcome, SERIES_COMMAND, SeriesCommandError, StackError, StopAnswer, StopQuestion,
     Subject, TargetScope, TimeframeOutcome, UnloadError, Unloaded, Variant, WATCH_INTERVAL,
     WindowPresses, YourDefaults, decode_settings,
 };
@@ -185,7 +186,7 @@ pub use window::{
 };
 pub use windows::{
     ChartWindow, ContextPress, HiddenPanel, InspectedObject, InspectedSetting, InspectedToken,
-    Inspection, NewChart, PlacedPanel, Placement, Routed, ShellEffect, SymbolChanged,
+    Inspection, NewChart, PanelAnchor, PlacedPanel, Placement, Routed, ShellEffect, SymbolChanged,
     SymbolRequest, TimeZone, TimeframeRefusal, WindowError, WindowKey, Windows,
     layout_edit_windows, place_palette,
 };

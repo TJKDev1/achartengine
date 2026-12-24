@@ -14,7 +14,7 @@ mod shell;
 mod zone;
 
 pub use inspect::{InspectedObject, InspectedSetting, InspectedToken, Inspection};
-pub use panels::{PlacedPanel, Placement, Routed};
+pub use panels::{PanelAnchor, PlacedPanel, Placement, Routed};
 pub(crate) use shell::act_shell_call;
 pub use shell::{ContextPress, HiddenPanel, ShellEffect, TimeframeRefusal, place_palette};
 pub use zone::TimeZone;

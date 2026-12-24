@@ -7,9 +7,15 @@
 //! `c` a close, `x` a cancel of the last order it heard the name of, and `r` that order replaced by
 //! one with a limit. Everything else asks to buy one at the market.
 //!
+//! With `writes` it also sends an order in each update, on an output with every tag that one for
+//! orders can have.
+//!
 //! Its title lists what the host answered each time and the news of each order, oldest first.
 
-use achart_sdk::core::{Change, Context, Input, Node, NodeError, Schema};
+use achart_sdk::core::{
+    Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Input, Node, NodeError,
+    Schema, Timestamp, Validity,
+};
 use achart_sdk::draw::input::{Input as Event, Key, KeyState, PointerAction, TouchPhase};
 use achart_sdk::draw::text::Measure;
 use achart_sdk::draw::theme::{ColorToken, Lengths};
@@ -40,6 +46,8 @@ struct Ticket {
     tries: i64,
     /// Whether a popover shows below the panel.
     has_popover: bool,
+    /// Whether it has an output for orders.
+    writes: bool,
     calls: Vec<OrderCall>,
     /// The last order it heard the name of.
     name: Option<OrderName>,
@@ -109,20 +117,83 @@ impl Node for Ticket {
     }
 
     fn outputs(&self) -> Vec<Schema> {
-        Vec::new()
+        if !self.writes {
+            return Vec::new();
+        }
+        let tags = [
+            "orders",
+            "orders-live",
+            "orders-by-hand",
+            "orders-by-hand-live",
+        ];
+        vec![Schema {
+            columns: ORDERS
+                .iter()
+                .map(|&(name, kind)| ColumnSpec::new(name, kind))
+                .collect(),
+            key: Some(ColumnType::Timestamp),
+            tags: tags.map(str::to_owned).into(),
+        }]
     }
 
     fn update(
         &mut self,
-        _context: &mut Context<'_>,
+        context: &mut Context<'_>,
         _inputs: &[Input<'_>],
     ) -> Result<Vec<Vec<Change>>, NodeError> {
         self.hear();
         if self.on == On::Always {
             self.ask(BUY, None);
         }
-        Ok(Vec::new())
+        if !self.writes {
+            return Ok(Vec::new());
+        }
+        let order = buy_at(context.now())?;
+        Ok(vec![vec![if context.starting_over() {
+            Change::Reset(order)
+        } else {
+            Change::Append(order)
+        }]])
     }
+}
+
+/// The columns of an output for orders.
+const ORDERS: [(&str, ColumnType); 12] = [
+    ("time", ColumnType::Timestamp),
+    ("id", ColumnType::I64),
+    ("quantity", ColumnType::F64),
+    ("limit", ColumnType::F64),
+    ("stop", ColumnType::F64),
+    ("until", ColumnType::Timestamp),
+    ("cancels", ColumnType::Timestamp),
+    ("closes", ColumnType::Bool),
+    ("replaces", ColumnType::Timestamp),
+    ("stop_loss", ColumnType::F64),
+    ("take_profit", ColumnType::F64),
+    ("strategy", ColumnType::Bool),
+];
+
+/// The row of an order that buys one at the market at `time`.
+fn buy_at(time: Timestamp) -> Result<Dataset, NodeError> {
+    let column = |&(name, kind): &(&str, ColumnType)| {
+        let is_set = matches!(name, "time" | "id" | "quantity" | "closes" | "strategy");
+        let values = match kind {
+            ColumnType::Timestamp => ColumnValues::Timestamp(vec![time]),
+            ColumnType::I64 => ColumnValues::I64(vec![0]),
+            ColumnType::F64 => ColumnValues::F64(vec![1.0]),
+            ColumnType::Bool => ColumnValues::Bool(vec![false]),
+            ColumnType::Str => return None,
+        };
+        Some(Column::with_validity(
+            name,
+            values,
+            Validity::from_bools([is_set]),
+        ))
+    };
+    let columns = ORDERS.iter().filter_map(column).collect();
+    Dataset::new(columns, Some("time")).map_err(|error| NodeError {
+        message: error.to_string(),
+    })
 }
 
 impl Panel for Ticket {
@@ -225,6 +296,7 @@ fn ticket(settings: &Settings) -> Result<Ticket, String> {
         on,
         tries,
         has_popover: settings.get("popover").is_some() && settings.bool("popover")?,
+        writes: settings.get("writes").is_some() && settings.bool("writes")?,
         calls: Vec::new(),
         name: None,
         heard: Vec::new(),

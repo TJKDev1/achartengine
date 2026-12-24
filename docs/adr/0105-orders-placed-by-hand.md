@@ -515,7 +515,20 @@ edit: it takes no undo step, and the panel doesn't start over. It isn't saved wi
 either, since a file from someone else could then connect a panel to the user's account. The app
 connects its panels again after it has opened a workspace, and disconnects them when it locks or
 the user blocks one. A connection ends by itself when the panel, its plugin or the broker is gone,
-or the broker's settings change.
+when the panel's instance is built again, or when the broker's settings change. Each connection has
+a number of its own that is never used again, so a request belongs to one connection and not only to
+one broker.
+
+Once a connection has ended, no new order, change or close that was requested with it goes out any
+more, whether it waits for the app or for the broker. A cancel that the broker was asked for goes
+on: the user wanted the order gone, and has no less reason to when the app locks. An open question
+about a stop is over.
+
+**The app hears of a request** before anything goes out. It takes them after each input, which is
+what carries them out, and gets what the host did with each: asked the broker, asks about a stop, or
+refused it and why. One that the app takes later than 10 seconds after the press isn't sent, except
+a cancel, and the time also counts towards the 10 seconds it may wait for the broker. Up to 64 wait
+for the app, and any more aren't sent.
 
 **The panel requests** an order with a host call, 43, which gives the side, the kind and the
 numbers: a new one, one in place of another, a cancel or a close. It has no field for a broker, so a
@@ -663,8 +676,14 @@ user turns it on. Nothing turns it off for a live order.
 | moves a line, or edits an order | On a live broker the screen shows the old and the new. One row with `replaces` is written. |
 | closes a position | On a live broker the screen opens. The host works out the side and the size and sets `closes`. |
 
-**The question about a stop** is the host's own, on paper too, and whoever asked for the cancel. It
-is drawn beside the order, asks once, and has Keep and Remove. It says that the position is left
+**The question about a stop** is drawn by the app's own code and never by a plugin's, on paper too,
+and whoever asked for the cancel. For a panel's request the host tells the app that it has to ask,
+and carries the request out only once the app says that the user chose Remove. For a change to an
+order that protects the position less, Remove carries out that change, in one step.
+
+The question is drawn beside the order, or on the panel beside the control that the plugin named,
+which the host cuts to the panel. The plugin hears only that the user is asked, and then what came
+of it. The question asks once, and has Keep and Remove. It says that the position is left
 without a stop, and that parts of its order that fill later get none. The focus is on Keep, which is
 also what Enter and Escape do. For Remove, the rules of the screen's confirm button and its keys
 hold. The question counts as a screen: only one of the two is open at a time, and a panel's request

@@ -286,7 +286,8 @@ impl<P: Plugin> PluginPanel<P> {
     /// notices: it asks with [`HostRequest::CanOrder`](achart_abi::HostRequest::CanOrder). The
     /// number it has already changes nothing. A panel isn't connected at first.
     ///
-    /// Give another broker another number, also when the same one was changed. A change ends every
+    /// Never use a number again: not for another broker, nor for the same one after it was changed
+    /// or the panel was disconnected. A change ends every
     /// press the user holds in the panel, so none that was made with the old broker in view orders
     /// at the new one. What the app hasn't [taken](Self::take_orders) yet isn't sent.
     #[must_use = "after a change the panel needs a View"]

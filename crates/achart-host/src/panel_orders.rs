@@ -38,7 +38,8 @@ pub struct RequestedOrder {
 /// goes nowhere. Keep it until the [last](OrderNews::is_last) news, since the panel waits for that.
 /// If it is dropped before, the panel hears that the order is [unknown](OrderNews::Unknown) if it
 /// had gone out, and otherwise that it wasn't sent because
-/// [the broker changed](not_sent::BROKER_CHANGED).
+/// [the broker changed](not_sent::BROKER_CHANGED). After an unknown one the call stays open, and
+/// nothing more comes of it.
 #[derive(Debug)]
 pub struct OrderReply {
     id: u64,

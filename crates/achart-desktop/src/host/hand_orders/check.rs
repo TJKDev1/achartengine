@@ -26,7 +26,7 @@ pub(super) struct Asked<'a> {
 
 /// What to do about a stop that an order would take away (ADR 0105, "Asking").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Stops {
+pub(in crate::host) enum Stops {
     /// Refuse the order, since nobody has asked the user yet.
     Keep,
     /// Take it away: the user chose Remove when the app asked.

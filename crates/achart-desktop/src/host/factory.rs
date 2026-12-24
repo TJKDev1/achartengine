@@ -262,6 +262,7 @@ impl Host {
         self.links.clear();
         self.panel_data.clear();
         self.hand_orders.start_graph(hand_orders);
+        self.panel_requests.start_graph();
         keep_links(&mut self.links, built);
         keep_unbuilt_stops(&loaded.unbuilt, failed);
         Ok(LoadReport {

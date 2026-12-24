@@ -13,9 +13,12 @@ use achart_abi::panel::{AppData, Event, Handled, MAX_APP_DATA_BYTES, ThemeValues
 use achart_core::{Licence, NodeDescription, NodeId, Owner, WindowId};
 use achart_draw::text::{Boundary, Measure, Metrics, Run};
 use achart_draw::theme::Theme;
-use achart_host::{HostServices, LogLevel, Logs, Meter, PanelCallError, PluginError, PluginPanel};
+use achart_host::{
+    HostServices, LogLevel, Logs, Meter, PanelCallError, PluginError, PluginPanel, RefusedOrders,
+};
 use achart_host_wasmtime::WasmtimePlugin;
 
+use super::panel_orders::Connection;
 use super::{Host, settings_version};
 use crate::{DesktopError, WindowKey};
 use achart_host::manifest::Role;
@@ -71,9 +74,41 @@ pub(crate) struct HostedPanel {
     /// Whether the panel's Views stop at the host's [`ViewWatch`].
     watched: bool,
     late_views: LateViews,
+    /// Its connection to a broker, while it has one.
+    connection: Option<Connection>,
 }
 
 impl HostedPanel {
+    /// The panel's connection to a broker, if it has one.
+    pub(super) const fn connection(&self) -> Option<&Connection> {
+        self.connection.as_ref()
+    }
+
+    /// The id of the plugin.
+    pub(super) fn plugin(&self) -> &str {
+        &self.plugin
+    }
+
+    /// Gives the panel `connection`, or ends the one it has, and returns whether that changed
+    /// anything.
+    pub(super) fn connect(&mut self, connection: Option<Connection>) -> bool {
+        let changed = match &connection {
+            Some(connection) => self.panel.connect_orders(connection.number),
+            None => self.panel.disconnect_orders(),
+        };
+        self.connection = connection;
+        if changed {
+            // It may show whether it can order.
+            self.cache.invalidate();
+        }
+        changed
+    }
+
+    /// Takes how often the host refused the panel a request for an order.
+    pub(super) fn take_refused_orders(&self) -> Option<RefusedOrders> {
+        self.panel.take_refused_orders()
+    }
+
     /// The panel's side of the plugin, for what it requests in the user's name.
     #[cfg(test)]
     pub(super) fn plugin_panel(&self) -> &PluginPanel<WasmtimePlugin<HostServices>> {
@@ -100,6 +135,7 @@ impl HostedPanel {
             cache: ViewCache::default(),
             watched: false,
             late_views: LateViews::default(),
+            connection: None,
         }
     }
 }
@@ -510,7 +546,7 @@ impl Host {
     }
 
     /// The panel side of the node `node`, while the graph holds it.
-    fn hosted(&self, node: NodeId) -> Option<&HostedPanel> {
+    pub(super) fn hosted(&self, node: NodeId) -> Option<&HostedPanel> {
         let linked = self.links.get(&node).filter(|linked| linked.is_alive())?;
         linked.panel.as_ref()
     }
@@ -521,7 +557,8 @@ impl Host {
     /// failure asks for a redraw, so the notice shows. `None` if `node` isn't a panel.
     ///
     /// The panel can request an order only if the user meant the press of the input handled now for
-    /// the panel's window.
+    /// the panel's window, and only while its connection to a broker holds. What it requests waits
+    /// for [`take_panel_orders`](Self::take_panel_orders).
     pub(crate) fn panel_input(&mut self, node: NodeId, event: Event) -> Option<Handled> {
         let counts = matches!(
             self.graph.owner(node),
@@ -542,6 +579,13 @@ impl Host {
             .zip(hosted.themed.as_ref())
             .map(|(m, t)| m.enter(&t.fonts));
         send_data(hosted, self.panel_data.get(&node));
+        if hosted
+            .connection
+            .as_ref()
+            .is_some_and(|has| !has.holds(&self.graph))
+        {
+            hosted.connect(None);
+        }
         if counts {
             hosted.panel.let_next_input_order();
         }
@@ -552,6 +596,12 @@ impl Host {
                 ..Handled::default()
             },
         };
+        if let Some(connection) = &hosted.connection {
+            let requested = hosted.panel.take_orders();
+            let now = self.hand_orders.wall();
+            let from = (node, hosted.plugin.as_str());
+            self.panel_requests.arrive(from, connection, requested, now);
+        }
         if handled.redraw {
             hosted.cache.invalidate();
         }

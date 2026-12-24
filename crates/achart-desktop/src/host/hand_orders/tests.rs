@@ -149,6 +149,53 @@ struct Desk {
     wall: Rc<Cell<i64>>,
 }
 
+/// A broker with its bars, for tests elsewhere in the crate too.
+pub(crate) struct Market {
+    pub(crate) bars: NodeId,
+    pub(crate) broker: NodeId,
+    pub(crate) close: Rc<Cell<f64>>,
+    /// The wall clock, in nanoseconds.
+    pub(crate) wall: Rc<Cell<i64>>,
+}
+
+impl Market {
+    /// Adds a test broker of `kind` to `host`, without the host's node for orders by hand.
+    pub(crate) fn new(host: &mut Host, kind: &str) -> Self {
+        let wall = Rc::new(Cell::new(0));
+        let clock = Rc::clone(&wall);
+        host.hand_orders.clock = Rc::new(move || clock.get());
+        let wasm = wasm("achart-test-plugin-broker");
+        let manifest = read_manifest(&wasm).unwrap();
+        host.load_plugin(&wasm, &manifest.permissions).unwrap();
+        let close = Rc::new(Cell::new(100.0));
+        let bars = host
+            .graph_mut()
+            .add_node(Box::new(Bars::new(&close)), bars_description());
+        let broker = add(host, kind);
+        let graph = host.graph_mut();
+        graph.connect(bars.output(0), broker.input(0)).unwrap();
+        Self {
+            bars,
+            broker,
+            close,
+            wall,
+        }
+    }
+}
+
+/// Gives `broker` a setting it ignores, so it is another one for the host.
+pub(crate) fn change_market(host: &mut Host, broker: NodeId) {
+    let next = description("paper", "another");
+    host.with_factory(|graph, factory| graph.replace(broker, next, factory))
+        .unwrap();
+}
+
+/// Ends the waiting `request` as if the order it cancels had become a stop.
+pub(crate) fn refuse_for_a_stop(host: &mut Host, request: HandOrderRequest) {
+    let hand_orders = &mut host.hand_orders;
+    hand_orders.end_waiting(request, HandOrderError::CancelsStop);
+}
+
 impl Desk {
     /// The desk after two steps, so the broker runs.
     fn new(test: &str, kind: &str) -> Self {
@@ -162,19 +209,12 @@ impl Desk {
     /// The desk before its first step, without the host's node.
     fn without_node(test: &str, kind: &str) -> Self {
         let mut host = host(&empty_folder(test));
-        let wall = Rc::new(Cell::new(0));
-        let clock = Rc::clone(&wall);
-        host.hand_orders.clock = Rc::new(move || clock.get());
-        let wasm = wasm("achart-test-plugin-broker");
-        let manifest = read_manifest(&wasm).unwrap();
-        host.load_plugin(&wasm, &manifest.permissions).unwrap();
-        let close = Rc::new(Cell::new(100.0));
-        let bars = host
-            .graph_mut()
-            .add_node(Box::new(Bars::new(&close)), bars_description());
-        let broker = add(&mut host, kind);
-        let graph = host.graph_mut();
-        graph.connect(bars.output(0), broker.input(0)).unwrap();
+        let Market {
+            bars,
+            broker,
+            close,
+            wall,
+        } = Market::new(&mut host, kind);
         Self {
             host,
             bars,
@@ -337,7 +377,7 @@ impl Desk {
 }
 
 /// Adds a node of the test broker plugin of `kind`.
-fn add(host: &mut Host, kind: &str) -> NodeId {
+pub(crate) fn add(host: &mut Host, kind: &str) -> NodeId {
     let settings = Settings::new().with("kind", kind);
     host.add_node(
         "test.broker",
@@ -2495,6 +2535,8 @@ fn every_reason_has_words_of_its_own() {
         Error::TooLate,
         Error::BrokerGone,
         Error::BrokerChanged,
+        Error::Disconnected,
+        Error::QuestionOver,
     ];
     let words: BTreeSet<String> = reasons.iter().map(ToString::to_string).collect();
     assert_eq!(words.len(), reasons.len());
@@ -2549,6 +2591,7 @@ fn nothing_in_the_crate_places_an_order_by_hand() {
         .collect();
     assert!(!callers.is_empty(), "the definition itself");
     for path in callers {
-        assert!(path.contains("/src/host/hand_orders"), "{path}");
+        let may = ["/src/host/hand_orders", "/order_tests.rs"];
+        assert!(may.iter().any(|part| path.contains(part)), "{path}");
     }
 }

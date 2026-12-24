@@ -25,7 +25,8 @@ mod ports;
 
 pub use error::HandOrderError;
 
-use check::{Asked, Goes, Stops};
+pub(in crate::host) use check::Stops;
+use check::{Asked, Goes};
 use origin::Origin;
 pub use ports::BrokerPorts;
 use ports::{feeding_node, hand_input, times};
@@ -181,6 +182,33 @@ impl HandOrders {
                 | HandOrderState::Withdrawn
                 | HandOrderState::AlreadyEnded(_) => {}
             }
+        }
+    }
+
+    /// Whether `broker` gets orders by hand through the host's node.
+    pub(super) fn reach(&self, graph: &Graph, broker: NodeId) -> Result<(), HandOrderError> {
+        BrokerPorts::of(graph, broker)?;
+        self.node_of(graph, broker).map(|_| ())
+    }
+
+    /// The wall clock's time, in nanoseconds since 1970.
+    pub(super) fn wall(&self) -> i64 {
+        (self.clock)()
+    }
+
+    /// Counts how long `request` waits from `asked` on, if that is earlier.
+    pub(super) fn asked_at(&mut self, request: HandOrderRequest, asked: i64) {
+        if let Some(request) = self.requests.get_mut(&request) {
+            request.asked = request.asked.min(asked);
+        }
+    }
+
+    /// Ends `request` for the reason `why` if it still waits for its broker.
+    pub(super) fn end_waiting(&mut self, request: HandOrderRequest, why: HandOrderError) {
+        if let Some(request) = self.requests.get_mut(&request)
+            && request.state == HandOrderState::Waiting
+        {
+            request.state = HandOrderState::NotSent(why);
         }
     }
 
@@ -614,7 +642,7 @@ impl Host {
 
     /// Asks `broker` for `order` as [`order_by_hand`](Self::order_by_hand) says, and does with a
     /// stop what `stops` says.
-    fn request_by_hand(
+    pub(super) fn request_by_hand(
         &mut self,
         broker: NodeId,
         order: HandOrder,
@@ -935,4 +963,4 @@ fn rows_of(
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
