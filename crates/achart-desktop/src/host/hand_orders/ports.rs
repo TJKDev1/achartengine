@@ -1,12 +1,15 @@
-//! A broker's ports for orders placed by hand, and what the host can check of an order with them.
+//! A broker's ports for orders placed by hand, and what it says on them.
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use achart_abi::tags::{LIVE_ORDERS_BY_HAND, ORDERS_BY_HAND};
 use achart_core::{
-    ColumnValues, Dataset, Edge, Graph, InputPort, NodeId, OutputPort, Schema, Timestamp,
+    ColumnValues, Dataset, Edge, Graph, InputPort, NodeId, OutputPort, OutputVersion, Schema,
+    Timestamp,
 };
-use achart_host::{HAND_ORDERS_KIND, NewOrder};
+use achart_host::HAND_ORDERS_KIND;
 
-use super::{HandOrder, HandOrderError, OrderName};
+use super::{HandOrderError, OrderName};
 
 /// The input of `broker` that takes orders by hand on paper.
 pub(super) fn hand_input(graph: &Graph, broker: NodeId) -> Result<InputPort, HandOrderError> {
@@ -41,11 +44,6 @@ pub(super) fn feeding_node(graph: &Graph, input: InputPort) -> Result<NodeId, Ha
         return Err(HandOrderError::FeedsOthers);
     }
     Ok(node)
-}
-
-/// The host's node that feeds `broker` its orders by hand, and nothing else.
-pub(super) fn host_node(graph: &Graph, broker: NodeId) -> Result<NodeId, HandOrderError> {
-    feeding_node(graph, hand_input(graph, broker)?)
 }
 
 /// A broker's outputs that concern orders placed by hand (ADR 0105), from
@@ -93,133 +91,62 @@ impl BrokerPorts {
         }
     }
 
-    /// Checks everything the host can say about `order` without knowing the market. The position the
-    /// broker gives counts only if `is_position_known`.
+    /// The orders that rest at the broker, as it said last.
     ///
-    /// A new order is a stop only if it says so with `closes`, since only then does it protect the
-    /// position for sure. An old one counts as a stop as soon as it might protect it.
-    pub(super) fn check(
-        &self,
-        graph: &Graph,
-        order: HandOrder,
-        is_position_known: bool,
-    ) -> Result<(), HandOrderError> {
-        match order {
-            HandOrder::Place(new) => check_new(new),
-            HandOrder::Replace { order, with } => {
-                check_new(with)?;
-                if order.strategy {
-                    return Err(HandOrderError::StrategyOrder);
-                }
-                let stays_a_stop = with.closes && with.stop.is_some();
-                if self.is_stop(graph, order, is_position_known)? && !stays_a_stop {
-                    return Err(HandOrderError::ReplacesStop);
-                }
-                Ok(())
-            }
-            HandOrder::Cancel(order) if self.is_stop(graph, order, is_position_known)? => {
-                Err(HandOrderError::CancelsStop)
-            }
-            HandOrder::Cancel(_) => Ok(()),
-        }
+    /// # Errors
+    ///
+    /// [`HandOrderError::NotReady`] while it hasn't said.
+    pub(super) fn open<'a>(&self, graph: &'a Graph) -> Result<&'a Dataset, HandOrderError> {
+        graph
+            .output(self.open_orders)
+            .ok_or(HandOrderError::NotReady)
     }
 
-    /// Whether the resting order `name` protects the position, or may do so: it has a stop price and
-    /// would make the position smaller, whether or not the broker marks it as closing. If the position
-    /// isn't known, every order with a stop price counts, and so does what the host can't read.
-    fn is_stop(
-        &self,
-        graph: &Graph,
-        name: OrderName,
-        is_position_known: bool,
-    ) -> Result<bool, HandOrderError> {
-        let open = graph
-            .output(self.open_orders)
-            .ok_or(HandOrderError::NotReady)?;
-        let row = open_row(open, name)?.ok_or(HandOrderError::UnknownOrder)?;
-        let Some(stop) = open.column("stop") else {
-            return Ok(true);
-        };
-        if !stop.is_valid(row) {
-            return Ok(false);
-        }
-        if flag(open, "closes", row) != Some(false) {
-            return Ok(true);
-        }
-        let position = self
-            .positions
-            .filter(|_| is_position_known)
-            .and_then(|port| graph.output(port))
-            .and_then(|rows| number(rows, "position", rows.row_count().checked_sub(1)?));
-        Ok(match (position, number(open, "remaining", row)) {
-            (Some(position), Some(size)) if position.is_finite() && size.is_finite() => {
-                position * size < 0.0
-            }
-            _ => true,
-        })
+    /// What the account holds, or `None` if the broker doesn't say.
+    pub(super) fn held(&self, graph: &Graph) -> Option<f64> {
+        let rows = graph.output(self.positions?)?;
+        number(rows, "position", rows.row_count().checked_sub(1)?)
     }
 
-    /// Whether the broker has said something about `order`, which went out under `name`. A cancel is
-    /// answered once its order no longer rests.
-    pub(super) fn has_answered(&self, graph: &Graph, order: HandOrder, name: OrderName) -> bool {
-        let rests = graph
-            .output(self.open_orders)
-            .and_then(|open| Some(open_row(open, name).ok()?.is_some()));
-        if matches!(order, HandOrder::Cancel(_)) {
-            return rests == Some(false);
+    /// Which `open_orders` and `hand_fills` these are now.
+    pub(super) fn versions(&self, graph: &Graph) -> [Option<OutputVersion>; 2] {
+        [self.open_orders, self.hand_fills].map(|port| graph.output_version(port))
+    }
+
+    /// Reads what the broker says about the orders in `names`, in one pass over its rows.
+    pub(super) fn news(&self, graph: &Graph, names: &BTreeSet<OrderName>) -> News {
+        let open = self.open(graph).and_then(|open| rows_of(open, names));
+        let resting = open.ok().map(|rows| rows.into_keys().collect());
+        let answers = graph.output(self.hand_fills);
+        let answers = answers.and_then(|rows| named(rows, "order"));
+        let by_hand = answers
+            .into_iter()
+            .flatten()
+            .map(|(_, (time, id))| OrderName {
+                strategy: false,
+                time,
+                id,
+            });
+        News {
+            resting,
+            answered: by_hand.filter(|name| names.contains(name)).collect(),
         }
-        let mentioned = graph
-            .output(self.hand_fills)
-            .and_then(|rows| rows_named(rows, "order", (name.time, name.id)))
-            .is_some_and(|mut rows| rows.next().is_some());
-        rests == Some(true) || mentioned
     }
 }
 
-/// Checks the numbers of `order`: each is finite, it has a size, and its stop and target are on the
-/// right side of its own prices.
-pub(super) fn check_new(order: NewOrder) -> Result<(), HandOrderError> {
-    let NewOrder {
-        quantity,
-        limit,
-        stop,
-        closes,
-        stop_loss,
-        take_profit,
-        ..
-    } = order;
-    let prices = [limit, stop, stop_loss, take_profit];
-    if !quantity.is_finite() || !prices.iter().flatten().all(|price| price.is_finite()) {
-        return Err(HandOrderError::NotANumber);
-    }
-    if quantity == 0.0 {
-        return Err(HandOrderError::NoSize);
-    }
-    if closes && stop_loss.is_some() {
-        return Err(HandOrderError::StopLossOnClosing);
-    }
-    if closes && take_profit.is_some() && stop.is_none() {
-        return Err(HandOrderError::TargetOnClosing);
-    }
-    let own = [limit, stop];
-    let above = |price: f64| own.iter().flatten().all(|&own| price > own);
-    let below = |price: f64| own.iter().flatten().all(|&own| price < own);
-    // What a buy bought is sold at a gain above its price. The target beside a stop is that of the
-    // position the stop closes: a stop that sells has it above.
-    let gains_above = (quantity > 0.0) != closes;
-    let is_right = |price: Option<f64>, wants_above: bool| {
-        price.is_none_or(|price| {
-            if wants_above {
-                above(price)
-            } else {
-                below(price)
-            }
-        })
-    };
-    if is_right(take_profit, gains_above) && is_right(stop_loss, !gains_above) {
-        Ok(())
-    } else {
-        Err(HandOrderError::WrongSide)
+/// What a broker says about some orders.
+pub(super) struct News {
+    /// Those that rest, or `None` if the list can't be read.
+    pub(super) resting: Option<BTreeSet<OrderName>>,
+    /// Those by hand that it has said something about in [`BrokerPorts::hand_fills`].
+    pub(super) answered: BTreeSet<OrderName>,
+}
+
+impl News {
+    /// Whether the broker has said something about the order by hand `name`.
+    pub(super) fn mentions(&self, name: OrderName) -> bool {
+        let rests = self.resting.as_ref().is_some_and(|all| all.contains(&name));
+        rests || self.answered.contains(&name)
     }
 }
 
@@ -229,30 +156,43 @@ pub(super) fn check_new(order: NewOrder) -> Result<(), HandOrderError> {
 ///
 /// [`HandOrderError::NotReady`] if the rows can't be read, so that nobody takes the order for ended.
 pub(super) fn open_row(open: &Dataset, name: OrderName) -> Result<Option<usize>, HandOrderError> {
-    let rows = rows_named(open, "time", (name.time, name.id)).ok_or(HandOrderError::NotReady)?;
-    for row in rows {
-        match flag(open, "strategy", row) {
-            Some(strategy) if strategy == name.strategy => return Ok(Some(row)),
-            Some(_) => {}
-            None => return Err(HandOrderError::NotReady),
-        }
-    }
-    Ok(None)
+    Ok(rows_of(open, &BTreeSet::from([name]))?.remove(&name))
 }
 
-/// The rows of `rows` about the order of `time` and `id`, whose time is in the column `time_column`.
-/// `None` if the columns can't be read.
-fn rows_named<'a>(
+/// The row of each order in `names` that `open` lists. Errors as [`open_row`] does.
+fn rows_of(
+    open: &Dataset,
+    names: &BTreeSet<OrderName>,
+) -> Result<BTreeMap<OrderName, usize>, HandOrderError> {
+    let mut found = BTreeMap::new();
+    for (row, (time, id)) in named(open, "time").ok_or(HandOrderError::NotReady)? {
+        let name = |strategy| OrderName { strategy, time, id };
+        if ![false, true]
+            .map(name)
+            .iter()
+            .any(|name| names.contains(name))
+        {
+            continue;
+        }
+        let strategy = flag(open, "strategy", row).ok_or(HandOrderError::NotReady)?;
+        if names.contains(&name(strategy)) {
+            found.insert(name(strategy), row);
+        }
+    }
+    Ok(found)
+}
+
+/// Each row of `rows` with the time, from the column `time_column`, and the id of the order it is
+/// about. `None` if the columns can't be read.
+fn named<'a>(
     rows: &'a Dataset,
     time_column: &str,
-    (time, id): (Timestamp, i64),
-) -> Option<impl Iterator<Item = usize> + 'a> {
+) -> Option<impl Iterator<Item = (usize, (Timestamp, i64))> + 'a> {
     let placed = times(rows, time_column)?;
     let ColumnValues::I64(ids) = &rows.column("id")?.values else {
         return None;
     };
-    let same = placed.iter().zip(ids).enumerate();
-    Some(same.filter_map(move |(row, (&at, &own))| (at == time && own == id).then_some(row)))
+    Some(placed.iter().copied().zip(ids.iter().copied()).enumerate())
 }
 
 pub(super) fn times<'a>(rows: &'a Dataset, name: &str) -> Option<&'a [Timestamp]> {

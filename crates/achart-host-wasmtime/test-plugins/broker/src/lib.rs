@@ -7,7 +7,11 @@
 //!   `fills`, `hand_fills`, `open_orders` and `positions`. A market order fills at the last close, and
 //!   any other rests until it's cancelled or replaced. It keeps its orders and its position while it
 //!   lives, also when it starts over. It fails when a new bar has a close below 0.
-//! - `mute`: the same, but it says nothing about any order while the last close is below 1000.
+//! - `mute`: the same, but while the last close is below 1000 it says nothing new about any order: its
+//!   `open_orders` stays as it was, and the news waits.
+//! - `keeper`: the same as `paper`, but it keeps an account, as a broker with a store does. It reads it
+//!   at the first close of 1000 or more, and sends nothing on `hand_fills`, `open_orders` and
+//!   `positions` until then. In the account rests a buy by hand for 1 at 90, placed at 1 s with id 0.
 //! - `live`: the same as `paper`, but its input for orders by hand asks for those of a live broker.
 //! - `greedy`: the same as `paper`, but its input for orders by hand asks for a column `margin` too.
 //! - `forger`: it has an output for orders by hand with both of their tags, and an optional input that
@@ -18,6 +22,8 @@ use achart_sdk::core::{
     Schema, Timestamp, Validity,
 };
 use achart_sdk::{Setting, Settings};
+
+use std::mem;
 
 const BY_HAND: &str = "orders-by-hand";
 const LIVE_BY_HAND: &str = "orders-by-hand-live";
@@ -81,6 +87,12 @@ struct Broker {
     close: f64,
     position: f64,
     resting: Vec<Resting>,
+    /// The orders in the last `open_orders`.
+    told: Vec<Resting>,
+    /// The news about orders by hand that it hasn't told yet.
+    untold: Vec<News>,
+    /// Whether it still has to read its account.
+    unread: bool,
 }
 
 impl Broker {
@@ -108,7 +120,13 @@ impl Broker {
             let strategy = from_strategy || flag_at(rows, "strategy", row);
             let at = self.find(strategy, placed, id)?;
             self.resting.remove(at);
-            return None;
+            return (!strategy).then_some(News {
+                order: placed,
+                id,
+                filled: 0.0,
+                price: self.close,
+                remaining: 0.0,
+            });
         }
         if let Some(placed) = time_at(rows, "replaces", row) {
             let at = self.find(from_strategy, placed, id)?;
@@ -150,9 +168,26 @@ impl Broker {
             .position(|order| (order.strategy, order.time, order.id) == (strategy, time, id))
     }
 
+    /// Reads the account, which a real broker keeps in the store.
+    fn read_account(&mut self) {
+        self.unread = false;
+        self.resting.push(Resting {
+            strategy: false,
+            time: Timestamp(1_000_000_000),
+            id: 0,
+            quantity: 1.0,
+            limit: Some(90.0),
+            stop: None,
+            closes: false,
+        });
+    }
+
     fn open_orders(&mut self) -> Result<Dataset, NodeError> {
-        self.resting.sort_by_key(|order| (order.time, order.id));
-        let orders: &[Resting] = if self.is_silent() { &[] } else { &self.resting };
+        if !self.is_silent() {
+            self.resting.sort_by_key(|order| (order.time, order.id));
+            self.told.clone_from(&self.resting);
+        }
+        let orders = &self.told;
         let bools =
             |read: fn(&Resting) -> bool| ColumnValues::Bool(orders.iter().map(read).collect());
         dataset(vec![
@@ -237,32 +272,49 @@ impl Node for Broker {
         if has_new && self.close < 0.0 {
             return Err(node_error("a close below 0"));
         }
-        let (mut fills, mut hand_fills) = (self.take(strategy, true), self.take(hand, false));
+        let mut fills = self.take(strategy, true);
+        let news = self.take(hand, false);
+        self.untold.extend(news);
         if self.is_silent() {
             fills.clear();
-            hand_fills.clear();
         }
         // No row is dated before the last one, also when the clock goes back.
         self.last = self.last.max(context.now());
         let now = self.last;
         let over = context.starting_over();
-        let log = |rows| {
-            if over {
-                Change::Reset(rows)
-            } else {
-                Change::Append(rows)
-            }
+        let has_read = self.unread && self.close >= 1000.0;
+        if has_read {
+            self.read_account();
+        }
+        let fills = vec![log(over, news_rows(now, &fills)?)];
+        if self.unread {
+            return Ok(vec![fills, Vec::new(), Vec::new(), Vec::new()]);
+        }
+        let hand_fills = if self.is_silent() {
+            Vec::new()
+        } else {
+            mem::take(&mut self.untold)
         };
+        let over = over || has_read;
         let position = dataset(vec![
             Column::new("time", times([now].into_iter())),
             Column::new("position", numbers([self.position].into_iter())),
         ])?;
         Ok(vec![
-            vec![log(news_rows(now, &fills)?)],
-            vec![log(news_rows(now, &hand_fills)?)],
+            fills,
+            vec![log(over, news_rows(now, &hand_fills)?)],
             vec![Change::Reset(self.open_orders()?)],
-            vec![log(position)],
+            vec![log(over, position)],
         ])
+    }
+}
+
+/// The change that adds `rows` to a log, or starts it again with them.
+fn log(starts: bool, rows: Dataset) -> Change {
+    if starts {
+        Change::Reset(rows)
+    } else {
+        Change::Append(rows)
     }
 }
 
@@ -440,7 +492,7 @@ fn broker(settings: &Settings) -> Result<Kind, String> {
         Some(_) => return Err("kind is a str".into()),
     };
     let (hand_tag, mute) = match kind {
-        "paper" | "greedy" => (BY_HAND, false),
+        "paper" | "greedy" | "keeper" => (BY_HAND, false),
         "mute" => (BY_HAND, true),
         "live" => (LIVE_BY_HAND, false),
         "forger" => return Ok(Kind::Forger(Forger)),
@@ -454,6 +506,9 @@ fn broker(settings: &Settings) -> Result<Kind, String> {
         close: 0.0,
         position: 0.0,
         resting: Vec::new(),
+        told: Vec::new(),
+        untold: Vec::new(),
+        unread: kind == "keeper",
     }))
 }
 

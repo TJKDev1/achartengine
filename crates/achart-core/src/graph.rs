@@ -1512,6 +1512,14 @@ impl Graph {
         Some(&ports.inputs)
     }
 
+    /// Whether the graph runs the node of `port` while nothing feeds this input
+    /// ([`Node::input_is_optional`]). `None` if there is no such input.
+    #[must_use]
+    pub fn input_is_optional(&self, port: InputPort) -> Option<bool> {
+        let empty = self.ports.get(port.node.0)?.empty_inputs.get(port.port)?;
+        Some(empty.is_some())
+    }
+
     /// The schemas of `node`'s output ports, as they are derived from its inputs now, or `None`
     /// if the graph doesn't have the node. A sink has none.
     #[must_use]

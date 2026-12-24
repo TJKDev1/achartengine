@@ -19,8 +19,8 @@ pub enum HandOrderError {
     NotConnected,
     /// The host's node feeds something besides its broker, which would get the user's orders too.
     FeedsOthers,
-    /// The broker hasn't run yet, as while its bars haven't come, or the orders that rest at it can't
-    /// be read.
+    /// The broker hasn't run yet, as while its bars haven't come, it hasn't read its account, or the
+    /// orders that rest at it can't be read.
     NotReady,
     /// The size or a price isn't a finite number.
     NotANumber,
@@ -47,6 +47,9 @@ pub enum HandOrderError {
     TooLate,
     /// The broker was removed, or its workspace closed, before the order went out.
     BrokerGone,
+    /// The broker or what feeds it was changed before the order went out, so it might have reached
+    /// another account or market. Only a change of the broker itself ends a cancel.
+    BrokerChanged,
 }
 
 impl fmt::Display for HandOrderError {
@@ -76,6 +79,7 @@ impl fmt::Display for HandOrderError {
             Self::TooManyWaiting => "too many orders wait for the broker",
             Self::TooLate => "the broker couldn't take the order in time",
             Self::BrokerGone => "the broker is gone",
+            Self::BrokerChanged => "the broker was changed before the order went out",
         })
     }
 }

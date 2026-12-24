@@ -228,6 +228,8 @@ impl Host {
     /// links of its nodes. Returns what [`Graph::load`] couldn't build, connect and place, and
     /// why it dropped the undo history, if it did.
     pub(crate) fn run_loaded(&mut self, saved: &SavedGraph) -> Result<LoadReport, LoadError> {
+        // A node of the new graph may have the id of one that still runs in the old one.
+        let hand_orders = Outboxes::default();
         let mut factory = Factory {
             runtime: &self.runtime,
             plugins: &self.plugins,
@@ -240,7 +242,7 @@ impl Host {
             failed: Vec::new(),
             measurer: self.measurer.as_ref(),
             clipboard: &self.clipboard,
-            hand_orders: self.hand_orders.outboxes(),
+            hand_orders: &hand_orders,
             built: Vec::new(),
         };
         let loaded = Graph::load(saved, &mut factory)?;
@@ -259,7 +261,7 @@ impl Host {
         // The old graph's nodes are gone, and a new node may have an old one's id.
         self.links.clear();
         self.panel_data.clear();
-        self.hand_orders.forget_graph();
+        self.hand_orders.start_graph(hand_orders);
         keep_links(&mut self.links, built);
         keep_unbuilt_stops(&loaded.unbuilt, failed);
         Ok(LoadReport {

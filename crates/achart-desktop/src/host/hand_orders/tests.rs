@@ -6,16 +6,17 @@ use std::rc::Rc;
 
 use achart_abi::{Settings, SettingsCodec as _};
 use achart_core::{
-    Change, ChartId, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Input, Node,
-    NodeDescription, NodeError, NodeId, Owner, Schema, Timestamp, Validity,
+    Change, ChartId, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Input,
+    InputPort, Node, NodeDescription, NodeError, NodeId, Owner, Schema, Timestamp, Validity,
 };
 use achart_draw::theme::About;
-use achart_host::{HAND_ORDERS_KIND, read_manifest};
+use achart_host::{HandOrdersNode, HandOrdersOutbox, read_manifest};
 
-use super::ports::{check_new, flag, number, open_row, times};
+use super::check::{Position, Resting, check_new};
+use super::ports::{flag, number, open_row, times};
 use super::{
     HandOrder, HandOrderError, HandOrderRequest, HandOrderState, MAX_REMEMBERED, MAX_WAITING,
-    NewOrder, OrderName,
+    NewOrder, OrderName, node_description,
 };
 use crate::host::tests::{host, wasm};
 use crate::tests::empty_folder;
@@ -46,6 +47,23 @@ const STOP: NewOrder = NewOrder {
 struct Bars {
     close: Rc<Cell<f64>>,
     last: Timestamp,
+}
+
+impl Bars {
+    fn new(close: &Rc<Cell<f64>>) -> Self {
+        Self {
+            close: Rc::clone(close),
+            last: Timestamp(0),
+        }
+    }
+}
+
+fn bars_description() -> NodeDescription {
+    NodeDescription {
+        kind: "bars".into(),
+        settings: Vec::new(),
+        settings_version: 0,
+    }
 }
 
 impl Node for Bars {
@@ -88,6 +106,28 @@ impl Node for Bars {
     }
 }
 
+/// Passes on what it reads.
+#[derive(Debug)]
+struct Relay;
+
+impl Node for Relay {
+    fn inputs(&self) -> Vec<Schema> {
+        Bars::new(&Rc::default()).outputs()
+    }
+
+    fn outputs(&self) -> Vec<Schema> {
+        self.inputs()
+    }
+
+    fn update(
+        &mut self,
+        _: &mut Context<'_>,
+        inputs: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        Ok(inputs.iter().map(|input| input.changes.to_vec()).collect())
+    }
+}
+
 /// A host with the test broker, fed by a source of bars, and the user's node for it.
 struct Desk {
     host: Host,
@@ -120,17 +160,9 @@ impl Desk {
         let manifest = read_manifest(&wasm).unwrap();
         host.load_plugin(&wasm, &manifest.permissions).unwrap();
         let close = Rc::new(Cell::new(100.0));
-        let bars = host.graph_mut().add_node(
-            Box::new(Bars {
-                close: Rc::clone(&close),
-                last: Timestamp(0),
-            }),
-            NodeDescription {
-                kind: "bars".into(),
-                settings: Vec::new(),
-                settings_version: 0,
-            },
-        );
+        let bars = host
+            .graph_mut()
+            .add_node(Box::new(Bars::new(&close)), bars_description());
         let broker = add(&mut host, kind);
         let graph = host.graph_mut();
         graph.connect(bars.output(0), broker.input(0)).unwrap();
@@ -142,6 +174,46 @@ impl Desk {
             now: 0,
             wall,
         }
+    }
+
+    /// Puts a [`Relay`] between the bars and the broker.
+    fn relay(&mut self) {
+        let description = NodeDescription {
+            kind: "relay".into(),
+            ..bars_description()
+        };
+        let (bars, broker) = (self.bars.output(0), self.broker.input(0));
+        let graph = self.host.graph_mut();
+        let relay = graph.add_node(Box::new(Relay), description);
+        graph.disconnect(broker).unwrap();
+        graph.connect(bars, relay.input(0)).unwrap();
+        graph.connect(relay.output(0), broker).unwrap();
+        self.step();
+        self.step();
+    }
+
+    /// Feeds input `to` from a new source of bars, which the desk then wakes in place of the old one.
+    fn feed_anew(&mut self, to: InputPort) {
+        let bars = Box::new(Bars::new(&self.close));
+        let graph = self.host.graph_mut();
+        self.bars = graph.add_node(bars, bars_description());
+        graph.disconnect(to).unwrap();
+        graph.connect(self.bars.output(0), to).unwrap();
+    }
+
+    /// Builds the bars again with `settings`.
+    fn rebuild_bars(&mut self, settings: Vec<u8>) {
+        let next = NodeDescription {
+            settings,
+            ..bars_description()
+        };
+        let close = Rc::clone(&self.close);
+        let mut bars = move |_: &NodeDescription| {
+            let node: Box<dyn Node> = Box::new(Bars::new(&close));
+            Ok(node)
+        };
+        let graph = self.host.graph_mut();
+        graph.replace(self.bars, next, &mut bars).unwrap();
     }
 
     /// Steps a second later, with a new bar. A broker that fails is no error here.
@@ -170,6 +242,20 @@ impl Desk {
             panic!("{:?}", self.state(request));
         };
         name
+    }
+
+    /// Places [`SELL`] or [`LIMIT`], on the side of `with`, and replaces it by `with`, about which the
+    /// broker, a mute one, says nothing. Returns the first order and the request to replace it.
+    fn moved_without_an_answer(&mut self, with: NewOrder) -> (OrderName, HandOrderRequest) {
+        self.close.set(1000.0);
+        let first = if with.quantity > 0.0 { LIMIT } else { SELL };
+        let order = self.sent(HandOrder::Place(first));
+        self.close.set(100.0);
+        self.step();
+        let request = self.ask(HandOrder::Replace { order, with }).unwrap();
+        self.step();
+        assert!(matches!(self.state(request), HandOrderState::Sent(_)));
+        (order, request)
     }
 
     fn output(&self, port: usize) -> &Dataset {
@@ -216,6 +302,16 @@ fn add(host: &mut Host, kind: &str) -> NodeId {
         YourDefaults::none(),
     )
     .unwrap()
+}
+
+/// The test broker of `kind` for `market`, a setting it ignores.
+fn description(kind: &str, market: &str) -> NodeDescription {
+    let settings = Settings::new().with("kind", kind).with("market", market);
+    NodeDescription {
+        kind: "test.broker".into(),
+        settings: settings.encode().unwrap(),
+        settings_version: 1,
+    }
 }
 
 /// An order by hand placed at step `second` with id 0.
@@ -302,9 +398,14 @@ fn a_stop_loss_and_a_target_are_on_their_sides_of_the_price() {
         limit: Some(105.0),
         ..MARKET
     };
+    let sell_now = NewOrder::market(-1.0);
     let cases = [
         (MARKET, Ok(())),
         (with(MARKET, Some(80.0), Some(120.0)), Ok(())),
+        (with(MARKET, Some(120.0), Some(80.0)), Err(WrongSide)),
+        (with(MARKET, Some(80.0), Some(80.0)), Err(WrongSide)),
+        (with(sell_now, Some(120.0), Some(80.0)), Ok(())),
+        (with(sell_now, Some(80.0), Some(120.0)), Err(WrongSide)),
         (with(LIMIT, Some(80.0), Some(120.0)), Ok(())),
         (with(LIMIT, Some(90.0), None), Err(WrongSide)),
         (with(LIMIT, None, Some(90.0)), Err(WrongSide)),
@@ -452,41 +553,6 @@ fn an_order_in_its_last_bar_goes_to_the_broker() {
 }
 
 #[test]
-fn an_order_on_its_way_makes_every_stop_price_a_stop() {
-    let mut desk = Desk::new("hand-stop-on-its-way", "paper");
-    let entry = NewOrder {
-        stop: Some(110.0),
-        ..MARKET
-    };
-    let entry = desk.sent(HandOrder::Place(entry));
-    let sell_below = NewOrder {
-        closes: false,
-        ..STOP
-    };
-    let sell_below = desk.sent(HandOrder::Place(sell_below));
-    // Without a position neither is a stop. The buy that waits will make one of them one.
-    let buy = desk.ask(HandOrder::Place(MARKET)).unwrap();
-    for order in [entry, sell_below] {
-        let cancelled = desk.ask(HandOrder::Cancel(order));
-        assert_eq!(cancelled, Err(HandOrderError::CancelsStop));
-    }
-    let limit = HandOrder::Replace {
-        order: sell_below,
-        with: LIMIT,
-    };
-    assert_eq!(desk.ask(limit), Err(HandOrderError::ReplacesStop));
-    desk.step();
-    assert!(matches!(desk.state(buy), HandOrderState::Answered(_)));
-    assert_eq!(
-        desk.ask(HandOrder::Cancel(sell_below)),
-        Err(HandOrderError::CancelsStop),
-        "it is one now"
-    );
-    // The broker has answered, so the position is known: the entry protects nothing.
-    assert_eq!(desk.sent(HandOrder::Cancel(entry)), entry);
-}
-
-#[test]
 fn an_order_asked_for_after_a_cancel_doesnt_stop_it() {
     let mut desk = Desk::new("hand-cancel-first", "paper");
     let entry = NewOrder {
@@ -503,34 +569,408 @@ fn an_order_asked_for_after_a_cancel_doesnt_stop_it() {
 }
 
 #[test]
-fn only_an_order_that_may_have_filled_makes_the_position_unknown() {
-    let mut desk = Desk::new("hand-stop-no-answer", "paper");
-    let entry = NewOrder {
+fn an_order_that_waits_never_goes_to_another_broker() {
+    type Edit = fn(&mut Desk);
+    let edits: [(&str, Edit); 6] = [
+        ("other settings", |desk| {
+            let next = description("paper", "ETH");
+            desk.host.replace(desk.broker, next).unwrap();
+        }),
+        ("an undo of its settings", |desk| {
+            let _walked = desk.host.undo().unwrap();
+        }),
+        ("other bars", |desk| desk.feed_anew(desk.broker.input(0))),
+        ("the bars' own settings", |desk| desk.rebuild_bars(vec![1])),
+        ("a node further up", |desk| {
+            let wires = desk.host.graph().connections(desk.broker);
+            let relay = wires.iter().find(|wire| wire.to == desk.broker.input(0));
+            desk.feed_anew(relay.unwrap().from.node.input(0));
+        }),
+        ("no bars", |desk| {
+            let bars = desk.broker.input(0);
+            desk.host.graph_mut().disconnect(bars).unwrap();
+        }),
+    ];
+    for (about, edit) in edits {
+        let mut desk = Desk::new("hand-other-broker", "paper");
+        desk.relay();
+        desk.host
+            .replace(desk.broker, description("paper", "BTC"))
+            .unwrap();
+        desk.step();
+        desk.step();
+        let order = desk.ask(HandOrder::Place(MARKET)).unwrap();
+        edit(&mut desk);
+        desk.step();
+        let changed = HandOrderState::NotSent(HandOrderError::BrokerChanged);
+        assert_eq!(desk.state(order), changed, "{about}");
+        for _ in 0..3 {
+            desk.step();
+        }
+        assert_eq!(desk.written(), [0; 0], "{about}");
+    }
+}
+
+#[test]
+fn a_cancel_that_waits_ends_only_if_the_broker_itself_changed() {
+    let mut desk = Desk::new("hand-cancel-upstream", "paper");
+    let order = desk.sent(HandOrder::Place(LIMIT));
+    let cancel = desk.ask(HandOrder::Cancel(order)).unwrap();
+    desk.feed_anew(desk.broker.input(0));
+    desk.step();
+    assert_eq!(desk.state(cancel), HandOrderState::Waiting);
+    desk.step();
+    assert_eq!(desk.state(cancel), HandOrderState::Answered(order));
+    assert_eq!(desk.open(), []);
+
+    let order = desk.sent(HandOrder::Place(LIMIT));
+    let cancel = desk.ask(HandOrder::Cancel(order)).unwrap();
+    let other = description("paper", "ETH");
+    desk.host.replace(desk.broker, other).unwrap();
+    desk.step();
+    let changed = HandOrderState::NotSent(HandOrderError::BrokerChanged);
+    assert_eq!(desk.state(cancel), changed, "maybe another account");
+}
+
+#[test]
+fn another_accounts_list_doesnt_answer_a_cancel() {
+    let mut desk = Desk::new("hand-other-list", "mute");
+    desk.close.set(1000.0);
+    let order = desk.sent(HandOrder::Place(LIMIT));
+    desk.close.set(100.0);
+    desk.step();
+    let cancel = desk.ask(HandOrder::Cancel(order)).unwrap();
+    desk.step();
+    assert_eq!(desk.state(cancel), HandOrderState::Sent(order));
+    let other = description("paper", "ETH");
+    desk.host.replace(desk.broker, other).unwrap();
+    for _ in 0..3 {
+        desk.step();
+    }
+    assert_eq!(desk.open(), [], "the order isn't in this account");
+    assert_eq!(desk.state(cancel), HandOrderState::Unknown(order));
+}
+
+#[test]
+fn a_broker_that_hasnt_read_its_account_ends_nothing() {
+    let mut desk = Desk::new("hand-keeper", "keeper");
+    let unread = Err(HandOrderError::NotReady);
+    assert_eq!(desk.ask(HandOrder::Place(LIMIT)), unread);
+    assert_eq!(desk.ask(HandOrder::Cancel(by_hand(1))), unread);
+    desk.close.set(1000.0);
+    desk.step();
+    assert_eq!(desk.open(), [by_hand(1)], "from the account");
+    // An order whose answer is lost, and requests that wait for the broker as it is built again.
+    desk.close.set(-1.0);
+    let lost = desk.ask(HandOrder::Place(LIMIT)).unwrap();
+    desk.step();
+    let HandOrderState::Unknown(name) = desk.state(lost) else {
+        panic!("{:?}", desk.state(lost));
+    };
+    desk.close.set(100.0);
+    let cancel = desk.ask(HandOrder::Cancel(by_hand(1))).unwrap();
+    let order = desk.ask(HandOrder::Place(MARKET)).unwrap();
+    desk.host.restart(desk.broker).unwrap();
+    for second in 1..=10 {
+        desk.step();
+        assert_eq!(desk.state(cancel), HandOrderState::Waiting, "{second}");
+        assert_eq!(desk.state(order), HandOrderState::Waiting, "{second}");
+        assert_eq!(desk.state(lost), HandOrderState::Unknown(name));
+        for port in 1..4 {
+            let output = desk.broker.output(port);
+            assert!(desk.host.graph().output(output).is_none(), "{port}");
+        }
+    }
+    desk.step();
+    let too_late = HandOrderState::NotSent(HandOrderError::TooLate);
+    assert_eq!(desk.state(order), too_late);
+    desk.close.set(1000.0);
+    desk.step();
+    assert_eq!(desk.open(), [by_hand(1)], "it has read the account again");
+    desk.step();
+    assert_eq!(desk.state(cancel), HandOrderState::Answered(by_hand(1)));
+    assert_eq!(desk.open(), []);
+}
+
+#[test]
+fn a_cancel_of_an_order_that_was_just_moved_takes_both() {
+    let moved = NewOrder {
+        limit: Some(91.0),
+        ..LIMIT
+    };
+    // The replacement still waits.
+    let mut desk = Desk::new("hand-moved-waits", "paper");
+    let order = desk.sent(HandOrder::Place(LIMIT));
+    let replace = HandOrder::Replace { order, with: moved };
+    let replacement = desk.ask(replace).unwrap();
+    let cancel = desk.ask(HandOrder::Cancel(order)).unwrap();
+    assert_eq!(desk.state(replacement), HandOrderState::Withdrawn);
+    desk.step();
+    assert_eq!(desk.state(cancel), HandOrderState::Answered(order));
+    assert_eq!(desk.open(), []);
+
+    // It went out, and the broker says nothing yet.
+    let mut desk = Desk::new("hand-moved-sent", "mute");
+    let (order, replacement) = desk.moved_without_an_answer(moved);
+    let cancel = desk.ask(HandOrder::Cancel(order)).unwrap();
+    desk.step();
+    assert_eq!(desk.state(cancel), HandOrderState::Sent(order));
+    assert_eq!(desk.open(), [order], "the broker's last word");
+    desk.close.set(1000.0);
+    desk.step();
+    assert!(matches!(
+        desk.state(replacement),
+        HandOrderState::Answered(_)
+    ));
+    assert_eq!(desk.state(cancel), HandOrderState::Answered(order));
+    assert_eq!(desk.open(), [], "neither is left");
+}
+
+#[test]
+fn a_cancel_takes_a_replacement_whose_answer_was_lost() {
+    let mut desk = Desk::new("hand-moved-lost", "mute");
+    let (order, replacement) = desk.moved_without_an_answer(NewOrder {
+        limit: Some(91.0),
+        ..LIMIT
+    });
+    let cancel = desk.ask(HandOrder::Cancel(order)).unwrap();
+    desk.host.graph_mut().wake(desk.broker);
+    desk.rebuild_bars(Vec::new());
+    desk.close.set(1000.0);
+    desk.step();
+    assert!(
+        matches!(desk.state(replacement), HandOrderState::Answered(_)),
+        "it had reached the broker"
+    );
+    assert_eq!(desk.open().len(), 1, "the replacement");
+    assert_eq!(desk.state(cancel), HandOrderState::Waiting);
+    desk.step();
+    assert_eq!(desk.state(cancel), HandOrderState::Answered(order));
+    assert_eq!(desk.open(), []);
+}
+
+#[test]
+fn a_stop_that_may_rest_after_all_stays_when_the_old_order_is_cancelled() {
+    let mut desk = Desk::new("hand-moved-to-lost-stop", "mute");
+    let (order, replacement) = desk.moved_without_an_answer(STOP);
+    desk.rebuild_bars(Vec::new());
+    desk.step();
+    let HandOrderState::Unknown(stop) = desk.state(replacement) else {
+        panic!("{:?}", desk.state(replacement));
+    };
+    let cancel = desk.ask(HandOrder::Cancel(order)).unwrap();
+    desk.step();
+    assert_eq!(desk.state(cancel), HandOrderState::Sent(order));
+    desk.close.set(1000.0);
+    desk.step();
+    assert_eq!(desk.state(cancel), HandOrderState::Answered(order));
+    assert_eq!(desk.open(), [stop]);
+}
+
+#[test]
+fn an_order_that_went_out_can_be_cancelled_before_the_broker_lists_it() {
+    let mut desk = Desk::new("hand-cancel-sent", "mute");
+    let order = desk.ask(HandOrder::Place(LIMIT)).unwrap();
+    desk.step();
+    let HandOrderState::Sent(name) = desk.state(order) else {
+        panic!("{:?}", desk.state(order));
+    };
+    let cancel = desk.ask(HandOrder::Cancel(name)).unwrap();
+    desk.step();
+    assert_eq!(
+        desk.state(cancel),
+        HandOrderState::Sent(name),
+        "an order that isn't listed yet hasn't ended"
+    );
+    desk.close.set(1000.0);
+    desk.step();
+    assert_eq!(desk.state(cancel), HandOrderState::Answered(name));
+    assert_eq!(desk.open(), []);
+}
+
+#[test]
+fn a_cancel_of_an_order_nobody_knows_of_never_says_it_ended() {
+    let mut desk = Desk::new("hand-cancel-lost", "mute");
+    let order = desk.ask(HandOrder::Place(LIMIT)).unwrap();
+    desk.step();
+    let HandOrderState::Sent(name) = desk.state(order) else {
+        panic!("{:?}", desk.state(order));
+    };
+    let cancel = desk.ask(HandOrder::Cancel(name)).unwrap();
+    desk.rebuild_bars(Vec::new());
+    desk.step();
+    desk.step();
+    assert_eq!(desk.state(order), HandOrderState::Unknown(name));
+    let unknown = HandOrderError::UnknownOrder;
+    assert_eq!(desk.state(cancel), HandOrderState::NotSent(unknown));
+    assert_eq!(desk.ask(HandOrder::Cancel(name)), Err(unknown));
+}
+
+#[test]
+fn a_node_the_host_didnt_build_gets_no_orders() {
+    let mut desk = Desk::without_node("hand-not-the-hosts", "paper");
+    let node = Box::new(HandOrdersNode::on_paper(HandOrdersOutbox::default()));
+    let graph = desk.host.graph_mut();
+    let node = graph.add_node(node, node_description());
+    graph.connect(node.output(0), desk.broker.input(2)).unwrap();
+    desk.step();
+    desk.step();
+    let refused = HandOrderError::InputTaken;
+    assert_eq!(desk.ask(HandOrder::Place(MARKET)), Err(refused));
+    assert_eq!(desk.host.connect_hand_orders(desk.broker), Err(refused));
+}
+
+#[test]
+fn an_order_moved_to_a_stop_is_not_cancelled_without_asking() {
+    let refused = Err(HandOrderError::CancelsStop);
+    let mut desk = Desk::new("hand-moved-to-stop", "paper");
+    let order = desk.sent(HandOrder::Place(SELL));
+    let replace = HandOrder::Replace { order, with: STOP };
+    let replacement = desk.ask(replace).unwrap();
+    assert_eq!(desk.ask(HandOrder::Cancel(order)), refused);
+    assert_eq!(
+        desk.state(replacement),
+        HandOrderState::Waiting,
+        "a refused cancel takes nothing back"
+    );
+    let mut desk = Desk::new("hand-moved-to-stop-sent", "mute");
+    let (order, _) = desk.moved_without_an_answer(STOP);
+    assert_eq!(desk.ask(HandOrder::Cancel(order)), refused);
+}
+
+#[test]
+fn a_buy_on_its_way_makes_a_sell_stop_protect() {
+    let mut desk = Desk::new("hand-stop-on-its-way", "paper");
+    let sell_below = NewOrder {
+        closes: false,
+        ..STOP
+    };
+    let buy_above = NewOrder {
         stop: Some(110.0),
         ..MARKET
     };
-    let entry = desk.sent(HandOrder::Place(entry));
+    let sell_below = desk.sent(HandOrder::Place(sell_below));
+    let buy_above = desk.sent(HandOrder::Place(buy_above));
+    let buy = desk.ask(HandOrder::Place(MARKET)).unwrap();
+    let refused = Err(HandOrderError::CancelsStop);
+    assert_eq!(desk.ask(HandOrder::Cancel(sell_below)), refused);
+    let limit = HandOrder::Replace {
+        order: sell_below,
+        with: LIMIT,
+    };
+    assert_eq!(desk.ask(limit), Err(HandOrderError::ReplacesStop));
+    // The other one trades the same way as the buy, so it protects nothing.
+    let cancel = desk.ask(HandOrder::Cancel(buy_above)).unwrap();
+    desk.step();
+    assert!(matches!(desk.state(buy), HandOrderState::Answered(_)));
+    assert_eq!(desk.state(cancel), HandOrderState::Answered(buy_above));
+    assert_eq!(desk.ask(HandOrder::Cancel(sell_below)), refused);
+}
+
+#[test]
+fn a_buy_that_went_out_makes_a_sell_stop_protect_until_the_broker_answers() {
+    let mut desk = Desk::new("hand-stop-sent", "mute");
+    desk.close.set(1000.0);
+    let stop = desk.sent(HandOrder::Place(NewOrder {
+        closes: false,
+        ..STOP
+    }));
+    desk.close.set(100.0);
+    desk.step();
+    // It rests, so the position stays 0.
+    let buy = desk.ask(HandOrder::Place(LIMIT)).unwrap();
+    desk.step();
+    assert!(matches!(desk.state(buy), HandOrderState::Sent(_)));
+    let refused = Err(HandOrderError::CancelsStop);
+    assert_eq!(desk.ask(HandOrder::Cancel(stop)), refused);
+    desk.close.set(1000.0);
+    desk.step();
+    assert!(matches!(desk.state(buy), HandOrderState::Answered(_)));
+    assert_eq!(
+        desk.sent(HandOrder::Cancel(stop)),
+        stop,
+        "it protects nothing"
+    );
+}
+
+#[test]
+fn an_order_that_was_taken_back_or_lost_holds_up_no_cancel() {
+    let mut desk = Desk::new("hand-stop-no-answer", "paper");
+    let sell_below = NewOrder {
+        closes: false,
+        ..STOP
+    };
+    let first = desk.sent(HandOrder::Place(sell_below));
+    let second = desk.sent(HandOrder::Place(sell_below));
     let taken_back = desk.ask(HandOrder::Place(MARKET)).unwrap();
     assert!(desk.host.withdraw_hand_order(taken_back));
-    let cancel = desk.ask(HandOrder::Cancel(entry)).unwrap();
-    assert!(desk.host.withdraw_hand_order(cancel));
+    assert_eq!(desk.sent(HandOrder::Cancel(first)), first);
     // The broker fails in the step that brings the buy, so nobody knows whether it took it.
     desk.close.set(-1.0);
     let buy = desk.ask(HandOrder::Place(MARKET)).unwrap();
     desk.step();
     assert!(matches!(desk.state(buy), HandOrderState::Unknown(_)));
-    let refused = Err(HandOrderError::CancelsStop);
-    assert_eq!(desk.ask(HandOrder::Cancel(entry)), refused);
-    // Once it has started over, it gives the position of its account again.
+    let cancel = desk.ask(HandOrder::Cancel(second)).unwrap();
     desk.close.set(100.0);
     desk.step();
-    assert_eq!(desk.sent(HandOrder::Cancel(entry)), entry);
+    assert_eq!(desk.state(cancel), HandOrderState::Waiting);
+    desk.step();
+    assert_eq!(desk.state(cancel), HandOrderState::Answered(second));
+}
+
+#[test]
+fn an_order_with_a_stop_price_protects_what_it_trades_against() {
+    let order = |size, closes| Resting {
+        size,
+        has_stop: true,
+        closes,
+    };
+    let sell = order(Some(-1.0), Some(false));
+    let is_stop = |order, held, on_their_way: &[f64]| {
+        let on_their_way = on_their_way.to_vec();
+        Position { held, on_their_way }.is_protected_by(order)
+    };
+    assert!(is_stop(sell, Some(1.0), &[]));
+    assert!(!is_stop(sell, Some(-1.0), &[]));
+    assert!(!is_stop(sell, Some(0.0), &[]));
+    assert!(!is_stop(sell, Some(0.0), &[-1.0]));
+    assert!(is_stop(sell, Some(0.0), &[-1.0, 1.0]), "a buy on its way");
+    let buy = order(Some(1.0), Some(false));
+    assert!(is_stop(buy, Some(-1.0), &[]));
+    assert!(!is_stop(buy, Some(1.0), &[]));
+    let tiny = order(Some(-f64::MIN_POSITIVE), Some(false));
+    assert!(is_stop(tiny, Some(f64::MIN_POSITIVE), &[]));
+    assert!(is_stop(order(Some(-1.0), Some(true)), Some(0.0), &[]));
+    let unreadable = [order(None, Some(false)), order(Some(-1.0), None)];
+    for order in unreadable {
+        assert!(is_stop(order, Some(0.0), &[]), "{order:?}");
+    }
+    for held in [None, Some(f64::NAN), Some(f64::NEG_INFINITY)] {
+        assert!(is_stop(sell, held, &[]), "{held:?}");
+    }
+    let limit = Resting {
+        has_stop: false,
+        ..order(Some(-1.0), Some(true))
+    };
+    assert!(
+        !is_stop(limit, None, &[1.0]),
+        "without a stop price it is none"
+    );
+}
+
+#[test]
+fn a_stop_that_closes_is_one_without_a_position_too() {
+    let mut desk = Desk::new("hand-stop-closes", "paper");
+    let stop = desk.sent(HandOrder::Place(STOP));
+    assert_eq!(desk.position().to_bits(), 0.0_f64.to_bits());
+    let refused = Err(HandOrderError::CancelsStop);
+    assert_eq!(desk.ask(HandOrder::Cancel(stop)), refused);
 }
 
 #[test]
 fn an_order_waits_out_a_step_in_which_the_broker_starts_over() {
     type Edit = fn(&mut Desk);
-    let edits: [(&str, Edit); 4] = [
+    let edits: [(&str, Edit); 5] = [
         ("a strategy connected", |desk| {
             let strategy = add(&mut desk.host, "forger");
             let input = desk.broker.input(1);
@@ -555,6 +995,7 @@ fn an_order_waits_out_a_step_in_which_the_broker_starts_over() {
             graph.disconnect(to).unwrap();
             graph.connect(from, to).unwrap();
         }),
+        ("the bars built again", |desk| desk.rebuild_bars(Vec::new())),
         ("the broker restarted", |desk| {
             desk.host.restart(desk.broker).unwrap();
         }),
@@ -901,29 +1342,32 @@ fn a_node_that_is_no_broker_takes_no_orders() {
 }
 
 #[test]
-fn a_workspace_opened_again_sends_nothing() {
+fn a_workspace_opened_again_forgets_the_orders_and_takes_new_ones() {
     let mut desk = Desk::new("hand-restart", "paper");
-    desk.host.graph_mut().remove(desk.bars);
-    let resting = desk.host.graph().save();
+    desk.sent(HandOrder::Place(MARKET));
     let waiting = desk.ask(HandOrder::Place(MARKET)).unwrap();
-    let report = desk.host.run_loaded(&resting).unwrap();
-    assert!(report.unbuilt.is_empty() && report.unconnected.is_empty());
+    let close = Rc::clone(&desk.close);
+    let saved = desk.host.graph().save();
+    let report = desk.host.run_loaded(&saved).unwrap();
+    // No plugin makes the test's bars, so they come back as a node of the test's again.
+    assert_eq!(report.unbuilt.len(), 1);
+    desk.bars = desk
+        .host
+        .graph_mut()
+        .add_node(Box::new(Bars::new(&close)), bars_description());
+    let (from, to) = (desk.bars.output(0), desk.broker.input(0));
+    desk.host.graph_mut().connect(from, to).unwrap();
     assert_eq!(
         desk.state(waiting),
         HandOrderState::NotSent(HandOrderError::BrokerGone)
     );
-    let hand: Vec<_> = desk
-        .host
-        .graph()
-        .descriptions()
-        .filter(|(_, description)| description.kind == HAND_ORDERS_KIND)
-        .map(|(node, _)| node)
-        .collect();
-    assert_eq!(hand.len(), 1);
-    desk.now += 1;
-    desk.host.step(Timestamp(desk.now * SECOND)).unwrap();
-    let rows = desk.host.graph().output(hand[0].output(0)).unwrap();
-    assert_eq!(rows.row_count(), 0);
+    desk.step();
+    desk.step();
+    assert_eq!(desk.written(), [0; 0], "nothing from before");
+    let name = desk.sent(HandOrder::Place(LIMIT));
+    assert_eq!(desk.open(), [name], "and a new order arrives");
+    assert_eq!(desk.sent(HandOrder::Cancel(name)), name);
+    assert_eq!(desk.open(), []);
 }
 
 #[test]
@@ -978,13 +1422,15 @@ fn a_shared_study_has_no_node_for_orders_by_hand() {
 #[test]
 fn a_broker_that_asks_for_more_columns_says_so() {
     let mut desk = Desk::without_node("hand-greedy", "greedy");
-    let nodes = |desk: &Desk| desk.host.graph().descriptions().count();
-    let before = nodes(&desk);
-    assert_eq!(
-        desk.host.connect_hand_orders(desk.broker),
-        Err(HandOrderError::OtherColumns)
-    );
-    assert_eq!(nodes(&desk), before, "and the graph is as it was");
+    for undo_limit in [1000, 0] {
+        desk.host.graph_mut().set_undo_limit(undo_limit);
+        assert_eq!(
+            desk.host.connect_hand_orders(desk.broker),
+            Err(HandOrderError::OtherColumns)
+        );
+        let nodes = desk.host.graph().descriptions().count();
+        assert_eq!(nodes, 2, "the graph is as it was");
+    }
 }
 
 #[test]
