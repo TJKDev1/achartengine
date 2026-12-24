@@ -455,10 +455,15 @@ impl Host {
     ///             let ColumnValues::F64(left) = &answers.column("remaining")?.values else {
     ///                 return None;
     ///             };
+    ///             let reason = answers.column("reason").filter(|reason| reason.is_valid(row));
+    ///             let reason = match reason.map(|reason| &reason.values) {
+    ///                 Some(ColumnValues::Str(words)) => words.get(row)?,
+    ///                 _ => "ended",
+    ///             };
     ///             match (*filled.get(row)?, *left.get(row)?) {
-    ///                 // Refused, cancelled or expired, maybe after a part has filled. The
-    ///                 // column `reason` is to say which (#1122).
-    ///                 (0.0, 0.0) => "Ended".into(),
+    ///                 // Refused, cancelled or expired, maybe after a part has filled. The app
+    ///                 // has text of its own for each word, such as "no-cash".
+    ///                 (0.0, 0.0) => format!("Over: {reason}"),
     ///                 (0.0, _) => "Resting".into(),
     ///                 (quantity, _) => format!("Filled {quantity}"),
     ///             }

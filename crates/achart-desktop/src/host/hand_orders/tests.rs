@@ -7,8 +7,9 @@ use std::rc::Rc;
 
 use achart_abi::{Settings, SettingsCodec as _};
 use achart_core::{
-    Change, ChartId, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, HostEdit,
-    Input, InputPort, Node, NodeDescription, NodeError, NodeId, Owner, Schema, Timestamp, Validity,
+    Change, ChartId, Column, ColumnSpec, ColumnType, ColumnValues, ConnectError, Context, Dataset,
+    HostEdit, Input, InputPort, Node, NodeDescription, NodeError, NodeId, Owner, Schema,
+    SchemaMismatch, Timestamp, Validity,
 };
 use achart_draw::theme::About;
 use achart_host::{HandOrdersNode, HandOrdersOutbox, read_manifest};
@@ -1683,7 +1684,7 @@ const BY_HAND: &str = "orders-by-hand";
 /// The tag for lack of which the graph refused a wire.
 #[track_caller]
 fn missing_tag(wired: Result<(), ConnectError>) -> String {
-    let Err(ConnectError::Schema {
+    let Err(ConnectError::Mismatch {
         mismatch: SchemaMismatch::MissingTag { tag },
         ..
     }) = wired
