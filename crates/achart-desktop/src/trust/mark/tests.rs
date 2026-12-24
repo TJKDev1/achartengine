@@ -97,6 +97,9 @@ fn bidi_controls_and_invisible_format_chars_are_refused() {
         ("\u{2066}", "left-to-right isolate"),
         ("\u{2069}", "pop directional isolate"),
         ("\u{feff}", "bom"),
+        ("◆\u{2800}", "symbol with the empty braille pattern"),
+        ("\u{3164}", "hangul filler"),
+        ("\u{e0041}", "tag letter"),
     ];
     for (symbol, case) in cases {
         assert_eq!(
@@ -135,6 +138,11 @@ fn joiner_and_variation_selector_only_symbols_are_refused() {
             "\u{fe0f}",
             TrustMarkError::EmptySymbol,
             "emoji variation selector alone",
+        ),
+        (
+            "\u{fe0f}◆",
+            TrustMarkError::EmptySymbol,
+            "variation selector before the symbol",
         ),
         (
             "\u{200d}\u{fe0f}",
