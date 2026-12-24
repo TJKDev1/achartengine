@@ -3,6 +3,8 @@
 - Status: accepted
 - Date: 2026-12-24
 - Issue: #1011
+- Changed on 2026-12-24, before it was built: Cancel all is the panic button and concerns every
+  account, and while the app is locked only opening orders can be cancelled
 - Work: #990, #1089, #1090, #1013, #1091, #217 and #1092, in that order
 - Amends: [ADR 0026](0026-secrets.md) (plugins no longer sign),
   [ADR 0104](0104-where-a-plugins-keys-go.md) (a key has no kind, and an exchange's keys belong to
@@ -86,8 +88,8 @@ strategy's opening orders are cancelled and the others stay.
 
 The exchange is off once every cancel is confirmed and no outcome is unknown, or once the user
 accepts what is left. Until then it is being switched off, which is saved and goes on after a
-restart. While it is off, the host uses none of its keys, and Cancel all and the panic button say
-that they don't reach it. Plugins still reach only its public endpoints. Switching it on again works
+restart. While it is off, the host uses none of its keys, and Cancel all says that it doesn't reach
+it. Plugins still reach only its public endpoints. Switching it on again works
 as a start does: nothing is armed, and opening orders a strategy left there are cancelled first.
 
 ### Plugins
@@ -270,11 +272,13 @@ screen of their own.
 | The app locks; arming goes on | cancelled, and no new ones | stay, and new ones go out | stay |
 | The app quits | cancelled before it ends | stay | stay |
 | The app crashed | cancelled first at the next start | stay | stay |
-| The panic button, which disarms every strategy | cancelled | stay | opening ones cancelled |
+| Cancel all, which disarms every strategy | cancelled | cancelled except stops | cancelled except stops |
+| Cancel all while the app is locked | cancelled | stay | opening ones cancelled |
 
 #217 asked for every order to be cancelled when arming ends. Taking away a stop would leave the
-position without protection, so closing orders stay. After disarming and after the panic button, the
-host shows each position that has no stop, offers to close it, and says what it couldn't cancel.
+position without protection, so closing orders stay. After disarming and after Cancel all, the host
+shows each position that has no stop, offers to close it unless the app is locked, and says what it
+couldn't cancel.
 
 ### Cancelling and the lock
 
@@ -291,7 +295,7 @@ or a tag, or a timer that cancels later.
 **When a cancel ends two orders.** A stop attached to an order of which nothing has filled protects
 nothing yet, so it goes with that order, without a question. If cancelling an order would end any
 other stop, the host treats both as chosen and asks first. Cancel all without Stops too keeps such
-an order and names it.
+an order and names it. While the app is locked, such an order can't be cancelled at all.
 
 **When it is done.** An order counts as cancelled once the exchange says that it has ended. Until
 then the host lists it as one that may still be there. Cancel all also takes orders whose outcome is
@@ -302,25 +306,26 @@ known.
 After it cancelled a partly filled order, the host checks that the part that filled has its stop. It
 places the stop if it is missing, unless the order had none or the user cancelled it.
 
-**Whose orders.** Cancel all takes every order in the account's market that isn't a stop, also those
-of other programs. It says how many orders the key has resting in other markets.
+**Whose orders.** Cancel all goes through every live account that is set up. On each it takes every
+order in the account's market that isn't a stop, also those of other programs. It says how many
+orders the key has resting in other markets.
 
-**While the app is locked,** the only thing the user can start that reaches the exchange is a
-cancel: of one order, or Cancel all, with or without Stops too. A cancel can't spend money or open a
-position. A strategy and the host go on cancelling as if the app weren't locked. For the user's
-cancels these rules hold then:
+**While the app is locked,** the only thing the user can start that reaches the exchange is a cancel
+of opening orders: of one, or of all with Cancel all. Such a cancel can't spend money, open a
+position or take away its protection. A strategy and the host go on cancelling as if the app weren't
+locked. For the user's cancels these rules hold then:
 
+- **Only opening orders.** Stops, targets and every other closing order stay, and so does an order
+  the host can't tell from one. Cancel all names what it left and says that the app is locked. There
+  is no Stops too.
 - **Only a cancel.** A replacement, a moved line and a close need the app unlocked.
 - **Only on the host's own controls,** by a press or a key. A panel's request is refused, and
   commands, the palette's plans and the developer channel can't cancel.
-- **A stop still asks first,** with the same question and the same rules for the press as when the
-  app is unlocked. So does an order the host can't tell from a stop.
-- **Nothing else opens.** What the host shows then is the orders and positions of the account whose
+- **Nothing else opens.** What the host shows then is the orders and positions of the accounts whose
   orders are cancelled. They lead to no setting, trading key, limit or arming, and don't unlock the
   app.
-- **The panic button works too.** It cancels opening orders and disarms, and disarming sends nothing
-  to the exchange. Locked or not, it treats opening orders that are on their way or unknown as
-  Cancel all does.
+- **Cancel all still disarms every strategy.** Disarming sends nothing to the exchange. Opening
+  orders that are on their way or unknown are taken as when the app is unlocked.
 - **The host reports it afterwards.** Once the app is unlocked, it lists what the user cancelled
   while it was locked and each position without a stop, until the user dismisses the list. The list
   is in the account's record, so a restart doesn't lose it.
@@ -343,11 +348,11 @@ code there. No plugin can add one. Every copy of the app holds the code of every
 a user who has switched it off. A broker plugin fills orders on paper only, and can't reach the
 network.
 
-Anyone at a locked computer can see the account's orders and positions, cancel the orders, stops
-among them, and disarm the strategies. They can't place or change an order, close a position, or get
-at a key. But an armed strategy may answer a cancel with a closing order of its own, a buy whose
-stop is gone can still fill, and a strategy that was disarmed no longer closes anything. That is the
-price of cancelling in a hurry without unlocking the app first.
+Anyone at a locked computer can see the accounts' orders and positions, cancel the opening orders,
+and disarm the strategies. They can't take away a stop or a target, place or change an order, close
+a position, or get at a key. But an armed strategy may answer a cancel with a closing order of its
+own, and a strategy that was disarmed no longer closes anything. That is the price of cancelling in
+a hurry without unlocking the app first.
 
 A stop without a limit, and a market order that closes, can fill at a bad price in a fast market.
 The other choice is to stay in the position.
@@ -373,5 +378,6 @@ This page is complete without #1011, which proposed 15 rules. Those about readin
 - A closing order is cut down to what may be sold, where rule 11 refused it.
 - A cancel is the host's own (12).
 - An order goes out within 10 seconds of the press, not a minute (14).
-- While the app is locked, the user can cancel and a strategy can still close (15), since a lock
-  mustn't keep the user from taking an order away, or a strategy from closing a position.
+- While the app is locked, the user can cancel opening orders and a strategy can still close (15),
+  since a lock mustn't keep the user from stopping an order that spends money, or a strategy from
+  closing a position.

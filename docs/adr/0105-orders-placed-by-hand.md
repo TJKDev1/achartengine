@@ -6,7 +6,7 @@
 - Work: #1016, #1017, #1018 and #1019, in that order
 - Changed on 2026-12-24, before #1017 was built, to the trading design the user chose: paper orders
   have no screen by default, only the cancel of a stop asks, ⌘ or Ctrl with Enter confirms, and an
-  order can have a target
+  order can have a target. Cancel all concerns every account and disarms every strategy
 - Amends: [ADR 0031](0031-order-ports-and-arming.md) (two more port tags, and what a reset or a
   disarm touches), [ADR 0049](0049-resting-orders-stops-and-cancels.md) (new columns and outputs,
   and what a paper broker does with an order placed during a bar) and
@@ -288,8 +288,8 @@ user turns it on. Nothing turns it off for a live order.
 | The user | What happens |
 |----------|--------------|
 | clicks the host's cancel control | The order is cancelled at once, a strategy's too. If it is a stop, or the broker can't tell, the host asks first. |
-| clicks the host's Cancel all | Every resting order of the account except the stops is cancelled at once, a strategy's too. |
-| clicks Cancel all with Stops too | The other orders are cancelled at once. The host asks about the stops, which are cancelled when the user confirms. |
+| presses the host's Cancel all | On every account, every resting order except the stops is cancelled at once, a strategy's too. Every strategy is disarmed. |
+| clicks Stops too, beside an account in the result | The host asks about that account's stops, which are cancelled when the user confirms. |
 | asks through a panel to cancel | The same as with the host's cancel control. A panel can't ask for Cancel all. |
 | moves a line, or edits an order | On a live broker the screen shows the old and the new. One row with `replaces` is written. |
 | closes a position | On a live broker the screen opens. The host works out the side and the size and sets `closes`. |
@@ -301,9 +301,30 @@ button and the keys of the screen hold for Remove, with the focus on Keep. The q
 screen: only one of the two is open at a time, and a panel's request can't replace one that is open.
 It closes after a minute too, and is void once the stop has changed or ended.
 
-**Cancel all** concerns one account, and its control names the account and the market. It keeps the
-stops, since they protect the positions, and any order that the broker can't tell from a stop.
-**Stops too** takes both. Its question names each of them, and confirming takes only those it shows.
+**Cancel all** is the app's panic button. One press concerns every account, live and paper,
+whichever is selected:
+
+- It disarms every strategy first, so none places its orders again.
+- It asks nothing. The user holds the button for 0.6 seconds, or presses ⌘ ⇧ ⌫ on macOS and Ctrl
+  Shift Backspace elsewhere. The keys work in every window of the app, whatever has the focus and
+  whatever is open. A held key counts once. Commands, the palette's plans and the developer channel
+  can't press it.
+- It keeps the stops, since they protect the positions, and any order that the broker can't tell
+  from a stop. A target isn't a stop, so it goes.
+- Each account is cancelled by itself. One that doesn't answer holds up no other.
+- A live account is reached also while no open workspace uses it, since its orders can still fill. A
+  paper account that no open workspace uses fills nothing meanwhile, and keeps its orders.
+
+**The result** names each account, the live ones first. For each it says which orders are cancelled,
+which are still open and why, which it knows nothing certain about, and which stops it kept. It says
+what the account holds, and whether a position has no stop. If an account wasn't reached, because
+its key is missing or its exchange is switched off, it says that nothing was cancelled there. The
+result says that all is cancelled only if every account has said so and no stop was kept. Trying
+again concerns only what is still open or not certain.
+
+**Stops too** stands in the result beside the stops an account kept, and takes them on that account
+alone, with the orders that the broker can't tell from a stop. Its question names each of them, and
+confirming takes only those it shows.
 
 An order may be on its way at the moment of the press. Cancel all takes it too, but a stop only once
 the user confirmed it in the question of Stops too:
@@ -317,12 +338,12 @@ A stop that is kept is placed again, or replaced, as if nothing had been pressed
 what it is about to cancel, so a restart doesn't place such an order either. If it can't save that,
 it cancels anyway, and the host says that a restart may place the order again.
 
-Cancel all disarms nothing, so if a strategy is armed, the host says that it may place its orders
-again. An order counts as cancelled once the broker says that it has ended. The host names each
-order that it kept, that filled first, or that it couldn't cancel.
+An order counts as cancelled once the broker says that it has ended. The host also names each order
+that filled first.
 
-The host's cancel control and Cancel all, with or without Stops too, also work while the app is
-locked ([ADR 0106](0106-live-orders-are-the-hosts.md#cancelling-and-the-lock)).
+The host's cancel control and Cancel all also work while the app is locked. Then they take only
+opening orders, on paper too, and there is no Stops too
+([ADR 0106](0106-live-orders-are-the-hosts.md#cancelling-and-the-lock)).
 
 A strategy's order can be cancelled by hand and not moved, since the strategy would place its own
 again. If that strategy is armed, the host says that it may.
