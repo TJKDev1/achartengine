@@ -18,9 +18,9 @@ use achart_sdk::draw::{Command, Paint, Point, Rect};
 use achart_sdk::host::HostError;
 use achart_sdk::panel::{Cursor, Event, Handled, TextArea, ThemeValues};
 use achart_sdk::shell::{
-    Installed, InstalledCommand, Item, KeyboardTarget, MAX_SHELL_STATE_BYTES, PanelPlugin,
-    ShellCall, ShellCallAnswer, ShellCommand, ShellInput, ShellRequest, ShellResponse, ShellViewed,
-    WindowChart, WindowPanel, WindowView, ZoneLabel,
+    Installed, InstalledCommand, Item, KeyboardTarget, LayoutPart, MAX_SHELL_STATE_BYTES,
+    PanelPlugin, ShellCall, ShellCallAnswer, ShellCommand, ShellInput, ShellRequest, ShellResponse,
+    ShellViewed, WindowChart, WindowPanel, WindowView, ZoneLabel,
 };
 
 use super::tabs;
@@ -234,7 +234,15 @@ fn installed() -> ShellRequest {
 
 /// The window, 800 by 600 under a 30-pixel title bar, with two charts and `panels` panels.
 fn window(panels: usize) -> WindowView {
-    let chart = |id, symbol: &str, timeframe: &str, readout: Option<&str>| WindowChart {
+    let left = LayoutPart {
+        right: 0.5,
+        ..LayoutPart::WHOLE
+    };
+    let right = LayoutPart {
+        left: 0.5,
+        ..LayoutPart::WHOLE
+    };
+    let chart = |id, symbol: &str, timeframe: &str, readout: Option<&str>, part| WindowChart {
         id: ChartId(id),
         symbol: symbol.into(),
         timeframe: timeframe.into(),
@@ -244,6 +252,7 @@ fn window(panels: usize) -> WindowView {
             change: None,
         }),
         source: None,
+        part,
     };
     WindowView {
         window: WINDOW,
@@ -252,8 +261,8 @@ fn window(panels: usize) -> WindowView {
         content: rect(0.0, 30.0, 800.0, 600.0),
         title_bar: Some(rect(80.0, 0.0, 640.0, 30.0)),
         charts: vec![
-            chart(1, "BTCUSDT", "1h", Some("64,000.5")),
-            chart(2, "ETHUSDT", "15m", None),
+            chart(1, "BTCUSDT", "1h", Some("64,000.5"), left),
+            chart(2, "ETHUSDT", "15m", None, right),
         ],
         panels: (0..panels)
             .map(|index| WindowPanel {
@@ -262,6 +271,7 @@ fn window(panels: usize) -> WindowView {
                 title: "Clicks".into(),
             })
             .collect(),
+        active: Some(ChartId(1)),
         keyboard: KeyboardTarget::Chart(ChartId(1)),
         zone: ZoneLabel::utc(),
     }
@@ -1015,6 +1025,31 @@ fn the_dock_takes_a_third_of_a_narrow_window() {
         panic!("{viewed:?}");
     };
     assert_eq!((area.x, area.width), (400.0, 200.0));
+}
+
+#[test]
+fn alternate_shows_a_chart_alone_that_isnt_active() {
+    /// The chart shown alone while `active` is the active one, or `None` for the whole layout.
+    fn alone(shells: &mut Shells, active: u64) -> Option<ChartId> {
+        let view = WindowView {
+            active: Some(ChartId(active)),
+            ..window(0)
+        };
+        let ShellResponse::Viewed(viewed) = shells.both(&ShellRequest::View(view)) else {
+            panic!("a View is answered with the items");
+        };
+        let charts = viewed.items.iter().find_map(|item| match item {
+            Item::Charts { chart, .. } => Some(*chart),
+            Item::Drawing { .. } | Item::Panel { .. } => None,
+        });
+        charts.expect("the charts")
+    }
+    let mut shells = shells();
+    shells.start(None);
+    assert_eq!(alone(&mut shells, 1), None);
+    assert_eq!(shells.command("alternate"), ShellResponse::Done);
+    assert_eq!(alone(&mut shells, 1), Some(ChartId(2)));
+    assert_eq!(alone(&mut shells, 2), Some(ChartId(1)));
 }
 
 #[test]

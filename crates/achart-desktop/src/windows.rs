@@ -1875,6 +1875,7 @@ impl Windows {
             return Ok(());
         }
         let graph = host.graph();
+        let focused = window.focus;
         let moves = match to_charts {
             Input::Pointer(event) => pointer_input(window, graph, event, size)?,
             Input::Wheel(event) => {
@@ -1896,10 +1897,11 @@ impl Windows {
                 view_moved(window, graph, focus, to_charts, size)?
             }
         };
+        // The shell marks the active chart, which a press or a tap changes.
+        routed.redraw |= moves.changed || window.focus != focused;
         for (chart, time) in moves.moved {
             self.share_crosshair(key, chart, time);
         }
-        routed.redraw |= moves.changed;
         if !taken {
             routed.used = moves.changed;
         }

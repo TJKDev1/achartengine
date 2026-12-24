@@ -1008,6 +1008,16 @@ impl Host {
         self.shell_version
     }
 
+    /// The last View the shell answered of `window`, for tests of what it says.
+    #[cfg(test)]
+    pub(crate) fn shell_asked(&self, window: WindowId) -> Option<&WindowView> {
+        self.shell
+            .as_ref()?
+            .views
+            .get(&window)
+            .map(|view| &view.asked)
+    }
+
     /// The events sent to the shell as Inputs since the last call, for tests of where input
     /// goes.
     #[cfg(test)]

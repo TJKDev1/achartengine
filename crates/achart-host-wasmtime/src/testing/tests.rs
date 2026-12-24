@@ -246,6 +246,7 @@ fn blank_shell_view(window: achart_core::WindowId) -> crate::testing::shell::Win
         title_bar: None,
         charts: Vec::new(),
         panels: Vec::new(),
+        active: None,
         keyboard: crate::testing::shell::KeyboardTarget::Shell,
         zone: crate::testing::shell::ZoneLabel::utc(),
     }

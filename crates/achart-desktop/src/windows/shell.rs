@@ -16,8 +16,8 @@ use std::rc::Rc;
 use achart_abi::commands::ChartPoint;
 use achart_abi::panel::{Cursor, Event, Handled, TextArea};
 use achart_abi::shell::{
-    Item, KeyboardTarget, ShellCommand, ShellInput, ShellViewed, WindowChart, WindowPanel,
-    WindowView,
+    Item, KeyboardTarget, LayoutPart, ShellCommand, ShellInput, ShellViewed, WindowChart,
+    WindowPanel, WindowView,
 };
 use achart_core::{ChartId, NodeId, Timestamp, WindowId};
 use achart_draw::input::{Input, Key, KeyEvent, KeyState, TextEvent};
@@ -838,10 +838,22 @@ impl Windows {
     }
 
     /// Asks the shell for the window `key`'s items, if a shell runs and something it would
-    /// list changed, and keeps them. A window that nothing else has the keyboard of gives it to
-    /// the shell first. Without a running shell, or once the View fails it, the window forgets
-    /// what it kept of the shell.
+    /// list changed, and keeps them.
     fn arrange(&mut self, host: &mut Host, key: WindowKey, size: LogicalSize<u32>, app: &Theme) {
+        let active = |windows: &Self| windows.open.get(&key)?.visible_focus(size);
+        let told = active(self);
+        self.ask_shell(host, key, size, app);
+        // The items can make another chart the active one, as when they show one alone. The shell
+        // hears of that now, not a frame late, but only once: it might answer with yet another.
+        if active(self) != told {
+            self.ask_shell(host, key, size, app);
+        }
+    }
+
+    /// Asks the shell once, as [`arrange`](Self::arrange) says. A window that nothing else has the
+    /// keyboard of gives it to the shell first. Without a running shell, or once the View fails it,
+    /// the window forgets what it kept of the shell.
+    fn ask_shell(&mut self, host: &mut Host, key: WindowKey, size: LogicalSize<u32>, app: &Theme) {
         let running = host.running_shell();
         self.sync_shell_state(host, Some(key));
         let zone = self.zone.clone();
@@ -904,8 +916,9 @@ impl Windows {
 }
 
 /// The View of `window`, the window `key` of `size`, as the shell gets it: its frame, its charts
-/// in the layout's order with their symbols and readouts, its panels with their titles, what
-/// has its keyboard, and `zone`, the time zone its charts show times in.
+/// in the layout's order with their symbols, readouts and parts of the layout, its panels with their
+/// titles, which chart is active, what has the keyboard, and `zone`, the time zone its charts show
+/// times in.
 fn window_view(
     window: &ChartWindow,
     host: &mut Host,
@@ -913,19 +926,6 @@ fn window_view(
     zone: &TimeZone,
 ) -> WindowView {
     let frame = window.frame(size);
-    let panels = window
-        .panels
-        .iter()
-        .map(|&node| WindowPanel {
-            node: node_number(node),
-            plugin: host
-                .graph()
-                .description(node)
-                .map(|description| description.kind.clone())
-                .unwrap_or_default(),
-            title: host.panel_title(node).unwrap_or_default().to_owned(),
-        })
-        .collect();
     // Read before `draw_parts` borrows the host: one entry a chart, in layout order, because
     // `charts` below walks the same layout.
     let mut sources = window
@@ -942,8 +942,12 @@ fn window_view(
     let charts = window
         .layout
         .iter()
-        .flat_map(|layout| layout.charts())
-        .map(|(id, chart)| {
+        .flat_map(|layout| {
+            // Both in the layout's order.
+            let parts = LayoutPart::of_layout(layout);
+            layout.charts().into_iter().zip(parts)
+        })
+        .map(|((id, chart), (_, part))| {
             let state = graph.chart(id);
             // A hidden chart's readout reads its last row: no crosshair is on it.
             let area = window.area(id, size).unwrap_or_else(|| window_area(size));
@@ -961,6 +965,7 @@ fn window_view(
                 link: chart.link,
                 readout,
                 source: sources.next().flatten(),
+                part,
             }
         })
         .collect();
@@ -971,11 +976,29 @@ fn window_view(
         content: frame.content,
         title_bar: frame.title_bar,
         charts,
-        panels,
-        // `arrange` gave the shell the keyboard of a window nothing else has it of.
+        panels: window_panels(window, host),
+        active: window.visible_focus(size),
+        // `ask_shell` gave the shell the keyboard of a window nothing else has it of.
         keyboard: window.keyboard_target().unwrap_or(KeyboardTarget::Shell),
         zone: zone.label(host.stepped_at()),
     }
+}
+
+/// The panels of `window`, with the titles from their last Views.
+fn window_panels(window: &ChartWindow, host: &Host) -> Vec<WindowPanel> {
+    window
+        .panels
+        .iter()
+        .map(|&node| WindowPanel {
+            node: node_number(node),
+            plugin: host
+                .graph()
+                .description(node)
+                .map(|description| description.kind.clone())
+                .unwrap_or_default(),
+            title: host.panel_title(node).unwrap_or_default().to_owned(),
+        })
+        .collect()
 }
 
 /// The shell's drawings of `arranged`, each resolved with `theme` on its step in a clip to the

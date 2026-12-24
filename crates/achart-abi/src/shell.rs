@@ -27,7 +27,9 @@ pub(crate) mod call;
 use achart_core::{ChartId, MAX_CHART_ID, MAX_WINDOW_ID, WindowId};
 use achart_draw::input::{Button, Input, KeyState, PointerAction, TextEvent};
 use achart_draw::{Command, Point, Rect};
-use achart_view::{ChangeDirection, ChangeSince, LinkGroup, Readout, ReadoutChange};
+use achart_view::{
+    Area, ChangeDirection, ChangeSince, ChartLayout, LinkGroup, Readout, ReadoutChange, Span,
+};
 use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -145,7 +147,7 @@ impl ShellRequest {
                 write_installed(&mut writer, installed);
             }
             Self::View(view) => {
-                writer.array(10);
+                writer.array(11);
                 writer.uint(VIEW);
                 write_window_view(&mut writer, view);
             }
@@ -181,7 +183,7 @@ impl ShellRequest {
                 Some(reader.bin("a saved state: a bin or nil")?.to_vec())
             }),
             (INSTALLED, 5) => Self::Installed(read_installed(&mut reader)?),
-            (VIEW, 10) => Self::View(read_window_view(&mut reader)?),
+            (VIEW, 11) => Self::View(read_window_view(&mut reader)?),
             (COMMAND, 3) => Self::Command(ShellCommand {
                 command: read_id(&mut reader, EXPECTED_COMMAND_ID)?.into(),
                 window: read_window(&mut reader)?,
@@ -451,6 +453,10 @@ pub struct WindowView {
     pub charts: Vec<WindowChart>,
     /// The window's panels.
     pub panels: Vec<WindowPanel>,
+    /// The chart to mark as active, one of [`charts`](Self::charts): the one that has the
+    /// [`keyboard`](Self::keyboard) or had it last, or the first shown one in the layout's order if
+    /// that one is hidden. `None` while the window shows no chart.
+    pub active: Option<ChartId>,
     /// What has the window's keyboard.
     pub keyboard: KeyboardTarget,
     /// The time zone the window's charts show times in, which a status bar names.
@@ -479,7 +485,7 @@ impl ZoneLabel {
 }
 
 /// A chart of a window, as a View lists it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct WindowChart {
     /// The chart.
     pub id: ChartId,
@@ -495,6 +501,126 @@ pub struct WindowChart {
     pub readout: Option<Readout>,
     /// Where the chart's data comes from, or `None` when the chart has no series to read.
     pub source: Option<ChartSource>,
+    /// Where the chart is in the window's layout. [`LayoutPart::rect_in`] gives its pixels.
+    pub part: LayoutPart,
+}
+
+/// Where a chart is in its window's layout, each edge as a fraction of it: 0 is the layout's left or
+/// top edge, and 1 its right or bottom one.
+///
+/// It follows from the layout alone, so it is the same at every window size. Neighbours share the
+/// edge between them, where the divider is drawn. Each edge is 0 to 1, with `left` <= `right` and
+/// `top` <= `bottom`.
+///
+/// A shell that shows the layout with a [`Charts`](Item::Charts) item gets each chart's pixels from
+/// [`area_in`](Self::area_in) or [`rect_in`](Self::rect_in), such as to write its symbol over it:
+///
+/// ```
+/// use achart_abi::shell::{Item, WindowView};
+/// use achart_draw::{Point, Rect};
+///
+/// /// The item that shows every chart of `view` in `area`, and where to write each one's symbol.
+/// fn charts(view: &WindowView, area: Rect) -> (Item, Vec<(&str, Point)>) {
+///     let labels = view.charts.iter().map(|chart| {
+///         let place = chart.part.rect_in(area);
+///         (chart.symbol.as_str(), Point::new(place.x + 8.0, place.y + 20.0))
+///     });
+///     let item = Item::Charts {
+///         area,
+///         chart: None,
+///         legend: None,
+///         header_width: None,
+///     };
+///     (item, labels.collect())
+/// }
+/// ```
+///
+/// A chart that an item shows alone fills the item, so this doesn't apply to it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LayoutPart {
+    /// The left edge.
+    pub left: f64,
+    /// The top edge.
+    pub top: f64,
+    /// The right edge.
+    pub right: f64,
+    /// The bottom edge.
+    pub bottom: f64,
+}
+
+impl LayoutPart {
+    /// The whole layout, as a window's only chart has it.
+    pub const WHOLE: Self = Self {
+        left: 0.0,
+        top: 0.0,
+        right: 1.0,
+        bottom: 1.0,
+    };
+
+    /// Each chart of `layout` with its part, in the layout's order, for the host to put in a View.
+    #[must_use]
+    pub fn of_layout(layout: &ChartLayout) -> Vec<(ChartId, Self)> {
+        let unit = Span::new(0.0, 1.0);
+        // Rounding can put the edge between two charts a step past the end of the split they are in,
+        // which a chart far thinner than a pixel then starts behind.
+        let ordered = |span: Span| {
+            let end = span.end.min(1.0);
+            (span.start.min(end), end)
+        };
+        layout
+            .areas(Area { x: unit, y: unit })
+            .into_iter()
+            .map(|(id, area)| {
+                let ((left, right), (top, bottom)) = (ordered(area.x), ordered(area.y));
+                let part = Self {
+                    left,
+                    top,
+                    right,
+                    bottom,
+                };
+                (id, part)
+            })
+            .collect()
+    }
+
+    /// The chart's area in pixels when a [`Charts`](Item::Charts) item shows the layout in `charts`:
+    /// the same edges the host draws it with.
+    ///
+    /// The host cuts an item's area to the window's content area, so give the part inside it.
+    ///
+    /// The edges are `f64`s, so each of them falls on the device pixel the host's does. A [`Rect`] has
+    /// a width in place of its right edge, and adding that up as `f32`s can end a pixel beside it.
+    /// Where that doesn't matter, [`rect_in`](Self::rect_in) is easier to draw with.
+    #[must_use]
+    pub fn area_in(self, charts: Rect) -> Area {
+        let along = |start: f32, length: f32, from: f64, to: f64| {
+            // The host adds the length as an `f32` too.
+            let (first, last) = (f64::from(start), f64::from(start + length));
+            let at = |edge: f64| first + (last - first) * edge;
+            Span::new(at(from), at(to))
+        };
+        Area {
+            x: along(charts.x, charts.width, self.left, self.right),
+            y: along(charts.y, charts.height, self.top, self.bottom),
+        }
+    }
+
+    /// [`area_in`](Self::area_in) as a [`Rect`], such as for a label at the chart's top left, which it
+    /// keeps on its pixel. Its right and bottom edge can be a device pixel off.
+    #[must_use]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "pixel positions fit an f32 to well under a pixel"
+    )]
+    pub fn rect_in(self, charts: Rect) -> Rect {
+        let Area { x, y } = self.area_in(charts);
+        Rect {
+            x: x.start as f32,
+            y: y.start as f32,
+            width: (x.end - x.start) as f32,
+            height: (y.end - y.start) as f32,
+        }
+    }
 }
 
 /// Where a chart's data comes from: the source node its first series reads, through any
@@ -852,8 +978,8 @@ fn read_installed_command(reader: &mut Reader<'_>) -> Result<InstalledCommand, D
     })
 }
 
-/// Writes `window, size, content, title bar or nil, charts, panels, keyboard target, zone` into
-/// the caller's array.
+/// Writes `window, size, content, title bar or nil, charts, panels, active chart or nil, keyboard
+/// target, zone` into the caller's array.
 fn write_window_view(writer: &mut Writer, view: &WindowView) {
     writer.uint(view.window.0);
     writer.array(2);
@@ -866,7 +992,7 @@ fn write_window_view(writer: &mut Writer, view: &WindowView) {
     }
     writer.array(view.charts.len());
     for chart in &view.charts {
-        writer.array(6);
+        writer.array(7);
         writer.uint(chart.id.0);
         writer.str(&chart.symbol);
         writer.str(&chart.timeframe);
@@ -893,6 +1019,7 @@ fn write_window_view(writer: &mut Writer, view: &WindowView) {
             }
             None => writer.nil(),
         }
+        write_part(writer, chart.part);
     }
     writer.array(view.panels.len());
     for panel in &view.panels {
@@ -901,6 +1028,7 @@ fn write_window_view(writer: &mut Writer, view: &WindowView) {
         writer.str(&panel.plugin);
         writer.str(&panel.title);
     }
+    write_chart_or_nil(writer, view.active);
     write_keyboard_target(writer, view.keyboard);
     writer.array(2);
     writer.str(&view.zone.name);
@@ -928,6 +1056,7 @@ fn read_window_view(reader: &mut Reader<'_>) -> Result<WindowView, DecodeError> 
             title: reader.str("a panel's title: a str")?.into(),
         })
     })?;
+    let active = read_active_chart(reader, &charts)?;
     Ok(WindowView {
         window,
         width,
@@ -936,9 +1065,55 @@ fn read_window_view(reader: &mut Reader<'_>) -> Result<WindowView, DecodeError> 
         title_bar,
         charts,
         panels,
+        active,
         keyboard: read_keyboard_target(reader)?,
         zone: read_zone(reader)?,
     })
+}
+
+/// Reads the active chart of a window with `charts`: nil, or one of them.
+fn read_active_chart(
+    reader: &mut Reader<'_>,
+    charts: &[WindowChart],
+) -> Result<Option<ChartId>, DecodeError> {
+    let at = reader.at();
+    let active = read_chart_or_nil(reader)?;
+    match active {
+        Some(active) if !charts.iter().any(|chart| chart.id == active) => {
+            Err(malformed("the active chart: nil or one of the charts", at))
+        }
+        active => Ok(active),
+    }
+}
+
+/// Writes a part of a layout as `[left, top, right, bottom]`, each an `f64`.
+fn write_part(writer: &mut Writer, part: LayoutPart) {
+    writer.array(4);
+    for edge in [part.left, part.top, part.right, part.bottom] {
+        writer.f64(edge);
+    }
+}
+
+/// Reads what [`write_part`] wrote, refusing an edge outside 0 to 1 and one past the edge opposite.
+fn read_part(reader: &mut Reader<'_>) -> Result<LayoutPart, DecodeError> {
+    const EXPECTED: &str = "a part of a layout: [left, top, right, bottom], f64s from 0 to 1, \
+                            left <= right and top <= bottom";
+    let at = reader.at();
+    reader.fields(4, EXPECTED)?;
+    let mut edge = || reader.f64(EXPECTED);
+    let (left, top, right, bottom) = (edge()?, edge()?, edge()?, edge()?);
+    // Also false for NaN.
+    let fits = |from: f64, to: f64| 0.0 <= from && from <= to && to <= 1.0;
+    if fits(left, right) && fits(top, bottom) {
+        Ok(LayoutPart {
+            left,
+            top,
+            right,
+            bottom,
+        })
+    } else {
+        Err(malformed(EXPECTED, at))
+    }
 }
 
 /// Reads a zone as View writes it: `[name: str, offset: str]`.
@@ -1036,9 +1211,9 @@ fn read_direction(reader: &mut Reader<'_>) -> Result<ChangeDirection, DecodeErro
 
 fn read_window_chart(reader: &mut Reader<'_>) -> Result<WindowChart, DecodeError> {
     reader.fields(
-        6,
+        7,
         "a chart: [id, symbol: str, timeframe: str, link group or nil, readout or nil, source \
-         or nil]",
+         or nil, part]",
     )?;
     let id = read_chart(reader)?;
     let symbol = reader.str("a symbol: a str")?.into();
@@ -1065,6 +1240,7 @@ fn read_window_chart(reader: &mut Reader<'_>) -> Result<WindowChart, DecodeError
         link,
         readout,
         source,
+        part: read_part(reader)?,
     })
 }
 

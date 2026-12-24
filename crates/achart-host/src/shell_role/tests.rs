@@ -2,8 +2,8 @@ use achart_abi::commands::{Availability, Chord, ChordKey, MenuContext};
 use achart_abi::palette::Scope;
 use achart_abi::panel::{Cursor, Event, Handled, PanelResponse, ThemeValues};
 use achart_abi::shell::{
-    CommandName, Installed, InstalledCommand, Item, KeyboardTarget, PanelPlugin, ShellCall,
-    ShellCallAnswer, ShellCommand, ShellInput, ShellRequest, ShellResponse, ShellViewed,
+    CommandName, Installed, InstalledCommand, Item, KeyboardTarget, LayoutPart, PanelPlugin,
+    ShellCall, ShellCallAnswer, ShellCommand, ShellInput, ShellRequest, ShellResponse, ShellViewed,
     ToolPlugin, WindowChart, WindowPanel, WindowView, ZoneLabel,
 };
 use achart_abi::{CallValue, ErrorKind, HostError, HostRequest, HostResponse, LogLevel};
@@ -162,12 +162,14 @@ fn window_view() -> WindowView {
                 change: None,
             }),
             source: None,
+            part: LayoutPart::WHOLE,
         }],
         panels: vec![WindowPanel {
             node: 3,
             plugin: "achart.watchlist".into(),
             title: "Watchlist".into(),
         }],
+        active: Some(ChartId(2)),
         keyboard: KeyboardTarget::Shell,
         zone: ZoneLabel::utc(),
     }

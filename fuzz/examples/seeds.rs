@@ -19,7 +19,7 @@ use achart_abi::settings_schema::{
 };
 use achart_abi::shell::{
     ChartSource, CommandName, FormView, Installed, InstalledCommand, Item, KeyboardTarget,
-    PanelPlugin, SettingsTarget, SettingsVariant, ShellCall, ShellCommand, ShellInput,
+    LayoutPart, PanelPlugin, SettingsTarget, SettingsVariant, ShellCall, ShellCommand, ShellInput,
     ShellRequest, ShellResponse, ShellViewed, ToolPlugin, WindowChart, WindowPanel, WindowView,
     ZoneLabel,
 };
@@ -418,12 +418,17 @@ fn window_view() -> WindowView {
                 connection: Some(ConnectionState::Connected),
                 timeframes: vec!["1m".into(), "1h".into()],
             }),
+            part: LayoutPart {
+                right: 0.5,
+                ..LayoutPart::WHOLE
+            },
         }],
         panels: vec![WindowPanel {
             node: 3,
             plugin: "achart.watchlist".into(),
             title: "Watchlist".into(),
         }],
+        active: Some(ChartId(2)),
         keyboard: KeyboardTarget::Shell,
         zone: ZoneLabel {
             name: "Europe/Berlin".into(),

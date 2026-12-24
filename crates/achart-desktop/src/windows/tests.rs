@@ -1052,7 +1052,10 @@ fn touches_go_to_the_chart_a_finger_is_on() {
         !send(&mut app, TouchPhase::Moved, 1, 372.0),
         "a move without a touch goes nowhere"
     );
-    assert!(!send(&mut app, TouchPhase::Started, 1, 372.0), "a touch");
+    assert!(
+        send(&mut app, TouchPhase::Started, 1, 372.0),
+        "a touch, which makes the right chart the active one"
+    );
     assert!(send(&mut app, TouchPhase::Moved, 1, 392.0), "a pan");
     // The second finger lands on the left chart, and the pinch stays on the right one.
     assert!(

@@ -32,6 +32,7 @@
 //! - `act-then-err`, which opens a window and then returns an error from Command;
 //! - `trap-save`, after which Save traps;
 //! - `fail-input`, after which every Input returns an error (without failing the shell);
+//! - `alternate`, after which every View shows another chart alone than the active one;
 //! - `cover-all`, after which every View covers the whole window and Input swallows every event;
 //! - `burn-fuel`, after which every View burns fuel until the host stops it;
 //! - `open-palette`, which opens the command palette unscoped and unanchored in the window;
@@ -88,47 +89,24 @@ const COMMANDS: Commands = Commands {
         Declared::new("bloat", "Save too much"),
         Declared::new("call-on-move", "Call on every pointer move"),
         Declared::new("call-on-wheel", "Call on every wheel event"),
-        Declared::new(
-            "trap-after-open",
-            "Open a window then trap on the next press",
-        ),
-        Declared::new("hide-panels", "Leave panels out of every View"),
-        Declared::new("show-panels", "Dock panels in every View again"),
-        Declared::new(
-            "run-self-on-press",
-            "Run new-window via RunCommand on press",
-        ),
-        Declared::new(
-            "run-two-self-on-press",
-            "Run new-window twice via RunCommand on press",
-        ),
-        Declared::new(
-            "run-self-then-close",
-            "Run new-window then close window on press",
-        ),
-        Declared::new(
-            "run-self-in-cmd",
-            "Run new-window via RunCommand inside Command",
-        ),
+        Declared::new("trap-after-open", "Open a window and trap on press"),
+        Declared::new("hide-panels", "Hide panels"),
+        Declared::new("show-panels", "Show panels"),
+        Declared::new("run-self-on-press", "Run new-window on press"),
+        Declared::new("run-two-self-on-press", "Run new-window twice on press"),
+        Declared::new("run-self-then-close", "Run new-window and close on press"),
+        Declared::new("run-self-in-cmd", "Run new-window in Command"),
         Declared::new("act-then-err", "Open a window then return an error"),
         Declared::new("trap-save", "Trap on every Save"),
         Declared::new("fail-input", "Return an error on every Input"),
-        Declared::new("cover-all", "Cover the whole window and swallow input"),
+        Declared::new("alternate", "Show an inactive chart alone"),
+        Declared::new("cover-all", "Cover the window"),
         Declared::new("burn-fuel", "Burn fuel in every View"),
         Declared::new("open-palette", "Open the command palette"),
-        Declared::new("open-palette-scoped", "Open the scoped command palette"),
-        Declared::new(
-            "open-palette-on-press",
-            "Open the command palette on next press",
-        ),
-        Declared::new(
-            "open-palette-on-move",
-            "Try opening the command palette on move",
-        ),
-        Declared::new(
-            "open-palette-in-view",
-            "Try opening the command palette in View",
-        ),
+        Declared::new("open-palette-scoped", "Open the palette scoped"),
+        Declared::new("open-palette-on-press", "Open the palette on press"),
+        Declared::new("open-palette-on-move", "Open the palette on move"),
+        Declared::new("open-palette-in-view", "Open the palette in View"),
         Declared::new("report", "Log what the shell got"),
         Declared::new("disable-split", "Report Split chart disabled"),
     ],
@@ -245,6 +223,8 @@ enum ViewMode {
     Spin,
     /// Every View omits panels from its items (`hide-panels`).
     HidePanels,
+    /// Every View shows another chart alone than the active one (`alternate`).
+    Alternate,
     /// Every View covers the whole window and hides charts and panels (`cover-all`).
     CoverAll,
     /// Every View burns fuel in a tight loop (`burn-fuel`).
@@ -808,7 +788,11 @@ impl Shell for Tabs {
         }
         let content = view.content;
         let charts: Vec<ChartId> = view.charts.iter().map(|chart| chart.id).collect();
-        let shown = self.shown(view.window, &charts);
+        let shown = if self.view_mode == ViewMode::Alternate {
+            charts.iter().copied().find(|&id| Some(id) != view.active)
+        } else {
+            self.shown(view.window, &charts)
+        };
         let mut drawn = Drawn {
             commands: Vec::new(),
             targets: Vec::new(),
@@ -937,6 +921,7 @@ impl Shell for Tabs {
             }
             "trap-save" => self.save = Saving::Trap,
             "fail-input" => self.input_fault = InputFault::FailInput,
+            "alternate" => self.view_mode = ViewMode::Alternate,
             "cover-all" => self.view_mode = ViewMode::CoverAll,
             "burn-fuel" => self.view_mode = ViewMode::BurnFuel,
             "open-palette" => act_open_palette(command.window, None, None),
@@ -1070,7 +1055,7 @@ impl Tabs {
                 act_open_palette(view.window, None, None);
                 None
             }
-            ViewMode::Normal | ViewMode::HidePanels => None,
+            ViewMode::Normal | ViewMode::HidePanels | ViewMode::Alternate => None,
         }
     }
 
