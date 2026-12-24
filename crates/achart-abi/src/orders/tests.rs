@@ -3,7 +3,7 @@ use achart_draw::Rect;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::{NewOrder, OrderAsk, OrderName, OrderNews};
+use super::{NewOrder, OrderName, OrderNews, OrderRequest};
 use crate::{CallValue, ErrorKind, HostRequest};
 
 const NAME: OrderName = OrderName {
@@ -28,14 +28,17 @@ fn f64_bytes(value: f64) -> Vec<u8> {
     bytes
 }
 
-fn encoded(ask: OrderAsk) -> Vec<u8> {
-    HostRequest::AskOrder { ask, anchor: None }
-        .encode()
-        .unwrap()
+fn encoded(request: OrderRequest) -> Vec<u8> {
+    HostRequest::RequestOrder {
+        request,
+        anchor: None,
+    }
+    .encode()
+    .unwrap()
 }
 
 #[test]
-fn the_layout_of_each_ask_is_fixed() {
+fn the_layout_of_each_request_is_fixed() {
     let name = [0x93, 0xc3, 0xfe, 3];
     let mut order = vec![0x97];
     order.extend(f64_bytes(-1.5));
@@ -49,32 +52,39 @@ fn the_layout_of_each_ask_is_fixed() {
     market.extend([0xc0, 0xc0, 0xc0, 0xc2, 0xc0, 0xc0]);
     let cases = [
         (
-            OrderAsk::Place(NewOrder::market(2.0)),
+            OrderRequest::Place(NewOrder::market(2.0)),
             [&[0x92, 0][..], &market].concat(),
         ),
         (
-            OrderAsk::Replace {
+            OrderRequest::Replace {
                 order: NAME,
                 with: FULL,
             },
             [&[0x93, 1][..], &name, &order].concat(),
         ),
-        (OrderAsk::Cancel(NAME), [&[0x92, 2][..], &name].concat()),
-        (OrderAsk::Close, vec![0x91, 3]),
+        (OrderRequest::Cancel(NAME), [&[0x92, 2][..], &name].concat()),
+        (OrderRequest::Close, vec![0x91, 3]),
     ];
-    for (ask, body) in cases {
-        let request = HostRequest::AskOrder { ask, anchor: None };
-        let bytes = request.encode().unwrap();
-        assert_eq!(bytes, [&[0x93, 43][..], &body, &[0xc0]].concat(), "{ask:?}");
-        assert_eq!(HostRequest::decode(&bytes), Ok(request.clone()));
-        assert_eq!(request.secrets(), None, "it carries no secrets");
+    for (request, body) in cases {
+        let call = HostRequest::RequestOrder {
+            request,
+            anchor: None,
+        };
+        let bytes = call.encode().unwrap();
+        assert_eq!(
+            bytes,
+            [&[0x93, 43][..], &body, &[0xc0]].concat(),
+            "{call:?}"
+        );
+        assert_eq!(HostRequest::decode(&bytes), Ok(call.clone()));
+        assert_eq!(call.secrets(), None, "it carries no secrets");
     }
 }
 
 #[test]
 fn an_anchor_is_a_rectangle_with_finite_fields_and_no_negative_size() {
-    let anchored = |width, height, x| HostRequest::AskOrder {
-        ask: OrderAsk::Close,
+    let anchored = |width, height, x| HostRequest::RequestOrder {
+        request: OrderRequest::Close,
         anchor: Some(Rect {
             x,
             y: 2.0,
@@ -122,22 +132,22 @@ fn an_order_without_a_real_size_or_price_does_not_decode() {
         });
     }
     for order in bad {
-        for ask in [
-            OrderAsk::Place(order),
-            OrderAsk::Replace {
+        for request in [
+            OrderRequest::Place(order),
+            OrderRequest::Replace {
                 order: NAME,
                 with: order,
             },
         ] {
-            let error = HostRequest::decode(&encoded(ask)).unwrap_err();
-            assert_eq!(error.kind, ErrorKind::Malformed, "{ask:?}");
+            let error = HostRequest::decode(&encoded(request)).unwrap_err();
+            assert_eq!(error.kind, ErrorKind::Malformed, "{request:?}");
         }
     }
 }
 
 #[test]
-fn an_ask_with_the_wrong_fields_is_malformed() {
-    let close = encoded(OrderAsk::Close);
+fn a_request_with_the_wrong_fields_is_malformed() {
+    let close = encoded(OrderRequest::Close);
     let cases: [&[u8]; 8] = [
         // A field too many, as for a broker the panel would like to name.
         &[0x94, 43, 0x91, 3, 0xc0, 1],

@@ -14,8 +14,7 @@ use core::fmt;
 
 use crate::link::PanelMessage;
 use crate::node::call_export;
-use crate::order_asks::take_orders;
-use crate::{AskedOrder, NodeLink, Plugin, PluginError, RefusedOrders};
+use crate::{NodeLink, Plugin, PluginError, RefusedOrders, RequestedOrder};
 
 /// One plugin instance that a panel's [`PluginNode`](crate::PluginNode) and its
 /// [`PluginPanel`] share. Clones share the instance. It holds an `Rc`, so the node and the
@@ -140,9 +139,9 @@ impl<P: Plugin> Plugin for SharedPlugin<P> {
 /// app shows the panel's notice with restart and close.
 ///
 /// While the plugin answers a Theme, a View or an App data, its
-/// [`HostServices`](crate::HostServices) refuse every host call but a log, a text measure and a can
-/// order. During an Input it may make any call its grants allow, with the licence of what its node
-/// read by its last Update, and the results of the pending ones arrive in its next Update.
+/// [`HostServices`](crate::HostServices) refuse every host call but a log, a text measure and
+/// `can_order`. During an Input it may make any call its grants allow, with the licence of what its
+/// node read by its last Update, and the results of the pending ones arrive in its next Update.
 #[derive(Debug)]
 pub struct PluginPanel<P> {
     plugin: SharedPlugin<P>,
@@ -235,18 +234,18 @@ impl<P: Plugin> PluginPanel<P> {
     ///
     /// # Errors
     ///
-    /// The [`PanelCallError`] of the message. The app then treats the event as not used.
+    /// The [`PanelCallError`] of the message. The app then treats the event as not used, and an
+    /// order the panel requested in it goes nowhere.
     pub fn input(&mut self, mut event: Event) -> Result<Handled, PanelCallError> {
         hide_menu_from_abi_11_plugins(&mut event);
         // The panel's calls may carry what it read out of the app, so they get the licence of
         // what its node read by its last Update, as the node's own calls do (ADR 0016).
         self.link.read_licence().set(self.link.last_read());
-        self.link.order_asks().borrow_mut().presses.begin(&event);
-        let request = PanelRequest::Input(event);
-        let answer = self.ask(PanelMessage::Input, &request);
-        if let PanelRequest::Input(event) = &request {
-            self.link.order_asks().borrow_mut().presses.end(event);
-        }
+        let waited = self.link.panel_orders().borrow_mut().begin_event(&event);
+        let answer = self.ask(PanelMessage::Input, &PanelRequest::Input(event));
+        let mut orders = self.link.panel_orders().borrow_mut();
+        orders.end_event(waited, answer.is_err(), self.link.inbox());
+        drop(orders);
         self.link.read_licence().set(None);
         let answer = answer?;
         let PanelResponse::Handled(handled) = answer else {
@@ -281,29 +280,46 @@ impl<P: Plugin> PluginPanel<P> {
         self.link.inbox().receive_licence(licence);
     }
 
-    /// Says whether the user has connected the panel to a broker, which the plugin can ask with
-    /// [`HostRequest::CanOrder`](achart_abi::HostRequest::CanOrder), and returns whether that
-    /// changed (ADR 0105). After a change ask for a View, so the panel notices. It isn't connected
-    /// at first.
+    /// Connects the panel to a broker, under a number the app gives each connection, and returns
+    /// whether that changed anything (ADR 0105). After a change ask for a View, so the plugin
+    /// notices: it asks with [`HostRequest::CanOrder`](achart_abi::HostRequest::CanOrder). The
+    /// number it has already changes nothing. A panel isn't connected at first.
+    ///
+    /// Give another broker another number, also when the same one was changed. A change ends every
+    /// press the user holds in the panel, so none that was made with the old broker in view orders
+    /// at the new one. What the app hasn't [taken](Self::take_orders) yet isn't sent.
     #[must_use = "after a change the panel needs a View"]
-    pub fn connect_orders(&self, is_connected: bool) -> bool {
-        self.link.order_asks().borrow_mut().connect(is_connected)
+    pub fn connect_orders(&self, connection: u64) -> bool {
+        self.set_connection(Some(connection))
     }
 
-    /// Takes what the panel has asked for in the user's name since the last call (ADR 0105), at
-    /// most one for each press or key. Take it after each Input: what the panel asks for goes
+    /// Ends the panel's connection to a broker, and returns whether it had one. Otherwise it does
+    /// what [`connect_orders`](Self::connect_orders) does.
+    #[must_use = "after a change the panel needs a View"]
+    pub fn disconnect_orders(&self) -> bool {
+        self.set_connection(None)
+    }
+
+    fn set_connection(&self, connection: Option<u64>) -> bool {
+        let mut orders = self.link.panel_orders().borrow_mut();
+        orders.connect(connection, self.link.inbox())
+    }
+
+    /// Takes what the panel has requested in the user's name since the last call (ADR 0105), at
+    /// most one for each press or key. Take it after each Input: what the panel requests goes
     /// nowhere else.
     #[must_use]
-    pub fn take_orders(&self) -> Vec<AskedOrder> {
-        take_orders(self.link.order_asks(), self.link.inbox())
+    pub fn take_orders(&self) -> Vec<RequestedOrder> {
+        let mut orders = self.link.panel_orders().borrow_mut();
+        orders.take(self.link.inbox())
     }
 
-    /// Takes how often the host has refused the panel an ask for an order since the last call, and
-    /// why, or `None` if it hasn't. The app never hears of these from
+    /// Takes how many requests for an order the host has refused the panel since the last call, and
+    /// why, or `None` if it has refused none. The app never hears of these from
     /// [`take_orders`](Self::take_orders).
     #[must_use]
     pub fn take_refused_orders(&self) -> Option<RefusedOrders> {
-        self.link.order_asks().borrow_mut().take_refused()
+        self.link.panel_orders().borrow_mut().take_refused()
     }
 
     /// Runs `ask` with the plugin's deadline set to `ticks`, and puts the deadline back after.

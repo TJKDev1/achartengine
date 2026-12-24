@@ -79,8 +79,8 @@ mod memory;
 mod meter;
 mod net;
 mod node;
-mod order_asks;
 mod order_gate;
+mod panel_orders;
 mod panel_role;
 mod plugin_catalog;
 mod plugin_palette;
@@ -171,7 +171,7 @@ pub use net::{
     RESERVED_HEADERS, Scheme, SentMessage, Url,
 };
 pub use node::PluginNode;
-pub use order_asks::{AskedOrder, OrderRefusal, OrderReply, RefusedOrders};
+pub use panel_orders::{OrderRefusal, OrderReply, RefusedOrders, RequestedOrder};
 pub use panel_role::{PanelCallError, PluginPanel, SharedPlugin};
 pub use plugin_catalog::{
     InvalidEntry, InvalidValue, PluginCatalog, ValueProblem, check_entry, check_entry_for,

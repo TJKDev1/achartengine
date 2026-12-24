@@ -1,8 +1,8 @@
-//! Orders a user places by hand, as a panel asks for them and hears of them (ADR 0105).
+//! Orders a user places by hand, as a panel requests them and hears of them (ADR 0105).
 //!
-//! A panel asks with [`HostRequest::AskOrder`](crate::HostRequest::AskOrder), whose call gets an
-//! [`OrderNews`] for each thing that becomes of it. The call names no broker: it goes to the one
-//! the user connected the panel to, and
+//! A panel requests one with [`HostRequest::RequestOrder`](crate::HostRequest::RequestOrder), whose
+//! call gets an [`OrderNews`] for each thing that becomes of it. The call names no broker: it goes
+//! to the one the user connected the panel to, and
 //! [`HostRequest::CanOrder`](crate::HostRequest::CanOrder) says whether there is one.
 
 use achart_core::Timestamp;
@@ -102,9 +102,9 @@ pub struct OrderName {
     pub id: i64,
 }
 
-/// What a panel asks for in the user's name.
+/// What a panel requests in the user's name.
 ///
-/// | Ask | Encoding |
+/// | Request | Encoding |
 /// |-----|----------|
 /// | Place | `[0, order]` |
 /// | Replace | `[1, name, order]` |
@@ -115,7 +115,7 @@ pub struct OrderName {
 /// closes: bool, stop_loss, take_profit]`, with nil for what it doesn't have. A size or a price
 /// that isn't finite, and a size of 0, don't decode.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum OrderAsk {
+pub enum OrderRequest {
     /// Place a new order.
     Place(NewOrder),
     /// Place an order in place of one that rests.
@@ -133,7 +133,7 @@ pub enum OrderAsk {
     Close,
 }
 
-/// What became of what a panel asked for, from the call's results.
+/// What became of what a panel requested, from the call's results.
 ///
 /// | News | Encoding |
 /// |------|----------|
@@ -144,7 +144,8 @@ pub enum OrderAsk {
 /// | Not sent | `[4, why: str]` |
 /// | Already ended | `[5]` |
 ///
-/// A panel hears the names of its own orders only. It reads everything else from the broker's
+/// A panel hears the names of its own orders only. The words of [`not_sent`] can tell it a little
+/// of the account besides, such as that nothing is held. It reads the rest from the broker's
 /// outputs, if it is wired to them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OrderNews {
@@ -177,13 +178,13 @@ impl OrderNews {
     }
 }
 
-// The kinds of `OrderAsk`.
+// The kinds of `OrderRequest`.
 const PLACE: u64 = 0;
 const REPLACE: u64 = 1;
 const CANCEL: u64 = 2;
 const CLOSE: u64 = 3;
 
-impl OrderAsk {
+impl OrderRequest {
     pub(crate) fn write(&self, writer: &mut Writer) {
         match self {
             Self::Place(order) => {

@@ -3,7 +3,7 @@
 use achart_abi::CallValue;
 use achart_abi::commands::Availability;
 use achart_abi::manifest::{Orders, Permission, valid_id};
-use achart_abi::orders::OrderAsk;
+use achart_abi::orders::OrderRequest;
 use achart_abi::quotes::Report;
 use achart_abi::shell::ShellCall;
 use achart_abi::{
@@ -29,6 +29,7 @@ use crate::grants::GrantCheck;
 use crate::link::{Caller, Inbox, PanelMessage, ShellMessage, StreamState};
 use crate::memory::check_inside_memory;
 use crate::net::check_request;
+use crate::panel_orders::Permitted;
 use crate::quote_board::MAX_REPORTS_PER_UPDATE;
 use crate::recording::{HostCallKind, host_call_kind};
 use crate::secrets::{Keyring, Target};
@@ -234,10 +235,10 @@ const MAX_HOST_LOG_BYTES: usize = 8 * 1024;
 /// since the clipboard is one of the places export covers (ADR 0016). It is refused as Failed
 /// without a clipboard or if the platform's clipboard fails.
 ///
-/// An ask for an order ([`HostRequest::AskOrder`]) goes to the app if the services
+/// A request for an order ([`HostRequest::RequestOrder`]) goes to the app if the services
 /// [take them](Self::with_orders_from_panels) (ADR 0105). It is refused as Denied without the
-/// `orders` permission, while the panel handles no press or key or has already asked with it, and
-/// while the user has connected the panel to no broker. The question whether one is connected
+/// `orders` permission, while the panel handles no press or key or has already used its request,
+/// and while the user has connected the panel to no broker. The question whether one is connected
 /// ([`HostRequest::CanOrder`]) is answered at once during any of the panel's messages, and refused
 /// as Denied at any other time, so a node's outputs can't come to depend on it.
 ///
@@ -507,13 +508,13 @@ impl HostServices {
         self
     }
 
-    /// The same services, taking a panel's asks for orders ([`HostRequest::AskOrder`], ADR 0105).
-    /// The app takes them from the panel with
+    /// The same services, taking a panel's requests for orders ([`HostRequest::RequestOrder`], ADR
+    /// 0105). The app takes them from the panel with
     /// [`PluginPanel::take_orders`](crate::PluginPanel::take_orders) after each Input. Without this
     /// the services refuse them as Failed.
     #[must_use]
     pub fn with_orders_from_panels(self) -> Self {
-        self.link.order_asks().borrow_mut().take_from_now();
+        self.link.panel_orders().borrow_mut().take_from_now();
         self
     }
 
@@ -692,14 +693,14 @@ impl HostServices {
     /// The refusal of `call` for the panel message the plugin is answering, or `None` for a
     /// call it may make then: a measure only during a panel message, a clipboard write only
     /// during an Input, and only a log, a measure or a can order during a Theme, a View or an App
-    /// data (ADR 0063, ADR 0009, ADR 0102). An ask for an order is refused later, where the host
+    /// data (ADR 0063, ADR 0009, ADR 0102). A request for an order is refused later, where the host
     /// counts it.
     fn refuse_for_panel_message(&self, call: &HostRequest<'_>) -> Option<HostResponse> {
         let measure = matches!(call, HostRequest::MeasureText(_));
         let copy = matches!(call, HostRequest::WriteClipboard { .. });
         let log = matches!(call, HostRequest::Log { .. });
         let can_order = matches!(call, HostRequest::CanOrder);
-        if matches!(call, HostRequest::AskOrder { .. }) {
+        if matches!(call, HostRequest::RequestOrder { .. }) {
             return None;
         }
         match self.link.panel_message() {
@@ -721,7 +722,7 @@ impl HostServices {
                 (!measure && !log && !can_order).then(|| {
                     refuse(
                         ErrorKind::Denied,
-                        "a panel makes only log, measure and can order calls while it lays out, draws or takes app data"
+                        "a panel makes only log, measure and `can_order` calls while it lays out, draws or takes app data"
                             .into(),
                     )
                 })
@@ -799,9 +800,9 @@ impl HostServices {
                 ErrorKind::Denied,
                 "a palette instance may not write the clipboard".into(),
             )),
-            HostRequest::AskOrder { .. } | HostRequest::CanOrder => Some(refuse(
+            HostRequest::RequestOrder { .. } | HostRequest::CanOrder => Some(refuse(
                 ErrorKind::Denied,
-                "only a panel asks for orders".into(),
+                "only a panel requests orders".into(),
             )),
             HostRequest::Log { .. }
             | HostRequest::StorageGet { .. }
@@ -856,7 +857,7 @@ impl HostServices {
             | HostRequest::MeasureText(_)
             | HostRequest::WriteClipboard { .. }
             | HostRequest::ConnectionState(_)
-            | HostRequest::AskOrder { .. }
+            | HostRequest::RequestOrder { .. }
             | HostRequest::CanOrder
             | HostRequest::Shell(_) => return None,
         };
@@ -931,8 +932,8 @@ impl HostServices {
             HostRequest::WriteClipboard { text } => done_or_refused(self.write_clipboard(text)),
             HostRequest::ConnectionState(state) => done_or_refused(self.report_connection(state)),
             HostRequest::QuotedEntries => pending_or_refused(self.take_quoted_entries()),
-            HostRequest::AskOrder { ask, anchor } => {
-                pending_or_refused(self.ask_order(ask, anchor))
+            HostRequest::RequestOrder { request, anchor } => {
+                pending_or_refused(self.request_order(request, anchor))
             }
             HostRequest::CanOrder => self.can_order(),
             HostRequest::ReportQuotes { report } => done_or_refused(self.report_quotes(report)),
@@ -996,23 +997,40 @@ impl HostServices {
         self.link.quote_board().borrow().call == Some(id) && self.link.inbox().is_serving(id)
     }
 
-    /// Hands `ask` to the app and returns the call's id, or says why the host refuses to
+    /// Hands `request` to the app and returns the call's id, or says why the host refuses to
     /// (ADR 0105).
-    fn ask_order(&mut self, ask: OrderAsk, anchor: Option<Rect>) -> Result<u64, HostError> {
-        let may_order = Permission::Orders(Orders::Paper);
-        let has_permission = self.grant_check().allows(&may_order);
+    fn request_order(
+        &mut self,
+        request: OrderRequest,
+        anchor: Option<Rect>,
+    ) -> Result<u64, HostError> {
+        let permitted = self.may_order();
         let id = self.next_id;
-        let mut asks = self.link.order_asks().borrow_mut();
-        asks.admit((id, ask, anchor), has_permission)?;
+        let mut orders = self.link.panel_orders().borrow_mut();
+        orders.admit(id, (request, anchor), permitted)?;
         self.next_id += 1;
         self.link.inbox().open_app_stream(id);
         Ok(id)
     }
 
-    /// Whether the panel is connected to a broker, answered at once.
+    /// Whether the plugin has the permission to order, on paper at least.
+    fn may_order(&self) -> Permitted {
+        let orders = Permission::Orders(Orders::Paper);
+        if self.grant_check().allows(&orders) {
+            Permitted::Yes
+        } else {
+            Permitted::No
+        }
+    }
+
+    /// Whether a request of the panel can reach a broker, answered at once.
     fn can_order(&self) -> HostResponse {
-        let is_connected = self.link.order_asks().borrow().is_connected();
-        match is_connected.encode() {
+        let can_order = self
+            .link
+            .panel_orders()
+            .borrow()
+            .can_order(self.may_order());
+        match can_order.encode() {
             Ok(value) => HostResponse::Value(value),
             Err(too_large) => refuse(ErrorKind::TooLarge, too_large.to_string()),
         }
@@ -1142,7 +1160,7 @@ impl HostServices {
             | HostRequest::ConnectionState(_)
             | HostRequest::QuotedEntries
             | HostRequest::ReportQuotes { .. }
-            | HostRequest::AskOrder { .. }
+            | HostRequest::RequestOrder { .. }
             | HostRequest::CanOrder
             | HostRequest::WriteClipboard { .. } => refuse(
                 ErrorKind::UnknownCall,
@@ -1186,8 +1204,8 @@ impl HostServices {
             // The instance's runner finds the stream gone after the update and stops it.
             self.link.inbox().end_stream(id);
             HostResponse::Done
-        } else if self.link.order_asks().borrow_mut().forget(id) {
-            // Only the news stop. What the panel asked for goes on.
+        } else if self.link.inbox().is_serving(id) {
+            // The news of an order, the only stream left. The order goes on.
             self.link.inbox().end_stream(id);
             HostResponse::Done
         } else if self.link.inbox().forget(id) {

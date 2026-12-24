@@ -485,27 +485,42 @@ connects its panels again after it has opened a workspace, and disconnects them 
 the user blocks one. A connection ends by itself when the panel, its plugin or the broker is gone,
 or the broker's settings change.
 
-**The panel asks** with a host call, 43, which gives the side, the kind and the numbers of an
-order: a new one, one in place of another, a cancel or a close. It has no field for a broker, so a
-panel can't name one, and it never learns which it has. It can ask only whether it has one, with
-call 44. It needs the `orders` permission, and `orders: live` for a broker that trades for real.
-With its request it can say where the control is that the user pressed, so the app can draw a
+**The panel requests** an order with a host call, 43, which gives the side, the kind and the
+numbers: a new one, one in place of another, a cancel or a close. It has no field for a broker, so a
+panel can't name one, and it never learns which it has. It can ask only whether a request can reach
+one, with call 44. It needs the `orders` permission, and `orders: live` for a broker that trades for
+real. With its request it can say where the control is that the user pressed, so the app can draw a
 question beside it. That decides nothing else.
 
 **One request for each press or key.** The host counts, before the plugin sees the event:
 
-- The primary button, a finger and a key each have one request, from the event in which they go
-  down to the one in which they come up. So a button can act on release, and a drag can end with a
-  request, or use it while it moves. Several that are down at once have one each.
-- A held key's repeats have none of their own.
+- The primary button, a finger and a key each have one request, from the event in which they go down
+  to the one in which they come up. So a button can act on release, and a drag can end with a
+  request, or use it while it moves, also outside the panel.
+- Several that are down at once have one each, since each is a press of its own. One for everything
+  that is held could block a panel for good after a release that the host missed.
+- A held key's repeats can't request anything, not even with the key's unused request: nobody
+  presses anything at that moment. A key that is down already when the window gets the focus counts
+  as held.
+- Shift, Control, Alt, Meta and keys without a name have none, so ⌘ with Enter has one.
 - Nothing else has any: other buttons, a pointer that moves with nothing pressed, the wheel, typed
-  and pasted text, focus, and every message that isn't an input. When the panel loses the focus,
-  what is held loses its request.
-- A request that is refused because no broker is connected has used up its press.
+  and pasted text, focus, and every message that isn't an input.
+- The button's press loses its request when the pointer leaves the panel while the host doesn't hold
+  it for a drag, or when the system says that it left the window. The panel may then never hear the
+  release. Every press loses it when the panel loses the focus, and when it is connected to another
+  broker or none.
+- A request uses up its press, also if it is refused because no broker is connected. Otherwise the
+  panel could try again until one is, and order with a press from before.
+
+Each request belongs to the connection it was made with, so one for the old broker never goes to the
+new one. If the plugin fails in the event in which it requested an order, the request is dropped
+with the event.
 
 The host counts what it refuses, and the app hears how often and why, so a panel that asks all the
 time can't flood it. The panel hears what became of each of its own requests, and the names of its
-own orders only. Everything else it reads from the broker's outputs, if it is wired to them.
+own orders only. The words for an order that wasn't sent can tell it a little of the account
+besides, such as that nothing is held. That stays, since the user gave the panel the permission and
+connected it. The rest it reads from the broker's outputs, if it is wired to them.
 
 On a live broker a request for an order, a change or a close opens the host's screen and does
 nothing else. On a paper broker it is carried out at once, unless the user turned the screen on for

@@ -48,7 +48,7 @@
 //! [`HostRequest::WriteClipboard`] puts the text a panel's user copied or cut on the system
 //! clipboard (ADR 0009).
 //!
-//! [`HostRequest::AskOrder`] asks for an order in the user's name, for a panel whose user just
+//! [`HostRequest::RequestOrder`] asks for an order in the user's name, for a panel whose user just
 //! pressed something, and its call gets the [`OrderNews`](crate::orders::OrderNews) about it.
 //! [`HostRequest::CanOrder`] says whether the user has connected the panel to a broker (ADR 0105).
 //!
@@ -67,7 +67,7 @@ use achart_draw::Rect;
 use achart_draw::text::Run;
 
 use crate::commands::Availability;
-use crate::orders::OrderAsk;
+use crate::orders::OrderRequest;
 use crate::read::Reader;
 use crate::shell::{ShellCall, is_shell_call, read_anchor};
 use crate::tool::{read_font, read_weight, write_font, write_rect, write_weight};
@@ -128,8 +128,8 @@ const QUOTED_ENTRIES: u64 = 40;
 /// Reports quotes, for a source's quotes instance (ADR 0102).
 const REPORT_QUOTES: u64 = 41;
 // 42 is the storage claim's.
-/// Asks for an order in the user's name, for a panel (ADR 0105).
-const ASK_ORDER: u64 = 43;
+/// Requests an order in the user's name, for a panel (ADR 0105).
+const REQUEST_ORDER: u64 = 43;
 /// Whether the user has connected the panel to a broker (ADR 0105).
 const CAN_ORDER: u64 = 44;
 
@@ -366,16 +366,17 @@ pub enum HostRequest<'a> {
     /// on.
     ///
     /// The call names no broker. A plugin can't choose one and never learns which it is.
-    AskOrder {
-        /// What the user asked for.
-        ask: OrderAsk,
+    RequestOrder {
+        /// What the user wants.
+        request: OrderRequest,
         /// Where the control is that the user pressed, in the panel's own pixels, for a question
         /// the app draws beside it. It decides nothing else.
         anchor: Option<Rect>,
     },
-    /// Asks whether the user has connected the panel to a broker, so that an
-    /// [`AskOrder`](Self::AskOrder) can reach one. The host answers a `bool` at once, in a
-    /// [`HostResponse::Value`], while the panel answers any of its messages. It asks the panel for
+    /// Asks whether the user has connected the panel to a broker, so that a
+    /// [`RequestOrder`](Self::RequestOrder) can reach one. The host answers a `bool` at once, in a
+    /// [`HostResponse::Value`], while the panel answers any of its messages. Without the `orders`
+    /// permission it is `false`. It asks the panel for
     /// a View when the answer changes.
     CanOrder,
 }
@@ -506,10 +507,10 @@ impl<'a> HostRequest<'a> {
                 writer.bin_len(report.len());
                 writer.raw(report);
             }
-            Self::AskOrder { ask, anchor } => {
+            Self::RequestOrder { request, anchor } => {
                 writer.array(3);
-                writer.uint(ASK_ORDER);
-                ask.write(&mut writer);
+                writer.uint(REQUEST_ORDER);
+                request.write(&mut writer);
                 match anchor {
                     Some(anchor) => write_rect(&mut writer, *anchor),
                     None => writer.nil(),
@@ -551,7 +552,7 @@ impl<'a> HostRequest<'a> {
             | Self::ConnectionState(_)
             | Self::QuotedEntries
             | Self::ReportQuotes { .. }
-            | Self::AskOrder { .. }
+            | Self::RequestOrder { .. }
             | Self::CanOrder
             | Self::WriteClipboard { .. } => None,
         }
@@ -682,10 +683,10 @@ impl<'a> HostRequest<'a> {
                     text: reader.str("the text to copy: a str")?,
                 }
             }
-            ASK_ORDER => {
-                check_fields(fields, 3, "an ask for an order: an array of 3")?;
-                Self::AskOrder {
-                    ask: OrderAsk::read(reader)?,
+            REQUEST_ORDER => {
+                check_fields(fields, 3, "a request for an order: an array of 3")?;
+                Self::RequestOrder {
+                    request: OrderRequest::read(reader)?,
                     anchor: if reader.nil() {
                         None
                     } else {

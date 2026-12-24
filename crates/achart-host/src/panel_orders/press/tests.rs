@@ -63,7 +63,7 @@ fn granted(events: &[Event]) -> Vec<usize> {
     let each = |event: &Event| {
         presses.begin(event);
         let granted = (0..3).filter(|_| presses.spend()).count();
-        presses.end(event);
+        presses.end();
         assert!(!presses.spend(), "nothing between two events");
         granted
     };
@@ -73,13 +73,13 @@ fn granted(events: &[Event]) -> Vec<usize> {
 /// Asks only in the last of `events`, and returns whether the panel gets its request.
 fn granted_at_last(events: &[Event]) -> bool {
     let mut presses = Presses::default();
-    let mut last = false;
-    for event in events {
+    let (last, before) = events.split_last().unwrap();
+    for event in before {
         presses.begin(event);
-        last = event == events.last().unwrap() && presses.spend();
-        presses.end(event);
+        presses.end();
     }
-    last
+    presses.begin(last);
+    presses.spend()
 }
 
 #[test]
@@ -179,8 +179,7 @@ fn what_is_no_press_gives_nothing_and_a_lost_focus_takes_the_request_back() {
     let commit = Event::Text(TextEvent::Commit("1".into()));
     let gained = Event::Text(TextEvent::FocusGained);
     let lost = Event::Text(TextEvent::FocusLost);
-    let left = pointer(PointerAction::Left);
-    for event in [wheel, commit.clone(), gained.clone(), lost.clone(), left] {
+    for event in [wheel, commit.clone(), gained.clone(), lost.clone()] {
         assert_eq!(granted(core::slice::from_ref(&event)), [0], "{event:?}");
         assert!(!granted_at_last(&[down(), event.clone()]), "{event:?}");
     }
@@ -209,7 +208,63 @@ fn a_press_whose_release_was_lost_is_replaced_by_the_next() {
     let mut presses = Presses::default();
     for _ in 0..100 {
         presses.begin(&down());
-        presses.end(&down());
+        presses.end();
     }
     assert_eq!(presses.held.len(), 1);
+}
+
+#[test]
+fn a_pointer_that_leaves_ends_its_press_for_good() {
+    let left = || pointer(PointerAction::Left);
+    assert!(
+        !granted_at_last(&[down(), left(), moved()]),
+        "a later hover"
+    );
+    assert!(!granted_at_last(&[down(), left(), up()]));
+    // The panel hears of the other button's release and not of this one's.
+    let secondary = |action: fn(Button) -> PointerAction| pointer(action(Button::Secondary));
+    assert!(!granted_at_last(&[
+        down(),
+        secondary(PointerAction::Pressed),
+        secondary(PointerAction::Released),
+        left(),
+        moved(),
+    ]));
+    assert!(granted_at_last(&[down(), left(), down()]), "a new press");
+    let key = letter("a", KeyState::Pressed);
+    assert!(
+        granted_at_last(&[key, left(), letter("a", KeyState::Released)]),
+        "a key goes on"
+    );
+}
+
+#[test]
+fn a_chord_is_one_press() {
+    let modifiers = [
+        Key::Named(NamedKey::Shift),
+        Key::Named(NamedKey::Control),
+        Key::Named(NamedKey::Alt),
+        Key::Named(NamedKey::Meta),
+        Key::Other,
+    ];
+    for modifier in modifiers {
+        let enter = Key::Named(NamedKey::Enter);
+        let events = [
+            key(modifier.clone(), KeyState::Pressed),
+            key(enter.clone(), KeyState::Pressed),
+            key(enter, KeyState::Released),
+            key(modifier.clone(), KeyState::Released),
+        ];
+        assert_eq!(granted(&events), [0, 1, 0, 0], "{modifier:?}");
+    }
+}
+
+#[test]
+fn clearing_ends_what_is_held() {
+    let mut presses = Presses::default();
+    presses.begin(&down());
+    presses.end();
+    presses.clear();
+    presses.begin(&up());
+    assert!(!presses.spend());
 }

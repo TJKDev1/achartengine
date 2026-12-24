@@ -155,6 +155,32 @@ pub fn achart_sdk::host::net::event_stream_with_secrets(&str, &[(&str, &str)], &
 pub fn achart_sdk::host::net::get(&str) -> core::result::Result<achart_sdk::host::Token<achart_abi::host_call::http::HttpResponse>, achart_abi::host_call::HostError>
 pub fn achart_sdk::host::net::request(achart_abi::host_call::http::HttpMethod, &str, &[(&str, &str)], &[u8]) -> core::result::Result<achart_sdk::host::Token<achart_abi::host_call::http::HttpResponse>, achart_abi::host_call::HostError>
 pub fn achart_sdk::host::net::request_with_secrets(achart_abi::host_call::http::HttpMethod, &str, &[(&str, &str)], &[u8], &[achart_abi::host_call::secret::SecretUse<'_>]) -> core::result::Result<achart_sdk::host::Token<achart_abi::host_call::http::HttpResponse>, achart_abi::host_call::HostError>
+pub mod achart_sdk::host::order
+pub use achart_sdk::host::order::NewOrder
+pub use achart_sdk::host::order::OrderName
+pub use achart_sdk::host::order::OrderNews
+pub use achart_sdk::host::order::OrderRequest
+pub mod achart_sdk::host::order::not_sent
+pub use achart_sdk::host::order::not_sent::<<super::words::*>>
+pub struct achart_sdk::host::order::OrderCall
+impl achart_sdk::host::order::OrderCall
+pub fn achart_sdk::host::order::OrderCall::has_ended(&self) -> bool
+pub fn achart_sdk::host::order::OrderCall::next_news(&mut self) -> core::option::Option<core::result::Result<achart_abi::orders::OrderNews, achart_abi::host_call::HostError>>
+impl core::fmt::Debug for achart_sdk::host::order::OrderCall
+pub fn achart_sdk::host::order::OrderCall::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::ops::drop::Drop for achart_sdk::host::order::OrderCall
+pub fn achart_sdk::host::order::OrderCall::drop(&mut self)
+impl core::marker::Forget for achart_sdk::host::order::OrderCall
+impl core::marker::Freeze for achart_sdk::host::order::OrderCall
+impl core::marker::Move for achart_sdk::host::order::OrderCall
+impl core::marker::Send for achart_sdk::host::order::OrderCall
+impl core::marker::Sync for achart_sdk::host::order::OrderCall
+impl core::marker::Unpin for achart_sdk::host::order::OrderCall
+impl core::marker::UnsafeUnpin for achart_sdk::host::order::OrderCall
+impl core::panic::unwind_safe::RefUnwindSafe for achart_sdk::host::order::OrderCall
+impl core::panic::unwind_safe::UnwindSafe for achart_sdk::host::order::OrderCall
+pub fn achart_sdk::host::order::can_order() -> core::result::Result<bool, achart_abi::host_call::HostError>
+pub fn achart_sdk::host::order::request_order(achart_abi::orders::OrderRequest, core::option::Option<achart_draw::Rect>) -> core::result::Result<achart_sdk::host::order::OrderCall, achart_abi::host_call::HostError>
 pub mod achart_sdk::host::service
 pub use achart_sdk::host::service::ServiceRequest
 pub struct achart_sdk::host::service::Serving

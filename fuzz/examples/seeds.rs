@@ -7,7 +7,7 @@ use std::path::Path;
 use achart_abi::catalog::{CatalogAnswer, Entry, EntryKind, Page, Problem, TimeUnit, Timeframe};
 use achart_abi::commands::{Availability, Chord, ChordKey, MenuContext};
 use achart_abi::manifest::{Orders, Role, SECTION, StaticManifest, StaticPermission};
-use achart_abi::orders::{NewOrder, OrderAsk, OrderName};
+use achart_abi::orders::{NewOrder, OrderRequest, OrderName};
 use achart_abi::palette::{AskAnswer, PanePlace, PlanStep, Row, RowAction, Scope, SearchAnswer};
 use achart_abi::panel::{
     AppData, Cursor, Event, Handled, PanelRequest, PanelResponse, Popover, TextArea, ThemeValues,
@@ -976,9 +976,9 @@ fn bus_service_and_text_host_calls() -> Vec<(&'static str, HostRequest<'static>)
             HostRequest::ReportQuotes { report: b"report" },
         ),
         (
-            "ask_order_replace",
-            HostRequest::AskOrder {
-                ask: OrderAsk::Replace {
+            "request_order_replace",
+            HostRequest::RequestOrder {
+                request: OrderRequest::Replace {
                     order: OrderName {
                         strategy: false,
                         time: Timestamp(-1),
@@ -1003,9 +1003,9 @@ fn bus_service_and_text_host_calls() -> Vec<(&'static str, HostRequest<'static>)
             },
         ),
         (
-            "ask_order_close",
-            HostRequest::AskOrder {
-                ask: OrderAsk::Close,
+            "request_order_close",
+            HostRequest::RequestOrder {
+                request: OrderRequest::Close,
                 anchor: None,
             },
         ),

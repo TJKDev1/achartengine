@@ -644,16 +644,19 @@ fn order_name() -> order::OrderName {
 }
 
 /// The call the host answers Pending with `id`.
-fn asked(id: u64) -> order::OrderCall {
+fn requested(id: u64) -> order::OrderCall {
     let answer = HostResponse::Pending { id }.encode().unwrap();
-    with_reply(answer, || order::ask_order(order::OrderAsk::Close, None)).unwrap()
+    with_reply(answer, || {
+        order::request_order(order::OrderRequest::Close, None)
+    })
+    .unwrap()
 }
 
 #[test]
-fn an_order_is_asked_for_with_its_anchor() {
+fn an_order_is_requested_with_its_anchor() {
     let sent = Rc::new(RefCell::new(Vec::new()));
     let seen = Rc::clone(&sent);
-    let ask = order::OrderAsk::Cancel(order_name());
+    let request = order::OrderRequest::Cancel(order_name());
     let anchor = Some(Rect {
         x: 1.0,
         y: 2.0,
@@ -670,19 +673,19 @@ fn an_order_is_asked_for_with_its_anchor() {
             seen.borrow_mut().extend_from_slice(raw);
             Ok(refusal.clone())
         },
-        || order::ask_order(ask, anchor),
+        || order::request_order(request, anchor),
     );
     assert_eq!(answer.unwrap_err(), denied);
     assert_eq!(
         HostRequest::decode(&sent.borrow()),
-        Ok(HostRequest::AskOrder { ask, anchor })
+        Ok(HostRequest::RequestOrder { request, anchor })
     );
 }
 
 #[test]
 fn an_orders_news_come_until_the_last() {
     use order::OrderNews;
-    let mut order = asked(40);
+    let mut order = requested(40);
     assert_eq!(order.next_news(), None, "nothing arrived yet");
     let sent = OrderNews::Sent(order_name());
     let answered = OrderNews::Answered(order_name());
@@ -704,12 +707,12 @@ fn an_orders_news_come_until_the_last() {
 
 #[test]
 fn news_that_doesnt_decode_ends_the_call_and_a_dropped_one_throws_its_news_away() {
-    let mut order = asked(41);
+    let mut order = requested(41);
     results::arrive(vec![ok(41, &())]).unwrap();
     let news = order.next_news().unwrap();
     assert_eq!(news.unwrap_err().kind, ErrorKind::Malformed);
     assert!(order.has_ended());
-    drop(asked(42));
+    drop(requested(42));
     let last = order::OrderNews::NotSent(order::not_sent::LATE.into());
     results::arrive(vec![ok(42, &order::OrderNews::Asking), ok(42, &last)]).unwrap();
     assert_eq!(results::take_event(42), None, "thrown away as they arrive");

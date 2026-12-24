@@ -340,7 +340,7 @@ impl NativeHost {
             | HostRequest::ConnectionState(_)
             | HostRequest::QuotedEntries
             | HostRequest::ReportQuotes { .. }
-            | HostRequest::AskOrder { .. }
+            | HostRequest::RequestOrder { .. }
             | HostRequest::CanOrder
             | HostRequest::WriteClipboard { .. } => HostResponse::Error(HostError {
                 kind: ErrorKind::Denied,

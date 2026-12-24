@@ -116,7 +116,7 @@ fn all_host_call_kinds() -> Vec<RecordedHostCall> {
             HostResponse::Pending { id: 12 },
         ),
         (HostCallKind::ReportQuotes, HostResponse::Done),
-        (HostCallKind::AskOrder, HostResponse::Pending { id: 13 }),
+        (HostCallKind::RequestOrder, HostResponse::Pending { id: 13 }),
         (HostCallKind::CanOrder, HostResponse::Value(vec![0xc3])),
         (
             HostCallKind::Invalid,
