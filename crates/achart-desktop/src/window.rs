@@ -24,10 +24,12 @@ use crate::share_dialog::ShareAnswer;
 use crate::windows::WindowKey;
 use crate::{Decision, DesktopError, PermissionPrompt};
 use frame::{Seen, next_frame, still_settling, with_frame};
+use step_clock::StepClock;
 
 mod frame;
 #[cfg(windows)]
 mod session_end;
+mod step_clock;
 #[cfg(unix)]
 mod terminate;
 
@@ -703,7 +705,7 @@ pub fn run_windows(
         failed: BTreeMap::new(),
         started: false,
         next_step: None,
-        last_step: None,
+        step_clock: StepClock::default(),
         failure: None,
         system_mode: None,
         drops: PendingDrops::default(),
@@ -789,6 +791,9 @@ fn window_title(title: &str, dev_channel_open: bool) -> String {
 /// The time of a step taken when the wall clock reads `wall`, nanoseconds since the Unix epoch,
 /// after a step at `last`. It is `wall`, or a nanosecond after `last` if the clock went back or
 /// stood still, because a graph's steps mustn't go back in time.
+///
+/// Steps timed by this alone almost stand still while the clock is behind, and so does each wait
+/// a node measures in them. The event loop goes on at a monotonic clock's pace instead.
 #[must_use]
 pub fn step_time(wall: i64, last: Option<Timestamp>) -> Timestamp {
     match last {
@@ -1297,8 +1302,8 @@ struct Runner<A> {
     started: bool,
     /// When the next step is due, once the loop has started.
     next_step: Option<Instant>,
-    /// The time of the latest step.
-    last_step: Option<Timestamp>,
+    /// What gives each step its time.
+    step_clock: StepClock,
     /// What stopped the app. winit's handlers can't return errors, so the first is kept here,
     /// the loop exits, and `run_windows` returns it.
     failure: Option<DesktopError>,
@@ -1578,12 +1583,11 @@ impl<A: MultiWindowApp> Runner<A> {
         Ok(())
     }
 
-    /// Steps the graph at the wall clock's time. A step on the timer runs the app's
+    /// Steps the graph at the time [`StepClock`] gives. A step on the timer runs the app's
     /// `before_step` first, so its sources wake at their own pace; a step the network woke
     /// doesn't, or a timed source would wake as often as a feed sends.
     fn step(&mut self, sources: WakeSources) -> Result<(), DesktopError> {
-        let now = step_time(wall_clock_nanos(), self.last_step);
-        self.last_step = Some(now);
+        let now = self.step_clock.step(wall_clock_nanos(), monotonic_now());
         if sources == WakeSources::Yes {
             self.app.before_step(&mut self.host, now)?;
         }
@@ -2217,7 +2221,8 @@ impl TitleBarClicks {
 /// A clock that never goes back, for when the next step is due.
 #[expect(
     clippy::disallowed_methods,
-    reason = "the event loop's timer needs a clock; no node sees it"
+    reason = "the event loop's timer needs a clock, and so do its steps while the wall clock is \
+              behind; the journal records their times"
 )]
 fn monotonic_now() -> Instant {
     Instant::now()
