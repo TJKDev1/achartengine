@@ -18,6 +18,7 @@ use crate::{DecodeError, TooLarge};
 /// | `()` | `nil` | storage set and delete |
 /// | `Option<Vec<u8>>` | `nil`, or the bytes as a `bin` | storage get |
 /// | `Vec<String>` | `[str, ...]` | storage keys |
+/// | `bool` | `true` or `false` | storage claim, and can order, in a [`HostResponse::Value`] |
 /// | `Vec<u8>` | the bytes as a `bin` | subscribe, once per message, and a service call |
 /// | [`ServiceRequest`] | `[id, request: bin]` | serve, once per request |
 /// | [`Invocation`] | `[command: str, point: [time, price: f64] or nil]`, or `[command: str, point, arguments: bin]` with arguments | handle commands, once per invocation |
@@ -25,7 +26,6 @@ use crate::{DecodeError, TooLarge};
 /// | [`SocketEvent`] | `[0, protocol: str]` opened, `[1, text: str]`, `[2, bytes: bin]`, or `[3, code, reason: str]` closed, or `[4, event: str, data: str, id: str]` a server event | connect and event stream, once per event |
 /// | `u64` | an integer | the shell's open window, open panel and split chart, in a [`HostResponse::Value`] |
 /// | [`OrderNews`](crate::orders::OrderNews) | see the type | request order, once per piece of news |
-/// | `bool` | a bool | can order, in a [`HostResponse::Value`] |
 /// | [`Metrics`] | `[advance: f32, ascent: f32, descent: f32, boundaries: [[offset, x: f32], ...]]` | measure text, in a [`HostResponse::Value`] |
 ///
 /// [`CallResult`]: crate::CallResult
@@ -126,6 +126,23 @@ impl CallValue for Vec<String> {
         }
         reader.end()?;
         Ok(items)
+    }
+}
+
+/// Yes or no, such as whether the node holds the name it claimed, or whether the user has connected
+/// the panel to a broker.
+impl CallValue for bool {
+    fn encode(&self) -> Result<Vec<u8>, TooLarge> {
+        let mut writer = Writer::new();
+        writer.bool(*self);
+        writer.finish()
+    }
+
+    fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
+        let mut reader = Reader::new(bytes);
+        let value = reader.bool("yes or no: a bool")?;
+        reader.end()?;
+        Ok(value)
     }
 }
 

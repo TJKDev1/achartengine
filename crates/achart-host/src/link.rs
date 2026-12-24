@@ -14,6 +14,7 @@ use alloc::vec::Vec;
 use core::cell::{Cell, Ref, RefCell};
 use core::mem;
 
+use crate::claims::ClaimQueue;
 use crate::panel_orders::PanelOrders;
 use crate::quote_board::QuoteBoard;
 use crate::recording::{RecordConfig, RecordError, RecorderSlot, Recording};
@@ -49,6 +50,8 @@ pub struct NodeLink {
     /// `None` outside an Update, such as during Init or a panel, shell or tool message.
     step_time: Rc<Cell<Option<Timestamp>>>,
     results: Inbox,
+    /// The names the instance claimed in its plugin's store and waits for.
+    claims: ClaimQueue,
     /// Whether the plugin has a permission that reaches outside the graph, which makes its
     /// node journaled.
     journaled: bool,
@@ -76,6 +79,8 @@ pub struct NodeLink {
     /// Whether this node has run at least one Update, so `last_read == None` means the last
     /// update had an unknown licence rather than not having run yet.
     has_updated: Rc<Cell<bool>>,
+    /// Whether one of its Updates ended without an error.
+    has_updated_well: Rc<Cell<bool>>,
     /// Active single-node recording and `Init` snapshot shared with `HostServices` (#262).
     recorder: RecorderSlot,
     /// The shell message the plugin is answering, which decides the host calls it may make
@@ -326,6 +331,15 @@ impl NodeLink {
         }
     }
 
+    pub(crate) fn claims(&self) -> &ClaimQueue {
+        &self.claims
+    }
+
+    /// Whether one of the instance's Updates ended without an error.
+    pub(crate) fn has_updated_well(&self) -> bool {
+        self.has_updated_well.get()
+    }
+
     pub(crate) fn inbox(&self) -> &Inbox {
         &self.results
     }
@@ -498,6 +512,10 @@ impl NodeLink {
 
     pub(crate) fn mark_updated(&self) {
         self.has_updated.set(true);
+    }
+
+    pub(crate) fn mark_updated_well(&self) {
+        self.has_updated_well.set(true);
     }
 }
 
@@ -733,6 +751,11 @@ impl Inbox {
     /// Expects the result of call `id`.
     pub(crate) fn expect(&self, id: u64) {
         self.0.borrow_mut().unfinished.insert(id, true);
+    }
+
+    /// Whether the plugin waits for the result of pending call `id`.
+    pub(crate) fn is_wanted(&self, id: u64) -> bool {
+        self.0.borrow().unfinished.get(&id) == Some(&true)
     }
 
     /// Marks pending call `id` as a `StorageGet` for `key` so recordings redact its bytes.

@@ -623,10 +623,10 @@ impl Host {
     }
 
     /// Passes on the responses and stream events the network received since the last step,
-    /// wakes every node whose host calls have results, steps the graph at `now`, then delivers
-    /// what the plugins published on the bus during the step (DESIGN §6.4). It also runs the
-    /// quotes of the entries the app shows, outside the graph
-    /// ([`set_quoted_entries`](Self::set_quoted_entries)).
+    /// answers the claims the nodes made on names in their stores (ADR 0021), wakes every node
+    /// whose host calls have results, steps the graph at `now`, then delivers what the plugins
+    /// published on the bus during the step (DESIGN §6.4). It also runs the quotes of the entries
+    /// the app shows, outside the graph ([`set_quoted_entries`](Self::set_quoted_entries)).
     ///
     /// Orders placed by hand go out here, and nowhere else
     /// ([`order_by_hand`](Self::order_by_hand)).
@@ -640,6 +640,7 @@ impl Host {
     /// and the graph steps again the next time.
     pub fn step(&mut self, now: Timestamp) -> Result<(), DesktopError> {
         self.network.borrow_mut().deliver();
+        self.start_storage_step();
         // Before the orders are sent, so none goes out that a connection to a broker requested
         // which has ended, and before the panels' nodes are woken for what they hear of that.
         self.end_panel_requests();
@@ -653,6 +654,7 @@ impl Host {
         // A panel hears the name of its order before any answer to it can reach the panel.
         self.tell_panels();
         let stepped = self.graph.step(now);
+        self.settle_claims();
         self.note_hand_answers();
         self.tell_panels();
         // Only now, or a panel would never hear the end of a request that is forgotten.
@@ -1003,6 +1005,7 @@ mod approval;
 mod catalog;
 mod chart_source;
 mod chart_type;
+mod claims;
 mod dev_channel;
 pub(crate) use dev_channel::AppView;
 pub(crate) mod factory;

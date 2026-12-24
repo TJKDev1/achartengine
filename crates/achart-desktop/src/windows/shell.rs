@@ -32,11 +32,10 @@ pub use actions::{ShellEffect, TimeframeRefusal, place_palette};
 pub use hidden::HiddenPanel;
 pub(crate) use hidden::{HiddenMarks, draw_hidden_marks, hidden_marks_input};
 pub(crate) use plain::{
-    PlainInputOutcome, PlainState, PlainTab, draw_plain_bar, draw_title_bar_shells,
-    prepare_plain_layout,
+    PlainInputOutcome, PlainState, draw_plain_bar, draw_title_bar_shells, prepare_plain_layout,
 };
 
-use super::panels::{contains, has_area, move_focus, pixels};
+use super::panels::{Shown, contains, has_area, move_focus, pixels};
 use super::{
     ChartWindow, PlacedPanel, Routed, WindowError, WindowKey, Windows, end_divider_drag,
     window_area,
@@ -71,7 +70,10 @@ pub(super) struct ShellState {
     /// The part of the title bar the host gives the shell, if the host draws the title bar.
     pub(super) title_bar: Option<Rect>,
     /// Whether the shell has the window's keyboard.
-    pub(super) keys: bool,
+    pub(super) keys: ShellKeys,
+    /// The hidden chart the shell gave the keyboard to, as for a tab it is about to show, until
+    /// its next View says which charts show or something else takes the keyboard.
+    pub(super) asked: Option<ChartId>,
     /// Whether the pointer is over the shell, so it gets [`PointerAction::Left`] when the
     /// pointer goes to an item.
     ///
@@ -92,6 +94,21 @@ pub(super) struct ShellState {
     drawn: Option<DrawnShell>,
 }
 
+/// Whether the shell has a window's keyboard. [`move_focus`] takes it away, however the shell got
+/// it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum ShellKeys {
+    /// A chart, a panel or nothing has it.
+    #[default]
+    None,
+    /// The window hid its charts while no panel had the keyboard. It ends once a chart shows
+    /// again ([`lend_or_take_back_keys`]), and becomes `Held` if the shell asks for the keyboard.
+    Lent,
+    /// The shell asked for it, or the window has no layout. It ends when something else takes the
+    /// keyboard.
+    Held,
+}
+
 /// Whether a window has drawn since it forgot a shell.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum ShellRedraw {
@@ -104,6 +121,11 @@ pub(super) enum ShellRedraw {
 }
 
 impl ShellState {
+    /// Whether the shell has the window's keyboard, lent or not.
+    pub(super) fn has_keys(&self) -> bool {
+        self.keys != ShellKeys::None
+    }
+
     /// Forgets all but the title-bar area, which is the app's, and keeps the rest of the shell
     /// `generation` from now on.
     pub(super) fn forget(&mut self, generation: Option<u64>) {
@@ -335,6 +357,26 @@ impl ChartWindow {
             .flatten()
     }
 
+    /// Whether the window shows the chart `chart`, one of its own.
+    fn shows(&self, chart: ChartId) -> bool {
+        match self.shown() {
+            Some(Shown::Layout) => true,
+            Some(Shown::Alone(alone)) => alone == chart,
+            None => false,
+        }
+    }
+
+    /// Settles which chart has the keyboard once a View's answer says which ones show: the one the
+    /// shell gave it to, if it shows now, and otherwise the one that has it. A chart shown alone
+    /// keeps it when the others come back.
+    fn settle_focus(&mut self) {
+        let asked = self.panel_state.shell.asked.take();
+        let settled = asked
+            .filter(|&chart| self.shows(chart))
+            .or_else(|| self.focus());
+        self.layout_focus = settled.or(self.layout_focus);
+    }
+
     /// The window's content area and title-bar area in a window of `size`: the title-bar area
     /// the host gives the shell, if any, and the rest of the window below it.
     fn frame(&self, size: LogicalSize<u32>) -> Frame {
@@ -355,10 +397,10 @@ impl ChartWindow {
     /// What the window's keyboard goes to, as a View tells the shell, or `None` if nothing
     /// has it, as in a window of panels alone with none focused.
     fn keyboard_target(&self) -> Option<KeyboardTarget> {
-        if self.panel_state.shell.keys {
+        if self.panel_state.shell.has_keys() {
             return Some(KeyboardTarget::Shell);
         }
-        match (self.panel_state.focus, self.focus) {
+        match (self.panel_state.focus, self.focus()) {
             (Some(node), _) => Some(KeyboardTarget::Panel(node_number(node))),
             (None, Some(chart)) => Some(KeyboardTarget::Chart(chart)),
             (None, None) => None,
@@ -480,11 +522,16 @@ impl Windows {
         let id = WindowId(key.0);
         let changed = match target {
             KeyboardTarget::Shell => {
-                if running.is_none() || plain_active || window.panel_state.shell.keys {
+                if running.is_none() || plain_active {
+                    return Ok(false);
+                }
+                if window.panel_state.shell.has_keys() {
+                    // It asked for the keyboard now, so it keeps it.
+                    window.panel_state.shell.keys = ShellKeys::Held;
                     return Ok(false);
                 }
                 move_focus(host, id, &mut window.panel_state, None);
-                give_shell_keys(host, id, window);
+                give_shell_keys(host, id, window, ShellKeys::Held);
                 true
             }
             KeyboardTarget::Panel(number) => {
@@ -502,10 +549,16 @@ impl Windows {
                 if window.chart(chart).is_none() {
                     return Err(ChartLayoutError::NoSuchChart(chart).into());
                 }
+                let before = window.focus();
                 let moved = move_focus(host, id, &mut window.panel_state, None);
-                let refocused = window.focus != Some(chart);
-                window.focus = Some(chart);
-                moved || refocused
+                if window.arranged().is_none() || window.shows(chart) {
+                    window.layout_focus = Some(chart);
+                } else {
+                    // Commands go to it from now on, and it keeps the keyboard if the shell's
+                    // next View shows it.
+                    window.panel_state.shell.asked = Some(chart);
+                }
+                moved || window.focus() != before
             }
         };
         self.sync_shell_state(host, None);
@@ -843,19 +896,22 @@ impl Windows {
     /// Asks the shell for the window `key`'s items, if a shell runs and something it would
     /// list changed, and keeps them.
     fn arrange(&mut self, host: &mut Host, key: WindowKey, size: LogicalSize<u32>, app: &Theme) {
-        let active = |windows: &Self| windows.open.get(&key)?.visible_focus(size);
-        let told = active(self);
+        let told_of = |windows: &Self| {
+            let window = windows.open.get(&key)?;
+            Some((window.focus(), window.keyboard_target()))
+        };
+        let told = told_of(self);
         self.ask_shell(host, key, size, app);
         // The items can make another chart the active one, as when they show one alone. The shell
         // hears of that now, not a frame late, but only once: it might answer with yet another.
-        if active(self) != told {
+        if told_of(self) != told {
             self.ask_shell(host, key, size, app);
         }
     }
 
-    /// Asks the shell once, as [`arrange`](Self::arrange) says. A window that nothing else has the
-    /// keyboard of gives it to the shell first. Without a running shell, or once the View fails it,
-    /// the window forgets what it kept of the shell.
+    /// Asks the shell once, as [`arrange`](Self::arrange) says, and gives the keyboard to what its
+    /// answer shows. Without a running shell, or once the View fails it, the window forgets what it
+    /// kept of the shell.
     fn ask_shell(&mut self, host: &mut Host, key: WindowKey, size: LogicalSize<u32>, app: &Theme) {
         let running = host.running_shell();
         self.sync_shell_state(host, Some(key));
@@ -864,8 +920,10 @@ impl Windows {
             return;
         };
         window.panel_state.shell.redraw = ShellRedraw::Drawn;
-        if running.is_some() && window.keyboard_target().is_none() {
-            give_shell_keys(host, WindowId(key.0), window);
+        // Without a layout no answer can show a chart, so the shell gets the keyboard now and its
+        // first View says so. With one, only the answer tells whether the charts are hidden.
+        if running.is_some() && window.keyboard_target().is_none() && window.layout.is_none() {
+            give_shell_keys(host, WindowId(key.0), window, ShellKeys::Held);
         }
         let viewed = running
             .map(|_| window_view(window, host, (key, size), &zone))
@@ -883,27 +941,14 @@ impl Windows {
         let Some(window) = self.open.get_mut(&key) else {
             return;
         };
-        let state = &mut window.panel_state.shell;
         let Some((viewed, version, frame)) = viewed else {
             return;
         };
-        if state
-            .arranged
-            .as_ref()
-            .is_some_and(|kept| kept.version == version)
-        {
-            return;
-        }
-        state.arranged = Some(Arranged::new(viewed, version, frame));
-        // A focused panel the items hide loses the keyboard to the charts, and panels now shown
-        // immediately drop their title-bar hidden marks.
-        let shown = window.shown_panels();
-        window.panel_state.hidden_marks.hide_only(&shown);
-        if let Some(focus) = window.panel_state.focus
-            && !shown.iter().any(|placed| placed.node == focus)
-        {
-            move_focus(host, WindowId(key.0), &mut window.panel_state, None);
-        }
+        let kept = window.panel_state.shell.arranged.as_ref();
+        let new = kept.is_none_or(|kept| kept.version != version);
+        let new = new.then(|| Arranged::new(viewed, version, frame));
+        follow_answer(host, WindowId(key.0), window, new);
+        self.sync_shell_state(host, Some(key));
     }
 
     /// The shell's focused text field and caret in the window `key`, if the window has the
@@ -972,6 +1017,11 @@ fn window_view(
             }
         })
         .collect();
+    // Nothing has the keyboard once the chart shown alone is closed, until this View's answer says
+    // which charts show. The shell doesn't have it either, so the View names the chart that has it if
+    // the layout shows.
+    let keyboard = window.keyboard_target();
+    let next = window.layout_focus.filter(|_| keyboard.is_none());
     WindowView {
         window: WindowId(key.0),
         width: pixels(size.width),
@@ -980,9 +1030,11 @@ fn window_view(
         title_bar: frame.title_bar,
         charts,
         panels: window_panels(window, host),
-        active: window.visible_focus(size),
-        // `ask_shell` gave the shell the keyboard of a window nothing else has it of.
-        keyboard: window.keyboard_target().unwrap_or(KeyboardTarget::Shell),
+        active: window.focus().or(next),
+        // `ask_shell` gave the shell the keyboard of a window without charts.
+        keyboard: keyboard
+            .or(next.map(KeyboardTarget::Chart))
+            .unwrap_or(KeyboardTarget::Shell),
         zone: zone.label(host.stepped_at()),
     }
 }
@@ -1122,10 +1174,43 @@ fn sync_plain_focus(host: &mut Host, key: WindowKey, window: &mut ChartWindow) {
     }
 }
 
-/// Gives the shell the window's keyboard, with [`TextEvent::FocusGained`].
-fn give_shell_keys(host: &mut Host, window: WindowId, chart_window: &mut ChartWindow) {
+/// Follows the shell's answer to a View, whose items are `new` unless the window has them already.
+/// A panel they hide loses the keyboard, and so does a chart they hide, to the one they show alone.
+fn follow_answer(host: &mut Host, id: WindowId, window: &mut ChartWindow, new: Option<Arranged>) {
+    if let Some(arranged) = new {
+        window.panel_state.shell.arranged = Some(arranged);
+        // Panels now shown immediately drop their title-bar hidden marks.
+        let shown = window.shown_panels();
+        window.panel_state.hidden_marks.hide_only(&shown);
+        if let Some(focus) = window.panel_state.focus
+            && !shown.iter().any(|placed| placed.node == focus)
+        {
+            move_focus(host, id, &mut window.panel_state, None);
+        }
+    }
+    window.settle_focus();
+    lend_or_take_back_keys(host, id, window);
+}
+
+/// Lends the shell the keyboard while the window hides its charts and no panel has it, and
+/// takes it back once a chart is shown, unless the shell has asked for it since.
+fn lend_or_take_back_keys(host: &mut Host, id: WindowId, window: &mut ChartWindow) {
+    if window.keyboard_target().is_none() {
+        give_shell_keys(host, id, window, ShellKeys::Lent);
+    } else if window.panel_state.shell.keys == ShellKeys::Lent && window.focus().is_some() {
+        move_focus(host, id, &mut window.panel_state, None);
+    }
+}
+
+/// Gives the shell the window's keyboard as `keys` says, with [`TextEvent::FocusGained`].
+fn give_shell_keys(
+    host: &mut Host,
+    window: WindowId,
+    chart_window: &mut ChartWindow,
+    keys: ShellKeys,
+) {
     let state = &mut chart_window.panel_state;
-    state.shell.keys = true;
+    state.shell.keys = keys;
     let _handled = host.shell_input(ShellInput {
         window,
         event: Event::Text(TextEvent::FocusGained),

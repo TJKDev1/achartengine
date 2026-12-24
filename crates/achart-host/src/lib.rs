@@ -5,7 +5,8 @@
 //! which reads what a plugin is before it runs, [`PluginNode`], which runs a compute plugin
 //! as a node of the graph, and [`HostServices`], which answers a plugin's host calls and keeps
 //! its [`Logs`] (ADR 0014), allowing only what its [`Grants`] allow (DESIGN §8). The app keeps
-//! each plugin's private store in a [`StorageBackend`] (ADR 0021), sends its HTTP requests and
+//! each plugin's private store in a [`StorageBackend`] and the names its nodes claim there in
+//! [`Claims`] (ADR 0021), sends its HTTP requests and
 //! holds its WebSocket connections and event streams in a [`NetBackend`] (ADR 0022, ADR 0024,
 //! ADR 0025), and keeps the user's secrets, which the host puts into those calls, in a
 //! [`SecretBackend`] (ADR 0026). A [`NodeLink`] carries the results of those calls from a
@@ -69,6 +70,7 @@
 extern crate alloc;
 
 mod bus;
+mod claims;
 mod clipboard;
 mod event_stream;
 mod grants;
@@ -153,6 +155,7 @@ pub use bus::{
     MAX_QUEUED_BUS_MESSAGES, MAX_UNANSWERED_REQUESTS, MAX_UNREAD_INVOCATIONS, PluginCommands,
     Reply, Unreached,
 };
+pub use claims::{Claims, LockReason, MAX_CLAIM_BYTES, MAX_CLAIMS, MAX_CLAIMS_PER_PLUGIN};
 pub use clipboard::{Clipboard, MemoryClipboard};
 pub use event_stream::{EVENT_STREAM_TYPE, ServerEvents};
 pub use grants::Grants;

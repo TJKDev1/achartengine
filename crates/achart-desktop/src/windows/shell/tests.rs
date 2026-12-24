@@ -216,6 +216,11 @@ impl App {
         self.windows.window(key).unwrap().focus()
     }
 
+    /// What has the window's keyboard.
+    fn keyboard(&self, key: WindowKey) -> Option<KeyboardTarget> {
+        self.windows.window(key).unwrap().keyboard_target()
+    }
+
     /// The messages the shell logged since the last call: each call it made, with the answer.
     fn logged(&self) -> Vec<String> {
         self.host
@@ -505,7 +510,7 @@ fn the_shells_drawings_resolve_again_with_a_new_theme() {
 #[test]
 fn the_pointer_goes_to_the_topmost_item_and_the_shell_takes_the_rest() {
     let mut app = App::new("shell-pointer", true);
-    let (key, left, right) = app.two_charts();
+    let (key, _, right) = app.two_charts();
     let node = app.panel(key);
     assert!(app.has_divider(key));
     let routed = app.click(key, "ETH 1h");
@@ -513,8 +518,8 @@ fn the_pointer_goes_to_the_topmost_item_and_the_shell_takes_the_rest() {
     assert!(!app.has_divider(key), "the shell shows ETH alone");
     assert_eq!(
         app.focus(key),
-        Some(left),
-        "a press on the shell keeps the keys"
+        Some(right),
+        "the chart shown alone has the keys"
     );
     let _pressed = app.input(key, &press(100.0, 200.0));
     let _released = app.input(key, &release(100.0, 200.0));
@@ -767,7 +772,7 @@ fn the_keyboard_target_is_checked_and_moves_between_panels_charts_and_the_shell(
         "no running shell takes the keyboard"
     );
     assert_eq!(
-        plain_app.windows.window(plain).unwrap().keyboard_target(),
+        plain_app.keyboard(plain),
         Some(KeyboardTarget::Chart(plain_app.focus(plain).unwrap()))
     );
 }
@@ -1001,11 +1006,7 @@ fn a_window_of_panels_alone_gives_the_shell_its_keyboard() {
         .windows
         .open_panel_window(&mut app.host, "test.panel", no_settings())
         .unwrap();
-    assert_eq!(
-        app.windows.window(key).unwrap().keyboard_target(),
-        None,
-        "nothing has the keys yet"
-    );
+    assert_eq!(app.keyboard(key), None, "nothing has the keys yet");
     app.host.take_shell_inputs();
     let commands = app.draw(key);
     assert_eq!(
@@ -1841,6 +1842,7 @@ mod chart_places;
 mod dividers;
 mod dock;
 mod hidden;
+mod hidden_charts;
 mod inspect;
 mod palette;
 mod plain;

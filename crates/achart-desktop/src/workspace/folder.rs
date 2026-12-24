@@ -9,9 +9,9 @@ use achart_workspace::{ReadWorkspace, StoresFolder, Workspace};
 
 use super::{WORKSPACE_FILE, WorkspaceError, read_error};
 use crate::disk::{Disk, parent_of};
-use crate::locks::{Access, IN_USE_FILE, StoresLock, lock_folder};
+use crate::locks::{Access, CLAIM_PREFIX, IN_USE_FILE, StoresLock, WRITE_PREFIX, lock_folder};
 use crate::storage::{
-    FileStorage, PARTIAL_FILE, STORE_FILE, Stores, is_store_file, names_a_plugin,
+    FileStorage, STORE_FILE, Stores, is_store_file, names_a_plugin, names_a_store_file,
 };
 
 /// What an open read, and the stores it goes with.
@@ -47,14 +47,14 @@ fn find_after(folder: &Path, before_lock: impl FnOnce()) -> Result<Found, Worksp
     let (mut version, mut read) = parse(&text)?;
     before_lock();
     // A save may be replacing the file and deleting the stores it named.
-    let _no_save = lock_folder(folder, Access::Stores);
+    let _no_save = lock_folder(folder, Access::Stores).ok();
     let now = read_text()?;
     if now != text {
         (version, read) = parse(&now)?;
         text = now;
     }
     let folder = folder.join(read.workspace.stores.to_string());
-    let lock = StoresLock::shared(&folder);
+    let lock = StoresLock::shared(&folder).ok();
     let mut stores = Stores::new(folder, lock);
     // Look now, so a store that another process deletes later is missed. If it can't be listed,
     // the first read of a store tries again.
@@ -97,8 +97,8 @@ impl NewStores {
         let name = StoresFolder::Numbered(number);
         let folder = workspace.join(name.to_string());
         disk.create_dir(&folder).map_err(at(&folder))?;
-        let lock = StoresLock::shared(&folder);
-        let new = Self {
+        let lock = StoresLock::shared(&folder).ok();
+        let mut new = Self {
             name,
             stores: Stores::new(folder, lock),
         };
@@ -108,7 +108,10 @@ impl NewStores {
             .try_for_each(|plugin| copy_store(disk, storage, plugin, to))
             .and_then(|()| disk.sync_dir(to).map_err(at(to)));
         match copied {
-            Ok(()) => Ok(new),
+            Ok(()) => {
+                new.stores.copy_claims(storage);
+                Ok(new)
+            }
             Err(error) => {
                 new.discard(disk);
                 Err(error)
@@ -117,10 +120,11 @@ impl NewStores {
     }
 
     fn discard(self, disk: &Disk) {
-        // Its own lock would count as a process that uses the stores.
-        drop(self.stores.lock);
+        let folder = self.stores.folder.clone();
+        // Its own locks would count as a process that uses the stores.
+        drop(self);
         // The next save removes what this one can't.
-        let _ignored = remove_stores(disk, &self.stores.folder);
+        let _ignored = remove_stores(disk, &folder);
     }
 
     /// Removes the folder after a save failed, unless the `workspace.json` in `workspace` is the
@@ -207,27 +211,89 @@ pub(super) fn sweep(disk: &Disk, workspace: &Path, keep: impl Fn(StoresFolder, &
 /// Removes the stores in `folder` unless a process uses them, then the folder if nothing else is
 /// in it.
 fn remove_stores(disk: &Disk, folder: &Path) -> io::Result<()> {
-    let Some(lock) = StoresLock::try_exclusive(folder) else {
+    let Ok(lock) = StoresLock::try_exclusive(folder) else {
         return Ok(());
     };
-    for entry in entries_by_name(folder)? {
-        let is_plugin = entry.file_name().to_str().is_some_and(names_a_plugin);
-        if !is_plugin || !entry.file_type()?.is_dir() {
-            continue;
-        }
-        for file in [STORE_FILE, PARTIAL_FILE] {
-            let path = entry.path().join(file);
-            if is_store_file(&path) {
-                disk.remove_file(&path)?;
-            }
+    // Nobody writes a store or holds a name here: that takes the folder's lock. So each partial
+    // file and each lock file is one that was left.
+    let content = Content::of(folder)?;
+    for (plugin, files) in content.plugins {
+        for file in files {
+            disk.remove_file(&file)?;
         }
         // Fails if someone else's file is in it, which then keeps the folder too.
-        let _ignored = disk.remove_dir(&entry.path());
+        let _ignored = disk.remove_dir(&plugin);
+    }
+    for file in content.locks {
+        disk.remove_file(&file)?;
     }
     disk.remove_file(&folder.join(IN_USE_FILE))?;
     drop(lock);
     let _ignored = disk.remove_dir(folder);
     Ok(())
+}
+
+/// Whether the stores folder `folder`, such as a workspace's `plugins`, holds nothing but the
+/// stores of plugins and what goes with them: the files a write that was cut short left, and the
+/// files that processes lock. By this rule a save deletes the stores that nobody uses (ADR 0096). An
+/// app can ask before it takes a folder for its own, as other programs have a `plugins` folder too.
+///
+/// It is true for an empty folder, and false for a link.
+///
+/// # Errors
+///
+/// If `folder` is missing or can't be read.
+pub fn holds_only_stores(folder: &Path) -> io::Result<bool> {
+    // Doesn't follow links.
+    let is_folder = folder.symlink_metadata()?.is_dir();
+    Ok(is_folder && !Content::of(folder)?.has_others)
+}
+
+/// What is in a stores folder, in order of name. No link counts as one of its files or folders.
+#[derive(Default)]
+struct Content {
+    /// The folder of each plugin, with its store and partial files.
+    plugins: Vec<(PathBuf, Vec<PathBuf>)>,
+    /// What processes lock to write a store or to hold a name.
+    locks: Vec<PathBuf>,
+    /// Whether anything else is in the folder or in one of a plugin.
+    has_others: bool,
+}
+
+impl Content {
+    fn of(folder: &Path) -> io::Result<Self> {
+        let mut content = Self::default();
+        for entry in entries_by_name(folder)? {
+            let (path, kind) = (entry.path(), entry.file_type()?);
+            let name = entry.file_name();
+            let is_plugin = name.to_str().is_some_and(names_a_plugin);
+            if is_plugin && kind.is_dir() {
+                let all = entries_by_name(&path)?.into_iter();
+                let (stores, others): (Vec<_>, Vec<_>) =
+                    all.map(|entry| entry.path()).partition(|path| {
+                        let name = path.file_name().and_then(|name| name.to_str());
+                        name.is_some_and(names_a_store_file) && is_store_file(path)
+                    });
+                content.has_others |= !others.is_empty();
+                content.plugins.push((path, stores));
+            } else if is_lock_file(&path) {
+                content.locks.push(path);
+            } else if name != IN_USE_FILE || !kind.is_file() {
+                content.has_others = true;
+            }
+        }
+        Ok(content)
+    }
+}
+
+/// Whether the file at `path` in a stores folder is one that a process locks to write a store or
+/// to hold a name. It is empty, and a link isn't one.
+fn is_lock_file(path: &Path) -> bool {
+    let name = path.file_name().and_then(|name| name.to_str());
+    name.is_some_and(|name| name.starts_with(WRITE_PREFIX) || name.starts_with(CLAIM_PREFIX))
+        && path
+            .symlink_metadata()
+            .is_ok_and(|meta| meta.is_file() && meta.len() == 0)
 }
 
 /// What is in `folder`, in order of name. A file system lists it in an order of its own, and a

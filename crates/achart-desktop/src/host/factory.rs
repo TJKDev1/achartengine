@@ -573,6 +573,7 @@ impl Factory<'_> {
         let network: Rc<RefCell<dyn NetBackend>> = Rc::<RefCell<Network>>::clone(self.network);
         let services = HostServices::new(logs, Grants::new(&loaded.manifest, &loaded.approved))
             .with_storage(id, storage)
+            .with_claims()
             .with_net(id, network)
             .with_bus(self.bus.clone())
             .with_services(id, loaded.services.clone())

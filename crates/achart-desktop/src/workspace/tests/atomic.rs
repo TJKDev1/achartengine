@@ -246,6 +246,8 @@ fn the_names_new_stores_need_are_on_disk_before_the_rename() {
             "remove test.own1",
             "remove store",
             "remove test.shared",
+            "remove write test.own1",
+            "remove write test.shared",
             "remove in use",
             "remove plugins",
         ]
@@ -438,7 +440,7 @@ fn a_save_removes_only_what_it_wrote() {
     let left = folder.join("stores-6");
     for (plugin, file, bytes) in [
         ("test.a", "store", &b"AC"[..]),
-        ("test.b", "store.partial", b"ACHS\x01\x02"),
+        ("test.b", "store.partial.5e", b"ACHS\x01\x02"),
     ] {
         fs::create_dir_all(left.join(plugin)).unwrap();
         fs::write(left.join(plugin).join(file), bytes).unwrap();
@@ -458,6 +460,39 @@ fn a_save_removes_only_what_it_wrote() {
     assert_eq!(opened(&folder), Some(whole(2)));
     drop(host);
     for folder in [folder, stores, outside] {
+        fs::remove_dir_all(folder).unwrap();
+    }
+}
+
+/// An empty file can be a store that a crash cut short, and a copy of a store has its bytes. So
+/// only the name says whose a file in a plugin's folder is.
+#[test]
+fn a_save_keeps_files_of_other_names_beside_a_store() {
+    let folder = empty_folder("atomic-other-names");
+    let stores = empty_folder("atomic-other-names-stores");
+    make_old(Before::Plugins, &folder);
+    let plugin = folder.join(PLUGINS_FOLDER).join("test.own1");
+    let bytes = fs::read(plugin.join("store")).unwrap();
+    let theirs = [
+        ("notes.txt", &b""[..]),
+        ("store.bak", &bytes),
+        ("store.part", b""),
+        ("my store", &bytes),
+    ];
+    for (name, bytes) in theirs {
+        fs::write(plugin.join(name), bytes).unwrap();
+    }
+
+    let mut host = host_at(&stores);
+    fill(&mut host, 2);
+    host.save_workspace(&folder, &[]).unwrap();
+    assert!(!plugin.join("store").exists(), "the old store goes");
+    for (name, bytes) in theirs {
+        assert_eq!(fs::read(plugin.join(name)).unwrap(), bytes, "{name}");
+    }
+    assert_eq!(opened(&folder), Some(whole(2)));
+    drop(host);
+    for folder in [folder, stores] {
         fs::remove_dir_all(folder).unwrap();
     }
 }

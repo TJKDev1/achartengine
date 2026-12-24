@@ -194,6 +194,7 @@ pub use windows::{
 pub use winit::dpi::LogicalSize;
 pub use workspace::{
     LayerMigration, Opened, PLUGINS_FOLDER, WORKSPACE_FILE, WorkspaceError, WorkspaceSummary,
+    holds_only_stores,
 };
 
 use core::fmt;

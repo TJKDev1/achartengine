@@ -47,7 +47,7 @@ use crate::{
 };
 use crate::{Preferences, YourDefaults};
 
-fn act(app: &mut App, call: ShellCall<'_>) -> Result<ShellCallAnswer, HostError> {
+pub(super) fn act(app: &mut App, call: ShellCall<'_>) -> Result<ShellCallAnswer, HostError> {
     act_shell_call(&mut app.windows, &mut app.host, call)
 }
 

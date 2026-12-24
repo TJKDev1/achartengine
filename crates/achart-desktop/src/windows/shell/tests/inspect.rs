@@ -345,7 +345,7 @@ fn menu_and_shift_f10_ask_the_app_to_inspect_and_reach_no_panel() {
 
 impl App {
     /// What keyboard Inspect finds in the window `key`, and where.
-    fn inspect_focused(&mut self, key: WindowKey) -> Option<(Point, Inspection)> {
+    pub(super) fn inspect_focused(&mut self, key: WindowKey) -> Option<(Point, Inspection)> {
         let theme = self.theme.clone();
         self.windows
             .inspect_focused(&mut self.host, (key, SIZE), &theme)

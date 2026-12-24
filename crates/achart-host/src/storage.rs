@@ -105,6 +105,13 @@ impl<T> Completion<T> {
         }
     }
 
+    /// Whether the plugin still waits for the result, and so hasn't forgotten the call.
+    pub(crate) fn is_wanted(&self) -> bool {
+        self.inbox
+            .as_ref()
+            .is_some_and(|inbox| inbox.is_wanted(self.id))
+    }
+
     fn deliver(&mut self, outcome: Result<Vec<u8>, HostError>) {
         if let Some(inbox) = self.inbox.take() {
             inbox.push(CallResult {

@@ -20,6 +20,7 @@ use std::time::Duration;
 
 use achart_dev_channel::{DISCOVERY_FILE, Discovery, PROTOCOL};
 
+use crate::locks::Held;
 use crate::net::Wake;
 
 mod connection;
@@ -92,7 +93,7 @@ pub struct DevChannel {
     listener_thread: Option<JoinHandle<()>>,
     /// Held locked while the channel is open; the operating system releases it if the process
     /// ends, so a crash never leaves the channel locked.
-    _lock: File,
+    _lock: Held,
 }
 
 impl DevChannel {
@@ -380,7 +381,7 @@ fn listen(mut listener: platform::Listener, shared: &Arc<Shared>) {
 
 /// Opens `channel.lock` and takes its lock, or fails with [`DevChannelError::AlreadyOpen`] if
 /// another instance holds it.
-fn take_lock(folder: &Path) -> Result<File, DevChannelError> {
+fn take_lock(folder: &Path) -> Result<Held, DevChannelError> {
     let lock = platform::private_options()
         .read(true)
         .write(true)
@@ -388,7 +389,7 @@ fn take_lock(folder: &Path) -> Result<File, DevChannelError> {
         .truncate(false)
         .open(folder.join(LOCK_FILE))?;
     match lock.try_lock() {
-        Ok(()) => Ok(lock),
+        Ok(()) => Ok(Held::new(lock)),
         Err(fs::TryLockError::WouldBlock) => Err(DevChannelError::AlreadyOpen),
         Err(fs::TryLockError::Error(error)) => Err(error.into()),
     }

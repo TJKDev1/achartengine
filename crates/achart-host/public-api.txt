@@ -157,6 +157,7 @@ pub achart_host::HostCallKind::Respond
 pub achart_host::HostCallKind::Send
 pub achart_host::HostCallKind::Serve
 pub achart_host::HostCallKind::Shell
+pub achart_host::HostCallKind::StorageClaim
 pub achart_host::HostCallKind::StorageDelete
 pub achart_host::HostCallKind::StorageGet
 pub achart_host::HostCallKind::StorageKeys
@@ -251,6 +252,27 @@ impl core::marker::Unpin for achart_host::LayerValues
 impl core::marker::UnsafeUnpin for achart_host::LayerValues
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::LayerValues
 impl core::panic::unwind_safe::UnwindSafe for achart_host::LayerValues
+pub enum achart_host::LockReason
+pub achart_host::LockReason::Claimed
+pub achart_host::LockReason::Missing
+impl core::clone::Clone for achart_host::LockReason
+pub fn achart_host::LockReason::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::LockReason
+impl core::cmp::PartialEq for achart_host::LockReason
+pub fn achart_host::LockReason::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::LockReason
+pub fn achart_host::LockReason::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_host::LockReason
+impl core::marker::StructuralPartialEq for achart_host::LockReason
+impl core::marker::Forget for achart_host::LockReason
+impl core::marker::Freeze for achart_host::LockReason
+impl core::marker::Move for achart_host::LockReason
+impl core::marker::Send for achart_host::LockReason
+impl core::marker::Sync for achart_host::LockReason
+impl core::marker::Unpin for achart_host::LockReason
+impl core::marker::UnsafeUnpin for achart_host::LockReason
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::LockReason
+impl core::panic::unwind_safe::UnwindSafe for achart_host::LockReason
 pub enum achart_host::LogAuthor
 pub achart_host::LogAuthor::Host
 pub achart_host::LogAuthor::Plugin
@@ -1239,6 +1261,24 @@ impl core::marker::Unpin for achart_host::CannedSocket
 impl core::marker::UnsafeUnpin for achart_host::CannedSocket
 impl !core::panic::unwind_safe::RefUnwindSafe for achart_host::CannedSocket
 impl !core::panic::unwind_safe::UnwindSafe for achart_host::CannedSocket
+pub struct achart_host::Claims<L>
+impl<L> achart_host::Claims<L>
+pub fn achart_host::Claims<L>::holder(&self, &str, &str) -> core::option::Option<achart_core::graph::NodeId>
+pub fn achart_host::Claims<L>::settle<'a>(&mut self, impl core::iter::traits::collect::IntoIterator<Item = (achart_core::graph::NodeId, &'a achart_host::NodeLink)>, impl core::ops::function::FnMut(&str, &str, achart_host::LockReason) -> core::result::Result<core::option::Option<L>, achart_abi::host_call::HostError>)
+pub fn achart_host::Claims<L>::with_locks<M>(&self, impl core::ops::function::FnMut(&str, &str) -> core::option::Option<M>) -> achart_host::Claims<M>
+impl<L: core::fmt::Debug> core::fmt::Debug for achart_host::Claims<L>
+pub fn achart_host::Claims<L>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<L> core::default::Default for achart_host::Claims<L>
+pub fn achart_host::Claims<L>::default() -> Self
+impl<L> core::marker::Forget for achart_host::Claims<L>
+impl<L> core::marker::Freeze for achart_host::Claims<L> where alloc::collections::btree::map::BTreeMap<(alloc::string::String, alloc::string::String), Held<L>>: core::marker::Freeze
+impl<L> core::marker::Move for achart_host::Claims<L>
+impl<L> core::marker::Send for achart_host::Claims<L> where alloc::collections::btree::map::BTreeMap<(alloc::string::String, alloc::string::String), Held<L>>: core::marker::Send
+impl<L> core::marker::Sync for achart_host::Claims<L> where alloc::collections::btree::map::BTreeMap<(alloc::string::String, alloc::string::String), Held<L>>: core::marker::Sync
+impl<L> core::marker::Unpin for achart_host::Claims<L> where alloc::collections::btree::map::BTreeMap<(alloc::string::String, alloc::string::String), Held<L>>: core::marker::Unpin
+impl<L> core::marker::UnsafeUnpin for achart_host::Claims<L> where alloc::collections::btree::map::BTreeMap<(alloc::string::String, alloc::string::String), Held<L>>: core::marker::UnsafeUnpin
+impl<L> core::panic::unwind_safe::RefUnwindSafe for achart_host::Claims<L> where alloc::collections::btree::map::BTreeMap<(alloc::string::String, alloc::string::String), Held<L>>: core::panic::unwind_safe::RefUnwindSafe
+impl<L> core::panic::unwind_safe::UnwindSafe for achart_host::Claims<L> where alloc::collections::btree::map::BTreeMap<(alloc::string::String, alloc::string::String), Held<L>>: core::panic::unwind_safe::UnwindSafe
 pub struct achart_host::Completion<T>
 impl<T: achart_abi::host_call::value::CallValue> achart_host::Completion<T>
 pub fn achart_host::Completion<T>::finish(self, core::result::Result<T, achart_abi::host_call::HostError>)
@@ -1523,6 +1563,7 @@ pub fn achart_host::HostServices::grants(&self) -> &achart_host::Grants
 pub fn achart_host::HostServices::link(&self) -> achart_host::NodeLink
 pub fn achart_host::HostServices::new(achart_host::Logs, achart_host::Grants) -> Self
 pub fn achart_host::HostServices::with_bus(self, achart_host::Bus) -> Self
+pub fn achart_host::HostServices::with_claims(self) -> Self
 pub fn achart_host::HostServices::with_clipboard(self, alloc::rcs::rc::Rc<core::cell::RefCell<dyn achart_host::Clipboard>>) -> Self
 pub fn achart_host::HostServices::with_command_states(self, achart_host::Bus) -> Self
 pub fn achart_host::HostServices::with_commands(self, &str, achart_abi::commands::Commands) -> Self
@@ -2937,6 +2978,9 @@ pub const achart_host::DEFAULT_SERIES_MEMORY_BYTES: usize
 pub const achart_host::EVENT_STREAM_TYPE: &str
 pub const achart_host::HAND_ORDERS_KIND: &str
 pub const achart_host::HAND_ORDER_WAIT: u64
+pub const achart_host::MAX_CLAIMS: usize
+pub const achart_host::MAX_CLAIMS_PER_PLUGIN: usize
+pub const achart_host::MAX_CLAIM_BYTES: usize
 pub const achart_host::MAX_HTTP_RESPONSE_BYTES: usize
 pub const achart_host::MAX_LAYER_BYTES: usize
 pub const achart_host::MAX_LOG_BYTES: usize

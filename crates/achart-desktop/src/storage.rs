@@ -1,23 +1,30 @@
 //! Each plugin's private store, kept in a file (ADR 0010, ADR 0021).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, hash_map::RandomState};
 use std::fs::{self, File};
+use std::hash::BuildHasher as _;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 use achart_abi::{ErrorKind, HostError};
+use achart_core::NodeId;
 use achart_host::manifest::valid_id;
-use achart_host::{StorageBackend, StorageCall};
+use achart_host::{Claims, LockReason, NodeLink, StorageBackend, StorageCall};
 use achart_workspace::StoresFolder;
 
 use crate::disk::{Disk, parent_of};
-use crate::locks::{Access, FolderId, StoresLock, lock_folder};
+use crate::locks::{
+    Access, ClaimLock, FolderId, NoLock, Patience, StoresLock, WriteLock, lock_folder,
+    where_possible,
+};
 
 /// The name of a plugin's store file in its folder.
 pub(crate) const STORE_FILE: &str = "store";
-/// What a store file is written to first, then renamed over [`STORE_FILE`], so a crash leaves
-/// either the old store or the new one.
-pub(crate) const PARTIAL_FILE: &str = "store.partial";
+/// What the name of a partial file starts with. A store is written to one first, which is then
+/// renamed over [`STORE_FILE`], so a crash leaves either the old store or the new one. A word of
+/// its own for each [`FileStorage`] comes after it: where nothing can be locked, two processes may
+/// write one store at the same time.
+const PARTIAL_PREFIX: &str = "store.partial";
 /// The first bytes of a store file, then its format version.
 const MAGIC: &[u8; 4] = b"ACHS";
 const FORMAT_VERSION: u8 = 1;
@@ -37,9 +44,18 @@ const WINDOWS_NUMBERED_DEVICES: [&str; 2] = ["com", "lpt"];
 /// a write cost the size of the store, which the quota bounds. Every call finishes before
 /// [`start`](StorageBackend::start) returns.
 ///
+/// Several processes may use the folder. A set or delete locks the plugin's store and reads the
+/// file again, so it keeps what another process wrote. If other processes hold the lock, it waits.
+/// All the writes of one [`Host::step`](crate::Host::step) wait for at most 50 ms together, and
+/// then fail with [`ErrorKind::Failed`]. The first write to a new workspace's stores also waits
+/// for a save that another process makes there. A get may answer with an older value until the
+/// next write or claim (ADR 0021).
+///
 /// A store holds at most `quota` bytes of keys and values; a set that would pass it fails with
 /// [`ErrorKind::TooLarge`]. A store file that doesn't read back fails every call on that store
-/// with [`ErrorKind::Failed`] and is left as it is, so the user can look at it.
+/// with [`ErrorKind::Failed`] and is left as it is, so the user can look at it. If it read back
+/// before, the next write replaces it with the store as this process knows it. A file that a newer
+/// build wrote in another format isn't damaged: it fails every call and stays.
 ///
 /// The file holds `ACHS`, a format version of 1, then each key and value in key order, each as
 /// a little-endian `u32` length and its bytes.
@@ -47,6 +63,9 @@ const WINDOWS_NUMBERED_DEVICES: [&str; 2] = ["com", "lpt"];
 pub struct FileStorage {
     quota: usize,
     open: Stores,
+    /// The name of the partial file this one writes.
+    partial: String,
+    patience: Patience,
     /// Folders a copy left some stores in, which the sweep of a save must not delete: another
     /// folder came in place of the one this process used, and it may still hold them.
     spared: BTreeSet<PathBuf>,
@@ -74,10 +93,16 @@ pub(crate) struct Stores {
     lost: BTreeSet<String>,
     /// What a save has to sync besides `workspace.json`.
     unsynced: Unsynced,
+    /// The names this process's nodes claimed.
+    claims: Claims<ClaimLock>,
+    /// The plugins whose folders this process looked through for partial files that a crash left.
+    tidied: BTreeSet<String>,
+    /// What the host writes to the log of each plugin at its next step.
+    notes: BTreeSet<(String, String)>,
 }
 
 impl Stores {
-    pub(crate) const fn new(folder: PathBuf, lock: Option<StoresLock>) -> Self {
+    pub(crate) fn new(folder: PathBuf, lock: Option<StoresLock>) -> Self {
         Self {
             folder,
             lock,
@@ -88,7 +113,35 @@ impl Stores {
             kept: None,
             lost: BTreeSet::new(),
             unsynced: Unsynced::Unknown,
+            claims: Claims::default(),
+            tidied: BTreeSet::new(),
+            notes: BTreeSet::new(),
         }
+    }
+
+    /// Holds the names that `from` holds, for a copy of its stores in a folder that a save just
+    /// made. `workspace.json` doesn't name the folder yet, so no other process holds a name in it.
+    ///
+    /// The nodes were told that they hold their names, so they go on holding one that can't be
+    /// locked, and its plugin's log says so. Where nothing can be locked, no other process gets it
+    /// either, since its claims fail.
+    pub(crate) fn copy_claims(&mut self, from: &FileStorage) {
+        let claims = &from.open.claims;
+        self.claims = claims.with_locks(|plugin, name| {
+            let lock = self
+                .lock
+                .as_ref()
+                .and_then(|stores| ClaimLock::try_new(stores, plugin, name).ok());
+            if lock.is_none() {
+                let folder = self.folder.display();
+                let note = format!(
+                    "a name that one of the plugin's nodes claimed couldn't be locked in {folder}; \
+                     until it is, a process that can lock it there gets it too"
+                );
+                self.notes.insert((plugin.to_owned(), note));
+            }
+            lock
+        });
     }
 
     /// The plugins whose store files have to be there, after a first look at the folder.
@@ -164,6 +217,11 @@ impl FileStorage {
                 tracks: false,
                 ..Stores::new(folder.into(), None)
             },
+            partial: format!(
+                "{PARTIAL_PREFIX}.{:016x}",
+                RandomState::new().hash_one(std::process::id())
+            ),
+            patience: Patience::default(),
             spared: BTreeSet::new(),
         }
     }
@@ -190,6 +248,7 @@ impl FileStorage {
     pub(crate) fn move_to(&mut self, stores: Stores) {
         let old = self.switch_to(stores);
         self.open.read = old.read;
+        self.open.notes.extend(old.notes);
         // A listing of the new folder finds the ones that were copied.
         let _listed = self.open.kept();
         if !old.lost.is_empty()
@@ -286,7 +345,7 @@ impl FileStorage {
         }
         // Lock even if no plugin has read a store yet: the file is about to name this folder. Take
         // the lock again if there is one, in case someone deleted its file.
-        if let Some(lock) = StoresLock::shared(&self.open.folder) {
+        if let Ok(lock) = StoresLock::shared(&self.open.folder) {
             self.open.lock = Some(lock);
         }
         let changed: Vec<PathBuf> = match &self.open.unsynced {
@@ -302,18 +361,22 @@ impl FileStorage {
         Ok(())
     }
 
-    /// Whether a save could delete the folder: it has the name of a workspace's stores folder.
-    /// Then this process has to mark it as in use.
-    fn needs_lock(&self) -> bool {
+    /// Whether the folder has the name of a workspace's stores folder, which a save could delete.
+    fn is_a_workspaces(&self) -> bool {
         let name = self.open.folder.file_name().and_then(|name| name.to_str());
-        self.open.lock.is_none() && name.and_then(StoresFolder::from_name).is_some()
+        name.and_then(StoresFolder::from_name).is_some()
+    }
+
+    /// Whether this process still has to mark the folder as in use.
+    fn needs_lock(&self) -> bool {
+        self.open.lock.is_none() && self.is_a_workspaces()
     }
 
     /// Marks the folder as in use before a read, if it is there.
     fn lock_for_reading(&mut self) {
         if self.needs_lock() && self.open.folder.is_dir() {
-            let _no_save = lock_folder(parent_of(&self.open.folder), Access::Stores);
-            self.open.lock = StoresLock::shared(&self.open.folder);
+            let _no_save = lock_folder(parent_of(&self.open.folder), Access::Stores).ok();
+            self.open.lock = StoresLock::shared(&self.open.folder).ok();
         }
     }
 
@@ -322,22 +385,163 @@ impl FileStorage {
     fn lock_for_writing(&mut self) -> io::Result<()> {
         fs::create_dir_all(&self.open.folder)?;
         if self.needs_lock() {
-            let _no_save = lock_folder(parent_of(&self.open.folder), Access::Stores);
+            let folder = lock_folder(parent_of(&self.open.folder), Access::Stores);
+            let _no_save = where_possible(folder)?;
             // A save that held the lock until now may have deleted it.
             fs::create_dir_all(&self.open.folder)?;
-            self.open.lock = StoresLock::shared(&self.open.folder);
+            self.open.lock = where_possible(StoresLock::shared(&self.open.folder))?;
         }
         Ok(())
     }
 
-    /// Writes `changed` as `plugin`'s store and keeps it in memory.
-    fn replace(&mut self, plugin: &str, changed: Store) -> Result<(), HostError> {
-        let folder = self.plugin_folder(plugin)?;
+    /// Keeps others from writing `plugin`'s store until the lock is dropped. `None` where nothing
+    /// can be locked.
+    fn lock_store(&mut self, plugin: &str) -> Result<Option<WriteLock>, HostError> {
+        let folder = &self.open.folder;
+        where_possible(WriteLock::wait(folder, plugin, &mut self.patience))
+            .map_err(|error| io_failed("lock", &folder.join(plugin), &error))
+    }
+
+    /// Locks `plugin`'s store for a change and reads what other processes wrote to it before.
+    fn start_change(&mut self, plugin: &str) -> Result<Option<WriteLock>, HostError> {
+        // Fails before a folder or a lock file is made for a store that can't be used. It also
+        // reads the store if this process never did, so `read_again` can tell a file that was
+        // damaged since from one that never read back.
+        self.store(plugin)?;
         self.open.check(plugin)?;
         self.lock_for_writing()
             .map_err(|error| io_failed("create", &self.open.folder, &error))?;
+        let lock = self.lock_store(plugin)?;
+        self.read_or_keep(plugin)?;
+        Ok(lock)
+    }
+
+    /// Reads `plugin`'s store again if it was read before, for what other processes wrote since.
+    ///
+    /// Keeps the store in memory if the file is gone, which only happens where no save keeps the
+    /// stores whole ([`Stores::check`] refuses the call elsewhere).
+    fn read_again(&mut self, plugin: &str) -> Result<(), LoadError> {
+        let folder = self.plugin_folder(plugin).map_err(LoadError::Other)?;
+        if !self.open.read.contains_key(plugin) {
+            return Ok(());
+        }
+        match load(&folder) {
+            Ok(Some(now)) => {
+                self.open.read.insert(plugin.to_owned(), now);
+            }
+            Ok(None) => {}
+            Err(error) => {
+                if matches!(error, LoadError::Newer(_)) {
+                    // The store in memory is older, so no later call may use it either.
+                    self.open.read.remove(plugin);
+                }
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
+    /// [`read_again`](Self::read_again), keeping the store in memory if the file is damaged. The
+    /// next write then puts that store in its place.
+    fn read_or_keep(&mut self, plugin: &str) -> Result<(), HostError> {
+        match self.read_again(plugin) {
+            Err(LoadError::Damaged(path)) => {
+                let note = format!(
+                    "{} was damaged since it was last read, so the next write replaces it",
+                    path.display()
+                );
+                self.open.notes.insert((plugin.to_owned(), note));
+                Ok(())
+            }
+            read => read.map_err(HostError::from),
+        }
+    }
+
+    /// Gives the writes from now on the time to wait that one step has, and returns what the host
+    /// writes to the logs: a plugin's id and a line for it.
+    pub(crate) fn start_step(&mut self) -> BTreeSet<(String, String)> {
+        self.patience = Patience::default();
+        std::mem::take(&mut self.open.notes)
+    }
+
+    /// Frees the names whose nodes are gone, and answers the claims made since the last call, as
+    /// [`Claims::settle`] does.
+    pub(crate) fn settle_claims<'a>(
+        &mut self,
+        nodes: impl IntoIterator<Item = (NodeId, &'a NodeLink)>,
+    ) {
+        let mut claims = std::mem::take(&mut self.open.claims);
+        claims.settle(nodes, |plugin, name, reason| {
+            self.lock_claim(plugin, name, reason)
+        });
+        self.open.claims = claims;
+    }
+
+    /// Locks a name for a node here, or gives `None` if another process holds it.
+    fn lock_claim(
+        &mut self,
+        plugin: &str,
+        name: &str,
+        reason: LockReason,
+    ) -> Result<Option<ClaimLock>, HostError> {
+        self.plugin_folder(plugin)?;
+        self.open.check(plugin)?;
+        self.lock_for_writing()
+            .map_err(|error| io_failed("create", &self.open.folder, &error))?;
+        let folder = self.open.folder.clone();
+        let cant_lock = |error| io_failed("lock a name in", &folder, &error);
+        // Before the first save an app's stores may be in a folder of any name. No save deletes
+        // that one, but the lock on a name asks for this one everywhere.
+        let stores = match self.open.lock.take() {
+            Some(stores) => Ok(stores),
+            None => StoresLock::shared(&folder),
+        };
+        let lock = stores.and_then(|stores| {
+            let stores = self.open.lock.insert(stores);
+            ClaimLock::try_new(stores, plugin, name)
+        });
+        match lock {
+            Ok(lock) => {
+                match reason {
+                    // The last holder wrote before it let go of the lock. If its file is damaged,
+                    // the claim fails: the store in memory may be from before that.
+                    LockReason::Claimed => self.read_again(plugin)?,
+                    LockReason::Missing => self.read_or_keep(plugin)?,
+                }
+                Ok(Some(lock))
+            }
+            Err(NoLock::Taken) => {
+                if reason == LockReason::Missing {
+                    let note = format!(
+                        "another process holds a name in {} that one of the plugin's nodes held, \
+                         so the node lost it",
+                        folder.display()
+                    );
+                    self.open.notes.insert((plugin.to_owned(), note));
+                }
+                Ok(None)
+            }
+            Err(NoLock::Passing(error) | NoLock::Impossible(error)) => Err(cant_lock(error)),
+        }
+    }
+
+    /// Writes `changed` as `plugin`'s store and keeps it in memory. `lock` is what
+    /// [`start_change`](Self::start_change) gave.
+    fn replace(
+        &mut self,
+        plugin: &str,
+        changed: Store,
+        lock: Option<&WriteLock>,
+    ) -> Result<(), HostError> {
+        let folder = self.plugin_folder(plugin)?;
         self.note_changed(plugin);
-        save(&folder, &changed)?;
+        if lock.is_some() && self.open.tidied.insert(plugin.to_owned()) {
+            // Nobody else writes the store now, so these are from processes that ended partway.
+            for path in partial_files(&folder).unwrap_or_default() {
+                let _stays = fs::remove_file(path);
+            }
+        }
+        save(&folder, &self.partial, &changed)?;
         if self.open.tracks {
             if self.open.id.is_none() {
                 self.open.id = FolderId::of(&self.open.folder).ok().flatten();
@@ -365,6 +569,7 @@ impl FileStorage {
         value: Vec<u8>,
     ) -> Result<(), HostError> {
         let quota = self.quota;
+        let lock = self.start_change(plugin)?;
         let store = self.store(plugin)?;
         let old = store
             .values
@@ -384,10 +589,16 @@ impl FileStorage {
         let mut changed = store.clone();
         changed.values.insert(key, value);
         changed.bytes = bytes;
-        self.replace(plugin, changed)
+        self.replace(plugin, changed, lock.as_ref())
     }
 
     fn delete(&mut self, plugin: &str, key: &str) -> Result<(), HostError> {
+        let is_known = self.store(plugin)?.values.contains_key(key);
+        // Don't make the folder only to delete nothing from it.
+        if !is_known && !self.open.folder.is_dir() {
+            return Ok(());
+        }
+        let lock = self.start_change(plugin)?;
         let store = self.store(plugin)?;
         let Some(old) = store.values.get(key) else {
             return Ok(());
@@ -395,7 +606,7 @@ impl FileStorage {
         let mut changed = store.clone();
         changed.bytes -= key.len() + old.len();
         changed.values.remove(key);
-        self.replace(plugin, changed)
+        self.replace(plugin, changed, lock.as_ref())
     }
 
     /// `plugin`'s store, read from its file the first time.
@@ -407,7 +618,7 @@ impl FileStorage {
             self.lock_for_reading();
             self.open.check(plugin)?;
             let folder = self.plugin_folder(plugin)?;
-            let store = load(&folder)?;
+            let store = load(&folder).map_err(HostError::from)?.unwrap_or_default();
             self.open.read.insert(plugin.to_owned(), store);
         }
         self.open.read.get_mut(plugin).ok_or_else(|| HostError {
@@ -423,9 +634,12 @@ impl FileStorage {
             kept.remove(plugin);
         }
         let folder = self.plugin_folder(plugin)?;
+        self.lock_for_reading();
+        let _no_other_write = self.lock_store(plugin)?;
         self.note_changed(plugin);
-        for file in [STORE_FILE, PARTIAL_FILE] {
-            let path = folder.join(file);
+        let mut files = partial_files(&folder).unwrap_or_default();
+        files.push(folder.join(STORE_FILE));
+        for path in files {
             match fs::remove_file(&path) {
                 Ok(()) => {}
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -531,7 +745,7 @@ fn plugin_folders(folder: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(found)
 }
 
-/// Whether the file at `path`, which has the name of a store or of a partial one, is one this
+/// Whether the file at `path`, which has the name of a store or of a partial file, is one this
 /// module wrote: it starts as a store does, even if a crash cut it short. A link isn't.
 pub(crate) fn is_store_file(path: &Path) -> bool {
     if !path.symlink_metadata().is_ok_and(|meta| meta.is_file()) {
@@ -543,30 +757,83 @@ pub(crate) fn is_store_file(path: &Path) -> bool {
     read.is_ok() && MAGIC.starts_with(&start)
 }
 
-/// Reads the store in `folder`, or an empty one if it has no store file yet.
-fn load(folder: &Path) -> Result<Store, HostError> {
+/// Whether a file called `name` in a plugin's folder is its store or a partial file of it.
+pub(crate) fn names_a_store_file(name: &str) -> bool {
+    name == STORE_FILE || name.starts_with(PARTIAL_PREFIX)
+}
+
+/// The partial files in a plugin's `folder`, in order of name. None if there is no folder.
+pub(crate) fn partial_files(folder: &Path) -> io::Result<Vec<PathBuf>> {
+    let entries = match fs::read_dir(folder) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        entries => entries?,
+    };
+    let mut files = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name();
+        if name
+            .to_str()
+            .is_some_and(|name| name.starts_with(PARTIAL_PREFIX))
+        {
+            files.push(entry.path());
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
+/// Why a store file didn't read.
+#[derive(Debug)]
+enum LoadError {
+    /// The file at this path isn't a store.
+    Damaged(PathBuf),
+    /// The file at this path is a store in the format of a newer build.
+    Newer(PathBuf),
+    Other(HostError),
+}
+
+impl From<LoadError> for HostError {
+    fn from(error: LoadError) -> Self {
+        let (path, what) = match error {
+            LoadError::Damaged(path) => (path, "is damaged"),
+            LoadError::Newer(path) => (path, "is from a newer version of the app"),
+            LoadError::Other(error) => return error,
+        };
+        Self {
+            kind: ErrorKind::Failed,
+            message: format!("{} {what}", path.display()),
+        }
+    }
+}
+
+/// Reads the store in `folder`, or `None` if it has no store file.
+fn load(folder: &Path) -> Result<Option<Store>, LoadError> {
     let path = folder.join(STORE_FILE);
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Store::default()),
-        Err(error) => return Err(io_failed("read", &path, &error)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(LoadError::Other(io_failed("read", &path, &error))),
     };
-    decode(&bytes).ok_or_else(|| HostError {
-        kind: ErrorKind::Failed,
-        message: format!("{} is damaged", path.display()),
-    })
+    let version = bytes.strip_prefix(MAGIC).and_then(<[u8]>::first);
+    if version.is_some_and(|&version| version > FORMAT_VERSION) {
+        return Err(LoadError::Newer(path));
+    }
+    decode(&bytes).map(Some).ok_or(LoadError::Damaged(path))
 }
 
-/// Writes `store` into `folder`, creating the folder if it's missing.
-fn save(folder: &Path, store: &Store) -> Result<(), HostError> {
+/// Writes `store` into `folder` through the file `partial`, creating the folder if it's missing.
+fn save(folder: &Path, partial: &str, store: &Store) -> Result<(), HostError> {
     let bytes = encode(store).ok_or_else(|| HostError {
         kind: ErrorKind::TooLarge,
         message: "a key or value is longer than 4 GiB".into(),
     })?;
     fs::create_dir_all(folder).map_err(|error| io_failed("create", folder, &error))?;
-    let partial = folder.join(PARTIAL_FILE);
+    let partial = folder.join(partial);
     write_synced(&partial, &bytes).map_err(|error| io_failed("write", &partial, &error))?;
     let path = folder.join(STORE_FILE);
+    #[cfg(test)]
+    tests::before_rename(folder);
     fs::rename(&partial, &path).map_err(|error| io_failed("replace", &path, &error))
 }
 

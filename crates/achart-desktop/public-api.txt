@@ -5977,6 +5977,7 @@ pub fn achart_desktop::describe(&achart_abi::manifest::Permission) -> achart_des
 pub fn achart_desktop::describe_host(&str) -> alloc::string::String
 pub fn achart_desktop::export_overlay(achart_draw::theme::file::ThemeFile, achart_draw::theme::file::About) -> achart_workspace::share::ShareFile
 pub fn achart_desktop::export_theme(achart_draw::theme::file::ThemeFile, achart_draw::theme::file::About) -> achart_workspace::share::ShareFile
+pub fn achart_desktop::holds_only_stores(&std::path::Path) -> core::io::error::Result<bool>
 pub fn achart_desktop::layout_edit_windows(&[u8]) -> core::option::Option<alloc::vec::Vec<achart_desktop::WindowKey>>
 pub fn achart_desktop::module_cache_key(&str, &std::path::Path) -> core::result::Result<achart_desktop::ModuleCacheKey, achart_desktop::CacheKeyError>
 pub fn achart_desktop::monotonic_clock() -> achart_chart::series::Clock
