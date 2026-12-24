@@ -143,10 +143,11 @@ impl Book {
     /// sold, no more is left than what both would still close.
     fn left_of(&self, new: &OrderRequest, old: &WorkingOrder) -> f64 {
         let first = self.parts.partition_point(|part| part.time < new.name.time);
+        let buys = new.quantity.is_sign_positive();
         let mut left = new.quantity.abs();
         for part in self.parts.get(first..).unwrap_or_default() {
             if part.first == old.roots.first {
-                left -= part.quantity * new.quantity.signum();
+                left -= if buys { part.quantity } else { -part.quantity };
             } else if let Some(claimed) = part.claimed
                 && old.closes
                 && part.claim == old.roots.claim
