@@ -184,6 +184,34 @@ fn a_value_for_the_symbol_that_overrides_the_timeframe_refuses_it() {
 }
 
 #[test]
+fn a_value_for_the_new_timeframe_that_overrides_it_refuses_it() {
+    let (mut host, [first, _], walk) = timed("timeframe-overridden-there");
+    let on_4h = walks_own(walk, Variant::Timeframe("4h".into()));
+    let fixed = Settings::new().with("interval", "1m");
+    host.set_settings_layer(&on_4h, &fixed).unwrap();
+    let before = host.graph().save();
+    let set = host.load_timeframe(first, Some(walk), "4h");
+    let Err(EntryError::Stack(StackError::Overridden { .. })) = set else {
+        panic!("{set:?}");
+    };
+    assert_eq!(host.graph().save(), before, "refused before any edit");
+}
+
+#[test]
+fn a_value_for_the_old_timeframe_doesnt_hold_the_chart_there() {
+    let (mut host, [first, _], walk) = timed("timeframe-held");
+    let on_1h = walks_own(walk, Variant::Timeframe("1h".into()));
+    let fixed = Settings::new().with("interval", "1h");
+    host.set_settings_layer(&on_1h, &fixed).unwrap();
+    let set = host.load_timeframe(first, Some(walk), "4h");
+    assert_eq!(set, Ok(loaded(walk)));
+    assert_eq!(
+        (interval(&host, walk), named(&host, first)),
+        ("4h".into(), "4h".into())
+    );
+}
+
+#[test]
 fn values_for_a_symbol_or_a_timeframe_of_other_settings_refuse_nothing() {
     let (mut host, [first, _], walk) = timed("timeframe-other-variants");
     let own = Settings::new()
