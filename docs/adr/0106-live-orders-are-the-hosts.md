@@ -4,7 +4,8 @@
 - Date: 2026-12-24
 - Issue: #1011
 - Changed on 2026-12-24, before it was built: Cancel all is the panic button and concerns every
-  account, and while the app is locked only opening orders can be cancelled
+  account, while the app is locked only opening orders can be cancelled, and a sale takes no more of
+  a stop than it needs
 - Work: #990, #1089, #1090, #1013, #1091, #217 and #1092, in that order
 - Amends: [ADR 0026](0026-secrets.md) (plugins no longer sign),
   [ADR 0104](0104-where-a-plugins-keys-go.md) (a key has no kind, and an exchange's keys belong to
@@ -213,12 +214,47 @@ ADR 0105 says what the stop of an order does. A live broker adds:
   that.
 - The stop was confirmed or armed with its order, so it goes out while the app is locked, however
   long after.
-- Before it sets a stop aside to close a position, and before it replaces an order, the host saves
-  what it is about to do. After a restart it reads both orders and finishes.
+- Before it changes a stop to close a position, and before it replaces an order, the host saves what
+  it is about to do. After a restart it reads both orders and finishes.
 - It replaces an order in the exchange's own way where there is one, as Kraken has. Otherwise it
   cancels, reads what filled, and places the rest. For a stop it places the new one first, or, if
   the exchange holds the coins for the old one, cancels first and places a stop at the old price
   again if the new one is refused. The screen says when a position has no stop meanwhile.
+
+**A sale while a stop rests.** Where the exchange holds the coins for the stop, a closing order that
+ends at once needs some of them back. ADR 0105 sets the stop aside for that. With real money the
+stop is never taken away further than the sale needs:
+
+1. The host first makes the stop smaller, to what stays if the sale fills whole. It uses the
+   exchange's own call to change an order where there is one, so there is no moment without a stop.
+   Otherwise it cancels the stop and places the smaller one as the very next request for that key.
+2. Then the sale goes out. It waits at most 5 seconds for the exchange to confirm the smaller stop,
+   since getting out matters more.
+3. If the sale is for everything held, nothing stays to protect, and the host cancels the stop
+   before the sale.
+4. What the sale didn't sell gets its stop back: when the answer says what filled or that the sale
+   was refused, and otherwise after 5 seconds without an answer. The host reads the balance first,
+   so the stop covers what is held and no other order claims.
+
+Each of these requests is given up after 5 seconds, and its outcome is then unknown, as
+[below](#sending). On a market with shorts the same holds for a buy that closes one.
+
+**If the stop can't be placed,** the host goes on trying for as long as it runs and something is
+held: at once, after 1, 2, 5 and 10 seconds, and then every 10 seconds, or when the exchange allows
+the next request. Each time it reads the balance before. After no answer it first looks the order up
+by its client id, so there are never two stops. Until the exchange has confirmed one:
+
+- the broker sends no opening orders;
+- the host watches the price itself, and closes at the market once the price reaches the stop, as it
+  does when the price is already past it;
+- the position doesn't look protected. `open_orders` doesn't list the stop, not even as `kept`, and
+  the host says in every window how much of the position has no stop, until it has one.
+
+**If the app ends in between,** the host finishes at the next start, before it does anything else at
+the exchange but read: it places the missing stop for what is held, also while the app is locked,
+and never sends the sale again. If the user quits the app, it finishes first. If the exchange hasn't
+confirmed the stop after 10 seconds, it says that the position has no stop, and asks whether to quit
+all the same.
 
 ### Sending
 
@@ -276,7 +312,7 @@ screen of their own.
 | Arming ends: the user disarms, `orders` resets, or the strategy stops | cancelled | stay | stay |
 | The app locks; arming goes on | cancelled, and no new ones | stay, and new ones go out | stay |
 | The app quits | cancelled before it ends | stay | stay |
-| The app crashed | cancelled first at the next start | stay | stay |
+| The app crashed | cancelled at the next start, right after any missing stop is placed | stay | stay |
 | Cancel all, which disarms every strategy | cancelled | cancelled except stops | cancelled except stops |
 | Cancel all while the app is locked | cancelled | stay | opening ones cancelled |
 
