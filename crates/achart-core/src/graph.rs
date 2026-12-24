@@ -803,6 +803,25 @@ impl Graph {
         true
     }
 
+    /// Whether a change that reaches `node` in the next [`step`](Self::step) would be lost, since the
+    /// node starts over: it gets a reset on every input in place of the changes ([`Node::update`]
+    /// lists when), or it can't update in that step and starts over later, as while a required
+    /// input is unconnected or its source has no dataset. `None` if there is no such node.
+    ///
+    /// The answer holds whatever the other nodes do in the step, until an edit changes it. A host
+    /// asks this right before a step when a change must reach `node` as what it is: an order placed
+    /// by hand has to arrive as an append (ADR 0105).
+    #[must_use]
+    pub fn will_start_over(&self, node: NodeId) -> Option<bool> {
+        let inbox = self.inboxes.get(node.0)?;
+        if !self.exists(node) {
+            return None;
+        }
+        let stand_ins = stand_ins(&self.ports, node, &self.outputs);
+        let can_update = input_datasets(&self.ports, node, &self.outputs, &stand_ins).is_some();
+        Some(inbox.needs_reset || !can_update)
+    }
+
     /// Asks source `node` for its rows from `from` up to its current first row, and wakes it
     /// for the next [`step`](Self::step). The host calls this when the user scrolls to the start
     /// of a chart's data, and the node reads `from` from [`Context::load_older`].
@@ -2228,6 +2247,9 @@ mod optional_tests;
 
 #[cfg(test)]
 mod update_again_tests;
+
+#[cfg(test)]
+mod will_start_over_tests;
 
 #[cfg(test)]
 mod label_tests;
