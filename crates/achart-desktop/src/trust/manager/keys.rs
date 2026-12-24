@@ -109,9 +109,9 @@ impl PluginManager {
         }
     }
 
-    /// Whether to ignore Enter at `now`, less than a double click after one that did something: a
-    /// second press that soon would answer a question the user hasn't read. Each one ignored starts
-    /// the wait again.
+    /// Whether to ignore Enter at `now`, less than a double click after one that did something or
+    /// a click that opened a question: a press that soon would answer a question the user hasn't
+    /// read. Each one ignored starts the wait again.
     fn ignore_quick_enter(&mut self, now: Duration) -> bool {
         let is_quick = self
             .entered
@@ -185,6 +185,21 @@ impl PluginManager {
             redraw: true,
             request: None,
         }
+    }
+
+    /// What Tab, as `input`, does in an open typed confirmation: the keyboard goes to its next button
+    /// or its field, and the question scrolls into view.
+    pub(super) fn tab_in_question(
+        &mut self,
+        input: &Input,
+        window: ManagerWindow<'_>,
+    ) -> ManagerResponse {
+        let response = self.field_key(input, window);
+        if response.redraw {
+            let screen = self.draw_hovered(window, Hovered::default());
+            self.show(CANCEL, &screen);
+        }
+        response
     }
 
     /// Closes the toast, and returns the id of the plugin it is about. If its Undo has the keyboard,

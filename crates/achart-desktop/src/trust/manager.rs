@@ -86,7 +86,8 @@ pub struct PluginManager {
     focus: Option<ControlId>,
     /// The control that gets the keyboard back when the question about a removal closes.
     asked_from: Option<ControlId>,
-    /// When Enter last did something, or was last ignored since it came too soon after that.
+    /// When Enter last did something or a click opened a question, or when Enter was last ignored
+    /// since it came too soon after that.
     entered: Option<Duration>,
     /// Whether Space pressed a button and is still down, so its text isn't for the field that the
     /// press may have opened.
@@ -614,6 +615,7 @@ impl PluginManager {
                 Key::Named(NamedKey::Enter | NamedKey::Space) => {
                     self.press_in_question(event, input, now, window)
                 }
+                Key::Named(NamedKey::Tab) => self.tab_in_question(input, window),
                 Key::Named(_) | Key::Character(_) | Key::Other => self.field_key(input, window),
             },
             ConfirmLevel::Ask => self.focus_key(event, now, window).unwrap_or_default(),
@@ -887,6 +889,10 @@ impl PluginManager {
                 at: point,
                 last_press: now,
             });
+            if self.confirming.is_some() {
+                // An Enter right after the click would answer a question the user hasn't read.
+                self.entered = Some(now);
+            }
         }
         if let Some(page) = &mut self.page {
             page.by_key = false;

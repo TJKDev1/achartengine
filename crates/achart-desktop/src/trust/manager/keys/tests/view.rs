@@ -47,6 +47,17 @@ impl Keys {
         self.send(&Input::Key(event(named)))
     }
 
+    /// Clicks `control`, long after the key before.
+    fn click(&mut self, control: ControlId) -> ManagerResponse {
+        self.now += DOUBLE_CLICK * 2;
+        let point = center_of(&self.screen(), control);
+        self.send(&Input::Pointer(PointerEvent {
+            action: PointerAction::Pressed(Button::Primary),
+            point,
+            modifiers: Modifiers::NONE,
+        }))
+    }
+
     /// Turns the wheel by `lines` over the list or the page.
     fn wheel(&mut self, lines: f32) {
         let event = WheelEvent {
@@ -268,6 +279,24 @@ fn a_typed_question_opens_in_view_and_enter_removes_only_what_it_shows() {
         let quick = keys.press_quickly(NamedKey::Enter);
         assert_eq!(quick, ManagerResponse::default());
 
+        // Tab shows where the keyboard goes, and its release scrolls nothing.
+        let away = if on_page { -100.0 } else { 100.0 };
+        keys.wheel(away);
+        let _released = keys.send(&Input::Key(KeyEvent {
+            state: KeyState::Released,
+            ..event(NamedKey::Tab)
+        }));
+        assert!(keys.screen().field.is_none());
+        for modifiers in [Modifiers::NONE, Modifiers::SHIFT] {
+            let tab = KeyEvent {
+                modifiers,
+                ..event(NamedKey::Tab)
+            };
+            assert!(keys.send(&Input::Key(tab)).redraw);
+            assert!(keys.screen().field.is_some(), "{on_page}: Tab shows it");
+            keys.wheel(away);
+        }
+
         // Space presses Remove once Tab reached it, and the same goes for it.
         for _cancel_then_remove in 0..2 {
             assert!(keys.press(NamedKey::Tab).redraw);
@@ -277,4 +306,24 @@ fn a_typed_question_opens_in_view_and_enter_removes_only_what_it_shows() {
         assert!(keys.screen().field.is_some());
         assert_eq!(keys.press(NamedKey::Space).request, Some(removal()));
     }
+}
+
+#[test]
+fn a_quick_enter_after_a_click_answers_no_question() {
+    let mut keys = Keys::new(manager(), TALL);
+    assert!(keys.click(row_control(0)).redraw);
+    assert!(keys.manager.confirming.is_some());
+    assert_eq!(rings(&keys.screen()), [], "none until Tab");
+    let quick = keys.press_quickly(NamedKey::Enter);
+    assert_eq!(
+        quick,
+        ManagerResponse::default(),
+        "too soon to have read it"
+    );
+    assert_eq!(keys.press(NamedKey::Enter).request, Some(removal()));
+
+    // A click that asks nothing makes no key wait.
+    let mut keys = Keys::new(manager(), TALL);
+    let _remove = keys.click(row_ids(0).1);
+    assert_eq!(keys.manager.entered, None);
 }
