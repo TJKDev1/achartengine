@@ -223,44 +223,76 @@ ADR 0105 says what the stop of an order does. A live broker adds:
 
 **A sale while a stop rests.** Where the exchange holds the coins for the stop, a closing order that
 ends at once needs some of them back. ADR 0105 sets the stop aside for that. With real money the
-stop is never taken away further than the sale needs:
+stop is only made smaller, by no more than the sale needs.
 
-1. The host first makes the stop smaller, to what stays if the sale fills whole. It uses the
-   exchange's own call to change an order where there is one, so there is no moment without a stop.
-   Otherwise it cancels the stop and places the smaller one as the very next request for that key.
-2. Then the sale goes out. It waits at most 5 seconds for the exchange to confirm the smaller stop,
+The host works out in one place for each market what every stop **should cover**, and corrects what
+the exchange shows until the two agree. A stop should cover what it did before the sale, plus what
+its own order bought since, less what it sold itself and what it gave way to a sale that filled, or
+that may still fill within its 5 seconds. It never covers more than that, so coins that had no stop
+get none. It never covers more than is held either.
+
+1. **Before anything changes,** the host makes the sale's checks and saves what it is about to do.
+   After that the checks 1 to 3 don't hold the sale up.
+2. **The resting orders give way.** Coins that nothing claims go first. Then the resting orders give
+   way in the order ADR 0105 gives for cutting claims, until the sale fits. A strategy's sale never
+   touches an order placed by hand, and is cut to what is left.
+3. **The stop gets smaller.** The host uses the exchange's own call to change an order where there
+   is one, so there is no moment without a stop. Otherwise it cancels the stop, reads what the stop
+   had sold by then unless the answer says so, and places the smaller one as the very next request
+   for that key. If nothing stays to protect, it only cancels.
+4. **The sale goes out** once that is confirmed, and at the latest 5 seconds after step 3 began,
    since getting out matters more.
-3. If the sale is for everything held, nothing stays to protect, and the host cancels the stop
-   before the sale.
-4. What the sale didn't sell gets its stop back: when the answer says what filled or that the sale
-   was refused, and otherwise after 5 seconds without an answer. The host reads the balance first,
-   so the stop covers what is held and no other order claims.
+5. **The stop grows back** to what it should cover once the exchange says that the sale has ended or
+   was refused, or at once if the sale isn't sent after all, as after Cancel all. If the sale hasn't
+   ended 5 seconds after it went out, the stop grows back all the same, and the host fits it again
+   to what the sale still sells. A target that ended with its stop comes back with it.
 
-Each of these requests is given up after 5 seconds, and its outcome is then unknown, as
-[below](#sending). A sale whose answer is missing can still fill after its stop is back, which then
-covers more than is held. So the host reads the balance again every 5 seconds until the outcome is
-known, and once more then, and each time fits the stop to it. On a market with shorts the same holds
-for a buy that closes one.
+If what stays is below the market's smallest order, it can't have a stop. The host then cancels the
+stop, says once that the rest is too small for one, and doesn't try again until the position is
+large enough. Opening orders go on.
 
-**If the stop can't be placed,** the host goes on trying for as long as it runs and something is
-held: at once, after 1, 2, 5 and 10 seconds, and then every 10 seconds, or when the exchange allows
-the next request. Each time it reads the balance before. After no answer it first looks the order up
-by its client id, so there are never two stops. Until the exchange has confirmed one:
+While a sale by hand hasn't ended and its 5 seconds aren't over, another one waits, and no stop
+grows. After that the next one can start, and the screen says that the first may still fill. On a
+market with shorts all of this holds for a buy that closes one.
 
-- the broker sends no opening orders;
-- the host watches the price itself, and closes at the market once the price reaches the stop, as it
-  does when the price is already past it. A request for the stop may still arrive then, and both
-  would sell. So the host first cancels every stop whose outcome is unknown, by its client id, waits
-  at most 5 seconds for that, and sizes the close by a balance it reads after it. It goes on
-  cancelling until each outcome is known;
-- the position doesn't look protected. `open_orders` doesn't list the stop, not even as `kept`, and
-  the host says in every window how much of the position has no stop, until it has one.
+**When an outcome is known.** Each of these requests is given up after 5 seconds, and carries that
+as its deadline where the exchange can drop a late one. For a new order the rules [below](#sending)
+hold. The outcome of a change or a cancel is known only once the exchange shows its effect, or once
+its deadline has passed and the order is as it was. A sale has ended only when the exchange says so,
+and not while it rests or fills. Until all of that is known, the host goes on comparing, whatever
+became of the sale. It takes the balance and the orders from the private feed, and while that is
+down it reads them every 10 seconds.
 
-**If the app ends in between,** the host finishes at the next start, before it does anything else at
-the exchange but read: it places the missing stop for what is held, also while the app is locked,
-and never sends the sale again. If the user quits the app, it finishes first. If the exchange hasn't
-confirmed the stop after 10 seconds, it says that the position has no stop, and asks whether to quit
-all the same.
+**If a stop can't be placed or made larger,** the host tries again at once, after 1, 2, 5 and 10
+seconds, and then every 10 seconds, or when the exchange allows the next request. It sends another
+request for a stop only once the outcome of the one before is known, so there are never two. Until
+the exchange has confirmed the stop:
+
+- The broker sends no opening orders.
+- The position doesn't look protected. `open_orders` doesn't list a stop that isn't confirmed, not
+  even as `kept`. One that is confirmed and too small is listed with its real size. The host says in
+  every window how much has no stop that should have one.
+- That message offers to move the stop, to remove it, with the question about a stop, and to close
+  the position. The host goes on with the new price, and stops trying once the user removed the
+  stop.
+- The host watches the price, and closes at the market once it reaches the stop, as it does when the
+  price is already past it. This **close of its own** sells at most the part that should have a stop
+  and has none, and for a strategy's stop at most what the strategy has left to sell. First the host
+  cancels every stop whose outcome is unknown, by its client id, and waits at most 5 seconds for
+  that. A sale whose outcome is unknown counts as filled when the host sizes the close. There is
+  never a second close for the same coins before the outcome of the first is known.
+
+Every stop and close carries the exchange's mark for an order that can only close, where there is
+one.
+
+**If the app ends in between,** the host reads the orders and the balance at the next start and
+works out what each stop should cover. It tries once to place or enlarge what is missing, also while
+the app is locked. Whatever comes of that, it then cancels the opening orders a strategy left and
+goes on as usual, with the retries beside it. It never sends the sale again.
+
+If the user quits the app, it first waits until each stop is as it should be and each sale has
+ended. After 10 seconds it says what isn't, such as how much has no stop or which sale is still
+unknown, and asks whether to quit all the same. It goes on trying while it asks.
 
 ### Sending
 
@@ -318,7 +350,7 @@ screen of their own.
 | Arming ends: the user disarms, `orders` resets, or the strategy stops | cancelled | stay | stay |
 | The app locks; arming goes on | cancelled, and no new ones | stay, and new ones go out | stay |
 | The app quits | cancelled before it ends | stay | stay |
-| The app crashed | cancelled at the next start, right after any missing stop is placed | stay | stay |
+| The app crashed | cancelled at the next start, after one try to place each missing stop | stay | stay |
 | Cancel all, which disarms every strategy | cancelled | cancelled except stops | cancelled except stops |
 | Cancel all while the app is locked | cancelled | stay | opening ones cancelled |
 
