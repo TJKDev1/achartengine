@@ -859,41 +859,44 @@ fn the_button_and_the_copy_chord_copy_the_whole_log() {
 }
 
 #[test]
-fn only_the_page_that_asked_says_its_log_is_copied() {
+fn the_button_says_copied_only_after_the_app_confirms() {
     let mut manager = funding();
-    let logs = log_of("kite.funding", 2);
-    assert!(manager.read_log(&logs, &ZoneOffsets::UTC));
+    assert!(manager.read_log(&log_of("kite.funding", 2), &ZoneOffsets::UTC));
     manager.log_copied();
     assert!(shows(&manager, "Copy"), "nobody asked");
-
-    // A copy that failed, then one that worked.
     let _failed = click(&mut manager, COPY);
-    assert!(shows(&manager, "Copy"));
+    assert!(shows(&manager, "Copy"), "the copy failed");
     let _asked = click(&mut manager, COPY);
     manager.log_copied();
     assert!(shows(&manager, "Copied"));
     let _again = click(&mut manager, COPY);
     assert!(shows(&manager, "Copy"), "asked again");
+}
 
-    // The log grew before the app answered.
+#[test]
+fn a_late_confirmation_changes_nothing() {
+    let mut manager = funding();
+    let logs = log_of("kite.funding", 2);
+    assert!(manager.read_log(&logs, &ZoneOffsets::UTC));
+    let _asked = click(&mut manager, COPY);
     logs.written_by("kite.funding")
         .write_plugin_text(LogLevel::Info, "more");
     assert!(manager.read_log(&logs, &ZoneOffsets::UTC));
     manager.log_copied();
-    assert!(shows(&manager, "Copy"), "a longer log");
+    assert!(shows(&manager, "Copy"), "the log has grown");
 
-    // Another plugin's page opened, or none.
     let _asked = click(&mut manager, COPY);
     logs.written_by("test.plain")
         .write_plugin_text(LogLevel::Info, "line");
     assert!(manager.show_plugin("test.plain"));
     assert!(manager.read_log(&logs, &ZoneOffsets::UTC));
     manager.log_copied();
-    assert!(shows(&manager, "Copy"), "another plugin");
+    assert!(shows(&manager, "Copy"), "another plugin's page");
+
     let _asked = click(&mut manager, COPY);
     manager.page = None;
     manager.log_copied();
-    assert_eq!(manager.page, None);
+    assert_eq!(manager.page, None, "the page has closed");
 }
 
 /// A bundled row whose removal asks first.

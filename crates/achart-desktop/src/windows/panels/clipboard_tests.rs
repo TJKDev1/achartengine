@@ -159,20 +159,25 @@ fn another_key_in_a_panels_text_field_doesnt_paste() {
 
 #[test]
 fn the_paste_chord_pastes_what_the_app_copied() {
-    let (mut app, clipboard) = with_clipboard("panels-app-copy", Some("before"));
+    let (mut app, _clipboard) = with_clipboard("panels-app-copy", Some("before"));
     let key = app.chart_window();
     let node = app.panel(key, "test.panel");
     app.windows
         .focus_panel(&mut app.host, key, Some(node))
         .unwrap();
     app.draw(key);
-    app.host.copy_text("").unwrap();
-    assert_eq!(clipboard.borrow().text.as_deref(), Some("before"));
-    app.host.copy_text("two\nlines").unwrap();
-    assert_eq!(clipboard.borrow().text.as_deref(), Some("two\nlines"));
     app.host.copy_text("xy").unwrap();
     let _pasted = app.input(key, &primary_chord("v"));
     assert_eq!(texts(&app.draw(key)), ["Clicksxy 0"]);
+}
+
+#[test]
+fn the_app_copies_a_text_as_it_is_and_an_empty_one_not_at_all() {
+    let (app, clipboard) = with_clipboard("panels-app-copy-text", Some("before"));
+    app.host.copy_text("").unwrap();
+    assert_eq!(clipboard.borrow().text.as_deref(), Some("before"));
+    app.host.copy_text("two\nlines\n").unwrap();
+    assert_eq!(clipboard.borrow().text.as_deref(), Some("two\nlines\n"));
 }
 
 /// A clipboard that can't be written, as without a display server.

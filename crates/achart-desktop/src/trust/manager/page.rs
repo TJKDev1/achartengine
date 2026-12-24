@@ -43,8 +43,8 @@ pub(super) enum Group {
 /// How far a copy of the page's log has come.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LogCopy {
-    /// Nothing is copied of the log as it is now.
-    None,
+    /// The user hasn't asked for a copy of the log as it is now.
+    NotAsked,
     /// The manager asked the app for a copy, and hasn't heard that it worked.
     Asked,
     /// The app has copied the log as it is now.
@@ -134,7 +134,7 @@ impl PluginManager {
             log_at: None,
             log_by: 0.0,
             log: None,
-            copy: LogCopy::None,
+            copy: LogCopy::NotAsked,
             by_key,
         });
         true
@@ -191,7 +191,7 @@ impl PluginManager {
             zone: zone.clone(),
             rows,
         });
-        page.copy = LogCopy::None;
+        page.copy = LogCopy::NotAsked;
         true
     }
 
@@ -312,12 +312,16 @@ impl PluginManager {
         }
     }
 
-    /// Tells the manager that the app put the text of its last [`ManagerRequest::Copy`] on the
-    /// clipboard, so the button of that page says "Copied" until the log has more. Call it before
-    /// the window draws again, and only if the copy worked: without it the button still says
-    /// "Copy".
+    /// Makes the page's Copy button say "Copied", once the app has carried out
+    /// [`ManagerRequest::Copy`].
     ///
-    /// Nothing changes if the page has closed since, or shows another plugin or a longer log.
+    /// Call it only if the copy worked; otherwise the button keeps saying "Copy". Call it while
+    /// handling the request, since that response already asks for a redraw. After a later call the
+    /// app has to redraw the window itself.
+    ///
+    /// The button says "Copy" again when the log or the time zone changes, the user presses it
+    /// again, or the page closes. The call does nothing unless the page that is open still waits for
+    /// a copy it asked for.
     pub fn log_copied(&mut self) {
         if let Some(page) = &mut self.page
             && page.copy == LogCopy::Asked
