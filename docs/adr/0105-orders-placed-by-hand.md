@@ -103,17 +103,24 @@ source has no dataset yet, the empty dataset has the source's columns, since the
 output schemas from them ([ADR 0032](0032-output-schemas-derived-from-inputs.md)). If those columns
 change before the source's first reset, the node starts over.
 
-Connecting and disconnecting the input, and an undo of either, make the node start over. So a host
-that writes a confirmed row of `hand_orders` must not rewire the broker in the same step: the row
-would come with the reset, and the gate never passes a reset's rows. It writes the row in the next
-step.
+Connecting and disconnecting the input, and an undo of either, make the node start over. The gate
+never passes a reset's rows, so a row that comes with one is lost. The host must not write a
+confirmed row of `hand_orders` in a step with an edit that makes the broker start over, whether the
+edit is to the broker's own wires or to any upstream of it. It writes the row in the next step.
 
 A source that fails after its first reset leaves its last dataset. If the source is replaced, the
 node starts over and reads an empty dataset until the new source sends a reset.
 
 While none of a node's inputs has a dataset, the graph dates its rows as it dates a source's: by the
 time it last started over ([ADR 0047](0047-history-a-source-fetches-and-untimed-feedback.md)) and by
-its live window ([ADR 0050](0050-rows-a-source-brings-in-late.md)).
+its live window ([ADR 0050](0050-rows-a-source-brings-in-late.md)). The live window stops counting
+with the first dataset on an input. The start time stays a bound until the node starts over again,
+so bars a feed fetches after that dataset came are still history if they are dated before its start.
+It can also hold back an order on the bar that was forming then, which is the safe side.
+
+A plugin can't declare a live window, so a broker plugin has one of 0. While none of its inputs has
+a dataset, a fill that the exchange dates before the step counts as history, and an alert on it
+stays silent. That ends when any input gets a dataset.
 
 ### Names
 

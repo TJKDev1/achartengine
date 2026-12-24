@@ -326,7 +326,7 @@ fn a_free_input_leaves_the_nodes_own_appends_live() {
 }
 
 /// Has one optional input. It starts with no rows and then sends a row dated as `rows` says at
-/// each update.
+/// each update that no change on its input caused.
 #[derive(Debug)]
 struct Fetch {
     rows: Vec<i64>,
@@ -353,10 +353,12 @@ impl Node for Fetch {
     fn update(
         &mut self,
         context: &mut Context<'_>,
-        _: &[Input<'_>],
+        inputs: &[Input<'_>],
     ) -> Result<Vec<Vec<Change>>, NodeError> {
         let change = if context.starting_over() {
             Change::Reset(no_orders())
+        } else if inputs.iter().any(|input| !input.changes.is_empty()) {
+            return Ok(vec![Vec::new()]);
         } else {
             Change::Append(bar(Timestamp(self.rows.remove(0)), 1.0))
         };
@@ -406,6 +408,41 @@ fn a_node_whose_inputs_are_all_free_dates_its_rows_as_a_source_does() {
         sent_by_fetch(11, 0, Some("feed")),
         live,
         "with a dataset on the input, that dates the rows"
+    );
+}
+
+#[test]
+fn a_first_dataset_on_an_input_leaves_what_a_node_fetches_from_before_its_start_history() {
+    let mut graph = Graph::new();
+    let fetch = Fetch {
+        rows: vec![10, 30, 10],
+        live_window: 0,
+    };
+    let fetch = graph.add_node(Box::new(fetch), describe("fetch"));
+    let feed = Feed {
+        fails: 0..15,
+        schema: bars_schema(),
+    };
+    let feed = graph.add_node(Box::new(feed), describe("feed"));
+    graph.connect(feed.output(0), fetch.input(0)).unwrap();
+    let sent = read_by_another(&mut graph, fetch);
+    for (now, woken) in [(10, fetch), (15, feed), (20, fetch), (30, fetch)] {
+        graph.wake(woken);
+        let _failed = graph.step(Timestamp(now));
+    }
+    assert!(graph.output(feed.output(0)).is_some(), "it came at 15");
+    assert_eq!(kinds(&sent), [["reset"], ["revise"], ["append"]]);
+
+    graph.disconnect(fetch.input(0));
+    graph.connect(feed.output(0), fetch.input(0)).unwrap();
+    for now in [40, 50] {
+        graph.wake(fetch);
+        graph.step(Timestamp(now)).unwrap();
+    }
+    assert_eq!(
+        kinds(&sent),
+        [["reset"], ["append"]],
+        "it started over beside a dataset, which dates its rows from then on"
     );
 }
 

@@ -106,8 +106,8 @@ before the step carry history.) A source that simulates a feed from old data by 
 without starting over, now has its appends treated as history, as bar replay's are.
 
 The bound applies only to nodes with no inputs, and since [ADR 0105](0105-orders-placed-by-hand.md)
-to a node while none of its inputs has a dataset. Any other node is held to its inputs'
-history, and holding it to its own start time too would mute the order a strategy added during a
+to a node that started over while none of its inputs had a dataset. Any other node is held to its
+inputs' history, and holding it to its own start time too would mute the order a strategy added during a
 session places on the bar forming when it started, which ADR 0044 keeps live. A node with inputs
 that keeps rows back and releases them as an append is still trusted, as ADR 0044 says.
 

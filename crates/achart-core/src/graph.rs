@@ -134,11 +134,11 @@ pub trait Node: fmt::Debug {
     /// from older data (ADR 0037). A change carries history if it's a reset, if it comes after
     /// one that did, if it's a revise that rewrites a row older than the output's first live
     /// row or puts an older row in its place, or if it's an append dated at or before the last
-    /// row that came as history on one of the node's inputs (ADR 0044). A node with no inputs,
-    /// or none that has a dataset, has no row to date by, so its bound is the time of the step
-    /// in which it last started over (ADR 0047). A source's change whose first new row is dated more than its
-    /// [`live_window`](Self::live_window) before the step's time carries history too
-    /// (ADR 0050). The first live row is the first of the rows at the end of the output
+    /// row that came as history on one of the node's inputs (ADR 0044). A node that
+    /// started over with no inputs, or none that had a dataset, had no row to date by, so it is
+    /// bound by the time of that step until it starts over again (ADR 0047). A source's change
+    /// whose first new row is dated more than its [`live_window`](Self::live_window) before the
+    /// step's time carries history too (ADR 0050). The first live row is the first of the rows at the end of the output
     /// that came as appends that carried no history.
     ///
     /// A port's first change must be a [`Change::Reset`]. A node gets a reset on every input,
@@ -459,8 +459,9 @@ pub struct Graph {
     /// (ADR 0044). It starts at 0, which is right for the empty dataset the port's first reset
     /// replaces, and that reset sets it.
     first_live_row: Vec<Vec<usize>>,
-    /// The time of the step in which each node last started over, or `None` until it has. A
-    /// node dates its history by it while no input of it has a dataset (ADR 0047).
+    /// The time of the step in which each node last started over while none of its inputs had a
+    /// dataset, as a source always does. `None` if one had, or if the node hasn't run yet. It
+    /// bounds the node's history until it starts over again ([`Graph::history_ends`]).
     started_at: Vec<Option<Timestamp>>,
     /// The licence rules of everything the node has read, which [`Graph::licence`] adds to
     /// its outputs' own. They only get stricter while the node lives ([`tighten`]).
@@ -1563,10 +1564,12 @@ impl Graph {
             self.wait_for_reset(id);
             return (None, None);
         };
-        if ran.starting_over
-            && let Some(started) = self.started_at.get_mut(id.0)
-        {
-            *started = Some(now);
+        if ran.starting_over {
+            let ports = self.ports.get(id.0);
+            let as_a_source = ports.is_some_and(|ports| self.runs_like_a_source(ports));
+            if let Some(started) = self.started_at.get_mut(id.0) {
+                *started = as_a_source.then_some(now);
+            }
         }
         let published = match &ran.result {
             Ok(produced) => self
@@ -1835,21 +1838,20 @@ impl Graph {
     /// this for the minutes of that hour that came as history. The output's live rows can't
     /// show that, so the node's appends are checked against the bounds.
     ///
-    /// A source, or another node while it [runs like one](Self::runs_like_a_source), has one
-    /// bound: the time of the step in which it last started over (ADR 0047). Rows dated then or
-    /// before were history when it started, even if they arrive later, as bars do when a source
-    /// fetches them over a host call after answering with an empty reset.
+    /// A node that started over while no input had a dataset, as a source always does
+    /// ([`runs_like_a_source`](Self::runs_like_a_source)), has one bound more: the time of that
+    /// step (ADR 0047). Rows dated then or before were history when it started, even if they
+    /// arrive later, as bars do when a source fetches them over a host call after answering with
+    /// an empty reset. The bound stays when an input gets its first dataset, until the node starts
+    /// over again, since that dataset doesn't make those rows live. It can hold back a row on the
+    /// bar that was forming when the node started, and an order dated by that bar. That is the
+    /// safe side: a live broker misses an order, and doesn't get one made on old data.
     fn history_ends(&self, id: NodeId) -> Vec<Key> {
         let Some(ports) = self.ports.get(id.0) else {
             return Vec::new();
         };
-        if self.runs_like_a_source(ports) {
-            return match self.started_at.get(id.0).copied().flatten() {
-                Some(started) => vec![Key::Timestamp(started)],
-                None => Vec::new(),
-            };
-        }
-        let mut ends = Vec::new();
+        let started = self.started_at.get(id.0).copied().flatten();
+        let mut ends: Vec<Key> = started.map(Key::Timestamp).into_iter().collect();
         for source in ports.sources.iter().flatten() {
             let Some(dataset) = self.output(source.from) else {
                 continue;
