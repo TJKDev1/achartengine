@@ -260,3 +260,13 @@ reason of a stop with `PluginManager::read_log`.
 
 **A long name can't break the list.** A plugin's name can be 64 bytes, wider than the card. The list
 cuts it with "…" where it doesn't fit, and the id under it too. The page shows both whole.
+
+**Every button can be reached from the keyboard.** Up and Down go from plugin to plugin and mark the
+row, whose Remove then has its outline as under the pointer. Tab goes through every button, and
+scrolls to those out of view. Enter opens the marked plugin's page or presses the button, and going
+back marks that plugin again. Nothing is marked until a key is used, and a click takes the mark
+away. The bar of a marked row has a least width, since the fill alone looks like the pointer's row.
+When the list changes, the keyboard stays with its plugin, or goes to the name of the one that takes
+its place, so a second Enter never removes another plugin. A second Enter within the time of a
+double click does nothing, and neither does a held one, so neither can answer a question the user
+hasn't read. A log box doesn't scroll from the keyboard; Copy has all of it.

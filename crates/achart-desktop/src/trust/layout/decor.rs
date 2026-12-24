@@ -21,6 +21,8 @@ pub(super) struct Band {
     /// Whether it marks an indented block, whose bar stands at the column's left edge instead of
     /// the panel's.
     pub(super) indented: bool,
+    /// Whether it says where the keyboard is, so it has a bar in every theme.
+    pub(super) focused: bool,
 }
 
 /// A group of rows that are one item of a list, such as a plugin's line and the lines under it.
@@ -63,21 +65,35 @@ impl Panel<'_> {
                 fill,
                 accent,
                 indented: self.inset > 0.0,
+                focused: false,
             });
         }
     }
 
     /// Marks the rows added since the column had `start` of them as one item, which the screen
-    /// finds under the pointer by `id`, one of its controls.
+    /// finds under the pointer by `id`, one of its controls. If it is the
+    /// [`focus_item`](Self::focus_item), it is marked with a band unless it has one.
     pub(crate) fn item(&mut self, start: usize, id: ControlId) {
         let Some(last) = self.rows.len().checked_sub(1) else {
             return;
         };
-        if start <= last {
-            self.items.push(Item {
-                id,
+        if start > last {
+            return;
+        }
+        let item = Item {
+            id,
+            first: start,
+            last,
+        };
+        self.items.push(item);
+        if self.focused_item == Some(id) && !self.has_band(&item) {
+            self.bands.push(Band {
                 first: start,
                 last,
+                fill: Some(ColorToken::Hover.into()),
+                accent: ColorToken::Accent,
+                indented: false,
+                focused: true,
             });
         }
     }
@@ -88,14 +104,19 @@ impl Panel<'_> {
         self.hovered_item = item;
     }
 
+    /// Whether a band is behind rows of `item` alone.
+    fn has_band(&self, item: &Item) -> bool {
+        let within = |band: &Band| band.first >= item.first && band.last <= item.last;
+        self.bands.iter().any(within)
+    }
+
     /// The fill of the hovered item, inside the card's outline, for items at `places`.
     pub(super) fn hover_fill(&self, places: &[(ControlId, Rect)]) -> Option<Command> {
         let item = self
             .items
             .iter()
             .find(|item| Some(item.id) == self.hovered_item)?;
-        let within = |band: &Band| band.first >= item.first && band.last <= item.last;
-        if self.bands.iter().any(within) {
+        if self.has_band(item) {
             return None;
         }
         let (_, place) = places.iter().find(|(id, _)| *id == item.id)?;
@@ -216,6 +237,11 @@ impl Panel<'_> {
             let pad = self.band_pad(band);
             let (bar_left, bar) = if band.indented {
                 (self.left, self.block_bar())
+            } else if band.focused {
+                // A theme may give its selected rows no mark, and the pointer's row has the same
+                // fill.
+                let ring = self.theme.length(LengthToken::FocusWidth);
+                (left, bar_width.max(ring))
             } else {
                 (left, bar_width)
             };

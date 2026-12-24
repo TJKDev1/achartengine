@@ -44,11 +44,11 @@ pub(super) enum Group {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Page {
     /// Which list the plugin is in.
-    group: Group,
+    pub(super) group: Group,
     /// The plugin's id.
     pub(super) plugin: String,
     /// How far the page has scrolled, in pixels.
-    scroll: f32,
+    pub(super) scroll: f32,
     /// Where the log box has scrolled to, or `None` while it follows the newest line.
     log_at: Option<LogAt>,
     /// How far up from there the next draw moves it, in pixels.
@@ -111,6 +111,7 @@ impl PluginManager {
             return false;
         }
         self.confirming = None;
+        self.focus = None;
         self.page = Some(Page {
             group,
             plugin: plugin.to_owned(),
@@ -263,8 +264,9 @@ impl PluginManager {
         }
     }
 
-    /// Goes back to the list, which is where it was.
+    /// Goes back to the list, which is where it was, with the keyboard on the plugin's row.
     pub(super) fn leave_page(&mut self) -> ManagerResponse {
+        self.focus_shown_plugin();
         self.page = None;
         self.confirming = None;
         redrawn()

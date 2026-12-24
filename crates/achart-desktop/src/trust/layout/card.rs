@@ -642,12 +642,18 @@ fn rounded_fill(rect: Rect, radius: f32, color: Paint) -> Command {
 
 /// `rect` filled with `color` and outlined in `edge`, its corners rounded by `radius` pixels.
 fn rounded(rect: Rect, radius: f32, color: Paint, edge: Paint) -> Vec<Command> {
+    let outline = outline(rect, radius, (edge, LengthToken::ThinLineWidth));
+    vec![rounded_fill(rect, radius, color), outline]
+}
+
+/// The outline of `rect` in `color`, a line of `width`, its corners rounded by `radius` pixels.
+pub(super) fn outline(rect: Rect, radius: f32, (color, width): (Paint, LengthToken)) -> Command {
     let stroke = Stroke {
-        color: edge,
-        width: Length::Token(LengthToken::ThinLineWidth),
+        color,
+        width: Length::Token(width),
         dash: Dash::SOLID,
     };
-    let outline = if radius > 0.0 {
+    if radius > 0.0 {
         let mut points = shadow::rounded_outline(rect, radius);
         points.extend(points.first().copied());
         Command::Polyline { stroke, points }
@@ -656,6 +662,5 @@ fn rounded(rect: Rect, radius: f32, color: Paint, edge: Paint) -> Vec<Command> {
             stroke,
             rects: vec![rect],
         }
-    };
-    vec![rounded_fill(rect, radius, color), outline]
+    }
 }
