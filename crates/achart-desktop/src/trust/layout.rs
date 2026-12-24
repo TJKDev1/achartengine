@@ -54,9 +54,16 @@ pub struct Screen {
     /// Where each of the panel's [items](Panel::item) is, as far as it is in view.
     pub(crate) items: Vec<(ControlId, Rect)>,
     /// Every control once, from the top, those scrolled out of view too: the order Tab goes in.
-    pub(crate) order: Vec<ControlId>,
-    /// How far the column has to scroll to show the row with the keyboard, if a row has it.
-    pub(crate) focus_scroll: Option<f32>,
+    pub(crate) stops: Vec<Stop>,
+}
+
+/// A control that Tab stops at.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Stop {
+    pub(crate) control: ControlId,
+    /// How far the column has to scroll to show the control's whole row, or `None` if the control
+    /// is outside the column, where it is always in view.
+    pub(crate) scroll: Option<f32>,
 }
 
 /// Where a panel starts in the window and how tall it is, in pixels.
@@ -225,12 +232,10 @@ pub(crate) struct Panel<'t> {
     items: Vec<decor::Item>,
     /// The item drawn on a fill since the pointer is over it.
     hovered_item: Option<ControlId>,
-    /// The control with the keyboard, which the screen says how to scroll to.
-    focus: Option<ControlId>,
-    /// The control drawn with a ring since it has the keyboard.
+    /// The control drawn with a ring since Tab reached it.
     ringed: Option<ControlId>,
-    /// The item marked since the keyboard is in it.
-    focused_item: Option<ControlId>,
+    /// The item drawn with a mark since the keyboard is in it.
+    marked_item: Option<ControlId>,
     /// What the footer shows at its left while the column doesn't scroll.
     footer_label: Option<String>,
     /// The toast a card pins above its footer, if any.
@@ -291,9 +296,8 @@ impl<'t> Panel<'t> {
             bands: Vec::new(),
             items: Vec::new(),
             hovered_item: None,
-            focus: None,
             ringed: None,
-            focused_item: None,
+            marked_item: None,
             footer_label: None,
             toast: None,
             laid_field: None,
@@ -491,8 +495,7 @@ impl<'t> Panel<'t> {
         raise(&mut drawn.commands, Theme::RAISED_STEP);
         Screen {
             commands: drawn.commands,
-            order: self.order(&footer),
-            focus_scroll: self.focus_scroll(column, max_scroll),
+            stops: self.stops(&footer, column, max_scroll),
             controls: drawn
                 .controls
                 .into_iter()
@@ -868,8 +871,7 @@ impl<'t> Panel<'t> {
             frame: self.span(),
             log: None,
             items: Vec::new(),
-            order: Vec::new(),
-            focus_scroll: None,
+            stops: Vec::new(),
         }
     }
 

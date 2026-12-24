@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use achart_draw::input::{Key, KeyEvent, KeyState, Modifiers, NamedKey, WheelDelta};
-use achart_view::ControlId;
+use achart_view::{ControlId, Target};
 
 use super::super::layout::scroll_by;
 use super::bundled::{self, details_control};
@@ -104,10 +104,16 @@ impl PluginManager {
             return Some(ManagerResponse::default());
         }
         let control = self.focus?;
-        if !self.order(window).contains(&control) {
+        let screen = self.draw_hovered(window, Hovered::default());
+        if !screen.stops.iter().any(|stop| stop.control == control) {
             return None;
         }
         self.entered = Some(now);
+        let in_view = Target::Control(control);
+        if !screen.controls.iter().any(|shape| shape.target == in_view) {
+            // The user can't see what it would do, so this press only shows it.
+            return Some(self.focus_on(Some(control), window));
+        }
         Some(self.activate(control))
     }
 
@@ -118,15 +124,25 @@ impl PluginManager {
         window: ManagerWindow<'_>,
     ) -> ManagerResponse {
         self.focus = control;
-        if let Some(scroll) = self.draw_hovered(window, Hovered::default()).focus_scroll {
-            match &mut self.page {
-                Some(page) => page.scroll = scroll,
-                None => self.scroll = scroll,
-            }
+        let screen = self.draw_hovered(window, Hovered::default());
+        let stop = screen
+            .stops
+            .iter()
+            .find(|stop| Some(stop.control) == control);
+        if let Some(scroll) = stop.and_then(|stop| stop.scroll) {
+            self.scroll_to(scroll);
         }
         ManagerResponse {
             redraw: true,
             request: None,
+        }
+    }
+
+    /// Scrolls the open page, or else the list, to `scroll` pixels.
+    fn scroll_to(&mut self, scroll: f32) {
+        match &mut self.page {
+            Some(page) => page.scroll = scroll,
+            None => self.scroll = scroll,
         }
     }
 
@@ -143,7 +159,8 @@ impl PluginManager {
 
     /// Every control of the screen, in the order Tab goes through them.
     fn order(&self, window: ManagerWindow<'_>) -> Vec<ControlId> {
-        self.draw_hovered(window, Hovered::default()).order
+        let screen = self.draw_hovered(window, Hovered::default());
+        screen.stops.iter().map(|stop| stop.control).collect()
     }
 
     /// The names of the list's plugins, from the top.

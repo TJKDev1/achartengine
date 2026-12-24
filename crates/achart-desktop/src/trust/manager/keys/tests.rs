@@ -21,6 +21,8 @@ use crate::LogicalSize;
 use crate::install::Listed;
 use crate::install::fixtures::{FEED_1, PLAIN, TRADER, encoded};
 
+mod view;
+
 const TALL: LogicalSize<u32> = LogicalSize {
     width: 800,
     height: 900,

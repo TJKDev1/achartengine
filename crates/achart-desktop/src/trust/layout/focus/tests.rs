@@ -28,7 +28,7 @@ fn the_ring_is_as_far_from_each_side_as_it_is_wide() {
         width: 60.0,
         height: 20.0,
     };
-    panel.focus(Some(id), Some(id));
+    panel.ring_around(Some(id));
     let Some(Command::Polyline { points, .. }) = panel.ring(&[(id, place)]) else {
         panic!("a ring");
     };
@@ -49,19 +49,18 @@ fn the_ring_is_as_far_from_each_side_as_it_is_wide() {
 #[test]
 fn a_list_scrolls_no_further_than_the_keyboards_row_needs() {
     let theme = Theme::default();
-    let scroll_to = |index: u64, from: f32| {
+    let scroll_to = |index: usize, from: f32| {
         let mut panel = Panel::card(&theme, &Halves, WINDOW, from, None);
         for id in 0..10 {
             let (tree, ids) = button_row(&[(ControlId(id), "Remove", ButtonKind::Quiet)], true);
             panel.card_row(None, &tree, &ids);
         }
-        panel.focus(Some(ControlId(index)), None);
         let pad = panel.row_pad();
         let rows = panel.rows.iter();
         let edges: Vec<(f32, f32)> = rows
             .map(|row| (row.top - pad, row.top + row.laid.height + pad))
             .collect();
-        (panel.focus_scroll(100.0, 1_000.0).unwrap(), edges)
+        (panel.scroll_to(index, 100.0, 1_000.0).unwrap(), edges)
     };
     let (down, edges) = scroll_to(6, 0.0);
     assert!((down - (edges[6].1 - 100.0)).abs() < 0.01, "{down}");
@@ -69,4 +68,30 @@ fn a_list_scrolls_no_further_than_the_keyboards_row_needs() {
     assert!((up - edges[3].0).abs() < 0.01, "{up}");
     let (top, _) = scroll_to(0, 300.0);
     assert!(top.abs() < 0.01, "{top}");
+}
+
+#[test]
+fn a_row_is_shown_whole_where_nothing_else_fits_with_it() {
+    let theme = Theme::default();
+    let mut panel = Panel::card(&theme, &Halves, WINDOW, 0.0, None);
+    panel.section("Built in", None);
+    let (tree, ids) = button_row(&[(ControlId(1), "Remove", ButtonKind::Quiet)], true);
+    for _ in 0..2 {
+        panel.card_row(None, &tree, &ids);
+    }
+    for index in [1, 2] {
+        let row = &panel.rows[index];
+        let (top, height) = (row.top, row.laid.height);
+        // As tall as the row, and scrolled from above it and from below it.
+        for from in [0.0, 500.0] {
+            panel.scroll = from;
+            let scroll = panel.scroll_to(index, height, 1_000.0).unwrap();
+            assert!((scroll - top).abs() < 0.01, "{index}: {scroll} for {top}");
+        }
+    }
+    let far = panel.scroll_to(2, 10.0, 5.0).unwrap();
+    assert!(
+        (far - 5.0).abs() < 0.01,
+        "no further than the column scrolls"
+    );
 }

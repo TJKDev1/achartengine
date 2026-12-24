@@ -22,7 +22,7 @@ pub(super) struct Band {
     /// the panel's.
     pub(super) indented: bool,
     /// Whether it says where the keyboard is, so it has a bar in every theme.
-    pub(super) focused: bool,
+    pub(super) marked: bool,
 }
 
 /// A group of rows that are one item of a list, such as a plugin's line and the lines under it.
@@ -65,14 +65,14 @@ impl Panel<'_> {
                 fill,
                 accent,
                 indented: self.inset > 0.0,
-                focused: false,
+                marked: false,
             });
         }
     }
 
     /// Marks the rows added since the column had `start` of them as one item, which the screen
     /// finds under the pointer by `id`, one of its controls. If it is the
-    /// [`focus_item`](Self::focus_item), it is marked with a band unless it has one.
+    /// [marked](Self::mark_item) one, it has a band, its own if it has one.
     pub(crate) fn item(&mut self, start: usize, id: ControlId) {
         let Some(last) = self.rows.len().checked_sub(1) else {
             return;
@@ -86,14 +86,14 @@ impl Panel<'_> {
             last,
         };
         self.items.push(item);
-        if self.focused_item == Some(id) && !self.has_band(&item) {
+        if self.marked_item == Some(id) && !self.has_band(&item) {
             self.bands.push(Band {
                 first: start,
                 last,
                 fill: Some(ColorToken::Hover.into()),
                 accent: ColorToken::Accent,
                 indented: false,
-                focused: true,
+                marked: true,
             });
         }
     }
@@ -237,7 +237,7 @@ impl Panel<'_> {
             let pad = self.band_pad(band);
             let (bar_left, bar) = if band.indented {
                 (self.left, self.block_bar())
-            } else if band.focused {
+            } else if band.marked {
                 // A theme may give its selected rows no mark, and the pointer's row has the same
                 // fill.
                 let ring = self.theme.length(LengthToken::FocusWidth);

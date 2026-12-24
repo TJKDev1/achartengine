@@ -6,21 +6,20 @@ use achart_draw::{Command, Rect};
 use achart_view::ControlId;
 
 use super::card::outline;
-use super::{Footer, Laid, Panel};
+use super::{Footer, Panel, Stop};
 
 impl Panel<'_> {
-    /// Gives `control` the keyboard, and draws a ring around `ringed`.
-    pub(crate) fn focus(&mut self, control: Option<ControlId>, ringed: Option<ControlId>) {
-        self.focus = control;
-        self.ringed = ringed;
+    /// Draws a ring around `control` once it is in view, since Tab reached it.
+    pub(crate) fn ring_around(&mut self, control: Option<ControlId>) {
+        self.ringed = control;
     }
 
-    /// Marks `item` as the one with the keyboard once it is added: a fill with a bar at its left.
-    pub(crate) fn focus_item(&mut self, item: Option<ControlId>) {
-        self.focused_item = item;
+    /// Marks `item` as the one the keyboard is in once it is added: a fill with a bar at its left.
+    pub(crate) fn mark_item(&mut self, item: Option<ControlId>) {
+        self.marked_item = item;
     }
 
-    /// The ring around the control with the keyboard, if it is one of the `controls` in view.
+    /// The ring around the control Tab reached, if it is one of the `controls` in view.
     pub(super) fn ring(&self, controls: &[(ControlId, Rect)]) -> Option<Command> {
         let (_, rect) = controls.iter().find(|(id, _)| Some(*id) == self.ringed)?;
         let gap = self.theme.length(LengthToken::FocusWidth);
@@ -35,30 +34,35 @@ impl Panel<'_> {
         Some(outline(around, radius, look))
     }
 
-    /// Every control once, in the order Tab goes through them, with `footer`'s last.
-    pub(super) fn order(&self, footer: &Footer) -> Vec<ControlId> {
-        let rows = self.rows.iter().map(|row| &row.laid);
-        let laid = self.header.iter().chain(rows);
+    /// Every control once, in the order Tab goes through them, with `footer`'s last, in a column
+    /// `height` tall that can scroll `max_scroll` pixels.
+    pub(super) fn stops(&self, footer: &Footer, height: f32, max_scroll: f32) -> Vec<Stop> {
+        let rows = self.rows.iter().enumerate();
+        let rows = rows.map(|(index, row)| (Some(index), &row.laid));
         let toast = self.toast.iter().map(|toast| &toast.laid);
-        let mut order = Vec::new();
-        for &(id, _) in laid
-            .chain(toast)
-            .chain([&footer.buttons])
-            .flat_map(|laid| &laid.controls)
+        let below = toast.chain([&footer.buttons]).map(|laid| (None, laid));
+        let mut stops: Vec<Stop> = Vec::new();
+        for (index, laid) in self
+            .header
+            .iter()
+            .map(|laid| (None, laid))
+            .chain(rows)
+            .chain(below)
         {
-            if !order.contains(&id) {
-                order.push(id);
+            for &(control, _) in &laid.controls {
+                if !stops.iter().any(|stop| stop.control == control) {
+                    let scroll = index.and_then(|index| self.scroll_to(index, height, max_scroll));
+                    stops.push(Stop { control, scroll });
+                }
             }
         }
-        order
+        stops
     }
 
     /// How far a column `height` tall that can scroll `max_scroll` pixels has to scroll to show the
-    /// whole row with the keyboard, moving no more than it must. The first row with a control has
-    /// the column's top with it.
-    pub(super) fn focus_scroll(&self, height: f32, max_scroll: f32) -> Option<f32> {
-        let has_focus = |laid: &Laid| laid.controls.iter().any(|&(id, _)| Some(id) == self.focus);
-        let index = self.rows.iter().position(|row| has_focus(&row.laid))?;
+    /// whole of row `index`, moving no more than it must. The space around the row and, for the
+    /// first row with a control, all that is above it come with it if they fit.
+    fn scroll_to(&self, index: usize, height: f32, max_scroll: f32) -> Option<f32> {
         let row = self.rows.get(index)?;
         let first = self
             .rows
@@ -70,9 +74,10 @@ impl Panel<'_> {
         } else {
             row.top - pad
         };
-        let bottom = row.top + row.laid.height + pad;
-        let scroll = self.scroll.max(bottom - height).min(top);
-        Some(scroll.min(max_scroll).max(0.0))
+        let end = row.top + row.laid.height;
+        let scroll = self.scroll.max(end + pad - height).min(top);
+        // The row itself is in view even if what comes with it isn't.
+        Some(scroll.max(end - height).min(max_scroll).max(0.0))
     }
 }
 

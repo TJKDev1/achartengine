@@ -773,8 +773,7 @@ impl PluginManager {
         let mut panel = Panel::card(window.theme, window.measure, window.size, scroll, mark);
         panel.set_hovered(hovered);
         // A name's row is marked, so the name needs no ring.
-        let ring = self.focus.filter(|&control| !keys::is_name(control));
-        panel.focus(self.focus, ring);
+        panel.ring_around(self.focus.filter(|&control| !keys::is_name(control)));
         // In a window of another size, where the card was says nothing about where it fits.
         let press = self.press.filter(|press| press.window == window.size);
         panel.hold(press.map(|press| press.card));
@@ -791,11 +790,11 @@ impl PluginManager {
 
     fn draw_list(&self, window: ManagerWindow<'_>, hovered: Hovered) -> Screen {
         let mut panel = self.card(window, self.scroll, hovered.control);
-        let focused = self.focus.and_then(keys::button_beside);
+        let marked = self.focus.and_then(keys::button_beside);
         let quiet =
-            |row: ControlId| !self.touched && hovered.row != Some(row) && focused != Some(row);
+            |row: ControlId| !self.touched && hovered.row != Some(row) && marked != Some(row);
         panel.hover_item(hovered.row);
-        panel.focus_item(focused);
+        panel.mark_item(marked);
         panel.heading_with_buttons(
             "Plugins",
             &[
