@@ -27,8 +27,9 @@ use crate::{DecodeError, TooLarge};
 ///
 /// Adding a request doesn't raise it when an older plugin's error in reply is harmless, as
 /// for [`Request::OutputsFor`] (ADR 0043), or when only a plugin of a new role gets it, as for
-/// the tool role's (ADR 0048) and the series role's (ADR 0065). Changing a message a plugin
-/// already answers does.
+/// the tool role's (ADR 0048) and the series role's (ADR 0065). Neither does a last element that
+/// an older plugin leaves out of its response, as the optional inputs of [`Response::Ports`].
+/// Changing a message a plugin already answers in any other way does.
 pub const ABI_VERSION: u32 = 11;
 
 /// The tags of [`Request`]'s variants.
@@ -625,6 +626,10 @@ pub enum Response {
         inputs: Vec<Schema>,
         /// What each output port gives.
         outputs: Vec<Schema>,
+        /// The numbers of the input ports that may stay unconnected, in ascending order
+        /// ([`Node::input_is_optional`](achart_core::Node::input_is_optional)). A plugin built
+        /// before optional inputs leaves them out, so all of its inputs are required.
+        optional_inputs: Vec<usize>,
     },
     /// The node's changes, in answer to Update.
     Changes {
@@ -669,12 +674,11 @@ impl Response {
         };
         let mut writer = Writer::with_capacity(capacity);
         match self {
-            Self::Ports { inputs, outputs } => {
-                writer.array(3);
-                writer.uint(PORTS);
-                write_schemas(&mut writer, inputs);
-                write_schemas(&mut writer, outputs);
-            }
+            Self::Ports {
+                inputs,
+                outputs,
+                optional_inputs,
+            } => write_ports(&mut writer, inputs, outputs, optional_inputs),
             Self::Changes {
                 outputs,
                 rng,
@@ -733,10 +737,7 @@ impl Response {
         let fields = reader.array("a response: an array")?;
         let tag = reader.uint("a response's tag: 0 to 9")?;
         let response = match (tag, fields) {
-            (PORTS, 3) => Self::Ports {
-                inputs: read_schemas(&mut reader)?,
-                outputs: read_schemas(&mut reader)?,
-            },
+            (PORTS, 3 | 4) => read_ports(&mut reader, fields == 4)?,
             (CHANGES, 3) => Self::Changes {
                 outputs: read_port_changes(&mut reader)?,
                 rng: read_rng(&mut reader)?,
@@ -765,6 +766,60 @@ impl Response {
         reader.end()?;
         Ok(response)
     }
+}
+
+/// Writes a Ports response. Without optional inputs it is the message of a plugin built before
+/// them, so an older host reads it too.
+fn write_ports(writer: &mut Writer, inputs: &[Schema], outputs: &[Schema], optional: &[usize]) {
+    writer.array(if optional.is_empty() { 3 } else { 4 });
+    writer.uint(PORTS);
+    write_schemas(writer, inputs);
+    write_schemas(writer, outputs);
+    if !optional.is_empty() {
+        writer.array(optional.len());
+        for &port in optional {
+            writer.uint(u64::try_from(port).unwrap_or(u64::MAX));
+        }
+    }
+}
+
+/// Reads a Ports response after its tag. `lists_optional` says whether the optional inputs
+/// follow the schemas.
+fn read_ports(reader: &mut Reader<'_>, lists_optional: bool) -> Result<Response, DecodeError> {
+    let inputs = read_schemas(reader)?;
+    let outputs = read_schemas(reader)?;
+    let optional_inputs = if lists_optional {
+        read_optional_inputs(reader, inputs.len())?
+    } else {
+        Vec::new()
+    };
+    Ok(Response::Ports {
+        inputs,
+        outputs,
+        optional_inputs,
+    })
+}
+
+/// Reads the numbers of the optional inputs of a node with `inputs` inputs. Each must be one of
+/// them, and above the one before it.
+fn read_optional_inputs(reader: &mut Reader<'_>, inputs: usize) -> Result<Vec<usize>, DecodeError> {
+    let len = reader.array("the optional inputs: an array")?;
+    let mut optional = reader.vec_for(len);
+    // The lowest number the next one may have.
+    let mut lowest = 0_usize;
+    for _ in 0..len {
+        let at = reader.at();
+        let port = usize::try_from(reader.uint("an optional input's number: an integer")?)
+            .ok()
+            .filter(|&port| port >= lowest && port < inputs)
+            .ok_or(DecodeError::Malformed {
+                expected: "the numbers of inputs the node has, in ascending order",
+                at,
+            })?;
+        lowest = port.saturating_add(1);
+        optional.push(port);
+    }
+    Ok(optional)
 }
 
 fn write_changes(writer: &mut Writer, outputs: &[Vec<Change>], rng: &Rng, update_again: bool) {

@@ -181,6 +181,10 @@ impl Node for Unusual {
         inputs.to_vec()
     }
 
+    fn input_is_optional(&self, port: usize) -> bool {
+        port == 1
+    }
+
     fn update(
         &mut self,
         _context: &mut Context<'_>,
@@ -211,6 +215,11 @@ fn a_tracked_node_answers_as_the_node_it_holds() {
         tracked.outputs_for(&schemas),
         Unusual.outputs_for(&schemas),
         "outputs_for"
+    );
+    assert_eq!(
+        [0, 1].map(|port| tracked.input_is_optional(port)),
+        [false, true],
+        "input_is_optional"
     );
     assert!(tracked.journaled(), "journaled");
     assert_eq!(tracked.live_window(), 7, "live_window");

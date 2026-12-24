@@ -36,6 +36,7 @@ fn source() -> Response {
     Response::Ports {
         inputs: Vec::new(),
         outputs: vec![bars()],
+        optional_inputs: Vec::new(),
     }
 }
 
@@ -43,6 +44,7 @@ fn no_ports() -> Response {
     Response::Ports {
         inputs: Vec::new(),
         outputs: Vec::new(),
+        optional_inputs: Vec::new(),
     }
 }
 
@@ -132,6 +134,7 @@ fn open_refuses_a_plugin_whose_node_has_inputs() {
     let filter = Response::Ports {
         inputs: vec![bars(), bars()],
         outputs: vec![bars()],
+        optional_inputs: Vec::new(),
     };
     let refused = open(&[filter, no_ports()]).unwrap_err();
     assert_eq!(

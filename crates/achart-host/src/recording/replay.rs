@@ -495,7 +495,10 @@ fn run_init<P: Plugin>(
         message: error.message,
     })?;
     check_all_host_calls_consumed(host)?;
-    let Response::Ports { inputs, outputs } = response else {
+    let Response::Ports {
+        inputs, outputs, ..
+    } = response
+    else {
         return Err(NodeReplayError::Plugin {
             phase: ReplayPhase::Init,
             message: unexpected_init_response(&response),

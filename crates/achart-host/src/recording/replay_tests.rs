@@ -231,6 +231,7 @@ fn matching_two_port_module() -> ScriptModule {
         Response::Ports {
             inputs: rec.inputs.clone(),
             outputs: rec.outputs.clone(),
+            optional_inputs: Vec::new(),
         }
         .encode()
         .unwrap(),
@@ -468,6 +469,7 @@ fn read_before_write_module(ds: &Dataset) -> ScriptModule {
             Response::Ports {
                 inputs: Vec::new(),
                 outputs: vec![schema("out")],
+                optional_inputs: Vec::new(),
             }
             .encode()
             .unwrap(),
@@ -582,6 +584,7 @@ fn replay_reports_input_and_output_port_count_mismatches_independently() {
     bad_inputs.responses[0] = Response::Ports {
         inputs: Vec::new(),
         outputs: rec.outputs.clone(),
+        optional_inputs: Vec::new(),
     }
     .encode()
     .unwrap();
@@ -599,6 +602,7 @@ fn replay_reports_input_and_output_port_count_mismatches_independently() {
     bad_outputs.responses[0] = Response::Ports {
         inputs: rec.inputs.clone(),
         outputs: vec![schema("a")],
+        optional_inputs: Vec::new(),
     }
     .encode()
     .unwrap();
@@ -653,6 +657,7 @@ fn replay_handles_sink_roles_and_unexpected_init_responses() {
     let ok_sink = single_response_module(&Response::Ports {
         inputs: vec![schema("close")],
         outputs: Vec::new(),
+        optional_inputs: Vec::new(),
     });
     assert_eq!(
         replay_node(&ScriptRuntime, &ok_sink, &sink_rec, &opts)
@@ -664,6 +669,7 @@ fn replay_handles_sink_roles_and_unexpected_init_responses() {
     let bad_sink = single_response_module(&Response::Ports {
         inputs: vec![schema("close")],
         outputs: vec![schema("x")],
+        optional_inputs: Vec::new(),
     });
     assert!(matches!(
         replay_node(&ScriptRuntime, &bad_sink, &sink_rec, &opts),
@@ -913,6 +919,7 @@ fn replay_catches_unanchored_step1_and_empty_port_divergence() {
     let ports_enc = Response::Ports {
         inputs: Vec::new(),
         outputs: vec![schema("a"), schema("b")],
+        optional_inputs: Vec::new(),
     }
     .encode()
     .unwrap();
@@ -996,6 +1003,7 @@ fn replay_end_to_end_record_encode_decode_replay_through_plugin_node() {
     let ports_enc = Response::Ports {
         inputs: Vec::new(),
         outputs: vec![schema("out")],
+        optional_inputs: Vec::new(),
     }
     .encode()
     .unwrap();
@@ -1175,6 +1183,7 @@ fn replay_reports_missing_host_calls_in_init_and_outputs_for() {
     let mut init_mod = single_response_module(&Response::Ports {
         inputs: vec![schema("close")],
         outputs: Vec::new(),
+        optional_inputs: Vec::new(),
     });
     init_mod.host_calls = vec![vec![HostRequest::StorageKeys.encode().unwrap()]];
     assert_eq!(
@@ -1351,6 +1360,7 @@ fn replay_skips_store_mutation_when_recorded_set_or_delete_failed() {
             Response::Ports {
                 inputs: Vec::new(),
                 outputs: vec![schema("out")],
+                optional_inputs: Vec::new(),
             }
             .encode()
             .unwrap(),
@@ -1483,6 +1493,7 @@ fn record_mid_session_unchanged_two_port(
     let ports = Response::Ports {
         inputs: vec![schema("close")],
         outputs: vec![schema("a"), schema("b")],
+        optional_inputs: Vec::new(),
     };
     let mk = |a: Vec<Change>, b: Vec<Change>| Response::Changes {
         outputs: vec![a, b],

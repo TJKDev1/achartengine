@@ -113,6 +113,7 @@ impl StandIn {
                 Ok(Response::Ports {
                     inputs: Vec::new(),
                     outputs: Vec::new(),
+                    optional_inputs: Vec::new(),
                 })
             }
             Request::Update { results, rng, .. } => {

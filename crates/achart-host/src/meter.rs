@@ -245,6 +245,10 @@ impl Node for Metered {
         self.node.outputs()
     }
 
+    fn input_is_optional(&self, port: usize) -> bool {
+        self.node.input_is_optional(port)
+    }
+
     fn update(
         &mut self,
         context: &mut Context<'_>,

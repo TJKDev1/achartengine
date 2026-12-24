@@ -26,6 +26,10 @@ impl Node for Probe {
         vec![report(&[]).schema()]
     }
 
+    fn input_is_optional(&self, port: usize) -> bool {
+        port == 1
+    }
+
     fn outputs_for(&self, inputs: &[Schema]) -> Vec<Schema> {
         inputs.iter().rev().cloned().collect()
     }
@@ -112,6 +116,7 @@ fn init_builds_the_node_and_answers_with_its_ports() {
         Response::Ports {
             inputs: vec![schema("x"), schema("y")],
             outputs: vec![report(&[]).schema()],
+            optional_inputs: vec![1],
         }
     );
 }
@@ -377,6 +382,7 @@ fn the_node_can_read_its_granted_orders_when_it_is_built() {
             Response::Ports {
                 inputs: vec![schema("x"), schema("y")],
                 outputs: vec![report(&[]).schema()],
+                optional_inputs: vec![1],
             },
         ),
     ];
@@ -533,6 +539,7 @@ fn init_catalog_builds_the_catalog_and_updates_reach_it() {
         Response::Ports {
             inputs: Vec::new(),
             outputs: Vec::new(),
+            optional_inputs: Vec::new(),
         },
         "no ports"
     );
@@ -699,6 +706,7 @@ fn init_palette_builds_the_provider_and_updates_reach_it() {
         Response::Ports {
             inputs: Vec::new(),
             outputs: Vec::new(),
+            optional_inputs: Vec::new(),
         },
         "no ports"
     );
@@ -958,6 +966,7 @@ fn init_quotes_builds_the_quotes_beside_the_catalog() {
     let no_ports = Response::Ports {
         inputs: Vec::new(),
         outputs: Vec::new(),
+        optional_inputs: Vec::new(),
     };
     assert_eq!(answer(&mut plugin, &quotes), no_ports);
     assert_eq!(

@@ -1917,6 +1917,7 @@ pub fn achart_core::Dataset::append(&mut self, &Self) -> core::result::Result<()
 pub fn achart_core::Dataset::column(&self, &str) -> core::option::Option<&achart_core::Column>
 pub fn achart_core::Dataset::columns(&self) -> &[achart_core::Column]
 pub fn achart_core::Dataset::copy_rows(&self, core::ops::range::Range<usize>) -> core::option::Option<Self>
+pub fn achart_core::Dataset::empty(&achart_core::Schema) -> core::option::Option<Self>
 pub fn achart_core::Dataset::f64_blocks(&self, &str) -> core::option::Option<achart_core::F64Blocks<'_>>
 pub fn achart_core::Dataset::key(&self) -> core::option::Option<&achart_core::Column>
 pub fn achart_core::Dataset::licence(&self) -> achart_core::Licence
@@ -2564,6 +2565,7 @@ pub struct achart_core::Recomputed<R>
 impl<R: achart_core::Recompute> achart_core::Recomputed<R>
 pub fn achart_core::Recomputed<R>::new(R) -> Self
 impl<R: achart_core::Recompute> achart_core::Node for achart_core::Recomputed<R>
+pub fn achart_core::Recomputed<R>::input_is_optional(&self, usize) -> bool
 pub fn achart_core::Recomputed<R>::inputs(&self) -> alloc::vec::Vec<achart_core::Schema>
 pub fn achart_core::Recomputed<R>::journaled(&self) -> bool
 pub fn achart_core::Recomputed<R>::live_window(&self) -> u64
@@ -3129,6 +3131,7 @@ pub const achart_core::MAX_SERIES_ID: u64
 pub const achart_core::MAX_WINDOW_ID: u64
 pub const achart_core::VERSION: &str
 pub trait achart_core::Node: core::fmt::Debug
+pub fn achart_core::Node::input_is_optional(&self, usize) -> bool
 pub fn achart_core::Node::inputs(&self) -> alloc::vec::Vec<achart_core::Schema>
 pub fn achart_core::Node::journaled(&self) -> bool
 pub fn achart_core::Node::live_window(&self) -> u64
@@ -3136,6 +3139,7 @@ pub fn achart_core::Node::outputs(&self) -> alloc::vec::Vec<achart_core::Schema>
 pub fn achart_core::Node::outputs_for(&self, &[achart_core::Schema]) -> alloc::vec::Vec<achart_core::Schema>
 pub fn achart_core::Node::update(&mut self, &mut achart_core::Context<'_>, &[achart_core::Input<'_>]) -> core::result::Result<alloc::vec::Vec<alloc::vec::Vec<achart_core::Change>>, achart_core::NodeError>
 impl<R: achart_core::Recompute> achart_core::Node for achart_core::Recomputed<R>
+pub fn achart_core::Recomputed<R>::input_is_optional(&self, usize) -> bool
 pub fn achart_core::Recomputed<R>::inputs(&self) -> alloc::vec::Vec<achart_core::Schema>
 pub fn achart_core::Recomputed<R>::journaled(&self) -> bool
 pub fn achart_core::Recomputed<R>::live_window(&self) -> u64
@@ -3149,6 +3153,7 @@ impl<F> achart_core::NodeFactory for F where F: core::ops::function::FnMut(&acha
 pub fn F::build(&mut self, achart_core::NodeId, &achart_core::NodeDescription) -> core::result::Result<alloc::boxed::Box<dyn achart_core::Node>, achart_core::NodeError>
 pub fn F::settings_version(&self, &str) -> core::option::Option<u32>
 pub trait achart_core::Recompute: core::fmt::Debug
+pub fn achart_core::Recompute::input_is_optional(&self, usize) -> bool
 pub fn achart_core::Recompute::inputs(&self) -> alloc::vec::Vec<achart_core::Schema>
 pub fn achart_core::Recompute::outputs(&self) -> alloc::vec::Vec<achart_core::Schema>
 pub fn achart_core::Recompute::outputs_for(&self, &[achart_core::Schema]) -> alloc::vec::Vec<achart_core::Schema>

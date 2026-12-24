@@ -1758,6 +1758,7 @@ pub struct achart_host::Metered
 impl achart_host::Metered
 pub fn achart_host::Metered::new(alloc::boxed::Box<dyn achart_core::graph::Node>, achart_host::Meter) -> Self
 impl achart_core::graph::Node for achart_host::Metered
+pub fn achart_host::Metered::input_is_optional(&self, usize) -> bool
 pub fn achart_host::Metered::inputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>
 pub fn achart_host::Metered::journaled(&self) -> bool
 pub fn achart_host::Metered::live_window(&self) -> u64
@@ -1970,6 +1971,7 @@ impl<P: achart_host::Plugin> achart_host::PluginNode<P>
 pub fn achart_host::PluginNode<P>::link(&self) -> &achart_host::NodeLink
 pub fn achart_host::PluginNode<P>::new(P, achart_abi::manifest::Role, &[u8], u64, achart_host::NodeLink) -> core::result::Result<Self, achart_core::graph::NodeError>
 impl<P: achart_host::Plugin + core::fmt::Debug> achart_core::graph::Node for achart_host::PluginNode<P>
+pub fn achart_host::PluginNode<P>::input_is_optional(&self, usize) -> bool
 pub fn achart_host::PluginNode<P>::inputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>
 pub fn achart_host::PluginNode<P>::journaled(&self) -> bool
 pub fn achart_host::PluginNode<P>::outputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>

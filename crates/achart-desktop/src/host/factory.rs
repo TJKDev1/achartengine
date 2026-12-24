@@ -629,6 +629,10 @@ impl Node for Tracked {
         self.node.outputs()
     }
 
+    fn input_is_optional(&self, port: usize) -> bool {
+        self.node.input_is_optional(port)
+    }
+
     fn outputs_for(&self, inputs: &[Schema]) -> Vec<Schema> {
         self.node.outputs_for(inputs)
     }

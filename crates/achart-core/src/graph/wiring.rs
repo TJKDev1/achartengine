@@ -26,7 +26,7 @@ use crate::schema::Schema;
 pub(super) struct Ports {
     pub(super) inputs: Vec<Schema>,
     /// What each output produces now: what [`Node::outputs_for`] gives for the schemas feeding
-    /// the inputs, or `declared_outputs` while an input is unconnected.
+    /// the inputs, or `declared_outputs` while a required input is unconnected.
     pub(super) outputs: Vec<Schema>,
     /// The least each output promises whatever feeds the inputs, from [`Node::outputs`].
     /// `outputs` is derived within these.
@@ -37,6 +37,10 @@ pub(super) struct Ports {
     pub(super) live_window: u64,
     /// How to build the node again. `None` only for a removed node.
     pub(super) description: Option<NodeDescription>,
+    /// One entry per input port: for an optional one, a dataset with its schema's columns and no
+    /// rows, which it reads while nothing feeds it. `None` for a required input, and for one
+    /// whose schema can't describe a dataset. See [`Node::input_is_optional`].
+    pub(super) free_inputs: Vec<Option<Dataset>>,
     /// One entry per input port: what feeds it, if anything.
     pub(super) sources: Vec<Option<Source>>,
     /// One entry per output port: the input ports it feeds, over either kind of edge, in the
@@ -114,6 +118,7 @@ impl Ports {
     pub(super) fn signature(&self) -> Signature {
         Signature {
             inputs: self.inputs.clone(),
+            optional: self.free_inputs.iter().map(Option::is_some).collect(),
             outputs: self.declared_outputs.clone(),
             journaled: self.journaled,
             live_window: self.live_window,
@@ -127,6 +132,8 @@ impl Ports {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Signature {
     inputs: Vec<Schema>,
+    /// One flag per input port: whether it is optional.
+    optional: Vec<bool>,
     outputs: Vec<Schema>,
     journaled: bool,
     live_window: u64,
@@ -152,7 +159,17 @@ impl Built {
         for schema in &outputs {
             empty_outputs.push(Dataset::empty(schema));
         }
+        let mut free_inputs = Vec::with_capacity(inputs.len());
+        for (port, schema) in inputs.iter().enumerate() {
+            let optional = node.input_is_optional(port);
+            free_inputs.push(if optional {
+                Dataset::empty(schema)
+            } else {
+                None
+            });
+        }
         let ports = Ports {
+            free_inputs,
             sources: vec![None; inputs.len()],
             consumers: vec![Vec::new(); outputs.len()],
             empty_outputs,
@@ -315,6 +332,12 @@ pub(super) fn empty_output(ports: &[Ports], port: OutputPort) -> Option<&Dataset
         .as_ref()
 }
 
+/// The empty dataset optional input `port` reads while nothing feeds it, or `None` for a
+/// required input.
+pub(super) fn free_input(ports: &[Ports], port: InputPort) -> Option<&Dataset> {
+    ports.get(port.node.0)?.free_inputs.get(port.port)?.as_ref()
+}
+
 /// Every connection out of `node`, by output port, then in the order the consumers connected.
 pub(super) fn consumer_connections(ports: &[Ports], node: NodeId) -> Vec<Connection> {
     let Some(own) = ports.get(node.0) else {
@@ -331,13 +354,20 @@ pub(super) fn consumer_connections(ports: &[Ports], node: NodeId) -> Vec<Connect
     connections
 }
 
-/// The schema fed to each of `node`'s inputs, in port order, as [`fed_schema`] gives it.
-/// `None` if there is no such node or an input is unconnected.
+/// The schema fed to each of `node`'s inputs, in port order, as [`fed_schema`] gives it, or the
+/// declared one of an optional input that is unconnected. `None` if there is no such node or a
+/// required input is unconnected.
 pub(super) fn input_schemas(ports: &[Ports], node: NodeId) -> Option<Vec<Schema>> {
-    let sources = &ports.get(node.0)?.sources;
-    let mut schemas = Vec::with_capacity(sources.len());
-    for source in sources {
-        schemas.push(fed_schema(ports, (*source)?)?.clone());
+    let own = ports.get(node.0)?;
+    let mut schemas = Vec::with_capacity(own.sources.len());
+    for (port, source) in own.sources.iter().enumerate() {
+        let schema = if let Some(source) = *source {
+            fed_schema(ports, source)?
+        } else {
+            free_input(ports, node.input(port))?;
+            own.inputs.get(port)?
+        };
+        schemas.push(schema.clone());
     }
     Some(schemas)
 }

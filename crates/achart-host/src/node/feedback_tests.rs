@@ -170,6 +170,7 @@ fn live_broker(fills: Vec<Change>) -> (Rc<RefCell<Broker>>, NodeLink) {
     let ports = Response::Ports {
         inputs: vec![schema("quantity", &[ORDERS, LIVE_ORDERS])],
         outputs: vec![fills_out],
+        optional_inputs: Vec::new(),
     };
     let mut plugin = TestPlugin::new();
     plugin.responses = core::iter::once(ports.encode().unwrap())

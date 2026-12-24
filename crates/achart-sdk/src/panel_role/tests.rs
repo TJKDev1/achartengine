@@ -123,6 +123,7 @@ fn initialized() -> PanelPlugin {
         Response::Ports {
             inputs: Vec::new(),
             outputs: Vec::new(),
+            optional_inputs: Vec::new(),
         }
     );
     plugin

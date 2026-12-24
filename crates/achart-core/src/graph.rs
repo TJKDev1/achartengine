@@ -60,7 +60,7 @@ pub use migration::{MigrationError, NodeMigration};
 pub use repair::{RepairError, Repaired};
 use run::{
     Failure, Inbox, Key, Plan, Ran, Update, appends_history, brings_stale_rows,
-    feedback_brings_history, input_datasets, keeps_live_rows, key_at, plan, resets,
+    feedback_brings_history, input_datasets, keeps_live_rows, key_at, plan, resets, stand_ins,
 };
 pub use saved::{
     DroppedDrawing, HistoryDropped, LoadError, Loaded, MAX_LOADED_ID, Missing, SavedEdit,
@@ -84,14 +84,32 @@ pub trait Node: fmt::Debug {
     /// like [`inputs`](Self::inputs).
     fn outputs(&self) -> Vec<Schema>;
 
+    /// Whether input port `port` is optional, so the node runs without it (ADR 0105). Read once
+    /// for each input, like [`inputs`](Self::inputs). By default every input is required.
+    ///
+    /// An optional input reads as an empty dataset while nothing is connected to it or its
+    /// source has no dataset, as before the source's first reset. The columns are those of the
+    /// source's schema, or of the input's own if there is no source. The source's first reset
+    /// arrives as a change like any other, without the node
+    /// [starting over](Context::starting_over). Connecting or disconnecting the input makes the
+    /// node start over.
+    ///
+    /// The input's schema has to list the key column, so [`Dataset::empty`] can make that
+    /// dataset. The graph treats an input whose schema can't as required.
+    fn input_is_optional(&self, _port: usize) -> bool {
+        false
+    }
+
     /// The schemas of the output ports, in port order, given `inputs`: the schemas of the
     /// outputs feeding each input port, in port order.
     ///
     /// A transform that passes its input's extra columns through, such as Heikin-Ashi keeping
-    /// the volume, lists them here. The graph asks once every input is connected, and again
-    /// whenever one of these schemas changes, and drops the connections out of the node that
-    /// no longer fit ([`Graph::take_dropped`]). While an input is unconnected, the outputs have
-    /// the schemas from [`outputs`](Self::outputs).
+    /// the volume, lists them here. The graph asks once every required input is connected, and
+    /// again whenever one of these schemas changes, and drops the connections out of the node
+    /// that no longer fit ([`Graph::take_dropped`]). While a required input is unconnected, the
+    /// outputs have the schemas from [`outputs`](Self::outputs). For an
+    /// [optional](Self::input_is_optional) input that isn't connected, `inputs` has the schema
+    /// the node declared.
     ///
     /// Each schema must satisfy the one `outputs` gives for its port, and its tags are always
     /// that port's. An answer that breaks these rules is ignored and `outputs` is used. The
@@ -528,7 +546,7 @@ impl Graph {
     /// It starts over like a new node: it updates in the next step with a reset on every
     /// input, and its random numbers start again from the same seed. Its outputs have no
     /// dataset until it sends a reset. The nodes it still feeds update with resets when it
-    /// does. A node whose connection from it was dropped waits, as after
+    /// does. A node whose connection from it was dropped goes on as after
     /// [`disconnect`](Self::disconnect).
     ///
     /// # Errors
@@ -590,7 +608,7 @@ impl Graph {
     /// Takes `node` out of the graph, with its connections. Returns `false` if there is no
     /// such node.
     ///
-    /// The nodes it fed wait, as after [`disconnect`](Self::disconnect), and connections
+    /// The nodes it fed go on as after [`disconnect`](Self::disconnect), and connections
     /// further downstream that relied on a schema it passed on are dropped
     /// ([`take_dropped`](Self::take_dropped)). The other nodes keep their ids.
     ///
@@ -706,9 +724,12 @@ impl Graph {
     /// consumers that still fit keep working from those datasets, and the connections that
     /// relied on a derived column are dropped ([`take_dropped`](Self::take_dropped)). `None`
     /// if the port doesn't exist or wasn't connected.
+    ///
+    /// If the port is [optional](Node::input_is_optional), the node doesn't wait: its next
+    /// update is a reset on every input, with this one empty.
     pub fn disconnect(&mut self, port: InputPort) -> Option<OutputPort> {
         let connection = wiring::disconnect(&mut self.ports, port)?;
-        self.drop_next_step(port);
+        self.unplugged(port);
         let dropped = self.rederive(&[port.node]);
         self.record(
             HostEdit::Disconnect { input: port },
@@ -952,19 +973,24 @@ impl Graph {
     fn disconnect_all(&mut self, node: NodeId) -> Vec<Connection> {
         let connections = wiring::disconnect_all(&mut self.ports, node);
         for connection in &connections {
-            self.drop_next_step(connection.to);
+            self.unplugged(connection.to);
         }
         connections
     }
 
     /// Drops the changes input `port` holds for the next step, and any pending
-    /// [`Context::update_again`] request on its node, once nothing feeds `port`.
+    /// [`Context::update_again`] request on its node, once nothing feeds `port`. If `port` is
+    /// optional, its node starts over in the next step, since the input is empty now.
     ///
     /// Its flag in [`NextStep::history`](run::NextStep) can stay: the port is unconnected, so
-    /// the node waits and drops it, or it's connected again and the node starts over.
-    fn drop_next_step(&mut self, port: InputPort) {
-        if let Some(inbox) = self.inboxes.get_mut(port.node.0) {
-            inbox.drop_next_step(port.port);
+    /// the node waits and drops it, or the node starts over.
+    fn unplugged(&mut self, port: InputPort) {
+        let Some(inbox) = self.inboxes.get_mut(port.node.0) else {
+            return;
+        };
+        inbox.drop_next_step(port.port);
+        if wiring::free_input(&self.ports, port).is_some() {
+            inbox.rewired();
         }
     }
 
@@ -1127,7 +1153,8 @@ impl Graph {
     /// next step (ADR 0042).
     ///
     /// A node waits, without an error, while an input is unconnected or its source has
-    /// produced nothing yet. [`Node::update`] says when a node gets resets instead of changes.
+    /// produced nothing yet, unless the input is [optional](Node::input_is_optional).
+    /// [`Node::update`] says when a node gets resets instead of changes.
     ///
     /// # Errors
     ///
@@ -1597,7 +1624,8 @@ impl Graph {
             rngs,
             ..
         } = self;
-        let Some(datasets) = input_datasets(ports, id, outputs) else {
+        let stand_ins = stand_ins(ports, id, outputs);
+        let Some(datasets) = input_datasets(ports, id, outputs, &stand_ins) else {
             return Update::Waiting;
         };
         let (Some(node), Some(inbox), Some(rng)) = (
@@ -2182,6 +2210,9 @@ mod series_tests;
 mod settings_version_tests;
 #[cfg(test)]
 mod shared_node_tests;
+
+#[cfg(test)]
+mod optional_tests;
 
 #[cfg(test)]
 mod update_again_tests;

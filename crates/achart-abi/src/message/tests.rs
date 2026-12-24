@@ -142,6 +142,7 @@ fn responses() -> [Response; 10] {
                 tags: Vec::new(),
             }],
             outputs: vec![closes(&[]).schema(), closes(&[]).schema()],
+            optional_inputs: Vec::new(),
         },
         Response::Changes {
             outputs: vec![
@@ -359,6 +360,7 @@ fn a_schemas_tags_follow_its_key() {
             key: None,
             tags: vec!["ab".into()],
         }],
+        optional_inputs: Vec::new(),
     };
     assert_eq!(
         tagged.encode().unwrap(),
@@ -411,6 +413,46 @@ fn the_layout_is_fixed() {
     );
 }
 
+/// A Ports response of a node with three inputs that says `optional` of them are optional.
+fn ports_with_optional(optional: &[u8]) -> Vec<u8> {
+    let schema = [0x93, 0x90, 0xc0, 0x90];
+    let mut bytes = vec![0x94, 0, 0x93];
+    for _ in 0..3 {
+        bytes.extend(schema);
+    }
+    bytes.push(0x90);
+    bytes.push(0x90 + u8::try_from(optional.len()).unwrap());
+    bytes.extend(optional);
+    bytes
+}
+
+#[test]
+fn optional_inputs_are_the_nodes_own_in_ascending_order() {
+    for optional in [&[][..], &[0], &[2], &[0, 1, 2]] {
+        let decoded = Response::decode(&ports_with_optional(optional));
+        let expected: Vec<usize> = optional.iter().map(|&port| port.into()).collect();
+        assert!(
+            matches!(
+                &decoded,
+                Ok(Response::Ports { optional_inputs, .. }) if *optional_inputs == expected
+            ),
+            "{optional:?}: {decoded:?}"
+        );
+    }
+    // The list's first number is at byte 17.
+    let cases = [(&[3][..], 17), (&[1, 1], 18), (&[2, 0], 18)];
+    for (optional, at) in cases {
+        assert_eq!(
+            Response::decode(&ports_with_optional(optional)),
+            Err(DecodeError::Malformed {
+                expected: "the numbers of inputs the node has, in ascending order",
+                at,
+            }),
+            "{optional:?}"
+        );
+    }
+}
+
 #[test]
 fn the_response_layout_is_fixed() {
     let rng = Rng::from_state([1, 2, 3, 0x80]).unwrap();
@@ -419,8 +461,23 @@ fn the_response_layout_is_fixed() {
     let ports = Response::Ports {
         inputs: Vec::new(),
         outputs: Vec::new(),
+        optional_inputs: Vec::new(),
     };
     assert_eq!(ports.encode().unwrap(), [0x93, 0, 0x90, 0x90]);
+    let with_optional = Response::Ports {
+        inputs: vec![Schema::default(), Schema::default()],
+        outputs: Vec::new(),
+        optional_inputs: vec![1],
+    };
+    assert_eq!(
+        with_optional.encode().unwrap(),
+        [
+            0x94, 0, // Ports with optional inputs
+            0x92, 0x93, 0x90, 0xc0, 0x90, 0x93, 0x90, 0xc0, 0x90, // two inputs
+            0x90, // no outputs
+            0x91, 1, // input 1 is optional
+        ]
+    );
     let changes = Response::Changes {
         outputs: vec![Vec::new()],
         rng,

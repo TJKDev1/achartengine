@@ -15,8 +15,8 @@ use crate::schema::Schema;
 
 impl Graph {
     /// What output port `port` produces now: what its node's [`Node::outputs_for`] gives for
-    /// the schemas feeding its inputs, or what [`Node::outputs`] gives while an input is
-    /// unconnected. `None` if the port doesn't exist.
+    /// the schemas feeding its inputs, or what [`Node::outputs`] gives while a required input
+    /// is unconnected. `None` if the port doesn't exist.
     ///
     /// [`Node::outputs_for`]: super::Node::outputs_for
     /// [`Node::outputs`]: super::Node::outputs
@@ -30,8 +30,8 @@ impl Graph {
     ///
     /// An edit that changes what feeds a node can change the node's output schemas
     /// ([`Node::outputs_for`]), and with them the schemas of the nodes it feeds. A connection
-    /// out of a changed output that the output no longer satisfies is dropped, and its input
-    /// waits as after [`disconnect`](Self::disconnect). A [`replace`](Self::replace) also drops
+    /// out of a changed output that the output no longer satisfies is dropped, and the node it
+    /// fed goes on as after [`disconnect`](Self::disconnect). A [`replace`](Self::replace) also drops
     /// the connections that don't fit the new node. Connections a [`remove`](Self::remove)
     /// takes with the node aren't listed.
     ///
@@ -101,7 +101,7 @@ impl Graph {
                 }
                 if !self.fits(connection) {
                     wiring::disconnect(&mut self.ports, connection.to);
-                    self.drop_next_step(connection.to);
+                    self.unplugged(connection.to);
                     dropped.push(connection);
                 }
             }
@@ -117,8 +117,8 @@ impl Graph {
             .map_or(&[], |ports| ports.outputs.as_slice())
     }
 
-    /// The output schemas `node` has with what feeds its inputs now. Its declared ones while an
-    /// input is unconnected, or when what it derives doesn't satisfy them.
+    /// The output schemas `node` has with what feeds its inputs now. Its declared ones while a
+    /// required input is unconnected, or when what it derives doesn't satisfy them.
     fn derived_outputs(&self, node: NodeId) -> Vec<Schema> {
         let (Some(ports), Some(built)) = (
             self.ports.get(node.0),

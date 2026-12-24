@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use core::mem;
 
 use super::wiring::{self, Edge};
-use super::{NodeError, NodeId, OutputSlot, Ports, RunError};
+use super::{NodeError, NodeId, OutputPort, OutputSlot, Ports, RunError};
 use crate::change::Change;
 use crate::column::{ColumnValues, Timestamp};
 use crate::dataset::Dataset;
@@ -156,7 +156,8 @@ impl Inbox {
         self.woken |= mem::take(&mut self.next.update_again);
     }
 
-    /// For a node whose input was just connected: it updates in the next step, with resets.
+    /// For a node whose input was just connected, or whose optional input was disconnected: it
+    /// updates in the next step, with resets.
     pub(super) fn rewired(&mut self) {
         self.woken = true;
         self.needs_reset = true;
@@ -206,7 +207,7 @@ pub(super) fn plan(id: NodeId, journaled: bool, recorded: Option<&JournalStep>) 
 
 /// What happened when the graph tried to update a node.
 pub(super) enum Update {
-    /// An input is unconnected or has no data yet, so the node wasn't called.
+    /// A required input is unconnected or has no data yet, so the node wasn't called.
     Waiting,
     /// The node ran and returned its outcome.
     Ran(Ran),
@@ -240,8 +241,42 @@ impl Failure {
     }
 }
 
-/// The datasets feeding `node`, one per input port in port order. `None` if a port is
+/// For each optional input of `node` fed over a forward edge by a source that has no dataset,
+/// its port and an empty dataset with the columns the source produces now, which are the ones
+/// `node` derived its output schemas from (ADR 0032). Empty for almost every update.
+pub(super) fn stand_ins(
+    ports: &[Ports],
+    node: NodeId,
+    outputs: &[Vec<Option<OutputSlot>>],
+) -> Vec<(usize, Dataset)> {
+    let mut stand_ins = Vec::new();
+    let Some(own) = ports.get(node.0) else {
+        return stand_ins;
+    };
+    for (port, (source, free)) in own.sources.iter().zip(&own.free_inputs).enumerate() {
+        if let (Some(source), Some(_)) = (*source, free)
+            && source.edge == Edge::Forward
+            && dataset_of(outputs, source.from).is_none()
+            && let Some(empty) = wiring::fed_schema(ports, source).and_then(Dataset::empty)
+        {
+            stand_ins.push((port, empty));
+        }
+    }
+    stand_ins
+}
+
+/// The dataset of `output`, or `None` until its first reset.
+fn dataset_of(outputs: &[Vec<Option<OutputSlot>>], output: OutputPort) -> Option<&Dataset> {
+    let slot = outputs.get(output.node.0)?.get(output.port)?;
+    slot.as_ref().map(|slot| &slot.dataset)
+}
+
+/// The datasets feeding `node`, one per input port in port order. `None` if a required port is
 /// unconnected, or fed over a forward edge by a source that has no dataset yet.
+///
+/// An optional port with no source reads an empty dataset with its schema's columns. One whose
+/// source has no dataset reads its entry in `stand_ins`, from [`stand_ins`], or the same as
+/// with no source if the source's schema can't describe a dataset.
 ///
 /// A port fed over a feedback edge by a source with no dataset gets an empty dataset with the
 /// source's columns, so the node doesn't wait for a source that runs after it and may be
@@ -250,21 +285,22 @@ pub(super) fn input_datasets<'a>(
     ports: &'a [Ports],
     node: NodeId,
     outputs: &'a [Vec<Option<OutputSlot>>],
+    stand_ins: &'a [(usize, Dataset)],
 ) -> Option<Vec<&'a Dataset>> {
     let sources = &ports.get(node.0)?.sources;
     let mut datasets = Vec::with_capacity(sources.len());
-    for source in sources {
-        let source = (*source)?;
-        let from = source.from;
-        let dataset = outputs
-            .get(from.node.0)?
-            .get(from.port)?
-            .as_ref()
-            .map(|slot| &slot.dataset);
-        let resolved = match source.edge {
-            Edge::Forward => dataset?,
-            Edge::Feedback => dataset.or_else(|| wiring::empty_output(ports, from))?,
+    for (port, source) in sources.iter().enumerate() {
+        let Some(source) = *source else {
+            datasets.push(wiring::free_input(ports, node.input(port))?);
+            continue;
         };
+        let resolved = dataset_of(outputs, source.from).or_else(|| match source.edge {
+            Edge::Forward => stand_ins
+                .iter()
+                .find_map(|(at, empty)| (*at == port).then_some(empty))
+                .or_else(|| wiring::free_input(ports, node.input(port))),
+            Edge::Feedback => wiring::empty_output(ports, source.from),
+        })?;
         datasets.push(resolved);
     }
     Some(datasets)

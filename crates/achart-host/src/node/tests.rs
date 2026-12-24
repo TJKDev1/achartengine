@@ -17,7 +17,7 @@ use super::PluginNode;
 use crate::test_runtime::{RefuseHostCalls, TestPlugin, TestRuntime};
 use crate::{
     ArmState, Grants, HostServices, Limits, LogAuthor, LogLine, Logs, NodeLink, Plugin,
-    PluginError, Runtime, StopReason, Usage,
+    PluginError, RecordConfig, Runtime, StopReason, Usage,
 };
 
 /// Fuel for each request. The test plugin starts with 100, so finding less than 50 left
@@ -53,6 +53,7 @@ fn ports() -> Response {
     Response::Ports {
         inputs: vec![schema("close")],
         outputs: vec![schema("sma")],
+        optional_inputs: Vec::new(),
     }
 }
 
@@ -97,6 +98,83 @@ fn update_at_time_7(
     *rng = Rng::new(1);
     let mut context = Context::new(Timestamp(7), rng, false);
     node.update(&mut context, &[Input { dataset, changes }])
+}
+
+/// `time` and `close`, keyed by `time`.
+fn keyed() -> Schema {
+    bars(&[]).schema()
+}
+
+#[test]
+fn a_plugins_node_runs_while_its_optional_input_is_free() {
+    let declared = Response::Ports {
+        inputs: vec![keyed(), keyed()],
+        outputs: Vec::new(),
+        optional_inputs: vec![1],
+    };
+    let node = node_answering(core::slice::from_ref(&declared)).unwrap();
+    assert_eq!(
+        [0, 1].map(|port| node.input_is_optional(port)),
+        [false, true]
+    );
+    let answer = Response::Changes {
+        outputs: Vec::new(),
+        rng: Rng::new(1),
+        update_again: false,
+    };
+    let source = Response::Ports {
+        inputs: Vec::new(),
+        outputs: vec![keyed()],
+        optional_inputs: Vec::new(),
+    };
+    let sent = Response::Changes {
+        outputs: vec![vec![Change::Reset(bars(&[10.0]))]],
+        rng: Rng::new(1),
+        update_again: false,
+    };
+    // Each is asked for its output schemas once: the source when it's added, the reader when its
+    // first input is connected.
+    let refusal = Response::Error("no".into());
+    let source = node_answering(&[source, refusal.clone(), sent]).unwrap();
+    let described = |kind: &str| NodeDescription {
+        kind: kind.into(),
+        settings: Vec::new(),
+        settings_version: 1,
+    };
+    let link = NodeLink::default();
+    let node = node_linked(&[declared, refusal, answer], FUEL, link.clone()).unwrap();
+    link.start_recording(RecordConfig::for_kind("reader"))
+        .unwrap();
+    let mut graph = Graph::new();
+    let source = graph.add_node(Box::new(source), described("source"));
+    let node = graph.add_node(Box::new(node), described("reader"));
+    graph.connect(source.output(0), node.input(0)).unwrap();
+    graph.step(Timestamp(7)).unwrap();
+    let recording = link.stop_recording().unwrap();
+    assert_eq!(
+        recording.steps[0].inputs,
+        [
+            vec![Change::Reset(bars(&[10.0]))],
+            vec![Change::Reset(bars(&[]))]
+        ],
+        "the plugin gets an empty dataset on the free input"
+    );
+}
+
+#[test]
+fn an_optional_input_has_to_list_its_key_column() {
+    let declared = Response::Ports {
+        inputs: vec![keyed(), schema("close")],
+        outputs: Vec::new(),
+        optional_inputs: vec![1],
+    };
+    assert_eq!(
+        node_answering(&[declared]).unwrap_err(),
+        error(
+            "input 1 is optional, so its schema has to list its key column and give each column \
+             its own name"
+        )
+    );
 }
 
 #[test]
@@ -457,6 +535,7 @@ fn a_sink_with_outputs_is_refused() {
         let ports = Response::Ports {
             inputs: vec![schema("close")],
             outputs,
+            optional_inputs: Vec::new(),
         };
         plugin.responses = [ports.encode().unwrap()].into();
         PluginNode::new(plugin, Role::Sink, b"", FUEL, NodeLink::default())
@@ -517,6 +596,7 @@ fn output_tags_need_the_grant() {
         let declared = Response::Ports {
             inputs: Vec::new(),
             outputs: vec![tagged(schema("quantity"), &both)],
+            optional_inputs: Vec::new(),
         };
         let node = node_linked(&[declared], FUEL, NodeLink::new(false, orders, false)).unwrap();
         assert_eq!(
@@ -535,6 +615,7 @@ fn a_tag_the_host_doesnt_know_fails_the_node() {
             Response::Ports {
                 inputs: vec![schema("close"), unknown()],
                 outputs: Vec::new(),
+                optional_inputs: Vec::new(),
             },
             "input 1 has the tag `orders-later`, which the host doesn't know",
         ),
@@ -542,6 +623,7 @@ fn a_tag_the_host_doesnt_know_fails_the_node() {
             Response::Ports {
                 inputs: Vec::new(),
                 outputs: vec![unknown()],
+                optional_inputs: Vec::new(),
             },
             "output 0 has the tag `orders-later`, which the host doesn't know",
         ),
@@ -562,6 +644,7 @@ fn a_live_orders_input_needs_a_time_key() {
     let declared = Response::Ports {
         inputs: vec![input],
         outputs: Vec::new(),
+        optional_inputs: Vec::new(),
     };
     assert_eq!(
         node_answering(&[declared]).unwrap_err(),
@@ -581,6 +664,7 @@ fn only_a_live_orders_input_gets_a_gate() {
         let declared = Response::Ports {
             inputs: vec![orders_input(tags)],
             outputs: Vec::new(),
+            optional_inputs: Vec::new(),
         };
         let node = node_linked(&[declared], FUEL, link.clone()).unwrap();
         assert_eq!(link.arm_state(), gate, "{tags:?}");
@@ -597,6 +681,7 @@ fn a_new_node_starts_disarmed() {
     let declared = || Response::Ports {
         inputs: vec![orders_input(&[LIVE_ORDERS])],
         outputs: Vec::new(),
+        optional_inputs: Vec::new(),
     };
     node_linked(&[declared()], FUEL, link.clone()).unwrap();
     assert!(link.arm());
@@ -610,6 +695,7 @@ fn the_gate_passes_orders_to_the_plugin_only_while_armed() {
     let declared = Response::Ports {
         inputs: vec![orders_input(&[LIVE_ORDERS])],
         outputs: Vec::new(),
+        optional_inputs: Vec::new(),
     };
     let changed = || Response::Changes {
         outputs: Vec::new(),
@@ -659,6 +745,7 @@ fn a_networked_plugins_orders_input_is_live_and_gated() {
         let ports = Response::Ports {
             inputs: vec![orders_input(declared)],
             outputs: Vec::new(),
+            optional_inputs: Vec::new(),
         };
         let node = node_linked(&[ports], FUEL, link.clone()).unwrap();
         assert_eq!(
@@ -759,6 +846,7 @@ fn sent_through(sources: Vec<Vec<Vec<Change>>>, strategy: Box<dyn Node>) -> Vec<
     let declared = Response::Ports {
         inputs: vec![orders_input(&[LIVE_ORDERS])],
         outputs: Vec::new(),
+        optional_inputs: Vec::new(),
     };
     let changed = Response::Changes {
         outputs: Vec::new(),
@@ -1157,6 +1245,7 @@ fn a_derived_output_loses_tags_its_port_didnt_declare() {
         let declared = Response::Ports {
             inputs: vec![orders_input(&both)],
             outputs: vec![tagged(schema("quantity"), &both)],
+            optional_inputs: Vec::new(),
         };
         // The plugin passes its input through with its tags, and adds one the host doesn't know.
         let derived = Response::Outputs(vec![tagged(
@@ -1178,6 +1267,7 @@ fn a_derived_output_regains_declared_tags_the_plugin_left_off() {
     let declared = Response::Ports {
         inputs: vec![schema("close")],
         outputs: vec![tagged(schema("quantity"), &[ORDERS])],
+        optional_inputs: Vec::new(),
     };
     let derived = Response::Outputs(vec![with_volume("quantity")]);
     let link = NodeLink::new(false, Some(Orders::Paper), false);
@@ -1319,6 +1409,7 @@ fn an_armed_gate_passes_no_orders_on_older_rows_a_source_loads() {
     let declared = Response::Ports {
         inputs: vec![orders_input(&[LIVE_ORDERS])],
         outputs: Vec::new(),
+        optional_inputs: Vec::new(),
     };
     let changed = || Response::Changes {
         outputs: Vec::new(),
@@ -1418,6 +1509,7 @@ fn chunked_test_plugin() -> TestNode {
     let declared = Response::Ports {
         inputs: Vec::new(),
         outputs: vec![schema("close")],
+        optional_inputs: Vec::new(),
     };
     let answer = |change: Change, update_again: bool| Response::Changes {
         outputs: vec![vec![change]],

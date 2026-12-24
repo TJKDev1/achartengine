@@ -297,6 +297,7 @@ fn no_ports() -> Vec<u8> {
     Response::Ports {
         inputs: Vec::new(),
         outputs: Vec::new(),
+        optional_inputs: Vec::new(),
     }
     .encode()
     .unwrap()
@@ -1065,6 +1066,7 @@ fn wasmtime_palette_ports_and_traps_are_handled() {
             key: None,
             tags: Vec::new(),
         }],
+        optional_inputs: Vec::new(),
     }
     .encode()
     .unwrap();

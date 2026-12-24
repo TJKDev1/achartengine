@@ -45,6 +45,10 @@ impl Node for Clockwork {
         vec![schema()]
     }
 
+    fn input_is_optional(&self, port: usize) -> bool {
+        port == 1
+    }
+
     fn update(
         &mut self,
         context: &mut Context<'_>,
@@ -164,6 +168,11 @@ fn metered_shows_the_graph_the_node_it_wraps() {
         let node = Metered::new(Box::new(Clockwork { journaled, window }), Meter::new());
         assert_eq!(node.inputs(), [], "inputs");
         assert_eq!(node.outputs(), [schema()], "outputs");
+        assert_eq!(
+            [0, 1].map(|port| node.input_is_optional(port)),
+            [false, true],
+            "optional inputs"
+        );
         assert_eq!(node.journaled(), journaled, "journaled");
         assert_eq!(node.live_window(), window, "live window");
     }

@@ -142,7 +142,7 @@
 //! | `InitQuotes` request | `[19, abi_version, settings: bin]` |
 //! | App data request | `[20, name: str, data: bin]`, to a panel |
 //! | Call result, in Update | `[id, 0, value: bin]`, or `[id, 1, kind, message: str]` if the call failed |
-//! | Ports response | `[0, inputs: [schema, ...], outputs: [schema, ...]]` |
+//! | Ports response | `[0, inputs: [schema, ...], outputs: [schema, ...]]`, or `[0, inputs: [schema, ...], outputs: [schema, ...], optional inputs: [int, ...]]` when some inputs may stay unconnected, with their port numbers in ascending order |
 //! | Changes response | `[1, outputs: [changes, ...], rng]`, or `[1, outputs: [changes, ...], rng, update_again: bool]` when the node asks to update again |
 //! | Error response | `[2, message: str]` |
 //! | Outputs response | `[3, outputs: [schema, ...]]` |

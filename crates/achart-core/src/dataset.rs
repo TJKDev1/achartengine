@@ -90,11 +90,13 @@ impl Dataset {
     }
 
     /// A dataset with `schema`'s columns and no rows, keyed by its first column of the key's
-    /// type. A feedback edge's input reads it until its source's first reset (ADR 0042).
+    /// type. A feedback edge's input reads it until its source's first reset (ADR 0042), and an
+    /// [optional input](crate::Node::input_is_optional) while nothing is connected to it.
     ///
     /// `None` if the schema can't describe a dataset: two columns share a name, or the key's
     /// type has no column or can't be a key.
-    pub(crate) fn empty(schema: &Schema) -> Option<Self> {
+    #[must_use]
+    pub fn empty(schema: &Schema) -> Option<Self> {
         let mut columns = Vec::with_capacity(schema.columns.len());
         for spec in &schema.columns {
             columns.push(Column::new(

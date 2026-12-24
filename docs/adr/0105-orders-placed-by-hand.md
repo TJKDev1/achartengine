@@ -99,6 +99,13 @@ its source has no dataset yet, it reads as an empty dataset with its declared co
 fed back does before its source's first reset. So a broker runs without a strategy, and beside one
 that has failed. An optional input's schema names its key column.
 
+A node declares it with `Node::input_is_optional`, and a plugin in its Ports response. While a
+source is connected and has no dataset, the empty dataset has the source's columns, since the node
+derives its output schemas from them ([ADR 0032](0032-output-schemas-derived-from-inputs.md)).
+Connecting and disconnecting the input, and an undo of either, make the node start over. A source
+that fails after its first reset leaves its last dataset. If the source is replaced, the node starts
+over and reads an empty dataset until the new source sends a reset.
+
 ### Names
 
 An order's name is its input, its time and its id.

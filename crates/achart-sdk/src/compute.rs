@@ -191,9 +191,13 @@ impl<N: ?Sized + Node> NodeState<N> {
         let node = (self.make)(&decode_settings(settings)?)?;
         let inputs = node.inputs();
         self.inputs = vec![None; inputs.len()];
+        let optional_inputs = (0..inputs.len())
+            .filter(|&port| node.input_is_optional(port))
+            .collect();
         let ports = Response::Ports {
             inputs,
             outputs: node.outputs(),
+            optional_inputs,
         };
         self.node = Some(node);
         Ok(ports)
@@ -237,6 +241,7 @@ impl<N: ?Sized + Node> NodeState<N> {
         Ok(Response::Ports {
             inputs: Vec::new(),
             outputs: Vec::new(),
+            optional_inputs: Vec::new(),
         })
     }
 

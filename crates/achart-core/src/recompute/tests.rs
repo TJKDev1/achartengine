@@ -515,6 +515,9 @@ impl Recompute for CopyAndNegate {
     fn outputs(&self) -> Vec<Schema> {
         vec![bars_schema(), bars_schema()]
     }
+    fn input_is_optional(&self, port: usize) -> bool {
+        port == 1
+    }
     fn recompute(
         &mut self,
         _: &mut Context<'_>,
@@ -617,4 +620,15 @@ fn a_recomputed_node_derives_its_outputs_with_its_computation() {
         declared,
         "a computation that doesn't derive keeps its declared outputs"
     );
+}
+
+#[test]
+fn a_recomputed_node_has_its_computations_optional_inputs() {
+    let node = Recomputed::new(CopyAndNegate);
+    assert_eq!(
+        [0, 1].map(|port| node.input_is_optional(port)),
+        [false, true]
+    );
+    let doubled = Recomputed::new(Doubled::default());
+    assert!(!doubled.input_is_optional(0), "required by default");
 }

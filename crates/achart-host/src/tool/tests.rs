@@ -213,6 +213,7 @@ fn an_answer_of_the_wrong_kind_is_an_error() {
             Response::Ports {
                 inputs: Vec::new(),
                 outputs: Vec::new(),
+                optional_inputs: Vec::new(),
             },
             Response::Changes {
                 outputs: Vec::new(),

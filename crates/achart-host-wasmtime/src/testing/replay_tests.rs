@@ -286,6 +286,7 @@ fn two_port_wasm_pair() -> (Vec<u8>, Vec<u8>, Dataset, Dataset) {
     let ports = Response::Ports {
         inputs: vec![bar_schema()],
         outputs: vec![bar_schema(), bar_schema()],
+        optional_inputs: Vec::new(),
     };
     let mk = |a: Change, b: Change| Response::Changes {
         outputs: vec![vec![a], vec![b]],
