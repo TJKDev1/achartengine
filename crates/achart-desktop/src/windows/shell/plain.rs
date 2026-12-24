@@ -35,7 +35,7 @@ use crate::windows::{
 /// The surface step the plain window's host bar draws on (ADR 0064).
 const BAR_STEP: u8 = 1;
 /// The surface step dropdown popovers and the title-bar `Shells` button draw on (ADR 0063).
-const POPOVER_STEP: u8 = 2;
+const POPOVER_STEP: u8 = Theme::RAISED_STEP;
 
 const TABS_KEY: UiKey = UiKey::named("plain.tabs");
 const RESTART_KEY: UiKey = UiKey::named("plain.restart");

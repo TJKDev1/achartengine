@@ -7,7 +7,7 @@ use achart_draw::input::{Input, KeyState, Modifiers, NamedKey};
 use achart_draw::theme::{ColorToken, LengthToken, WeightToken};
 use achart_draw::{Command, Rect, Weight};
 
-use super::{SOURCE, TIMEFRAME, filled, flat, form_panel, outlined, rect, strings};
+use super::{SOURCE, TIMEFRAME, filled, flat, form_panel, outlined, rect, shadow_pieces, strings};
 use crate::testing::{Message, Panel, fixed, key, key_with, moved, press, release, wheel};
 use crate::widget::{Choices, Handler, List, Scroll};
 use crate::{Cursor, Key, Widget};
@@ -248,26 +248,20 @@ fn a_list_wider_than_its_field_stays_in_the_room() {
     assert_eq!(list(&mut panel), Some(rect(0.0, 26.0, 70.0, 28.0)));
 }
 
-/// Where the pieces of an open list's shadow are drawn.
-fn shadow_pieces(commands: &[Command]) -> Vec<Rect> {
-    commands
-        .iter()
-        .map_while(|command| match command {
-            Command::Clip { rect, commands, .. }
-                if matches!(commands[..], [Command::Shadow { .. }]) =>
-            {
-                Some(*rect)
-            }
-            Command::Clip { .. }
-            | Command::FillRects { .. }
-            | Command::FillTriangles { .. }
-            | Command::Segments { .. }
-            | Command::Polyline { .. }
-            | Command::StrokeRects { .. }
-            | Command::Shadow { .. }
-            | Command::Text { .. } => None,
-        })
-        .collect()
+/// Asserts that the pieces of the shadow of a list at `far` cover each pixel around it once, but
+/// those of `left_out` not at all.
+fn assert_shadow_around(pieces: &[Rect], far: Rect, left_out: &[Rect]) {
+    let inside =
+        |r: &Rect, x: f32, y: f32| x > r.x && x < r.x + r.width && y > r.y && y < r.y + r.height;
+    for x in -60_i16..160 {
+        for y in -100_i16..160 {
+            let (x, y) = (f32::from(x) + 0.5, f32::from(y) + 0.5);
+            let drawn = pieces.iter().filter(|piece| inside(piece, x, y)).count();
+            let is_out = left_out.iter().any(|out| inside(out, x, y));
+            let wanted = usize::from(inside(&far, x, y) && !is_out);
+            assert_eq!(drawn, wanted, "({x}, {y}): {pieces:?}");
+        }
+    }
 }
 
 #[test]
@@ -282,49 +276,96 @@ fn a_lists_shadow_leaves_out_its_control_and_the_ring_round_it() {
     panel.lengths.set_length(LengthToken::SmallRadius, 4.0);
     // The dropdown is 34 by 20 at (2, 22), inside the room for the ring.
     panel.input(&press(5.0, 30.0));
-    for above in [false, true] {
-        let room = if above {
-            rect(0.0, -100.0, 300.0, 150.0)
-        } else {
-            rect(0.0, 0.0, 300.0, 200.0)
-        };
+    let cases = [
+        // Below: the shadow ends 32 left and right of the list, 20 above it and 44 below it, and a
+        // pixel further. The ring's lower corners have a notch.
+        (
+            rect(0.0, 0.0, 300.0, 200.0),
+            48.0,
+            rect(-31.0, 27.0, 120.0, 114.0),
+            [rect(0.0, 20.0, 38.0, 22.0), rect(2.0, 20.0, 34.0, 24.0)],
+            5,
+        ),
+        // Above, where the ring's upper corners have one.
+        (
+            rect(0.0, -100.0, 300.0, 150.0),
+            -32.0,
+            rect(-31.0, -53.0, 120.0, 114.0),
+            [rect(0.0, 22.0, 38.0, 22.0), rect(2.0, 20.0, 34.0, 24.0)],
+            6,
+        ),
+    ];
+    for (room, y, far, left_out, count) in cases {
         panel.ui.set_popover_bounds(Some(room));
         let popover = panel.view().popover.expect("open");
-        let y = if above { -32.0 } else { 48.0 };
         assert_eq!(popover.rect, rect(2.0, y, 54.0, 48.0));
         let pieces = shadow_pieces(&popover.commands);
-        // The shadow lies up to its offset and blur, 44, from the list.
-        let far = popover.rect;
-        for x in -60_i16..160 {
-            for y in -100_i16..160 {
-                let (x, y) = (f32::from(x) + 0.5, f32::from(y) + 0.5);
-                let within =
-                    |x0: f32, y0: f32, x1: f32, y1: f32| x > x0 && x < x1 && y > y0 && y < y1;
-                let reached = within(
-                    far.x - 44.0,
-                    far.y - 44.0,
-                    far.x + far.width + 44.0,
-                    far.y + far.height + 44.0,
-                );
-                // The control and its ring, less two pixels at each corner.
-                let left_out = within(2.0, 20.0, 36.0, 44.0) || within(0.0, 22.0, 38.0, 42.0);
-                let drawn = pieces
-                    .iter()
-                    .filter(|r| within(r.x, r.y, r.x + r.width, r.y + r.height))
-                    .count();
-                assert_eq!(drawn, usize::from(reached && !left_out), "({x}, {y})");
-            }
-        }
+        assert_eq!(pieces.len(), count, "at y {y}");
+        assert_shadow_around(&pieces, far, &left_out);
     }
-    panel.ui.set_popover_bounds(None);
     panel.lengths.set_length(LengthToken::SmallRadius, 0.0);
     let popover = panel.view().popover.expect("open");
     let square = shadow_pieces(&popover.commands);
-    assert_eq!(
-        square[1],
-        rect(-42.0, 20.0, 42.0, 24.0),
-        "one row beside it"
-    );
+    assert_eq!(square.len(), 4, "no notch: {square:?}");
+    let control = rect(0.0, 20.0, 38.0, 24.0);
+    assert_shadow_around(&square, rect(-31.0, -53.0, 120.0, 114.0), &[control]);
+}
+
+#[test]
+fn the_pieces_of_a_lists_shadow_share_whole_pixels() {
+    let mut panel = fixed(|| {
+        Widget::column(vec![
+            Widget::text("Source"),
+            Widget::dropdown(Key(1), "Source", strings(&["a", "b"]), 0, Message::Chose),
+        ])
+    });
+    panel.lengths.set_length(LengthToken::SmallRadius, 4.0);
+    for small in [3.7, 4.1, 4.25, 4.6] {
+        panel.lengths.set_length(LengthToken::SmallSpace, small);
+        let tree = panel.view();
+        assert!(tree.popover.is_none());
+        panel.input(&press(5.0, 30.0));
+        let popover = panel.view().popover.expect("open");
+        for piece in shadow_pieces(&popover.commands) {
+            for edge in [piece.x, piece.y, piece.width, piece.height] {
+                assert!(edge % 1.0 == 0.0, "{small}: {piece:?}");
+            }
+        }
+        panel.input(&key(NamedKey::Escape));
+    }
+}
+
+#[test]
+fn a_lists_shadow_leaves_out_only_what_a_scroll_area_shows_of_its_control() {
+    let mut panel = fixed(|| {
+        let column = Widget::column(vec![
+            Widget::dropdown(Key(1), "Source", strings(&["a", "b"]), 0, Message::Chose),
+            Widget::text("one"),
+            Widget::text("two"),
+            Widget::text("three"),
+        ]);
+        Widget::scroll(Key(9), 40.0, column)
+    });
+    panel.input(&press(5.0, 5.0));
+    // The dropdown is 34 by 20 in the area's corner.
+    for (scroll, left_out) in [
+        (0.0, Some(rect(0.0, 0.0, 34.0, 20.0))),
+        (12.0, Some(rect(0.0, 0.0, 34.0, 8.0))),
+        (24.0, None),
+    ] {
+        panel.ui.state.set_scroll(Key(9), scroll);
+        let popover = panel.view().popover.expect("open");
+        let list = popover.rect;
+        assert_eq!(list, rect(0.0, 26.0 - scroll, 54.0, 48.0));
+        let pieces = shadow_pieces(&popover.commands);
+        match left_out {
+            Some(control) => {
+                let far = rect(-33.0, list.y - 21.0, 120.0, 114.0);
+                assert_shadow_around(&pieces, far, &[control]);
+            }
+            None => assert!(matches!(popover.commands[0], Command::Shadow { .. })),
+        }
+    }
 }
 
 #[test]

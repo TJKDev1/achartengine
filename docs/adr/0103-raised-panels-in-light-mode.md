@@ -116,12 +116,12 @@ and an edge in `color.divider`. `space.small` separates its edge from its rows, 
 round corner, and the hover and the selected row are filled with corners of `radius.small`. A press on
 that space does nothing: it neither picks a row nor closes the list.
 
-A list or a card opens `space.small` and a half, 6 px, from its control, so it doesn't cover the
+A list or a card opens one and a half times `space.small`, 6 px, from its control, so it doesn't cover the
 control's focus ring. That gap belongs to neither: the pointer crosses it without closing the list,
 and a press in it is a press outside. The shadow reaches further than the gap, 20 px above a panel
 and 44 below it, and would make the control look disabled. So it leaves out the control and its
-focus ring. A draw list can only clip to rectangles, so the shadow is drawn in the pieces around the
-control.
+focus ring. A draw list can only clip to rectangles, so the shadow is drawn once in each of up to six
+pieces around the control.
 
 The chosen option of a `Dropdown` has a tick, in a column that every row keeps, since the selected
 fill and the hover are close in many themes. The list is wider than its field when an option needs

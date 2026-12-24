@@ -36,7 +36,7 @@ use crate::widget::{
 use crate::widget::{Dot, SwatchField, SwatchTile};
 
 use shapes::{
-    Corners, fill, focus_ring, inset, raised_ground, rounded_fill, rounded_outline,
+    Corners, Opener, fill, focus_ring, inset, raised_ground, rounded_fill, rounded_outline,
     square_focus_ring, stroke,
 };
 
@@ -97,11 +97,11 @@ impl Look {
         self.focus == Some(key)
     }
 
-    /// What the shadow of the popover open from the control with `key` in `rect` leaves out: the
-    /// control and, while it has focus, the ring round it.
-    fn opener(&self, ctx: Ctx<'_>, key: Key, rect: Rect) -> (Rect, f32) {
+    /// The control with `key` in `rect`, of which its view shows what is in `clip`, for the shadow
+    /// of the popover open from it.
+    fn opener(&self, ctx: Ctx<'_>, key: Key, (rect, clip): (Rect, Rect)) -> Opener {
         let ring = if self.focused(key) { ctx.ring() } else { 0.0 };
-        (rect, ring)
+        Opener { rect, ring, clip }
     }
 
     fn hovered(&self, key: Key) -> Option<Spot> {
@@ -123,19 +123,22 @@ pub(crate) fn draw<M>(ctx: Ctx<'_>, look: &Look, laid: &Laid<'_, M>) -> Vec<Comm
     out
 }
 
-/// The open dropdown or menu as a popover on surface step 2.
+/// The open dropdown or menu as a popover on surface step 2, inside `room`. `clip` is what its view
+/// shows of `laid`.
 pub(crate) fn popover<M>(
     ctx: Ctx<'_>,
     look: &Look,
     laid: &Laid<'_, M>,
     open: Open,
-    room: Rect,
+    (room, clip): (Rect, Rect),
 ) -> Option<Popover> {
     match open {
-        Open::Dropdown { highlight, .. } => dropdown_popover(ctx, look, laid, highlight, room),
+        Open::Dropdown { highlight, .. } => {
+            dropdown_popover(ctx, look, laid, highlight, (room, clip))
+        }
         Open::Menu {
             anchor, highlight, ..
-        } => menu_popover(ctx, look, laid, (anchor, highlight), room),
+        } => menu_popover(ctx, look, laid, (anchor, highlight), (room, clip)),
     }
 }
 
@@ -146,7 +149,7 @@ fn dropdown_popover<M>(
     look: &Look,
     dropdown: &Laid<'_, M>,
     highlight: usize,
-    room: Rect,
+    (room, clip): (Rect, Rect),
 ) -> Option<Popover> {
     let Widget::Dropdown(choices) = dropdown.widget else {
         return None;
@@ -157,7 +160,7 @@ fn dropdown_popover<M>(
     let rect = popover_rect(ctx, dropdown.rect, choices, room);
     let rows = popover_rows(ctx, rect);
     let row = ctx.line_box();
-    let opener = look.opener(ctx, choices.key, dropdown.rect);
+    let opener = look.opener(ctx, choices.key, (dropdown.rect, clip));
     let mut out = raised_ground(ctx, rect, Some(opener));
     let mut painter = Painter {
         ctx,
@@ -201,7 +204,7 @@ fn menu_popover<M>(
     look: &Look,
     laid: &Laid<'_, M>,
     (anchor, highlight): (MenuAnchor, Option<usize>),
-    room: Rect,
+    (room, clip): (Rect, Rect),
 ) -> Option<Popover> {
     let Widget::Menu(menu) = laid.widget else {
         return None;
@@ -209,7 +212,7 @@ fn menu_popover<M>(
     let rect = menu_popover_rect(ctx, menu, laid.rect, anchor, room)?;
     let rows = popover_rows(ctx, rect);
     let opener = match anchor {
-        MenuAnchor::Widget => Some(look.opener(ctx, menu.key, laid.rect)),
+        MenuAnchor::Widget => Some(look.opener(ctx, menu.key, (laid.rect, clip))),
         MenuAnchor::Point(_) => None,
     };
     let mut out = raised_ground(ctx, rect, opener);

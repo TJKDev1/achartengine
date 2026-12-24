@@ -18,12 +18,12 @@ use achart_host::manifest::Permission;
 use winit::dpi::LogicalSize;
 
 use crate::Host;
-use crate::trust::describe;
+use crate::trust::{describe, raised_panel};
 use crate::windows::panels::{contains, pixels};
 use crate::windows::{PlacedPanel, Routed, WindowKey, Windows};
 
 /// The surface step the marks and their dropdown list resolve on, above panels and shell items.
-const MARK_STEP: u8 = 2;
+const MARK_STEP: u8 = Theme::RAISED_STEP;
 
 /// The heading of the host's dropdown listing hidden privileged panels.
 const LIST_HEADING: &str = "Hidden panels with permissions";
@@ -266,7 +266,13 @@ pub(crate) fn draw_hidden_marks(
     );
     state.list = state.open.then(|| {
         let top = strip_y + strip_h + metrics.padding;
-        draw_list(hidden, (width, top), metrics, measure, &mut commands)
+        draw_list(
+            hidden,
+            (width, top),
+            metrics,
+            (theme, measure),
+            &mut commands,
+        )
     });
     theme.resolve_tokens(&mut commands, MARK_STEP);
     vec![Command::Clip {
@@ -404,7 +410,7 @@ fn draw_list(
     hidden: &[HiddenPanel],
     (window_width, top): (f32, f32),
     metrics: Metrics,
-    measure: &dyn Measure,
+    (theme, measure): (&Theme, &dyn Measure),
     commands: &mut Vec<Command>,
 ) -> Rect {
     let (measured_lines, max_width) = measure_lines(list_lines(hidden), metrics, measure);
@@ -424,18 +430,7 @@ fn draw_list(
         width: list_w,
         height: list_h,
     };
-    commands.push(Command::FillRects {
-        color: Paint::Surface(0),
-        rects: vec![rect],
-    });
-    commands.push(Command::StrokeRects {
-        stroke: Stroke {
-            color: ColorToken::Border.into(),
-            width: Length::Token(LengthToken::ThinLineWidth),
-            dash: Dash::SOLID,
-        },
-        rects: vec![rect],
-    });
+    commands.extend(raised_panel(theme, rect));
     let mut y = top + pad;
     let mut text_commands = Vec::with_capacity(measured_lines.len());
     for MeasuredLine { line, ascent } in measured_lines {

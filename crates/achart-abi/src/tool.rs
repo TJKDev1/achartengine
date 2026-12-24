@@ -47,8 +47,9 @@ pub const MAX_CLIP_DEPTH: usize = 32;
 
 /// How many shadows one draw list a plugin sends may hold, inside its clips too. A frontend fills
 /// up to 32 bands for each shadow, so a short command costs many fills, and a list of
-/// thousands would stall the frame. A popover or a card needs one.
-pub const MAX_SHADOWS: usize = 16;
+/// thousands would stall the frame. A popover or a card draws its shadow in up to six pieces, to
+/// leave out the control it opened from, so a card with an open list in it needs up to twelve.
+pub const MAX_SHADOWS: usize = 32;
 
 /// The tags of [`Shape`]'s variants.
 const DISC: u64 = 0;
@@ -433,7 +434,7 @@ fn write_clip(writer: &mut Writer, offset: Point, rect: Rect, commands: &[Comman
 
 /// Reads a list of draw commands, refusing one with more than [`MAX_SHADOWS`] shadows.
 pub(crate) fn read_commands(reader: &mut Reader<'_>) -> Result<Vec<Command>, DecodeError> {
-    const EXPECTED: &str = "draw commands: an array with at most 16 shadows";
+    const EXPECTED: &str = "draw commands: an array with at most 32 shadows";
     let at = reader.at();
     let commands = read_list(reader, "draw commands: an array", read_command)?;
     if shadows(&commands) > MAX_SHADOWS {

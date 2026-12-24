@@ -467,7 +467,7 @@ fn a_dialog_sits_centred_on_a_surface_over_the_scrim() {
         }],
         "the scrim covers the window"
     );
-    let card = *cards(&screen).first().expect("a surface-3 card");
+    let card = *cards(&screen).first().expect("a card");
     assert!((card.width - MAX_WIDTH).abs() < 0.01, "{card:?}");
     // Its corner is on a whole pixel, up to half of one from the exact middle.
     assert!((card.x + card.width / 2.0 - 400.0).abs() <= 0.5, "{card:?}");

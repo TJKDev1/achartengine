@@ -1088,7 +1088,7 @@ fn fonts_weights_and_dashes_outside_the_layout_are_refused() {
 }
 
 #[test]
-fn a_draw_list_holds_at_most_16_shadows_clips_included() {
+fn a_draw_list_holds_at_most_32_shadows_clips_included() {
     let [shadow, _] = shadows();
     let drawn = |count: usize, clipped: usize| {
         let mut commands = vec![shadow.clone(); count];
@@ -1109,8 +1109,11 @@ fn a_draw_list_holds_at_most_16_shadows_clips_included() {
         .encode()
         .unwrap()
     };
-    assert!(Response::decode(&drawn(16, 0)).is_ok(), "16 at the top");
-    assert!(Response::decode(&drawn(10, 6)).is_ok(), "16 with a clip's");
-    assert!(Response::decode(&drawn(17, 0)).is_err(), "17 at the top");
-    assert!(Response::decode(&drawn(10, 7)).is_err(), "17 with a clip's");
+    assert!(Response::decode(&drawn(32, 0)).is_ok(), "32 at the top");
+    assert!(Response::decode(&drawn(20, 12)).is_ok(), "32 with a clip's");
+    assert!(Response::decode(&drawn(33, 0)).is_err(), "33 at the top");
+    assert!(
+        Response::decode(&drawn(20, 13)).is_err(),
+        "33 with a clip's"
+    );
 }

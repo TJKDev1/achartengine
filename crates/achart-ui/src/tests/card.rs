@@ -9,6 +9,7 @@ use achart_draw::{Command, Paint, Rect};
 
 use super::looks::render;
 use super::{flat, rect};
+use crate::draw::shapes::inset;
 use crate::testing::{
     HalfEm, Message, commit, key, lengths, moved, pointer, press, release, right_press, touch,
     wheel,
@@ -219,14 +220,11 @@ fn list_rect(commands: &[Command]) -> Rect {
     });
     let rect = shadow.expect("its shadow");
     let lengths = lengths();
-    let (down, blur) = (
-        lengths.length(LengthToken::ShadowOffset),
-        lengths.length(LengthToken::ShadowBlur),
-    );
-    assert!(blur > 0.0, "a shadow to cut");
-    assert!(clip.x <= rect.x - blur && clip.y <= rect.y - blur);
-    assert!(clip.x + clip.width >= rect.x + rect.width + blur);
-    assert!(clip.y + clip.height >= rect.y + rect.height + down + blur);
+    let down = lengths.length(LengthToken::ShadowOffset);
+    let reach = down + lengths.length(LengthToken::ShadowBlur) + 1.0;
+    assert!(down > 0.0 && reach > down + 1.0, "a shadow to cut");
+    let room = inset(*rect, -reach);
+    assert_eq!(*clip, room, "the clip has room for the shadow, and no more");
     Rect {
         x: offset.x + rect.x,
         y: offset.y + rect.y,

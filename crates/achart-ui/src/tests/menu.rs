@@ -10,7 +10,7 @@ use achart_draw::semantic::{Node, Role};
 use achart_draw::theme::{ColorToken, LengthToken};
 use achart_draw::{Command, Paint, Point, Rect};
 
-use super::{filled, flat, outlined, rect, texts};
+use super::{filled, flat, outlined, rect, shadow_pieces, texts};
 use crate::testing::{
     Message, Panel, commit, fixed, key, key_with, moved, pointer, press, release, right_press,
     rows, touch, wheel,
@@ -85,6 +85,39 @@ fn a_press_on_the_space_around_a_menus_rows_does_nothing() {
     let below = panel.input(&press(15.0, 133.0));
     assert!(below.messages.is_empty());
     assert_eq!(popover_rect(&mut panel), None, "a press outside closes it");
+}
+
+#[test]
+fn a_menus_shadow_leaves_out_its_button_and_the_gap_is_on_neither() {
+    let mut panel = fixed(|| Widget::menu_button(MENU_BTN, "Actions", sample_items()));
+    panel.input(&press(10.0, 10.0));
+    let button = find_node(&panel.tree(), MENU_BTN).expect("button").rect;
+    let pieces = shadow_pieces(&panel.view().popover.expect("open").commands);
+    assert!(!pieces.is_empty());
+    for piece in pieces {
+        let beside = piece.x + piece.width <= button.x
+            || piece.x >= button.x + button.width
+            || piece.y >= button.y + button.height
+            || piece.y + piece.height <= button.y;
+        assert!(beside, "{piece:?} is on the button, {button:?}");
+    }
+    // The button ends at 20 and the menu starts at 26.
+    panel.input(&moved(10.0, 23.0));
+    assert!(popover_rect(&mut panel).is_some(), "crossing the gap");
+    let pressed = panel.input(&press(10.0, 23.0));
+    assert!(pressed.used && pressed.messages.is_empty());
+    assert_eq!(popover_rect(&mut panel), None, "a press there closes it");
+
+    let mut context =
+        fixed(|| Widget::context_menu(CTX_MENU, "Ctx", Widget::text("Area"), sample_items()));
+    context.input(&right_press(5.0, 5.0));
+    let commands = context.view().popover.expect("open").commands;
+    let shadows = flat(&commands)
+        .into_iter()
+        .filter(|command| matches!(command, Command::Shadow { .. }))
+        .count();
+    assert_eq!(shadows, 1);
+    assert!(matches!(commands[0], Command::Shadow { .. }), "in no clip");
 }
 
 #[test]

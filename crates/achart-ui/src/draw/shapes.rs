@@ -234,10 +234,20 @@ pub(crate) fn whole(value: f32) -> f32 {
     if part < 0.0 { floor - 1.0 } else { floor }
 }
 
+/// The control a panel opened from, which the panel's shadow leaves out. In a shadow it would look
+/// disabled.
+#[derive(Clone, Copy)]
+pub(crate) struct Opener {
+    pub(crate) rect: Rect,
+    /// The width of the focus ring round it, or 0 while it shows none.
+    pub(crate) ring: f32,
+    /// What its view shows of it, such as the scroll area it is in.
+    pub(crate) clip: Rect,
+}
+
 /// What lies under a panel that floats in `rect`, such as a card or a menu: its shadow, its surface
-/// and its edge (ADR 0103). The shadow leaves out `opener`, the control the panel opened from, with
-/// the width of the focus ring round it. In a shadow it would look disabled.
-pub(crate) fn raised_ground(ctx: Ctx<'_>, rect: Rect, opener: Option<(Rect, f32)>) -> Vec<Command> {
+/// and its edge (ADR 0103).
+pub(crate) fn raised_ground(ctx: Ctx<'_>, rect: Rect, opener: Option<Opener>) -> Vec<Command> {
     let round = (LengthToken::LargeRadius, Corners::All);
     let edge = (ColorToken::Divider, LengthToken::ThinLineWidth);
     let mut out = match opener {
@@ -261,40 +271,45 @@ fn raised_shadow(rect: Rect) -> Command {
     }
 }
 
-/// How far a panel's shadow reaches past it at most: by its offset and its blur.
-pub(crate) fn shadow_reach(ctx: Ctx<'_>) -> f32 {
-    ctx.length(LengthToken::ShadowOffset) + ctx.length(LengthToken::ShadowBlur)
-}
-
-/// The shadow of a panel that floats in `rect`, but not on `control` and the `ring` round it.
+/// The shadow of a panel that floats in `rect`, but not on what shows of its `opener`.
 ///
-/// Clips are rectangles, so the shadow is drawn once in each of the pieces around the control. A
-/// step in each corner follows the control's round ones to within about a pixel.
-fn shadow_around(ctx: Ctx<'_>, rect: Rect, (control, ring): (Rect, f32)) -> Vec<Command> {
-    let far = inset(rect, -shadow_reach(ctx));
-    let hole = inset(on_whole_pixels(control, Corners::All), -ring);
-    let step = if ctx.length(LengthToken::SmallRadius) > 0.0 {
-        1.0 + whole(ring / 2.0)
+/// Clips are rectangles, so the shadow is drawn once in each of up to six pieces around the control.
+/// The two corners beside the panel, where the shadow is strongest, have a notch that follows the
+/// control's round ones to within about a pixel.
+fn shadow_around(ctx: Ctx<'_>, rect: Rect, opener: Opener) -> Vec<Command> {
+    let hole = inset(on_whole_pixels(opener.rect, Corners::All), -opener.ring);
+    let hole = intersection(hole, opener.clip);
+    if hole.width <= 0.0 || hole.height <= 0.0 {
+        return vec![raised_shadow(rect)];
+    }
+    let notch = if ctx.length(LengthToken::SmallRadius) > 0.0 {
+        1.0 + whole(opener.ring / 2.0)
     } else {
         0.0
     };
     let (right, bottom) = (hole.x + hole.width, hole.y + hole.height);
-    let (far_right, far_bottom) = (far.x + far.width, far.y + far.height);
-    let mut out = Vec::new();
-    let mut top = far.y;
+    // Outwards onto whole pixels, so that the edges two pieces share are the same number and round
+    // alike at every scale.
+    let offset = ctx.length(LengthToken::ShadowOffset);
+    let reach = 1.0 + ctx.length(LengthToken::ShadowBlur);
+    let (far_left, far_right) = (whole(rect.x - reach), whole(rect.x + rect.width + reach));
+    let far_bottom = whole(rect.y + rect.height + offset + reach);
+    let mut top = whole(rect.y + offset - reach);
     // Each row's bottom, and the left and right ends of what it leaves out.
-    for (row_bottom, from, to) in [
-        (hole.y, far_right, far_right),
-        (hole.y + step, hole.x + step, right - step),
-        (bottom - step, hole.x, right),
-        (bottom, hole.x + step, right - step),
-        (far_bottom, far_right, far_right),
-    ] {
+    let notched = (hole.x + notch, right - notch);
+    let (upper, lower) = if rect.y < hole.y {
+        ((hole.y + notch, notched), (bottom, (hole.x, right)))
+    } else {
+        ((bottom - notch, (hole.x, right)), (bottom, notched))
+    };
+    let nothing = (far_right, far_right);
+    let mut out = Vec::new();
+    for (row_bottom, (from, to)) in [(hole.y, nothing), upper, lower, (far_bottom, nothing)] {
         let height = row_bottom.min(far_bottom) - top;
         if height <= 0.0 {
             continue;
         }
-        for (x, end) in [(far.x, from), (to, far_right)] {
+        for (x, end) in [(far_left, from), (to, far_right)] {
             if end <= x {
                 continue;
             }
@@ -312,6 +327,17 @@ fn shadow_around(ctx: Ctx<'_>, rect: Rect, (control, ring): (Rect, f32)) -> Vec<
         top = row_bottom;
     }
     out
+}
+
+/// Where `a` and `b` overlap. Its width or height is 0 or less where they don't.
+pub(crate) fn intersection(a: Rect, b: Rect) -> Rect {
+    let (x, y) = (a.x.max(b.x), a.y.max(b.y));
+    Rect {
+        x,
+        y,
+        width: (a.x + a.width).min(b.x + b.width) - x,
+        height: (a.y + a.height).min(b.y + b.height) - y,
+    }
 }
 
 /// `rect` with each edge moved in by `by`, or out when it's negative.

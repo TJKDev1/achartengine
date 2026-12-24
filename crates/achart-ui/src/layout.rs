@@ -1567,6 +1567,22 @@ impl<M> Laid<'_, M> {
         }
         self.children.iter().find_map(|child| child.find(key))
     }
+
+    /// What is shown of the widget with `key`, when `clip` is of this one: less than that inside a
+    /// scroll area.
+    pub(crate) fn clip_of(&self, key: crate::Key, clip: Rect) -> Option<Rect> {
+        if self.widget.key() == Some(key) {
+            return Some(clip);
+        }
+        let clip = if matches!(self.widget, Widget::Scroll(_)) {
+            crate::draw::shapes::intersection(clip, self.rect)
+        } else {
+            clip
+        };
+        self.children
+            .iter()
+            .find_map(|child| child.clip_of(key, clip))
+    }
 }
 
 /// The x of the caret at `offset` from the run's left end: the boundary at `offset`, or the

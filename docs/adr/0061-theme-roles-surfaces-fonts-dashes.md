@@ -394,8 +394,10 @@ colour, which the host resolves after the plugin has drawn.
   70 % black in dark mode) and the lengths `shadow.offset` (12) and `shadow.blur` (32), from the
   mock's `--shadow-raised`. The mock's 1 px ring stays the surface's `color.divider` outline.
 - The plugin ABI carries it as tag 7 under version 11, which isn't published yet. A draw list a
-  plugin sends may hold at most 16 shadows, clips included (`MAX_SHADOWS`): each costs up to 32
-  fills for a few dozen bytes, so a list of thousands would stall the frame.
+  plugin sends may hold at most 32 shadows, clips included (`MAX_SHADOWS`): each costs up to 32
+  fills for a few dozen bytes, so a list of thousands would stall the frame. The limit was 16 until
+  a popover drew its shadow in up to six pieces around its control
+  ([ADR 0103](0103-raised-panels-in-light-mode.md)).
 - Inspect never finds a shadow: a user pointing at one means the surface above it or what lies
   under it.
 

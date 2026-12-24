@@ -1,6 +1,6 @@
-use achart_abi::panel::Cursor;
+use achart_abi::panel::{Cursor, PanelResponse, Viewed};
 use achart_abi::settings_schema::FieldKind;
-use achart_abi::{Setting, Settings, SettingsCodec};
+use achart_abi::{MAX_SHADOWS, Setting, Settings, SettingsCodec};
 use achart_chart::testing::leaves;
 use achart_draw::input::{
     Button, Input, Key as KeyName, KeyEvent, KeyState, Modifiers, NamedKey, PointerAction,
@@ -8,7 +8,7 @@ use achart_draw::input::{
 };
 use achart_draw::theme::{ColorToken, Lengths, Theme};
 use achart_draw::{Command, Paint, Point, Rect};
-use achart_ui::{CardPlace, Key};
+use achart_ui::{Card, CardPlace, Key, Widget};
 
 use super::{ColourPicker, HEX, PickerColours, hex, read};
 use crate::form::tests::{
@@ -533,6 +533,58 @@ fn card_rect(commands: &[Command]) -> Rect {
         Some(*rect)
     });
     shadow.expect("an open picker")
+}
+
+#[test]
+fn a_card_with_an_open_list_fits_a_plugins_draw_list() {
+    let options = ["a", "b"].map(Into::into).to_vec();
+    let tree = Widget::dropdown(Key(1), "Source", options, 0, |index| index);
+    let theme = Theme::default();
+    let lengths = Lengths::from_theme(&theme);
+    // Near the bottom, so the card opens above its anchor and the list above its field, where a
+    // shadow is in the most pieces.
+    let place = CardPlace {
+        anchor: Rect {
+            x: 300.0,
+            y: 500.0,
+            width: 96.0,
+            height: 28.0,
+        },
+        room: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 800.0,
+            height: 540.0,
+        },
+    };
+    let mut card = Card::new();
+    card.view(&tree, place, &lengths, measure());
+    card.ui_mut().set_focus(Some(Key(1)));
+    let enter = Input::Key(KeyEvent {
+        key: KeyName::Named(NamedKey::Enter),
+        unmodified: KeyName::Named(NamedKey::Enter),
+        state: KeyState::Pressed,
+        modifiers: Modifiers::default(),
+    });
+    card.input(&tree, &enter, &lengths, measure());
+    let mut commands = card.view(&tree, place, &lengths, measure()).commands;
+    let is_shadow = |command: &&Command| matches!(command, Command::Shadow { .. });
+    let one = leaves(&commands).into_iter().find(is_shadow).cloned();
+    commands.push(one.expect("the card's"));
+    let shadows = leaves(&commands).into_iter().filter(is_shadow).count();
+    assert!(
+        shadows > 10 && shadows + 10 <= MAX_SHADOWS,
+        "{shadows} leaves room for more"
+    );
+    let viewed = PanelResponse::Viewed(Viewed {
+        commands,
+        ..Viewed::default()
+    });
+    let bytes = viewed.encode().expect("it encodes");
+    assert_eq!(
+        PanelResponse::decode(&bytes).expect("the host takes it"),
+        viewed
+    );
 }
 
 #[test]
