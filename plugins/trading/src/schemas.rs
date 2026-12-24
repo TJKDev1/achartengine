@@ -249,7 +249,8 @@ pub fn positions_schema() -> Schema {
 }
 
 /// What an order costs on a broker's market and what it may be (ADR 0105): `time`, `taker_fee`,
-/// `maker_fee`, `min_size`, `min_value`, `size_step`, `price_step` and `exits`, keyed by `time`.
+/// `maker_fee`, `slippage`, `min_size`, `min_value`, `size_step`, `price_step` and `exits`, keyed
+/// by `time`.
 ///
 /// A broker that knows these has an output for them with one row, which it replaces when something
 /// changes. `time` is when it last learned them. A ticket shows the fee and the cost from it before
@@ -257,10 +258,14 @@ pub fn positions_schema() -> Schema {
 /// themselves.
 ///
 /// `taker_fee` and `maker_fee` are shares of an order's value, so 0.0026 is 0.26 %. A `maker_fee`
-/// below 0 is a rebate. `min_size` and `min_value` are the smallest order, in units and in the
-/// quote currency. `size_step` and `price_step` are the steps of sizes and prices. `exits` is how
-/// many of a stop and a target an order may carry: 0, 1 for either of them but not both, or 2. What
-/// the broker doesn't know is missing.
+/// below 0 is a rebate. `slippage` is the share of the price that the broker adds when it checks
+/// whether the cash pays for a buy without a limit, at the market or with a stop, and missing or 0
+/// if it adds none. So the most that such a buy can be is
+/// `free_cash / (price * (1 + slippage) * (1 + taker_fee))`, rounded down to `size_step`.
+/// `min_size` and `min_value` are the smallest order, in units and in the quote currency.
+/// `size_step` and `price_step` are the steps of sizes and prices. `exits` is how many of a stop
+/// and a target an order may carry: 0, 1 for either of them but not both, or 2. What the broker
+/// doesn't know is missing.
 #[must_use]
 pub fn terms_schema() -> Schema {
     Schema {
@@ -268,6 +273,7 @@ pub fn terms_schema() -> Schema {
             ColumnSpec::new("time", ColumnType::Timestamp),
             ColumnSpec::new("taker_fee", ColumnType::F64),
             ColumnSpec::new("maker_fee", ColumnType::F64),
+            ColumnSpec::new("slippage", ColumnType::F64),
             ColumnSpec::new("min_size", ColumnType::F64),
             ColumnSpec::new("min_value", ColumnType::F64),
             ColumnSpec::new("size_step", ColumnType::F64),

@@ -618,6 +618,7 @@ fn the_terms_have_a_column_for_each_cost_and_limit_of_a_market() {
             ("time", ColumnType::Timestamp),
             number("taker_fee"),
             number("maker_fee"),
+            number("slippage"),
             number("min_size"),
             number("min_value"),
             number("size_step"),

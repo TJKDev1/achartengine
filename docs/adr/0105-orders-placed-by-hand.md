@@ -172,9 +172,14 @@ host, check each order themselves.
 |--------|---------|
 | `time` | When the broker last learned these |
 | `taker_fee: f64`, `maker_fee: f64` | A share of an order's value, so 0.0026 is 0.26 %. A `maker_fee` below 0 is a rebate |
+| `slippage: f64` | The share of the price that the broker adds when it checks whether the cash pays for a buy without a limit, at the market or with a stop. Missing or 0 if it adds none |
 | `min_size: f64`, `min_value: f64` | The smallest order, in units and in the quote currency |
 | `size_step: f64`, `price_step: f64` | The steps of sizes and prices |
 | `exits: i64` | How many of a stop and a target an order may carry: 0, 1 for either of them but not both, or 2 |
+
+The most that a buy without a limit can be is
+`free_cash / (price * (1 + slippage) * (1 + taker_fee))`, rounded down to `size_step`. A ticket that
+left the slippage out would offer a size that such a broker always refuses.
 
 In a row that replaces a stop, `take_profit` sets the price of the one target that shares its claim,
 and makes it if there is none. If `take_profit` is missing, the target stays as it is. A target made

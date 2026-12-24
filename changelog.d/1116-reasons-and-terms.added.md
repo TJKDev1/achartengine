@@ -5,5 +5,5 @@
 - **trading:** `positions_schema` has four more columns: `average`, the average cost of what is
   held, `free`, the part of the position that no open order is there to close, `cash` and
   `free_cash`. `open_orders_schema` has what has `filled` of each order. `terms_schema` describes a
-  new output for a market's fees, smallest order and steps, which `BacktestBroker` doesn't have
-  (#1116, ADR 0105).
+  new output for a market's fees, slippage, smallest order and steps, which `BacktestBroker` doesn't
+  have (#1116, ADR 0105).
