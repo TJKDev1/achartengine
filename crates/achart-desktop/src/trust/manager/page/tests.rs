@@ -840,6 +840,8 @@ fn the_button_and_the_copy_chord_copy_the_whole_log() {
         modifiers: primary,
     });
     assert_eq!(send(&mut manager, &layout, TALL), copied);
+    assert!(shows(&manager, "Copy"), "asked, but not copied yet");
+    manager.log_copied();
     assert!(shows(&manager, "Copied"));
     assert_eq!(
         chord(&mut manager, Modifiers::NONE),
@@ -854,6 +856,44 @@ fn the_button_and_the_copy_chord_copy_the_whole_log() {
         panic!("{response:?}");
     };
     assert!(text.ends_with("Info more\n"), "{text}");
+}
+
+#[test]
+fn only_the_page_that_asked_says_its_log_is_copied() {
+    let mut manager = funding();
+    let logs = log_of("kite.funding", 2);
+    assert!(manager.read_log(&logs, &ZoneOffsets::UTC));
+    manager.log_copied();
+    assert!(shows(&manager, "Copy"), "nobody asked");
+
+    // A copy that failed, then one that worked.
+    let _failed = click(&mut manager, COPY);
+    assert!(shows(&manager, "Copy"));
+    let _asked = click(&mut manager, COPY);
+    manager.log_copied();
+    assert!(shows(&manager, "Copied"));
+    let _again = click(&mut manager, COPY);
+    assert!(shows(&manager, "Copy"), "asked again");
+
+    // The log grew before the app answered.
+    logs.written_by("kite.funding")
+        .write_plugin_text(LogLevel::Info, "more");
+    assert!(manager.read_log(&logs, &ZoneOffsets::UTC));
+    manager.log_copied();
+    assert!(shows(&manager, "Copy"), "a longer log");
+
+    // Another plugin's page opened, or none.
+    let _asked = click(&mut manager, COPY);
+    logs.written_by("test.plain")
+        .write_plugin_text(LogLevel::Info, "line");
+    assert!(manager.show_plugin("test.plain"));
+    assert!(manager.read_log(&logs, &ZoneOffsets::UTC));
+    manager.log_copied();
+    assert!(shows(&manager, "Copy"), "another plugin");
+    let _asked = click(&mut manager, COPY);
+    manager.page = None;
+    manager.log_copied();
+    assert_eq!(manager.page, None);
 }
 
 /// A bundled row whose removal asks first.
