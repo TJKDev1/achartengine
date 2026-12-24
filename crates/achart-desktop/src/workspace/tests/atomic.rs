@@ -242,6 +242,7 @@ fn the_names_new_stores_need_are_on_disk_before_the_rename() {
             &sync_own,
             "rename workspace.json",
             &sync_own,
+            "remove being written",
             "remove store",
             "remove test.own1",
             "remove store",

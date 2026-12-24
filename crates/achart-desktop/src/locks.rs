@@ -8,30 +8,38 @@ use std::fmt::Write as _;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
 use std::path::Path;
+use std::time::Duration;
 
-/// Locked while a save changes a workspace's folder, while a process writes one of its stores,
-/// and while one finds its stores or marks them as in use. It stays when nobody holds it, since deleting a lock file lets two processes lock two
+/// Locked while a save changes a workspace's folder, and while a process finds its stores or marks
+/// them as in use. It stays when nobody holds it, since deleting a lock file lets two processes lock two
 /// files.
 pub(crate) const LOCK_FILE: &str = ".workspace.lock";
 /// Locked in a stores folder while a process uses the stores. A plugin id has no space, so no
 /// plugin's folder has this name.
 pub(crate) const IN_USE_FILE: &str = "in use";
+/// Locked in a workspace's stores folder while a process writes one of the stores.
+pub(crate) const WRITE_FILE: &str = "being written";
+/// How often a write asks for the lock while another process writes, and how long it waits in
+/// between: 50 ms in all. A write waits for one store to reach the disk, which takes a few
+/// milliseconds, so that is enough for several.
+const WRITE_TRIES: u32 = 25;
+const WRITE_WAIT: Duration = Duration::from_millis(2);
 /// What the name of each file starts with that is locked in a stores folder while a node holds a
 /// name. After it come the plugin's id and the name in hex, so names that differ only in case
 /// are different files on every platform.
-const CLAIM_PREFIX: &str = "claim ";
+pub(crate) const CLAIM_PREFIX: &str = "claim ";
 
 /// Why a process locks a workspace's folder.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Access {
     /// To find stores or mark them as in use. Several processes may at once.
     Stores,
-    /// To change the folder or a store in it. Waits for everyone else.
+    /// To change the folder. Waits for everyone else.
     Save,
 }
 
-/// Locks the workspace's `folder` until the file is dropped. Waits for a save or a store's write
-/// in another process, which holds the lock only while it writes. `None` if the lock file can't be opened
+/// Locks the workspace's `folder` until the file is dropped. Waits for a save in another
+/// process, which holds the lock only while it writes. `None` if the lock file can't be opened
 /// or locked, as on some network shares.
 pub(crate) fn lock_folder(folder: &Path, access: Access) -> Option<File> {
     let lock = open(&folder.join(LOCK_FILE))?;
@@ -70,6 +78,43 @@ impl StoresLock {
     }
 }
 
+/// The lock on writing the stores of a workspace's stores folder, held until it is dropped.
+#[derive(Debug)]
+pub(crate) struct WriteLock {
+    /// `None` where nothing can be locked, as on some network shares.
+    _file: Option<File>,
+}
+
+impl WriteLock {
+    /// Locks the stores in `folder`, or gives `None` if other processes write there for as long as
+    /// this waits, which is 50 ms. A save doesn't take this lock, so a write never waits for one.
+    pub(crate) fn wait(folder: &Path) -> Option<Self> {
+        Self::wait_with(folder, pause)
+    }
+
+    fn wait_with(folder: &Path, mut pause: impl FnMut()) -> Option<Self> {
+        let Some(file) = open(&folder.join(WRITE_FILE)) else {
+            return Some(Self { _file: None });
+        };
+        for _ in 0..WRITE_TRIES {
+            match file.try_lock() {
+                Ok(()) => return Some(Self { _file: Some(file) }),
+                Err(TryLockError::Error(_)) => return Some(Self { _file: None }),
+                Err(TryLockError::WouldBlock) => pause(),
+            }
+        }
+        None
+    }
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "nothing says when another process drops its lock"
+)]
+fn pause() {
+    std::thread::sleep(WRITE_WAIT);
+}
+
 /// The lock on a name that a node claimed in its plugin's store, held until it is dropped.
 #[derive(Debug)]
 pub(crate) struct ClaimLock {
@@ -96,16 +141,6 @@ impl ClaimLock {
             Err(TryLockError::WouldBlock) => Ok(None),
             Err(TryLockError::Error(error)) => Err(error),
         }
-    }
-
-    /// Whether the file at `path` in a stores folder is one this makes. It holds nothing, and a
-    /// link isn't one.
-    pub(crate) fn is_file(path: &Path) -> bool {
-        let name = path.file_name().and_then(|name| name.to_str());
-        name.is_some_and(|name| name.starts_with(CLAIM_PREFIX))
-            && path
-                .symlink_metadata()
-                .is_ok_and(|meta| meta.is_file() && meta.len() == 0)
     }
 }
 
@@ -169,7 +204,9 @@ fn open(path: &Path) -> Option<File> {
 mod tests {
     use std::fs;
 
-    use super::{Access, FolderId, IN_USE_FILE, LOCK_FILE, StoresLock, lock_folder};
+    use super::{
+        Access, ClaimLock, FolderId, IN_USE_FILE, LOCK_FILE, StoresLock, WriteLock, lock_folder,
+    };
     use crate::tests::empty_folder;
 
     #[test]
@@ -217,6 +254,46 @@ mod tests {
             permissions.set_readonly(false);
             fs::set_permissions(&path, permissions).unwrap();
         }
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_write_waits_for_another_a_while() {
+        let folder = empty_folder("locks-write");
+        fs::create_dir_all(&folder).unwrap();
+        let mut writing = WriteLock::wait(&folder);
+        assert!(writing.is_some());
+        let mut pauses = 0;
+        let waited = WriteLock::wait_with(&folder, || pauses += 1);
+        assert!(waited.is_none(), "it gives up");
+        assert_eq!(pauses, 25);
+        let next = WriteLock::wait_with(&folder, || {
+            pauses += 1;
+            if pauses == 28 {
+                writing = None;
+            }
+        });
+        assert!(next.is_some(), "the other is done");
+        assert_eq!(pauses, 28, "and it looks again at once");
+        assert!(WriteLock::wait_with(&folder, || {}).is_none(), "it holds");
+        drop(next);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_name_is_locked_for_its_plugin_alone() {
+        let folder = empty_folder("locks-claim");
+        fs::create_dir_all(&folder).unwrap();
+        let claim = |plugin, name| ClaimLock::try_new(&folder, plugin, name).unwrap();
+        let held = claim("test.a", "Main/é").unwrap();
+        assert!(claim("test.a", "Main/é").is_none(), "taken");
+        let others = [claim("test.b", "Main/é"), claim("test.a", "main/é")];
+        assert!(others.iter().all(Option::is_some));
+        let file = folder.join("claim test.a 4d61696e2fc3a9");
+        assert!(file.is_file(), "the name in hex");
+        drop(held);
+        assert!(claim("test.a", "Main/é").is_some(), "free again");
+        drop(others);
         fs::remove_dir_all(folder).unwrap();
     }
 

@@ -49,6 +49,7 @@ result's `bin`:
 | Delete | `[3, key: str]` | `()`: `nil` |
 | Keys | `[4]` | `Vec<String>`: `[str, ...]`, in byte order |
 | Forget | `[5, id]` | none: the host answers Done |
+| Claim | `[42, name: str]` | `bool`: whether the node holds the name |
 
 New calls don't change the other layouts, so `ABI_VERSION` stays 7.
 
@@ -74,20 +75,54 @@ gets it from `HostServices::link` and gives it to `PluginNode::new`. Each Update
 waiting results with it. A result arrives during a step or between steps, so after each step,
 and each time its backend finishes calls, the app wakes every node whose link `has_results`.
 
+**Claims (#1118).** A plugin's nodes share its store, also with those of another process that has
+the workspace open. Two nodes with one paper account would overwrite each other's orders. So a node
+can claim a name in its plugin's store, and the store itself checks nothing: what a name stands for
+is an agreement between the plugin's own nodes. No other plugin sees it.
+
+- One node holds a name at a time. A claim of a name that another holds gets `false`, and the node
+  claims it again later if it still wants it. The host doesn't say when a name is free.
+- The node holds the name until it is removed, its plugin is unloaded or the process ends. A node
+  that failed keeps it, so that no other node takes an account that is about to come back.
+- A node that is built anew, as after a change of its settings, keeps a name that its new instance
+  claims by the end of its first Update, and loses the others. So a plugin claims in Init. The host
+  can't keep a name for longer: it doesn't know which setting named the account.
+- An edit that the graph refuses takes no name, since the app answers claims only for nodes in the
+  graph. It does so before and after each step, with `Claims::settle` in `achart-host`.
+- A name is 1 to 64 bytes (`MAX_CLAIM_BYTES`), and a plugin's nodes hold at most 256
+  (`MAX_CLAIMS`), so that a plugin can't make the app keep any number of locks.
+- A node reads only after `true`. By then the last holder's writes are in the store, as the host
+  runs a plugin's calls in order.
+- Without the `storage` permission the call is Denied, and so it is from a catalog, a palette or a
+  quotes instance, which are no nodes of the graph. In an app that answers no claims it is Failed.
+
+Between processes the desktop host locks a file per name, which the system frees when a process
+ends ([ADR 0096](0096-one-rename-per-save.md)). If it can't be locked, as on some network shares,
+the claim fails and never says `true`.
+
+**Several processes, one store.** Each process keeps a store in memory and writes the file whole,
+so one with an old copy would overwrite what another wrote, the holder's account too. In the
+desktop host, a set or delete in a workspace's stores folder locks it against other writers and
+reads the file again before it changes it. Taking a name reads the file again too. A write waits at
+most 50 ms for others and then fails with Failed. It doesn't wait for a save. Where the folder
+can't be locked, it still reads the file again, but another process may write in between. A get can
+answer with what another process has since replaced.
+
 **Journaling.** A plugin node is journaled if its grants hold any permission: each one reaches
 outside the graph, so running the node again in a replay wouldn't give the same answers, and
 its side effects mustn't happen twice. The link carries this to the node, which the graph reads
 when the node is added.
 
-**In the SDK.** `achart_sdk::host::storage` has `get`, `set`, `delete` and `keys`. Each returns a
-`Token<T>`, or the `HostError` the host refused the call with. The SDK keeps the results an
-Update brings, before the node updates, and `Token::take` returns the result once it's there.
+**In the SDK.** `achart_sdk::host::storage` has `get`, `set`, `delete`, `keys` and `claim`. Each
+returns a `Token<T>`, or the `HostError` the host refused the call with. The SDK keeps the results
+an Update brings, before the node updates, and `Token::take` returns the result once it's there.
 Dropping a token sends Forget with its id, and the host throws the result away, whether it has
-arrived or not, so the result never wakes the node. A plugin that doesn't care about a set's
-result drops the token at once. Without Forget, the app would wake the node for a result nobody
-waits for, and a plugin that writes in each update would wake itself forever. If the host can't
-be told, as natively, the SDK throws the result away when it arrives. An Update with a result for a call that isn't waiting fails, since
-that host breaks the ABI. Natively there's no host, and the calls fail with Failed.
+arrived or not, so the result never wakes the node. A plugin that doesn't care about a set's result
+drops the token at once. Without Forget, the app would wake the node for a result nobody waits for,
+and a plugin that writes in each update would wake itself forever. If the host can't be told, as
+natively, the SDK throws the result away when it arrives. An Update with a result for a call that
+isn't waiting fails, since that host breaks the ABI. Natively there's no host, and the calls fail
+with Failed.
 
 ## Consequences
 
@@ -101,9 +136,10 @@ keys. The quota is the backend's to set, so the app chooses it.
 The app must wake nodes whose results wait. A node that it never wakes never sees them, though
 they stay in its link.
 
-A plugin's native tests can't use storage, as they can't see what it logs (ADR 0014). The
-wasmtime harness runs a plugin in a `TestHost` with a `MemoryStorage`, and its `plugin_node_in`
-returns the node's link, so a test drives the node as an app would.
+A plugin's native tests can't use storage, as they can't see what it logs (ADR 0014). The wasmtime
+harness runs a plugin in a `TestHost` with a `MemoryStorage`, and its `plugin_node_in` returns the
+node's link, so a test drives the node as an app would. `TestHost::settle_claims` answers claims,
+and `claimed_elsewhere` holds the names of another process.
 
 ## Open questions
 

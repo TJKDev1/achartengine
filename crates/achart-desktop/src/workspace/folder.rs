@@ -9,7 +9,7 @@ use achart_workspace::{ReadWorkspace, StoresFolder, Workspace};
 
 use super::{WORKSPACE_FILE, WorkspaceError, read_error};
 use crate::disk::{Disk, parent_of};
-use crate::locks::{Access, ClaimLock, IN_USE_FILE, StoresLock, lock_folder};
+use crate::locks::{Access, CLAIM_PREFIX, IN_USE_FILE, StoresLock, WRITE_FILE, lock_folder};
 use crate::storage::{
     FileStorage, PARTIAL_FILE, STORE_FILE, Stores, is_store_file, names_a_plugin,
 };
@@ -215,8 +215,8 @@ fn remove_stores(disk: &Disk, folder: &Path) -> io::Result<()> {
         return Ok(());
     };
     for entry in entries_by_name(folder)? {
-        // Nobody holds a name here: that takes the folder's lock.
-        if ClaimLock::is_file(&entry.path()) {
+        // Nobody writes or holds a name here: that takes the folder's lock.
+        if is_lock_file(&entry.path()) {
             disk.remove_file(&entry.path())?;
             continue;
         }
@@ -237,6 +237,16 @@ fn remove_stores(disk: &Disk, folder: &Path) -> io::Result<()> {
     drop(lock);
     let _ignored = disk.remove_dir(folder);
     Ok(())
+}
+
+/// Whether the file at `path` in a stores folder is one that a process locks to write a store or
+/// to hold a name. It is empty, and a link isn't one.
+fn is_lock_file(path: &Path) -> bool {
+    let name = path.file_name().and_then(|name| name.to_str());
+    name.is_some_and(|name| name == WRITE_FILE || name.starts_with(CLAIM_PREFIX))
+        && path
+            .symlink_metadata()
+            .is_ok_and(|meta| meta.is_file() && meta.len() == 0)
 }
 
 /// What is in `folder`, in order of name. A file system lists it in an order of its own, and a

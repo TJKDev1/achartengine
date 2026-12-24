@@ -12,7 +12,7 @@ use achart_host::{Claims, NodeLink, StorageBackend, StorageCall};
 use achart_workspace::StoresFolder;
 
 use crate::disk::{Disk, parent_of};
-use crate::locks::{Access, ClaimLock, FolderId, StoresLock, lock_folder};
+use crate::locks::{Access, ClaimLock, FolderId, StoresLock, WriteLock, lock_folder};
 
 /// The name of a plugin's store file in its folder.
 pub(crate) const STORE_FILE: &str = "store";
@@ -39,8 +39,9 @@ const WINDOWS_NUMBERED_DEVICES: [&str; 2] = ["com", "lpt"];
 /// [`start`](StorageBackend::start) returns.
 ///
 /// Several processes may use the folder. A set or delete first reads the file again, so it keeps
-/// what another process wrote. In a workspace's stores folder no other process writes in between.
-/// A get may answer with an older value until the next write or claim (ADR 0021).
+/// what another process wrote. In a workspace's stores folder no other process writes in between,
+/// and one that finds others writing there for 50 ms fails with [`ErrorKind::Failed`]. A get may
+/// answer with an older value until the next write or claim (ADR 0021).
 ///
 /// A store holds at most `quota` bytes of keys and values; a set that would pass it fails with
 /// [`ErrorKind::TooLarge`]. A store file that doesn't read back fails every call on that store
@@ -353,17 +354,23 @@ impl FileStorage {
         Ok(())
     }
 
-    /// Keeps other processes from writing in the workspace until the file is dropped, and reads
-    /// what they wrote to `plugin`'s store before. `None` where nothing can be locked.
-    fn start_change(&mut self, plugin: &str) -> Result<Option<File>, HostError> {
+    /// Keeps other processes from writing in a workspace's stores until the lock is dropped, and
+    /// reads what they wrote to `plugin`'s store before. `None` in a folder no workspace has.
+    fn start_change(&mut self, plugin: &str) -> Result<Option<WriteLock>, HostError> {
         self.open.check(plugin)?;
         self.lock_for_writing()
             .map_err(|error| io_failed("create", &self.open.folder, &error))?;
-        let folder = parent_of(&self.open.folder);
-        let is_a_workspaces = self.is_a_workspaces();
-        let lock = is_a_workspaces.then(|| lock_folder(folder, Access::Save));
+        let lock = if self.is_a_workspaces() {
+            let lock = WriteLock::wait(&self.open.folder).ok_or_else(|| HostError {
+                kind: ErrorKind::Failed,
+                message: "another process is writing the stores of this workspace".into(),
+            })?;
+            Some(lock)
+        } else {
+            None
+        };
         self.read_again(plugin)?;
-        Ok(lock.flatten())
+        Ok(lock)
     }
 
     /// Reads `plugin`'s store again if it was read before, for what other processes wrote since.
@@ -384,16 +391,14 @@ impl FileStorage {
         nodes: impl IntoIterator<Item = (NodeId, &'a NodeLink)>,
     ) {
         let mut claims = std::mem::take(&mut self.open.claims);
-        claims.settle(nodes, |plugin, name| self.lock_claim(plugin, name));
+        claims.settle(nodes, |plugin, name| {
+            Ok(self.lock_claim(plugin, name)?.map(Some))
+        });
         self.open.claims = claims;
     }
 
     /// Locks a name that no node here holds, or gives `None` if another process holds it.
-    fn lock_claim(
-        &mut self,
-        plugin: &str,
-        name: &str,
-    ) -> Result<Option<Option<ClaimLock>>, HostError> {
+    fn lock_claim(&mut self, plugin: &str, name: &str) -> Result<Option<ClaimLock>, HostError> {
         self.plugin_folder(plugin)?;
         self.open.check(plugin)?;
         self.lock_for_writing()
@@ -405,7 +410,7 @@ impl FileStorage {
             // The last holder wrote before it let go of the lock.
             self.read_again(plugin)?;
         }
-        Ok(lock.map(Some))
+        Ok(lock)
     }
 
     /// Writes `changed` as `plugin`'s store and keeps it in memory. The caller started the change.
