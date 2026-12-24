@@ -9,7 +9,7 @@ use achart_core::{Connection, Graph, NodeDescription, NodeId, Schema};
 /// its market, and where its prices come from. After an edit the same node may trade something
 /// else.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct Origin {
+pub(in crate::host) struct Origin {
     pub(super) broker: NodeDescription,
     /// The nodes its other inputs than those for orders come from, all the way up.
     sources: BTreeMap<NodeId, NodeDescription>,
@@ -22,7 +22,7 @@ impl Origin {
     ///
     /// Its inputs for orders don't count, a strategy's and the user's. Any other may bring prices,
     /// also an optional one.
-    pub(super) fn of(graph: &Graph, broker: NodeId) -> Option<Self> {
+    pub(in crate::host) fn of(graph: &Graph, broker: NodeId) -> Option<Self> {
         let into = |node: NodeId| {
             let wires = graph.connections(node).into_iter();
             wires.filter(move |wire| wire.to.node == node)

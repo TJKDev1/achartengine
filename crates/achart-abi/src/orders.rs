@@ -38,7 +38,7 @@ pub mod not_sent {
     pub const UNSURE: &str = "unsure";
     /// Too many orders wait for the broker.
     pub const TOO_MANY: &str = "too-many";
-    /// The broker couldn't take the order in time.
+    /// The order couldn't go out in time: the broker wasn't ready, or the app hadn't taken it.
     pub const LATE: &str = "late";
     /// The broker was changed or removed before the order went out.
     pub const BROKER_CHANGED: &str = "broker-changed";
@@ -100,6 +100,10 @@ impl NewOrder {
 }
 
 /// The name of an order at its broker, as `open_orders` lists it.
+///
+/// It means something only at that broker, and a panel never learns which one that is. So a panel
+/// forgets the names it has once it can't order any more, since the user may connect it to another
+/// broker next, where the same name can be another order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct OrderName {
     /// Whether it came from the strategy's orders, and not from those placed by hand.

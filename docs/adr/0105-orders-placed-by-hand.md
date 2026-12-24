@@ -339,6 +339,14 @@ if it
 
 Any other change of a stop, such as to a size of next to nothing, would remove it in all but name.
 
+The app may move the price anywhere, since there the user drags the stop in the app's own code and
+sees where it goes. A panel may only move it closer to the market: up for a stop that sells, down
+for one that buys, and with the same limit. A stop at next to nothing protects nothing either, and
+the user sees only what the panel draws. So the user is asked first.
+
+A panel can still change an entry that hasn't filled so that it loses its `stop_loss`, and nobody
+asks. The app shows what was requested. That has to be settled before live orders (#1144).
+
 One case stays open. An order with a price of its own, or one a strategy sends just then, can fill
 in the very step that brings the cancel, and the host learns of it only afterwards. Then an order
 with a stop price that isn't marked with `closes` can be cancelled although it has just begun to
@@ -512,23 +520,39 @@ stop would otherwise sell the next position.
 The user connects a panel to a broker node, on a control of the app's own code and never of a
 plugin's. A panel has one broker at a time, and a broker can have many panels. Connecting isn't an
 edit: it takes no undo step, and the panel doesn't start over. It isn't saved with the workspace
-either, since a file from someone else could then connect a panel to the user's account. The app
-connects its panels again after it has opened a workspace, and disconnects them when it locks or
-the user blocks one. A connection ends by itself when the panel, its plugin or the broker is gone,
-when the panel's instance is built again, or when the broker's settings change. Each connection has
-a number of its own that is never used again, so a request belongs to one connection and not only to
-one broker.
+either, since a file from someone else could then connect a panel to the user's account.
+
+**The choice is bound to what the user saw.** The host makes it when the user picks a broker, and
+connects a panel only by such a choice. It holds the panel, its plugin and that plugin's code, the
+workspace that is open, and the broker with its settings and everything its prices come from. Once
+any of that has changed, the choice connects nothing and the user chooses again. Otherwise an app
+that connects its panels again by itself would order at another account or in another market.
+
+A connection ends by itself when what the choice is bound to changes, when the panel, its plugin or
+the broker is gone, and when the panel's instance is built again. After that last one, the same
+choice connects it again. The app disconnects its panels when it locks or the user blocks one. Each
+connection has a number of its own that is never used again, so a request belongs to one connection
+and not only to one broker.
 
 Once a connection has ended, no new order, change or close that was requested with it goes out any
-more, whether it waits for the app or for the broker. A cancel that the broker was asked for goes
-on: the user wanted the order gone, and has no less reason to when the app locks. An open question
-about a stop is over.
+more, whether it waits for the app or for the broker, and the panel hears that at once. A cancel
+that the broker was asked for goes on: the user wanted the order gone, and has no less reason to
+when the app locks. An open question about a stop is over. The panel still hears what becomes of its
+orders that went out, since they were its own.
 
-**The app hears of a request** before anything goes out. It takes them after each input, which is
-what carries them out, and gets what the host did with each: asked the broker, asks about a stop, or
-refused it and why. One that the app takes later than 10 seconds after the press isn't sent, except
-a cancel, and the time also counts towards the 10 seconds it may wait for the broker. Up to 64 wait
-for the app, and any more aren't sent.
+**The app hears of a request** before anything goes out. It carries out what waits after each input,
+and gets what the host did with each: asked the broker, asks about a stop, or refused it and why.
+One that waits for longer than 10 seconds after the press isn't sent, except a cancel, and these are
+the same 10 seconds it may wait for the broker. The wall clock counts them, so a sleep counts too,
+and if the clock was set back to before the press, the order counts as too late. If the app carries
+none out, a step ends each request that is too late, and the plugin's log says once for each
+connection what the app has to call. A request that ended is gone for good: nothing can send it
+after the panel heard that, or the user would order twice.
+
+**The panels can't crowd out each other or the user.** Up to 64 requests wait for the app, and any
+more are refused and counted. One panel has at most 8 orders waiting for a broker and one open
+question about a stop. All panels together have at most 64 orders waiting for one broker, and those
+the app places itself have places of their own.
 
 **The panel requests** an order with a host call, 43, which gives the side, the kind and the
 numbers: a new one, one in place of another, a cancel or a close. It has no field for a broker, so a
@@ -621,7 +645,8 @@ connected it. The rest it reads from the broker's outputs, if it is wired to the
 On a live broker a request for an order, a change or a close opens the host's screen and does
 nothing else. On a paper broker it is carried out at once, unless the user turned the screen on for
 paper. A request to cancel is carried out at once on both, but for a stop the host asks first. A
-change that replaces a stop with an order that isn't one asks the same question.
+change that protects the position less than the stop did asks the same question, and so does a
+panel's request to move a stop away from the market or to give it another limit.
 
 After a panel's cancel or paper order, the host shows what was done and which panel asked, with the
 control that blocks the panel's requests. What the screen would warn of, it says beside the order
@@ -683,12 +708,18 @@ order that protects the position less, Remove carries out that change, in one st
 
 The question is drawn beside the order, or on the panel beside the control that the plugin named,
 which the host cuts to the panel. The plugin hears only that the user is asked, and then what came
-of it. The question asks once, and has Keep and Remove. It says that the position is left
-without a stop, and that parts of its order that fill later get none. The focus is on Keep, which is
-also what Enter and Escape do. For Remove, the rules of the screen's confirm button and its keys
-hold. The question counts as a screen: only one of the two is open at a time, and a panel's request
-can't replace one that is open. It closes after a minute too, and is void once the stop has changed
-or ended.
+of it. It has Keep and Remove, and the app shows one question at a time. It says that the position
+is left without a stop, and that parts of its order that fill later get none. The focus is on Keep,
+which is also what Enter and Escape do. For Remove, the rules of the screen's confirm button and its
+keys hold. The question counts as a screen: only one of the two is open at a time, and a panel's
+request can't replace one that is open. It closes after a minute too, and is void once the stop has
+changed or ended.
+
+There is one question for each order. Who asks for the same again, in that panel or another, joins
+it, and hears the same answer. Another request about that order is refused while the question is
+open. The answer is about the stop as it was when the question opened. If it has another size, price
+or lifetime since, or has ended, the question is over and the panel hears that nobody answered. For
+a change of a stop, that also holds if another size would now protect what is held.
 
 **Cancel all** is the app's panic button. One press concerns every account, live and paper,
 whichever is selected:

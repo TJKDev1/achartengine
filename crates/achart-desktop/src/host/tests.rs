@@ -55,7 +55,7 @@ pub(super) fn sources() -> Vec<(String, String)> {
 }
 
 pub(crate) use super::hand_orders::tests::{
-    Market, add as add_broker, change_market, refuse_for_a_stop,
+    Market, add as add_broker, change_market, rebuild_bars,
 };
 
 /// Connects the panel `node` for orders, as if to a broker, under `connection`.

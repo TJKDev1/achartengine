@@ -221,9 +221,12 @@ fn a_press_the_host_ended_gives_no_order_until_the_next() {
             vec![call(BUY)],
         ]);
         fixture.meant(press.clone()).unwrap();
+        assert!(fixture.host_answers().is_empty());
         fixture.panel.end_presses();
         for event in rest {
             fixture.meant(event.clone()).unwrap();
+            let refused = [denied(OrderRefusal::NoPress)];
+            assert_eq!(fixture.host_answers(), refused, "{event:?}");
             assert!(fixture.panel.take_orders().is_empty(), "{event:?}");
         }
         fixture.meant(press.clone()).unwrap();
@@ -338,6 +341,8 @@ fn a_panel_the_user_hasnt_connected_gets_no_order() {
     // Connecting gives the press that is held no request.
     assert!(fixture.panel.connect_orders(1));
     assert_eq!(fixture.meant(up()), Ok(handled()));
+    let used = denied(OrderRefusal::NoPress);
+    assert_eq!(fixture.host_answers(), [used.clone(), used]);
     assert!(fixture.panel.take_orders().is_empty());
     assert_eq!(fixture.meant(down()), Ok(handled()));
     assert_eq!(fixture.panel.take_orders().len(), 1);
@@ -546,7 +551,9 @@ fn another_connection_ends_what_the_user_holds_and_what_waits() {
     fixture.calls(vec![vec![], vec![call(BUY)], vec![call(BUY)]]);
     assert_eq!(fixture.meant(key(KeyState::Pressed)), Ok(handled()));
     assert!(fixture.panel.connect_orders(3));
+    assert_eq!(fixture.host_answers(), [pending(0)], "none for the key yet");
     assert_eq!(fixture.meant(key(KeyState::Released)), Ok(handled()));
+    assert_eq!(fixture.host_answers(), [denied(OrderRefusal::NoPress)]);
     assert!(fixture.panel.take_orders().is_empty());
     assert_eq!(fixture.meant(down()), Ok(handled()));
     let orders = fixture.panel.take_orders();

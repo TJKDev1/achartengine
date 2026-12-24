@@ -112,6 +112,8 @@ pub enum OrderRefusal {
     WindowNotInFront,
     /// The user has connected the panel to no broker.
     NotConnected,
+    /// Too many requests waited for the app, which hadn't carried them out yet.
+    TooManyWaiting,
 }
 
 impl OrderRefusal {
@@ -119,7 +121,7 @@ impl OrderRefusal {
     fn for_plugin(self) -> Self {
         match self {
             Self::WindowNotInFront => Self::NoPress,
-            Self::NoPermission | Self::NoPress | Self::NotConnected => self,
+            Self::NoPermission | Self::NoPress | Self::NotConnected | Self::TooManyWaiting => self,
         }
     }
 }
@@ -135,6 +137,7 @@ impl fmt::Display for OrderRefusal {
                 "the panel's window wasn't in front for long enough when the user pressed"
             }
             Self::NotConnected => "the user has connected the panel to no broker",
+            Self::TooManyWaiting => "too many requests for orders wait for the app",
         })
     }
 }

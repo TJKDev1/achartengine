@@ -22,6 +22,8 @@ pub(super) struct Asked<'a> {
     /// For a cancel, what [`HandOrders::line_of`] gave when the user asked.
     pub(super) line: &'a [OrderName],
     pub(super) stops: Stops,
+    /// Whether a panel requested it.
+    pub(super) by_panel: bool,
 }
 
 /// What to do about a stop that an order would take away (ADR 0105, "Asking").
@@ -77,9 +79,11 @@ impl HandOrders {
                 }
                 let row = open_row(open, order)?.ok_or(HandOrderError::UnknownOrder)?;
                 let old = Resting::in_row(open, row);
-                let is_stop = position.is_protected_by(old);
-                if is_stop && !position.is_as_protected_by(with, old) && asked.stops == Stops::Keep
-                {
+                let asks_first = asked.stops == Stops::Keep && position.is_protected_by(old);
+                // Where the user drags a stop in the app's own code, they see where it goes. What a
+                // panel says about a price may be anything.
+                let is_far = asked.by_panel && !Resting::from(with).is_as_near_as(old);
+                if asks_first && (is_far || !position.is_as_protected_by(with, old)) {
                     return Err(HandOrderError::ReplacesStop);
                 }
                 Ok(Goes::Order(with))
@@ -95,6 +99,41 @@ impl HandOrders {
                 Ok(Goes::Cancels { order, line })
             }
         }
+    }
+
+    /// What a question about the stop that `order` would take away is about, as it is now.
+    ///
+    /// # Errors
+    ///
+    /// Why `broker` says nothing about it, [`HandOrderError::NotReady`] while it hasn't run, and
+    /// [`HandOrderError::UnknownOrder`] once the stop has ended.
+    pub(in crate::host) fn stop_facts(
+        &self,
+        graph: &Graph,
+        broker: NodeId,
+        order: HandOrder,
+    ) -> Result<StopFacts, HandOrderError> {
+        let ports = BrokerPorts::of(graph, broker)?;
+        let open = ports.open(graph)?;
+        let resting = |name| Ok(open_row(open, name)?.map(|row| Resting::in_row(open, row)));
+        let (names, is_change) = match order {
+            HandOrder::Cancel(name) => (self.line_of(broker, name, open)?, false),
+            HandOrder::Replace { order, .. } => (vec![order], true),
+            HandOrder::Place(_) | HandOrder::Close => return Err(HandOrderError::UnknownOrder),
+        };
+        let line = names.into_iter().map(|name| Ok((name, resting(name)?)));
+        let line: Vec<_> = line.collect::<Result<_, HandOrderError>>()?;
+        let mut needed = None;
+        if is_change {
+            let old = line.first().and_then(|&(_, old)| old);
+            let old = old.ok_or(HandOrderError::UnknownOrder)?;
+            let position = Position {
+                held: ports.held(graph),
+                on_their_way: self.on_their_way(broker, HandOrderRequest(self.next), open),
+            };
+            needed = old.size.map(|size| position.needs(size));
+        }
+        Ok(StopFacts { line, needed })
     }
 
     /// The orders of the asked line a cancel of `order` goes to, without any that has ended for
@@ -313,13 +352,25 @@ pub(super) struct OnItsWay {
     pub(super) only_closes: bool,
 }
 
+/// What the user is asked about when an order would take a stop away. Once it differs, their answer
+/// is about something else.
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::host) struct StopFacts {
+    /// Every order that would go, with what the broker lists of it.
+    line: Vec<(OrderName, Option<Resting>)>,
+    /// For a change of the stop, the size that protects the position as well as the stop does.
+    needed: Option<f64>,
+}
+
 /// What of a resting order says whether it protects a position.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Resting {
     /// What is left of it, or `None` if that can't be read.
     pub(super) size: Option<f64>,
+    /// Whether it has a stop price. One that can't be read counts.
     pub(super) has_stop: bool,
-    pub(super) has_limit: bool,
+    pub(super) stop: Option<f64>,
+    pub(super) limit: Option<f64>,
     /// The last bar it may fill in, `None` if it lives for one bar. The latest there is if the
     /// broker doesn't say.
     pub(super) until: Option<Timestamp>,
@@ -330,14 +381,13 @@ pub(super) struct Resting {
 impl Resting {
     /// The order in `row` of a broker's `open_orders`.
     pub(super) fn in_row(open: &Dataset, row: usize) -> Self {
-        let stop = open.column("stop");
-        let limit = open.column("limit");
         let until = times(open, "until").and_then(|until| until.get(row).copied());
         let is_known = |column: &Column| column.is_valid(row);
         Self {
             size: number(open, "remaining", row),
-            has_stop: stop.is_none_or(is_known),
-            has_limit: limit.is_some_and(is_known),
+            has_stop: open.column("stop").is_none_or(is_known),
+            stop: number(open, "stop", row),
+            limit: number(open, "limit", row),
             until: until
                 .filter(|_| open.column("until").is_some_and(is_known))
                 .or(Some(NewOrder::UNTIL_CANCELLED)),
@@ -346,12 +396,30 @@ impl Resting {
     }
 }
 
+impl Resting {
+    /// Whether this stop, in place of the stop `old`, trades no later than that one would: its
+    /// price is no further from the market, so not lower for one that sells and not higher for one
+    /// that buys, and its limit is the same. `false` if a price can't be read.
+    pub(super) fn is_as_near_as(self, old: Self) -> bool {
+        let (Some(new_stop), Some(old_stop), Some(size)) = (self.stop, old.stop, old.size) else {
+            return false;
+        };
+        let is_near = if size.is_sign_positive() {
+            new_stop <= old_stop
+        } else {
+            new_stop >= old_stop
+        };
+        is_near && self.limit == old.limit
+    }
+}
+
 impl From<NewOrder> for Resting {
     fn from(new: NewOrder) -> Self {
         Self {
             size: Some(new.quantity),
             has_stop: new.stop.is_some(),
-            has_limit: new.limit.is_some(),
+            stop: new.stop,
+            limit: new.limit,
             until: new.until,
             closes: Some(new.closes),
         }
@@ -379,6 +447,14 @@ impl Position {
         })
     }
 
+    /// How much an order in place of a closing one of `size` has to close, to protect the position
+    /// as well: as much, or all that is held if nothing can change that first.
+    fn needs(&self, size: f64) -> f64 {
+        let is_all = |held: f64| self.on_their_way.is_empty() && held != 0.0;
+        let held = self.held.filter(|held| held.is_finite() && is_all(*held));
+        held.map_or(size.abs(), |held| size.abs().min(held.abs()))
+    }
+
     /// Whether `new` in place of the stop `old` protects the position as `old` did, wherever its
     /// price is: it closes as much, or all that is held, on the same side. It lives as long, and it
     /// has no limit that `old` hadn't, which might keep it from filling. One without a lifetime
@@ -387,14 +463,11 @@ impl Position {
         let Some(size) = old.size else {
             return false;
         };
-        let is_all = |held: f64| self.on_their_way.is_empty() && held != 0.0;
-        let held = self.held.filter(|held| held.is_finite() && is_all(*held));
-        let needed = held.map_or(size.abs(), |held| size.abs().min(held.abs()));
         new.closes
             && new.stop.is_some()
-            && (old.has_limit || new.limit.is_none())
+            && (old.limit.is_some() || new.limit.is_none())
             && new.quantity.is_sign_positive() == size.is_sign_positive()
-            && new.quantity.abs() >= needed
+            && new.quantity.abs() >= self.needs(size)
             && (new.until >= old.until || (new.until.is_none() && old.closes == Some(true)))
     }
 

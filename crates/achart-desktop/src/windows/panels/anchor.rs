@@ -22,6 +22,10 @@ pub struct PanelAnchor {
 impl Windows {
     /// Where to draw a question about `order`, or `None` if no window shows its panel now. No
     /// panel hears where the app drew it.
+    ///
+    /// Ask once, when the question opens, and leave it there while the panel moves or resizes: a
+    /// button that moves under the pointer may be pressed by mistake. If the app does move it, take
+    /// another [`press_mark`](crate::Host::press_mark), as if it had just opened.
     #[must_use]
     pub fn panel_anchor(&self, order: &PanelOrder) -> Option<PanelAnchor> {
         let window = self.panel_window(order.panel)?;

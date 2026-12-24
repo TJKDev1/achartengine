@@ -5,7 +5,7 @@ use crate::host::tests::sources;
 fn a_panel_hears_a_word_for_each_reason() {
     use HandOrderError as Error;
     let words = [
-        (Error::Disconnected, "not-connected"),
+        (Error::PanelDisconnected, "not-connected"),
         (Error::NoSuchBroker, "broker-changed"),
         (Error::BrokerGone, "broker-changed"),
         (Error::BrokerChanged, "broker-changed"),
@@ -54,16 +54,18 @@ fn each_reason_not_to_connect_says_what_is_wrong() {
 #[test]
 fn nothing_in_the_crate_connects_a_panel_or_answers_for_the_user() {
     let calls = [
+        "choose_broker(",
         "connect_panel_to_broker(",
-        "take_panel_orders(",
-        "settle_stop(",
+        "carry_out_panel_orders(",
+        "remove_asked_stop(",
+        "keep_asked_stop(",
     ];
     for call in calls {
         let found = sources();
         let callers = found.iter().filter(|(_, text)| text.contains(call));
         let mut is_defined = false;
         for (path, _) in callers {
-            is_defined |= path.ends_with("/src/host/panel_orders.rs");
+            is_defined |= !path.ends_with("tests.rs");
             let may = ["/src/host/panel_orders", "tests.rs"];
             assert!(may.iter().any(|part| path.contains(part)), "{call} {path}");
         }

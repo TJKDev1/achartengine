@@ -245,7 +245,7 @@ fn a_press_in_a_popover_orders_like_one_in_the_panel() {
     // Forward again, the popover counts for the same window.
     desk.app.host.note_window_active(key, false);
     desk.app.host.note_window_active(key, true);
-    assert_eq!(desk.asks(ticket, &press(ON.0, below)).0, 0);
+    assert_eq!(desk.asks(ticket, &press(ON.0, below)), refused);
 }
 
 /// What the user may hold down in a panel, and what comes of it after.
@@ -281,17 +281,24 @@ fn held(test: &str, input: &Input) -> (Desk, WindowKey, (WindowKey, NodeId)) {
 }
 
 /// Sends `rest` to the ticket's window, which settles first, and checks that the panel gets no
-/// order for it. Then a new press gives one.
-fn gives_nothing(desk: &mut Desk, ticket: (WindowKey, NodeId), rest: &[Input]) {
+/// order for it, whether it `hears_the_end` and asks then or not. Then a new press gives one.
+fn gives_nothing(
+    desk: &mut Desk,
+    ticket: (WindowKey, NodeId),
+    rest: &[Input],
+    hears_the_end: bool,
+) {
     desk.settle(ticket.0);
     let App { host, windows, .. } = &mut desk.app;
     windows.focus_panel(host, ticket.0, Some(ticket.1)).unwrap();
-    for input in rest {
-        // The panel holds no press any more. The window's record alone would say `TOO_SOON`.
-        let (taken, refused) = desk.asks(ticket, input);
-        assert_eq!(taken, 0, "{input:?}");
-        assert_ne!(refused, Some(WindowNotInFront), "{input:?}");
+    let (last, before) = rest.split_last().unwrap();
+    for input in before {
+        assert_eq!(desk.asks(ticket, input), (0, None), "{input:?}");
     }
+    // It asks at the end, and holds no press any more. The window's record alone would say
+    // `TOO_SOON`.
+    let expected = if hears_the_end { REFUSED } else { (0, None) };
+    assert_eq!(desk.asks(ticket, last), expected, "{last:?}");
     desk.asks(ticket, &press(ON.0, ON.1));
     assert_eq!(desk.asks(ticket, &release(ON.0, ON.1)), TAKEN, "a new one");
 }
@@ -299,12 +306,14 @@ fn gives_nothing(desk: &mut Desk, ticket: (WindowKey, NodeId), rest: &[Input]) {
 #[test]
 fn what_is_held_in_a_panel_ends_when_an_undo_or_a_command_moves_it() {
     for (index, (input, rest)) in holds().into_iter().enumerate() {
+        // A window passes on nothing of a finger that didn't land in it.
+        let hears_the_end = !matches!(input, Input::Touch(_));
         // Moved by a command while it is held.
         let (mut desk, other, (_, node)) = held(&format!("press-moved-{index}"), &input);
         let App { host, windows, .. } = &mut desk.app;
         windows.move_panel(host, node, other).unwrap();
         desk.place(other, node);
-        gives_nothing(&mut desk, (other, node), &rest);
+        gives_nothing(&mut desk, (other, node), &rest, hears_the_end);
 
         // Back by an undo while it is held.
         let (key, input) = (other, &input);
@@ -315,7 +324,7 @@ fn what_is_held_in_a_panel_ends_when_an_undo_or_a_command_moves_it() {
         let home = desk.app.windows.panel_window(node).unwrap();
         assert_ne!(home, key);
         desk.place(home, node);
-        gives_nothing(&mut desk, (home, node), &rest);
+        gives_nothing(&mut desk, (home, node), &rest, hears_the_end);
     }
 }
 
@@ -323,6 +332,7 @@ fn what_is_held_in_a_panel_ends_when_an_undo_or_a_command_moves_it() {
 fn what_is_held_in_a_panel_ends_when_its_window_goes() {
     // The panel's new window has nothing else in it, so an undo closes it.
     for (index, (input, rest)) in holds().into_iter().enumerate() {
+        let hears_the_end = !matches!(input, Input::Touch(_));
         let (mut desk, other, (home, node)) = held(&format!("press-window-{index}"), &input);
         let App { host, windows, .. } = &mut desk.app;
         windows.move_panel(host, node, other).unwrap();
@@ -337,7 +347,7 @@ fn what_is_held_in_a_panel_ends_when_its_window_goes() {
         restored.unwrap();
         assert!(desk.app.windows.window(home).is_some());
         desk.place(other, node);
-        gives_nothing(&mut desk, (other, node), &rest);
+        gives_nothing(&mut desk, (other, node), &rest, hears_the_end);
     }
 }
 
@@ -347,7 +357,7 @@ fn what_is_held_in_a_panel_ends_when_it_loses_the_keyboard() {
         let (mut desk, _, ticket) = held(&format!("press-focus-{index}"), &input);
         let App { host, windows, .. } = &mut desk.app;
         windows.focus_panel(host, ticket.0, None).unwrap();
-        gives_nothing(&mut desk, ticket, &rest);
+        gives_nothing(&mut desk, ticket, &rest, true);
     }
 }
 
@@ -361,7 +371,7 @@ fn switching_away_while_a_key_is_held_isnt_letting_go() {
     let release = enter(KeyState::Released);
     let host = &mut desk.app.host;
     assert!(!host.with_input(ticket.0, &release, |host| host.press_counts_at_once()));
-    assert_eq!(desk.asks(ticket, &release).0, 0);
+    assert_eq!(desk.asks(ticket, &release), TOO_SOON);
     // Let go by the user, the same release orders.
     let (mut desk, _, ticket) = held("press-let-go", &input);
     assert_eq!(desk.asks(ticket, &release), TAKEN);
@@ -374,8 +384,10 @@ fn a_dialog_ends_what_is_held() {
         let mark = desk.app.host.press_mark();
         desk.app.host.end_presses();
         desk.wait(5_000);
-        for input in &rest {
-            assert_eq!(desk.asks(ticket, input).0, 0, "{input:?}");
+        for (at, input) in rest.iter().enumerate() {
+            // It asks when it is let go.
+            let expected = [(0, None), REFUSED][at];
+            assert_eq!(desk.asks(ticket, input), expected, "{input:?}");
             let host = &mut desk.app.host;
             let counts =
                 |host: &mut crate::Host| host.press_counts(mark) || host.press_counts_at_once();

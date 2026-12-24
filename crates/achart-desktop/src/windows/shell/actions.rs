@@ -116,7 +116,8 @@ pub enum ShellEffect {
         /// Why the chart can't change to it.
         reason: TimeframeRefusal,
     },
-    /// The shell ran one of the app's own commands (`RunCommand` with `plugin: None`).
+    /// The shell ran one of the app's own commands (`RunCommand` with `plugin: None`). Run it in
+    /// [`Host::without_input`], or the press that picked it could answer what the command asks.
     RunCommand {
         /// The window the command ran in.
         window: WindowKey,

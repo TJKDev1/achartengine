@@ -382,6 +382,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_host::NodeReplayError
 pub achart_host::OrderRefusal::NoPermission
 pub achart_host::OrderRefusal::NoPress
 pub achart_host::OrderRefusal::NotConnected
+pub achart_host::OrderRefusal::TooManyWaiting
 pub achart_host::OrderRefusal::WindowNotInFront
 impl core::clone::Clone for achart_host::OrderRefusal
 pub fn achart_host::OrderRefusal::clone(&self) -> Self

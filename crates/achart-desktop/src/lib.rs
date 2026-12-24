@@ -122,7 +122,7 @@ pub use form::{
 };
 pub use grants_file::{Approval, DamagedGrants, MAX_HOST_LEN, valid_host};
 pub use host::{
-    AddToChart, AddToChartError, AddedToChart, AppState, AppStateError, BrokerPorts,
+    AddToChart, AddToChartError, AddedToChart, AppState, AppStateError, BrokerChoice, BrokerPorts,
     CHART_TYPE_COMMAND, CatalogFailed, CatalogRestart, ChartReset, ChartTypeError, CommandRun,
     DefaultsError, EntryError, EntryRef, FUEL_PER_REQUEST, FormWithoutNode, HandOrder,
     HandOrderError, HandOrderRequest, HandOrderState, Host, Kept, LayerTarget, LoadUpgrade,
@@ -130,9 +130,9 @@ pub use host::{
     OrderName, PaletteProvider, PaletteProviderFailed, PaletteReview, PaneChoice,
     PanelConnectError, PanelDataError, PanelOrder, PanelOrderOutcome, PluginForm, PluginLoaded,
     PreferencesUndoError, PressMark, QuoteState, QuotesStatus, Regranted, ReloadRefused, Reloaded,
-    ReviewOutcome, SERIES_COMMAND, SeriesCommandError, StackError, StopAnswer, StopQuestion,
-    Subject, TargetScope, TimeframeOutcome, UnloadError, Unloaded, Variant, WATCH_INTERVAL,
-    WindowPresses, YourDefaults, decode_settings,
+    ReviewOutcome, SERIES_COMMAND, SeriesCommandError, StackError, StopKept, StopQuestion, Subject,
+    TargetScope, TimeframeOutcome, UnloadError, Unloaded, Variant, WATCH_INTERVAL, WindowPresses,
+    YourDefaults, decode_settings,
 };
 pub use install::{
     InstallError, InstalledPlugin, Listed, MAX_PLUGIN_BYTES, MAX_VERSION_LEN, PluginFile,

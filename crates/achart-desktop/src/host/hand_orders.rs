@@ -25,9 +25,9 @@ mod ports;
 
 pub use error::HandOrderError;
 
-pub(in crate::host) use check::Stops;
 use check::{Asked, Goes};
-use origin::Origin;
+pub(in crate::host) use check::{StopFacts, Stops};
+pub(in crate::host) use origin::Origin;
 pub use ports::BrokerPorts;
 use ports::{feeding_node, hand_input, times};
 
@@ -141,10 +141,21 @@ struct Request {
     /// For a close that went out, the order that closes.
     closes_with: Option<NewOrder>,
     stops: Stops,
-    /// The wall clock's time when the app asked.
+    /// Whether a panel requested it.
+    by_panel: bool,
+    /// The wall clock's time when the user asked.
     asked: i64,
     /// The time of the first step after that, which dates the order.
     first_step: Option<Timestamp>,
+}
+
+/// Who asks for an order in the user's name.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum RequestedBy {
+    /// The app, now.
+    App,
+    /// A panel, when the wall clock said `asked`.
+    Panel { asked: i64 },
 }
 
 impl HandOrders {
@@ -194,13 +205,6 @@ impl HandOrders {
     /// The wall clock's time, in nanoseconds since 1970.
     pub(super) fn wall(&self) -> i64 {
         (self.clock)()
-    }
-
-    /// Counts how long `request` waits from `asked` on, if that is earlier.
-    pub(super) fn asked_at(&mut self, request: HandOrderRequest, asked: i64) {
-        if let Some(request) = self.requests.get_mut(&request) {
-            request.asked = request.asked.min(asked);
-        }
     }
 
     /// Ends `request` for the reason `why` if it still waits for its broker.
@@ -339,11 +343,21 @@ impl Request {
         let steps = self
             .first_step
             .map_or(0, |first| now.0.saturating_sub(first.0));
-        // The wall clock goes on while the machine sleeps, when no step runs.
-        let waited = steps.max(wall.saturating_sub(self.asked));
-        let limit = i64::try_from(HAND_ORDER_WAIT).unwrap_or(i64::MAX);
-        !matches!(self.order, HandOrder::Cancel(_)) && waited > limit
+        let is_late = steps > LONGEST_WAIT || is_too_old(self.asked, wall);
+        !matches!(self.order, HandOrder::Cancel(_)) && is_late
     }
+}
+
+/// [`HAND_ORDER_WAIT`] as a time.
+const LONGEST_WAIT: i64 = HAND_ORDER_WAIT.cast_signed();
+
+/// Whether an order the user asked for at `asked` is too old to go out at `now`, both by the wall
+/// clock, which goes on while the machine sleeps.
+///
+/// One from the future is too old as well: the clock was set back, so nobody knows how long it has
+/// waited.
+pub(super) fn is_too_old(asked: i64, now: i64) -> bool {
+    now < asked || now.saturating_sub(asked) > LONGEST_WAIT
 }
 
 impl Outboxes {
@@ -612,7 +626,7 @@ impl Host {
         broker: NodeId,
         order: HandOrder,
     ) -> Result<HandOrderRequest, HandOrderError> {
-        self.request_by_hand(broker, order, Stops::Keep)
+        self.request_by_hand(broker, order, Stops::Keep, RequestedBy::App)
     }
 
     /// Cancels the order `stop` at `broker` although it is a stop, which
@@ -620,14 +634,21 @@ impl Host {
     /// may have taken its place goes with it.
     ///
     /// Only call this after the user chose Remove in a question that the app's own code drew, and
-    /// never because a plugin says so. ADR 0105 has the rules for that question, "Cancelling,
-    /// changing and closing": it says that the position is left without a stop, and it is one of a
-    /// kind at a time. Keep has the focus, and is what Enter and Escape do. The press on Remove
-    /// counts only if it starts and ends on the button, a second after the question opened and
-    /// after the last press anywhere, and the button is never where the pointer was. From the
-    /// keyboard it is ⌘ or Ctrl with Enter. A panel can choose where the question appears, so none
-    /// of this may be left out. The question closes after a minute, and once the stop has changed
-    /// or ended.
+    /// never because a plugin says so. For a panel's request,
+    /// [`remove_asked_stop`](Self::remove_asked_stop) does it. A panel can choose where the
+    /// question appears, so none of these rules may be left out (ADR 0105, "Cancelling, changing
+    /// and closing"):
+    ///
+    /// - The question says that the position is left without a stop. One shows at a time.
+    /// - Before it opens, the app ends what the user holds down with
+    ///   [`end_presses`](Self::end_presses), and takes a [`press_mark`](Self::press_mark).
+    /// - A press on Remove counts only if [`press_counts`](Self::press_counts) says so for that
+    ///   mark, and if it starts and ends on the button, which is never where the pointer was. From
+    ///   the keyboard it is ⌘ or Ctrl with Enter.
+    /// - Keep has the focus, and is what Enter and Escape do.
+    /// - It closes after a minute, and once the stop has changed or ended.
+    ///
+    /// [`carry_out_panel_orders`](Self::carry_out_panel_orders) has an example.
     ///
     /// # Errors
     ///
@@ -637,17 +658,24 @@ impl Host {
         broker: NodeId,
         stop: OrderName,
     ) -> Result<HandOrderRequest, HandOrderError> {
-        self.request_by_hand(broker, HandOrder::Cancel(stop), Stops::Remove)
+        let cancel = HandOrder::Cancel(stop);
+        self.request_by_hand(broker, cancel, Stops::Remove, RequestedBy::App)
     }
 
-    /// Asks `broker` for `order` as [`order_by_hand`](Self::order_by_hand) says, and does with a
-    /// stop what `stops` says.
+    /// Asks `broker` for `order` as [`order_by_hand`](Self::order_by_hand) says, in the name of the
+    /// user who asked `by` the app or a panel, and does with a stop what `stops` says. The orders
+    /// of the panels and those of the app don't take each other's places.
     pub(super) fn request_by_hand(
         &mut self,
         broker: NodeId,
         order: HandOrder,
         stops: Stops,
+        by: RequestedBy,
     ) -> Result<HandOrderRequest, HandOrderError> {
+        let (by_panel, asked) = match by {
+            RequestedBy::App => (false, self.hand_orders.wall()),
+            RequestedBy::Panel { asked } => (true, asked),
+        };
         let ports = BrokerPorts::of(&self.graph, broker)?;
         let hand_orders = &mut self.hand_orders;
         hand_orders.node_of(&self.graph, broker)?;
@@ -663,6 +691,7 @@ impl Host {
             order,
             line: &line,
             stops,
+            by_panel,
         };
         hand_orders.check(&self.graph, &ports, asks)?;
         // Only a cancel has a line.
@@ -682,11 +711,10 @@ impl Host {
                 }
                 return Ok(same);
             }
-        } else if waiting.count() >= MAX_WAITING {
+        } else if waiting.filter(|(_, own)| own.by_panel == by_panel).count() >= MAX_WAITING {
             return Err(HandOrderError::TooManyWaiting);
         }
         hand_orders.next += 1;
-        let asked = (hand_orders.clock)();
         hand_orders.requests.insert(
             next,
             Request {
@@ -698,6 +726,7 @@ impl Host {
                 cancels: Vec::new(),
                 closes_with: None,
                 stops,
+                by_panel,
                 asked,
                 first_step: None,
             },
@@ -773,6 +802,10 @@ impl Host {
             // A broker that failed in this step starts over.
             self.note_unanswered(broker);
         }
+    }
+
+    /// Forgets the oldest requests that no longer wait. The panels have to have heard of them.
+    pub(super) fn forget_hand_orders(&mut self) {
         self.hand_orders.forget_oldest();
     }
 
@@ -853,6 +886,7 @@ impl Host {
             order,
             line: &request.line,
             stops: request.stops,
+            by_panel: request.by_panel,
         };
         let checked = hand_orders.check(&self.graph, ports, asked);
         let ended = match (checked, order) {

@@ -19,6 +19,8 @@
 //!   and `positions` until then. In the account rests a buy by hand for 1 at 90, placed at 1 s with
 //!   id 0.
 //! - `slow`: the same as `paper`, but a market order rests until the next bar, and fills then.
+//! - `shared`: the same as `paper`, but others use the account too: whenever it starts over, except
+//!   for the first time, it holds one more, and what rests with a stop price closes all of it.
 //! - `open`: the same as `paper`, but it runs without bars too.
 //! - `live`: the same as `paper`, but its input for orders by hand asks for those of a live broker.
 //! - `greedy`: the same as `paper`, but its input for orders by hand asks for a column `margin`
@@ -94,6 +96,7 @@ enum BrokerKind {
     Mute,
     Keeper,
     Slow,
+    Shared,
     Open,
     Live,
     Greedy,
@@ -114,6 +117,8 @@ struct Broker {
     untold: Vec<News>,
     /// Whether it still has to read its account.
     unread: bool,
+    /// Whether a shared one has started before.
+    has_run: bool,
 }
 
 impl Broker {
@@ -232,6 +237,19 @@ impl Broker {
         });
     }
 
+    /// Takes in what others bought, and lets the stops close that too.
+    fn read_what_others_did(&mut self) {
+        if !mem::replace(&mut self.has_run, true) {
+            return;
+        }
+        self.position += 1.0;
+        for order in &mut self.resting {
+            if order.stop.is_some() {
+                order.quantity = -self.position;
+            }
+        }
+    }
+
     fn open_orders(&mut self) -> Result<Dataset, NodeError> {
         if !self.is_silent() {
             self.resting.sort_by_key(|order| (order.time, order.id));
@@ -340,6 +358,9 @@ impl Node for Broker {
         self.last = self.last.max(context.now());
         let now = self.last;
         let over = context.starting_over();
+        if over && self.kind == BrokerKind::Shared {
+            self.read_what_others_did();
+        }
         let has_read = self.unread && self.close >= 1000.0;
         if has_read {
             self.read_account();
@@ -555,6 +576,7 @@ fn broker(settings: &Settings) -> Result<Kind, String> {
         "mute" => BrokerKind::Mute,
         "keeper" => BrokerKind::Keeper,
         "slow" => BrokerKind::Slow,
+        "shared" => BrokerKind::Shared,
         "open" => BrokerKind::Open,
         "live" => BrokerKind::Live,
         "greedy" => BrokerKind::Greedy,
@@ -575,6 +597,7 @@ fn broker(settings: &Settings) -> Result<Kind, String> {
         told: Vec::new(),
         untold: Vec::new(),
         unread: kind == BrokerKind::Keeper,
+        has_run: false,
     }))
 }
 

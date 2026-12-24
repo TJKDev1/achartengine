@@ -1,30 +1,49 @@
 //! What panels request in the user's name, on its way to a broker, and what they hear of it
 //! (ADR 0105, "Asking").
 //!
-//! The app connects a panel to a broker. What the panel then requests waits here until the app
-//! takes it, which is also what carries it out, so no request goes out that the app hasn't heard
-//! of. A request that would take away a stop goes to the app as a question for the user instead.
+//! The user chooses a broker for a panel, and the app connects the two (`choice`). From then on a
+//! request goes this way:
 //!
-//! Only the app calls these, as with the orders it places itself. A test looks for calls from
-//! elsewhere in this crate.
+//! 1. The user presses in the panel, and the plugin requests an order while it handles the press.
+//!    `achart-host` lets one through for each press ([`Host::panel_input`]).
+//! 2. It waits in [`PanelRequests`] until the app carries it out
+//!    ([`Host::carry_out_panel_orders`]), so nothing goes out that the app hasn't heard of. If the
+//!    app doesn't within 10 seconds, or the connection ends first, the request ends here.
+//! 3. It becomes an order by hand like one of the app's own (`hand_orders`), and waits for the next
+//!    step in which the broker can take it. If it would take a stop away, it becomes a question for
+//!    the user first, and goes on with [`Host::remove_asked_stop`].
+//! 4. [`Host::step`] sends it, and tells the panel with each step what became of it, until the last
+//!    news.
+//!
+//! Only the app calls the functions that connect, carry out and answer, as with the orders it
+//! places itself. A test looks for calls from elsewhere in this crate.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::fmt;
 use std::mem;
-use std::rc::Rc;
 
-use achart_abi::orders::{OrderNews, OrderRequest, not_sent};
-use achart_core::{Graph, NodeDescription, NodeId};
+use achart_abi::orders::{OrderName, OrderNews, OrderRequest, not_sent};
+use achart_core::NodeId;
 use achart_draw::Rect;
-use achart_host::{Grants, HAND_ORDER_WAIT, OrderReply, RefusedOrders, RequestedOrder};
+use achart_host::{LogLevel, OrderReply, RefusedOrders, RequestedOrder};
 
 use super::Host;
-use super::hand_orders::{HandOrder, HandOrderError, HandOrderRequest, HandOrderState, Stops};
+use super::hand_orders::{
+    HandOrder, HandOrderError, HandOrderRequest, HandOrderState, RequestedBy, StopFacts, Stops,
+    is_too_old,
+};
 
+mod choice;
+
+pub(super) use choice::Connection;
+pub use choice::{BrokerChoice, PanelConnectError};
+
+/// How many orders of one panel may wait for a broker, so that a panel can't take the places of the
+/// others.
+const MAX_OF_PANEL: usize = 8;
 /// How many requests may wait for the app to take them, and how many questions may be open.
 const MAX_WAITING: usize = 64;
 
-/// What a panel requested, from [`Host::take_panel_orders`], and what the host did with it.
+/// What a panel requested, from [`Host::carry_out_panel_orders`], and what the host did with it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PanelOrder {
     /// The panel's node.
@@ -54,75 +73,25 @@ pub enum PanelOrderOutcome {
     /// [`Host::hand_order_state`] says what becomes of it.
     Requested(HandOrderRequest),
     /// Nothing yet. It would cancel a stop, or replace one by an order that protects the position
-    /// less, so the app asks the user, and gives the answer to [`Host::settle_stop`].
+    /// less, so the app asks the user, and gives the answer to [`Host::remove_asked_stop`] or
+    /// [`Host::keep_asked_stop`]. It may be a question that is open already.
     AsksAboutStop(StopQuestion),
     /// It asked nothing of the broker, for this reason.
     NotSent(HandOrderError),
 }
 
-/// A question about a stop that a panel's request raised, for [`Host::settle_stop`].
+/// A question about a stop that a panel's request raised. [`Host::carry_out_panel_orders`] shows
+/// how the app asks it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct StopQuestion(u64);
 
-/// How the question about a stop ended.
+/// Why a stop stays, for [`Host::keep_asked_stop`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StopAnswer {
-    /// The user chose Remove.
-    Remove,
-    /// The user kept the stop.
-    Keep,
-    /// The question closed by itself, as when nobody answered or the stop has changed or ended.
-    Closed,
-}
-
-/// Why a panel isn't connected to a broker, from [`Host::connect_panel_to_broker`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum PanelConnectError {
-    /// The node isn't a panel the graph holds.
-    NotAPanel,
-    /// The user hasn't granted the panel's plugin the `orders` permission.
-    NoPermission,
-    /// The broker can't get orders by hand.
-    Broker(HandOrderError),
-}
-
-impl fmt::Display for PanelConnectError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NotAPanel => f.write_str("the node isn't a panel of the graph"),
-            Self::NoPermission => f.write_str("the plugin wasn't granted the orders permission"),
-            Self::Broker(error) => write!(f, "the broker can't get the panel's orders: {error}"),
-        }
-    }
-}
-
-impl std::error::Error for PanelConnectError {}
-
-/// A panel's connection to a broker, which the panel's instance holds.
-#[derive(Clone, Debug)]
-pub(super) struct Connection {
-    /// Its own, so a request made with one connection never goes out by another.
-    pub(super) number: u64,
-    broker: NodeId,
-    /// The broker as it was. After an edit, the node may trade another account or market.
-    described: Rc<NodeDescription>,
-}
-
-impl Connection {
-    /// Whether the broker is as it was.
-    pub(super) fn holds(&self, graph: &Graph) -> bool {
-        graph.description(self.broker) == Some(&*self.described)
-    }
-
-    /// Why what was requested with it isn't sent, now that it ended.
-    fn ended(&self, graph: &Graph) -> HandOrderError {
-        if self.holds(graph) {
-            HandOrderError::Disconnected
-        } else {
-            HandOrderError::BrokerChanged
-        }
-    }
+pub enum StopKept {
+    /// The user chose Keep.
+    ByUser,
+    /// The question closed by itself, as when nobody answered.
+    NotAnswered,
 }
 
 /// What the host keeps of the panels' requests.
@@ -132,12 +101,14 @@ pub(super) struct PanelRequests {
     /// another workspace opens.
     next_connection: u64,
     next_question: u64,
-    /// What the app hasn't taken yet, with the wall clock's time when it came.
+    /// What the app hasn't carried out yet, with the wall clock's time when it came.
     arrived: VecDeque<(Asked, i64)>,
     followed: Vec<Followed>,
-    questions: BTreeMap<StopQuestion, Asked>,
-    /// Questions that came up after the app took the request, for its next take.
+    questions: BTreeMap<StopQuestion, OpenQuestion>,
+    /// Questions that came up after the app carried the request out, for its next call.
     late_questions: Vec<PanelOrder>,
+    /// The connections whose panel's log says that the app doesn't take the requests.
+    logged: BTreeSet<u64>,
 }
 
 /// A panel's request, and where it hears of it.
@@ -149,6 +120,17 @@ struct Asked {
     request: OrderRequest,
     anchor: Option<Rect>,
     reply: OrderReply,
+}
+
+/// A question about a stop that wants an answer.
+#[derive(Debug)]
+struct OpenQuestion {
+    /// Those who asked for the same. The answer goes to all of them.
+    asked: Vec<Asked>,
+    request: OrderRequest,
+    broker: NodeId,
+    /// The stop as it was when the question opened. The user's answer is about that.
+    facts: StopFacts,
 }
 
 /// A request the host has made of the broker for a panel.
@@ -174,6 +156,11 @@ impl Asked {
         }
     }
 
+    /// Whether it came at `came` and is too old to be sent at `now`. A cancel never is.
+    fn is_late(&self, came: i64, now: i64) -> bool {
+        !matches!(self.request, OrderRequest::Cancel(_)) && is_too_old(came, now)
+    }
+
     fn not_sent(&self, error: HandOrderError) {
         self.reply.tell(OrderNews::NotSent(word_for(error).into()));
     }
@@ -186,16 +173,27 @@ impl PanelRequests {
         self.followed.clear();
         self.questions.clear();
         self.late_questions.clear();
+        self.logged.clear();
     }
 
-    /// Takes in what the panel `panel` of the plugin `plugin` requested with `connection`.
+    /// The number for another connection.
+    fn number_connection(&mut self) -> u64 {
+        let number = self.next_connection;
+        self.next_connection += 1;
+        number
+    }
+
+    /// Takes in what the panel `panel` of the plugin `plugin` requested with `connection`, and
+    /// returns how many of the requests it refused because too many wait.
+    #[must_use]
     pub(super) fn arrive(
         &mut self,
         (panel, plugin): (NodeId, &str),
         connection: &Connection,
         requested: Vec<RequestedOrder>,
         now: i64,
-    ) {
+    ) -> u64 {
+        let mut refused = 0;
         for requested in requested {
             let asked = Asked {
                 panel,
@@ -209,125 +207,227 @@ impl PanelRequests {
                 self.arrived.push_back((asked, now));
             } else {
                 asked.not_sent(HandOrderError::TooManyWaiting);
+                refused += 1;
             }
         }
+        refused
     }
 
-    /// Opens the question whether `asked` may take the stop away.
-    fn ask(&mut self, asked: Asked) -> PanelOrderOutcome {
-        if self.questions.len() >= MAX_WAITING {
+    /// How many new orders, changes and closes of `panel` wait for a broker.
+    fn waiting_of(&self, panel: NodeId) -> usize {
+        let waits = |one: &&Followed| {
+            one.asked.panel == panel
+                && one.told == HandOrderState::Waiting
+                && !matches!(one.asked.request, OrderRequest::Cancel(_))
+        };
+        self.followed.iter().filter(waits).count()
+    }
+
+    /// Opens the question whether `asked` may take the stop of `facts` away, or lets `asked` join
+    /// the one that is open about the same.
+    fn ask(&mut self, asked: Asked, facts: StopFacts) -> PanelOrderOutcome {
+        let broker = asked.connection.broker;
+        let same = self.questions.iter_mut().find(|(_, open)| {
+            open.broker == broker && open.request == asked.request && open.facts == facts
+        });
+        if let Some((&question, open)) = same {
+            asked.reply.tell(OrderNews::Asking);
+            open.asked.push(asked);
+            return PanelOrderOutcome::AsksAboutStop(question);
+        }
+        let is_taken = self.questions.values().any(|open| {
+            let of_panel = open.asked.iter().any(|other| other.panel == asked.panel);
+            let of_order = open.broker == broker && names(open.request) == names(asked.request);
+            of_panel || of_order
+        });
+        if is_taken || self.questions.len() >= MAX_WAITING {
             asked.not_sent(HandOrderError::TooManyWaiting);
             return PanelOrderOutcome::NotSent(HandOrderError::TooManyWaiting);
         }
         let question = StopQuestion(self.next_question);
         self.next_question += 1;
         asked.reply.tell(OrderNews::Asking);
-        self.questions.insert(question, asked);
+        let open = OpenQuestion {
+            request: asked.request,
+            broker,
+            asked: vec![asked],
+            facts,
+        };
+        self.questions.insert(question, open);
         PanelOrderOutcome::AsksAboutStop(question)
     }
 }
 
+/// The resting order that `request` is about.
+fn names(request: OrderRequest) -> Option<OrderName> {
+    match request {
+        OrderRequest::Cancel(order) | OrderRequest::Replace { order, .. } => Some(order),
+        OrderRequest::Place(_) | OrderRequest::Close => None,
+    }
+}
+
+/// `request` as the app would ask for it.
+fn by_hand(request: OrderRequest) -> HandOrder {
+    match request {
+        OrderRequest::Place(order) => HandOrder::Place(order),
+        OrderRequest::Replace { order, with } => HandOrder::Replace { order, with },
+        OrderRequest::Cancel(order) => HandOrder::Cancel(order),
+        OrderRequest::Close => HandOrder::Close,
+    }
+}
+
 impl Host {
-    /// Connects the panel `panel` to `broker`, so that what the user presses in it can order there
-    /// (ADR 0105), or to none. Returns whether that changed anything. The windows then have to draw
-    /// again, since the panel may show whether it can order.
-    ///
-    /// Only the app calls this, for a choice the user made in the app's own controls and never
-    /// because a plugin says so. A panel isn't connected at first. It has one broker at most, and
-    /// one broker can have many panels.
-    ///
-    /// The connection is no edit of the graph: it makes no undo step, isn't saved with the
-    /// workspace, and the panel doesn't start over. So the app remembers the user's choice itself,
-    /// and calls this for each panel in
-    /// [`before_step`](crate::MultiWindowApp::before_step). That costs next to nothing, and the
-    /// broker the panel has already changes nothing: a press goes on, and what waits stays. The app
-    /// has to call it that often, since a connection ends by itself
-    ///
-    /// - when the panel's instance is built again, as after an undo, a restart, a reload, or a
-    ///   change of its settings or permissions;
-    /// - when the broker is removed or its settings change, which may give it another account or
-    ///   market. Check that it is still the one the user chose;
-    /// - when another workspace opens.
-    ///
-    /// Disconnect every panel when the app locks, and a panel whose requests the user blocks. Once
-    /// a panel is disconnected or connected to another broker, no order it requested goes out any
-    /// more: not what waits for the app, nor a new order, a change or a close that still waits for
-    /// the broker. A cancel the broker was asked for goes on, since the user wanted the order gone.
-    /// Open questions about a stop are over.
-    ///
-    /// # Errors
-    ///
-    /// The [`PanelConnectError`] that says why it can't be connected. It is then connected to no
-    /// broker.
-    pub fn connect_panel_to_broker(
-        &mut self,
-        panel: NodeId,
-        broker: Option<NodeId>,
-    ) -> Result<bool, PanelConnectError> {
-        let linked = self.links.get_mut(&panel);
-        let hosted = linked
-            .filter(|linked| linked.is_alive())
-            .and_then(|linked| linked.panel.as_mut())
-            .ok_or(PanelConnectError::NotAPanel)?;
-        let has = hosted.connection();
-        if let (Some(has), Some(broker)) = (has, broker)
-            && has.broker == broker
-            && has.holds(&self.graph)
-        {
-            return Ok(false);
-        }
-        let mut changed = hosted.connect(None);
-        let mut connected = Ok(());
-        if let Some(broker) = broker {
-            let loaded = self.plugins.get(hosted.plugin());
-            let may_order = loaded.is_some_and(|loaded| {
-                let grants = Grants::new(&loaded.manifest, &loaded.approved);
-                grants.orders().is_some()
-            });
-            connected = if may_order {
-                let takes = self.hand_orders.reach(&self.graph, broker);
-                takes.map_err(PanelConnectError::Broker)
-            } else {
-                Err(PanelConnectError::NoPermission)
-            };
-            if connected.is_ok()
-                && let Some(described) = self.graph.description(broker)
-            {
-                let number = self.panel_requests.next_connection;
-                self.panel_requests.next_connection += 1;
-                changed |= hosted.connect(Some(Connection {
-                    number,
-                    broker,
-                    described: Rc::new(described.clone()),
-                }));
-            }
-        }
-        // Last, so what the old connection had is over before the app does anything else.
-        self.end_panel_connections();
-        connected.map(|()| changed)
-    }
-
-    /// The broker the panel `panel` is connected to, if it is to one.
-    #[must_use]
-    pub fn panel_broker(&self, panel: NodeId) -> Option<NodeId> {
-        let connection = self.hosted(panel)?.connection()?;
-        connection.holds(&self.graph).then_some(connection.broker)
-    }
-
     /// Carries out what the panels have requested since the last call, oldest first, and returns
     /// what the host did with each request. The next [`step`](Self::step) sends the orders.
     ///
     /// Call it in [`delivered`](crate::MultiWindowApp::delivered), which runs after each input and
-    /// each step: no request goes out before the app has taken it, and a step can bring a question,
-    /// if an order became a stop while its cancel waited. One that waits for longer than 10 seconds
-    /// isn't sent, except a cancel. For each, show the user what was done and which panel asked,
-    /// with a control that disconnects the panel. Each one belongs to a press of the user's, but the
-    /// plugin alone chose what it says.
+    /// each step: no request goes out before this, and a step can bring a question, if an order
+    /// became a stop while its cancel waited. For each, show the user what was done and which panel
+    /// asked, with a control that disconnects the panel. Each one belongs to a press of the user's,
+    /// but the plugin alone chose what it says. The panel hears by itself what becomes of it.
     ///
-    /// The panel hears by itself what becomes of its request.
+    /// A request that waits here for longer than 10 seconds isn't sent, except a cancel. If the app
+    /// never calls this, a step ends it, and the plugin's log says so. What a panel requested with
+    /// a connection that has ended isn't among these any more.
+    ///
+    /// # Questions about a stop
+    ///
+    /// For [`PanelOrderOutcome::AsksAboutStop`] the app asks the user whether the stop may go, by
+    /// the rules of [`remove_stop`](Self::remove_stop), and shows one question at a time. If
+    /// another comes while one is on the screen, it waits its turn, and closes unanswered if a
+    /// minute goes by first. The same question can come more than once, when the user asks again or
+    /// in another panel: it is still one, and its answer goes to all who asked.
+    ///
+    /// ```
+    /// use std::time::Duration;
+    ///
+    /// use achart_core::NodeId;
+    /// use achart_desktop::{
+    ///     BrokerChoice, Host, PanelAnchor, PanelOrder, PanelOrderOutcome, PressMark, StopKept,
+    ///     StopQuestion, Windows,
+    /// };
+    ///
+    /// struct Trading {
+    ///     /// What the user chose, one for each panel. The app locks by clearing it.
+    ///     chosen: Vec<BrokerChoice>,
+    ///     question: Option<Question>,
+    ///     /// Those that wait until the first is answered.
+    ///     later: Vec<PanelOrder>,
+    /// }
+    ///
+    /// /// A question on the screen.
+    /// struct Question {
+    ///     id: StopQuestion,
+    ///     /// Where the panel was when it opened. It stays there, whatever the panel does.
+    ///     at: PanelAnchor,
+    ///     /// From when it opened. Take another when it moves or says something new.
+    ///     mark: PressMark,
+    ///     opened: Duration,
+    /// }
+    ///
+    /// /// What the app's own code says that the user did with the question on the screen. The
+    /// /// buttons and keys follow the rules of `remove_stop`.
+    /// enum Answer {
+    ///     Remove,
+    ///     Keep,
+    /// }
+    ///
+    /// impl Trading {
+    ///     /// The user picked a broker for a panel, in a menu of the app's own.
+    ///     fn picked(&mut self, host: &Host, panel: NodeId, broker: NodeId) {
+    ///         self.chosen.retain(|choice| choice.panel() != panel);
+    ///         match host.choose_broker(panel, broker) {
+    ///             Ok(choice) => self.chosen.push(choice),
+    ///             Err(error) => show(&error.to_string()),
+    ///         }
+    ///     }
+    ///
+    ///     /// In `before_step`. `now` is a clock that never goes back.
+    ///     fn before_step(&mut self, host: &mut Host, windows: &Windows, now: Duration) {
+    ///         self.chosen.retain(|choice| match host.connect_panel_to_broker(choice) {
+    ///             Ok(_) => true,
+    ///             // The user has to choose again.
+    ///             Err(error) => {
+    ///                 show(&error.to_string());
+    ///                 false
+    ///             }
+    ///         });
+    ///         if let Some(asked) = &self.question {
+    ///             let is_old = now.saturating_sub(asked.opened) > Duration::from_secs(60);
+    ///             if is_old {
+    ///                 let _ = host.keep_asked_stop(asked.id, StopKept::NotAnswered);
+    ///             }
+    ///             // Also once the stop has changed or ended.
+    ///             if !host.is_stop_question_open(asked.id) {
+    ///                 self.question = None;
+    ///             }
+    ///         }
+    ///         self.ask_next(host, windows, now);
+    ///     }
+    ///
+    ///     /// In `delivered`, after each input and each step.
+    ///     fn delivered(&mut self, host: &mut Host, windows: &Windows, now: Duration) {
+    ///         for order in host.carry_out_panel_orders() {
+    ///             match order.outcome {
+    ///                 PanelOrderOutcome::Requested(_) => show("The panel orders"),
+    ///                 PanelOrderOutcome::NotSent(why) => show(&why.to_string()),
+    ///                 PanelOrderOutcome::AsksAboutStop(_) => self.later.push(order),
+    ///             }
+    ///         }
+    ///         self.ask_next(host, windows, now);
+    ///     }
+    ///
+    ///     fn ask_next(&mut self, host: &mut Host, windows: &Windows, now: Duration) {
+    ///         while self.question.is_none() && !self.later.is_empty() {
+    ///             let order = self.later.remove(0);
+    ///             let PanelOrderOutcome::AsksAboutStop(id) = order.outcome else {
+    ///                 continue;
+    ///             };
+    ///             let Some(at) = windows.panel_anchor(&order) else {
+    ///                 // No window shows the panel any more.
+    ///                 let _ = host.keep_asked_stop(id, StopKept::NotAnswered);
+    ///                 continue;
+    ///             };
+    ///             if host.is_stop_question_open(id) {
+    ///                 // Nothing the user holds down now is meant for the question.
+    ///                 host.end_presses();
+    ///                 let mark = host.press_mark();
+    ///                 self.question = Some(Question { id, at, mark, opened: now });
+    ///             }
+    ///         }
+    ///     }
+    ///
+    ///     /// In `input`, while a question shows.
+    ///     fn answered(&mut self, host: &mut Host, answer: Answer) {
+    ///         let Some(asked) = &self.question else {
+    ///             return;
+    ///         };
+    ///         match answer {
+    ///             // The user pressed too soon to have read it, so it stays.
+    ///             Answer::Remove if !host.press_counts(asked.mark) => return,
+    ///             Answer::Remove => {
+    ///                 if let Err(why) = host.remove_asked_stop(asked.id) {
+    ///                     show(&why.to_string());
+    ///                 }
+    ///             }
+    ///             Answer::Keep => {
+    ///                 let _ = host.keep_asked_stop(asked.id, StopKept::ByUser);
+    ///             }
+    ///         }
+    ///         self.question = None;
+    ///     }
+    /// }
+    ///
+    /// fn show(text: &str) {
+    ///     println!("{text}");
+    /// }
+    /// # let _ = (Trading::picked, Trading::before_step, Trading::delivered, Trading::answered);
+    /// # let _ = |asked: Question| asked.at;
+    /// # let _ = [Answer::Remove, Answer::Keep];
+    /// ```
     #[must_use = "the app has to show what was done, and ask about a stop"]
-    pub fn take_panel_orders(&mut self) -> Vec<PanelOrder> {
-        self.end_panel_connections();
+    pub fn carry_out_panel_orders(&mut self) -> Vec<PanelOrder> {
+        self.end_panel_requests();
         let requests = &mut self.panel_requests;
         let mut orders = mem::take(&mut requests.late_questions);
         orders.retain(|order| match order.outcome {
@@ -344,82 +444,116 @@ impl Host {
 
     /// Takes how many requests for an order the host has refused the panel `panel` since the last
     /// call, and why the latest, or `None` if it refused none.
-    /// [`take_panel_orders`](Self::take_panel_orders) has none of them.
+    /// [`carry_out_panel_orders`](Self::carry_out_panel_orders) has none of them.
     ///
     /// After [`OrderRefusal::WindowNotInFront`](achart_host::OrderRefusal::WindowNotInFront), ask
     /// [`presses_in`](Self::presses_in) whether presses count in the panel's window at all, and
     /// tell the user if none does.
     #[must_use]
     pub fn take_refused_panel_orders(&mut self, panel: NodeId) -> Option<RefusedOrders> {
-        self.hosted(panel)?.take_refused_orders()
+        self.hosted_mut(panel)?.take_refused_orders()
     }
 
-    /// Settles `question` with what the user said, and returns the request if the host now asks the
-    /// broker for what the panel wanted.
+    /// Carries out the request that `question` is about, which takes the stop away: it cancels the
+    /// stop, or replaces it by the order the panel asked for, in one step. Every panel that asked
+    /// hears what becomes of it.
     ///
-    /// Only call it with [`StopAnswer::Remove`] after the user chose that in a question the app's
-    /// own code drew, by the rules in [`remove_stop`](Self::remove_stop). Where it is drawn comes
-    /// from [`Windows::panel_anchor`](crate::Windows::panel_anchor). The panel hears that the stop
-    /// was kept, or that nobody answered, and never where the question was.
+    /// Only call this after the user chose Remove in a question that the app's own code drew, by
+    /// the rules of [`remove_stop`](Self::remove_stop), and never because a plugin says so.
+    /// [`carry_out_panel_orders`](Self::carry_out_panel_orders) shows the way there.
     ///
     /// # Errors
     ///
-    /// [`HandOrderError::QuestionOver`] if it isn't [open](Self::is_stop_question_open), and for
-    /// [`StopAnswer::Remove`] those of [`order_by_hand`](Self::order_by_hand). The stop is then
-    /// still there, unless it had ended before.
-    pub fn settle_stop(
+    /// [`HandOrderError::QuestionOver`] if it isn't [open](Self::is_stop_question_open) any more,
+    /// and those of [`order_by_hand`](Self::order_by_hand). The stop is then still there, unless it
+    /// had ended before, and the question is over.
+    pub fn remove_asked_stop(
         &mut self,
         question: StopQuestion,
-        answer: StopAnswer,
-    ) -> Result<Option<HandOrderRequest>, HandOrderError> {
-        self.end_panel_connections();
-        let open = self.panel_requests.questions.remove(&question);
-        let asked = open.ok_or(HandOrderError::QuestionOver)?;
-        let word = match answer {
-            StopAnswer::Remove => {
-                return match self.request_for_panel(&asked, Stops::Remove) {
-                    Ok(order) => {
-                        self.follow(asked, order);
-                        Ok(Some(order))
-                    }
-                    Err(error) => {
-                        asked.not_sent(error);
-                        Err(error)
-                    }
-                };
+    ) -> Result<HandOrderRequest, HandOrderError> {
+        let open = self.close_question(question)?;
+        let now = self.hand_orders.wall();
+        let order = by_hand(open.request);
+        let by = RequestedBy::Panel { asked: now };
+        let requested = self.request_by_hand(open.broker, order, Stops::Remove, by);
+        for asked in open.asked {
+            match requested {
+                Ok(order) => self.follow(asked, order),
+                Err(error) => asked.not_sent(error),
             }
-            StopAnswer::Keep => not_sent::KEPT,
-            StopAnswer::Closed => not_sent::NOT_ANSWERED,
-        };
-        asked.reply.tell(OrderNews::NotSent(word.into()));
-        Ok(None)
+        }
+        requested
     }
 
-    /// Whether `question` still wants an answer. It is over once it is
-    /// [settled](Self::settle_stop) or the panel's connection to the broker has ended, so take its
-    /// screen away then.
+    /// Ends `question` and leaves the stop as it is. Every panel that asked hears that it was kept,
+    /// or that nobody answered, as `kept` says.
+    ///
+    /// # Errors
+    ///
+    /// [`HandOrderError::QuestionOver`] if it isn't [open](Self::is_stop_question_open) any more.
+    pub fn keep_asked_stop(
+        &mut self,
+        question: StopQuestion,
+        kept: StopKept,
+    ) -> Result<(), HandOrderError> {
+        let open = self.close_question(question)?;
+        let word = match kept {
+            StopKept::ByUser => not_sent::KEPT,
+            StopKept::NotAnswered => not_sent::NOT_ANSWERED,
+        };
+        for asked in open.asked {
+            asked.reply.tell(OrderNews::NotSent(word.into()));
+        }
+        Ok(())
+    }
+
+    /// Whether `question` still wants an answer. Take it off the screen once it doesn't. It is over
+    ///
+    /// - when it was answered;
+    /// - when the stop has changed or ended, or for a change of the stop, when so much more or less
+    ///   is held that another size would protect it. The user was asked about something else then;
+    /// - when no panel that asked is still connected to the broker.
     #[must_use]
     pub fn is_stop_question_open(&self, question: StopQuestion) -> bool {
-        let asked = self.panel_requests.questions.get(&question);
-        asked.is_some_and(|asked| self.is_connected(asked))
+        let open = self.panel_requests.questions.get(&question);
+        open.is_some_and(|open| {
+            self.is_as_asked(open) && open.asked.iter().any(|asked| self.is_connected(asked))
+        })
+    }
+
+    /// Takes `question` out if it is still open.
+    fn close_question(&mut self, question: StopQuestion) -> Result<OpenQuestion, HandOrderError> {
+        self.end_panel_requests();
+        let open = self.panel_requests.questions.remove(&question);
+        open.ok_or(HandOrderError::QuestionOver)
+    }
+
+    /// Whether the stop that `open` is about is as it was when the question opened. While the
+    /// broker says nothing, as when it starts over, nobody knows, so the question stays.
+    fn is_as_asked(&self, open: &OpenQuestion) -> bool {
+        let hand_orders = &self.hand_orders;
+        match hand_orders.stop_facts(&self.graph, open.broker, by_hand(open.request)) {
+            Ok(facts) => facts == open.facts,
+            Err(error) => error == HandOrderError::NotReady,
+        }
     }
 
     /// Asks the broker for what `asked` wants, which came at `came`.
     fn carry_out(&mut self, asked: Asked, came: i64) -> PanelOrder {
-        let after_unknown = self.has_unknown_hand_order(asked.connection.broker);
-        let waited = self.hand_orders.wall().saturating_sub(came);
-        let is_late = waited > i64::try_from(HAND_ORDER_WAIT).unwrap_or(i64::MAX);
-        let requested = if !self.is_connected(&asked) {
-            Err(asked.connection.ended(&self.graph))
-        } else if is_late && !matches!(asked.request, OrderRequest::Cancel(_)) {
+        let broker = asked.connection.broker;
+        let after_unknown = self.has_unknown_hand_order(broker);
+        let is_cancel = matches!(asked.request, OrderRequest::Cancel(_));
+        let requested = if asked.is_late(came, self.hand_orders.wall()) {
             Err(HandOrderError::TooLate)
+        } else if !is_cancel && self.panel_requests.waiting_of(asked.panel) >= MAX_OF_PANEL {
+            Err(HandOrderError::TooManyWaiting)
         } else {
-            self.request_for_panel(&asked, Stops::Keep)
+            // It waits for the broker only for as long as if the app had been there at once.
+            let by = RequestedBy::Panel { asked: came };
+            self.request_by_hand(broker, by_hand(asked.request), Stops::Keep, by)
         };
         match requested {
             Ok(order) => {
-                // It waits for the broker only for as long as if the app had taken it at once.
-                self.hand_orders.asked_at(order, came);
                 let taken = asked.order(PanelOrderOutcome::Requested(order), after_unknown);
                 self.follow(asked, order);
                 taken
@@ -435,27 +569,21 @@ impl Host {
     }
 
     fn ask_about_stop(&mut self, asked: Asked, after_unknown: bool) -> PanelOrder {
-        // The outcome is known only once the question is kept.
-        let mut order = asked.order(
-            PanelOrderOutcome::NotSent(HandOrderError::TooManyWaiting),
-            after_unknown,
-        );
-        order.outcome = self.panel_requests.ask(asked);
-        order
-    }
-
-    fn request_for_panel(
-        &mut self,
-        asked: &Asked,
-        stops: Stops,
-    ) -> Result<HandOrderRequest, HandOrderError> {
-        let order = match asked.request {
-            OrderRequest::Place(order) => HandOrder::Place(order),
-            OrderRequest::Replace { order, with } => HandOrder::Replace { order, with },
-            OrderRequest::Cancel(order) => HandOrder::Cancel(order),
-            OrderRequest::Close => HandOrder::Close,
-        };
-        self.request_by_hand(asked.connection.broker, order, stops)
+        let order = |outcome| asked.order(outcome, after_unknown);
+        let broker = asked.connection.broker;
+        let hand_orders = &self.hand_orders;
+        match hand_orders.stop_facts(&self.graph, broker, by_hand(asked.request)) {
+            Ok(facts) => {
+                // The outcome is known only once the question is kept.
+                let mut order = order(PanelOrderOutcome::NotSent(HandOrderError::TooManyWaiting));
+                order.outcome = self.panel_requests.ask(asked, facts);
+                order
+            }
+            Err(error) => {
+                asked.not_sent(error);
+                order(PanelOrderOutcome::NotSent(error))
+            }
+        }
     }
 
     /// Tells the panel of `asked` from now on what becomes of `order`.
@@ -477,9 +605,9 @@ impl Host {
         })
     }
 
-    /// Ends the connections whose broker isn't what it was, and everything that was requested with
-    /// a connection that has ended.
-    pub(super) fn end_panel_connections(&mut self) {
+    /// Ends the connections whose broker isn't what it was, everything that was requested with a
+    /// connection that has ended, and the questions about a stop that has changed.
+    pub(super) fn end_panel_requests(&mut self) {
         let mut live = BTreeSet::new();
         for linked in self.links.values_mut().filter(|linked| linked.is_alive()) {
             let Some(hosted) = &mut linked.panel else {
@@ -495,20 +623,62 @@ impl Host {
                 None => {}
             }
         }
-        let has_ended = |asked: &Asked| !live.contains(&asked.connection.number);
+        let graph = &self.graph;
+        let stays = |asked: &Asked| {
+            let is_live = live.contains(&asked.connection.number);
+            if !is_live {
+                asked.not_sent(asked.connection.ended(graph));
+            }
+            is_live
+        };
         let requests = &mut self.panel_requests;
-        for followed in requests.followed.iter().filter(|one| has_ended(&one.asked)) {
-            if !matches!(followed.asked.request, OrderRequest::Cancel(_)) {
-                let why = followed.asked.connection.ended(&self.graph);
-                self.hand_orders.end_waiting(followed.order, why);
+        requests.arrived.retain(|(asked, _)| stays(asked));
+        for open in requests.questions.values_mut() {
+            open.asked.retain(stays);
+        }
+        for Followed { asked, order, .. } in &requests.followed {
+            let is_live = live.contains(&asked.connection.number);
+            if !is_live && !matches!(asked.request, OrderRequest::Cancel(_)) {
+                self.hand_orders
+                    .end_waiting(*order, asked.connection.ended(graph));
             }
         }
-        requests.questions.retain(|_, asked| {
-            let is_over = has_ended(asked);
-            if is_over {
-                asked.not_sent(asked.connection.ended(&self.graph));
+        for (question, open) in mem::take(&mut self.panel_requests.questions) {
+            if self.is_as_asked(&open) {
+                if !open.asked.is_empty() {
+                    self.panel_requests.questions.insert(question, open);
+                }
+            } else {
+                for asked in open.asked {
+                    asked.not_sent(HandOrderError::QuestionOver);
+                }
             }
-            !is_over
+        }
+    }
+
+    /// Ends the requests the app hasn't carried out in time, so no panel waits for good at an app
+    /// that carries none out. Each leaves the queue as its panel hears that it is late, so it can't
+    /// be carried out any more.
+    pub(super) fn end_untaken(&mut self) {
+        let now = self.hand_orders.wall();
+        let PanelRequests {
+            arrived, logged, ..
+        } = &mut self.panel_requests;
+        arrived.retain(|(asked, came)| {
+            let is_late = asked.is_late(*came, now);
+            if is_late {
+                asked.not_sent(HandOrderError::TooLate);
+                if logged.insert(asked.connection.number) {
+                    let logs = self.logs.written_by(&asked.plugin);
+                    logs.write(
+                        LogLevel::Warn,
+                        "the app left the panel's request for an order for 10 seconds, so it \
+                         wasn't sent: the app has to call Host::carry_out_panel_orders after each \
+                         input",
+                    );
+                }
+            }
+            !is_late
         });
     }
 
@@ -533,16 +703,7 @@ impl Host {
                 HandOrderState::NotSent(
                     HandOrderError::CancelsStop | HandOrderError::ReplacesStop,
                 ) => {
-                    // The order became a stop while the request waited for the broker.
-                    if !self.is_connected(&followed.asked) {
-                        let why = followed.asked.connection.ended(&self.graph);
-                        followed.asked.not_sent(why);
-                        continue;
-                    }
-                    let broker = followed.asked.connection.broker;
-                    let after_unknown = self.has_unknown_hand_order(broker);
-                    let order = self.ask_about_stop(followed.asked, after_unknown);
-                    self.panel_requests.late_questions.push(order);
+                    self.ask_late(followed.asked);
                     continue;
                 }
                 HandOrderState::NotSent(error) => OrderNews::NotSent(word_for(error).into()),
@@ -556,12 +717,25 @@ impl Host {
             }
         }
     }
+
+    /// Asks about the stop that the order of `asked` became while the request waited for the
+    /// broker. The app gets the question with its next call.
+    fn ask_late(&mut self, asked: Asked) {
+        let _woke = self.graph.wake(asked.panel);
+        if !self.is_connected(&asked) {
+            asked.not_sent(asked.connection.ended(&self.graph));
+            return;
+        }
+        let after_unknown = self.has_unknown_hand_order(asked.connection.broker);
+        let order = self.ask_about_stop(asked, after_unknown);
+        self.panel_requests.late_questions.push(order);
+    }
 }
 
 /// The word a panel hears for `error`.
 fn word_for(error: HandOrderError) -> &'static str {
     match error {
-        HandOrderError::Disconnected => not_sent::NOT_CONNECTED,
+        HandOrderError::PanelDisconnected => not_sent::NOT_CONNECTED,
         HandOrderError::NoSuchBroker
         | HandOrderError::BrokerGone
         | HandOrderError::BrokerChanged => not_sent::BROKER_CHANGED,

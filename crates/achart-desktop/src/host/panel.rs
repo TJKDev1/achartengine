@@ -14,7 +14,8 @@ use achart_core::{Licence, NodeDescription, NodeId, Owner, WindowId};
 use achart_draw::text::{Boundary, Measure, Metrics, Run};
 use achart_draw::theme::Theme;
 use achart_host::{
-    HostServices, LogLevel, Logs, Meter, PanelCallError, PluginError, PluginPanel, RefusedOrders,
+    HostServices, LogLevel, Logs, Meter, OrderRefusal, PanelCallError, PluginError, PluginPanel,
+    RefusedOrders,
 };
 use achart_host_wasmtime::WasmtimePlugin;
 
@@ -76,6 +77,9 @@ pub(crate) struct HostedPanel {
     late_views: LateViews,
     /// Its connection to a broker, while it has one.
     connection: Option<Connection>,
+    /// How many of its requests the host refused because too many waited for the app, since
+    /// somebody asked.
+    over_limit: u64,
 }
 
 impl HostedPanel {
@@ -105,8 +109,16 @@ impl HostedPanel {
     }
 
     /// Takes how often the host refused the panel a request for an order.
-    pub(super) fn take_refused_orders(&self) -> Option<RefusedOrders> {
-        self.panel.take_refused_orders()
+    pub(super) fn take_refused_orders(&mut self) -> Option<RefusedOrders> {
+        let refused = self.panel.take_refused_orders();
+        let over_limit = std::mem::take(&mut self.over_limit);
+        if over_limit == 0 {
+            return refused;
+        }
+        Some(RefusedOrders {
+            times: refused.map_or(0, |refused| refused.times) + over_limit,
+            latest: OrderRefusal::TooManyWaiting,
+        })
     }
 
     /// The panel's side of the plugin, for what it requests in the user's name.
@@ -136,6 +148,7 @@ impl HostedPanel {
             watched: false,
             late_views: LateViews::default(),
             connection: None,
+            over_limit: 0,
         }
     }
 }
@@ -551,6 +564,11 @@ impl Host {
         linked.panel.as_ref()
     }
 
+    pub(super) fn hosted_mut(&mut self, node: NodeId) -> Option<&mut HostedPanel> {
+        let linked = self.links.get_mut(&node);
+        linked.filter(|linked| linked.is_alive())?.panel.as_mut()
+    }
+
     /// Sends `event` to the panel `node`, in its pixels, and returns its answer. An answer with
     /// redraw makes the next frame ask for a View, and one with wake wakes the node for the
     /// next step. An error answer, or a failure, counts as an event the panel didn't use, and a
@@ -558,7 +576,7 @@ impl Host {
     ///
     /// The panel can request an order only if the user meant the press of the input handled now for
     /// the panel's window, and only while its connection to a broker holds. What it requests waits
-    /// for [`take_panel_orders`](Self::take_panel_orders).
+    /// for [`carry_out_panel_orders`](Self::carry_out_panel_orders).
     pub(crate) fn panel_input(&mut self, node: NodeId, event: Event) -> Option<Handled> {
         let counts = matches!(
             self.graph.owner(node),
@@ -600,7 +618,8 @@ impl Host {
             let requested = hosted.panel.take_orders();
             let now = self.hand_orders.wall();
             let from = (node, hosted.plugin.as_str());
-            self.panel_requests.arrive(from, connection, requested, now);
+            let refused = (self.panel_requests).arrive(from, connection, requested, now);
+            hosted.over_limit += refused;
         }
         if handled.redraw {
             hosted.cache.invalidate();

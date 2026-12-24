@@ -190,10 +190,22 @@ pub(crate) fn change_market(host: &mut Host, broker: NodeId) {
         .unwrap();
 }
 
-/// Ends the waiting `request` as if the order it cancels had become a stop.
-pub(crate) fn refuse_for_a_stop(host: &mut Host, request: HandOrderRequest) {
-    let hand_orders = &mut host.hand_orders;
-    hand_orders.end_waiting(request, HandOrderError::CancelsStop);
+/// Builds the source `bars`, whose close is `close`, again with `settings`.
+pub(crate) fn rebuild_bars(
+    host: &mut Host,
+    (bars, close): (NodeId, &Rc<Cell<f64>>),
+    settings: Vec<u8>,
+) {
+    let next = NodeDescription {
+        settings,
+        ..bars_description()
+    };
+    let close = Rc::clone(close);
+    let mut build = move |_: &NodeDescription| {
+        let node: Box<dyn Node> = Box::new(Bars::new(&close));
+        Ok(node)
+    };
+    host.graph_mut().replace(bars, next, &mut build).unwrap();
 }
 
 impl Desk {
@@ -269,17 +281,7 @@ impl Desk {
 
     /// Builds the bars again with `settings`.
     fn rebuild_bars(&mut self, settings: Vec<u8>) {
-        let next = NodeDescription {
-            settings,
-            ..bars_description()
-        };
-        let close = Rc::clone(&self.close);
-        let mut bars = move |_: &NodeDescription| {
-            let node: Box<dyn Node> = Box::new(Bars::new(&close));
-            Ok(node)
-        };
-        let graph = self.host.graph_mut();
-        graph.replace(self.bars, next, &mut bars).unwrap();
+        rebuild_bars(&mut self.host, (self.bars, &self.close), settings);
     }
 
     /// Steps a second later, with a new bar. A broker that fails is no error here.
@@ -1489,6 +1491,48 @@ fn what_takes_the_place_of_a_stop_is_one_and_lives_as_long() {
 }
 
 #[test]
+fn a_stop_is_as_near_only_at_no_worse_a_price_and_with_the_same_limit() {
+    let sells = Resting::from(STOP);
+    let buys = Resting {
+        size: Some(1.0),
+        ..sells
+    };
+    let at = |stop, limit| Resting {
+        stop: Some(stop),
+        limit,
+        ..sells
+    };
+    let limited = at(95.0, Some(94.0));
+    let cases = [
+        ("a seller higher", at(95.5, None), sells, true),
+        ("where it was", at(95.0, None), sells, true),
+        ("a seller lower", at(94.5, None), sells, false),
+        ("a buyer lower", at(94.5, None), buys, true),
+        ("a buyer where it was", at(95.0, None), buys, true),
+        ("a buyer higher", at(95.5, None), buys, false),
+        ("with a limit too", limited, sells, false),
+        ("without its limit", sells, limited, false),
+        ("with another limit", at(95.0, Some(94.5)), limited, false),
+        ("with its limit", at(96.0, Some(94.0)), limited, true),
+    ];
+    for (what, new, old, is_near) in cases {
+        assert_eq!(new.is_as_near_as(old), is_near, "{what}");
+    }
+    for unread in [
+        Resting {
+            stop: None,
+            ..sells
+        },
+        Resting {
+            size: None,
+            ..sells
+        },
+    ] {
+        assert!(!sells.is_as_near_as(unread), "{unread:?}");
+    }
+}
+
+#[test]
 fn a_resting_order_of_which_the_broker_tells_no_end_may_rest_for_good() {
     let read = |until| {
         let mut columns = open_orders(Column::new("strategy", ColumnValues::Bool(vec![false])))
@@ -2535,7 +2579,7 @@ fn every_reason_has_words_of_its_own() {
         Error::TooLate,
         Error::BrokerGone,
         Error::BrokerChanged,
-        Error::Disconnected,
+        Error::PanelDisconnected,
         Error::QuestionOver,
     ];
     let words: BTreeSet<String> = reasons.iter().map(ToString::to_string).collect();

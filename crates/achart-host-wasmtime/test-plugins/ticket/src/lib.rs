@@ -4,8 +4,13 @@
 //! It asks in each Input, and with the setting `on` set to `release`, only in one that ends a
 //! press. With `always` it also asks in each View and each update. It asks `tries` times at once, 2
 //! if that isn't set. The key that is pressed says what for: `s` a stop that sells below the price,
-//! `c` a close, `x` a cancel of the last order it heard the name of, and `r` that order replaced by
-//! one with a limit. Everything else asks to buy one at the market.
+//! `c` a close, and `x` a cancel of the last order it heard the name of. These replace that order:
+//! `r` by one with a limit, `n` by one the test broker refuses, `m` by a stop closer to the price,
+//! `f` by one at next to nothing, and `l` by one at the same price with a limit too. Everything
+//! else asks to buy one at the market.
+//!
+//! With `names` set to the second in which some order by hand was placed, it names that one until
+//! it hears of one of its own. It never learnt of it from the host.
 //!
 //! With `writes` it also sends an order in each update, on an output with every tag that one for
 //! orders can have.
@@ -89,23 +94,50 @@ impl Ticket {
 
     /// What the key `key` asks for.
     fn for_key(&self, key: &Key) -> OrderRequest {
-        let limit = NewOrder {
-            limit: Some(90.0),
-            ..NewOrder::market(1.0)
+        let Key::Character(key) = key else {
+            return BUY;
         };
-        match (key, self.name) {
-            (Key::Character(key), _) if key == "s" => OrderRequest::Place(NewOrder {
-                stop: Some(50.0),
+        match (key.as_str(), self.name) {
+            ("s", _) => OrderRequest::Place(NewOrder {
+                stop: Some(STOP_PRICE),
                 ..NewOrder::market(-1.0)
             }),
-            (Key::Character(key), _) if key == "c" => OrderRequest::Close,
-            (Key::Character(key), Some(name)) if key == "x" => OrderRequest::Cancel(name),
-            (Key::Character(key), Some(name)) if key == "r" => OrderRequest::Replace {
-                order: name,
-                with: limit,
+            ("c", _) => OrderRequest::Close,
+            ("x", Some(name)) => OrderRequest::Cancel(name),
+            (key, Some(order)) => match in_place_of_a_stop(key) {
+                Some(with) => OrderRequest::Replace { order, with },
+                None => BUY,
             },
-            _ => BUY,
+            (_, None) => BUY,
         }
+    }
+}
+
+/// The price of the stop that `s` asks for.
+const STOP_PRICE: f64 = 50.0;
+
+/// What the key `key` asks for in place of the last order it heard the name of.
+fn in_place_of_a_stop(key: &str) -> Option<NewOrder> {
+    let stop_at = |price| NewOrder {
+        stop: Some(price),
+        closes: true,
+        until: Some(NewOrder::UNTIL_CANCELLED),
+        ..NewOrder::market(-1.0)
+    };
+    let limit_for = |quantity| NewOrder {
+        limit: Some(90.0),
+        ..NewOrder::market(quantity)
+    };
+    match key {
+        "r" => Some(limit_for(1.0)),
+        "n" => Some(limit_for(13.0)),
+        "m" => Some(stop_at(STOP_PRICE + 10.0)),
+        "f" => Some(stop_at(0.01)),
+        "l" => Some(NewOrder {
+            limit: Some(STOP_PRICE - 1.0),
+            ..stop_at(STOP_PRICE)
+        }),
+        _ => None,
     }
 }
 
@@ -298,7 +330,14 @@ fn ticket(settings: &Settings) -> Result<Ticket, String> {
         has_popover: settings.get("popover").is_some() && settings.bool("popover")?,
         writes: settings.get("writes").is_some() && settings.bool("writes")?,
         calls: Vec::new(),
-        name: None,
+        name: match settings.get("names") {
+            None => None,
+            Some(_) => Some(OrderName {
+                strategy: false,
+                time: Timestamp(settings.int("names")? * 1_000_000_000),
+                id: 0,
+            }),
+        },
         heard: Vec::new(),
     })
 }

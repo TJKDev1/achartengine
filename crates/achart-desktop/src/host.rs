@@ -32,7 +32,7 @@ pub(crate) use loading::Loads;
 pub use loading::PluginLoaded;
 pub use palette::{PaletteProvider, PaletteProviderFailed};
 pub use panel_orders::{
-    PanelConnectError, PanelOrder, PanelOrderOutcome, StopAnswer, StopQuestion,
+    BrokerChoice, PanelConnectError, PanelOrder, PanelOrderOutcome, StopKept, StopQuestion,
 };
 pub use presses::{PressMark, WindowPresses};
 pub(crate) use quotes::cut_error;
@@ -640,18 +640,23 @@ impl Host {
     /// and the graph steps again the next time.
     pub fn step(&mut self, now: Timestamp) -> Result<(), DesktopError> {
         self.network.borrow_mut().deliver();
+        // Before the orders are sent, so none goes out that a connection to a broker requested
+        // which has ended, and before the panels' nodes are woken for what they hear of that.
+        self.end_panel_requests();
+        self.end_untaken();
         let graph = &mut self.graph;
         // A node the app removed through `graph_mut` is gone, and its link goes.
         self.links.retain(|&node, linked| {
             linked.is_alive() && (!linked.link.has_results() || graph.wake(node))
         });
-        self.end_panel_connections();
         self.send_hand_orders(now);
         // A panel hears the name of its order before any answer to it can reach the panel.
         self.tell_panels();
         let stepped = self.graph.step(now);
         self.note_hand_answers();
         self.tell_panels();
+        // Only now, or a panel would never hear the end of a request that is forgotten.
+        self.forget_hand_orders();
         let failed = older::failed_nodes(stepped.as_ref().err().map_or(&[], Vec::as_slice));
         self.note_answers(now, &failed);
         self.note_fuel(now, &failed);
