@@ -76,6 +76,25 @@ fn the_layout_of_each_request_is_fixed() {
 }
 
 #[test]
+fn an_order_comes_back_with_its_request_and_its_anchor() {
+    let place = Rect {
+        x: 1.0,
+        y: 2.0,
+        width: 30.0,
+        height: 4.0,
+    };
+    for anchor in [None, Some(place)] {
+        let call = HostRequest::RequestOrder(EncodedOrder::new(OrderRequest::Cancel(NAME), anchor));
+        let bytes = call.encode().unwrap();
+        let Ok(HostRequest::RequestOrder(order)) = HostRequest::decode(&bytes) else {
+            panic!("a request for an order");
+        };
+        assert_eq!(order.request(), OrderRequest::Cancel(NAME));
+        assert_eq!(order.anchor(), anchor);
+    }
+}
+
+#[test]
 fn an_anchor_is_a_rectangle_with_finite_fields_and_no_negative_size() {
     let anchored = |width, height, x| {
         let anchor = Rect {
