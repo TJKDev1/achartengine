@@ -2093,6 +2093,25 @@ fn an_order_that_waited_too_long_is_never_sent_and_a_cancel_goes_on_waiting() {
 }
 
 #[test]
+fn the_time_of_the_steps_counts_as_waiting_too() {
+    let mut desk = Desk::new("hand-late-steps", "paper");
+    let order = desk.ask(HandOrder::Place(MARKET)).unwrap();
+    // The wall clock stands still, and the first step begins the wait.
+    let wall = desk.wall.get();
+    for second in 0..=11 {
+        desk.rebuild_bars(Vec::new());
+        desk.wall.set(wall - SECOND);
+        desk.step();
+        let expected = if second <= 10 {
+            HandOrderState::Waiting
+        } else {
+            HandOrderState::NotSent(HandOrderError::TooLate)
+        };
+        assert_eq!(desk.state(order), expected, "{second}");
+    }
+}
+
+#[test]
 fn time_the_machine_slept_counts_as_waiting() {
     let mut desk = Desk::new("hand-asleep", "paper");
     let order = desk.ask(HandOrder::Place(MARKET)).unwrap();

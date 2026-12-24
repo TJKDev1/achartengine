@@ -1236,7 +1236,7 @@ fn sorted(news: &str) -> Vec<&str> {
 
 #[test]
 fn an_order_that_becomes_a_stop_while_its_cancel_waits_is_asked_about() {
-    for ends in ["removed", "disconnected", "late"] {
+    for ends in ["removed", "disconnected", "reconnected", "late"] {
         let mut trade = Trade::new(&format!("order-late-stop-{ends}"), "shared");
         trade.requests("s");
         trade.step();
@@ -1252,14 +1252,18 @@ fn an_order_that_becomes_a_stop_while_its_cancel_waits_is_asked_about() {
         assert_eq!(trade.state(request), Some(HandOrderState::Waiting));
         assert!(trade.holds(1.0));
         assert_eq!(trade.take(), []);
-        if ends == "disconnected" {
+        let is_gone = ends == "disconnected" || ends == "reconnected";
+        if is_gone {
             // It goes on for a panel that is gone, and asks nobody.
             trade.connect_to(None).unwrap();
+        }
+        if ends == "reconnected" {
+            trade.connect().unwrap();
         }
         trade.step();
         let refused = HandOrderState::NotSent(HandOrderError::CancelsStop);
         assert_eq!(trade.state(request), Some(refused));
-        if ends == "disconnected" {
+        if is_gone {
             trade.step();
             let gone = "not sent: not-connected";
             assert_eq!(trade.news(), format!("taken; taken; {gone}; {gone}"));
@@ -1558,6 +1562,82 @@ fn a_change_goes_out_as_long_as_one_panel_that_asked_is_connected() {
         trade.ticket = first;
         assert_eq!(trade.news(), gone);
     }
+}
+
+#[test]
+fn two_changes_of_one_stop_are_two_questions() {
+    let (mut trade, second) = with_two_tickets("order-two-changes");
+    // Both ask about the same stop as it is, and want something else in its place.
+    trade.questions("f");
+    trade.ticket = second;
+    trade.desk.settle(second.0);
+    trade.key("l");
+    let too_many = PanelOrderOutcome::NotSent(HandOrderError::TooManyWaiting);
+    assert_eq!(trade.take_one().outcome, too_many);
+}
+
+#[test]
+fn the_orders_of_one_panel_that_wait_hold_up_no_other() {
+    let (mut trade, second) = with_two_tickets("order-eight-each");
+    for _ in 0..8 {
+        trade.requests("b");
+    }
+    trade.key("b");
+    let too_many = PanelOrderOutcome::NotSent(HandOrderError::TooManyWaiting);
+    assert_eq!(trade.take_one().outcome, too_many);
+    trade.ticket = second;
+    trade.desk.settle(second.0);
+    trade.requests("b");
+}
+
+#[test]
+fn a_yes_goes_out_beside_orders_that_have_nothing_to_do_with_the_stop() {
+    let mut trade = Trade::with_a_stop("order-yes-unrelated");
+    let question = trade.questions("x");
+    let host = &mut trade.desk.app.host;
+    let request = host.remove_asked_stop(question).unwrap();
+    let entry = HandOrder::Place(NewOrder {
+        limit: Some(90.0),
+        until: Some(NewOrder::UNTIL_CANCELLED),
+        ..NewOrder::market(1.0)
+    });
+    host.order_by_hand(trade.broker, entry).unwrap();
+    trade.step();
+    assert!(matches!(
+        trade.state(request),
+        Some(HandOrderState::Answered(_))
+    ));
+    assert_eq!(trade.resting(), 1, "the entry");
+}
+
+#[test]
+fn a_change_the_user_takes_back_ends_a_yes_too() {
+    let mut trade = Trade::with_a_stop("order-yes-taken-back");
+    let stop = trade.stop();
+    let own = trade.app_moves(stop, 60.0);
+    // The question shows the stop with that change on its way.
+    let question = trade.questions("r");
+    let host = &mut trade.desk.app.host;
+    let request = host.remove_asked_stop(question).unwrap();
+    assert!(host.withdraw_hand_order(own));
+    trade.step();
+    let over = HandOrderState::NotSent(HandOrderError::QuestionOver);
+    assert_eq!(trade.state(request), Some(over));
+    assert_eq!(trade.stop(), stop);
+}
+
+#[test]
+fn a_new_choice_connects_right_after_the_broker_changed() {
+    let mut trade = Trade::new("order-choice-anew", "paper");
+    let (_, panel) = trade.ticket;
+    let broker = trade.broker;
+    change_market(&mut trade.desk.app.host, broker);
+    // Nothing has looked at the old connection since.
+    assert_eq!(trade.connect(), Ok(true));
+    assert_eq!(trade.desk.app.host.panel_broker(panel), Some(broker));
+    trade.step();
+    trade.step();
+    assert!(trade.can_buy());
 }
 
 #[test]
