@@ -33,7 +33,7 @@ impl OpenRow {
             until: order.until(),
             closes: order.closes,
             exits: order.exits,
-            of: order.of,
+            of: order.roots.of,
         }
     }
 

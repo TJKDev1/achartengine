@@ -127,7 +127,7 @@ impl Account {
                 continue;
             };
             match order.trade(time, bar) {
-                Outcome::Filled(_) if order.is_target() && reached.contains(&order.claim) => {
+                Outcome::Filled(_) if order.is_target() && reached.contains(&order.roots.claim) => {
                     self.book.rest(seq, false, time, news);
                 }
                 Outcome::Filled(price) => {
@@ -139,7 +139,7 @@ impl Account {
                 }
                 Outcome::Rests { stop_reached } => {
                     if stop_reached && !order.stop_reached {
-                        reached.push(order.claim);
+                        reached.push(order.roots.claim);
                     }
                     self.book.rest(seq, stop_reached, time, news);
                 }

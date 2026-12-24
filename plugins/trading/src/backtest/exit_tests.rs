@@ -486,3 +486,16 @@ fn the_open_orders_show_exits_and_what_they_came_with() {
         [Some(false), Some(true), Some(true), Some(true)]
     );
 }
+
+#[test]
+fn an_order_that_doesnt_only_close_cant_replace_a_stop() {
+    let bars = [quiet(10), quiet(20), quiet(30), bar(40, 94.0, 101.0)];
+    let forgets_to_close = TestOrder {
+        id: Some(STOP),
+        replaces: Some(10),
+        take_profit: Some(90.0),
+        ..limit(20, -1.0, 103.0)
+    };
+    let answers = run(&bars, &[bought_with_exits(), forgets_to_close], &[]);
+    assert_eq!(answers.position, Some(0.0), "the stop is still there");
+}

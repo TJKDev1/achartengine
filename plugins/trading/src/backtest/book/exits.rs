@@ -5,8 +5,11 @@
 
 use achart_core::Timestamp;
 
-use super::order::{Exits, Fill, Lifetime, OrderName, Side, WorkingOrder};
-use super::{Book, News};
+use super::order::{
+    ClaimId, Exits, Fill, Lifetime, OrderName, OrderRequest, Roots, Side, WorkingOrder,
+};
+use super::{Book, News, Part};
+use crate::UNTIL_CANCELLED;
 
 /// An order the book makes to close again what another order opened, at this price.
 #[derive(Clone, Copy, Debug)]
@@ -23,96 +26,42 @@ impl Exits {
 }
 
 impl Book {
-    /// `order` as it may take the place of `old`, the working order at `seq`, or `None` if it may
-    /// not.
-    pub(super) fn fit_in_place_of(
-        &self,
-        seq: usize,
-        old: &WorkingOrder,
-        mut order: WorkingOrder,
-        time: Timestamp,
-    ) -> Option<WorkingOrder> {
-        if (old.is_stop() || old.is_target()) && order.ends_at_once() {
-            // A row that forgets how long a stop lives mustn't end it with the next bar.
-            order.lifetime = old.lifetime;
-        }
-        if order.closes {
-            order.claim = old.claim;
-            if order.is_stop() || old.is_target() {
-                order.of = old.of;
-            }
-        }
-        // Two stops on one claim would leave open which of them grows with later fills.
-        let mut others = self.working.iter().filter(|&(&other, _)| other != seq);
-        let another = others.any(|(_, other)| {
-            other.is_stop() && other.claim == order.claim && !other.is_over(time)
-        });
-        if (order.is_stop() && another) || self.is_past_target(&order) {
-            return None;
-        }
-        self.cut_to_free(order, order.claim, time)
+    /// Whether the broker can give `request` the exits it asks for: an order of its kind may have
+    /// them, and the market hasn't reached the target of a stop yet.
+    pub(super) fn may_have_its_exits(&self, request: &OrderRequest) -> bool {
+        let reached = request.target_beside().zip(self.price);
+        let is_past =
+            reached.is_some_and(|(target, price)| request.side.at_or_better(price, target));
+        request.may_have_its_exits() && !is_past
     }
 
-    /// Whether the market has already reached the target that `order`, a stop, asks for.
-    pub(super) fn is_past_target(&self, order: &WorkingOrder) -> bool {
-        let target = order.exits.take_profit.filter(|_| order.closes);
-        let reached = target.zip(self.price);
-        reached.is_some_and(|(target, price)| order.side.at_or_better(price, target))
-    }
-
-    /// Takes in `order`, which fits. If it is a stop with a target, it moves the target that shares
-    /// its claim, or makes one.
-    pub(super) fn take_in(&mut self, mut order: WorkingOrder, time: Timestamp) {
-        let target = order.exits.take_profit.filter(|_| order.closes);
-        if order.closes {
-            order.exits = Exits::default();
+    /// Takes in the order that `request` asks for, which fits. If it is a stop with a target, that
+    /// moves the target on its claim, or makes one that lives as long as the stop.
+    pub(super) fn take_in(&mut self, request: OrderRequest, mut roots: Roots, time: Timestamp) {
+        let came_with = roots.of.unwrap_or(request.name.time);
+        if request.is_stop() {
+            roots.of = Some(came_with);
         }
-        if order.is_stop() && order.of.is_none() {
-            order.of = Some(order.name.time);
-        }
-        let claim = self.insert(order);
-        let Some(price) = target else {
+        self.insert(WorkingOrder::new(request, roots));
+        let Some(price) = request.target_beside() else {
             return;
         };
-        if let Some((seq, mut target)) = self.on_claim(claim, time, WorkingOrder::is_target) {
-            target.limit = Some(price);
-            self.put(seq, target);
+        if let Some((seq, target)) = self.on_claim(roots.claim, time, WorkingOrder::is_target) {
+            let limit = Some(price);
+            self.put(seq, WorkingOrder { limit, ..target });
         } else {
             let with = OrderName {
-                time: order.of.unwrap_or(order.name.time),
-                ..order.name
+                time: came_with,
+                ..request.name
             };
-            self.make(Exit::Target(price), with, claim, order.quantity);
+            let target = Exit::Target(price);
+            self.make(
+                target,
+                with,
+                (roots.claim, request.lifetime),
+                request.quantity,
+            );
         }
-    }
-
-    /// The user put `new` in the place of `old`, or cancelled it. If `old` was the stop or the
-    /// target of an order that still fills, that order's later parts follow: they get what the user
-    /// set last, or none.
-    pub(super) fn user_moved(
-        &mut self,
-        old: &WorkingOrder,
-        new: Option<&WorkingOrder>,
-        time: Timestamp,
-    ) {
-        let opening = |order: &WorkingOrder| !order.closes;
-        let claim = old.claim.filter(|_| old.closes);
-        let Some((seq, mut order)) = claim.and_then(|claim| self.on_claim(claim, time, opening))
-        else {
-            return;
-        };
-        let new_stop = new.filter(|new| new.is_stop());
-        if old.is_stop() || new_stop.is_some() {
-            order.exits.stop_loss = new_stop.and_then(|new| new.stop);
-        }
-        let asked = new.and_then(|new| new.exits.take_profit);
-        if old.is_target() {
-            let moved = new.filter(|new| new.is_target()).and_then(|new| new.limit);
-            order.exits.take_profit = moved.or(asked);
-        } else if asked.is_some() {
-            order.exits.take_profit = asked;
-        }
-        self.put(seq, order);
     }
 
     /// Gives what `order` opened with its fill of `quantity` the stop and the target it asks for,
@@ -124,9 +73,6 @@ impl Book {
         time: Timestamp,
         news: &mut News,
     ) {
-        let Some(claim) = order.claim else {
-            return;
-        };
         // A fill that first closed the other side opened only what is held now.
         if quantity.is_sign_positive() != self.position.is_sign_positive() {
             return;
@@ -137,73 +83,89 @@ impl Book {
                 Exit::Stop(_) => other.is_stop(),
                 Exit::Target(_) => other.is_target(),
             };
-            if let Some((seq, mut exit)) = self.on_claim(claim, time, same_kind) {
-                exit.quantity += opened;
-                exit.first_size += opened.abs();
-                if exit.answered {
-                    news.tell(Fill::resting(time, &exit));
+            let claim = order.roots.claim;
+            if let Some((seq, resting)) = self.on_claim(claim, time, same_kind) {
+                let grown = WorkingOrder {
+                    quantity: resting.quantity + opened,
+                    whole_size: resting.whole_size + opened.abs(),
+                    ..resting
+                };
+                if grown.answered {
+                    news.tell(Fill::resting(time, &grown));
                 }
-                self.put(seq, exit);
+                self.put(seq, grown);
+                self.parts.push(Part {
+                    first: grown.roots.first,
+                    time,
+                    quantity: -opened,
+                });
             } else {
-                self.make(exit, order.name, claim, opened);
+                let until_cancelled = Lifetime::Until(UNTIL_CANCELLED);
+                self.make(exit, order.name, (claim, until_cancelled), opened);
             }
         }
     }
 
     /// Makes the stop or the target `exit` for `quantity` of what the order called `with` opened,
-    /// whose claim is `claim`.
+    /// whose claim is `claim`, to live for `lifetime`.
     ///
     /// Its id is that order's lower 32 bits and an odd multiple of 2^32 for a stop, or an even one
     /// for a target: the first that no order has yet.
-    fn make(&mut self, exit: Exit, with: OrderName, claim: usize, quantity: f64) {
+    fn make(
+        &mut self,
+        exit: Exit,
+        with: OrderName,
+        (claim, lifetime): (ClaimId, Lifetime),
+        quantity: f64,
+    ) {
         let Some(side) = Side::of(quantity) else {
             return;
         };
-        let (first, stop, limit) = match exit {
+        let (first_multiple, stop, limit) = match exit {
             Exit::Stop(price) => (1, Some(price), None),
             Exit::Target(price) => (2, None, Some(price)),
         };
         let base = with.id & i64::from(u32::MAX);
-        let names = (first..i64::from(i32::MAX))
+        let mut names = (first_multiple..i64::from(i32::MAX))
             .step_by(2)
             .map(|multiple| OrderName {
                 id: base + (multiple << 32),
                 ..with
             });
-        // One more name than have been seen, so one of them is free.
-        let mut names = names.take(self.names_seen.len() + 1);
         let Some(name) = names.find(|name| !self.names_seen.contains(name)) else {
             return;
         };
-        self.insert(WorkingOrder {
+        let request = OrderRequest {
             name,
             quantity,
-            first_size: quantity.abs(),
             side,
             limit,
             stop,
-            lifetime: Lifetime::Until(Timestamp(i64::MAX)),
+            lifetime,
             closes: true,
             exits: Exits::default(),
-            claim: Some(claim),
+        };
+        let roots = Roots {
+            claim,
             of: Some(with.time),
-            stop_reached: false,
-            answered: false,
-        });
+            is_target: matches!(exit, Exit::Target(_)),
+            ..Roots::none(self.next_seq)
+        };
+        self.insert(WorkingOrder::new(request, roots));
     }
 
     /// The first working order on `claim` that `is_wanted` and whose time isn't over at `time`, and
     /// where it is.
-    fn on_claim(
+    pub(super) fn on_claim(
         &self,
-        claim: usize,
+        claim: ClaimId,
         time: Timestamp,
         is_wanted: impl Fn(&WorkingOrder) -> bool,
     ) -> Option<(usize, WorkingOrder)> {
         self.working
             .iter()
             .find(|(_, order)| {
-                order.claim == Some(claim) && !order.is_over(time) && is_wanted(order)
+                order.roots.claim == claim && !order.is_over(time) && is_wanted(order)
             })
             .map(|(&seq, &order)| (seq, order))
     }

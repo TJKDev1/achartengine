@@ -405,3 +405,41 @@ fn a_closing_order_that_expires_leaves_the_others_claims_alone() {
         assert_eq!(answers.open, [(20, id, true, -2.0)], "3 are enough for it");
     }
 }
+
+/// A bar at `time` that knows only its open, so only market orders trade in it.
+fn only_open(time: i64) -> Bar {
+    Bar {
+        high: None,
+        low: None,
+        ..quiet(time)
+    }
+}
+
+#[test]
+fn a_strategys_sale_goes_before_an_order_by_hand_that_came_after_it() {
+    let no_prices = Bar {
+        open: None,
+        ..only_open(30)
+    };
+    let bars = [quiet(10), quiet(20), no_prices, quiet(40)];
+    let sale = |id| with_name(closing(TestOrder::market(20, -1.0)), id);
+    let of_the_user = closing(stop(30, -2.0, 90.0));
+    let answers = run(&bars, &[holding(2.0), sale(0), sale(1)], &[of_the_user]);
+    assert_eq!(answers.position, Some(0.0), "both waited longer");
+    assert_eq!(answers.open, []);
+}
+
+#[test]
+fn rounding_cuts_no_waiting_order() {
+    let bars = [quiet(10), quiet(20), only_open(30), only_open(40)];
+    let waits = closing(TestOrder {
+        limit: Some(110.0),
+        ..TestOrder::market(20, -0.4)
+    });
+    let sale = TestOrder::market(30, -0.3);
+    let answers = run(&bars, &[holding(0.7), waits, sale], &[]);
+    assert_eq!(
+        answers.fills[1..],
+        [rests(30, 20, -0.4), filled(40, 30, -0.3, 100.0)]
+    );
+}

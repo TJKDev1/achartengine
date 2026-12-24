@@ -417,3 +417,35 @@ fn rounding_in_a_stop_that_grew_is_judged_by_all_it_had() {
     told.fill(seqs[0], -2999.3001, 8);
     assert_eq!(told.rows(), [(8, 2, -2999.3001, 0.0)], "all of it filled");
 }
+
+#[test]
+fn an_order_that_was_cut_is_judged_by_what_it_was_cut_to() {
+    // A size like this means all of it.
+    let mut told = Told::default();
+    let bought = told.place(order(1, 10.0));
+    told.fill(bought, 10.0, 2);
+    let sale = told.place(closing(3, -1e15));
+    told.fill(sale, -4.0, 4);
+    assert_eq!(told.open(), [(3, -6.0)], "6 are still held");
+}
+
+#[test]
+fn a_replacement_counts_what_filled_of_every_order_it_goes_back_to() {
+    let mut told = Told::default();
+    let first = told.place(order(1, 10.0));
+    told.fill(first, 3.0, 7);
+    told.fill(first, 1.0, 8);
+    let old = |time| order(time, 1.0).name;
+    let second = Instruction::Replace {
+        old: old(1),
+        order: order(6, 10.0),
+    };
+    told.follow(&second, 9);
+    assert_eq!(told.open(), [(6, 6.0)]);
+    let third = Instruction::Replace {
+        old: old(6),
+        order: order(7, 8.0),
+    };
+    told.follow(&third, 9);
+    assert_eq!(told.open(), [(7, 4.0)]);
+}

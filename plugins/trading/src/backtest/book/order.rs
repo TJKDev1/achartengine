@@ -34,14 +34,107 @@ pub(crate) struct OrderName {
 /// What one row of the orders asks of the broker.
 pub(crate) enum Instruction {
     /// Take the order in.
-    Place(WorkingOrder),
-    /// Take `order` in, in the place of the resting one called `old`.
-    Replace { old: OrderName, order: WorkingOrder },
+    Place(OrderRequest),
+    /// Take `new` in, in the place of the resting one called `old`.
+    Replace { old: OrderName, new: OrderRequest },
     /// Cancel the order with this name, if it rests.
     Cancel(OrderName),
-    /// Refuse the order with this name: a number of it is missing or none, or it asks for what this
-    /// broker can't do.
+    /// Refuse the order with this name: a number of it is missing, none or not finite.
     Refuse(OrderName),
+}
+
+/// An order as a row asks for it, or as the book makes one.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct OrderRequest {
+    pub(crate) name: OrderName,
+    /// With the order's sign.
+    pub(crate) quantity: f64,
+    pub(crate) side: Side,
+    pub(crate) limit: Option<f64>,
+    pub(crate) stop: Option<f64>,
+    pub(crate) lifetime: Lifetime,
+    /// Whether it is a closing order, which can only make a position smaller.
+    pub(crate) closes: bool,
+    pub(crate) exits: Exits,
+}
+
+impl OrderRequest {
+    /// Whether the order trades or ends the first time it can: its row gives it no lifetime, or it
+    /// has neither a limit nor a stop to wait for. A lifetime still ends such an order that finds no
+    /// price before it is over.
+    pub(crate) fn ends_at_once(&self) -> bool {
+        self.is_market() || matches!(self.lifetime, Lifetime::AtOnce)
+    }
+
+    pub(crate) fn is_market(&self) -> bool {
+        self.limit.is_none() && self.stop.is_none()
+    }
+
+    /// Whether it is a stop: a closing order with a stop price, whoever placed it.
+    pub(crate) fn is_stop(&self) -> bool {
+        self.closes && self.stop.is_some()
+    }
+
+    /// Whether an order of its kind may have the exits it asks for. What a closing order sells isn't
+    /// bought again, so it has no stop loss, and only a stop that rests may have a target beside it.
+    pub(crate) fn may_have_its_exits(&self) -> bool {
+        let Exits {
+            stop_loss,
+            take_profit,
+        } = self.exits;
+        let may_have_target = self.is_stop() && !self.ends_at_once();
+        !self.closes || (stop_loss.is_none() && (may_have_target || take_profit.is_none()))
+    }
+
+    /// The price that a stop asks for the target beside it, or `None` for any other order. The
+    /// `take_profit` of an opening order is for what that order opens itself.
+    pub(crate) fn target_beside(&self) -> Option<f64> {
+        self.exits.take_profit.filter(|_| self.is_stop())
+    }
+
+    /// Makes the order no larger than `size`.
+    pub(crate) fn cut_to(&mut self, size: f64) {
+        self.quantity = cut(self.quantity, size);
+    }
+}
+
+/// `quantity`, made no larger than `size`, which has no sign.
+fn cut(quantity: f64, size: f64) -> f64 {
+    quantity.abs().min(size).copysign(quantity)
+}
+
+/// What resting closing orders share when they would close the same part of a position.
+///
+/// It is the number of the first order on the claim, so a claim is as old as that order, whatever
+/// has replaced it since. The older of two orders goes first, so a later one is cut before it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct ClaimId(pub(crate) usize);
+
+/// What an order has from those that came before it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Roots {
+    /// What a closing order claims while it rests. An opening order has the claim of its stop and
+    /// its target.
+    pub(crate) claim: ClaimId,
+    /// The number of the first order in its row of replacements, which is its own if it replaced
+    /// none.
+    pub(crate) first: usize,
+    /// The time of the order that a stop or a target came with, which what replaces it keeps.
+    pub(crate) of: Option<Timestamp>,
+    /// Whether it is the target on its claim, if it has a limit and no stop price.
+    pub(crate) is_target: bool,
+}
+
+impl Roots {
+    /// Those of the order with the number `seq`, which came by itself.
+    pub(crate) fn none(seq: usize) -> Self {
+        Self {
+            claim: ClaimId(seq),
+            first: seq,
+            of: None,
+            is_target: false,
+        }
+    }
 }
 
 /// An order the broker has taken in and that hasn't ended.
@@ -50,22 +143,18 @@ pub(crate) struct WorkingOrder {
     pub(crate) name: OrderName,
     /// What is still open, with the order's sign.
     pub(crate) quantity: f64,
-    /// How much its row asked for, without a sign.
-    pub(crate) first_size: f64,
+    /// All that it was to fill, without a sign: its size when the book took it in, and what a stop
+    /// or a target has grown by since.
+    pub(crate) whole_size: f64,
     pub(crate) side: Side,
     pub(crate) limit: Option<f64>,
     pub(crate) stop: Option<f64>,
     pub(crate) lifetime: Lifetime,
     /// Whether it is a closing order, which can only make a position smaller.
     pub(crate) closes: bool,
-    /// The prices at which what it opens is closed again. A row that places or replaces a stop may
-    /// give one for its target, which the book then makes, so a closing order never keeps any.
+    /// What the book makes for what the order opens. A closing order has none.
     pub(crate) exits: Exits,
-    /// What a closing order claims, shared with the others that would close the same. An opening
-    /// order has the claim of its stop and its target. The book fills it in.
-    pub(crate) claim: Option<usize>,
-    /// The time of the order that a stop or a target came with. The book fills it in.
-    pub(crate) of: Option<Timestamp>,
+    pub(crate) roots: Roots,
     /// Whether the price has reached the stop, which makes a stop-limit order a limit order.
     pub(crate) stop_reached: bool,
     /// Whether the broker has written a row about the order yet.
@@ -88,21 +177,49 @@ pub(crate) enum Lifetime {
     Until(Timestamp),
 }
 
-/// Why an order can't take the place of another.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Misfit {
-    /// It trades the other way, or came on the other input.
-    Unlike,
-    /// The old order has filled all that the new one asks for.
-    NothingLeft,
+impl Lifetime {
+    /// Whether `time` is after the last at which the order can trade.
+    pub(crate) fn is_over(self, time: Timestamp) -> bool {
+        matches!(self, Self::Until(until) if until < time)
+    }
 }
 
 impl WorkingOrder {
-    pub(crate) fn ends_at_once(&self) -> bool {
-        matches!(self.lifetime, Lifetime::AtOnce)
+    pub(crate) fn new(request: OrderRequest, roots: Roots) -> Self {
+        let OrderRequest {
+            name,
+            quantity,
+            side,
+            limit,
+            stop,
+            lifetime,
+            closes,
+            exits,
+        } = request;
+        Self {
+            name,
+            quantity,
+            whole_size: quantity.abs(),
+            side,
+            limit,
+            stop,
+            lifetime,
+            closes,
+            exits: if closes { Exits::default() } else { exits },
+            roots,
+            stop_reached: false,
+            answered: false,
+        }
     }
 
-    /// The last time at which the order can trade, or `None` for one that ends at once.
+    /// Whether the order trades or ends the first time it can, as
+    /// [`OrderRequest::ends_at_once`] says.
+    pub(crate) fn ends_at_once(&self) -> bool {
+        let is_market = self.limit.is_none() && self.stop.is_none();
+        is_market || matches!(self.lifetime, Lifetime::AtOnce)
+    }
+
+    /// The last time at which the order can trade, or `None` if its row gives none.
     pub(crate) fn until(&self) -> Option<Timestamp> {
         match self.lifetime {
             Lifetime::AtOnce => None,
@@ -119,7 +236,7 @@ impl WorkingOrder {
 
     /// Whether `time` is after the last at which the order can trade.
     pub(crate) fn is_over(&self, time: Timestamp) -> bool {
-        self.until().is_some_and(|until| until < time)
+        self.lifetime.is_over(time)
     }
 
     /// Whether it is a stop: a closing order with a stop price, whoever placed it.
@@ -127,39 +244,26 @@ impl WorkingOrder {
         self.closes && self.stop.is_some()
     }
 
-    /// Whether it is a target: a closing limit order that came with another order.
+    /// Whether it is a target: a closing limit order that the book made for a `take_profit`, or that
+    /// took the place of one.
     pub(crate) fn is_target(&self) -> bool {
-        self.closes && self.stop.is_none() && self.of.is_some()
+        self.closes && self.stop.is_none() && self.limit.is_some() && self.roots.is_target
     }
 
     /// Makes the order no larger than `size`.
     pub(crate) fn cut_to(&mut self, size: f64) {
-        self.quantity = self.quantity.abs().min(size).copysign(self.quantity);
+        self.quantity = cut(self.quantity, size);
     }
 
     /// The order with what is left of it after `quantity` filled, or `None` if that was all of it.
     pub(crate) fn after_fill(mut self, quantity: f64) -> Option<Self> {
         let left = self.quantity - quantity;
-        if is_dust(left.abs(), self.first_size) {
+        if is_dust(left.abs(), self.whole_size) {
             return None;
         }
         self.quantity = left;
         self.answered = true;
         Some(self)
-    }
-
-    /// The order as it takes the place of `old`, of which `filled` has filled since this one's
-    /// time. Both must trade the same way and come on the same input.
-    pub(crate) fn in_place_of(mut self, old: &Self, filled: f64) -> Result<Self, Misfit> {
-        if old.side != self.side || old.name.source != self.name.source {
-            return Err(Misfit::Unlike);
-        }
-        let left = self.quantity - filled;
-        if Side::of(left) != Some(self.side) || is_dust(left.abs(), self.first_size) {
-            return Err(Misfit::NothingLeft);
-        }
-        self.quantity = left;
-        Ok(self)
     }
 }
 
