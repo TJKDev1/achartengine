@@ -28,9 +28,10 @@ const ROW_PAD: f32 = 0.75;
 /// How much wider than a selected row's mark the bar beside a block is, so the warning stands out
 /// more than the row above it.
 const BLOCK_BAR: f32 = 1.5;
-/// The narrowest the bar beside a block gets, in thin lines. A theme may give its selected rows no
-/// mark, and the bar still has to show what is a plugin's own words.
-const LEAST_BLOCK_BAR: f32 = 3.0;
+/// The narrowest a bar gets that has to be there in every theme, in thin lines. A theme may give its
+/// selected rows no mark, and the bar beside a block still has to show what is a plugin's own words,
+/// and the one beside a row where the keyboard is.
+const LEAST_BAR: f32 = 3.0;
 /// What a card's footer says while there is more of the column below, short enough to fit beside
 /// the buttons of a narrow card.
 pub(super) const MORE_BELOW: &str = "More below";
@@ -124,8 +125,12 @@ impl<'t> Panel<'t> {
     /// The width of the bar beside an indented block.
     pub(super) fn block_bar(&self) -> f32 {
         let mark = self.theme.length(LengthToken::SelectedRowMarkWidth);
-        let least = LEAST_BLOCK_BAR * self.theme.length(LengthToken::ThinLineWidth);
-        (BLOCK_BAR * mark).max(least)
+        (BLOCK_BAR * mark).max(self.least_bar())
+    }
+
+    /// The narrowest a bar gets that has to be there in every theme.
+    pub(super) fn least_bar(&self) -> f32 {
+        LEAST_BAR * self.theme.length(LengthToken::ThinLineWidth)
     }
 
     /// Indents the rows that follow behind a block's bar, until [`end_block`](Self::end_block).
@@ -642,12 +647,18 @@ fn rounded_fill(rect: Rect, radius: f32, color: Paint) -> Command {
 
 /// `rect` filled with `color` and outlined in `edge`, its corners rounded by `radius` pixels.
 fn rounded(rect: Rect, radius: f32, color: Paint, edge: Paint) -> Vec<Command> {
+    let outline = outline(rect, radius, (edge, LengthToken::ThinLineWidth));
+    vec![rounded_fill(rect, radius, color), outline]
+}
+
+/// The outline of `rect` in `color`, a line of `width`, its corners rounded by `radius` pixels.
+pub(super) fn outline(rect: Rect, radius: f32, (color, width): (Paint, LengthToken)) -> Command {
     let stroke = Stroke {
-        color: edge,
-        width: Length::Token(LengthToken::ThinLineWidth),
+        color,
+        width: Length::Token(width),
         dash: Dash::SOLID,
     };
-    let outline = if radius > 0.0 {
+    if radius > 0.0 {
         let mut points = shadow::rounded_outline(rect, radius);
         points.extend(points.first().copied());
         Command::Polyline { stroke, points }
@@ -656,6 +667,5 @@ fn rounded(rect: Rect, radius: f32, color: Paint, edge: Paint) -> Vec<Command> {
             stroke,
             rects: vec![rect],
         }
-    };
-    vec![rounded_fill(rect, radius, color), outline]
+    }
 }

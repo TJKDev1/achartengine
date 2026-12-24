@@ -673,6 +673,8 @@ fn lay_out(
         controls,
         max_scroll: 0.0,
         items: Vec::new(),
+        stops: Vec::new(),
+        question_scroll: None,
         log: None,
         field: None,
         frame: Span {
@@ -792,6 +794,8 @@ fn too_small_screen(
         controls: Vec::new(),
         max_scroll: 0.0,
         items: Vec::new(),
+        stops: Vec::new(),
+        question_scroll: None,
         log: None,
         field: None,
         frame: Span {

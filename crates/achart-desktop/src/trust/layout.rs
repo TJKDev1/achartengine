@@ -53,6 +53,20 @@ pub struct Screen {
     pub(crate) log: Option<LogPlace>,
     /// Where each of the panel's [items](Panel::item) is, as far as it is in view.
     pub(crate) items: Vec<(ControlId, Rect)>,
+    /// Every control once, from the top, those scrolled out of view too: the order Tab goes in.
+    pub(crate) stops: Vec<Stop>,
+    /// How far the column has to scroll to show the open question, or its top if it is taller than
+    /// the column.
+    pub(crate) question_scroll: Option<f32>,
+}
+
+/// A control that Tab stops at.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Stop {
+    pub(crate) control: ControlId,
+    /// How far the column has to scroll to show the control's whole row, or `None` if the control
+    /// is outside the column, where it is always in view.
+    pub(crate) scroll: Option<f32>,
 }
 
 /// Where a panel starts in the window and how tall it is, in pixels.
@@ -221,6 +235,12 @@ pub(crate) struct Panel<'t> {
     items: Vec<decor::Item>,
     /// The item drawn on a fill since the pointer is over it.
     hovered_item: Option<ControlId>,
+    /// The control drawn with a ring since Tab reached it.
+    ringed: Option<ControlId>,
+    /// The item drawn with a mark since the keyboard is in it.
+    marked_item: Option<ControlId>,
+    /// The first and last row, by index, of the question that is open in the column.
+    question: Option<(usize, usize)>,
     /// What the footer shows at its left while the column doesn't scroll.
     footer_label: Option<String>,
     /// The toast a card pins above its footer, if any.
@@ -281,6 +301,9 @@ impl<'t> Panel<'t> {
             bands: Vec::new(),
             items: Vec::new(),
             hovered_item: None,
+            ringed: None,
+            marked_item: None,
+            question: None,
             footer_label: None,
             toast: None,
             laid_field: None,
@@ -467,19 +490,19 @@ impl<'t> Panel<'t> {
             drawn.place(header, Point::new(self.left, self.top));
         }
         let (field, log) = self.place_rows(&mut drawn, (body_top, bottom), scroll);
-        if let (Some(toast), Some(toast_top)) = (&self.toast, toast_top) {
-            let at = Point::new(self.left + self.toast_indent(), toast_top);
-            drawn.commands.push(self.toast_fill(toast, at));
-            drawn.place(&toast.laid, at);
-        }
+        self.place_toast(&mut drawn, toast_top);
         let more_below = scroll < max_scroll;
         self.place_footer(&mut drawn, &footer, footer_top, more_below);
         if self.is_card {
             drawn.commands.extend(self.card_lines(&footer));
         }
+        let ring = self.ring(&drawn.controls);
+        drawn.commands.extend(ring);
         raise(&mut drawn.commands, Theme::RAISED_STEP);
         Screen {
             commands: drawn.commands,
+            stops: self.stops(&footer, column, max_scroll),
+            question_scroll: self.question_scroll(column, max_scroll),
             controls: drawn
                 .controls
                 .into_iter()
@@ -521,6 +544,15 @@ impl<'t> Panel<'t> {
             }
         }
         (field, log)
+    }
+
+    /// Places the toast, if there is one, with its words at `top`.
+    fn place_toast(&self, drawn: &mut Drawn, top: Option<f32>) {
+        if let (Some(toast), Some(top)) = (&self.toast, top) {
+            let at = Point::new(self.left + self.toast_indent(), top);
+            drawn.commands.push(self.toast_fill(toast, at));
+            drawn.place(&toast.laid, at);
+        }
     }
 
     /// Places `footer`, which starts at `footer_top`: its buttons at the bottom right, and at
@@ -846,6 +878,8 @@ impl<'t> Panel<'t> {
             frame: self.span(),
             log: None,
             items: Vec::new(),
+            stops: Vec::new(),
+            question_scroll: None,
         }
     }
 
@@ -1186,6 +1220,7 @@ fn control(id: ControlId, rect: Rect) -> HitShape {
 
 mod card;
 mod decor;
+mod focus;
 mod log;
 mod names;
 

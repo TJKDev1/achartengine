@@ -43,8 +43,8 @@ use crate::{DOUBLE_CLICK, LogicalSize};
 /// After the app acts on a request it hands the manager the new rows with
 /// [`set_bundled`](Self::set_bundled).
 ///
-/// Remove has no outline until the pointer is over its row, so a list of them stays calm. Fingers
-/// don't hover, so after a touch every Remove has one (#1007).
+/// Remove has no outline until the pointer or the keyboard is in its row, so a list of them stays
+/// calm. Fingers don't hover, so after a touch every Remove has one (#1007).
 ///
 /// The manager only asks: a click gives the app a [`ManagerRequest`], and the app opens a
 /// [`PermissionPrompt`](crate::PermissionPrompt) or calls
@@ -82,6 +82,16 @@ pub struct PluginManager {
     press: Option<Press>,
     /// The last press that did something, while quick presses there are ignored.
     acted: Option<Acted>,
+    /// The control with the keyboard, once a key moved it.
+    focus: Option<ControlId>,
+    /// The control that gets the keyboard back when the question about a removal closes.
+    asked_from: Option<ControlId>,
+    /// When Enter last did something or a click opened a question, or when Enter was last ignored
+    /// since it came too soon after that.
+    entered: Option<Duration>,
+    /// Whether Space pressed a button and is still down, so its text isn't for the field that the
+    /// press may have opened.
+    space_pressed: bool,
 }
 
 /// A press that did something, which the manager ignores quick presses after.
@@ -301,6 +311,10 @@ impl PluginManager {
             touched: false,
             press: None,
             acted: None,
+            focus: None,
+            asked_from: None,
+            entered: None,
+            space_pressed: false,
         }
     }
 
@@ -319,20 +333,23 @@ impl PluginManager {
         if let Some(confirming) = &self.confirming
             && state_of(&confirming.id) != Some(BundledState::Loaded)
         {
-            self.confirming = None;
+            self.close_question();
         }
         if let Some(id) = &self.toast
             && state_of(id) != Some(BundledState::Removed)
         {
-            self.toast = None;
+            self.close_toast();
         }
+        let focused = self.focused_row();
         self.bundled = bundled;
         self.drop_stale_page();
+        self.keep_focus(focused);
     }
 
     /// Replaces the installed rows with those of `listed`, such as after an install or a
     /// removal.
     pub fn set_installed(&mut self, listed: &[Listed]) {
+        let focused = self.focused_row();
         self.rows = listed.iter().map(row).collect();
         if let ManagerStage::ConfirmRemove { id, .. } = &self.stage
             && !self.rows.iter().any(|row| row.id == *id)
@@ -340,6 +357,7 @@ impl PluginManager {
             self.cancel();
         }
         self.drop_stale_page();
+        self.keep_focus(focused);
     }
 
     /// Sets the user's [`TrustMark`] on this manager, such as from
@@ -382,7 +400,11 @@ impl PluginManager {
     /// Asks the user whether to remove `id` although `dependents` need it, after
     /// [`PluginFolder::remove`](crate::PluginFolder::remove) refused with them.
     pub fn confirm_removal(&mut self, id: &str, dependents: &[Dependent]) {
-        self.confirming = None;
+        self.close_question();
+        let focus = self.focus.take();
+        if self.stage == ManagerStage::List {
+            self.asked_from = focus;
+        }
         self.stage = ManagerStage::ConfirmRemove {
             id: id.to_owned(),
             left_without: dependents
@@ -394,13 +416,19 @@ impl PluginManager {
 
     /// Goes back from asking about a removal to the list or the page it was asked from.
     pub fn cancel(&mut self) {
+        if self.stage != ManagerStage::List {
+            self.focus = self.asked_from.take();
+        }
         self.stage = ManagerStage::List;
     }
 
     /// Applies `input` to the manager drawn by [`draw`](Self::draw) with `theme` in a window of
     /// `size` and its text measured by `measure`: a click on a button or a plugin's name, a wheel
     /// that scrolls the list, a page or its log, the copy chord on a page, or Escape, which goes
-    /// back from a question, then from a page, and then closes the manager.
+    /// back from a question, then from a page, and then closes the manager. Up and Down go from
+    /// plugin to plugin, or scroll a page. Tab goes through the buttons, or between the answers of
+    /// a question. Enter opens the marked plugin's page or presses the button, and only scrolls to
+    /// it if it is out of view.
     ///
     /// It can open a page, whose log the app then gives it with [`read_log`](Self::read_log).
     ///
@@ -531,19 +559,24 @@ impl PluginManager {
                     request: None,
                 }
             }
-            Input::Key(event) => self.key(event, input, window),
+            Input::Key(event) => self.key(event, input, now, window),
             Input::Touch(_) => ManagerResponse::default(),
         }
     }
 
-    /// What key `event`, the whole of `input`, does: Escape goes back from a confirmation, Enter
-    /// confirms one in the row, and a typed confirmation's field takes the rest.
+    /// What key `event`, the whole of `input`, does: Escape goes back from a question, a typed
+    /// confirmation's field takes every other key while it is open, and the rest is for
+    /// [`focus_key`](Self::focus_key) and the page.
     fn key(
         &mut self,
         event: &KeyEvent,
         input: &Input,
+        now: Duration,
         window: ManagerWindow<'_>,
     ) -> ManagerResponse {
+        if event.key != Key::Named(NamedKey::Space) || event.state != KeyState::Repeated {
+            self.space_pressed = false;
+        }
         let pressed = |named| event.key == Key::Named(named) && event.state == KeyState::Pressed;
         let redrawn = ManagerResponse {
             redraw: true,
@@ -554,9 +587,12 @@ impl PluginManager {
                 self.cancel();
                 return redrawn;
             }
-            return ManagerResponse::default();
+            return self.focus_key(event, now, window).unwrap_or_default();
         }
-        let Some((id, level)) = self.confirming_row() else {
+        let Some((_, level)) = self.confirming_row() else {
+            if let Some(response) = self.focus_key(event, now, window) {
+                return response;
+            }
             if self.page.is_some() {
                 return self.page_key(event);
             }
@@ -571,19 +607,32 @@ impl PluginManager {
             return ManagerResponse::default();
         };
         if pressed(NamedKey::Escape) {
-            self.confirming = None;
+            self.close_question();
             return redrawn;
         }
-        match level {
-            ConfirmLevel::TypeName => self.field_input(window, |ui, tree, lengths| {
-                ui.input(tree, input, lengths, window.measure)
-            }),
-            ConfirmLevel::Ask if pressed(NamedKey::Enter) => {
-                self.confirming = None;
-                self.remove_bundled(id)
-            }
-            ConfirmLevel::Ask | ConfirmLevel::None => ManagerResponse::default(),
+        let response = match level {
+            ConfirmLevel::TypeName => match event.key {
+                Key::Named(NamedKey::Enter | NamedKey::Space) => {
+                    self.press_in_question(event, input, now, window)
+                }
+                Key::Named(NamedKey::Tab) => self.tab_in_question(input, window),
+                Key::Named(_) | Key::Character(_) | Key::Other => self.field_key(input, window),
+            },
+            ConfirmLevel::Ask => self.focus_key(event, now, window).unwrap_or_default(),
+            ConfirmLevel::None => ManagerResponse::default(),
+        };
+        if self.confirming.is_none() {
+            // The keyboard is on the button that asked again, which a second Enter would press.
+            self.entered = Some(now);
         }
+        response
+    }
+
+    /// Hands key `input` to the open typed confirmation's field.
+    fn field_key(&mut self, input: &Input, window: ManagerWindow<'_>) -> ManagerResponse {
+        self.field_input(window, |ui, tree, lengths| {
+            ui.input(tree, input, lengths, window.measure)
+        })
     }
 
     /// The id and confirm level of the bundled row being confirmed, while the list shows.
@@ -603,6 +652,9 @@ impl PluginManager {
         size: LogicalSize<u32>,
         measure: &dyn Measure,
     ) -> ManagerResponse {
+        if self.space_pressed && *event == TextEvent::Commit(" ".into()) {
+            return ManagerResponse::default();
+        }
         let window = ManagerWindow {
             theme,
             size,
@@ -742,6 +794,8 @@ impl PluginManager {
         let mark = self.trust_mark.as_ref();
         let mut panel = Panel::card(window.theme, window.measure, window.size, scroll, mark);
         panel.set_hovered(hovered);
+        // A name's row is marked, so the name needs no ring.
+        panel.ring_around(self.focus.filter(|&control| !keys::is_name(control)));
         // In a window of another size, where the card was says nothing about where it fits.
         let press = self.press.filter(|press| press.window == window.size);
         panel.hold(press.map(|press| press.card));
@@ -758,8 +812,11 @@ impl PluginManager {
 
     fn draw_list(&self, window: ManagerWindow<'_>, hovered: Hovered) -> Screen {
         let mut panel = self.card(window, self.scroll, hovered.control);
-        let quiet = |row: ControlId| !self.touched && hovered.row != Some(row);
+        let marked = self.focus.and_then(keys::button_beside);
+        let quiet =
+            |row: ControlId| !self.touched && hovered.row != Some(row) && marked != Some(row);
         panel.hover_item(hovered.row);
+        panel.mark_item(marked);
         panel.heading_with_buttons(
             "Plugins",
             &[
@@ -826,13 +883,21 @@ impl PluginManager {
             acted.last_press = now;
             return ManagerResponse::default();
         }
-        let response = self.click(window.theme, window.size, window.measure, point);
+        let mut response = self.click(window.theme, window.size, window.measure, point);
         if response.redraw || response.request.is_some() {
             self.acted = Some(Acted {
                 at: point,
                 last_press: now,
             });
+            if self.confirming.is_some() {
+                // An Enter right after the click would answer a question the user hasn't read.
+                self.entered = Some(now);
+            }
         }
+        if let Some(page) = &mut self.page {
+            page.by_key = false;
+        }
+        response.redraw |= self.focus.take().is_some();
         response
     }
 
@@ -846,6 +911,11 @@ impl PluginManager {
         let Some(control) = self.draw(theme, size, measure).control_at(point) else {
             return ManagerResponse::default();
         };
+        self.activate(control)
+    }
+
+    /// Does what `control`, which is on the screen, is for.
+    fn activate(&mut self, control: ControlId) -> ManagerResponse {
         if let ManagerStage::ConfirmRemove { id, .. } = &self.stage {
             let request =
                 (control == REMOVE_ANYWAY).then(|| ManagerRequest::RemoveAnyway(id.clone()));
@@ -903,18 +973,19 @@ impl PluginManager {
             INSTALL | INSTALL_FIRST => return asked(ManagerRequest::Install),
             RESTORE_DEFAULTS => return asked(ManagerRequest::RestoreDefaults),
             UNDO => {
-                let id = self.toast.take()?;
+                let id = self.close_toast()?;
                 return asked(ManagerRequest::RestoreBundled(id));
             }
             CANCEL => {
-                self.confirming = None;
+                self.close_question();
                 return Some(ManagerResponse {
                     redraw: true,
                     request: None,
                 });
             }
             CONFIRM => {
-                let id = self.confirming.take()?.id;
+                let id = self.confirming.as_ref()?.id.clone();
+                self.close_question();
                 return Some(self.remove_bundled(id));
             }
             _ => {}
@@ -943,7 +1014,7 @@ impl PluginManager {
             (BundledState::Removed, _) => {
                 // The row's Undo and Restore both load it again; either ends the toast.
                 if self.toast.as_ref() == Some(&id) {
-                    self.toast = None;
+                    self.close_toast();
                 }
                 ManagerResponse {
                     redraw: true,
@@ -1025,6 +1096,7 @@ fn row_ids(index: usize) -> (ControlId, ControlId) {
 
 mod bundled;
 mod installed;
+mod keys;
 mod page;
 
 #[cfg(test)]

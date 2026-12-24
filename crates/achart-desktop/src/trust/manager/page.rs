@@ -44,11 +44,11 @@ pub(super) enum Group {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Page {
     /// Which list the plugin is in.
-    group: Group,
+    pub(super) group: Group,
     /// The plugin's id.
     pub(super) plugin: String,
     /// How far the page has scrolled, in pixels.
-    scroll: f32,
+    pub(super) scroll: f32,
     /// Where the log box has scrolled to, or `None` while it follows the newest line.
     log_at: Option<LogAt>,
     /// How far up from there the next draw moves it, in pixels.
@@ -57,6 +57,9 @@ pub(super) struct Page {
     log: Option<PageLog>,
     /// Whether the user just copied the log, which the Copy button says.
     pub(super) copied: bool,
+    /// Whether a key opened it and no click followed, so the list has the keyboard again once it
+    /// closes.
+    pub(super) by_key: bool,
 }
 
 /// A plugin's log as its page shows it.
@@ -111,6 +114,8 @@ impl PluginManager {
             return false;
         }
         self.confirming = None;
+        self.asked_from = None;
+        let by_key = self.focus.take().is_some();
         self.page = Some(Page {
             group,
             plugin: plugin.to_owned(),
@@ -119,6 +124,7 @@ impl PluginManager {
             log_by: 0.0,
             log: None,
             copied: false,
+            by_key,
         });
         true
     }
@@ -263,10 +269,11 @@ impl PluginManager {
         }
     }
 
-    /// Goes back to the list, which is where it was.
+    /// Goes back to the list, which is where it was, with the keyboard on the plugin's row.
     pub(super) fn leave_page(&mut self) -> ManagerResponse {
-        self.page = None;
         self.confirming = None;
+        self.focus_shown_plugin();
+        self.page = None;
         redrawn()
     }
 
@@ -393,7 +400,9 @@ fn draw_bundled(
     };
     draw_about(panel, &about);
     if let Some(confirming) = confirming {
+        let start = panel.row_count();
         bundled::draw_question(panel, row, confirming);
+        panel.question(start);
     }
     draw_stop(panel, stopped);
     panel.section_with_button("Permissions", None);
