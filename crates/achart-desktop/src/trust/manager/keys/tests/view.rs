@@ -9,31 +9,41 @@ use super::super::super::bundled::{CANCEL, CONFIRM};
 use super::*;
 
 /// A manager's keys in one window, each pressed long after the one before.
-struct Keys {
-    manager: PluginManager,
-    size: LogicalSize<u32>,
+pub(super) struct Keys {
+    pub(super) manager: PluginManager,
+    pub(super) size: LogicalSize<u32>,
     now: Duration,
 }
 
 impl Keys {
-    fn new(manager: PluginManager, size: LogicalSize<u32>) -> Self {
+    pub(super) fn new(manager: PluginManager, size: LogicalSize<u32>) -> Self {
         let now = later();
         Self { manager, size, now }
     }
 
-    fn send(&mut self, input: &Input) -> ManagerResponse {
+    pub(super) fn send(&mut self, input: &Input) -> ManagerResponse {
         let theme = Theme::default();
         self.manager
             .input(input, self.now, &theme, self.size, measure())
     }
 
-    fn press(&mut self, named: NamedKey) -> ManagerResponse {
+    pub(super) fn press(&mut self, named: NamedKey) -> ManagerResponse {
         self.now += DOUBLE_CLICK * 2;
         self.press_quickly(named)
     }
 
+    /// Presses Tab until `control` has the keyboard.
+    #[track_caller]
+    pub(super) fn tab_to(&mut self, control: ControlId) {
+        let reached = (0..50).any(|_| {
+            let _next = self.press(NamedKey::Tab);
+            self.manager.focus == Some(control)
+        });
+        assert!(reached, "Tab gets to {control:?}");
+    }
+
     /// Presses `named` at the time of the key before.
-    fn press_quickly(&mut self, named: NamedKey) -> ManagerResponse {
+    pub(super) fn press_quickly(&mut self, named: NamedKey) -> ManagerResponse {
         self.send(&Input::Key(event(named)))
     }
 
@@ -71,7 +81,7 @@ impl Keys {
 }
 
 /// The bundled plugin whose removal asks as `confirm` says, with `effects` lines of effects.
-fn candles(confirm: ConfirmLevel, effects: usize) -> BundledRow {
+pub(super) fn candles(confirm: ConfirmLevel, effects: usize) -> BundledRow {
     BundledRow {
         confirm,
         effects: (0..effects).map(|n| format!("Effect {n}")).collect(),
@@ -79,7 +89,7 @@ fn candles(confirm: ConfirmLevel, effects: usize) -> BundledRow {
     }
 }
 
-fn removal() -> ManagerRequest {
+pub(super) fn removal() -> ManagerRequest {
     ManagerRequest::RemoveBundled("app.candles".into())
 }
 
@@ -195,9 +205,7 @@ fn a_question_opened_by_key_is_in_view() {
             assert!(keys.manager.show_plugin("app.candles"));
         }
         let button = if on_page { ACT } else { row_control(4) };
-        while keys.manager.focus != Some(button) {
-            let _next = keys.press(NamedKey::Tab);
-        }
+        keys.tab_to(button);
         let _asked = keys.press(NamedKey::Enter);
         assert!(keys.manager.confirming.is_some());
         assert!(
@@ -259,6 +267,14 @@ fn a_typed_question_opens_in_view_and_enter_removes_only_what_it_shows() {
         assert!(keys.screen().field.is_some());
         let quick = keys.press_quickly(NamedKey::Enter);
         assert_eq!(quick, ManagerResponse::default());
-        assert_eq!(keys.press(NamedKey::Enter).request, Some(removal()));
+
+        // Space presses Remove once Tab reached it, and the same goes for it.
+        for _cancel_then_remove in 0..2 {
+            assert!(keys.press(NamedKey::Tab).redraw);
+        }
+        keys.wheel(if on_page { -100.0 } else { 100.0 });
+        assert_eq!(keys.press(NamedKey::Space).request, None);
+        assert!(keys.screen().field.is_some());
+        assert_eq!(keys.press(NamedKey::Space).request, Some(removal()));
     }
 }

@@ -57,6 +57,9 @@ pub(super) struct Page {
     log: Option<PageLog>,
     /// Whether the user just copied the log, which the Copy button says.
     pub(super) copied: bool,
+    /// Whether a key opened it and no click followed, so the list has the keyboard again once it
+    /// closes.
+    pub(super) by_key: bool,
 }
 
 /// A plugin's log as its page shows it.
@@ -111,7 +114,8 @@ impl PluginManager {
             return false;
         }
         self.confirming = None;
-        self.focus = None;
+        self.asked_from = None;
+        let by_key = self.focus.take().is_some();
         self.page = Some(Page {
             group,
             plugin: plugin.to_owned(),
@@ -120,6 +124,7 @@ impl PluginManager {
             log_by: 0.0,
             log: None,
             copied: false,
+            by_key,
         });
         true
     }

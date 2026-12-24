@@ -240,8 +240,7 @@ impl Panel<'_> {
             } else if band.marked {
                 // A theme may give its selected rows no mark, and the pointer's row has the same
                 // fill.
-                let ring = self.theme.length(LengthToken::FocusWidth);
-                (left, bar_width.max(ring))
+                (left, bar_width.max(self.least_bar()))
             } else {
                 (left, bar_width)
             };

@@ -21,6 +21,7 @@ use crate::LogicalSize;
 use crate::install::Listed;
 use crate::install::fixtures::{FEED_1, PLAIN, TRADER, encoded};
 
+mod place;
 mod view;
 
 const TALL: LogicalSize<u32> = LogicalSize {
@@ -232,10 +233,12 @@ fn a_marked_rows_remove_has_its_outline() {
 }
 
 #[test]
-fn a_theme_without_marks_on_selected_rows_marks_the_keyboards_row() {
+fn a_theme_without_marks_or_rings_marks_the_keyboards_row() {
     let mut layer = Layer::new("no marks");
-    let mark = Token::Length(LengthToken::SelectedRowMarkWidth);
-    layer.set(mark, Value::parse_for(mark.kind(), "0").unwrap());
+    for width in [LengthToken::SelectedRowMarkWidth, LengthToken::FocusWidth] {
+        let width = Token::Length(width);
+        layer.set(width, Value::parse_for(width.kind(), "0").unwrap());
+    }
     let theme = Theme::default().with(layer);
     let mut manager = manager();
     let _marked = press(&mut manager, NamedKey::ArrowDown);
@@ -368,16 +371,16 @@ fn a_second_quick_enter_answers_no_question() {
         state: KeyState::Repeated,
         ..enter.clone()
     };
-    let soon = start + DOUBLE_CLICK / 2;
-    assert_eq!(send_at(&mut manager, held, soon).request, None);
-    assert_eq!(send_at(&mut manager, enter.clone(), soon).request, None);
-    let sooner = soon + DOUBLE_CLICK * 3 / 4;
-    assert_eq!(send_at(&mut manager, enter.clone(), sooner).request, None);
+    let first = start + DOUBLE_CLICK / 2;
+    assert_eq!(send_at(&mut manager, held, first).request, None);
+    assert_eq!(send_at(&mut manager, enter.clone(), first).request, None);
+    let second = first + DOUBLE_CLICK * 3 / 4;
+    assert_eq!(send_at(&mut manager, enter.clone(), second).request, None);
     assert!(manager.confirming.is_some(), "each waits again");
-    let response = send_at(&mut manager, enter, sooner + DOUBLE_CLICK);
+    let response = send_at(&mut manager, enter, second + DOUBLE_CLICK);
     let removed = ManagerRequest::RemoveBundled("app.candles".into());
     assert_eq!(response.request, Some(removed));
-    a_quick_enter_after_the_removal_does_nothing(&mut manager, sooner + DOUBLE_CLICK);
+    check_quick_enter_after_removal(&mut manager, second + DOUBLE_CLICK);
 }
 
 #[test]
@@ -403,12 +406,12 @@ fn a_second_quick_enter_does_nothing_after_a_typed_name() {
     let response = send_at(&mut manager, enter, sent);
     let removed = ManagerRequest::RemoveBundled("app.candles".into());
     assert_eq!(response.request, Some(removed));
-    a_quick_enter_after_the_removal_does_nothing(&mut manager, sent);
+    check_quick_enter_after_removal(&mut manager, sent);
 }
 
 /// Checks that Enter does nothing soon after the one at `sent`, which removed `app.candles`, both
 /// before and after the app hands over the new rows, and that a later one restores the plugin.
-fn a_quick_enter_after_the_removal_does_nothing(manager: &mut PluginManager, sent: Duration) {
+fn check_quick_enter_after_removal(manager: &mut PluginManager, sent: Duration) {
     let enter = event(NamedKey::Enter);
     let before = sent + DOUBLE_CLICK / 2;
     let quick = send_at(manager, enter.clone(), before);

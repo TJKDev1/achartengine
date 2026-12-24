@@ -261,12 +261,20 @@ reason of a stop with `PluginManager::read_log`.
 **A long name can't break the list.** A plugin's name can be 64 bytes, wider than the card. The list
 cuts it with "…" where it doesn't fit, and the id under it too. The page shows both whole.
 
-**Every button can be reached from the keyboard.** Up and Down go from plugin to plugin and mark the
-row, whose Remove then has its outline as under the pointer. Tab goes through every button, and
-scrolls to those out of view. Enter opens the marked plugin's page or presses the button, and going
-back marks that plugin again. Nothing is marked until a key is used, and a click takes the mark
-away. The bar of a marked row has a least width, since the fill alone looks like the pointer's row.
+**Every button can be reached from the keyboard.** In the list, Up and Down go from plugin to plugin
+and mark the row, whose Remove then has its outline as under the pointer. On a page they scroll. Tab
+goes through every button, and scrolls to those out of view. Enter opens the marked plugin's page or
+presses the button, and going back marks that plugin again. Nothing is marked until a key is used,
+and a click takes the mark away. The bar of a marked row and the ring around a button have a least
+width in every theme, since the fill alone looks like the pointer's row. A log box doesn't scroll
+from the keyboard; Copy has all of it.
+
+**Enter does only what the screen shows it will.** If the button is scrolled out of view, Enter
+scrolls to it and does nothing else. A question that a key opens scrolls into view, from its top if
+it is taller than the window. Its Remove has the keyboard, with a ring, and Tab goes between Cancel
+and Remove. A question that asks for the plugin's name starts in its field. A second Enter within the
+time of a double click does nothing, and neither does a held one, so neither can answer a question
+the user hasn't read or undo a removal.
+
 When the list changes, the keyboard stays with its plugin, or goes to the name of the one that takes
-its place, so a second Enter never removes another plugin. A second Enter within the time of a
-double click does nothing, and neither does a held one, so neither can answer a question the user
-hasn't read. A log box doesn't scroll from the keyboard; Copy has all of it.
+its place, so a second Enter never removes another plugin.

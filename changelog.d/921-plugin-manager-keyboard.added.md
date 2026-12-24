@@ -1,3 +1,4 @@
-- **desktop:** the plugin manager works from the keyboard. Up and Down go from plugin to plugin, Tab
-  goes through the buttons, Enter opens the marked plugin's page or presses the button, and going
-  back marks the same plugin again. On a page Up and Down scroll it (#921, #1007).
+- **desktop:** the plugin manager works from the keyboard. Up and Down go from plugin to plugin, or
+  scroll a page. Tab goes through the buttons, or between a question's answers. Enter opens the
+  marked plugin's page or presses the button, and scrolls to it first if it is out of view. Going
+  back marks the same plugin again (#921, #1007).

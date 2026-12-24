@@ -27,7 +27,13 @@ impl Panel<'_> {
     /// The ring around the control Tab reached, if it is one of the `controls` in view.
     pub(super) fn ring(&self, controls: &[(ControlId, Rect)]) -> Option<Command> {
         let (_, rect) = controls.iter().find(|(id, _)| Some(*id) == self.ringed)?;
-        let gap = self.theme.length(LengthToken::FocusWidth);
+        // A theme may have no width for the ring, which still has to say what Enter presses.
+        let width = if self.theme.length(LengthToken::FocusWidth) > 0.0 {
+            LengthToken::FocusWidth
+        } else {
+            LengthToken::ThinLineWidth
+        };
+        let gap = self.theme.length(width);
         let around = Rect {
             x: rect.x - gap,
             y: rect.y - gap,
@@ -35,8 +41,7 @@ impl Panel<'_> {
             height: rect.height + 2.0 * gap,
         };
         let radius = self.theme.length(LengthToken::SmallRadius);
-        let look = (ColorToken::Focus.into(), LengthToken::FocusWidth);
-        Some(outline(around, radius, look))
+        Some(outline(around, radius, (ColorToken::Focus.into(), width)))
     }
 
     /// Every control once, in the order Tab goes through them, with `footer`'s last, in a column
