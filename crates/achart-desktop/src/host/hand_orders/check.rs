@@ -38,8 +38,13 @@ pub(super) enum Stops {
 pub(super) enum Goes {
     /// This order.
     Order(NewOrder),
-    /// A cancel of each of these.
-    Cancels(Vec<OrderName>),
+    /// A cancel of `order`, which goes to each of `line`.
+    Cancels {
+        /// The order the user named.
+        order: OrderName,
+        /// That one and those that may rest in its place, without any that has ended for sure.
+        line: Vec<OrderName>,
+    },
 }
 
 impl HandOrders {
@@ -82,8 +87,8 @@ impl HandOrders {
                 if has_stop && asked.stops == Stops::Keep {
                     return Err(HandOrderError::CancelsStop);
                 }
-                self.cancelled_with(asked, open, &position, order)
-                    .map(Goes::Cancels)
+                let line = self.cancelled_with(asked, open, &position, order)?;
+                Ok(Goes::Cancels { order, line })
             }
         }
     }

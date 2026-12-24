@@ -768,7 +768,7 @@ impl Host {
                 }
                 request.state = HandOrderState::Sent(name);
                 match goes {
-                    Goes::Cancels(names) => request.cancels = names,
+                    Goes::Cancels { line, .. } => request.cancels = line,
                     Goes::Order(order) => request.closes_with = Some(order),
                 }
             }
@@ -870,12 +870,12 @@ fn rows_of(
 ) -> (Vec<HandOrderRow>, OrderName) {
     let after_last = last.map_or(i64::MIN, |last| last.0.saturating_add(1));
     let dated = |time: Timestamp| Timestamp(time.0.max(after_last));
-    let replaces = match request.order {
-        HandOrder::Replace { order, .. } | HandOrder::Cancel(order) => Some(order),
-        HandOrder::Place(_) | HandOrder::Close => None,
-    };
     match goes {
         Goes::Order(order) => {
+            let replaces = match request.order {
+                HandOrder::Replace { order: old, .. } => Some(old),
+                HandOrder::Place(_) | HandOrder::Cancel(_) | HandOrder::Close => None,
+            };
             let time = dated(request.first_step.unwrap_or(now));
             let id = replaces.map_or(0, |old| old.id);
             let name = OrderName {
@@ -889,7 +889,7 @@ fn rows_of(
             };
             (vec![HandOrderRow { time, id, does }], name)
         }
-        Goes::Cancels(names) => {
+        Goes::Cancels { order, line } => {
             let times = (dated(now).0..).map(Timestamp);
             let row = |(time, name): (Timestamp, &OrderName)| HandOrderRow {
                 time,
@@ -899,11 +899,7 @@ fn rows_of(
                     strategy: name.strategy,
                 },
             };
-            let rows: Vec<HandOrderRow> = times.zip(names).map(row).collect();
-            // A cancel names its order, so `replaces` is that one.
-            let first = names.first().copied();
-            let named = replaces.or(first).unwrap_or(NO_ORDER);
-            (rows, named)
+            (times.zip(line).map(row).collect(), *order)
         }
     }
 }
