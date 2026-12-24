@@ -86,28 +86,44 @@ impl Host {
         drawing.find(|chart| !charts.contains(chart))
     }
 
+    /// Whether `charts`, of which `chart` is the first, need a copy of `source` to change it, since
+    /// another chart draws it or it belongs to something else.
+    pub(super) fn needs_copy(&self, source: NodeId, chart: ChartId, charts: &[ChartId]) -> bool {
+        let owner = self.graph.owner(source);
+        self.is_drawn_elsewhere(source, charts)
+            || owner.is_some_and(|owner| owner != Owner::Chart(chart))
+    }
+
     /// A source that `charts`, of which `chart` is the first, can change without another chart
-    /// seeing it, and the wires that no longer fit. That is `source` if `chart` owns it or nothing
-    /// does, and only `charts` draw it. `chart` then owns it. Otherwise it is a copy
-    /// ([`split_source`](Self::split_source)). The caller holds an undo group open.
+    /// seeing it, and the wires that no longer fit: `source` itself, or a copy that `chart` owns if
+    /// they [need one](Self::needs_copy). The caller holds an undo group open.
     pub(super) fn source_apart(
         &mut self,
         source: NodeId,
         chart: ChartId,
         charts: &[ChartId],
     ) -> Result<(NodeId, Vec<Connection>), StackError> {
-        let owner = Some(Owner::Chart(chart));
-        let current = self.graph.owner(source);
-        if self.is_drawn_elsewhere(source, charts) || (current.is_some() && current != owner) {
-            return self.split_source(source, chart, charts);
+        if self.needs_copy(source, chart, charts) {
+            self.split_source(source, chart, charts)
+        } else {
+            Ok((source, Vec::new()))
         }
-        if current.is_none() {
-            self.graph
-                .set_owner(source, owner)
-                .map_err(StackError::Owner)?;
-            self.keep_values(Subject::Node(source))?;
+    }
+
+    /// Makes `chart` the owner of `source` if nothing owns it, which keeps its settings. The caller
+    /// holds an undo group open.
+    pub(super) fn claim_source(
+        &mut self,
+        source: NodeId,
+        chart: ChartId,
+    ) -> Result<(), StackError> {
+        if self.graph.owner(source).is_some() {
+            return Ok(());
         }
-        Ok((source, Vec::new()))
+        self.graph
+            .set_owner(source, Some(Owner::Chart(chart)))
+            .map_err(StackError::Owner)?;
+        self.keep_values(Subject::Node(source))
     }
 
     /// Gives `charts`, of which `chart` is the first, a copy of `source`, which another chart owns

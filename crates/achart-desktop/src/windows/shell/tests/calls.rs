@@ -21,8 +21,8 @@ use achart_abi::shell::{
 use achart_abi::{ErrorKind, HostError, Setting, Settings, SettingsCodec};
 use achart_chart::ChartView;
 use achart_core::{
-    AxisId, ChartId, NodeId, Owner as GraphOwner, PaneId, Placement as SeriesPlacement, Series,
-    Timestamp, Walked, WindowId,
+    AxisId, ChartId, NodeError, NodeId, Owner as GraphOwner, PaneId, Placement as SeriesPlacement,
+    Series, Timestamp, Walked, WindowId,
 };
 use achart_draw::input::{
     Button, Input, Key, Modifiers, NamedKey, PointerAction, TextEvent, WheelDelta, WheelEvent,
@@ -43,7 +43,7 @@ use crate::tests::empty_folder;
 use crate::windows::shell::{act_shell_call, node_number, place_palette};
 use crate::{
     CommandRef, CommandRun, KeyOverrides, Keymap, LayerTarget, OpenedEntry, Owner, ShellEffect,
-    Subject, TargetScope, Variant, WindowError, WindowKey,
+    StackError, Subject, TargetScope, TimeframeRefusal, Variant, WindowError, WindowKey,
 };
 use crate::{Preferences, YourDefaults};
 
@@ -686,6 +686,14 @@ fn set_timeframe_loads_the_charts_source_and_tells_the_app() {
 
     let refused = act(&mut app, set("5m")).unwrap_err();
     assert_eq!(refused.kind, ErrorKind::Malformed);
+    let not_offered = ShellEffect::TimeframeRefused {
+        window,
+        chart,
+        timeframe: "5m".into(),
+        reason: TimeframeRefusal::NotOffered,
+    };
+    assert_eq!(app.windows.take_shell_effects(), [not_offered]);
+    assert_eq!(tf(&app, chart), "1h");
     act_done(&mut app, set("1h"));
     assert_eq!(app.windows.take_shell_effects(), [], "nothing to load");
 
@@ -707,6 +715,99 @@ fn set_timeframe_loads_the_charts_source_and_tells_the_app() {
     assert_eq!(loaded.str("interval"), Ok("4h"));
     undo(&mut app);
     assert_eq!(tf(&app, chart), "1h");
+}
+
+#[test]
+fn the_app_hears_of_a_timeframe_that_the_source_offers_and_cant_load() {
+    let mut app = App::new("shell-timeframe-fails", false);
+    let (window, chart) = app.chart_window();
+    let source = show_timed_walk(&mut app, chart);
+    let kind = app.host.graph().description(source).unwrap().kind.clone();
+    let on_4h = LayerTarget {
+        plugin: kind,
+        scope: TargetScope::Node(source),
+        variant: Variant::Timeframe("4h".into()),
+    };
+    let fixed = Settings::new().with("interval", "1h");
+    app.host.set_settings_layer(&on_4h, &fixed).unwrap();
+    let before = app.host.graph().revision();
+    let call = ShellCall::SetTimeframe {
+        chart,
+        timeframe: "4h",
+    };
+    let error = act(&mut app, call).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Failed);
+    let refused = ShellEffect::TimeframeRefused {
+        window,
+        chart,
+        timeframe: "4h".into(),
+        reason: TimeframeRefusal::NotLoaded(error.message),
+    };
+    assert_eq!(app.windows.take_shell_effects(), [refused]);
+    assert_eq!(tf(&app, chart), "1h");
+    assert_eq!(app.host.graph().revision(), before);
+}
+
+#[test]
+fn the_app_hears_whether_a_refused_timeframe_left_anything_changed() {
+    let mut app = App::new("shell-timeframe-half", false);
+    let (_, chart) = app.chart_window();
+    let source = show_timed_walk(&mut app, chart);
+    let alert = wasm("achart-plugin-alert");
+    let manifest = read_manifest(&alert).unwrap();
+    app.host.load_plugin(&alert, &manifest.permissions).unwrap();
+    let owner = Some(GraphOwner::Chart(chart));
+    app.host
+        .add_resolved(&manifest.id, owner, YourDefaults::none())
+        .unwrap();
+    // The alert refuses an unmatched brace once the chart is at 4h, after the source loaded it.
+    let on_4h = LayerTarget {
+        plugin: manifest.id,
+        scope: TargetScope::Workspace,
+        variant: Variant::Timeframe("4h".into()),
+    };
+    let brace = Settings::new().with("text", "{");
+    app.host.set_settings_layer(&on_4h, &brace).unwrap();
+    let interval = |app: &App| {
+        let running = app.host.graph().description(source).unwrap();
+        let settings = Settings::decode(&running.settings).unwrap();
+        settings.str("interval").unwrap().to_owned()
+    };
+    let refusal = |app: &mut App| {
+        let timeframe = "4h";
+        act(app, ShellCall::SetTimeframe { chart, timeframe }).unwrap_err();
+        let effects = app.windows.take_shell_effects();
+        let [ShellEffect::TimeframeRefused { reason, .. }] = &effects[..] else {
+            panic!("{effects:?}");
+        };
+        reason.clone()
+    };
+
+    let nothing = refusal(&mut app);
+    assert!(
+        matches!(nothing, TimeframeRefusal::NotLoaded(_)),
+        "{nothing:?}"
+    );
+    assert_eq!((interval(&app), tf(&app, chart)), ("1h".into(), "1h"));
+
+    app.host.graph_mut().set_undo_limit(0);
+    let half = refusal(&mut app);
+    assert!(matches!(half, TimeframeRefusal::HalfMade(_)), "{half:?}");
+    assert_eq!((interval(&app), tf(&app, chart)), ("4h".into(), "1h"));
+}
+
+#[test]
+fn a_refused_timeframe_passes_on_a_plugins_error_only_in_part() {
+    let error = NodeError {
+        message: "ä".repeat(1000),
+    };
+    let node = NodeId::from_index(3);
+    let build = StackError::Build { node, error };
+    let refusal = TimeframeRefusal::of(&WindowError::Source(Box::new(build.into())));
+    let TimeframeRefusal::NotLoaded(text) = refusal else {
+        panic!("{refusal:?}");
+    };
+    assert!((1023..=1024).contains(&text.len()), "{}", text.len());
 }
 
 #[test]
@@ -746,6 +847,9 @@ fn set_symbol_and_link_group_record_undoable_edits() {
         },
     );
     assert_eq!((sym(&app, c1), sym(&app, c2)), ("ADA", "ADA"));
+    let label = Some("Symbol changed");
+    assert_eq!(app.host.undo().unwrap().label(), label);
+    assert_eq!(app.host.redo().unwrap().label(), label);
     let rev = app.host.graph().revision();
     act_done(
         &mut app,
