@@ -1173,7 +1173,7 @@ impl BarModel {
         let (shell_options, shell_choices, selected_shell) = shell_menu_entries(&shells, mode);
         let (notice, show_recovery, show_return) = match mode {
             PlainBarMode::None => (None, false, false),
-            PlainBarMode::Failed(shell) => (Some(format!("{shell} stopped")), true, false),
+            PlainBarMode::Failed(shell, why) => (Some(format!("{shell} {why}")), true, false),
             PlainBarMode::Escape(shell) => (Some(shell.to_owned()), false, true),
         };
         Self {
@@ -1288,7 +1288,7 @@ fn shell_menu_entries(
     choices.push(ShellChoice::None);
     let selected = match mode {
         PlainBarMode::None => none_index,
-        PlainBarMode::Failed(shell) | PlainBarMode::Escape(shell) => installed
+        PlainBarMode::Failed(shell, _) | PlainBarMode::Escape(shell) => installed
             .iter()
             .position(|id| id == shell)
             .unwrap_or_else(|| {
@@ -1700,6 +1700,7 @@ fn offset_rect(rect: Rect, origin: Point) -> Rect {
 mod tests {
     use super::*;
     use crate::host::Estimate;
+    use achart_host::StopReason;
 
     const fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
         Rect {
@@ -1788,14 +1789,17 @@ mod tests {
         assert_eq!(opts, vec!["alpha", "beta", "None"]);
         assert_eq!(choices[2], ShellChoice::None);
 
-        let (_, _, idx_a) = shell_menu_entries(&shells, PlainBarMode::Failed("alpha"));
+        let (_, _, idx_a) =
+            shell_menu_entries(&shells, PlainBarMode::Failed("alpha", StopReason::Crashed));
         assert_eq!(idx_a, 0);
         let (_, _, idx_b) = shell_menu_entries(&shells, PlainBarMode::Escape("beta"));
         assert_eq!(idx_b, 1);
 
         // A failed shell absent from `installed_shells()` gets a distinct index from `"None"`.
-        let (miss_opts, miss_choices, miss_idx) =
-            shell_menu_entries(&shells, PlainBarMode::Failed("missing"));
+        let (miss_opts, miss_choices, miss_idx) = shell_menu_entries(
+            &shells,
+            PlainBarMode::Failed("missing", StopReason::Crashed),
+        );
         assert_eq!(miss_idx, 3);
         assert_ne!(miss_idx, 2, "must not collide with None index");
         assert_eq!(miss_opts[2], "None");

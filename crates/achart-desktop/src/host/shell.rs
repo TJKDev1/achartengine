@@ -20,8 +20,8 @@ use achart_draw::theme::Theme;
 use achart_host::manifest::Role;
 use achart_host::{
     Commands, Grants, HostServices, Invocation, InvokeError, InvokedBy, Limits, Logs, Measure,
-    PluginError, PluginShell, Runtime, ShellActions, ShellCallError, ShellFailure, StopRecord,
-    StopSlot, Trial,
+    PluginError, PluginShell, Runtime, ShellActions, ShellCallError, ShellFailure, StopReason,
+    StopRecord, StopSlot, Trial,
 };
 use achart_host_wasmtime::WasmtimePlugin;
 
@@ -72,8 +72,9 @@ impl ShellSlot {
 pub(crate) enum PlainBarMode<'a> {
     /// User picked `"None"`: tabs and `Shells`, no failure notice.
     None,
-    /// Shell failed: tabs, notice naming the shell, `Restart`, `Reset layout`, and `Shells`.
-    Failed(&'a str),
+    /// Shell failed: tabs, notice naming the shell and why it stopped, `Restart`, `Reset layout`,
+    /// and `Shells`.
+    Failed(&'a str, StopReason),
     /// Shell is running, user opened the escape hatch: tabs, `Return`, and `Shells` open.
     Escape(&'a str),
 }
@@ -606,7 +607,7 @@ impl Host {
             ShellSlot::Unused => None,
             ShellSlot::None => Some(PlainBarMode::None),
             ShellSlot::Active(hosted) => match &hosted.failed {
-                Some(_) => Some(PlainBarMode::Failed(hosted.plugin.as_str())),
+                Some(failure) => Some(PlainBarMode::Failed(&hosted.plugin, failure.into())),
                 None if escape => Some(PlainBarMode::Escape(hosted.plugin.as_str())),
                 None => None,
             },

@@ -238,7 +238,7 @@ fn a_shell_that_traps_leaves_every_window_its_charts_and_restart_brings_the_layo
     ));
     for key in [first, second] {
         let shown = texts(&app.draw(key));
-        assert!(shown.contains(&format!("{DOCK} stopped")), "{shown:?}");
+        assert!(shown.contains(&format!("{DOCK} crashed")), "{shown:?}");
         assert!(shown.contains(&"Restart".to_owned()), "{shown:?}");
         assert!(shown.contains(&"Charts".to_owned()), "{shown:?}");
     }
@@ -271,7 +271,7 @@ fn swapping_to_no_shell_and_back_restores_the_dock() {
         "the plain bar: {plain:?}"
     );
     assert!(
-        plain.iter().all(|text| !text.ends_with("stopped")),
+        plain.iter().all(|text| !text.starts_with(DOCK)),
         "no notice for None: {plain:?}"
     );
     assert_eq!(dock_area(&mut app, key), None);

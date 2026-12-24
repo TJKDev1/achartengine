@@ -220,7 +220,7 @@ fn a_trap_while_it_takes_data_fails_the_panel() {
     host.set_panel_data(node, trap, FREE).unwrap();
     let theme = PanelTheme::of(&Theme::new(Mode::Dark), host.measure_generation());
     let frame = host.panel_frame(node, &theme, VIEW).unwrap();
-    assert!(matches!(frame, PanelFrame::Failed { plugin } if plugin == "test.quote-list"));
+    assert!(matches!(frame, PanelFrame::Failed { plugin, .. } if plugin == "test.quote-list"));
 }
 
 #[test]

@@ -4,6 +4,7 @@ use core::fmt;
 
 use achart_core::{NodeId, Timestamp};
 use alloc::rc::Rc;
+use alloc::string::String;
 
 use crate::{Logs, PluginError};
 
@@ -56,16 +57,29 @@ pub struct Stopped {
     pub at: Option<Timestamp>,
 }
 
-/// The place that an instance had, or was started for, and that is empty now. A stop that
-/// outlives its instance is kept for its place.
+/// An instance of a plugin that is stopped, from [`Logs::stops`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoppedInstance {
+    /// The plugin's id.
+    pub plugin: String,
+    /// The instance's place, which is empty now if the instance is gone.
+    pub slot: StopSlot,
+    /// Why and when it stopped.
+    pub stopped: Stopped,
+}
+
+/// The place that an instance has, had or was started for. A stop that outlives its instance is
+/// kept for its place, which is empty then.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StopSlot {
-    /// A node that the graph knows but couldn't build.
+    /// A node of the graph, or one that the graph knows but couldn't build.
     Node(NodeId),
-    /// A node that the user tried to add.
+    /// A node that the user tried to add, which has no id.
     NewNode,
-    /// The graph's series of the plugin, which all start alike.
+    /// A series of the plugin. They all start alike, so this doesn't say which.
     Series,
+    /// A drawing tool.
+    Tool,
     /// The app's shell.
     Shell,
     /// A source's catalog.
@@ -89,7 +103,7 @@ pub enum Trial {
 }
 
 /// The host's line in the log for a stop for `reason`.
-pub(crate) fn stop_line(trial: Option<Trial>, reason: StopReason) -> alloc::string::String {
+pub(crate) fn stop_line(trial: Option<Trial>, reason: StopReason) -> String {
     match trial {
         None => alloc::format!("Stopped: {reason}"),
         Some(Trial::Start) => alloc::format!("Stopped as it started: {reason}"),
@@ -139,8 +153,8 @@ impl StopRecord {
         self.0.logs.keep_stop(self.0.number, slot);
     }
 
-    /// Ends the stop that the instance's plugin has kept for `slot`, since this instance is there
-    /// now. A [trial](Logs::on_trial) ends none.
+    /// Says that this instance is the one for `slot` now, which ends the stop that its plugin has
+    /// kept for it. A [trial](Logs::on_trial) ends none.
     pub fn end_kept(&self, slot: StopSlot) {
         self.0.logs.end_kept_stop(slot);
     }

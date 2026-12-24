@@ -208,3 +208,96 @@ fn a_trials_stop_says_what_stopped_and_doesnt_count_for_the_plugin() {
     build.note(StopReason::RanTooLong);
     assert_eq!(messages(&logs), ["Stopped: ran too long"]);
 }
+
+fn places(logs: &Logs) -> Vec<(String, StopSlot, StopReason)> {
+    let stops = logs.stops().into_iter();
+    stops
+        .map(|stop| (stop.plugin, stop.slot, stop.stopped.reason))
+        .collect()
+}
+
+#[test]
+fn the_stops_name_each_instances_plugin_place_and_reason_in_the_order_they_stopped() {
+    let logs = Logs::new();
+    logs.set_clock(Rc::new(|| Timestamp(7)));
+    assert!(logs.stops().is_empty());
+    let node = NodeId::from_index(1);
+    let writer = logs.written_by(PLUGIN);
+    let named = writer.stop_record();
+    let catalog = start(&logs, StopSlot::Catalog);
+    let unnamed = logs.written_by("ind.other").stop_record();
+    let of_no_plugin = logs.stop_record();
+    let check = logs.written_by(PLUGIN).on_trial(Trial::Check).stop_record();
+    catalog.note(StopReason::RanTooLong);
+    named.note(StopReason::Crashed);
+    of_no_plugin.note(StopReason::Crashed);
+    check.note(StopReason::Crashed);
+    unnamed.note(StopReason::OutOfMemory);
+    close(&logs, StopSlot::Quotes, StopReason::Crashed);
+    // The graph gives the node its id after it started, and says so after the place.
+    named.end_kept(StopSlot::NewNode);
+    writer.name_node(node);
+    assert_eq!(
+        places(&logs),
+        [
+            (PLUGIN.into(), StopSlot::Catalog, StopReason::RanTooLong),
+            (PLUGIN.into(), StopSlot::Node(node), StopReason::Crashed),
+            (
+                "ind.other".into(),
+                StopSlot::NewNode,
+                StopReason::OutOfMemory
+            ),
+            (PLUGIN.into(), StopSlot::Quotes, StopReason::Crashed),
+        ]
+    );
+    let at = Some(Timestamp(7));
+    assert!(logs.stops().iter().all(|stop| stop.stopped.at == at));
+
+    catalog.clear();
+    drop((named, unnamed));
+    logs.forget_plugin(PLUGIN);
+    assert!(logs.stops().is_empty());
+}
+
+#[test]
+fn a_trial_that_takes_its_place_keeps_the_place_it_started_for() {
+    let logs = Logs::new();
+    let build = logs.written_by(PLUGIN).on_trial(Trial::NewBuild);
+    let build = build.stop_record();
+    build.end_kept(StopSlot::Series);
+    build.note(StopReason::Crashed);
+    assert!(logs.stops().is_empty(), "it is on trial");
+    build.end_trial();
+    assert_eq!(
+        places(&logs),
+        [(PLUGIN.into(), StopSlot::Series, StopReason::Crashed)]
+    );
+}
+
+#[test]
+fn the_app_hears_once_of_each_change_to_the_stops() {
+    let logs = Logs::new();
+    assert!(!logs.take_stops_changed(), "none yet");
+    let first = start(&logs, StopSlot::Shell);
+    assert!(!logs.take_stops_changed(), "it runs");
+    first.note(StopReason::Crashed);
+    assert!(logs.take_stops_changed(), "it stopped");
+    assert!(!logs.take_stops_changed(), "once");
+    first.note(StopReason::RanTooLong);
+    assert!(!logs.take_stops_changed(), "it was stopped already");
+
+    // Without a clock the two stops look the same.
+    let before = logs.stops();
+    drop(first);
+    let second = start(&logs, StopSlot::Shell);
+    second.note(StopReason::Crashed);
+    assert_eq!(logs.stops(), before);
+    assert!(logs.take_stops_changed(), "another instance stopped");
+
+    let check = logs.written_by(PLUGIN).on_trial(Trial::Check).stop_record();
+    check.note(StopReason::Crashed);
+    assert!(!logs.take_stops_changed(), "a trial's isn't listed");
+    second.clear();
+    assert!(logs.clone().take_stops_changed(), "it runs again");
+    assert!(!logs.take_stops_changed(), "clones share what was seen");
+}

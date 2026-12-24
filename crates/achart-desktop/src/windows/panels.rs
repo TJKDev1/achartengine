@@ -18,6 +18,7 @@ use achart_draw::input::{
 use achart_draw::text::{Measure, Run};
 use achart_draw::theme::{ColorToken, FontToken, Layer, LengthToken, Mode, Theme, WeightToken};
 use achart_draw::{Command, Dash, Font, Length, Paint, Point, Rect, Stroke, Weight};
+use achart_host::StopReason;
 use achart_view::{Area, Span};
 use winit::dpi::LogicalSize;
 
@@ -1297,10 +1298,11 @@ fn draw_panel(
             let popover = kept.popover.clone().filter(|_| focused);
             Some((kept.panel.clone(), popover))
         }
-        PanelFrame::Failed { plugin } => {
+        PanelFrame::Failed { plugin, why } => {
             let plugin = plugin.to_owned();
-            let measure = host.measurer();
-            let (list, buttons) = notice(&plugin, theme, measure, state.notice_focus(placed.node));
+            let focus = state.notice_focus(placed.node);
+            let width = placed.area.width;
+            let (list, buttons) = notice((&plugin, why), width, theme, host.measurer(), focus);
             state.notices.insert(placed.node, buttons);
             state.drawn.remove(&placed.node);
             let list = panel_list(placed.area, &list, false, theme);
@@ -1561,11 +1563,13 @@ impl NoticeButtons {
     }
 }
 
-/// The notice a failed panel shows in its area, in its pixels: the plugin's id, and a restart
-/// and a close button below it, laid out with `theme`'s lengths and text measured with
-/// `measure`. Returns what draws it and where the buttons are.
+/// The notice a failed panel shows in its area of `width`, in its pixels: the plugin's id and why
+/// it stopped, on two lines if one is too narrow, and a restart and a close button below, laid
+/// out with `theme`'s lengths and text measured with `measure`. Returns what draws it and where
+/// the buttons are.
 pub(super) fn notice(
-    plugin: &str,
+    failure: (&str, StopReason),
+    width: f32,
     theme: &Theme,
     measure: &dyn Measure,
     focus: Option<NoticeButton>,
@@ -1573,14 +1577,8 @@ pub(super) fn notice(
     let gap = theme.length(LengthToken::MediumSpace);
     let padding = theme.length(LengthToken::SmallSpace);
     let size = theme.length(LengthToken::TextMd);
-    let title = measure.measure(&run(plugin, size));
-    let mut commands = vec![text(
-        plugin,
-        Point::new(gap, gap + title.ascent),
-        size,
-        ColorToken::Text.into(),
-    )];
-    let top = gap + title.height() + gap;
+    let (mut commands, bottom) = notice_title(failure, width - 2.0 * gap, theme, measure);
+    let top = bottom + gap;
     let mut x = gap;
     let mut button = |label: &str, fill: Paint, ink: Paint| {
         let metrics = measure.measure(&run(label, size));
@@ -1626,6 +1624,33 @@ pub(super) fn notice(
         });
     }
     (commands, NoticeButtons { restart, close })
+}
+
+/// The text of a failed panel's notice, which names its plugin and says why it stopped, on two
+/// lines if one is wider than `width`. Returns it with where it ends.
+fn notice_title(
+    (plugin, why): (&str, StopReason),
+    width: f32,
+    theme: &Theme,
+    measure: &dyn Measure,
+) -> (Vec<Command>, f32) {
+    let gap = theme.length(LengthToken::MediumSpace);
+    let size = theme.length(LengthToken::TextMd);
+    let title = format!("{plugin} {why}");
+    let lines = if measure.measure(&run(&title, size)).advance <= width {
+        vec![title]
+    } else {
+        vec![plugin.to_owned(), why.to_string()]
+    };
+    let mut commands = Vec::new();
+    let mut top = gap;
+    for line in &lines {
+        let metrics = measure.measure(&run(line, size));
+        let origin = Point::new(gap, top + metrics.ascent);
+        commands.push(text(line, origin, size, ColorToken::Text.into()));
+        top += metrics.height();
+    }
+    (commands, top)
 }
 
 /// A run of interface text.

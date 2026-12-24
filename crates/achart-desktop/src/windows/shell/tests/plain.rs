@@ -211,7 +211,7 @@ fn start_and_theme_errors_switch_every_window_to_plain_window() {
     ));
     for key in [w1, w2] {
         let all = texts(&app.draw(key));
-        assert!(all.contains(&format!("{SHELL} stopped")), "{all:?}");
+        assert!(all.contains(&format!("{SHELL} crashed")), "{all:?}");
         assert!(all.contains(&"Restart".to_owned()), "{all:?}");
         assert!(all.contains(&"Reset layout".to_owned()), "{all:?}");
     }
@@ -238,7 +238,7 @@ fn start_and_theme_errors_switch_every_window_to_plain_window() {
     ));
     let all = texts(&app.draw(key));
     assert!(
-        all.contains(&"test.bad_theme stopped".to_owned()),
+        all.contains(&"test.bad_theme crashed".to_owned()),
         "{all:?}"
     );
 }
@@ -266,7 +266,7 @@ fn installed_view_and_decode_errors_switch_windows_to_plain_window() {
         app.host.shell_failure(),
         Some(ShellFailure::Refused(_))
     ));
-    assert!(texts(&app.draw(key)).contains(&format!("{SHELL} stopped")));
+    assert!(texts(&app.draw(key)).contains(&format!("{SHELL} crashed")));
 
     // 2. View error (`break`) turns every window plain.
     let mut app = App::new("plain-fail-view", true);
@@ -280,8 +280,8 @@ fn installed_view_and_decode_errors_switch_windows_to_plain_window() {
         app.host.shell_failure(),
         Some(ShellFailure::Refused(_))
     ));
-    assert!(all1.contains(&format!("{SHELL} stopped")), "{all1:?}");
-    assert!(texts(&app.draw(w2)).contains(&format!("{SHELL} stopped")));
+    assert!(all1.contains(&format!("{SHELL} crashed")), "{all1:?}");
+    assert!(texts(&app.draw(w2)).contains(&format!("{SHELL} crashed")));
 
     // 3. Undecodable answer in View (raw WASM returning `[0xff, 0xff]`).
     let manifest = BAD_DECODE_MANIFEST
@@ -303,7 +303,7 @@ fn installed_view_and_decode_errors_switch_windows_to_plain_window() {
         Some(ShellFailure::Answer(_))
     ));
     assert!(
-        all.contains(&"test.bad_decode stopped".to_owned()),
+        all.contains(&"test.bad_decode crashed".to_owned()),
         "{all:?}"
     );
 }
@@ -325,14 +325,14 @@ fn trap_fuel_and_deadline_fail_shell_while_input_and_command_errors_do_not() {
         Some(ShellFailure::Trapped(_))
     ));
     assert_eq!(app.windows.keys().len(), 2, "OpenWindow before trap stays");
-    assert!(texts(&app.draw(key)).contains(&format!("{SHELL} stopped")));
+    assert!(texts(&app.draw(key)).contains(&format!("{SHELL} crashed")));
 
     // 2. Fuel exhaustion in View (`burn-fuel`).
     let mut app = App::new("plain-fail-fuel", true);
     let (key, _) = app.chart_window();
     app.draw(key);
     assert!(app.host.shell_command(WindowId(key.0), "burn-fuel"));
-    assert!(texts(&app.draw(key)).contains(&format!("{SHELL} stopped")));
+    assert!(texts(&app.draw(key)).contains(&format!("{SHELL} ran too long")));
     assert_eq!(
         app.host.shell_failure(),
         Some(&ShellFailure::Trapped(PluginError::OutOfFuel))
@@ -344,7 +344,7 @@ fn trap_fuel_and_deadline_fail_shell_while_input_and_command_errors_do_not() {
     app.draw(key);
     assert!(app.host.shell_command(WindowId(key.0), "spin"));
     app.host.tick_during_views(HUNG_VIEW_TICKS);
-    assert!(texts(&app.draw(key)).contains(&format!("{SHELL} stopped")));
+    assert!(texts(&app.draw(key)).contains(&format!("{SHELL} ran too long")));
     assert_eq!(
         app.host.shell_failure(),
         Some(&ShellFailure::Trapped(PluginError::DeadlineExceeded))

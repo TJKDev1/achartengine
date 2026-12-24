@@ -40,7 +40,8 @@ use crate::{
     Bus, Completion, Delivered, Grants, HostCall, HttpRequest, MAX_SOCKETS_PER_NODE,
     MAX_STORAGE_KEY_BYTES, NetBackend, NodeLink, Plugin, PluginError, Region, SecretBackend,
     SentMessage, ServerEvents, SocketEvents, SocketId, SocketRequest, StopReason, StopRecord,
-    StopSlot, Stopped, StorageBackend, StorageCall, StrategySwitch, Trial, copy_in, copy_out,
+    StopSlot, Stopped, StoppedInstance, StorageBackend, StorageCall, StrategySwitch, Trial,
+    copy_in, copy_out,
 };
 
 pub use achart_abi::MAX_HOST_CALL_BYTES;
@@ -2043,6 +2044,8 @@ struct Writer {
     source: LogSource,
     /// Whether the instance is a trial, whose stop doesn't count for the plugin.
     trial: Option<Trial>,
+    /// The place the instance was started for, once the host said it.
+    slot: Option<StopSlot>,
 }
 
 /// A line of a node's log.
@@ -2134,6 +2137,8 @@ struct LogBook {
     instances: u64,
     /// The instances that are stopped, in the order they stopped.
     stops: Vec<Stop>,
+    /// The stops that [`Logs::take_stops_changed`] saw last, each with its instance's number.
+    seen_stops: Vec<(u64, StoppedInstance)>,
 }
 
 /// The newest lines from and about one plugin.
@@ -2160,6 +2165,24 @@ impl Stop {
         self.writer.as_ref().is_some_and(|writer| {
             let writer = writer.borrow();
             writer.trial.is_none() && writer.source.plugin == plugin
+        })
+    }
+
+    /// What the app may show of the stop, or `None` for a trial or an instance of no plugin.
+    fn shown(&self) -> Option<StoppedInstance> {
+        let writer = self.writer.as_ref()?.borrow();
+        if writer.trial.is_some() {
+            return None;
+        }
+        let node = writer.source.node.map(StopSlot::Node);
+        Some(StoppedInstance {
+            plugin: writer.source.plugin.clone(),
+            slot: self
+                .kept
+                .or(node)
+                .or(writer.slot)
+                .unwrap_or(StopSlot::NewNode),
+            stopped: self.stopped,
         })
     }
 }
@@ -2231,6 +2254,7 @@ impl Logs {
                     node: None,
                 },
                 trial: None,
+                slot: None,
             }))),
         }
     }
@@ -2386,6 +2410,32 @@ impl Logs {
             .map(|stop| stop.stopped)
     }
 
+    /// Every instance that is stopped now, in the order they stopped. It leaves out
+    /// [trials](Self::on_trial), which don't count for their plugins.
+    ///
+    /// An instance leaves the list once it runs again, another takes its place, or its place or
+    /// its plugin is gone. One that is started again and stops again is a new entry with a new
+    /// time.
+    #[must_use]
+    pub fn stops(&self) -> Vec<StoppedInstance> {
+        let book = self.book.borrow();
+        book.stops.iter().filter_map(Stop::shown).collect()
+    }
+
+    /// Whether [`stops`](Self::stops) changed since the last call.
+    #[must_use]
+    pub fn take_stops_changed(&self) -> bool {
+        let mut book = self.book.borrow_mut();
+        let stops: Vec<_> = book
+            .stops
+            .iter()
+            .filter_map(|stop| Some((stop.instance, stop.shown()?)))
+            .collect();
+        let changed = stops != book.seen_stops;
+        book.seen_stops = stops;
+        changed
+    }
+
     /// A record of the stops of one instance of the plugin this log names. An instance with
     /// [`HostServices`] has one on its [`NodeLink`]. A tool and a series have no services, so the
     /// host gives them one of these.
@@ -2448,8 +2498,12 @@ impl Logs {
         }
     }
 
-    /// Ends the stop kept for `slot` of the plugin this log names, unless it is a trial's log.
+    /// Puts the instance that writes to this log in `slot`, and ends the stop its plugin has kept
+    /// there, unless it is a trial.
     pub(crate) fn end_kept_stop(&self, slot: StopSlot) {
+        if let Some(writer) = &self.writer {
+            writer.borrow_mut().slot = Some(slot);
+        }
         let Some(source) = self.source().filter(|_| !self.is_on_trial()) else {
             return;
         };

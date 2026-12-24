@@ -257,7 +257,11 @@ impl Host {
         // The old graph's nodes and series are gone with it.
         self.logs.retain_stops(|_, slot| match slot {
             StopSlot::Node(_) | StopSlot::NewNode | StopSlot::Series => false,
-            StopSlot::Shell | StopSlot::Catalog | StopSlot::Quotes | StopSlot::Palette => true,
+            StopSlot::Tool
+            | StopSlot::Shell
+            | StopSlot::Catalog
+            | StopSlot::Quotes
+            | StopSlot::Palette => true,
         });
         // A preview was in the old graph.
         self.previewing = false;
@@ -320,6 +324,14 @@ impl Host {
         started
     }
 
+    /// Whether [`Logs::stops`], the instances the host stopped and why, changed since the last
+    /// call, so the app should draw again what it shows of it. The app calls it in
+    /// [`delivered`](crate::MultiWindowApp::delivered), which runs after every step and each
+    /// input. That is also when it hears of a panel or shell that stopped while a window drew it.
+    pub fn take_stops_changed(&mut self) -> bool {
+        self.logs.take_stops_changed()
+    }
+
     /// Forgets the kept stops of nodes and series that are no longer in the workspace.
     pub(super) fn forget_gone_stops(&self) {
         self.logs.retain_stops(|plugin, slot| match slot {
@@ -331,6 +343,7 @@ impl Host {
                 .series_in_order()
                 .any(|(_, series)| series.kind == plugin),
             StopSlot::NewNode
+            | StopSlot::Tool
             | StopSlot::Shell
             | StopSlot::Catalog
             | StopSlot::Quotes

@@ -8,7 +8,7 @@ use achart_abi::Settings;
 use achart_core::{NodeError, Timestamp};
 use achart_host::catalog::{CatalogAnswer, CatalogRequest, Problem, SERVICE};
 use achart_host::manifest::Permission;
-use achart_host::{Reply, StopReason, read_manifest};
+use achart_host::{Reply, StopReason, StopSlot, read_manifest};
 
 use super::CatalogFailed;
 use crate::host::loading::tests::{finish_after_wakes, rings};
@@ -161,6 +161,7 @@ fn a_catalog_that_traps_is_closed_and_reported() {
     assert_eq!(host.open_catalogs().count(), 0, "it was closed");
     let stopped = host.logs().stopped(CATALOG).unwrap();
     assert_eq!(stopped.reason, StopReason::Crashed, "the log knows why");
+    assert_eq!(host.logs().stops()[0].slot, StopSlot::Catalog);
     assert_eq!(
         reply.take().expect("a failure").unwrap_err().message,
         format!("the catalog failed: {}", error.message)

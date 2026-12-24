@@ -7,7 +7,7 @@ use achart_core::{NodeDescription, NodeId, Owner, Timestamp, WindowId};
 use achart_draw::input::{Button, Input, PointerAction, PointerEvent};
 use achart_draw::theme::{FontToken, Layer, LengthToken, Mode, Theme, Token, Value, WeightToken};
 use achart_draw::{Color, Point, input::Modifiers};
-use achart_host::{LogLevel, Logs, StopReason, read_manifest};
+use achart_host::{LogLevel, Logs, StopReason, StopSlot, read_manifest};
 
 use super::{HUNG_VIEW_TICKS, LateViews, PanelFrame, PanelTheme, ViewCache, ViewWatch, WatchState};
 use crate::host::tests::{add, host, no_settings, wasm};
@@ -206,7 +206,7 @@ fn frame(host: &mut Host, node: NodeId, theme: &Theme, width: f32) -> Option<Str
             assert!(!error);
             Some(viewed.title.clone())
         }
-        PanelFrame::Failed { plugin } => Some(format!("failed: {plugin}")),
+        PanelFrame::Failed { plugin, why } => Some(format!("failed: {plugin} {why}")),
     }
 }
 
@@ -395,6 +395,7 @@ fn a_restart_or_a_removal_forgets_why_a_panel_stopped() {
     assert_eq!(stopped(&host), None);
     let _failed = frame(&mut host, node, &theme, 300.0);
     assert_eq!(stopped(&host), Some(StopReason::Crashed));
+    assert_eq!(host.logs().stops()[0].slot, StopSlot::Node(node));
     host.restart(node).unwrap();
     assert_eq!(stopped(&host), None, "a new instance");
 
@@ -418,7 +419,7 @@ fn a_hung_view_fails_the_panel_and_a_restart_builds_it_again() {
     let theme = Theme::new(Mode::Dark);
     assert_eq!(
         frame(&mut host, node, &theme, 300.0).unwrap(),
-        "failed: test.panel"
+        "failed: test.panel ran too long"
     );
     assert!(host.panel_failed(node));
     assert_eq!(host.panel_viewed(node), None);

@@ -15,7 +15,7 @@ use achart_draw::text::{Boundary, Measure, Metrics, Run};
 use achart_draw::theme::Theme;
 use achart_host::{
     HostServices, LogLevel, Logs, Meter, OrderRefusal, PanelCallError, PluginError, PluginPanel,
-    RefusedOrders,
+    RefusedOrders, StopReason,
 };
 use achart_host_wasmtime::WasmtimePlugin;
 
@@ -278,8 +278,8 @@ pub(crate) enum PanelFrame<'a> {
         /// it changed.
         version: u64,
     },
-    /// The plugin failed: the host draws a notice with its id, restart and close.
-    Failed { plugin: &'a str },
+    /// The plugin failed: the host draws a notice with its id and why, restart and close.
+    Failed { plugin: &'a str, why: StopReason },
 }
 
 /// The renderer's text measurer when loaded, or [`Estimate`] otherwise.
@@ -428,9 +428,10 @@ impl Host {
             send_data(hosted, data);
             refresh(hosted, view, watch, &logs);
         }
-        Some(if hosted.panel.failed().is_some() {
+        Some(if let Some(error) = hosted.panel.failed() {
             PanelFrame::Failed {
                 plugin: &hosted.plugin,
+                why: StopReason::from(&error),
             }
         } else {
             PanelFrame::Drawn {
@@ -524,6 +525,14 @@ impl Host {
             .failed()
             .is_none()
             .then_some(&hosted.cache.last)
+    }
+
+    /// The id of the plugin the panel `node` runs and why it stopped, or `None` if the node isn't
+    /// a panel or hasn't failed.
+    pub(crate) fn panel_failure(&self, node: NodeId) -> Option<(&str, StopReason)> {
+        let hosted = self.hosted(node)?;
+        let error = hosted.panel.failed()?;
+        Some((&hosted.plugin, StopReason::from(&error)))
     }
 
     /// The id of the plugin the panel `node` runs, or `None` if the node isn't a panel.
