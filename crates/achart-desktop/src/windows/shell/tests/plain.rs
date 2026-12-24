@@ -3,7 +3,7 @@
 
 use achart_abi::commands::{Command as AppCommand, MenuContext};
 use achart_abi::manifest::{Role, StaticManifest};
-use achart_abi::panel::{Cursor, Event};
+use achart_abi::panel::{Cursor, Event, Handled};
 use achart_abi::shell::{KeyboardTarget, ShellResponse, ShellViewed};
 use achart_core::WindowId;
 use achart_draw::input::{
@@ -801,12 +801,15 @@ fn cycle_focus_takes_the_keyboard_from_the_shell_and_preserves_the_chart() {
 #[test]
 fn cycle_focus_reaches_the_chart_the_shell_shows_alone() {
     let mut app = App::new("cycle-focus-chart-tab", true);
-    let (key, left, right) = app.two_charts();
+    let (key, _, right) = app.two_charts();
     app.click(key, "ETH 1h");
     app.draw(key);
-    assert_eq!(app.focus(key), Some(left));
+    app.windows
+        .set_keyboard_target(&mut app.host, key, KeyboardTarget::Shell)
+        .unwrap();
     assert!(app.input(key, &key_press(Key::Named(NamedKey::F6))).redraw);
-    assert_eq!(app.focus(key), Some(right));
+    let target = app.windows.window(key).unwrap().keyboard_target();
+    assert_eq!(target, Some(KeyboardTarget::Chart(right)));
 }
 
 #[test]
@@ -1034,7 +1037,10 @@ fn public_restart_and_reset_layout_relaunch_active_shell_and_record_theme() {
     let empty_view = ShellResponse::Viewed(ShellViewed::default())
         .encode()
         .unwrap();
-    let wasm = scripted_shell_wasm(&manifest, &[&done, &done, &empty_view]);
+    // The View that shows no chart gives the shell the keyboard, so it hears of that in between.
+    let handled = ShellResponse::Handled(Handled::default()).encode().unwrap();
+    let answers = [&done[..], &done, &empty_view, &handled, &empty_view];
+    let wasm = scripted_shell_wasm(&manifest, &answers);
     let mut themed = App::new("plain-record-theme", false);
     themed.host.load_plugin(&wasm, &[]).unwrap();
     themed.host.stop_shell();

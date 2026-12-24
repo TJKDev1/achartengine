@@ -454,8 +454,8 @@ pub struct WindowView {
     /// The window's panels.
     pub panels: Vec<WindowPanel>,
     /// The chart to mark as active, one of [`charts`](Self::charts): the one that has the
-    /// [`keyboard`](Self::keyboard) or had it last, or the first shown one in the layout's order if
-    /// that one is hidden. `None` while the window shows no chart.
+    /// [`keyboard`](Self::keyboard) or had it last. A chart shown alone is always the one. `None`
+    /// while the window shows no chart.
     pub active: Option<ChartId>,
     /// What has the window's keyboard.
     pub keyboard: KeyboardTarget,

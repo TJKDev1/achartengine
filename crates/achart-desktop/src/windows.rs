@@ -40,7 +40,7 @@ use achart_view::{
 use achart_workspace::{
     MAX_WINDOW_KEY, SavedTheme, SavedWindow, ThemeScope, WindowFrame, WindowsError, check_windows,
 };
-use panels::{ForCharts, PanelState};
+use panels::{ForCharts, PanelState, Shown};
 use shell::{PlainInputOutcome, hidden_marks_input};
 use winit::dpi::LogicalSize;
 
@@ -333,11 +333,15 @@ impl ChartWindow {
         self.views.get(&chart)
     }
 
-    /// The chart keys go to: the one last clicked, or the first chart. `None` if the window
-    /// holds no chart.
+    /// The chart that keys and commands go to: the one last clicked, or the first chart. A chart
+    /// shown alone is always the one, and stays it once the others are back. `None` if the window
+    /// holds no chart or shows none, as while a panel fills it.
     #[must_use]
     pub fn focus(&self) -> Option<ChartId> {
-        self.focus
+        match self.shown()? {
+            Shown::Layout => self.focus,
+            Shown::Alone(chart) => self.chart(chart).map(|_| chart),
+        }
     }
 
     /// The window's panels, by node id: the nodes the graph's owners put in it.
@@ -460,14 +464,6 @@ impl ChartWindow {
             Some(_) => Vec::new(),
             None => layout.areas(area),
         }
-    }
-
-    /// A shell can show one chart while the old focus still names a hidden chart.
-    fn visible_focus(&self, size: LogicalSize<u32>) -> Option<ChartId> {
-        let charts = self.chart_areas(size);
-        self.focus
-            .filter(|id| charts.iter().any(|(shown, _)| shown == id))
-            .or_else(|| charts.first().map(|(id, _)| *id))
     }
 
     /// The line on each divider between the charts in a window of `size`, as one command drawn
@@ -1683,7 +1679,7 @@ impl Windows {
         self.forget_gone_panes(host);
         self.sync_shell_state(host, None);
         self.reset_stale_ranges(host.graph());
-        if let Some(routed) = self.intercept_reserved_chord(host, key, input, size) {
+        if let Some(routed) = self.intercept_reserved_chord(host, key, input) {
             return Ok(routed);
         }
         if self.captured_drawing_input(host, key, input) {
@@ -1766,7 +1762,6 @@ impl Windows {
         host: &mut Host,
         key: WindowKey,
         input: &Input,
-        size: LogicalSize<u32>,
     ) -> Option<Routed> {
         let Input::Key(event) = input else {
             return None;
@@ -1775,7 +1770,7 @@ impl Windows {
         match action {
             ReservedAction::FocusNext | ReservedAction::FocusPrevious => {
                 let redraw =
-                    event.state == KeyState::Pressed && self.cycle_focus(host, key, action, size);
+                    event.state == KeyState::Pressed && self.cycle_focus(host, key, action);
                 Some(Routed { redraw, used: true })
             }
             ReservedAction::Shells => {
@@ -1803,13 +1798,7 @@ impl Windows {
         }
     }
 
-    fn cycle_focus(
-        &mut self,
-        host: &mut Host,
-        key: WindowKey,
-        action: ReservedAction,
-        size: LogicalSize<u32>,
-    ) -> bool {
+    fn cycle_focus(&mut self, host: &mut Host, key: WindowKey, action: ReservedAction) -> bool {
         let Some(window) = self.open.get_mut(&key) else {
             return false;
         };
@@ -1824,18 +1813,15 @@ impl Windows {
             .iter()
             .position(|panel| Some(panel.node) == window.panel_state.focus)
             .map_or(0, |index| index + 1);
-        let previous = window.focus;
         let target = if let Some(panel) = shown.get(next) {
             Some(panel.node)
-        } else if let Some(chart) = window.visible_focus(size) {
-            window.focus = Some(chart);
+        } else if window.focus().is_some() {
             None
         } else if let Some(first) = shown.first() {
             Some(first.node)
         } else {
             return false;
         };
-        let refocused = window.focus != previous;
         let state = &mut window.panel_state;
         let dismiss = state.plain.blocks_panel_text();
         if dismiss {
@@ -1843,7 +1829,7 @@ impl Windows {
         }
         let moved = panels::move_focus(host, WindowId(key.0), state, target);
         self.sync_shell_state(host, None);
-        moved || dismiss || refocused
+        moved || dismiss
     }
 
     /// Continues or finishes an active divider drag before panel/shell routing so moving over or
@@ -1894,7 +1880,7 @@ impl Windows {
             return Ok(());
         }
         let graph = host.graph();
-        let focused = window.focus;
+        let focused = window.focus();
         let moves = match to_charts {
             Input::Pointer(event) => pointer_input(window, graph, event, size)?,
             Input::Wheel(event) => {
@@ -1910,14 +1896,14 @@ impl Windows {
                 view_moved(window, graph, id, to_charts, size)?
             }
             Input::Key(_) => {
-                let Some(focus) = window.focus else {
+                let Some(focus) = window.focus() else {
                     return Ok(());
                 };
                 view_moved(window, graph, focus, to_charts, size)?
             }
         };
         // The shell marks the active chart, which a press or a tap changes.
-        routed.redraw |= moves.changed || window.focus != focused;
+        routed.redraw |= moves.changed || window.focus() != focused;
         for (chart, time) in moves.moved {
             self.share_crosshair(key, chart, time);
         }
@@ -2539,7 +2525,9 @@ fn drawing_input(
             }
             false
         }
-        Input::Key(_) => window.focus.is_some_and(|id| host.drawing_input(id, input)),
+        Input::Key(_) => window
+            .focus()
+            .is_some_and(|id| host.drawing_input(id, input)),
         Input::Pointer(_) | Input::Wheel(_) | Input::Touch(_) => false,
     }
 }

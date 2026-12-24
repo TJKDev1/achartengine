@@ -205,8 +205,8 @@ and Inspect keep priority, followed by forward and then backward focus. The host
 repeats and releases but moves focus only on a press.
 
 F6 visits each shown panel once in placement order, starting at the first when the charts or
-shell have the keyboard. After the last panel it returns to the focused chart if visible,
-otherwise to the first visible chart. With no chart showing it wraps to the first panel.
+shell have the keyboard. After the last panel it returns to the active chart, which is always a
+shown one (#1119). With no chart showing it wraps to the first panel.
 Shift+F6 walks the same stops backward. A failed panel's notice
 takes its place. Only the active tab counts in the plain window. With no panels showing,
 F6 and Shift+F6 move the keyboard from the shell to the visible chart.
@@ -544,8 +544,15 @@ the area the shell gives its Charts item.
 - An edge that isn't a number or is outside 0 to 1, and one past the edge opposite, don't decode.
 
 **View names the active chart** beside the keyboard target: the chart that has the keyboard or had it
-last, or the first one shown if that one is hidden. It is the chart F6 goes back to. `nil` stands for
-a window that shows no chart. A chart the View doesn't list doesn't decode.
+last. It is the chart F6 goes back to. `nil` stands for a window that shows no chart. A chart the View
+doesn't list doesn't decode.
+
+**A hidden chart never has the keyboard** (#1119). A chart shown alone becomes the active one: keys,
+the app's commands and `ChartWindow::focus` go to it, and stay there when the shell shows the layout
+again. A window that hides all its charts has no active chart. If no panel has the keyboard then, the
+shell gets it, with a FocusGained, until a chart shows again, and keeps it only if it asks for it
+meanwhile. A shell can name a hidden chart as the keyboard's target, as for a tab it is about to show:
+the chart gets the keyboard once the layout shows it.
 
 **When a View goes out** needs no rule of its own: a divider that moves, a split, a chart that goes and
 another active chart each change what the View says, as a new symbol does. The shell's answer can

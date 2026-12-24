@@ -23,8 +23,8 @@ use winit::dpi::LogicalSize;
 
 use super::empty::EmptyStates;
 use super::shell::{
-    Arranged, ContextPress, HiddenMarks, PlainState, PlainTab, ShellEffect, ShellSend, ShellState,
-    Target, is_paste, send_to_shell,
+    Arranged, ContextPress, HiddenMarks, PlainState, PlainTab, ShellEffect, ShellKeys, ShellSend,
+    ShellState, Target, is_paste, send_to_shell,
 };
 use super::{ChartWindow, WindowError, WindowKey, Windows, end_divider_drag, holds_nothing};
 use crate::host::{PanelFrame, PanelTheme};
@@ -55,6 +55,15 @@ pub struct PlacedPanel {
     /// The step of the ladder of surfaces it is drawn on: 1 for a panel on the background,
     /// 2 for one on a panel (ADR 0061).
     pub step: u8,
+}
+
+/// The charts a window shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Shown {
+    /// Its whole layout.
+    Layout,
+    /// One chart, in place of the layout.
+    Alone(ChartId),
 }
 
 /// What [`Windows::input`] and [`Windows::text`] did with an event.
@@ -218,7 +227,7 @@ impl PanelState {
     /// Whether the shell `running`, as [`Host::running_shell`] gives it, has the window's
     /// keyboard: one that failed, was replaced or is hidden behind the plain window has nothing.
     pub(super) fn shell_keys(&self, running: Option<u64>) -> bool {
-        !self.plain.is_active() && self.shell.keys && self.shell.generation == running
+        !self.plain.is_active() && self.shell.has_keys() && self.shell.generation == running
     }
 
     /// Transitions the window into or out of plain-window mode, clearing transient captures and
@@ -270,6 +279,20 @@ impl ChartWindow {
     #[must_use]
     pub fn panel_focus(&self) -> Option<NodeId> {
         self.panel_state.focus
+    }
+
+    /// Which charts the window shows, or `None` if the shell's items or a plain-window panel tab
+    /// hide them.
+    pub(super) fn shown(&self) -> Option<Shown> {
+        let plain = &self.panel_state.plain;
+        if plain.is_active() {
+            return plain.tab().panel().is_none().then_some(Shown::Layout);
+        }
+        let Some(arranged) = self.arranged() else {
+            return Some(Shown::Layout);
+        };
+        let (_, alone) = arranged.charts().filter(|&(rect, _)| has_area(rect))?;
+        Some(alone.map_or(Shown::Layout, Shown::Alone))
     }
 
     /// Where the window shows its charts in a window of `size`: the area, and the chart shown
@@ -405,7 +428,7 @@ impl Windows {
         } else {
             TextEvent::FocusLost
         };
-        if !state.plain.is_active() && state.shell.keys {
+        if !state.plain.is_active() && state.shell.has_keys() {
             let _sent = send_to_shell(host, key, Event::Text(event), None);
             self.sync_shell_state(host, None);
             return true;
@@ -988,7 +1011,7 @@ impl Routing<'_> {
     /// panel's last View reported a text area, pastes instead.
     fn key(&mut self, input: &Input, text_field: bool) -> (ForCharts, NoticePress) {
         let paste = is_paste(input);
-        if !self.state.plain.is_active() && self.state.shell.keys {
+        if !self.state.plain.is_active() && self.state.shell.has_keys() {
             let pasted = (paste && text_field).then(|| self.pasted()).flatten();
             self.send_shell(pasted.unwrap_or_else(|| Event::Input(input.clone())), None);
             return (ForCharts::Nothing, None);
@@ -1333,7 +1356,8 @@ pub(super) fn move_focus(
     state: &mut PanelState,
     to: Option<NodeId>,
 ) -> bool {
-    let from_shell = std::mem::take(&mut state.shell.keys);
+    let from_shell = state.shell.has_keys();
+    state.shell.keys = ShellKeys::None;
     if from_shell {
         let _handled = host.shell_input(ShellInput {
             window,

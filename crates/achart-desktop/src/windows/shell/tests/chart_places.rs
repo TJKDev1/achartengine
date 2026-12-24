@@ -170,7 +170,7 @@ fn a_view_names_the_active_chart_whatever_has_the_keyboard() {
         (KeyboardTarget::Chart(right), ReservedAction::FocusNext),
         (KeyboardTarget::Panel(number), ReservedAction::FocusPrevious),
     ] {
-        assert!(app.windows.cycle_focus(&mut app.host, key, action, SIZE));
+        assert!(app.windows.cycle_focus(&mut app.host, key, action));
         app.draw(key);
         assert_eq!(told(&app), (Some(right), keyboard), "{action:?}");
     }
@@ -202,11 +202,7 @@ fn a_chart_shown_alone_is_active_in_the_same_draw() {
     );
     let view = app.asked(key);
     assert_eq!(view.active, Some(right));
-    assert_eq!(
-        view.keyboard,
-        KeyboardTarget::Chart(left),
-        "the hidden chart kept it"
-    );
+    assert_eq!(view.keyboard, KeyboardTarget::Chart(right));
     assert_eq!(
         view.charts[1].part,
         part(0.5, 0.0, 1.0, 1.0),
@@ -215,7 +211,7 @@ fn a_chart_shown_alone_is_active_in_the_same_draw() {
     assert_eq!(app.draw_counting_views(key), 0, "nothing changed");
     let _all = app.click(key, "All");
     app.draw(key);
-    assert_eq!(app.asked(key).active, Some(left), "the whole layout again");
+    assert_eq!(app.asked(key).active, Some(right), "with the whole layout");
 }
 
 #[test]

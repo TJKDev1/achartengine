@@ -505,7 +505,7 @@ fn the_shells_drawings_resolve_again_with_a_new_theme() {
 #[test]
 fn the_pointer_goes_to_the_topmost_item_and_the_shell_takes_the_rest() {
     let mut app = App::new("shell-pointer", true);
-    let (key, left, right) = app.two_charts();
+    let (key, _, right) = app.two_charts();
     let node = app.panel(key);
     assert!(app.has_divider(key));
     let routed = app.click(key, "ETH 1h");
@@ -513,8 +513,8 @@ fn the_pointer_goes_to_the_topmost_item_and_the_shell_takes_the_rest() {
     assert!(!app.has_divider(key), "the shell shows ETH alone");
     assert_eq!(
         app.focus(key),
-        Some(left),
-        "a press on the shell keeps the keys"
+        Some(right),
+        "the chart shown alone has the keys"
     );
     let _pressed = app.input(key, &press(100.0, 200.0));
     let _released = app.input(key, &release(100.0, 200.0));
@@ -1813,6 +1813,7 @@ mod chart_places;
 mod dividers;
 mod dock;
 mod hidden;
+mod hidden_charts;
 mod inspect;
 mod palette;
 mod plain;
