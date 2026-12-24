@@ -950,7 +950,7 @@ fn the_users_yes_removes_no_stop_they_didnt_name() {
 }
 
 #[test]
-fn the_users_yes_reaches_a_cancel_that_waits_already() {
+fn the_users_yes_is_a_request_of_its_own_beside_a_cancel_that_waits() {
     let mut desk = Desk::new("hand-remove-waiting", "paper");
     desk.sent(HandOrder::Place(MARKET));
     let stop = desk.sent(HandOrder::Place(STOP));
@@ -959,11 +959,44 @@ fn the_users_yes_reaches_a_cancel_that_waits_already() {
     let request = desk.request(waits);
     request.order = HandOrder::Cancel(stop);
     request.line = vec![stop];
-    let removed = desk.host.remove_stop(desk.broker, stop);
-    assert_eq!(removed, Ok(waits), "the same cancel");
+    let removed = desk.host.remove_stop(desk.broker, stop).unwrap();
+    assert_ne!(removed, waits);
+    let again = desk.host.remove_stop(desk.broker, stop);
+    assert_eq!(again, Ok(removed), "one yes is enough");
     desk.step();
-    assert_eq!(desk.state(waits), HandOrderState::Answered(stop));
+    let refused = HandOrderError::CancelsStop;
+    assert_eq!(desk.state(waits), HandOrderState::NotSent(refused));
+    assert_eq!(desk.state(removed), HandOrderState::Answered(stop));
     assert_eq!(desk.open(), []);
+}
+
+#[test]
+fn a_stop_the_app_removes_goes_only_as_it_was_then() {
+    // Moved by the user in the same moment, or ended meanwhile.
+    for ends in [false, true] {
+        let mut desk = Desk::new(&format!("hand-remove-bound-{ends}"), "paper");
+        desk.sent(HandOrder::Place(MARKET));
+        let stop = desk.sent(HandOrder::Place(STOP));
+        let removed = desk.host.remove_stop(desk.broker, stop).unwrap();
+        if ends {
+            desk.host.restart(desk.broker).unwrap();
+            desk.step();
+        } else {
+            let with = NewOrder {
+                stop: Some(96.0),
+                ..STOP
+            };
+            desk.ask(HandOrder::Replace { order: stop, with }).unwrap();
+        }
+        desk.step();
+        let expected = if ends {
+            HandOrderState::AlreadyEnded(stop)
+        } else {
+            HandOrderState::NotSent(HandOrderError::QuestionOver)
+        };
+        assert_eq!(desk.state(removed), expected);
+        assert_eq!(desk.open().len(), usize::from(!ends));
+    }
 }
 
 #[test]
@@ -1574,39 +1607,31 @@ fn a_listed_order_differs_only_if_the_broker_says_something_else() {
 }
 
 #[test]
-fn a_yes_to_remove_a_stop_doesnt_wait_for_good() {
-    for joins in [false, true] {
-        let mut desk = Desk::new(&format!("hand-yes-late-{joins}"), "paper");
+fn only_a_yes_about_a_stop_ends_after_ten_seconds() {
+    for is_stop in [true, false] {
+        let mut desk = Desk::new(&format!("hand-yes-late-{is_stop}"), "paper");
         desk.sent(HandOrder::Place(MARKET));
-        let stop = desk.sent(HandOrder::Place(STOP));
-        let mut waits = None;
-        if joins {
-            // A cancel that has waited for a minute already, from before the order was a stop.
-            let request = desk.ask(HandOrder::Place(LIMIT)).unwrap();
-            let cancel = desk.request(request);
-            cancel.order = HandOrder::Cancel(stop);
-            cancel.line = vec![stop];
-            waits = Some(request);
-            for _ in 0..60 {
-                desk.rebuild_bars(Vec::new());
-                desk.step();
+        let order = desk.sent(HandOrder::Place(if is_stop { STOP } else { LIMIT }));
+        let removed = desk.host.remove_stop(desk.broker, order).unwrap();
+        for second in 1..=30 {
+            // It is asked again after 5 seconds, and has 10 from then on.
+            if second == 6 {
+                let again = desk.host.remove_stop(desk.broker, order);
+                assert_eq!(again, Ok(removed));
             }
-            assert_eq!(desk.state(request), HandOrderState::Waiting);
-        }
-        let removed = desk.host.remove_stop(desk.broker, stop).unwrap();
-        assert_eq!(removed, waits.unwrap_or(removed));
-        for _ in 0..10 {
             desk.rebuild_bars(Vec::new());
             desk.step();
-            assert_eq!(desk.state(removed), HandOrderState::Waiting, "{joins}");
+            let late = HandOrderState::NotSent(HandOrderError::TooLate);
+            let expected = if is_stop && second > 15 {
+                late
+            } else {
+                HandOrderState::Waiting
+            };
+            assert_eq!(desk.state(removed), expected, "{is_stop} {second}");
         }
-        desk.rebuild_bars(Vec::new());
-        desk.step();
-        let late = HandOrderState::NotSent(HandOrderError::TooLate);
-        assert_eq!(desk.state(removed), late, "{joins}");
         desk.step();
         desk.step();
-        assert_eq!(desk.open(), [stop], "it stays");
+        assert_eq!(desk.open().contains(&order), is_stop);
     }
 }
 

@@ -235,9 +235,8 @@ fn remove_stores(disk: &Disk, folder: &Path) -> io::Result<()> {
 
 /// Whether the stores folder `folder`, such as a workspace's `plugins`, holds nothing but the
 /// stores of plugins and what goes with them: the files a write that was cut short left, and the
-/// files that processes lock. By this rule a save deletes the stores that nobody uses (ADR 0096).
-/// An app can ask before it takes a folder for its own, as other programs have a `plugins` folder
-/// too.
+/// files that processes lock. By this rule a save deletes the stores that nobody uses (ADR 0096). An
+/// app can ask before it takes a folder for its own, as other programs have a `plugins` folder too.
 ///
 /// It is true for an empty folder, and false for a link.
 ///

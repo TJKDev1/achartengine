@@ -501,8 +501,8 @@ fn a_write_keeps_what_another_process_wrote() {
     fs::remove_dir_all(workspace).unwrap();
 }
 
-/// A save of a workspace on another thread, which holds the lock until the test ends it. It gives
-/// up after 10 seconds, so a call that waits for it fails the test instead of hanging it.
+/// A save of a workspace on another thread, which holds the lock until the test ends it. It gives up
+/// after 10 seconds, so a call that waits for it fails the test instead of hanging it.
 struct SaveElsewhere {
     end: mpsc::Sender<()>,
     thread: thread::JoinHandle<bool>,

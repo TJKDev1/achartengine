@@ -5385,7 +5385,7 @@ impl<'a> core::marker::Unpin for achart_desktop::ShellContext<'a>
 impl<'a> core::marker::UnsafeUnpin for achart_desktop::ShellContext<'a>
 impl<'a> !core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ShellContext<'a>
 impl<'a> !core::panic::unwind_safe::UnwindSafe for achart_desktop::ShellContext<'a>
-pub struct achart_desktop::StopQuestion(_)
+pub struct achart_desktop::StopQuestion
 impl core::clone::Clone for achart_desktop::StopQuestion
 pub fn achart_desktop::StopQuestion::clone(&self) -> Self
 impl core::cmp::Eq for achart_desktop::StopQuestion

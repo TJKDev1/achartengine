@@ -727,10 +727,12 @@ stop.
 
 **The user's yes is about what the question showed.** The host compares that once more right before
 the request goes out, since the broker may have started over, or a change of the stop may have gone
-out in the same step. If it differs, the stop stays and the panel hears that nobody answered. While
-the broker starts and says nothing, the request waits, and a question that is still open stays open.
-A yes doesn't wait for good either: unlike a plain cancel, one that takes a stop away is too late
-after 10 seconds, whoever asked, and the stop stays.
+out in the same step. If it differs, nothing goes out and the panel hears that nobody answered. If
+the stop has ended, the panel hears that instead. The same holds for a stop the user removes in the
+app itself, as it was when the app asked the host. While the broker starts and says nothing, the
+request waits, and a question that is still open stays open. A yes doesn't wait for good either:
+unlike a plain cancel, one that takes a stop away is too late after 10 seconds, whoever asked. So it
+is a request of its own, also beside a plain cancel of the same order.
 
 **Cancel all** is the app's panic button. One press concerns every account, live and paper,
 whichever is selected:

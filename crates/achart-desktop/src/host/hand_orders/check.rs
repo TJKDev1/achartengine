@@ -102,8 +102,28 @@ impl HandOrders {
         }
     }
 
+    /// Checks what the user asks as [`check`](Self::check) does, and returns what it does with a
+    /// stop. Without a stop to take away, a yes makes no difference.
+    pub(super) fn stops_taken(
+        &self,
+        graph: &Graph,
+        ports: &BrokerPorts,
+        asked: Asked<'_>,
+    ) -> Result<Stops, HandOrderError> {
+        let without_a_yes = Asked {
+            stops: Stops::Keep,
+            ..asked
+        };
+        match self.check(graph, ports, without_a_yes) {
+            Err(HandOrderError::CancelsStop | HandOrderError::ReplacesStop) => {
+                self.check(graph, ports, asked).map(|_| asked.stops)
+            }
+            checked => checked.map(|_| Stops::Keep),
+        }
+    }
+
     /// What a question about the stop that `order` would take away is about, as it is now. For
-    /// that, `order` is the one of `request`, and only the requests before it count.
+    /// that, `order` is the one of `request`, which doesn't count itself.
     ///
     /// # Errors
     ///
@@ -125,10 +145,14 @@ impl HandOrders {
             HandOrder::Place(_) | HandOrder::Close => return Err(HandOrderError::UnknownOrder),
         };
         let names = self.line_of(broker, stop, open)?;
+        // A change of one of them that waits, or a yes that takes one away.
         let changes = self.requests.iter().filter(|&(&id, other)| {
-            let replaces =
-                |name| matches!(other.order, HandOrder::Replace { order, .. } if order == name);
-            id != request && other.waits_for(broker) && names.iter().any(|&name| replaces(name))
+            let names_one = match other.order {
+                HandOrder::Replace { order, .. } => names.contains(&order),
+                HandOrder::Cancel(order) => other.stops == Stops::Remove && names.contains(&order),
+                HandOrder::Place(_) | HandOrder::Close => false,
+            };
+            id != request && other.waits_for(broker) && names_one
         });
         let changes = changes.map(|(&id, _)| id).collect();
         let line = names.into_iter().map(|name| Ok((name, resting(name)?)));
@@ -377,7 +401,7 @@ pub(super) struct OnItsWay {
 pub(in crate::host) struct StopFacts {
     /// Every order that would go, with what the broker lists of it.
     line: Vec<(OrderName, Option<Listed>)>,
-    /// The requests to change one of them that wait for the broker.
+    /// The requests to change one of them, or to take one away, that wait for the broker.
     changes: Vec<HandOrderRequest>,
     /// Which side is held, if the broker says.
     side: Option<Ordering>,

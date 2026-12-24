@@ -84,7 +84,10 @@ pub enum PanelOrderOutcome {
 /// A question about a stop that a panel's request raised. [`Host::carry_out_panel_orders`] shows
 /// how the app asks it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct StopQuestion(u64);
+pub struct StopQuestion {
+    host: HostNumber,
+    number: u64,
+}
 
 /// Why a stop stays, for [`Host::keep_asked_stop`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,7 +99,7 @@ pub enum StopKept {
 }
 
 /// The number of a host, which no other in the process has.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 struct HostNumber(u64);
 
 impl Default for HostNumber {
@@ -259,7 +262,10 @@ impl PanelRequests {
             asked.not_sent(HandOrderError::TooManyWaiting);
             return PanelOrderOutcome::NotSent(HandOrderError::TooManyWaiting);
         }
-        let question = StopQuestion(self.next_question);
+        let question = StopQuestion {
+            host: self.host,
+            number: self.next_question,
+        };
         self.next_question += 1;
         asked.reply.tell(OrderNews::Asking);
         let open = OpenQuestion {
@@ -494,7 +500,10 @@ impl Host {
     ///
     /// The request goes out in the next step in which the broker can take it, and only while the
     /// stop is as it was in the question. Otherwise it ends with [`HandOrderError::QuestionOver`],
-    /// and after 10 seconds with [`HandOrderError::TooLate`]. The stop stays then.
+    /// and after 10 seconds with [`HandOrderError::TooLate`]. Look into
+    /// [`open_orders`](crate::BrokerPorts::open_orders) then before you say that the stop is still
+    /// there. If it had ended, a cancel ends as [`HandOrderState::AlreadyEnded`] and a change with
+    /// [`HandOrderError::UnknownOrder`].
     pub fn remove_asked_stop(
         &mut self,
         question: StopQuestion,
@@ -510,9 +519,6 @@ impl Host {
         let order = by_hand(open.request);
         let by = RequestedBy::Panel { asked: now };
         let requested = self.request_by_hand(open.broker, order, Stops::Remove, by);
-        if let Ok(request) = requested {
-            self.hand_orders.bind_to_stop(&self.graph, request);
-        }
         for asked in open.asked {
             match requested {
                 Ok(order) => self.follow(asked, order),

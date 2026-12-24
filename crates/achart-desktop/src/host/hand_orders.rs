@@ -149,7 +149,7 @@ struct Request {
     /// Whether a panel requested it.
     by_panel: bool,
     asked: AskedAt,
-    /// For one that takes a stop away as the user said, what they were asked about.
+    /// For one that takes a stop away as the user said, that stop as it was then.
     facts: Option<StopFacts>,
     /// The time of the first step after that, which dates the order.
     first_step: Option<Timestamp>,
@@ -162,6 +162,16 @@ pub(super) enum RequestedBy {
     App,
     /// A panel, at `asked`.
     Panel { asked: AskedAt },
+}
+
+impl RequestedBy {
+    /// Whether a panel asks, and when the user did.
+    fn panel_and_time(self, hand_orders: &HandOrders) -> (bool, AskedAt) {
+        match self {
+            Self::App => (false, hand_orders.now()),
+            Self::Panel { asked } => (true, asked),
+        }
+    }
 }
 
 /// When the user asked for an order, by both clocks.
@@ -231,9 +241,38 @@ impl HandOrders {
         }
     }
 
+    /// The cancel `order` that waits for `broker` already, and does the same with a stop. One that
+    /// takes a stop away has limits of its own, so it is never the same as a plain one.
+    fn waiting_cancel(
+        &self,
+        broker: NodeId,
+        order: HandOrder,
+        stops: Stops,
+    ) -> Option<HandOrderRequest> {
+        let mut requests = self.requests.iter();
+        let same = requests
+            .find(|(_, own)| own.waits_for(broker) && own.order == order && own.stops == stops);
+        same.map(|(&id, _)| id)
+    }
+
+    /// How many orders wait for `broker` that the panels requested, or the app.
+    fn count_waiting(&self, broker: NodeId, by_panel: bool) -> usize {
+        let waiting = self.requests.values().filter(|own| own.waits_for(broker));
+        waiting.filter(|own| own.by_panel == by_panel).count()
+    }
+
+    /// Notes that the user said yes to the request `id` once more, at `asked`, and about the stop
+    /// as it is now.
+    fn say_yes_again(&mut self, graph: &Graph, id: HandOrderRequest, asked: AskedAt) {
+        if let Some(request) = self.requests.get_mut(&id) {
+            (request.asked, request.first_step) = (asked, None);
+        }
+        self.bind_to_stop(graph, id);
+    }
+
     /// Lets `request`, to which the user just said yes, go out only while the stop it takes away is
     /// as it is now.
-    pub(super) fn bind_to_stop(&mut self, graph: &Graph, id: HandOrderRequest) {
+    fn bind_to_stop(&mut self, graph: &Graph, id: HandOrderRequest) {
         let Some(request) = self.requests.get(&id) else {
             return;
         };
@@ -366,15 +405,6 @@ impl Request {
             | HandOrderState::AlreadyEnded(_) => None,
         };
         own.into_iter().chain(self.cancels.clone())
-    }
-
-    /// Lets a cancel that waits take a stop away too, to which the user said yes at `asked`. The
-    /// yes is about what they saw then, however long the cancel has waited.
-    fn takes_stop(&mut self, asked: AskedAt) {
-        self.stops = Stops::Remove;
-        self.asked = asked;
-        self.first_step = None;
-        self.facts = None;
     }
 
     /// Whether it waits to go out to `broker`.
@@ -696,10 +726,11 @@ impl Host {
     ///
     /// Only call this after the user chose Remove in a question that the app's own code drew, and
     /// never because a plugin says so. The host knows nothing of that question, so check right
-    /// before that the stop is still as the question said. For a panel's request,
-    /// [`remove_asked_stop`](Self::remove_asked_stop) does both. A panel can choose where the
-    /// question appears, so none of these rules may be left out (ADR 0105, "Cancelling, changing
-    /// and closing"):
+    /// before that the stop is still as the question said. From then on the host sees to it: if the
+    /// stop changes before the request goes out, it ends with [`HandOrderError::QuestionOver`]. For
+    /// a panel's request, [`remove_asked_stop`](Self::remove_asked_stop) does both. A panel can
+    /// choose where the question appears, so none of these rules may be left out (ADR 0105,
+    /// "Cancelling, changing and closing"):
     ///
     /// - The question says that the position is left without a stop. One shows at a time.
     /// - Before it opens, the app ends what the user holds down with
@@ -710,9 +741,11 @@ impl Host {
     /// - Keep has the focus, and is what Enter and Escape do.
     /// - It closes after a minute, and once the stop has changed or ended.
     ///
-    /// If the broker can't take it within 10 seconds, it ends with [`HandOrderError::TooLate`] and
-    /// the stop stays, since the user said yes to what they saw. Only a cancel of an order that is
-    /// no stop waits for as long as it takes.
+    /// If the broker can't take it within 10 seconds, it ends with [`HandOrderError::TooLate`],
+    /// since the user said yes to what they saw. After either, look into
+    /// [`open_orders`](BrokerPorts::open_orders) before you say that the stop is still there. If
+    /// the order is no stop when you call this, the request is a plain cancel, and waits for as
+    /// long as it takes.
     ///
     /// [`carry_out_panel_orders`](Self::carry_out_panel_orders) has an example.
     ///
@@ -738,10 +771,7 @@ impl Host {
         stops: Stops,
         by: RequestedBy,
     ) -> Result<HandOrderRequest, HandOrderError> {
-        let (by_panel, asked) = match by {
-            RequestedBy::App => (false, self.hand_orders.now()),
-            RequestedBy::Panel { asked } => (true, asked),
-        };
+        let (by_panel, asked) = by.panel_and_time(&self.hand_orders);
         let ports = BrokerPorts::of(&self.graph, broker)?;
         let hand_orders = &mut self.hand_orders;
         hand_orders.node_of(&self.graph, broker)?;
@@ -759,7 +789,7 @@ impl Host {
             stops,
             by_panel,
         };
-        hand_orders.check(&self.graph, &ports, asks)?;
+        let stops = hand_orders.stops_taken(&self.graph, &ports, asks)?;
         // Only a cancel has a line.
         let replacements = hand_orders.waiting_replacements(broker, next, &line);
         let withdrawn: Vec<HandOrderRequest> = replacements.map(|(id, _)| id).collect();
@@ -768,16 +798,14 @@ impl Host {
         }
         let origin = Origin::of(&self.graph, broker).ok_or(HandOrderError::NoSuchBroker)?;
         let hand_orders = &mut self.hand_orders;
-        let mut waiting =
-            (hand_orders.requests.iter_mut()).filter(|(_, own)| own.waits_for(broker));
         if matches!(order, HandOrder::Cancel(_)) {
-            if let Some((&same, request)) = waiting.find(|(_, request)| request.order == order) {
+            if let Some(same) = hand_orders.waiting_cancel(broker, order, stops) {
                 if stops == Stops::Remove {
-                    request.takes_stop(asked);
+                    hand_orders.say_yes_again(&self.graph, same, asked);
                 }
                 return Ok(same);
             }
-        } else if waiting.filter(|(_, own)| own.by_panel == by_panel).count() >= MAX_WAITING {
+        } else if hand_orders.count_waiting(broker, by_panel) >= MAX_WAITING {
             return Err(HandOrderError::TooManyWaiting);
         }
         hand_orders.next += 1;
@@ -798,6 +826,9 @@ impl Host {
                 first_step: None,
             },
         );
+        if stops == Stops::Remove {
+            hand_orders.bind_to_stop(&self.graph, next);
+        }
         Ok(next)
     }
 
@@ -958,8 +989,10 @@ impl Host {
         let is_as_asked = request.facts.as_ref().map_or(Ok(()), |facts| {
             let now = hand_orders.stop_facts(&self.graph, broker, order, id);
             match now {
+                // The check says how one that has ended is reported.
+                Err(HandOrderError::UnknownOrder) => Ok(()),
                 Ok(now) if now == *facts => Ok(()),
-                Ok(_) | Err(HandOrderError::UnknownOrder) => Err(HandOrderError::QuestionOver),
+                Ok(_) => Err(HandOrderError::QuestionOver),
                 Err(error) => Err(error),
             }
         });
