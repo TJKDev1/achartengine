@@ -19,6 +19,7 @@
 //! with sharp edges at the atlas's one fully covered texel. A smooth shape says how far across
 //! it the vertex lies, and the shader works out how much of each pixel it covers.
 
+use core::mem;
 use core::ops::Range;
 
 use achart_draw::text::Run as TextRun;
@@ -200,6 +201,17 @@ impl Bounds {
 }
 
 impl Line {
+    /// Whether the line from `from` to `to` is horizontal or vertical and its dashes are apart, so
+    /// that each is a rectangle of its own: none is a dot, and none meets the next.
+    #[expect(
+        clippy::float_cmp,
+        reason = "snapping puts both ends of a level line on the same coordinate"
+    )]
+    fn has_level_dashes(&self, from: (f64, f64), to: (f64, f64)) -> bool {
+        let is_level = from.0 == to.0 || from.1 == to.1;
+        is_level && self.dash.lengths().iter().all(|&length| length > 0.0)
+    }
+
     /// The device pixels one repeat of the dash pattern covers, 0 for a solid line.
     fn period(&self) -> f64 {
         self.dash
@@ -226,6 +238,20 @@ struct Run {
 }
 
 impl Run {
+    /// The run from `from` to `to`, or `None` if its length isn't finite, since such a line can't be
+    /// dashed. A length of 0 gets through, but its direction is NaN, and [`Mesh::visible`] finds none
+    /// of it on the surface.
+    fn new(from: (f64, f64), to: (f64, f64)) -> Option<Self> {
+        let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+        let length = (dx * dx + dy * dy).sqrt();
+        length.is_finite().then_some(Self {
+            from,
+            to,
+            direction: (dx / length, dy / length),
+            length,
+        })
+    }
+
     /// The point `distance` device pixels along the run. At its length that is exactly `to`, so
     /// that a dash which ends there meets the one the next run starts with.
     fn at(&self, distance: f64) -> (f64, f64) {
@@ -524,6 +550,8 @@ impl Mesh<'_> {
             let end = self.snap_point(to, [Some(from), None], line.width);
             if line.dash.is_solid() {
                 self.push_segment(start, end, line);
+            } else if line.has_level_dashes(start, end) {
+                self.push_level_dashes(start, end, line);
             } else {
                 let mut pen = Pen::new(line);
                 self.push_dashes_along(&[start, end], &mut pen);
@@ -752,23 +780,71 @@ impl Mesh<'_> {
     /// Lays the dashes from `from` to `to` (in device pixels) with `pen`, except for the last,
     /// which a next segment may carry on.
     fn push_dashed(&self, from: (f64, f64), to: (f64, f64), pen: &mut Pen) {
-        let (dx, dy) = (to.0 - from.0, to.1 - from.1);
-        let length = (dx * dx + dy * dy).sqrt();
-        // A length that isn't finite can't be dashed. A length of 0 gets through, but its
-        // direction is NaN, and `visible` finds none of it on the surface.
-        if !length.is_finite() {
+        let Some(run) = Run::new(from, to) else {
             return;
-        }
-        let run = Run {
-            from,
-            to,
-            direction: (dx / length, dy / length),
-            length,
         };
         if let Some(visible) = self.visible(&run, pen.line.width) {
             push_dashes(&run, visible, pen);
         }
-        pen.phase += length;
+        pen.phase += run.length;
+    }
+
+    /// Adds a quad for each dash of a horizontal or vertical `line` from `from` to `to` (in device
+    /// pixels).
+    ///
+    /// These are the triangles [`push_dashes_along`](Self::push_dashes_along) gives, at a fraction of
+    /// its work: such a dash is a rectangle with sharp ends and no joins. The crosshair and the
+    /// last-price line have hundreds of them, on every frame.
+    fn push_level_dashes(&mut self, from: (f64, f64), to: (f64, f64), line: Line) {
+        let Some(run) = Run::new(from, to) else {
+            return;
+        };
+        let Some(visible) = self.visible(&run, line.width) else {
+            return;
+        };
+        let reach = line.width / 2.0 + FADE;
+        let side = (-run.direction.1 * reach, run.direction.0 * reach);
+        let is_across = run.direction.1 == 0.0;
+        let mut vertices = mem::take(&mut self.vertices);
+        // Each corner lies on one of the two edges of the line, whose place across it is the same for
+        // every dash.
+        let half = to_f32(-line.width / 2.0);
+        let color = [line.color.r, line.color.g, line.color.b, line.color.a];
+        let edge = |side: (f64, f64), across: f64| {
+            let at = point_f32(from.0 + side.0, from.1 + side.1);
+            let [x, y] = self.clip_space(at);
+            Vertex {
+                position: [x, y],
+                uv: [half, to_f32(across)],
+                color,
+            }
+        };
+        let (left, right) = (edge(side, reach), edge((-side.0, -side.1), -reach));
+        let along = |distance: f64| {
+            let (x, y) = run.at(distance);
+            let [x, y] = self.clip_space(point_f32(x, y));
+            if is_across { x } else { y }
+        };
+        let corner = |mut edge: Vertex, along: f32| {
+            let [x, y] = &mut edge.position;
+            *if is_across { x } else { y } = along;
+            edge
+        };
+        for_each_dash(visible, (line, 0.0), |start, pixels| {
+            let (start, end) = (start.max(0.0), (start + pixels).min(run.length));
+            if end - start < stroke::SHORTEST_PIECE {
+                return;
+            }
+            let (start, end) = (along(start), along(end));
+            let [a, b, c, d] = [
+                corner(left, start),
+                corner(left, end),
+                corner(right, end),
+                corner(right, start),
+            ];
+            vertices.extend_from_slice(&[a, b, c, a, c, d]);
+        });
+        self.vertices = vertices;
     }
 
     /// The part of `run` that lies inside the current clip, or within `margin` device pixels of
@@ -1048,21 +1124,37 @@ impl Mesh<'_> {
     }
 }
 
-/// Lays the repeats of the dash pattern that reach between `start` and `end` device pixels
-/// from the start of `run`. Only these are drawn, so a line that runs far off the surface
-/// costs no more than one that stops near its edge.
+/// Lays the dashes of `run` that are in `visible` with `pen`.
+fn push_dashes(run: &Run, visible: (f64, f64), pen: &mut Pen) {
+    for_each_dash(visible, (pen.line, pen.phase), |offset, pixels| {
+        if pixels == 0.0 && (0.0..run.length).contains(&offset) {
+            pen.finish_dash();
+            pen.push_dot(run.at(offset));
+        } else {
+            pen.extend_dash(run, (offset, offset + pixels));
+        }
+    });
+}
+
+/// Calls `draw` with the start and the length, in device pixels, of each dash of `line` in the
+/// repeats of its pattern that reach between `start` and `end` device pixels from the start of a run,
+/// where the pattern is `phase` pixels in. Only these are drawn, so a line that runs far off the
+/// surface costs no more than one that stops near its edge.
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
     reason = "period is in device pixels (at least MIN_PERIOD logical pixels) and repeats is \
               capped at MAX_REPEATS"
 )]
-fn push_dashes(run: &Run, (start, end): (f64, f64), pen: &mut Pen) {
-    let line = pen.line;
+fn for_each_dash(
+    (start, end): (f64, f64),
+    (line, phase): (Line, f64),
+    mut draw: impl FnMut(f64, f64),
+) {
     let period = line.period();
     // The start of the repeat `start` lies in, in device pixels from the run's start. The
     // repeats from there cover up to `end` and at most one past it.
-    let first = start - (start + pen.phase) % period;
+    let first = start - (start + phase) % period;
     let repeats = (((end - start) / period).ceil() as u32)
         .saturating_add(1)
         .min(MAX_REPEATS);
@@ -1070,12 +1162,8 @@ fn push_dashes(run: &Run, (start, end): (f64, f64), pen: &mut Pen) {
         let mut offset = first + f64::from(repeat) * period;
         for (index, &dash) in line.dash.lengths().iter().enumerate() {
             let pixels = f64::from(dash) * line.width;
-            let drawn = index % 2 == 0;
-            if drawn && pixels == 0.0 && (0.0..run.length).contains(&offset) {
-                pen.finish_dash();
-                pen.push_dot(run.at(offset));
-            } else if drawn {
-                pen.extend_dash(run, (offset, offset + pixels));
+            if index % 2 == 0 {
+                draw(offset, pixels);
             }
             offset += pixels;
         }
