@@ -56,7 +56,10 @@ fn error(message: &str) -> Response {
 #[test]
 fn init_answers_with_the_smas_ports() {
     let mut plugin = ComputePlugin::new(sma);
-    let Response::Ports { inputs, outputs } = init(&mut plugin, &settings(3, "close")) else {
+    let Response::Ports {
+        inputs, outputs, ..
+    } = init(&mut plugin, &settings(3, "close"))
+    else {
         panic!("Init gets ports");
     };
     let (input, output) = (&inputs[0], &outputs[0]);

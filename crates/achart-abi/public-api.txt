@@ -3494,6 +3494,7 @@ pub achart_abi::Response::Fed
 pub achart_abi::Response::Outputs(alloc::vec::Vec<achart_core::schema::Schema>)
 pub achart_abi::Response::Ports
 pub achart_abi::Response::Ports::inputs: alloc::vec::Vec<achart_core::schema::Schema>
+pub achart_abi::Response::Ports::optional_inputs: alloc::vec::Vec<usize>
 pub achart_abi::Response::Ports::outputs: alloc::vec::Vec<achart_core::schema::Schema>
 pub achart_abi::Response::SeriesDrawn(achart_series::series::Drawn)
 impl achart_abi::Response

@@ -62,7 +62,10 @@ fn changes(change: Change) -> Response {
 fn init_answers_with_the_emas_ports() {
     let mut plugin = ComputePlugin::new(ema);
     let request = encode_init(&settings(3, "high"), None).unwrap();
-    let Response::Ports { inputs, outputs } = answer(&mut plugin, &request) else {
+    let Response::Ports {
+        inputs, outputs, ..
+    } = answer(&mut plugin, &request)
+    else {
         panic!("Init gets ports");
     };
     let (input, output) = (&inputs[0], &outputs[0]);

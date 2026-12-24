@@ -84,6 +84,7 @@ fn ports() -> Response {
     Response::Ports {
         inputs: vec![schema("close")],
         outputs: vec![schema("out")],
+        optional_inputs: Vec::new(),
     }
 }
 
@@ -887,6 +888,7 @@ fn mid_session_unchanged_port_records_unanchored_not_empty() {
     let two_ports = Response::Ports {
         inputs: vec![schema("close")],
         outputs: vec![schema("a"), schema("b")],
+        optional_inputs: Vec::new(),
     };
     let ds = bars(&[1], &[10.0]);
     let out_a = bars(&[1], &[100.0]);
@@ -1046,6 +1048,7 @@ fn live_orders_node(responses: &[Response]) -> (PluginNode<TestPlugin<RefuseHost
     let init = Response::Ports {
         inputs: vec![order_schema],
         outputs: vec![schema("out")],
+        optional_inputs: Vec::new(),
     };
     let link = NodeLink::default();
     let mut all = vec![init];

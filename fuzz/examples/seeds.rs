@@ -532,6 +532,7 @@ fn responses() -> Result<Seeds, Box<dyn std::error::Error>> {
     let ports = Response::Ports {
         inputs: vec![orders_schema()],
         outputs: vec![every_type()?.schema()],
+        optional_inputs: Vec::new(),
     };
     let changes = Response::Changes {
         outputs: vec![
@@ -549,10 +550,16 @@ fn responses() -> Result<Seeds, Box<dyn std::error::Error>> {
         rng: Rng::new(6),
         update_again: true,
     };
+    let optional_input = Response::Ports {
+        inputs: vec![every_type()?.schema(), orders_schema()],
+        outputs: Vec::new(),
+        optional_inputs: vec![0, 1],
+    };
     let error = Response::Error("the period must be positive".into());
     let outputs = Response::Outputs(vec![every_type()?.schema(), orders_schema()]);
     Ok(vec![
         ("ports", ports.encode()?),
+        ("ports_optional_input", optional_input.encode()?),
         ("changes", changes.encode()?),
         ("changes_update_again", changes_update_again.encode()?),
         ("error", error.encode()?),

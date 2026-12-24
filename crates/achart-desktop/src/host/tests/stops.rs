@@ -54,6 +54,7 @@ fn trapping(manifest: &[u8], traps: Traps) -> Vec<u8> {
     let answer = Response::Ports {
         inputs: Vec::new(),
         outputs: Vec::new(),
+        optional_inputs: Vec::new(),
     };
     let answer = answer.encode().unwrap();
     let call = [

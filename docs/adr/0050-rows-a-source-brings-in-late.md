@@ -53,7 +53,8 @@ Option 2.
 **The window.** `Node::live_window` gives, in nanoseconds, how long before the step's time a row
 the node brings in can be dated and still count as live. The graph reads it once, when the node
 is added, with its ports, and an undo or restart checks that a rebuilt node gives the same.
-Only a node with no inputs is held to it. The default is 0: a source that declares nothing has
+Only a node with no inputs is held to it, or one while none of its inputs has a dataset
+([ADR 0105](0105-orders-placed-by-hand.md)). The default is 0: a source that declares nothing has
 only rows dated at or after the step's time pass, which `RandomWalk` meets. A source whose rows
 are dated earlier, such as bars dated when they open, has to declare a window of at least the
 bar's length, plus how late its feed delivers and how long the host waits between steps. The

@@ -94,10 +94,33 @@ strategy still connects.
 `open_orders` has for each order its name (the input as `strategy: bool`, `time` and `id`), the size
 left, the limit, the stop, `until`, `closes` and `stop_loss`.
 
-**Optional inputs.** An input of any node may now be optional. While nothing is connected to it, or
-its source has no dataset yet, it reads as an empty dataset with its declared columns, as an input
-fed back does before its source's first reset. So a broker runs without a strategy, and beside one
-that has failed. An optional input's schema names its key column.
+**Optional inputs.** An input of any node may now be optional, so a broker runs without a strategy,
+and beside one that has failed. A node declares it with `Node::input_is_optional`, and a plugin in
+its Ports response. An optional input's schema names its key column.
+
+While nothing is connected to it, it reads as an empty dataset with its declared columns. While its
+source has no dataset yet, the empty dataset has the source's columns, since the node derives its
+output schemas from them ([ADR 0032](0032-output-schemas-derived-from-inputs.md)). If those columns
+change before the source's first reset, the node starts over.
+
+Connecting and disconnecting the input, and an undo of either, make the node start over. The gate
+never passes a reset's rows, so a row that comes with one is lost. The host must not write a
+confirmed row of `hand_orders` in a step with an edit that makes the broker start over, whether the
+edit is to the broker's own wires or to any upstream of it. It writes the row in the next step.
+
+A source that fails after its first reset leaves its last dataset. If the source is replaced, the
+node starts over and reads an empty dataset until the new source sends a reset.
+
+While none of a node's inputs has a dataset, the graph dates its rows as it dates a source's: by the
+time it last started over ([ADR 0047](0047-history-a-source-fetches-and-untimed-feedback.md)) and by
+its live window ([ADR 0050](0050-rows-a-source-brings-in-late.md)). The live window stops counting
+with the first dataset on an input. The start time stays a bound until the node starts over again,
+so bars a feed fetches after that dataset came are still history if they are dated before its start.
+It can also hold back an order on the bar that was forming then, which is the safe side.
+
+A plugin can't declare a live window, so a broker plugin has one of 0. While none of its inputs has
+a dataset, a fill that the exchange dates before the step counts as history, and an alert on it
+stays silent. That ends when any input gets a dataset.
 
 ### Names
 

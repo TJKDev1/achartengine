@@ -144,7 +144,9 @@ impl<P: Plugin> Portless<P> {
 /// Checks that an instance of `kind` answered the Init request `request_name` with no ports.
 fn check_no_ports(response: Response, request_name: &str, kind: &str) -> Result<(), NodeError> {
     match response {
-        Response::Ports { inputs, outputs } if inputs.is_empty() && outputs.is_empty() => Ok(()),
+        Response::Ports {
+            inputs, outputs, ..
+        } if inputs.is_empty() && outputs.is_empty() => Ok(()),
         Response::Ports { .. } => Err(NodeError {
             message: format!("a {kind} has no ports, but the plugin declared some"),
         }),

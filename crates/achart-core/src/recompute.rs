@@ -23,6 +23,12 @@ pub trait Recompute: fmt::Debug {
     /// What each output port produces, in port order, as in [`Node::outputs`].
     fn outputs(&self) -> Vec<Schema>;
 
+    /// Whether input port `port` is optional, as in [`Node::input_is_optional`]. The default is
+    /// `false`.
+    fn input_is_optional(&self, _port: usize) -> bool {
+        false
+    }
+
     /// What each output port produces given the schemas feeding the inputs, as in
     /// [`Node::outputs_for`]. The default is [`outputs`](Self::outputs).
     fn outputs_for(&self, _inputs: &[Schema]) -> Vec<Schema> {
@@ -78,6 +84,10 @@ impl<R: Recompute> Node for Recomputed<R> {
 
     fn outputs(&self) -> Vec<Schema> {
         self.computation.outputs()
+    }
+
+    fn input_is_optional(&self, port: usize) -> bool {
+        self.computation.input_is_optional(port)
     }
 
     fn outputs_for(&self, inputs: &[Schema]) -> Vec<Schema> {

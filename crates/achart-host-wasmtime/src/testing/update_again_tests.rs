@@ -371,6 +371,7 @@ fn chunked_wasm_responses() -> [Vec<u8>; 5] {
         Response::Ports {
             inputs: Vec::new(),
             outputs: vec![bars_schema()],
+            optional_inputs: Vec::new(),
         }
         .encode()
         .unwrap(),

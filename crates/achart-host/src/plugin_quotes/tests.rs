@@ -31,6 +31,7 @@ fn no_ports() -> Response {
     Response::Ports {
         inputs: Vec::new(),
         outputs: Vec::new(),
+        optional_inputs: Vec::new(),
     }
 }
 

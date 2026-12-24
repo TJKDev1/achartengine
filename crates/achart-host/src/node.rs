@@ -3,7 +3,7 @@
 use achart_abi::manifest::{Orders, Role};
 use achart_abi::tags::{LIVE_ORDERS, ORDERS};
 use achart_abi::{Response, encode_init, encode_outputs_for, encode_update};
-use achart_core::{Change, ColumnType, Context, Input, Licence, Node, NodeError, Schema};
+use achart_core::{Change, ColumnType, Context, Dataset, Input, Licence, Node, NodeError, Schema};
 use alloc::format;
 use alloc::string::ToString;
 use alloc::vec::Vec;
@@ -65,6 +65,8 @@ pub struct PluginNode<P> {
     fuel: u64,
     inputs: Vec<Schema>,
     outputs: Vec<Schema>,
+    /// The inputs that may stay unconnected, by port number.
+    optional_inputs: Vec<usize>,
     /// A gate for each input that needs [`LIVE_ORDERS`].
     gates: Vec<Option<OrderGate>>,
     /// Why an `OutputsFor` request failed, if one did. The plugin may be left half changed, so
@@ -97,8 +99,9 @@ impl<P: Plugin> PluginNode<P> {
     /// That `role` is [`Role::Tool`], [`Role::Series`] or [`Role::Shell`], that `link` is a
     /// catalog's or a palette instance's, the plugin's own error if it refuses the settings, why
     /// the request failed (a trap, a limit, or a response that breaks the ABI), that a sink
-    /// declared outputs, that a port has a tag the host doesn't know, or that an input needing
-    /// [`LIVE_ORDERS`] has no time key.
+    /// declared outputs, that a port has a tag the host doesn't know, that an optional input's
+    /// schema doesn't list its key column, or that an input needing [`LIVE_ORDERS`] has no time
+    /// key.
     pub fn new(
         mut plugin: P,
         role: Role,
@@ -117,7 +120,12 @@ impl<P: Plugin> PluginNode<P> {
         let (response, _spent) = exchange(&mut plugin, link.stop_record(), fuel, &request);
         let (init_host_calls, init_overflowed) = init_guard.finish();
         read_licence.set(None);
-        let (mut inputs, outputs) = decode_init_ports(response?, role)?;
+        let DeclaredPorts {
+            mut inputs,
+            outputs,
+            optional_inputs,
+        } = decode_init_ports(response?, role)?;
+        check_optional_inputs(&inputs, &optional_inputs)?;
         let gates = gates_for(&mut inputs, link.networked())?;
         let outputs = granted_outputs(outputs, link.granted_orders())?;
         // Only once the ports are valid, so a failed node leaves the link as it was.
@@ -139,6 +147,7 @@ impl<P: Plugin> PluginNode<P> {
             fuel,
             inputs,
             outputs,
+            optional_inputs,
             gates,
             link,
             broken: RefCell::new(None),
@@ -247,6 +256,10 @@ impl<P: Plugin + fmt::Debug> Node for PluginNode<P> {
 
     fn outputs(&self) -> Vec<Schema> {
         self.outputs.clone()
+    }
+
+    fn input_is_optional(&self, port: usize) -> bool {
+        self.optional_inputs.contains(&port)
     }
 
     fn outputs_for(&self, inputs: &[Schema]) -> Vec<Schema> {
@@ -473,10 +486,30 @@ fn take_and_redact_results(
     (raw, recorded)
 }
 
-fn decode_init_ports(
-    response: Response,
-    role: Role,
-) -> Result<(Vec<Schema>, Vec<Schema>), NodeError> {
+/// Checks that each optional input can read as an empty dataset while it is unconnected.
+fn check_optional_inputs(inputs: &[Schema], optional: &[usize]) -> Result<(), NodeError> {
+    for &port in optional {
+        if inputs.get(port).and_then(Dataset::empty).is_none() {
+            return Err(NodeError {
+                message: format!(
+                    "input {port} is optional, so its schema has to list its key column and give \
+                     each column its own name"
+                ),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// The ports a plugin declares in its answer to Init.
+struct DeclaredPorts {
+    inputs: Vec<Schema>,
+    outputs: Vec<Schema>,
+    /// The inputs that may stay unconnected, by port number.
+    optional_inputs: Vec<usize>,
+}
+
+fn decode_init_ports(response: Response, role: Role) -> Result<DeclaredPorts, NodeError> {
     match response {
         Response::Ports { outputs, .. } if role == Role::Sink && !outputs.is_empty() => {
             Err(NodeError {
@@ -486,7 +519,15 @@ fn decode_init_ports(
                 ),
             })
         }
-        Response::Ports { inputs, outputs } => Ok((inputs, outputs)),
+        Response::Ports {
+            inputs,
+            outputs,
+            optional_inputs,
+        } => Ok(DeclaredPorts {
+            inputs,
+            outputs,
+            optional_inputs,
+        }),
         Response::Error(message) => Err(NodeError { message }),
         Response::Changes { .. } => Err(NodeError {
             message: "the plugin answered Init with changes instead of its ports".into(),

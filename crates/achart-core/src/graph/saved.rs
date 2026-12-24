@@ -1714,7 +1714,7 @@ impl NodeId {
 /// ones out of it, and otherwise in the order given. Those around a cycle, which the graph
 /// refuses anyway, come last.
 ///
-/// A node derives its output schemas only once every input is connected (ADR 0032), so a
+/// A node derives its output schemas only once every required input is connected (ADR 0032), so a
 /// connection relying on a derived column fits only after the connections upstream of it. The
 /// saved order, by input port, would put a consumer with a lower id than its source first.
 ///

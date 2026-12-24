@@ -120,6 +120,7 @@ impl Fixture {
         let ports = Response::Ports {
             inputs: Vec::new(),
             outputs: Vec::new(),
+            optional_inputs: Vec::new(),
         };
         plugin.responses = core::iter::once(ports.encode().unwrap())
             .chain(responses.iter().cloned())

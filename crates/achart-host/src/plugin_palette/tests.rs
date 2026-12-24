@@ -37,6 +37,7 @@ fn no_ports() -> Response {
     Response::Ports {
         inputs: Vec::new(),
         outputs: Vec::new(),
+        optional_inputs: Vec::new(),
     }
 }
 
@@ -176,10 +177,12 @@ fn open_fails_unless_init_palette_answers_with_no_ports() {
     let with_input = Response::Ports {
         inputs: vec![bars()],
         outputs: Vec::new(),
+        optional_inputs: Vec::new(),
     };
     let with_output = Response::Ports {
         inputs: Vec::new(),
         outputs: vec![bars()],
+        optional_inputs: Vec::new(),
     };
     let cases = [
         (
