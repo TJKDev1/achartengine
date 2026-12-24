@@ -9,7 +9,7 @@ use achart_draw::input::{
     WheelDelta, WheelEvent,
 };
 use achart_draw::text::{Measure, Metrics, Run};
-use achart_draw::theme::{ColorToken, DashToken, FontToken, LengthToken, Theme, WeightToken};
+use achart_draw::theme::{ColorToken, FontToken, LengthToken, Theme, WeightToken};
 use achart_draw::{Command, Dash, Font, Length, Paint, Point, Rect, Stroke, Weight};
 use achart_series::rows::time_key;
 use achart_series::{Bound, Drawn, LegendValue};
@@ -27,6 +27,7 @@ use core::mem;
 
 use crate::series::{LegendTitle, SeriesInstances, SeriesVersion};
 use crate::{ChartError, Size};
+use crosshair_marks::CrosshairMarks;
 use fingers::{Fingers, Gesture};
 pub use grid::GridLines;
 use grid::KeptGrid;
@@ -36,6 +37,7 @@ pub use last_values::LastValues;
 use last_values::{AxisColumns, PaneMarks, ValueTag, line_height};
 use legend_room::{LegendRoom, legend_backing};
 
+mod crosshair_marks;
 mod fingers;
 mod grid;
 mod inspect;
@@ -100,11 +102,6 @@ const TIME_LABEL_DROP: f32 = 16.0;
 /// About how many pixels apart the ticks of the time axis and of a y-axis are.
 const TIME_TICK_SPACING: f64 = 100.0;
 const VALUE_TICK_SPACING: f64 = 40.0;
-const CROSSHAIR_STROKE: Stroke = Stroke {
-    color: Paint::Token(ColorToken::Crosshair),
-    width: Length::Token(LengthToken::ThinLineWidth),
-    dash: Dash::Token(DashToken::Crosshair),
-};
 const DIVIDER_STROKE: Stroke = Stroke {
     color: Paint::Token(ColorToken::Divider),
     width: Length::Token(LengthToken::ThinLineWidth),
@@ -1310,22 +1307,26 @@ impl ChartView {
             }
             tags.append(&mut pane.marks.tags);
         }
+        let crosshair = self.crosshair(graph_chart, chart, plot);
+        // The crosshair follows the pointer, so it lies under every point a user inspects and
+        // would hide what they point at. An inspect draw leaves it out.
+        let marks = crosshair.filter(|_| !out.records_parts()).map(|at| {
+            let reading = Reading::of(graph, series, id);
+            self.crosshair_marks((reading, chart), at, (plot, &columns, &prepared), labels)
+        });
+        let marks = marks.unwrap_or_default();
         let spans = chart.panes.pane_spans(plot.y);
-        labels_and_tags((prepared, tags), (plot, &columns, &spans), theme, out);
+        let texts = (prepared, tags, &marks);
+        labels_and_tags(texts, (plot, &columns, &spans), theme, out);
         out.mark(Part::PaneDividers);
         out.commands.extend(pane_dividers(
             (plot.x.min() - columns.left, plot.x.max() + columns.right),
             &spans,
         ));
         out.mark(Part::TimeLabels);
-        out.commands.extend(time_labels(time_ticks, plot, labels));
-        let crosshair = self.crosshair(graph_chart, chart, plot);
-        // The crosshair follows the pointer, so it lies under every point a user inspects and
-        // would hide what they point at. An inspect draw leaves it out.
-        if let Some(crosshair) = crosshair.filter(|_| !out.records_parts()) {
-            out.commands
-                .push(crosshair_lines(plot, crosshair.time, self.pointer));
-        }
+        out.commands
+            .extend(time_labels(time_ticks, plot, labels, &marks));
+        out.commands.extend(marks.commands);
         Ok(DrawnPlot { kept, crosshair })
     }
 
@@ -2454,6 +2455,7 @@ fn time_labels(
     ticks: Vec<Tick<Timestamp>>,
     plot: &Plot,
     measure: Option<LabelMeasure<'_>>,
+    marks: &CrosshairMarks,
 ) -> Vec<Command> {
     let Some(measure) = measure else {
         let y = plot.y.max() as f32 + TIME_LABEL_DROP;
@@ -2481,7 +2483,15 @@ fn time_labels(
             continue;
         }
         last_right = Some(x + width);
-        labels.push(label(Point::new(x, y), tick.label));
+        let is_covered = marks.cover(Rect {
+            x,
+            y: y - metrics.ascent,
+            width,
+            height: metrics.height(),
+        });
+        if !is_covered {
+            labels.push(label(Point::new(x, y), tick.label));
+        }
     }
     labels
 }
@@ -2877,14 +2887,14 @@ fn round_up_step(width: f64, step: f64) -> f64 {
 
 /// Draws the value-axis labels of each pane and then the `tags` of all of them into `out`.
 fn labels_and_tags(
-    (panes, tags): (Vec<PreparedPane<'_>>, Vec<ValueTag>),
+    (panes, tags, marks): (Vec<PreparedPane<'_>>, Vec<ValueTag>, &CrosshairMarks),
     (plot, columns, spans): (&Plot, &AxisColumns, &[Span]),
     theme: Option<&Theme>,
     out: &mut DrawList,
 ) {
     for pane in panes {
         out.mark(Part::ValueLabels(pane.pane.id));
-        let labels = value_labels_of(pane.axis_ticks, plot, columns.left, (&tags, spans));
+        let labels = value_labels_of(pane.axis_ticks, plot, columns.left, (&tags, spans, marks));
         out.commands.extend(labels);
     }
     for tag in tags {
@@ -2894,8 +2904,9 @@ fn labels_and_tags(
 }
 
 /// The draw commands for a pane's value-axis labels, placed using `plot` and each label's measured
-/// metrics when present. A label under one of the `tags` is left out, and so is one that a line
-/// between two panes, which are at `spans` down the plot, would strike through.
+/// metrics when present. A label under one of the `tags` or a tag of the crosshair in `marks` is
+/// left out, and so is one that a line between two panes, which are at `spans` down the plot, would
+/// strike through.
 #[expect(
     clippy::cast_possible_truncation,
     reason = "pixel positions fit an f32 to well under a pixel"
@@ -2904,7 +2915,7 @@ fn value_labels_of(
     axis_ticks: Vec<AxisTicks>,
     plot: &Plot,
     left_width: f64,
-    (tags, spans): (&[ValueTag], &[Span]),
+    (tags, spans, marks): (&[ValueTag], &[Span], &CrosshairMarks),
 ) -> Vec<Command> {
     let mut labels = Vec::new();
     for axis in axis_ticks {
@@ -2922,6 +2933,16 @@ fn value_labels_of(
                 continue;
             }
             let x = value_label_x(axis.side, plot.x, left_width, metrics);
+            let height = line_height(metrics) as f32;
+            let is_covered = marks.cover(Rect {
+                x,
+                y: tick_y as f32 - height / 2.0,
+                width: metrics.map_or(0.0, |metrics| metrics.advance),
+                height,
+            });
+            if is_covered {
+                continue;
+            }
             let y = tick_y as f32 + label_drop(metrics);
             labels.push(label(Point::new(x, y), tick.label));
         }
@@ -3211,26 +3232,6 @@ fn midpoint([first, second]: [Point; 2]) -> Point {
         f32::midpoint(first.x, second.x),
         f32::midpoint(first.y, second.y),
     )
-}
-
-/// A vertical line at `time` across the plot, and a horizontal one through `pointer` if the
-/// pointer is over the chart.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "pixel positions fit an f32 to well under a pixel"
-)]
-fn crosshair_lines(plot: &Plot, time: Timestamp, pointer: Option<Point>) -> Command {
-    let (left, right) = (plot.x.min() as f32, plot.x.max() as f32);
-    let (top, bottom) = (plot.y.min() as f32, plot.y.max() as f32);
-    let at = plot.scale.pixel_of(time) as f32;
-    let mut segments = vec![[Point::new(at, top), Point::new(at, bottom)]];
-    if let Some(pointer) = pointer {
-        segments.push([Point::new(left, pointer.y), Point::new(right, pointer.y)]);
-    }
-    Command::Segments {
-        stroke: CROSSHAIR_STROKE,
-        segments,
-    }
 }
 
 /// The fill of `area` with the background.

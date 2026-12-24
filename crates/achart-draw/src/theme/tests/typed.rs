@@ -38,7 +38,7 @@ fn with(values: &[(Token, &str)]) -> Theme {
 }
 
 #[test]
-fn the_base_draws_inter_at_400_with_solid_lines() {
+fn the_base_draws_inter_at_400_with_solid_lines_but_for_the_crosshair() {
     for mode in Mode::ALL {
         let base = Theme::new(mode);
         assert_eq!(families(&base, FontToken::Ui), ["Inter", "ui"], "{mode}");
@@ -47,7 +47,12 @@ fn the_base_draws_inter_at_400_with_solid_lines() {
         let weights = WeightToken::ALL.map(|token| weight(&base, token));
         assert_eq!(weights, [400, 500, 600, 600], "{mode}");
         for token in DashToken::ALL {
-            assert_eq!(dash(&base, token), DashPattern::SOLID, "{mode} {token:?}");
+            let expected = if token == DashToken::Crosshair {
+                DashPattern::new(&[4.0, 4.0]).unwrap()
+            } else {
+                DashPattern::SOLID
+            };
+            assert_eq!(dash(&base, token), expected, "{mode} {token:?}");
         }
     }
 }
@@ -265,7 +270,8 @@ fn the_color_blind_layer_dashes_the_last_four_series() {
         let theme = BuiltIn::ColorBlind.theme(mode);
         let patterns = DashToken::ALL.map(|token| dash(&theme, token));
         let (solid, dashed) = patterns.split_at(7);
-        assert!(solid.iter().all(DashPattern::is_solid), "{mode}: {solid:?}");
+        let base = DashToken::ALL.map(|token| dash(&Theme::new(mode), token));
+        assert_eq!(solid, &base[..7], "{mode}: as without the layer");
         assert_eq!(
             dashed,
             [
