@@ -4,12 +4,12 @@
 //! backtest, a paper account and a live broker. Each knows its own orders and bars, and compares
 //! what it did with what a step says. A [`Scope`] says which of them a case is for.
 //!
-//! So far only the tests of this crate can see the table. A feature that is off by default will
-//! open it to other brokers' tests (#1017).
+//! It is in the crate only with the feature `testing`, for the tests of such brokers.
 //!
-//! In each [`Step`] the rows come after the last bar and before the next one. Prices and sizes are
-//! whole steps of the market and exact in `f64`. There are no fees and no slippage, and cash never
-//! runs out. Every fill has the price the bar gives by the table of ADR 0049.
+//! In each [`Step`] the rows come after the last bar and before the next one, with the time that
+//! [`Dated`] says. Prices and sizes are whole steps of the market and exact in `f64`. There are no
+//! fees and no slippage, and cash never runs out. Every fill has the price the bar gives by the
+//! table of ADR 0049.
 
 use crate::reason::{
     CANCELLED, EXPIRED, FLAT, GONE, INVALID, LATE, NOTHING_FREE, PARTNER_FILLED, REPLACED,
@@ -17,14 +17,16 @@ use crate::reason::{
 
 /// A market's smallest steps of price and size.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Market {
-    pub(crate) price_step: f64,
-    pub(crate) size_step: f64,
+pub struct Market {
+    /// The smallest difference between two prices.
+    pub price_step: f64,
+    /// The smallest difference between two sizes.
+    pub size_step: f64,
 }
 
 /// Which brokers a case is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Scope {
+pub enum Scope {
     /// Every broker.
     All,
     /// Brokers that trade by whole bars, as the backtest does. The case turns on what such a bar
@@ -38,7 +40,7 @@ pub(crate) enum Scope {
 
 /// Which time the rows of a case have.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Dated {
+pub enum Dated {
     /// One after the last bar and before the next, as a user's rows. Their writer saw what the
     /// last bar filled.
     BetweenBars,
@@ -49,46 +51,54 @@ pub(crate) enum Dated {
 
 /// Orders, what the market did, and what must come of them.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Case {
-    pub(crate) name: &'static str,
-    pub(crate) scope: Scope,
-    pub(crate) dated: Dated,
-    pub(crate) market: Market,
-    pub(crate) steps: &'static [Step],
+pub struct Case {
+    /// What the case shows, different for each.
+    pub name: &'static str,
+    /// Which brokers it is for.
+    pub scope: Scope,
+    /// Which time its rows have.
+    pub dated: Dated,
+    /// The market it trades.
+    pub market: Market,
+    /// What happens, starting with an empty account.
+    pub steps: &'static [Step],
 }
 
 /// Rows, then one bar, and what the broker says after it.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Step {
+pub struct Step {
     /// What the strategy asks for.
-    pub(crate) rows: &'static [Row],
+    pub rows: &'static [Row],
     /// What the user asks for by hand, taken in after the strategy's rows. Where a case has both,
     /// their orders have different ids.
-    pub(crate) by_hand: &'static [Row],
-    pub(crate) then: Then,
+    pub by_hand: &'static [Row],
+    /// What the market does after the rows.
+    pub then: Then,
     /// The fills, in the order they happened. Here and in `ended`, those of the strategy's orders
     /// come before those of orders by hand.
-    pub(crate) fills: &'static [Part],
+    pub fills: &'static [Part],
     /// The orders that ended without filling whole, in the order they did, each with its word of
     /// [`reason`](crate::reason).
-    pub(crate) ended: &'static [(Name, &'static str)],
+    pub ended: &'static [(Name, &'static str)],
     /// The orders that rest afterwards, sorted by name.
-    pub(crate) resting: &'static [Resting],
+    pub resting: &'static [Resting],
     /// What is held afterwards.
-    pub(crate) position: f64,
+    pub position: f64,
 }
 
 /// What names an order: the step whose rows placed it, or placed the order it came with, and its
 /// id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Name {
-    pub(crate) step: i64,
-    pub(crate) id: i64,
+pub struct Name {
+    /// Which step, counted from 0.
+    pub step: i64,
+    /// The order's id, as in the `id` column.
+    pub id: i64,
 }
 
 /// One row of the orders.
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum Row {
+pub enum Row {
     /// Place an order with this id.
     Place(i64, Order),
     /// Put an order in the place of the one with this name.
@@ -99,20 +109,26 @@ pub(crate) enum Row {
 
 /// An order as a row asks for it.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Order {
+pub struct Order {
     /// Above 0 to buy, below 0 to sell.
-    pub(crate) size: f64,
-    pub(crate) limit: Option<f64>,
-    pub(crate) stop: Option<f64>,
-    pub(crate) lives: Lives,
-    pub(crate) closes: bool,
-    pub(crate) stop_loss: Option<f64>,
-    pub(crate) take_profit: Option<f64>,
+    pub size: f64,
+    /// The limit price, if it has one.
+    pub limit: Option<f64>,
+    /// The stop price, if it has one.
+    pub stop: Option<f64>,
+    /// How long it lives.
+    pub lives: Lives,
+    /// Whether it can only make a position smaller.
+    pub closes: bool,
+    /// The price of the stop for what it opens.
+    pub stop_loss: Option<f64>,
+    /// The price of the target for what it opens, or of the one beside it if it is a stop.
+    pub take_profit: Option<f64>,
 }
 
 /// How long an order lives, as its row says.
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum Lives {
+pub enum Lives {
     /// The row says nothing. The order lives one bar, or as long as the stop or the target it
     /// replaces.
     Unsaid,
@@ -124,7 +140,7 @@ pub(crate) enum Lives {
 
 /// What happens after a step's rows.
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum Then {
+pub enum Then {
     /// The market trades one bar.
     Bar(Bar),
     /// A bar comes that lacks every price, so nothing can trade in it.
@@ -135,32 +151,41 @@ pub(crate) enum Then {
 
 /// One bar of the market.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Bar {
-    pub(crate) open: f64,
-    pub(crate) high: f64,
-    pub(crate) low: f64,
-    pub(crate) close: f64,
+pub struct Bar {
+    /// The first price.
+    pub open: f64,
+    /// The highest price.
+    pub high: f64,
+    /// The lowest price.
+    pub low: f64,
+    /// The last price.
+    pub close: f64,
 }
 
 /// A fill of an order, or of a part of it.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Part {
-    pub(crate) name: Name,
+pub struct Part {
+    /// The order that fills.
+    pub name: Name,
     /// With the order's sign.
-    pub(crate) size: f64,
-    pub(crate) price: f64,
+    pub size: f64,
+    /// The price it fills at.
+    pub price: f64,
 }
 
 /// An order that can still fill.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Resting {
-    pub(crate) name: Name,
+pub struct Resting {
+    /// The order.
+    pub name: Name,
     /// What is still open, with the order's sign.
-    pub(crate) size: f64,
-    pub(crate) limit: Option<f64>,
-    pub(crate) stop: Option<f64>,
+    pub size: f64,
+    /// Its limit price, if it has one.
+    pub limit: Option<f64>,
+    /// Its stop price, if it has one.
+    pub stop: Option<f64>,
     /// For a stop or a target, the step that placed the order it came with.
-    pub(crate) of: Option<i64>,
+    pub of: Option<i64>,
 }
 
 const MARKET: Market = Market {
@@ -387,7 +412,7 @@ const fn case_at_close(name: &'static str, steps: &'static [Step]) -> Case {
 }
 
 /// Every case.
-pub(crate) const CASES: &[&[Case]] = &[
+pub const CASES: &[&[Case]] = &[
     HITS,
     GAPS,
     ENTRIES,

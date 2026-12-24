@@ -14,6 +14,10 @@ authors.workspace = true
 [lints]
 workspace = true
 
+[features]
+# `testing`: the table of what must come of stops and targets, for the tests of other brokers.
+testing = []
+
 [dependencies]
 achart-core = { path = "../../crates/achart-core", version = "0.0.0" }
 

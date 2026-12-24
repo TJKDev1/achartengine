@@ -21,6 +21,8 @@ extern crate alloc;
 
 mod backtest;
 mod datasets;
+#[cfg(any(test, feature = "testing"))]
+pub mod exit_cases;
 mod limit_dip;
 mod ma_cross;
 mod order_rows;
@@ -40,8 +42,6 @@ pub use schemas::{
 mod backtest_graph_tests;
 #[cfg(test)]
 mod bar_replay_graph_tests;
-#[cfg(test)]
-mod exit_cases;
 #[cfg(test)]
 mod forming_bar_graph_tests;
 #[cfg(test)]
