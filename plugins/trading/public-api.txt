@@ -3,6 +3,7 @@ pub struct achart_trading::BacktestBroker
 impl achart_trading::BacktestBroker
 pub fn achart_trading::BacktestBroker::new() -> Self
 impl achart_core::graph::Node for achart_trading::BacktestBroker
+pub fn achart_trading::BacktestBroker::input_is_optional(&self, usize) -> bool
 pub fn achart_trading::BacktestBroker::inputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>
 pub fn achart_trading::BacktestBroker::outputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>
 pub fn achart_trading::BacktestBroker::update(&mut self, &mut achart_core::graph::Context<'_>, &[achart_core::graph::Input<'_>]) -> core::result::Result<alloc::vec::Vec<alloc::vec::Vec<achart_core::change::Change>>, achart_core::graph::NodeError>
@@ -84,8 +85,11 @@ impl core::marker::Unpin for achart_trading::MaCross
 impl core::marker::UnsafeUnpin for achart_trading::MaCross
 impl core::panic::unwind_safe::RefUnwindSafe for achart_trading::MaCross
 impl core::panic::unwind_safe::UnwindSafe for achart_trading::MaCross
+pub const achart_trading::HAND_ORDERS_TAG: &str
 pub const achart_trading::ORDERS_TAG: &str
 pub const achart_trading::UNTIL_CANCELLED: achart_core::column::Timestamp
 pub fn achart_trading::fills_schema() -> achart_core::schema::Schema
+pub fn achart_trading::hand_orders_schema() -> achart_core::schema::Schema
+pub fn achart_trading::open_orders_schema() -> achart_core::schema::Schema
 pub fn achart_trading::orders_schema() -> achart_core::schema::Schema
 pub fn achart_trading::positions_schema() -> achart_core::schema::Schema
