@@ -50,9 +50,10 @@ pub enum HandOrder {
         /// The order that takes its place. Its quantity is what may still fill.
         with: NewOrder,
     },
-    /// Cancel a resting order. If a replacement of it has gone out and the broker hasn't answered
-    /// yet, this cancels both, and one that still waits is withdrawn. A replacement that is a stop
-    /// stays if its answer was lost, since it may rest after all.
+    /// Cancel a resting order, so that nothing rests in its place either. If a replacement has gone
+    /// out and the broker hasn't answered yet, this cancels both, whichever of the two it names,
+    /// and so on through a line of replacements. One that still waits is withdrawn. A replacement
+    /// that is a stop stays if its answer was lost and the cancel names another order.
     Cancel(OrderName),
 }
 
@@ -82,8 +83,9 @@ pub enum HandOrderState {
     /// the name is that of the order to cancel.
     Sent(OrderName),
     /// The broker has said something about it, which may be a refusal: its
-    /// [`hand_fills`](BrokerPorts::hand_fills) say what. A cancel is answered once its order no
-    /// longer rests, and neither does a replacement of it that the cancel went to as well.
+    /// [`hand_fills`](BrokerPorts::hand_fills) say what. A cancel is answered once nothing it
+    /// went to rests, and the broker has said something about its order and about every replacement
+    /// of it. Until then one of them can still turn up.
     Answered(OrderName),
     /// It went out, and the broker started over before it said anything. Nobody knows whether the
     /// broker took it, so say that there is no answer, and never that it is cancelled. The host
@@ -124,8 +126,8 @@ struct Request {
     state: HandOrderState,
     /// The broker as it was when the app asked.
     origin: Origin,
-    /// For a cancel, the replacements of its order that had gone out by then and had no answer.
-    moved_to: Vec<OrderName>,
+    /// For a cancel, every order it concerns ([`HandOrders::line_of`]).
+    line: Vec<OrderName>,
     /// For a cancel that went out, the orders it went to.
     cancels: Vec<OrderName>,
     /// The wall clock's time when the app asked.
@@ -213,29 +215,31 @@ impl HandOrders {
         // Another account's list says nothing about an order of the old one.
         let is_same = |request: &Request| graph.description(broker) == Some(&request.origin.broker);
         let mut open: Vec<&mut Request> = (self.requests.values_mut())
-            .filter(|request| {
-                request.broker == Some(broker) && request.awaits_answer() && is_same(request)
-            })
+            .filter(|request| request.broker == Some(broker) && request.awaits_answer())
             .collect();
         let names = open.iter().flat_map(|request| request.names()).collect();
         let news = ports.news(graph, &names);
-        // Orders that went out and have no answer. The cancels of them come later in the map.
+        // Orders that went out and have no answer, so they may still turn up in the list. The
+        // cancels of them come later in the map.
         let mut silent = BTreeSet::new();
         for request in &mut open {
             let (HandOrderState::Sent(name) | HandOrderState::Unknown(name)) = request.state else {
                 continue;
             };
-            let is_answered = if matches!(request.order, HandOrder::Cancel(_)) {
+            let is_answered = if !is_same(request) {
+                false
+            } else if matches!(request.order, HandOrder::Cancel(_)) {
                 let resting = news.resting.as_ref();
-                let is_over = |name| !silent.contains(&name);
-                let mut names = request.names();
-                resting.is_some_and(|all| names.all(|name| !all.contains(&name) && is_over(name)))
+                let rests =
+                    |all: &BTreeSet<_>| request.cancels.iter().any(|name| all.contains(name));
+                let is_open = request.line.iter().any(|name| silent.contains(name));
+                !is_open && resting.is_some_and(|all| !rests(all))
             } else {
                 news.mentions(name)
             };
             if is_answered {
                 request.state = HandOrderState::Answered(name);
-            } else if request.state == HandOrderState::Sent(name) {
+            } else if !matches!(request.order, HandOrder::Cancel(_)) {
                 silent.insert(name);
             }
         }
@@ -470,27 +474,54 @@ impl Host {
     ///
     /// Rows go out only inside `step`, so nothing changes between two calls of the app's. While the
     /// request waits, the order has no name yet, and
-    /// [`withdraw_hand_order`](Self::withdraw_hand_order) takes it back. Once it went out,
-    /// [`HandOrder::Cancel`] reaches it by its name:
+    /// [`withdraw_hand_order`](Self::withdraw_hand_order) takes it back. If it was to replace an
+    /// order, that one still rests, so the app cancels it by its name. Once the request went out,
+    /// [`HandOrder::Cancel`] reaches the order by its own name, and the order it replaces too while
+    /// the broker hasn't answered. If the broker has refused the replacement, only the old order
+    /// is left to cancel:
     ///
     /// ```no_run
     /// use achart_core::NodeId;
-    /// use achart_desktop::{HandOrder, HandOrderError, HandOrderRequest, HandOrderState, Host};
+    /// use achart_desktop::{
+    ///     HandOrder, HandOrderError, HandOrderRequest, HandOrderState, Host, OrderName,
+    /// };
     ///
+    /// enum Cancelled {
+    ///     /// On its way. The state of this request says when it is done.
+    ///     Asked(HandOrderRequest),
+    ///     /// Nothing rests: it never went out, or it has ended.
+    ///     NothingRests,
+    ///     /// Nobody knows whether the order rests, so don't tell the user that it is cancelled.
+    ///     NoAnswer,
+    /// }
+    ///
+    /// /// Cancels what `order` asked for, and the order `replaces` if it was to replace one.
     /// fn cancel(
     ///     host: &mut Host,
     ///     broker: NodeId,
     ///     order: HandOrderRequest,
-    /// ) -> Result<(), HandOrderError> {
-    ///     if host.withdraw_hand_order(order) {
-    ///         return Ok(());
+    ///     replaces: Option<OrderName>,
+    /// ) -> Result<Cancelled, HandOrderError> {
+    ///     host.withdraw_hand_order(order);
+    ///     let state = host.hand_order_state(order);
+    ///     let own = match state {
+    ///         Some(
+    ///             HandOrderState::Sent(name)
+    ///             | HandOrderState::Answered(name)
+    ///             | HandOrderState::Unknown(name),
+    ///         ) => Some(name),
+    ///         _ => None,
+    ///     };
+    ///     for name in own.into_iter().chain(replaces) {
+    ///         match host.order_by_hand(broker, HandOrder::Cancel(name)) {
+    ///             Err(HandOrderError::UnknownOrder) => {}
+    ///             asked => return asked.map(Cancelled::Asked),
+    ///         }
     ///     }
-    ///     if let Some(HandOrderState::Sent(name) | HandOrderState::Answered(name)) =
-    ///         host.hand_order_state(order)
-    ///     {
-    ///         let _cancel = host.order_by_hand(broker, HandOrder::Cancel(name))?;
-    ///     }
-    ///     Ok(())
+    ///     Ok(match state {
+    ///         Some(HandOrderState::Unknown(_)) => Cancelled::NoAnswer,
+    ///         _ => Cancelled::NothingRests,
+    ///     })
     /// }
     /// # let _ = cancel;
     /// ```
@@ -515,9 +546,9 @@ impl Host {
     /// - A stop: for now it can neither be cancelled by hand nor replaced by an order that isn't
     ///   one ([`HandOrderError::CancelsStop`], [`HandOrderError::ReplacesStop`]), since the host
     ///   has to ask the user first and can't yet (#1019). An order counts as one if it has a stop
-    ///   price and closes, or trades against the position or against an earlier order that waits or
-    ///   has no answer yet. After a replacement that has no answer yet, a cancel is refused if
-    ///   either order is a stop.
+    ///   price and closes, or trades against the position or an order that may fill first: an
+    ///   earlier one that waits or has no answer yet, or a listed one at the market. A cancel right
+    ///   after a replacement is refused if either order is a stop.
     pub fn order_by_hand(
         &mut self,
         broker: NodeId,
@@ -527,23 +558,23 @@ impl Host {
         let hand_orders = &mut self.hand_orders;
         hand_orders.node_of(&self.graph, broker)?;
         let next = HandOrderRequest(hand_orders.next);
-        let moved_to = match order {
-            HandOrder::Cancel(name) => hand_orders.moved_to(broker, name),
+        let open = ports.open(&self.graph)?;
+        let line = match order {
+            HandOrder::Cancel(name) => hand_orders.line_of(broker, name, open)?,
             HandOrder::Place(_) | HandOrder::Replace { .. } => Vec::new(),
         };
         let asks = Asked {
             broker,
             request: next,
             order,
-            moved_to: &moved_to,
+            line: &line,
         };
         hand_orders.check(&self.graph, &ports, asks)?;
-        if let HandOrder::Cancel(name) = order {
-            let replacements = hand_orders.waiting_replacements(broker, name);
-            let withdrawn: Vec<HandOrderRequest> = replacements.map(|(id, _)| id).collect();
-            for id in withdrawn {
-                self.withdraw_hand_order(id);
-            }
+        // Only a cancel has a line.
+        let replacements = hand_orders.waiting_replacements(broker, &line);
+        let withdrawn: Vec<HandOrderRequest> = replacements.map(|(id, _)| id).collect();
+        for id in withdrawn {
+            self.withdraw_hand_order(id);
         }
         let origin = Origin::of(&self.graph, broker).ok_or(HandOrderError::NoSuchBroker)?;
         let hand_orders = &mut self.hand_orders;
@@ -564,7 +595,7 @@ impl Host {
                 order,
                 state: HandOrderState::Waiting,
                 origin,
-                moved_to,
+                line,
                 cancels: Vec::new(),
                 asked,
                 first_step: None,
@@ -576,6 +607,8 @@ impl Host {
     /// Takes back `request` if it still [waits](HandOrderState::Waiting), and returns whether it
     /// did. One that went out has a name, so [`HandOrder::Cancel`] reaches it, as
     /// [`order_by_hand`](Self::order_by_hand) shows.
+    ///
+    /// Of a replacement this takes back only the change, and the old order goes on resting.
     pub fn withdraw_hand_order(&mut self, request: HandOrderRequest) -> bool {
         let Some(request) = self.hand_orders.requests.get_mut(&request) else {
             return false;
@@ -696,16 +729,13 @@ impl Host {
             broker,
             request: id,
             order,
-            moved_to: &request.moved_to,
+            line: &request.line,
         };
         let checked = hand_orders.check(&self.graph, ports, asked);
         let ended = match (checked, order) {
             (Ok(names), _) => return Some(names),
             (Err(HandOrderError::NotReady), _) => return None,
-            // Of an order whose answer was lost nobody knows how it ended.
-            (Err(HandOrderError::UnknownOrder), HandOrder::Cancel(name))
-                if !hand_orders.is_unanswered(broker, name) =>
-            {
+            (Err(HandOrderError::UnknownOrder), HandOrder::Cancel(name)) => {
                 HandOrderState::AlreadyEnded(name)
             }
             (Err(error), _) => HandOrderState::NotSent(error),

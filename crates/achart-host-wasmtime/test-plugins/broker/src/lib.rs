@@ -7,13 +7,15 @@
 //!   outputs `fills`, `hand_fills`, `open_orders` and `positions`. A market order fills at the last
 //!   close, and any other rests until it's cancelled or replaced. It keeps its orders and its
 //!   position while it lives, also when it starts over. It fails when a new bar has a close below
-//!   0.
+//!   0, and it refuses an order for 13.
 //! - `mute`: the same, but while the last close is below 1000 it says nothing new about any order:
 //!   its `open_orders` stays as it was, and the news waits.
 //! - `keeper`: the same as `paper`, but it keeps an account, as a broker with a store does. It
 //!   reads it at the first close of 1000 or more, and sends nothing on `hand_fills`, `open_orders`
 //!   and `positions` until then. In the account rests a buy by hand for 1 at 90, placed at 1 s with
 //!   id 0.
+//! - `slow`: the same as `paper`, but a market order rests until the next bar, and fills then.
+//! - `open`: the same as `paper`, but it runs without bars too.
 //! - `live`: the same as `paper`, but its input for orders by hand asks for those of a live broker.
 //! - `greedy`: the same as `paper`, but its input for orders by hand asks for a column `margin`
 //!   too.
@@ -80,11 +82,22 @@ struct News {
     remaining: f64,
 }
 
+/// How a broker behaves, by the setting `kind`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BrokerKind {
+    Paper,
+    Mute,
+    Keeper,
+    Slow,
+    Open,
+    Live,
+    Greedy,
+}
+
 #[derive(Debug)]
 struct Broker {
     hand_tag: &'static str,
-    greedy: bool,
-    mute: bool,
+    kind: BrokerKind,
     /// The time of the last rows.
     last: Timestamp,
     close: f64,
@@ -131,11 +144,20 @@ impl Broker {
                 remaining: 0.0,
             });
         }
+        let quantity = number_at(rows, "quantity", row)?;
+        if (quantity.abs() - 13.0).abs() < f64::EPSILON {
+            return Some(News {
+                order: time,
+                id,
+                filled: 0.0,
+                price: self.close,
+                remaining: 0.0,
+            });
+        }
         if let Some(placed) = time_at(rows, "replaces", row) {
             let at = self.find(from_strategy, placed, id)?;
             self.resting.remove(at);
         }
-        let quantity = number_at(rows, "quantity", row)?;
         let (limit, stop) = (number_at(rows, "limit", row), number_at(rows, "stop", row));
         let mut news = News {
             order: time,
@@ -144,7 +166,7 @@ impl Broker {
             price: self.close,
             remaining: quantity,
         };
-        if limit.is_none() && stop.is_none() {
+        if limit.is_none() && stop.is_none() && self.kind != BrokerKind::Slow {
             self.position += quantity;
             (news.filled, news.remaining) = (quantity, 0.0);
         } else {
@@ -161,8 +183,26 @@ impl Broker {
         Some(news)
     }
 
+    /// Fills the market orders that rest, which only a slow broker has.
+    fn fill_market_orders(&mut self) {
+        for order in &self.resting {
+            if order.limit.is_none() && order.stop.is_none() {
+                self.position += order.quantity;
+                self.untold.push(News {
+                    order: order.time,
+                    id: order.id,
+                    filled: order.quantity,
+                    price: self.close,
+                    remaining: 0.0,
+                });
+            }
+        }
+        self.resting
+            .retain(|order| order.limit.is_some() || order.stop.is_some());
+    }
+
     fn is_silent(&self) -> bool {
-        self.mute && self.close < 1000.0
+        self.kind == BrokerKind::Mute && self.close < 1000.0
     }
 
     fn find(&self, strategy: bool, time: Timestamp, id: i64) -> Option<usize> {
@@ -213,10 +253,13 @@ impl Broker {
 
 impl Node for Broker {
     fn inputs(&self) -> Vec<Schema> {
-        let bars = schema(&[("close", ColumnType::F64)], &[]);
+        let bars = schema(
+            &[("time", ColumnType::Timestamp), ("close", ColumnType::F64)],
+            &[],
+        );
         let strategy = ORDERS.get(..7).unwrap_or_default();
         let mut hand = schema(&ORDERS, &[self.hand_tag]);
-        if self.greedy {
+        if self.kind == BrokerKind::Greedy {
             hand.columns
                 .push(ColumnSpec::new("margin", ColumnType::F64));
         }
@@ -224,7 +267,7 @@ impl Node for Broker {
     }
 
     fn input_is_optional(&self, port: usize) -> bool {
-        port > 0
+        port > 0 || self.kind == BrokerKind::Open
     }
 
     fn outputs(&self) -> Vec<Schema> {
@@ -274,6 +317,9 @@ impl Node for Broker {
             .any(|change| matches!(change, Change::Append(_)));
         if has_new && self.close < 0.0 {
             return Err(node_error("a close below 0"));
+        }
+        if has_new {
+            self.fill_market_orders();
         }
         let mut fills = self.take(strategy, true);
         let news = self.take(hand, false);
@@ -494,24 +540,31 @@ fn broker(settings: &Settings) -> Result<Kind, String> {
         Some(Setting::Str(kind)) => kind.as_str(),
         Some(_) => return Err("kind is a str".into()),
     };
-    let (hand_tag, mute) = match kind {
-        "paper" | "greedy" | "keeper" => (BY_HAND, false),
-        "mute" => (BY_HAND, true),
-        "live" => (LIVE_BY_HAND, false),
+    let kind = match kind {
+        "paper" => BrokerKind::Paper,
+        "mute" => BrokerKind::Mute,
+        "keeper" => BrokerKind::Keeper,
+        "slow" => BrokerKind::Slow,
+        "open" => BrokerKind::Open,
+        "live" => BrokerKind::Live,
+        "greedy" => BrokerKind::Greedy,
         "forger" => return Ok(Kind::Forger(Forger)),
         other => return Err(format!("no kind {other}")),
     };
     Ok(Kind::Broker(Broker {
-        hand_tag,
-        greedy: kind == "greedy",
-        mute,
+        hand_tag: if kind == BrokerKind::Live {
+            LIVE_BY_HAND
+        } else {
+            BY_HAND
+        },
+        kind,
         last: Timestamp(0),
         close: 0.0,
         position: 0.0,
         resting: Vec::new(),
         told: Vec::new(),
         untold: Vec::new(),
-        unread: kind == "keeper",
+        unread: kind == BrokerKind::Keeper,
     }))
 }
 

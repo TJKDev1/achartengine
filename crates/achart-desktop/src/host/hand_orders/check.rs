@@ -1,8 +1,6 @@
 //! What the host checks of an order by hand, when the app asks for it and again before it goes out
 //! (ADR 0105).
 
-use std::iter;
-
 use achart_core::{Dataset, Graph, NodeId};
 use achart_host::NewOrder;
 
@@ -18,13 +16,13 @@ pub(super) struct Asked<'a> {
     /// Its own request. Only those before it count.
     pub(super) request: HandOrderRequest,
     pub(super) order: HandOrder,
-    /// What [`HandOrders::moved_to`] gave when the user asked.
-    pub(super) moved_to: &'a [OrderName],
+    /// For a cancel, what [`HandOrders::line_of`] gave when the user asked.
+    pub(super) line: &'a [OrderName],
 }
 
 impl HandOrders {
     /// Checks everything the host can say about what the user asks without knowing the market, and
-    /// returns the orders a cancel goes to: its own, and those that may have taken its place.
+    /// returns the orders a cancel goes to: of its line, those that may rest.
     ///
     /// A new order is a stop only if it says so with `closes`, since only then does it protect the
     /// position for sure. An old one counts as a stop as soon as it might protect it.
@@ -37,7 +35,7 @@ impl HandOrders {
         let open = ports.open(graph)?;
         let position = Position {
             held: ports.held(graph),
-            on_their_way: self.on_their_way(asked.broker, asked.request),
+            on_their_way: self.on_their_way(asked.broker, asked.request, open),
         };
         match asked.order {
             HandOrder::Place(new) => check_new(new).map(|()| Vec::new()),
@@ -54,7 +52,7 @@ impl HandOrders {
                 Ok(Vec::new())
             }
             HandOrder::Cancel(order) => {
-                let waiting = self.waiting_replacements(asked.broker, order);
+                let waiting = self.waiting_replacements(asked.broker, asked.line);
                 let earlier = waiting.filter(|(id, _)| *id < asked.request);
                 let mut replacements = earlier.map(|(_, with)| Resting::from(with));
                 if replacements.any(|with| position.is_protected_by(with)) {
@@ -65,7 +63,8 @@ impl HandOrders {
         }
     }
 
-    /// The orders a cancel of `order` goes to, without any that has ended for sure.
+    /// The orders of the asked line a cancel of `order` goes to, without any that has ended for
+    /// sure.
     fn cancelled_with(
         &self,
         asked: Asked<'_>,
@@ -74,7 +73,8 @@ impl HandOrders {
         order: OrderName,
     ) -> Result<Vec<OrderName>, HandOrderError> {
         let mut names = Vec::new();
-        for name in iter::once(order).chain(asked.moved_to.iter().copied()) {
+        let mut may_have_moved = false;
+        for &name in asked.line {
             if let Some(row) = open_row(open, name)? {
                 if position.is_protected_by(Resting::in_row(open, row)) {
                     return Err(HandOrderError::CancelsStop);
@@ -82,19 +82,23 @@ impl HandOrders {
                 names.push(name);
                 continue;
             }
+            // It isn't listed, so only what the host sent says what it is.
             let Some((new, is_unknown)) = self.unanswered(asked.broker, name) else {
                 continue;
             };
-            let is_stop = position.is_protected_by(new.into());
-            // Of an unknown order that isn't listed nobody can say that it was cancelled, and a
-            // stop that may rest after all has to stay.
-            let stays = is_unknown && (is_stop || name == order);
-            if is_stop && !is_unknown {
+            if !position.is_protected_by(new.into()) {
+                names.push(name);
+            } else if is_unknown && name != order {
+                // The user named another order of the line, so a stop that may rest stays.
+                may_have_moved = true;
+            } else {
                 return Err(HandOrderError::CancelsStop);
             }
-            if !stays {
-                names.push(name);
-            }
+        }
+        if names.is_empty() && may_have_moved {
+            // Nobody knows how the order ended, so the cancel goes out, and stays without an
+            // answer until the broker has said what became of the stop.
+            names.push(order);
         }
         if names.is_empty() {
             return Err(HandOrderError::UnknownOrder);
@@ -102,35 +106,64 @@ impl HandOrders {
         Ok(names)
     }
 
-    /// The names of what went out to `broker` to take the place of `order`, while the broker hasn't
-    /// answered. Whether `order` or one of these rests is open.
-    pub(super) fn moved_to(&self, broker: NodeId, order: OrderName) -> Vec<OrderName> {
-        let to = self.requests.values().filter(|request| {
-            request.broker == Some(broker)
-                && matches!(request.order, HandOrder::Replace { order: old, .. } if old == order)
-        });
-        to.filter_map(|request| match request.state {
-            HandOrderState::Sent(name) | HandOrderState::Unknown(name) => Some(name),
-            HandOrderState::Waiting
-            | HandOrderState::Answered(_)
-            | HandOrderState::NotSent(_)
-            | HandOrderState::Withdrawn
-            | HandOrderState::AlreadyEnded(_) => None,
-        })
-        .collect()
-    }
-
-    /// The requests that wait to replace `order` at `broker`, each with the new order.
-    pub(super) fn waiting_replacements(
+    /// The orders at `broker` that a cancel of `order` concerns, `order` first: every order that
+    /// may rest in its place, or in whose place it may rest. A user who cancels one means that
+    /// none of them rests.
+    ///
+    /// These are linked by replacements that went out and have no answer. Each leaves open
+    /// whether the old order rests or the new one, however many follow each other and however
+    /// many replace the same order.
+    ///
+    /// # Errors
+    ///
+    /// [`HandOrderError::UnknownOrder`] if `open` lists none of them and none has just gone out, so
+    /// there is nothing the user could see to cancel.
+    pub(super) fn line_of(
         &self,
         broker: NodeId,
         order: OrderName,
-    ) -> impl Iterator<Item = (HandOrderRequest, NewOrder)> + '_ {
+        open: &Dataset,
+    ) -> Result<Vec<OrderName>, HandOrderError> {
+        let links: Vec<[OrderName; 2]> = (self.requests.values())
+            .filter(|request| request.broker == Some(broker))
+            .filter_map(|request| match (request.order, request.state) {
+                (
+                    HandOrder::Replace { order: old, .. },
+                    HandOrderState::Sent(new) | HandOrderState::Unknown(new),
+                ) => Some([old, new]),
+                _ => None,
+            })
+            .collect();
+        let mut line = vec![order];
+        let mut next = 0;
+        while let Some(&name) = line.get(next) {
+            next += 1;
+            for link in links.iter().filter(|link| link.contains(&name)) {
+                // One end is `name`, so at most the other is new.
+                let other = link.iter().find(|other| !line.contains(other));
+                line.extend(other);
+            }
+        }
+        for &name in &line {
+            let is_sent = matches!(self.unanswered(broker, name), Some((_, false)));
+            if is_sent || open_row(open, name)?.is_some() {
+                return Ok(line);
+            }
+        }
+        Err(HandOrderError::UnknownOrder)
+    }
+
+    /// The requests that wait to replace one of `orders` at `broker`, each with the new order.
+    pub(super) fn waiting_replacements<'a>(
+        &'a self,
+        broker: NodeId,
+        orders: &'a [OrderName],
+    ) -> impl Iterator<Item = (HandOrderRequest, NewOrder)> + 'a {
         self.requests
             .iter()
             .filter(move |(_, request)| request.waits_for(broker))
             .filter_map(move |(&id, request)| match request.order {
-                HandOrder::Replace { order: old, with } if old == order => Some((id, with)),
+                HandOrder::Replace { order, with } if orders.contains(&order) => Some((id, with)),
                 HandOrder::Place(_) | HandOrder::Replace { .. } | HandOrder::Cancel(_) => None,
             })
     }
@@ -155,19 +188,16 @@ impl HandOrders {
         })
     }
 
-    /// Whether the order that went out to `broker` as `name` has no answer.
-    pub(super) fn is_unanswered(&self, broker: NodeId, name: OrderName) -> bool {
-        self.unanswered(broker, name).is_some()
-    }
-
-    /// The sizes of the orders for `broker` that were asked for before `request` and may still fill
-    /// before it gets there: those that wait, and those that went out and have no answer.
+    /// The sizes of the orders for `broker` that may fill before `request` gets there: those by
+    /// hand that were asked for before it and wait, or went out and have no answer, and the market
+    /// orders that `open` lists, whoever placed them. A broker that has taken one of those fills
+    /// it at the next price.
     ///
     /// One whose answer was lost doesn't count. The broker has run since, so its position has
     /// whatever it took, and otherwise one lost answer would hold up every later cancel.
-    fn on_their_way(&self, broker: NodeId, request: HandOrderRequest) -> Vec<f64> {
+    fn on_their_way(&self, broker: NodeId, request: HandOrderRequest, open: &Dataset) -> Vec<f64> {
         let earlier = self.requests.range(..request).map(|(_, earlier)| earlier);
-        earlier
+        let by_hand = earlier
             .filter(|earlier| {
                 earlier.broker == Some(broker)
                     && matches!(
@@ -175,8 +205,13 @@ impl HandOrders {
                         HandOrderState::Waiting | HandOrderState::Sent(_)
                     )
             })
-            .filter_map(|earlier| Some(earlier.order.new_order()?.quantity))
-            .collect()
+            .filter_map(|earlier| Some(earlier.order.new_order()?.quantity));
+        let has = |name, row| open.column(name).is_some_and(|column| column.is_valid(row));
+        let at_the_market = (0..open.row_count())
+            .filter(|&row| !has("limit", row) && !has("stop", row))
+            // One that can't be read counts on either side.
+            .map(|row| number(open, "remaining", row).unwrap_or(f64::NAN));
+        by_hand.chain(at_the_market).collect()
     }
 }
 

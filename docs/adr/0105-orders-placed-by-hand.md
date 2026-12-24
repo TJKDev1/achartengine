@@ -281,9 +281,9 @@ can take the request back.
 trade another market or hold another account:
 
 - A new order or a replacement that waits is dropped as soon as a step finds a difference in the
-  broker's description, or in the nodes, wires and descriptions its required inputs come from, all
-  the way up. A wire that was taken off and put back between two steps is no difference. The
-  optional inputs don't count, so connecting a strategy changes nothing here.
+  broker's description, or in the nodes, wires and descriptions its inputs come from, all the way
+  up. A wire that was taken off and put back between two steps is no difference. The inputs for
+  orders don't count, so connecting a strategy changes nothing here.
 - A cancel is dropped only if the broker's own description differs, since only that names the
   account.
 - What another account's broker says is no answer to a request that went out before.
@@ -292,12 +292,18 @@ If another workspace is opened, nothing that waited is sent.
 
 **Without an answer.** If a broker starts over before it has said anything about an order that went
 out, nobody knows whether it took it. The host calls the order unknown and never sends it again. If
-the order shows up at the broker later, the broker has answered after all. A cancel is answered once
-its order no longer rests.
+the order shows up at the broker later, the broker has answered after all. A cancel is answered only
+once nothing it went to rests and no order it concerns is still without an answer, since that one
+may turn up.
 
-**A cancel right after a change.** The user cancels an order whose replacement has no answer yet, so
-the host can't tell which of the two rests. A replacement that still waits is taken back, and the
-old order is cancelled. If it went out, the host writes a cancel for both.
+**A cancel right after a change.** A user who cancels means that nothing rests. While a replacement
+has no answer yet, the host can't tell whether it rests or the order it replaces. So a cancel of
+either goes to both, and through several replacements to all of them that have no answer and to the
+first old order. A replacement that still waits is taken back. Taking back a replacement by itself
+leaves the old order.
+
+A cancel that waits still goes out if the answer to its order was lost meanwhile. The host then
+judges by what it sent itself whether the order is a stop.
 
 **Stops, until the question exists.** The host has to ask before it removes a stop
 ([below](#cancelling-changing-and-closing)). Until it can (#1019), it refuses to cancel one, and to
@@ -306,18 +312,20 @@ writes the row. A resting order counts as a stop if it has a stop price and one 
 
 - it has `closes` set, whatever the account holds;
 - it trades against the position;
-- it trades against an order by hand that was asked for before and waits, or went out and has no
-  answer yet, a replacement included. That one may fill first;
+- it trades against an order that may fill first: one by hand that was asked for before and waits,
+  or went out and has no answer yet, a replacement included, or a listed order without a limit and a
+  stop price, whoever placed it, which fills at the next price;
 - the broker doesn't say what it holds, or the host can't read the order.
 
 An unknown order doesn't count for the third: the broker has run since, so its position has what it
 took, and one lost answer would otherwise hold up every later cancel. For a cancel right after a
-change, these rules hold for both orders. If the replacement is a stop and unknown, only the old
-order is cancelled, so a stop that may rest stays.
+change, these rules hold for every order it goes to. An unknown stop is left out if the user named
+another order, so a stop that may rest stays.
 
-One case stays open. An order that rests, or a strategy's, can fill in the very step that brings the
-cancel, and the host learns of it only afterwards. Then an order with a stop price that isn't marked
-with `closes` can be cancelled although it has just begun to protect a position.
+One case stays open. An order with a price of its own, or one a strategy sends just then, can fill
+in the very step that brings the cancel, and the host learns of it only afterwards. Then an order
+with a stop price that isn't marked with `closes` can be cancelled although it has just begun to
+protect a position.
 
 **What the host refuses besides.** Numbers that aren't finite, a size of 0, a price on the wrong
 side, and a stop-loss on the wrong side of the target, also for an order at the market, which has no

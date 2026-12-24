@@ -447,17 +447,6 @@ fn a_first_dataset_on_an_input_leaves_what_a_node_fetches_from_before_its_start_
 }
 
 #[test]
-fn the_graph_says_which_inputs_are_optional() {
-    let mut graph = Graph::new();
-    let (node, _) = broker_needing(&mut graph, volume_schema());
-    assert_eq!(graph.input_is_optional(node.input(0)), Some(false));
-    assert_eq!(graph.input_is_optional(node.input(1)), Some(true));
-    assert_eq!(graph.input_is_optional(node.input(2)), None);
-    assert!(graph.remove(node));
-    assert_eq!(graph.input_is_optional(node.input(1)), None);
-}
-
-#[test]
 fn a_node_still_waits_for_its_required_input() {
     let mut setup = Setup::new("feed");
     setup.graph.disconnect(setup.broker.input(0));

@@ -5,5 +5,5 @@
 - **host, abi:** the port tags `orders-by-hand` and `orders-by-hand-live`, with a gate of their own
   on a broker's input. The host drops both from every plugin's output, whatever it was granted
   (#1018).
-- **core:** `Graph::will_start_over` says whether a node will lose what reaches it in the next step,
-  and `Graph::input_is_optional` whether a node runs without an input (#1018).
+- **core:** `Graph::will_start_over` says whether a node will lose what reaches it in the next step
+  (#1018).

@@ -16,7 +16,7 @@ use super::check::{Position, Resting, check_new};
 use super::ports::{flag, number, open_row, times};
 use super::{
     HandOrder, HandOrderError, HandOrderRequest, HandOrderState, MAX_REMEMBERED, MAX_WAITING,
-    NewOrder, OrderName, node_description,
+    NewOrder, OrderName, Request, node_description,
 };
 use crate::host::tests::{host, wasm};
 use crate::tests::empty_folder;
@@ -30,6 +30,12 @@ const MARKET: NewOrder = NewOrder::market(1.0);
 /// A buy that rests below the market.
 const LIMIT: NewOrder = NewOrder {
     limit: Some(90.0),
+    ..MARKET
+};
+
+/// [`LIMIT`] at a better price.
+const MOVED: NewOrder = NewOrder {
+    limit: Some(91.0),
     ..MARKET
 };
 
@@ -243,6 +249,23 @@ impl Desk {
             panic!("{:?}", self.state(request));
         };
         name
+    }
+
+    /// What the host keeps of `request`.
+    fn request(&mut self, request: HandOrderRequest) -> &mut Request {
+        self.host.hand_orders.requests.get_mut(&request).unwrap()
+    }
+
+    /// Asks for `order`, steps, and returns the request and the name under which it went out
+    /// without an answer.
+    #[track_caller]
+    fn went_out(&mut self, order: HandOrder) -> (HandOrderRequest, OrderName) {
+        let request = self.ask(order).unwrap();
+        self.step();
+        let HandOrderState::Sent(name) = self.state(request) else {
+            panic!("{:?}", self.state(request));
+        };
+        (request, name)
     }
 
     /// Places [`SELL`] or [`LIMIT`], on the side of `with`, and replaces it by `with`, about which
@@ -790,21 +813,257 @@ fn an_order_that_went_out_can_be_cancelled_before_the_broker_lists_it() {
 }
 
 #[test]
-fn a_cancel_of_an_order_nobody_knows_of_never_says_it_ended() {
+fn a_cancel_that_waits_still_goes_to_an_order_whose_answer_was_lost() {
     let mut desk = Desk::new("hand-cancel-lost", "mute");
-    let order = desk.ask(HandOrder::Place(LIMIT)).unwrap();
-    desk.step();
-    let HandOrderState::Sent(name) = desk.state(order) else {
-        panic!("{:?}", desk.state(order));
-    };
+    let (order, name) = desk.went_out(HandOrder::Place(LIMIT));
     let cancel = desk.ask(HandOrder::Cancel(name)).unwrap();
     desk.rebuild_bars(Vec::new());
     desk.step();
-    desk.step();
     assert_eq!(desk.state(order), HandOrderState::Unknown(name));
-    let unknown = HandOrderError::UnknownOrder;
-    assert_eq!(desk.state(cancel), HandOrderState::NotSent(unknown));
-    assert_eq!(desk.ask(HandOrder::Cancel(name)), Err(unknown));
+    assert_eq!(desk.state(cancel), HandOrderState::Waiting);
+    desk.step();
+    assert_eq!(desk.state(cancel), HandOrderState::Sent(name));
+    let again = desk.ask(HandOrder::Cancel(name));
+    assert_eq!(again, Err(HandOrderError::UnknownOrder), "not listed");
+    // The order had reached the broker.
+    desk.close.set(1000.0);
+    desk.step();
+    assert!(matches!(desk.state(order), HandOrderState::Answered(_)));
+    assert_eq!(desk.state(cancel), HandOrderState::Answered(name));
+    assert_eq!(desk.open(), []);
+}
+
+#[test]
+fn a_cancel_that_waits_leaves_a_stop_whose_answer_was_lost() {
+    let mut desk = Desk::new("hand-cancel-lost-stop", "mute");
+    let (stop, name) = desk.went_out(HandOrder::Place(LIMIT));
+    let cancel = desk.ask(HandOrder::Cancel(name)).unwrap();
+    // As if it had been a stop all along, which the host refuses when the app asks.
+    desk.request(stop).order = HandOrder::Place(STOP);
+    desk.rebuild_bars(Vec::new());
+    desk.step();
+    desk.step();
+    let refused = HandOrderError::CancelsStop;
+    assert_eq!(desk.state(cancel), HandOrderState::NotSent(refused));
+}
+
+#[test]
+fn a_cancel_is_unknown_as_long_as_its_order_is() {
+    let mut desk = Desk::new("hand-cancel-both-lost", "mute");
+    let (order, name) = desk.went_out(HandOrder::Place(LIMIT));
+    let (cancel, _) = desk.went_out(HandOrder::Cancel(name));
+    desk.rebuild_bars(Vec::new());
+    for _ in 0..3 {
+        desk.step();
+        assert_eq!(desk.open(), [], "a list without the order");
+        assert_eq!(desk.state(order), HandOrderState::Unknown(name));
+        assert_eq!(desk.state(cancel), HandOrderState::Unknown(name));
+    }
+    desk.close.set(1000.0);
+    desk.step();
+    assert_eq!(desk.state(order), HandOrderState::Answered(name));
+    assert_eq!(desk.state(cancel), HandOrderState::Answered(name));
+}
+
+#[test]
+fn a_cancel_is_unknown_as_long_as_a_replacement_is() {
+    let mut desk = Desk::new("hand-cancel-replacement-lost", "mute");
+    let (order, replacement) = desk.moved_without_an_answer(MOVED);
+    let (cancel, _) = desk.went_out(HandOrder::Cancel(order));
+    desk.host.restart(desk.broker).unwrap();
+    for _ in 0..3 {
+        desk.step();
+    }
+    assert_eq!(desk.open(), [], "neither is listed");
+    assert!(matches!(
+        desk.state(replacement),
+        HandOrderState::Unknown(_)
+    ));
+    assert_eq!(desk.state(cancel), HandOrderState::Unknown(order));
+}
+
+#[test]
+fn a_replacement_from_before_other_settings_keeps_a_cancel_open() {
+    let mut desk = Desk::new("hand-cancel-settings", "keeper");
+    desk.close.set(1000.0);
+    desk.step();
+    // The broker fails in the step that brings the change, and gets other settings then.
+    let order = by_hand(1);
+    desk.close.set(-1.0);
+    let change = HandOrder::Replace { order, with: MOVED };
+    let change = desk.ask(change).unwrap();
+    desk.step();
+    assert!(matches!(desk.state(change), HandOrderState::Unknown(_)));
+    desk.close.set(1000.0);
+    let other = description("keeper", "other");
+    desk.host.replace(desk.broker, other).unwrap();
+    desk.step();
+    assert_eq!(desk.open(), [order], "from the account");
+    let cancel = desk.ask(HandOrder::Cancel(order)).unwrap();
+    for _ in 0..3 {
+        desk.step();
+    }
+    assert_eq!(desk.open(), []);
+    assert_eq!(
+        desk.state(cancel),
+        HandOrderState::Sent(order),
+        "nobody knows of the replacement"
+    );
+}
+
+#[test]
+fn a_cancel_doesnt_say_ended_while_a_stop_may_rest_in_place_of_its_order() {
+    let mut desk = Desk::new("hand-cancel-maybe-stop", "mute");
+    let (order, stop) = desk.moved_without_an_answer(STOP);
+    desk.rebuild_bars(Vec::new());
+    desk.step();
+    assert!(matches!(desk.state(stop), HandOrderState::Unknown(_)));
+    let cancel = desk.ask(HandOrder::Cancel(order)).unwrap();
+    // The new instance lists neither of them.
+    desk.host.restart(desk.broker).unwrap();
+    for _ in 0..3 {
+        desk.step();
+    }
+    assert_eq!(desk.open(), []);
+    assert_eq!(desk.state(cancel), HandOrderState::Sent(order));
+}
+
+#[test]
+fn a_cancel_of_a_replacement_takes_the_old_order_too() {
+    // The broker takes the first replacement and refuses the second.
+    let refused = NewOrder {
+        quantity: 13.0,
+        ..MOVED
+    };
+    for with in [MOVED, refused] {
+        let mut desk = Desk::new("hand-cancel-replacement", "mute");
+        let (_, replacement) = desk.moved_without_an_answer(with);
+        let HandOrderState::Sent(name) = desk.state(replacement) else {
+            panic!("{:?}", desk.state(replacement));
+        };
+        let cancel = desk.ask(HandOrder::Cancel(name)).unwrap();
+        desk.step();
+        desk.close.set(1000.0);
+        desk.step();
+        assert_eq!(desk.state(cancel), HandOrderState::Answered(name));
+        assert_eq!(desk.open(), [], "{with:?}");
+    }
+}
+
+#[test]
+fn a_cancel_reaches_every_order_of_a_chain_without_answers() {
+    for named in 0..4 {
+        let mut desk = Desk::new("hand-cancel-chain", "mute");
+        let (first, second) = desk.moved_without_an_answer(MOVED);
+        let mut names = vec![first];
+        let mut requests = vec![second];
+        for _ in 0..2 {
+            let (request, _) = desk.went_out(HandOrder::Place(MOVED));
+            requests.push(request);
+        }
+        // The host takes no replacement of an order that isn't listed, so the test links them.
+        for request in requests {
+            let old = *names.last().unwrap();
+            let with = MOVED;
+            desk.request(request).order = HandOrder::Replace { order: old, with };
+            let HandOrderState::Sent(name) = desk.state(request) else {
+                panic!("{:?}", desk.state(request));
+            };
+            names.push(name);
+        }
+        let cancel = desk.ask(HandOrder::Cancel(names[named])).unwrap();
+        desk.step();
+        let mut reached = desk.request(cancel).cancels.clone();
+        reached.sort_unstable();
+        assert_eq!(reached, names, "from order {named}");
+        desk.close.set(1000.0);
+        desk.step();
+        assert_eq!(desk.open(), []);
+        let answered = HandOrderState::Answered(names[named]);
+        assert_eq!(desk.state(cancel), answered);
+    }
+}
+
+#[test]
+fn a_cancel_reaches_two_replacements_of_one_order() {
+    let mut desk = Desk::new("hand-cancel-siblings", "mute");
+    let (order, _) = desk.moved_without_an_answer(MOVED);
+    let again = HandOrder::Replace { order, with: LIMIT };
+    let (_, second) = desk.went_out(again);
+    let third = desk.ask(again).unwrap();
+    let cancel = desk.ask(HandOrder::Cancel(second)).unwrap();
+    assert_eq!(desk.state(third), HandOrderState::Withdrawn);
+    desk.step();
+    assert_eq!(desk.request(cancel).cancels.len(), 3);
+    desk.close.set(1000.0);
+    desk.step();
+    assert_eq!(desk.open(), []);
+}
+
+#[test]
+fn a_cancel_of_a_replacement_leaves_an_old_order_that_is_a_stop() {
+    let mut desk = Desk::new("hand-cancel-replaced-stop", "mute");
+    desk.close.set(1000.0);
+    let stop = desk.sent(HandOrder::Place(STOP));
+    desk.close.set(100.0);
+    desk.step();
+    let with = NewOrder {
+        stop: Some(97.0),
+        ..STOP
+    };
+    let (_, moved) = desk.went_out(HandOrder::Replace { order: stop, with });
+    let refused = Err(HandOrderError::CancelsStop);
+    assert_eq!(desk.ask(HandOrder::Cancel(moved)), refused);
+}
+
+#[test]
+fn taking_back_a_replacement_leaves_the_old_order() {
+    let mut desk = Desk::new("hand-withdraw-change", "paper");
+    let order = desk.sent(HandOrder::Place(LIMIT));
+    let change = HandOrder::Replace { order, with: MOVED };
+    let change = desk.ask(change).unwrap();
+    assert!(desk.host.withdraw_hand_order(change));
+    desk.step();
+    assert_eq!(desk.open(), [order]);
+}
+
+#[test]
+fn a_market_order_that_has_not_filled_yet_makes_a_sell_stop_protect() {
+    let mut desk = Desk::new("hand-slow-market", "slow");
+    let stop = NewOrder {
+        closes: false,
+        ..STOP
+    };
+    let stop = desk.sent(HandOrder::Place(stop));
+    let sell = desk.sent(HandOrder::Place(NewOrder::market(-1.0)));
+    assert_eq!(desk.open(), [stop, sell]);
+    let cancel = desk.ask(HandOrder::Cancel(stop)).unwrap();
+    assert!(
+        desk.host.withdraw_hand_order(cancel),
+        "it trades the same way"
+    );
+    let buy = desk.sent(HandOrder::Place(NewOrder::market(3.0)));
+    assert_eq!(desk.open(), [stop, buy], "answered, and not filled");
+    assert_eq!(desk.position().to_bits(), (-1.0_f64).to_bits());
+    let refused = Err(HandOrderError::CancelsStop);
+    assert_eq!(desk.ask(HandOrder::Cancel(stop)), refused);
+    let limit = HandOrder::Replace {
+        order: stop,
+        with: SELL,
+    };
+    assert_eq!(desk.ask(limit), Err(HandOrderError::ReplacesStop));
+    desk.step();
+    assert_eq!(desk.position().to_bits(), 2.0_f64.to_bits());
+}
+
+#[test]
+fn an_order_is_bound_to_bars_on_an_optional_input_too() {
+    let mut desk = Desk::new("hand-optional-bars", "open");
+    let order = desk.ask(HandOrder::Place(MARKET)).unwrap();
+    desk.feed_anew(desk.broker.input(0));
+    desk.step();
+    let changed = HandOrderState::NotSent(HandOrderError::BrokerChanged);
+    assert_eq!(desk.state(order), changed);
 }
 
 #[test]
@@ -1443,6 +1702,7 @@ fn a_cancel_that_waits_is_checked_again_before_it_goes() {
     let late = desk.ask(HandOrder::Place(LIMIT)).unwrap();
     let request = desk.host.hand_orders.requests.get_mut(&late).unwrap();
     request.order = HandOrder::Cancel(stop);
+    request.line = vec![stop];
     desk.step();
     let refused = HandOrderError::CancelsStop;
     assert_eq!(desk.state(late), HandOrderState::NotSent(refused));
