@@ -45,30 +45,48 @@ mod order_input;
 /// times, so a strategy that decided on a bar's close can't trade at a price from before it. A
 /// cancel ends the order it names if it rests, and does nothing if the order filled, ended, or was
 /// never placed. A second order with the time and id of one taken in before on the same input is
-/// skipped. Then the orders it holds trade in the bar: first the closing orders for one bar, and
-/// then the others in the order they came. An order that fills fills in full: there are no partial
-/// fills, fees, slippage or limit on the position.
+/// skipped. Then the orders it holds trade in the bar: first the closing orders for one bar or
+/// without a price, those placed by hand before a strategy's, then the others in the order they
+/// came, and targets last. An order that fills
+/// fills in full: there are no partial fills, fees, slippage or limit on the position.
 ///
 /// A row that replaces an order ends that one and takes its place. It is refused, and the old order
-/// stays, if the old one trades the other way or came on the other input. Such a row always gets an
-/// answer, also when it gives no quantity.
+/// stays, if the old one trades the other way or came on the other input, or if the new order's
+/// time is over by then. A closing order whose time is over can still be replaced by a row dated no
+/// later than the last time it could fill, unless the position closed since, so a stop for one bar
+/// can be moved on that bar's close. What replaces a closing order is one too, whether or not its
+/// row says so.
+/// Such a row always gets an answer, also when it gives no quantity.
 ///
 /// A closing order, with `closes` set, is cut down to what it may close, and refused if that is
 /// nothing:
 ///
 /// - One for one bar may close all that is held. If a strategy placed it, it may not close what
-///   resting closing orders placed by hand are there for.
+///   resting closing orders placed by hand are there for, whichever came first. So it is cut again
+///   when it trades, if it waited for a bar with prices.
 /// - One that rests may close only what no other resting closing order is there for. An order whose
 ///   `until` is before the bar no longer counts.
 ///
 /// After any order closes a part of the position, the closing orders are cut to what is left: those
-/// of that order's own input first, of each input's the stops last, and the newest first. When the
-/// position reaches zero or changes side, every closing order ends. What rounding leaves of the
-/// largest position since then is zero. The broker allows a short position, so an order without
-/// `closes` is never a closing one, whatever is held.
+/// of that order's own input first, of each input's the stops last, and the newest first. What took
+/// the place of a closing order is as old as that one. When the position reaches zero or changes
+/// side, every closing order ends. What rounding leaves of the largest position since then is zero.
+/// The broker allows a short position, so an order without `closes` is never a closing one,
+/// whatever is held.
 ///
-/// It makes no stops or targets yet: it refuses an order with a `stop_loss` or a `take_profit`, and
-/// `of` and `kept` are missing in every row of the open orders.
+/// What an order with a `stop_loss` or a `take_profit` opens gets a stop order or a target, a limit
+/// order, that only closes and rests until it is cancelled. They act from the bar after the fill. A
+/// stop and its target claim the same: what one sells comes off the other, and the other ends once
+/// nothing is left for it. If one bar reaches both, the stop fills. If a stop with a limit is
+/// reached in a bar and can't fill there, its target doesn't fill in that bar either.
+///
+/// Both have the time of their order. Their ids are the lower 32 bits of its id and a multiple of
+/// 2^32, odd for a stop and even for a target: the first that isn't taken. They can be cancelled
+/// and replaced as any order. Every stop that rests, placed or replacing another order, may have a
+/// `take_profit`: it moves the target beside the stop, or makes one that lives as long as the stop.
+/// If the last close has already reached that price, the row is refused and nothing changes. Any
+/// other closing order with a `take_profit` is refused, and so is every one with a `stop_loss`. A
+/// row that would put a second stop beside one that still rests is refused too.
 ///
 /// A market order fills at the open. A limit order fills at the open if the open is at its
 /// limit or better, else at its limit if the bar's low (for a buy) or high (for a sell) reaches
@@ -588,6 +606,8 @@ fn pnl_meta(inputs: &Inputs<'_>) -> ColumnMeta {
 mod claims_tests;
 #[cfg(test)]
 mod closing_tests;
+#[cfg(test)]
+mod exit_tests;
 #[cfg(test)]
 mod hand_tests;
 #[cfg(test)]

@@ -109,16 +109,17 @@ strategy still connects.
 (the input as `strategy: bool`, `time` and `id`), the size left as `remaining`, the limit, the stop,
 `until`, `closes`, `stop_loss` and `take_profit`. Two columns say more about a stop or a target:
 
-- `of: timestamp`: the time of the order it came with, which its replacements keep, so a stop and
-  its target can be shown as a pair. A stop that was placed on its own gives its own time. It is
-  missing for any other order.
+- `of: timestamp`: the time of the order it came with, so a stop and its target can be shown as a
+  pair. Its replacements keep it, whatever kind of order they are. A stop that was placed on its own
+  gives its own time. It is missing for any other order.
 - `kept: bool`: the broker holds the order itself, not the exchange, so it does nothing while the
   app isn't running.
 
 In a row that replaces a stop, `take_profit` sets the price of the one target that shares its claim,
-and makes it if there is none. If it is missing, the target stays as it is. In a row that replaces
-an opening order, a missing `stop_loss` or `take_profit` means none for what still fills, and what
-has filled keeps its own.
+and makes it if there is none. If `take_profit` is missing, the target stays as it is. A target made
+beside a stop that a row places or moves lives as long as that stop. In a row that replaces an
+opening order, a missing `stop_loss` or `take_profit` means none for what still fills, and what has
+filled keeps its own.
 
 **Optional inputs.** An input of any node may now be optional, so a broker runs without a strategy,
 and beside one that has failed. A node declares it with `Node::input_is_optional`, and a plugin in
@@ -170,6 +171,11 @@ next free odd or even multiple of 2^32. A replaced stop hasn't ended: its replac
 stop from then on, and grows with later fills. The same goes for a target. A row that only cancels
 uses up no name.
 
+A replacement has the id of the order it replaces, so two orders with the same id have stops with
+the same id. If a strategy moves both stops in rows of one time, the two rows give one name, and the
+second is skipped. A strategy with several open orders has to give them different ids if it wants to
+move their exits.
+
 If the clock went back, a row by hand is dated just after the row before it, or after the start of
 the host's node if there is none. Rows of `fills` are dated by the bar, as before. A broker that
 keeps an account dates its rows of `hand_fills` by the step, and `BacktestBroker` by the bar, so the
@@ -194,19 +200,55 @@ never cancels an order placed by hand because something about the strategy chang
 ### Replacing
 
 A broker replaces an order in one step where it can. It never leaves two opening orders resting
-where there was one. It takes off what the old order filled at or after the row's time. If that
-leaves nothing, or the old order has ended, it places nothing and answers that the row was refused.
-The columns of `fills` have no place for the reason yet, which #1018 and #1019 settle. Every row
-that replaces an order gets an answer, so none looks as if it were still on its way.
+where there was one. It takes off what the old order, and any that one replaced, filled at or after
+the row's time. What a stop or a target grew by since then is added, so a user who moves a stop
+while its order fills loses no protection. If that leaves nothing, or the old order has ended, it
+places nothing and answers that the row was refused. The columns of `fills` have no place for the
+reason yet, which #1018 and #1019 settle. Every row that replaces an order gets an answer, so none
+looks as if it were still on its way.
+
+An opening order whose time is over counts as ended here, though the broker may not have ended it
+yet. A closing order that ended only because its time was over can still be replaced, by a row
+dated no later than the last time at which it could fill. A strategy that places a stop for one bar
+decides on that bar's close whether to move it. It can't send the row sooner or know yet whether
+the stop filled, and a refusal would leave the position without a stop for the next bar. The row is
+refused all the same if
+
+- another stop rests on the old order's claim, or, for a target, another target;
+- the position has reached zero or changed side since, which ends the closing orders that rest too.
 
 If it leaves nothing and the old order still rests, what follows depends on that order. An opening
 order ends too, and its last row says so: the row asked for less than has filled, and the old order
 would go on for its larger size. A closing order stays, so that no stop is lost. A row that is wrong
-by itself changes nothing, such as one with no quantity or with a price that is no number.
+by itself changes nothing, such as one with no quantity or with a price that is no number. Nor does
+one whose own `until` has passed when the broker takes it in: it is refused, and the old order
+stays, whatever kind it is. Whether a time has passed is judged by the bars the broker trades in,
+not by the clock. A row by hand is dated by the clock, so during the bar that its `until` names it
+is dated after that. A broker that keeps an account still fills in that bar and takes such a row.
+`BacktestBroker` acts from the next bar on, so it refuses it.
 
 A replacement trades the same way as the old order and comes on the same input, or it is refused.
 One whose name is taken is skipped, as ADR 0049 has it for a second order of one name, since its
 answer couldn't be told from the other's.
+
+These rules hold for what replaces a closing order:
+
+- It is a closing order too, whether or not its row sets `closes`. A row that moves a stop and
+  forgets the column would otherwise leave an order that can open a position once its target has
+  sold everything.
+- It stays on the claim of the old order, so it shares with the same stop or target, and counts as
+  old as that order.
+- A limit or stop order without `until` that replaces a stop or a target keeps the lifetime of the
+  order it replaces, so that a strategy which moves its stop and forgets `until` still has one after
+  the next bar. An explicit `until` counts. Without one, any other order lives one bar, also one
+  that replaces an opening order.
+- There is at most one stop and one target on a claim, so a row that would put a second one there,
+  such as by replacing the target beside a stop with a stop, is refused.
+- If it takes the place of a stop and isn't one, such as a limit order, the parts of the opening
+  order that fill later get no stop, as after a cancel.
+
+A closing order that replaces an opening one has a claim of its own, as if it were new: the stop and
+the target that the opening order already has keep theirs.
 
 ### The stop and the target of an order
 
@@ -222,17 +264,23 @@ An order with `stop_loss` gets a stop order, with `closes` set, that the broker 
 An order with `take_profit` gets a target by rules 1, 3 and 4. An order may have a stop, a target or
 both. On a spot market both claim the same coins, so the two are one claim:
 
-- What one of them sells comes off the other, and when one has filled whole, the other is cancelled.
+- What one of them sells comes off the other. The other stays for what is still unsold, and is
+  cancelled when nothing is. So a target that is smaller than its stop leaves the stop for the rest,
+  and the other way round.
 - A broker that can't rest both rests the stop, and keeps the target itself. When the bid reaches
   the target of a sale, or the ask that of a buy, it sets the stop aside, sends the target as a
   limit order that ends at once, and places the stop again at once for what is left. While the price
   stays there, it tries again at most once a minute. It never leaves the target resting in place of
   the stop.
 - When only the target is left, the broker rests it.
-- If one bar reaches both, the stop fills.
+- If one bar reaches both, the stop fills. If the target is larger than the stop, what the stop
+  leaves of it fills at the target: of 2 held with a stop for 0.5, 0.5 sell at the stop and 1.5 at
+  the target. A stop with a limit that is reached and can't fill in that bar keeps the target from
+  filling there too.
 
 The host refuses a price on the wrong side of the order's own. A closing order can have no
-`stop_loss`, and a `take_profit` only if it is a stop. The market must not have reached that
+`stop_loss`, and a `take_profit` only if it is a stop that rests. The target of a stop that ends at
+once would outlive it and claim what others are there for. The market must not have reached that
 `take_profit` yet, which the broker checks too, since a strategy's rows don't pass the host's
 screen. That is how a position that has a stop gets a target later: the user replaces the stop with
 one that has it. A position that has only a target gets a stop the same way: the user replaces the
@@ -240,11 +288,22 @@ target with a stop that has a `take_profit`. The user can move either, or cancel
 
 ### Closing while a stop rests
 
+An order with neither a limit nor a stop price always ends at once, whatever its row says of its
+lifetime and whatever it replaces. It trades at the first price it gets. An `until` still ends it if
+that price comes later.
+
 A closing order may need coins that resting orders claim. If it fills or ends at once, the broker
 **sets those orders aside**: it cancels them, sends the closing order, and places them again, under
 their names, for what stays unsold. A closing order that may rest, such as a limit above the market,
 is cut down to what is free, unless it names the stop in `replaces`. The screen then says that the
 position has no stop. A row of `orders` never sets aside an order placed by hand.
+
+An order by hand goes before a strategy's, also before one that is already waiting. A strategy's
+closing order that ends at once may still wait for a price when the user places a closing order by
+hand. When it trades, it is cut to what the orders by hand leave, and ends if that is nothing. Of
+the closing orders that end at once and trade in one bar, those by hand trade first, whichever came
+first. A strategy's sale would otherwise take coins that a sale and a stop by hand both count on,
+and the stop would end.
 
 If less is held than the resting closing orders claim, the broker cuts them down to it, in this
 order:
@@ -253,8 +312,13 @@ order:
 2. that input's stops, the newest first;
 3. the other input's, in the same order.
 
-So what is left keeps its stop as long as it can. An order that ends at once sets the others aside,
-so it is cut only by what is held. If a strategy placed it, what orders by hand claim cuts it too.
+So what is left keeps its stop as long as it can. An order belongs to whoever placed it, and so do
+the coins behind it: stops go last among the orders of one input, and not across both. When the
+strategy sells its coins, what is left is the user's, with the orders the user chose for it. A
+target beside a stop is cut with it, and an order that took the place of a closing one counts as old
+as that one. A fill that makes the position larger cuts no claim. An order that ends at once sets
+the others aside, so it is cut only by what is held. If a strategy placed it, what orders by hand
+claim cuts it too, here and again when it trades.
 
 An order whose `until` has passed claims nothing, though the broker may not have ended it yet. What
 rounding leaves of the largest position since there was none is no position, and closing orders end

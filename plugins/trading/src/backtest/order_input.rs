@@ -2,7 +2,7 @@
 
 use achart_core::{Dataset, NodeError, Timestamp};
 
-use super::book::{Instruction, Lifetime, OrderName, Side, Source, WorkingOrder};
+use super::book::{Exits, Instruction, Lifetime, OrderName, OrderRequest, Side, Source};
 use crate::datasets::{
     F64Column, OptionalColumn, f64_column, optional_bool_column, optional_i64_column,
     optional_timestamp_column, time_key,
@@ -92,37 +92,37 @@ impl<'a> Orders<'a> {
         if has_non_finite_value(self.limit, row) || has_non_finite_value(self.stop, row) {
             return Some(Instruction::Refuse(name));
         }
-        // This broker makes no stops or targets yet, and an order without the one it asked for
-        // could leave a position with no stop.
-        let asks_for = |price: Option<F64Column<'_>>| price.is_some_and(|p| p.has_value(row));
-        if asks_for(self.stop_loss) || asks_for(self.take_profit) {
+        let exits = [self.stop_loss, self.take_profit];
+        let is_bad = |price: F64Column<'_>| has_non_finite_value(price, row);
+        if exits.into_iter().flatten().any(is_bad) {
             return Some(Instruction::Refuse(name));
         }
-        let lifetime = self
-            .until
-            .get(row)
-            .map_or(Lifetime::AtOnce, Lifetime::Until);
-        let order = WorkingOrder {
+        let [stop_loss, take_profit] = exits.map(|price| price.and_then(|price| price.get(row)));
+        let new = OrderRequest {
             name,
             quantity,
-            first_size: quantity.abs(),
             side,
             limit: self.limit.get(row),
             stop: self.stop.get(row),
-            lifetime,
+            lifetime: self
+                .until
+                .get(row)
+                .map_or(Lifetime::AtOnce, Lifetime::Until),
             closes: is_set(self.closes, row),
-            stop_reached: false,
-            answered: false,
+            exits: Exits {
+                stop_loss,
+                take_profit,
+            },
         };
         let Some(time) = replaces else {
-            return Some(Instruction::Place(order));
+            return Some(Instruction::Place(new));
         };
         let old = OrderName {
             time,
             id,
             source: named_source,
         };
-        Some(Instruction::Replace { old, order })
+        Some(Instruction::Replace { old, new })
     }
 }
 
