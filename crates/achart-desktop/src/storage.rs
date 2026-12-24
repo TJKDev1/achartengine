@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use achart_abi::{ErrorKind, HostError};
 use achart_core::NodeId;
 use achart_host::manifest::valid_id;
-use achart_host::{Claims, NodeLink, StorageBackend, StorageCall};
+use achart_host::{Claims, LockReason, NodeLink, StorageBackend, StorageCall};
 use achart_workspace::StoresFolder;
 
 use crate::disk::{Disk, parent_of};
@@ -54,7 +54,8 @@ const WINDOWS_NUMBERED_DEVICES: [&str; 2] = ["com", "lpt"];
 /// A store holds at most `quota` bytes of keys and values; a set that would pass it fails with
 /// [`ErrorKind::TooLarge`]. A store file that doesn't read back fails every call on that store
 /// with [`ErrorKind::Failed`] and is left as it is, so the user can look at it. If it read back
-/// before, the next write replaces it with the store as this process knows it.
+/// before, the next write replaces it with the store as this process knows it. A file that a newer
+/// build wrote in another format isn't damaged: it fails every call and stays.
 ///
 /// The file holds `ACHS`, a format version of 1, then each key and value in key order, each as
 /// a little-endian `u32` length and its bytes.
@@ -411,32 +412,49 @@ impl FileStorage {
         self.lock_for_writing()
             .map_err(|error| io_failed("create", &self.open.folder, &error))?;
         let lock = self.lock_store(plugin)?;
-        self.read_again(plugin)?;
+        self.read_or_keep(plugin)?;
         Ok(lock)
     }
 
     /// Reads `plugin`'s store again if it was read before, for what other processes wrote since.
     ///
     /// Keeps the store in memory if the file is gone, which only happens where no save keeps the
-    /// stores whole ([`Stores::check`] refuses the call elsewhere), or if it no longer reads back.
-    /// The next write then puts the store in memory in its place.
-    fn read_again(&mut self, plugin: &str) -> Result<(), HostError> {
-        let folder = self.plugin_folder(plugin)?;
-        if let Some(read) = self.open.read.get_mut(plugin) {
-            match load(&folder) {
-                Ok(Some(now)) => *read = now,
-                Ok(None) => {}
-                Err(LoadError::Damaged(path)) => {
-                    let note = format!(
-                        "{} was damaged since it was last read, so the next write replaces it",
-                        path.display()
-                    );
-                    self.open.notes.insert((plugin.to_owned(), note));
+    /// stores whole ([`Stores::check`] refuses the call elsewhere).
+    fn read_again(&mut self, plugin: &str) -> Result<(), LoadError> {
+        let folder = self.plugin_folder(plugin).map_err(LoadError::Other)?;
+        if !self.open.read.contains_key(plugin) {
+            return Ok(());
+        }
+        match load(&folder) {
+            Ok(Some(now)) => {
+                self.open.read.insert(plugin.to_owned(), now);
+            }
+            Ok(None) => {}
+            Err(error) => {
+                if matches!(error, LoadError::Newer(_)) {
+                    // The store in memory is older, so no later call may use it either.
+                    self.open.read.remove(plugin);
                 }
-                Err(LoadError::Io(error)) => return Err(error),
+                return Err(error);
             }
         }
         Ok(())
+    }
+
+    /// [`read_again`](Self::read_again), keeping the store in memory if the file is damaged. The
+    /// next write then puts that store in its place.
+    fn read_or_keep(&mut self, plugin: &str) -> Result<(), HostError> {
+        match self.read_again(plugin) {
+            Err(LoadError::Damaged(path)) => {
+                let note = format!(
+                    "{} was damaged since it was last read, so the next write replaces it",
+                    path.display()
+                );
+                self.open.notes.insert((plugin.to_owned(), note));
+                Ok(())
+            }
+            read => read.map_err(HostError::from),
+        }
     }
 
     /// Gives the writes from now on the time to wait that one step has, and returns what the host
@@ -453,12 +471,19 @@ impl FileStorage {
         nodes: impl IntoIterator<Item = (NodeId, &'a NodeLink)>,
     ) {
         let mut claims = std::mem::take(&mut self.open.claims);
-        claims.settle(nodes, |plugin, name| self.lock_claim(plugin, name));
+        claims.settle(nodes, |plugin, name, reason| {
+            self.lock_claim(plugin, name, reason)
+        });
         self.open.claims = claims;
     }
 
-    /// Locks a name that no node here holds, or gives `None` if another process holds it.
-    fn lock_claim(&mut self, plugin: &str, name: &str) -> Result<Option<ClaimLock>, HostError> {
+    /// Locks a name for a node here, or gives `None` if another process holds it.
+    fn lock_claim(
+        &mut self,
+        plugin: &str,
+        name: &str,
+        reason: LockReason,
+    ) -> Result<Option<ClaimLock>, HostError> {
         self.plugin_folder(plugin)?;
         self.open.check(plugin)?;
         self.lock_for_writing()
@@ -477,11 +502,25 @@ impl FileStorage {
         });
         match lock {
             Ok(lock) => {
-                // The last holder wrote before it let go of the lock.
-                self.read_again(plugin)?;
+                match reason {
+                    // The last holder wrote before it let go of the lock. If its file is damaged,
+                    // the claim fails: the store in memory may be from before that.
+                    LockReason::Claimed => self.read_again(plugin)?,
+                    LockReason::Missing => self.read_or_keep(plugin)?,
+                }
                 Ok(Some(lock))
             }
-            Err(NoLock::Taken) => Ok(None),
+            Err(NoLock::Taken) => {
+                if reason == LockReason::Missing {
+                    let note = format!(
+                        "another process holds a name in {} that one of the plugin's nodes held, \
+                         so the node lost it",
+                        folder.display()
+                    );
+                    self.open.notes.insert((plugin.to_owned(), note));
+                }
+                Ok(None)
+            }
             Err(NoLock::Passing(error) | NoLock::Impossible(error)) => Err(cant_lock(error)),
         }
     }
@@ -718,6 +757,11 @@ pub(crate) fn is_store_file(path: &Path) -> bool {
     read.is_ok() && MAGIC.starts_with(&start)
 }
 
+/// Whether a file called `name` in a plugin's folder is its store or a partial file of it.
+pub(crate) fn names_a_store_file(name: &str) -> bool {
+    name == STORE_FILE || name.starts_with(PARTIAL_PREFIX)
+}
+
 /// The partial files in a plugin's `folder`, in order of name. None if there is no folder.
 pub(crate) fn partial_files(folder: &Path) -> io::Result<Vec<PathBuf>> {
     let entries = match fs::read_dir(folder) {
@@ -740,20 +784,25 @@ pub(crate) fn partial_files(folder: &Path) -> io::Result<Vec<PathBuf>> {
 }
 
 /// Why a store file didn't read.
+#[derive(Debug)]
 enum LoadError {
-    Io(HostError),
     /// The file at this path isn't a store.
     Damaged(PathBuf),
+    /// The file at this path is a store in the format of a newer build.
+    Newer(PathBuf),
+    Other(HostError),
 }
 
 impl From<LoadError> for HostError {
     fn from(error: LoadError) -> Self {
-        match error {
-            LoadError::Io(error) => error,
-            LoadError::Damaged(path) => Self {
-                kind: ErrorKind::Failed,
-                message: format!("{} is damaged", path.display()),
-            },
+        let (path, what) = match error {
+            LoadError::Damaged(path) => (path, "is damaged"),
+            LoadError::Newer(path) => (path, "is from a newer version of the app"),
+            LoadError::Other(error) => return error,
+        };
+        Self {
+            kind: ErrorKind::Failed,
+            message: format!("{} {what}", path.display()),
         }
     }
 }
@@ -764,8 +813,12 @@ fn load(folder: &Path) -> Result<Option<Store>, LoadError> {
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(LoadError::Io(io_failed("read", &path, &error))),
+        Err(error) => return Err(LoadError::Other(io_failed("read", &path, &error))),
     };
+    let version = bytes.strip_prefix(MAGIC).and_then(<[u8]>::first);
+    if version.is_some_and(|&version| version > FORMAT_VERSION) {
+        return Err(LoadError::Newer(path));
+    }
     decode(&bytes).map(Some).ok_or(LoadError::Damaged(path))
 }
 

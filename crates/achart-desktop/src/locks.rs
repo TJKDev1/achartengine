@@ -176,16 +176,18 @@ impl WriteLock {
         mut pause: impl FnMut(),
     ) -> Result<Self, NoLock> {
         let file = open(&folder.join(format!("{WRITE_PREFIX}{plugin}")))?;
-        loop {
+        for _ in 0..patience.pauses {
             match file.try_lock().map_err(NoLock::from) {
                 Ok(()) => return Ok(Self { _file: file }),
-                Err(NoLock::Taken) if patience.pauses > 0 => {
+                Err(NoLock::Taken) => {
                     patience.pauses -= 1;
                     pause();
                 }
                 Err(no_lock) => return Err(no_lock),
             }
         }
+        file.try_lock()?;
+        Ok(Self { _file: file })
     }
 }
 

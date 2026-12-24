@@ -180,6 +180,26 @@ fn an_account_stays_with_a_node_that_fails() {
 }
 
 #[test]
+fn a_node_that_failed_once_gets_the_account_later() {
+    let folder = empty_folder("claims-failed-once");
+    let (mut host, waits, holds) = one_waits(&folder);
+    let fails = account("a").with("fails_at", 2);
+    host.replace(waits, describe(&fails)).unwrap();
+    run(&mut host, &[waits], 1);
+    assert!(host.graph_mut().wake(waits));
+    let next = host.stepped_at().unwrap().0 + 1;
+    assert!(host.step(Timestamp(next)).is_err(), "it fails");
+    run(&mut host, &[waits], 2);
+    assert_eq!(row(&host, waits), (false, 0), "it updates again");
+    let balance = row(&host, holds).1;
+    assert!(host.graph_mut().remove(holds));
+    run(&mut host, &[waits], 3);
+    assert_eq!(row(&host, waits), (true, balance + 1));
+    drop(host);
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
 fn a_node_without_the_storage_permission_claims_nothing() {
     let folder = empty_folder("claims-no-grant");
     let mut host = host(&folder);
@@ -356,6 +376,27 @@ fn a_name_that_a_copy_couldnt_lock_is_locked_later() {
     assert_eq!(log(&session), [expected]);
     assert!(lock_claim(&mut other, PLUGIN, "main").is_none(), "locked");
     assert!(row(&session, node).0, "it went on");
+
+    // If another process got the name first, the node loses it.
+    let mut stores = Stores::new(copy.clone(), None);
+    stores.copy_claims(&session.storage.borrow());
+    drop(
+        session
+            .storage
+            .borrow_mut()
+            .switch_to(Stores::new(folder.clone(), None)),
+    );
+    let theirs = lock_claim(&mut other, PLUGIN, "main").unwrap();
+    session.storage.borrow_mut().move_to(stores);
+    run(&mut session, &[], 2);
+    let lost = format!(
+        "another process holds a name in {} that one of the plugin's nodes held, so the node lost \
+         it",
+        copy.display()
+    );
+    assert_eq!(log(&session).last(), Some(&lost));
+    drop(theirs);
+    assert!(lock_claim(&mut other, PLUGIN, "main").is_some());
     drop((session, other));
     for folder in [folder, copy] {
         fs::remove_dir_all(folder).unwrap();

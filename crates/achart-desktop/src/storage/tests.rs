@@ -3,7 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use achart_abi::ErrorKind;
-use achart_host::StorageBackend as _;
+use achart_host::{LockReason, StorageBackend as _};
 
 use crate::locks::{
     Access, ClaimLock, IN_USE_FILE, LOCK_FILE, NoLock, Patience, WriteLock, lock_folder,
@@ -35,7 +35,15 @@ pub(crate) fn set(storage: &mut FileStorage, plugin: &str, key: &str, value: &[u
 
 /// Locks `name` in `plugin`'s store, or gives `None` if another process holds it.
 pub(crate) fn lock_claim(storage: &mut FileStorage, plugin: &str, name: &str) -> Option<ClaimLock> {
-    storage.lock_claim(plugin, name).unwrap()
+    claim(storage, plugin, name).unwrap()
+}
+
+fn claim(
+    storage: &mut FileStorage,
+    plugin: &str,
+    name: &str,
+) -> Result<Option<ClaimLock>, achart_abi::HostError> {
+    storage.lock_claim(plugin, name, LockReason::Claimed)
 }
 
 /// Locks `plugin`'s store in the stores folder `folder`, as another process that writes does.
@@ -579,11 +587,41 @@ fn a_store_that_is_damaged_after_a_process_read_it_is_written_again() {
     assert_eq!(ours.start_step().len(), 0, "once");
     assert_eq!(theirs.keys("test.a").unwrap(), ["k", "m"]);
 
+    // Damaged again, it may be from after what this process last read, so nobody gets a name.
+    fs::write(&store, b"ACHS\x01\x01\0").unwrap();
+    let error = claim(&mut theirs, "test.a", "main").unwrap_err();
+    assert_eq!(error.message, message);
+    assert_eq!(theirs.start_step().len(), 0);
+    let held = theirs.lock_claim("test.a", "main", LockReason::Missing);
+    assert!(held.unwrap().is_some(), "a node that holds it goes on");
+    assert_eq!(theirs.start_step().len(), 1);
+
     fs::remove_file(&store).unwrap();
     fs::create_dir(&store).unwrap();
     let error = ours.set("test.a", "n".into(), vec![4]).unwrap_err();
     assert!(error.message.starts_with("couldn't read"), "{error:?}");
     drop((ours, theirs));
+    fs::remove_dir_all(workspace).unwrap();
+}
+
+#[test]
+fn a_store_from_a_newer_build_stays_as_it_is() {
+    let (workspace, mut ours, _theirs) = two_processes("newer-format");
+    ours.set("test.a", "k".into(), vec![1]).unwrap();
+    let store = ours.folder().join("test.a").join(STORE_FILE);
+    let newer = b"ACHS\x02 in another format";
+    fs::write(&store, newer).unwrap();
+    let message = format!("{} is from a newer version of the app", store.display());
+    let failed = |result: Result<(), achart_abi::HostError>| {
+        let error = result.unwrap_err();
+        assert_eq!((error.kind, &error.message), (ErrorKind::Failed, &message));
+    };
+    failed(ours.set("test.a", "k".into(), vec![2]));
+    failed(ours.delete("test.a", "k"));
+    failed(ours.get("test.a", "k").map(drop));
+    assert_eq!(ours.start_step().len(), 0, "it isn't damaged");
+    assert_eq!(fs::read(&store).unwrap(), newer);
+    drop(ours);
     fs::remove_dir_all(workspace).unwrap();
 }
 
@@ -611,13 +649,13 @@ fn stores_work_where_nothing_can_be_locked_and_claims_fail() {
     assert!(partial.exists(), "another process may be writing it");
     // A name whose own file could be locked fails too, since a save could delete that file.
     for name in ["k", "l"] {
-        let error = ours.lock_claim("test.a", name).unwrap_err();
+        let error = claim(&mut ours, "test.a", name).unwrap_err();
         assert_eq!(error.kind, ErrorKind::Failed);
         assert!(error.message.contains("couldn't lock a name"), "{error:?}");
     }
     fs::remove_dir(stores.join(IN_USE_FILE)).unwrap();
-    assert!(ours.lock_claim("test.a", "k").is_err(), "not its own");
-    assert!(ours.lock_claim("test.a", "l").unwrap().is_some());
+    assert!(claim(&mut ours, "test.a", "k").is_err(), "not its own");
+    assert!(claim(&mut ours, "test.a", "l").unwrap().is_some());
     drop((ours, theirs));
     fs::remove_dir_all(workspace).unwrap();
 }
@@ -629,11 +667,11 @@ fn a_name_is_claimed_in_any_stores_folder() {
     let folder = empty_folder("unsaved");
     let mut ours = FileStorage::new(&folder, 100);
     let mut theirs = FileStorage::new(&folder, 100);
-    let held = ours.lock_claim("test.a", "k").unwrap();
+    let held = claim(&mut ours, "test.a", "k").unwrap();
     assert!(held.is_some() && folder.join(IN_USE_FILE).exists());
-    assert!(theirs.lock_claim("test.a", "k").unwrap().is_none());
+    assert!(claim(&mut theirs, "test.a", "k").unwrap().is_none());
     drop(held);
-    assert!(theirs.lock_claim("test.a", "k").unwrap().is_some());
+    assert!(claim(&mut theirs, "test.a", "k").unwrap().is_some());
     drop((ours, theirs));
     fs::remove_dir_all(folder).unwrap();
 }

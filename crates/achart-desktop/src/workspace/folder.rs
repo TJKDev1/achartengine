@@ -11,7 +11,7 @@ use super::{WORKSPACE_FILE, WorkspaceError, read_error};
 use crate::disk::{Disk, parent_of};
 use crate::locks::{Access, CLAIM_PREFIX, IN_USE_FILE, StoresLock, WRITE_PREFIX, lock_folder};
 use crate::storage::{
-    FileStorage, STORE_FILE, Stores, is_store_file, names_a_plugin, partial_files,
+    FileStorage, STORE_FILE, Stores, is_store_file, names_a_plugin, names_a_store_file,
 };
 
 /// What an open read, and the stores it goes with.
@@ -214,31 +214,76 @@ fn remove_stores(disk: &Disk, folder: &Path) -> io::Result<()> {
     let Ok(lock) = StoresLock::try_exclusive(folder) else {
         return Ok(());
     };
-    for entry in entries_by_name(folder)? {
-        // Nobody writes or holds a name here: that takes the folder's lock.
-        if is_lock_file(&entry.path()) {
-            disk.remove_file(&entry.path())?;
-            continue;
-        }
-        let is_plugin = entry.file_name().to_str().is_some_and(names_a_plugin);
-        if !is_plugin || !entry.file_type()?.is_dir() {
-            continue;
-        }
-        // Nobody writes a store here, so a partial file is one that a crash left.
-        let mut files = partial_files(&entry.path())?;
-        files.insert(0, entry.path().join(STORE_FILE));
-        for path in files {
-            if is_store_file(&path) {
-                disk.remove_file(&path)?;
-            }
+    // Nobody writes a store or holds a name here: that takes the folder's lock. So each partial
+    // file and each lock file is one that was left.
+    let content = Content::of(folder)?;
+    for (plugin, files) in content.plugins {
+        for file in files {
+            disk.remove_file(&file)?;
         }
         // Fails if someone else's file is in it, which then keeps the folder too.
-        let _ignored = disk.remove_dir(&entry.path());
+        let _ignored = disk.remove_dir(&plugin);
+    }
+    for file in content.locks {
+        disk.remove_file(&file)?;
     }
     disk.remove_file(&folder.join(IN_USE_FILE))?;
     drop(lock);
     let _ignored = disk.remove_dir(folder);
     Ok(())
+}
+
+/// Whether the stores folder `folder`, such as a workspace's `plugins`, holds nothing but the
+/// stores of plugins and what goes with them: the files a write that was cut short left, and the
+/// files that processes lock. By this rule a save deletes the stores that nobody uses (ADR 0096). An
+/// app can ask before it takes a folder for its own, as other programs have a `plugins` folder too.
+///
+/// It is true for an empty folder, and false for a link.
+///
+/// # Errors
+///
+/// If `folder` is missing or can't be read.
+pub fn holds_only_stores(folder: &Path) -> io::Result<bool> {
+    // Doesn't follow links.
+    let is_folder = folder.symlink_metadata()?.is_dir();
+    Ok(is_folder && !Content::of(folder)?.has_others)
+}
+
+/// What is in a stores folder, in order of name. No link counts as one of its files or folders.
+#[derive(Default)]
+struct Content {
+    /// The folder of each plugin, with its store and partial files.
+    plugins: Vec<(PathBuf, Vec<PathBuf>)>,
+    /// What processes lock to write a store or to hold a name.
+    locks: Vec<PathBuf>,
+    /// Whether anything else is in the folder or in one of a plugin.
+    has_others: bool,
+}
+
+impl Content {
+    fn of(folder: &Path) -> io::Result<Self> {
+        let mut content = Self::default();
+        for entry in entries_by_name(folder)? {
+            let (path, kind) = (entry.path(), entry.file_type()?);
+            let name = entry.file_name();
+            let is_plugin = name.to_str().is_some_and(names_a_plugin);
+            if is_plugin && kind.is_dir() {
+                let all = entries_by_name(&path)?.into_iter();
+                let (stores, others): (Vec<_>, Vec<_>) =
+                    all.map(|entry| entry.path()).partition(|path| {
+                        let name = path.file_name().and_then(|name| name.to_str());
+                        name.is_some_and(names_a_store_file) && is_store_file(path)
+                    });
+                content.has_others |= !others.is_empty();
+                content.plugins.push((path, stores));
+            } else if is_lock_file(&path) {
+                content.locks.push(path);
+            } else if name != IN_USE_FILE || !kind.is_file() {
+                content.has_others = true;
+            }
+        }
+        Ok(content)
+    }
 }
 
 /// Whether the file at `path` in a stores folder is one that a process locks to write a store or

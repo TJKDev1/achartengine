@@ -78,6 +78,8 @@ pub struct NodeLink {
     /// Whether this node has run at least one Update, so `last_read == None` means the last
     /// update had an unknown licence rather than not having run yet.
     has_updated: Rc<Cell<bool>>,
+    /// Whether one of its Updates ended without an error.
+    has_updated_well: Rc<Cell<bool>>,
     /// Active single-node recording and `Init` snapshot shared with `HostServices` (#262).
     recorder: RecorderSlot,
     /// The shell message the plugin is answering, which decides the host calls it may make
@@ -330,14 +332,9 @@ impl NodeLink {
         &self.claims
     }
 
-    /// Whether the instance has run its first Update.
-    pub(crate) fn has_updated(&self) -> bool {
-        self.has_updated.get()
-    }
-
-    /// Whether the instance ever failed. One that takes its place has a link of its own.
-    pub(crate) fn has_failed(&self) -> bool {
-        self.results.failures() > 0
+    /// Whether one of the instance's Updates ended without an error.
+    pub(crate) fn has_updated_well(&self) -> bool {
+        self.has_updated_well.get()
     }
 
     pub(crate) fn inbox(&self) -> &Inbox {
@@ -507,6 +504,10 @@ impl NodeLink {
 
     pub(crate) fn mark_updated(&self) {
         self.has_updated.set(true);
+    }
+
+    pub(crate) fn mark_updated_well(&self) {
+        self.has_updated_well.set(true);
     }
 }
 

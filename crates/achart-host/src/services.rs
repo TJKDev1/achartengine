@@ -1229,6 +1229,7 @@ impl HostServices {
         self.link.claims().push(WaitingClaim {
             plugin: storage.plugin.clone(),
             name: name.into(),
+            failures: self.link.inbox().failures(),
             done: Completion::new(id, self.link.inbox().clone()),
         });
         Ok(id)

@@ -320,7 +320,7 @@ impl TestHost {
     /// passes it as `NodeId::from_index(0)`.
     pub fn settle_claims<'a>(&self, nodes: impl IntoIterator<Item = (NodeId, &'a NodeLink)>) {
         let elsewhere = self.claimed_elsewhere.borrow();
-        self.claims.borrow_mut().settle(nodes, |plugin, name| {
+        self.claims.borrow_mut().settle(nodes, |plugin, name, _| {
             let key = (plugin.to_owned(), name.to_owned());
             Ok((!elsewhere.contains(&key)).then_some(()))
         });

@@ -273,7 +273,9 @@ impl<P: Plugin + fmt::Debug> Node for PluginNode<P> {
         inputs: &[Input<'_>],
     ) -> Result<Vec<Vec<Change>>, NodeError> {
         let updated = self.run_update(context, inputs);
-        if updated.is_err() {
+        if updated.is_ok() {
+            self.link.mark_updated_well();
+        } else {
             // The plugin can't be trusted after a failed update, so the states it reported of
             // its toggles no longer hold (ADR 0078).
             self.link.inbox().mark_failed();

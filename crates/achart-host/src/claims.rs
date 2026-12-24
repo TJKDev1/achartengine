@@ -29,6 +29,8 @@ pub const MAX_CLAIMS: usize = 64;
 pub(crate) struct WaitingClaim {
     pub(crate) plugin: String,
     pub(crate) name: String,
+    /// How many times the instance had failed when it made the claim.
+    pub(crate) failures: u64,
     pub(crate) done: Completion<bool>,
 }
 
@@ -61,6 +63,15 @@ impl ClaimQueue {
         waiting.retain(|claim| claim.done.is_wanted());
         waiting
     }
+}
+
+/// Why [`Claims::settle`] asks for the lock on a name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LockReason {
+    /// A node claimed the name, and no node here holds it.
+    Claimed,
+    /// A node holds the name since the stores were copied, and [`Claims::with_locks`] got no lock.
+    Missing,
 }
 
 /// Which node holds each name that the nodes of a graph claimed in their plugins' stores (ADR
@@ -108,10 +119,10 @@ impl<L> Claims<L> {
     /// node's in the order it made them. A name that no node here holds goes to the one whose claim
     /// is first, once `take_lock` gives a lock for the plugin and the name. `take_lock` returns
     /// `None` if someone else who shares the stores holds it, and an error if it can't tell, which
-    /// fails the claim.
+    /// fails the claim. The [`LockReason`] says whether a node holds the name already.
     ///
     /// A node that failed keeps the names it held. The claims it made in the update that failed
-    /// fail too, so it takes no name.
+    /// fail too, so it takes no name. If it updates well again, its next claims count as before.
     ///
     /// The next holder must find everything the last one wrote. An app whose
     /// [`StorageBackend`](crate::StorageBackend) finishes a set later than it starts drops an `L`
@@ -120,7 +131,7 @@ impl<L> Claims<L> {
     pub fn settle<'a>(
         &mut self,
         nodes: impl IntoIterator<Item = (NodeId, &'a NodeLink)>,
-        mut take_lock: impl FnMut(&str, &str) -> Result<Option<L>, HostError>,
+        mut take_lock: impl FnMut(&str, &str, LockReason) -> Result<Option<L>, HostError>,
     ) {
         // Three passes over every node, in this order. First each node renews the names it claims
         // again. Then those it didn't renew are free, so the last pass can give them to any claim,
@@ -130,13 +141,13 @@ impl<L> Claims<L> {
         for (node, link) in nodes {
             let queue = link.claims();
             let instance = &queue.instance;
-            let has_failed = link.has_failed();
+            let failures = link.inbox().failures();
             for claim in queue.take() {
                 let key = (claim.plugin, claim.name);
                 if let Some(held) = self.held.get_mut(&key).filter(|held| held.node == node) {
                     held.instance = instance.clone();
                 }
-                if has_failed {
+                if failures > claim.failures {
                     claim.done.finish(Err(HostError {
                         kind: ErrorKind::Failed,
                         message: "the node failed".into(),
@@ -146,7 +157,7 @@ impl<L> Claims<L> {
                 }
             }
             // Until its first Update ends well, a new instance may still claim what the node held.
-            let may_renew = has_failed || !link.has_updated();
+            let may_renew = !link.has_updated_well();
             running.insert(node, (instance.clone(), may_renew));
         }
         self.held.retain(|_, held| {
@@ -162,22 +173,31 @@ impl<L> Claims<L> {
 
     /// Tries again for the locks that [`with_locks`](Self::with_locks) didn't get, in the 1st, 2nd,
     /// 4th, 8th call that finds one missing and so on: where nothing can be locked, a try in each
-    /// step would only slow the app down.
+    /// step would only slow the app down. A name that someone else holds by now is no longer the
+    /// node's, so its next claim gets `false`.
     fn take_missing_locks(
         &mut self,
-        take_lock: &mut impl FnMut(&str, &str) -> Result<Option<L>, HostError>,
+        take_lock: &mut impl FnMut(&str, &str, LockReason) -> Result<Option<L>, HostError>,
     ) {
-        let held = self.held.iter_mut();
-        let mut missing = held.filter(|(_, held)| held.lock.is_none()).peekable();
-        if missing.peek().is_none() {
+        if self.held.values().all(|held| held.lock.is_some()) {
             return;
         }
         self.unlocked = self.unlocked.saturating_add(1);
-        if self.unlocked.is_power_of_two() {
-            for ((plugin, name), held) in missing {
-                held.lock = take_lock(plugin, name).ok().flatten();
-            }
+        if !self.unlocked.is_power_of_two() {
+            return;
         }
+        self.held.retain(|(plugin, name), held| {
+            if held.lock.is_some() {
+                return true;
+            }
+            match take_lock(plugin, name, LockReason::Missing) {
+                Ok(lock) => {
+                    held.lock = lock;
+                    held.lock.is_some()
+                }
+                Err(_no_lock_yet) => true,
+            }
+        });
     }
 
     /// Whether `node`, which runs `instance`, holds the name `key` now, taking it if it is free.
@@ -186,7 +206,7 @@ impl<L> Claims<L> {
         node: NodeId,
         instance: Instance,
         key: (String, String),
-        take_lock: &mut impl FnMut(&str, &str) -> Result<Option<L>, HostError>,
+        take_lock: &mut impl FnMut(&str, &str, LockReason) -> Result<Option<L>, HostError>,
     ) -> Result<bool, HostError> {
         if let Some(held) = self.held.get(&key) {
             return Ok(held.node == node);
@@ -209,7 +229,7 @@ impl<L> Claims<L> {
                 "the nodes of all plugins hold {MAX_CLAIMS} names already"
             ));
         }
-        let Some(lock) = take_lock(plugin, name)? else {
+        let Some(lock) = take_lock(plugin, name, LockReason::Claimed)? else {
             return Ok(false);
         };
         let held = Held {

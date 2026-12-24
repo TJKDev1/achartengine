@@ -85,10 +85,11 @@ is an agreement between the plugin's own nodes. No other plugin sees it.
   doesn't say when a name is free.
 - The node holds the name until it is removed, its plugin is unloaded or the process ends. A node
   that failed keeps it, so that no other node takes an account that is about to come back. The
-  claims it made in the update that failed fail too.
+  claims it made in the update that failed fail too, and once it updates well again it can claim as
+  before.
 - A node that is built anew, as after a change of its settings, keeps a name that its new instance
-  claims by the end of its first Update, and loses the others. So a plugin claims in Init. The host
-  can't keep a name for longer: it doesn't know which setting named the account.
+  claims by the end of its first Update that doesn't fail, and loses the others. So a plugin claims
+  in Init. The host can't keep a name for longer: it doesn't know which setting named the account.
 - An edit that the graph refuses takes no name, since the app answers claims only for nodes in the
   graph. It does so before and after each step, with `Claims::settle` in `achart-host`.
 - A name is 1 to 64 bytes (`MAX_CLAIM_BYTES`). A plugin's nodes hold at most 16
@@ -106,7 +107,8 @@ the claim fails and never says `true`. A save-as is the exception. Its nodes wer
 hold their names, so in a new folder that can't be locked they go on holding them without a lock.
 No other process gets `true` there either. If only a passing error kept the lock away, such as too
 many open files, the host tries for it again at later steps. Until it has the lock, another process
-that opens the copy could get the name, and the plugin's log says so.
+that opens the copy could get the name, and the plugin's log says so. If one did, the node loses the
+name, its next claim gets `false`, and the log says that too.
 
 **Several processes, one store.** Each process keeps a store in memory and writes the file whole,
 so one with an old copy would overwrite what another wrote, the holder's account too. So in the
@@ -126,7 +128,10 @@ replaced.
 - An older build of the app neither locks nor reads again. Beside a newer one it writes its old copy
   of the whole file back.
 - A store file that no longer reads back is replaced at the next write by a process that had read it
-  whole, with a line in the plugin's log. Any other process fails the call and leaves the file.
+  whole, with a line in the plugin's log. Any other process fails the call and leaves the file. A
+  claim of a free name fails while the file is damaged, since the store in memory may be from before
+  the last holder's writes.
+- A store file in a newer format isn't damaged. Every call on it fails, and it stays.
 
 **Journaling.** A plugin node is journaled if its grants hold any permission: each one reaches
 outside the graph, so running the node again in a replay wouldn't give the same answers, and

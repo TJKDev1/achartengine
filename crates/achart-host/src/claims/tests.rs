@@ -8,7 +8,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
-use super::{Claims, MAX_CLAIM_BYTES, MAX_CLAIMS_PER_PLUGIN};
+use super::{Claims, LockReason, MAX_CLAIM_BYTES, MAX_CLAIMS_PER_PLUGIN};
 use crate::test_runtime::{TestPlugin, TestRuntime};
 use crate::{
     Grants, HostServices, Limits, Logs, MemoryStorage, NodeLink, Plugin as _, Region, Runtime as _,
@@ -132,7 +132,7 @@ impl App {
             .iter()
             .map(|&(id, instance)| (NodeId::from_index(id), &instance.link));
         self.claims
-            .settle(nodes, |plugin, name| Ok(self.folder.lock(plugin, name)));
+            .settle(nodes, |plugin, name, _| Ok(self.folder.lock(plugin, name)));
     }
 
     fn holder(&self, name: &str) -> Option<usize> {
@@ -190,13 +190,13 @@ fn a_node_built_anew_keeps_a_name_it_claims_again() {
     let mut app = App::default();
     let (old, mut rival) = (Instance::claiming("a"), Instance::of(PLUGIN));
     app.settle(&[(2, &old), (1, &rival)]);
-    old.link.mark_updated();
+    old.link.mark_updated_well();
     // One that claims in its first Update, after the app settled once.
     let mut new = Instance::of(PLUGIN);
     rival.claim("a");
     app.settle(&[(1, &rival), (2, &new)]);
     assert_eq!(rival.told(), [Ok(false)], "it is still the node's");
-    new.link.mark_updated();
+    new.link.mark_updated_well();
     new.claim("a");
     rival.claim("a");
     app.settle(&[(1, &rival), (2, &new)]);
@@ -214,7 +214,7 @@ fn a_node_built_anew_frees_a_name_it_doesnt_claim_in_its_first_update() {
     let new = Instance::claiming("b");
     app.settle(&[(1, &new), (2, &rival)]);
     assert_eq!(app.folder.locked(), ["test.paper a", "test.paper b"]);
-    new.link.mark_updated();
+    new.link.mark_updated_well();
     rival.claim("a");
     app.settle(&[(1, &new), (2, &rival)]);
     assert_eq!(rival.told(), [Ok(true)]);
@@ -266,7 +266,7 @@ fn a_lock_that_cant_be_made_fails_the_claim() {
         kind: ErrorKind::Failed,
         message: "no locks here".into(),
     };
-    claims.settle([(NodeId::from_index(1), &node.link)], |_, _| {
+    claims.settle([(NodeId::from_index(1), &node.link)], |_, _, _| {
         Err(error.clone())
     });
     assert_eq!(node.told(), [Err(error)]);
@@ -278,7 +278,7 @@ fn copied_stores_have_the_same_claims_with_locks_of_their_own() {
     let mut app = App::default();
     let mut node = Instance::claiming("a");
     app.settle(&[(7, &node)]);
-    node.link.mark_updated();
+    node.link.mark_updated_well();
     let folder = Folder::default();
     let claims = app
         .claims
@@ -312,6 +312,24 @@ fn claiming_all(plugin: &str) -> Instance {
         node.claim(&alloc::format!("{name}"));
     }
     node
+}
+
+#[test]
+fn a_name_that_someone_else_locked_since_the_copy_is_lost() {
+    let mut app = App::default();
+    let mut node = Instance::claiming("a");
+    node.claim("b");
+    app.settle(&[(1, &node)]);
+    let folder = Folder::default();
+    let theirs = folder.lock(PLUGIN, "a").unwrap();
+    let claims = app.claims.with_locks(|_, _| None);
+    let mut copy = App { folder, claims };
+    copy.settle(&[(1, &node)]);
+    assert_eq!((copy.holder("a"), copy.holder("b")), (None, Some(1)));
+    node.claim("a");
+    copy.settle(&[(1, &node)]);
+    assert_eq!(node.told(), [Ok(true), Ok(true), Ok(false)]);
+    drop(theirs);
 }
 
 #[test]
@@ -357,7 +375,7 @@ fn a_node_that_fails_keeps_what_it_held_and_takes_nothing() {
     let mut app = App::default();
     let mut node = Instance::claiming("a");
     app.settle(&[(1, &node)]);
-    node.link.mark_updated();
+    node.link.mark_updated_well();
     node.claim("a");
     node.claim("b");
     node.link.inbox().mark_failed();
@@ -368,12 +386,20 @@ fn a_node_that_fails_keeps_what_it_held_and_takes_nothing() {
         message: "the node failed".into(),
     });
     assert_eq!(node.told(), [Ok(true), failed.clone(), failed]);
-    // Built anew, it fails before it claims the name again.
+    // It updates well after that, so it can claim again.
+    for name in ["a", "b"] {
+        node.claim(name);
+    }
+    app.settle(&[(1, &node)]);
+    assert_eq!(node.told(), [Ok(true), Ok(true)]);
+    // Built anew, it fails before it claims a name again, and then updates well.
     let new = Instance::of(PLUGIN);
-    new.link.mark_updated();
     new.link.inbox().mark_failed();
     app.settle(&[(1, &new)]);
     assert_eq!(app.holder("a"), Some(1));
+    new.link.mark_updated_well();
+    app.settle(&[(1, &new)]);
+    assert_eq!(app.folder.locked(), [""; 0]);
 }
 
 #[test]
@@ -385,16 +411,20 @@ fn a_lock_that_a_copy_didnt_get_is_tried_for_again() {
     let folder = Folder::default();
     let mut tries = 0;
     let mut settle = |copy: &mut Claims<Lock>, works: bool| {
-        copy.settle([(NodeId::from_index(1), &node.link)], |plugin, name| {
-            tries += 1;
-            if works {
-                return Ok(folder.lock(plugin, name));
-            }
-            Err(HostError {
-                kind: ErrorKind::Failed,
-                message: "too many open files".into(),
-            })
-        });
+        copy.settle(
+            [(NodeId::from_index(1), &node.link)],
+            |plugin, name, reason| {
+                assert_eq!(reason, LockReason::Missing);
+                tries += 1;
+                if works {
+                    return Ok(folder.lock(plugin, name));
+                }
+                Err(HostError {
+                    kind: ErrorKind::Failed,
+                    message: "too many open files".into(),
+                })
+            },
+        );
         tries
     };
     let after: Vec<_> = (0..8).map(|_| settle(&mut copy, false)).collect();

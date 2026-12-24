@@ -114,7 +114,9 @@ A save deletes only files named `store`, or `store.partial` with or without a wo
 folder named after a plugin id, that begin as a store does. Each process writes a partial file of
 its own name, since where nothing can be locked two may write one store at once. The next process
 that locks the store deletes the ones a crash left. A save follows no links. A folder goes only when
-it is empty, so a file someone else put there stays, and so does its folder.
+it is empty, so a file someone else put there stays, and so does its folder. An app that has to know
+whether a folder holds only stores, as before it takes a `plugins` folder for its own, asks
+`holds_only_stores`, which goes by the same rule.
 
 **Two processes on one workspace** still overwrite each other's `workspace.json`. If both use the
 same stores folder, a write to a store keeps what the other wrote to other keys (ADR 0021), and

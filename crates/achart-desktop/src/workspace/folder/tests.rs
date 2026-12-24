@@ -2,8 +2,10 @@ use std::fs;
 
 use achart_workspace::StoresFolder;
 
-use super::{WORKSPACE_FILE, find_after, own_stores, unused_number};
+use super::{WORKSPACE_FILE, find_after, holds_only_stores, own_stores, unused_number};
 use crate::locks::IN_USE_FILE;
+use crate::storage::FileStorage;
+use crate::storage::tests::{lock_claim, set};
 use crate::tests::empty_folder;
 
 fn file(stores: &str) -> String {
@@ -77,4 +79,57 @@ fn only_a_stores_folder_directly_in_the_workspace_is_its_own() {
     assert_eq!(own(other.join("plugins")), None);
     fs::remove_dir_all(folder).unwrap();
     fs::remove_dir_all(other).unwrap();
+}
+
+#[test]
+fn only_what_a_save_deletes_counts_as_stores() {
+    let folder = empty_folder("folder-only-stores");
+    assert!(holds_only_stores(&folder).is_err(), "nothing there");
+    let stores = folder.join("plugins");
+    fs::create_dir_all(&stores).unwrap();
+    assert!(holds_only_stores(&stores).unwrap(), "an empty folder");
+    let mut storage = FileStorage::new(&stores, 100);
+    set(&mut storage, "test.a", "k", &[1]);
+    let held = lock_claim(&mut storage, "test.a", "main").unwrap();
+    fs::write(stores.join("test.a").join("store.partial.5e"), b"AC").unwrap();
+    assert!(holds_only_stores(&stores).unwrap(), "all that can be there");
+    drop((held, storage));
+
+    for other in [
+        "notes.txt",
+        "test.b",
+        "write test.a/x",
+        "claim test.b 6b",
+        "test.a/notes",
+        "test.a/store.partial.6f",
+        "My Copy/store",
+    ] {
+        let path = stores.join(other);
+        let parent = path.parent().unwrap();
+        let is_new = !parent.exists();
+        if parent.is_file() {
+            // A folder in the place of a lock file.
+            fs::remove_file(parent).unwrap();
+        }
+        fs::create_dir_all(parent).unwrap();
+        fs::write(&path, b"theirs").unwrap();
+        assert!(!holds_only_stores(&stores).unwrap(), "{other}");
+        fs::remove_file(&path).unwrap();
+        if is_new || other.starts_with("write") {
+            fs::remove_dir(parent).unwrap();
+        }
+        assert!(holds_only_stores(&stores).unwrap(), "without {other}");
+    }
+    let in_use = stores.join(IN_USE_FILE);
+    fs::remove_file(&in_use).unwrap();
+    fs::create_dir(&in_use).unwrap();
+    assert!(!holds_only_stores(&stores).unwrap(), "no file of ours");
+    fs::remove_dir(&in_use).unwrap();
+    #[cfg(unix)]
+    {
+        let link = folder.join("link");
+        std::os::unix::fs::symlink(&stores, &link).unwrap();
+        assert!(!holds_only_stores(&link).unwrap(), "a link");
+    }
+    fs::remove_dir_all(folder).unwrap();
 }

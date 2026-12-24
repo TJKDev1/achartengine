@@ -33,6 +33,7 @@ use crate::{Host, LayerTarget, TargetScope, Variant};
 
 mod folder;
 
+pub use folder::holds_only_stores;
 use folder::{NewStores, at, own_stores};
 
 /// The file in a workspace's folder that holds the graph and the windows.
