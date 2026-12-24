@@ -8,8 +8,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::datasets::{
-    F64Column, f64_column, keyed_by_time, missing_f64, optional_f64, optional_str, time_key,
-    wrong_input_count,
+    F64Column, f64_column, keyed_by_time, missing_f64, optional_f64, optional_str,
+    optional_timestamp, time_key, wrong_input_count,
 };
 use crate::schemas::{
     ORDERS_TAG, fills_schema, hand_orders_schema, open_orders_schema, positions_schema,
@@ -49,11 +49,11 @@ mod order_input;
 /// At each bar the broker first takes in the order rows dated before it, in the order of their
 /// times, so a strategy that decided on a bar's close can't trade at a price from before it. A
 /// cancel ends the order it names if it rests, and does nothing if the order filled, ended, or was
-/// never placed. A second order with the time and id of one taken in before on the same input is
-/// skipped. Then the orders it holds trade in the bar: first the closing orders for one bar or
-/// without a price, those placed by hand before a strategy's, then the others in the order they
-/// came, and targets last. An order that fills
-/// fills in full: there are no partial fills, fees, slippage or limit on the position.
+/// never placed, nor to a closing order whose time is over. A second order with the time and id of
+/// one taken in before on the same input is skipped. Then the orders it holds trade in the bar:
+/// first the closing orders for one bar or without a price, those placed by hand before a
+/// strategy's, then the others in the order they came, and targets last. An order that fills fills
+/// in full: there are no partial fills, fees, slippage or limit on the position.
 ///
 /// A row that replaces an order ends that one and takes its place. It is refused, and the old order
 /// stays, if the old one trades the other way or came on the other input, or if the new order's
@@ -549,6 +549,7 @@ fn fills_dataset(
         fills.iter().map(|fill| column(&fill.body.order)).collect()
     };
     let closes = fills.iter().map(|fill| fill.body.order.closes).collect();
+    let came_with: Vec<Option<Timestamp>> = fills.iter().map(|fill| fill.body.order.of).collect();
     let reasons = fills.iter().map(|fill| fill.body.reason.map(Reason::word));
     let quantity_meta = inputs.orders.get(source).quantity.meta();
     let price_meta = inputs.bars.open.meta();
@@ -570,6 +571,7 @@ fn fills_dataset(
         optional_f64("limit", &of_order(|order| order.limit), price_meta.clone()),
         optional_f64("stop", &of_order(|order| order.stop), price_meta.clone()),
         Column::new("closes", ColumnValues::Bool(closes)),
+        optional_timestamp("of", &came_with),
         optional_str("reason", reasons)?,
         optional_str("message", fills.iter().map(|_| None))?,
     ];

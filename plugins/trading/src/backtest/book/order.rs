@@ -120,6 +120,7 @@ impl OrderRequest {
         self.exits.take_profit.filter(|_| self.is_stop())
     }
 
+    /// What an answer repeats of it, without what it may take over from an order it replaces.
     pub(crate) fn asked(&self) -> Asked {
         Asked {
             name: self.name,
@@ -127,6 +128,7 @@ impl OrderRequest {
             limit: self.limit,
             stop: self.stop,
             closes: self.closes,
+            of: None,
         }
     }
 }
@@ -316,6 +318,7 @@ impl WorkingOrder {
             limit: self.limit,
             stop: self.stop,
             closes: self.closes,
+            of: self.roots.of,
         }
     }
 
@@ -439,6 +442,8 @@ pub(crate) struct Asked {
     pub(crate) limit: Option<f64>,
     pub(crate) stop: Option<f64>,
     pub(crate) closes: bool,
+    /// The time of the order that a stop or a target came with, as [`Roots::of`].
+    pub(crate) of: Option<Timestamp>,
 }
 
 impl Asked {
@@ -450,6 +455,7 @@ impl Asked {
             limit,
             stop,
             closes,
+            of,
         } = self;
 
         name == other.name
@@ -457,6 +463,7 @@ impl Asked {
             && same_bits(limit, other.limit)
             && same_bits(stop, other.stop)
             && closes == other.closes
+            && of == other.of
     }
 }
 

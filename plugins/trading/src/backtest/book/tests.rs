@@ -637,6 +637,28 @@ fn a_stop_whose_time_is_over_is_gone_once_its_target_sold_everything() {
 }
 
 #[test]
+fn a_stop_cancelled_after_its_time_can_be_moved_once_it_has_ended() {
+    let mut told = Told::default();
+    let held = told.place(order(1, 5.0));
+    told.fill(held, 5.0, 1);
+    let sale = told.place(OrderRequest {
+        lifetime: Lifetime::Until(Timestamp(5)),
+        ..closing(2, -1.0)
+    });
+    told.follow(&Instruction::Cancel(order(2, 1.0).name), 6);
+    assert_eq!(
+        told.reasons(),
+        [],
+        "its time is over, so nothing is cancelled"
+    );
+    told.book
+        .end(sale, Reason::Expired, Timestamp(6), &mut told.news);
+    move_at_5(&mut told, 7);
+    assert_eq!(told.reasons(), [(2, Reason::Expired)]);
+    assert_eq!(told.open(), [(5, -1.0)]);
+}
+
+#[test]
 fn a_rewind_takes_back_what_stops_and_targets_did() {
     let mut told = Told::default();
     let both = Exits {

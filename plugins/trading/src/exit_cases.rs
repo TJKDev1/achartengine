@@ -1863,8 +1863,67 @@ const ONE_BAR_STOP: Step = Step {
     ..HELD_FOUR
 };
 
+/// A stop for all of 2, with id 1, that lives to the bar of step 1.
+const PLACE_SHORT_STOP: Row = Row::Place(1, living(closing_stop(-2.0, 95.0), Lives::Until(1)));
+/// A cancel of the stop placed in step 1 with id 1, and then a row that moves it.
+const CANCEL_THEN_MOVE: &[Row] = &[
+    Row::Cancel(name(1, 1)),
+    Row::Replace(name(1, 1), closing_stop(-2.0, 97.0)),
+];
+
 /// Rows for closing orders whose time was over by the time the row came.
 const AFTER_THEIR_TIME: &[Case] = &[
+    case_at_close(
+        "a cancel on the close of a stop's last bar lets a later row move it",
+        &[
+            BOUGHT_PLAIN,
+            Step {
+                rows: &[PLACE_SHORT_STOP],
+                resting: &[stop_rests(name(1, 1), -2.0, 95.0, 1)],
+                ..HELD
+            },
+            Step {
+                rows: CANCEL_THEN_MOVE,
+                ended: &[(name(1, 1), REPLACED)],
+                resting: &[stop_rests(name(2, 1), -2.0, 97.0, 1)],
+                ..HELD
+            },
+        ],
+    ),
+    case_at_close(
+        "a cancel after a stop's one bar lets a later row move it",
+        &[
+            BOUGHT_PLAIN,
+            Step {
+                rows: &[Row::Place(1, stop_for_one_bar(-2.0, 95.0))],
+                ended: &[(name(1, 1), EXPIRED)],
+                position: 2.0,
+                ..NOTHING
+            },
+            Step {
+                rows: CANCEL_THEN_MOVE,
+                resting: &[stop_rests(name(2, 1), -2.0, 97.0, 1)],
+                ..HELD
+            },
+        ],
+    ),
+    case_at_close(
+        "a stop cancelled on the close of its last bar ends for its time",
+        &[
+            BOUGHT_PLAIN,
+            Step {
+                rows: &[PLACE_SHORT_STOP],
+                resting: &[stop_rests(name(1, 1), -2.0, 95.0, 1)],
+                ..HELD
+            },
+            Step {
+                rows: &[Row::Cancel(name(1, 1))],
+                ended: &[(name(1, 1), EXPIRED)],
+                position: 2.0,
+                ..NOTHING
+            },
+        ],
+    ),
     case_at_close(
         "a stop for one bar is moved at each close until it fills",
         &[

@@ -108,8 +108,8 @@ fn order_columns() -> Vec<ColumnSpec> {
 }
 
 /// What a broker writes about the orders of one of its inputs: `time`, `order`, `id`, `quantity`,
-/// `price`, `remaining`, `live`, `asked`, `fee`, `limit`, `stop`, `closes`, `reason` and `message`,
-/// keyed by `time`.
+/// `price`, `remaining`, `live`, `asked`, `fee`, `limit`, `stop`, `closes`, `of`, `reason` and
+/// `message`, keyed by `time`.
 ///
 /// Each row is news about one order: `time` is when the broker had it, and `order` and `id`
 /// name the order, so a strategy that reads its fills over a feedback edge can tell which order
@@ -129,10 +129,11 @@ fn order_columns() -> Vec<ColumnSpec> {
 /// 0105):
 ///
 /// - `asked` is the size the order's row asked for, with its sign, before the broker cut it. Every
-///   row has it, so a refused order still shows its side and its size. What the old order filled
-///   since a replacement's row comes off without a reason, so an `asked` of 3 with a `remaining` of
-///   1 can appear. For a stop or a target that the broker makes, it is the size it was made for,
-///   and it grows as more of its order fills. It is missing if the order's row had no valid size.
+///   row has it, so a refused order still shows its side and its size. What the old order or its
+///   partner filled since a replacement's row comes off without a reason, so an `asked` of 3 with a
+///   `remaining` of 1 can appear. For a stop or a target that the broker makes, it is the size it
+///   was made for, and it grows as more of its order fills. It is missing if the order's row had no
+///   valid size.
 /// - `fee` is what the fill cost in fees, in the quote currency, below 0 if the exchange paid. It
 ///   is missing in a row that fills nothing.
 /// - `limit` and `stop` are the order's own. A missing one means that the order has none, or that
@@ -140,9 +141,16 @@ fn order_columns() -> Vec<ColumnSpec> {
 /// - `closes` says whether it is a closing order. What replaces one is one too, also if its row
 ///   doesn't say so or is refused. If the broker doesn't know the order that a refused row names,
 ///   it is what the row said.
+/// - `of` is the time of the order that a stop or a target came with, as in
+///   [`open_orders_schema`]: what replaces one of them keeps it, a stop placed on its own gives its
+///   own time, and any other order has none. A refused replacement has that of the order it names,
+///   and none if the broker doesn't know it. So the broker made an order itself if its `id` is 2^32
+///   or more and its `of` is the same as its `order`. A replacement of such an order has its id,
+///   and an earlier `of`.
 /// - `reason` says why the order was refused, ended or cut down, with a word of
-///   [`reason`](mod@crate::reason), which also explains how to read such a row. An ordinary fill
-///   has none.
+///   [`reason`](mod@crate::reason), which also explains how to read such a row. The first row about
+///   a stop or a target that the broker makes can say that it ended, since such an order is never
+///   refused. An ordinary fill has none.
 /// - `message` is what the exchange said, in its own words. It comes from outside, so show it as
 ///   plain text only.
 ///
@@ -165,6 +173,7 @@ pub fn fills_schema() -> Schema {
             ColumnSpec::new("limit", ColumnType::F64),
             ColumnSpec::new("stop", ColumnType::F64),
             ColumnSpec::new("closes", ColumnType::Bool),
+            ColumnSpec::new("of", ColumnType::Timestamp),
             ColumnSpec::new("reason", ColumnType::Str),
             ColumnSpec::new("message", ColumnType::Str),
         ],
@@ -261,7 +270,10 @@ pub fn positions_schema() -> Schema {
 /// below 0 is a rebate. `slippage` is the share of the price that the broker adds when it checks
 /// whether the cash pays for a buy without a limit, at the market or with a stop, and missing or 0
 /// if it adds none. So the most that such a buy can be is
-/// `free_cash / (price * (1 + slippage) * (1 + taker_fee))`, rounded down to `size_step`.
+/// `free_cash / (price * (1 + slippage) * (1 + taker_fee))`, rounded down to `size_step`. The
+/// broker may round the price with its slippage up to the next `price_step`, and the fee up. So a
+/// ticket rounds the same way and checks the cost again, or offers one `size_step` less.
+///
 /// `min_size` and `min_value` are the smallest order, in units and in the quote currency.
 /// `size_step` and `price_step` are the steps of sizes and prices. `exits` is how many of a stop
 /// and a target an order may carry: 0, 1 for either of them but not both, or 2. What the broker

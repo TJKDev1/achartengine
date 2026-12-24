@@ -231,10 +231,11 @@ impl Model {
 
     fn cancel(&mut self, name: OrderName, time: i64) {
         if let Some(at) = self.orders.iter().position(|order| order.name == name) {
-            let old = self.orders.remove(at);
-            if old.is_alive(time) {
-                self.set_later_exits(&old, None, time);
+            if self.orders[at].closes && !self.orders[at].is_alive(time) {
+                return;
             }
+            let old = self.orders.remove(at);
+            self.set_later_exits(&old, None, time);
         }
     }
 

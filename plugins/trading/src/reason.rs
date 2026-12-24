@@ -7,6 +7,9 @@
 //! - If both are 0, the order is over. It was refused if this is its first row, and ended
 //!   otherwise. So a reader that doesn't know a word can still say what happened, such as
 //!   "Refused", and a broker may have words of its own.
+//! - A stop or a target that the broker makes is never refused, so its first row can say that it
+//!   ended. Its `id` is 2^32 or more and its `of` is its own time, `order`. A replacement of such
+//!   an order has its id too, but an earlier `of`, and it can be refused.
 //!
 //! If more than one word is true, these go first, in this order: [`EXPIRED`], [`PARTNER_FILLED`],
 //! [`FLAT`], [`NOTHING_FREE`].
@@ -53,8 +56,8 @@ pub const CANCELLED: &str = "cancelled";
 /// Ended: another order took its place, or was to and asked for no more than had filled. That row
 /// is then refused as [`ALREADY_FILLED`].
 pub const REPLACED: &str = "replaced";
-/// Ended: its time was over, whatever else happened to it then. A new order whose time is over says
-/// so in its first row.
+/// Ended: its time was over, whatever else happened to it then, unless a row replaced it. A new
+/// order whose time is over says so in its first row.
 pub const EXPIRED: &str = "expired";
 /// Ended: it was a target whose stop sold what both would have closed, or the other way round.
 pub const PARTNER_FILLED: &str = "partner-filled";

@@ -147,7 +147,9 @@ pub(super) struct Book {
     cash: f64,
     /// The market's last price, or `None` before the first one.
     price: Option<f64>,
-    /// What changed of the orders that still rest, for a replacement dated before some of it.
+    /// Every fill, and what the stops and targets grew by, for a replacement dated before some of
+    /// it. Nothing trims it, so a broker that runs for long has to drop those that are older than
+    /// any row it can still get.
     parts: Vec<Part>,
     /// The closing orders whose time was over, in the order they ended.
     expired: Vec<Expired>,
@@ -263,21 +265,31 @@ impl Book {
         } else {
             Err(Reason::Invalid)
         };
-        match placed {
-            Ok(request) => self.take_in(request, Roots::none(self.next_seq), time),
-            Err(Reason::NothingFree) if request.lifetime.is_over(time) => {
-                self.refuse(request.asked(), Reason::Expired, time, news);
+        let reason = match placed {
+            Ok(request) => {
+                self.take_in(request, Roots::none(self.next_seq), time);
+                return;
             }
-            Err(reason) => self.refuse(request.asked(), reason, time, news),
-        }
+            Err(Reason::NothingFree) if request.lifetime.is_over(time) => Reason::Expired,
+            Err(reason) => reason,
+        };
+        let refused = self.as_refused(request.asked(), None, time);
+        self.refuse(refused, reason, time, news);
     }
 
     /// Cancels the order called `name` at `time` if it is working.
+    ///
+    /// It leaves a closing order whose time is over alone, as if that had ended already. So a later
+    /// row can still move it, whether or not the broker has ended it yet.
     fn cancel(&mut self, name: OrderName, time: Timestamp, news: &mut News) {
-        if let Some(seq) = self.find(name)
-            && let Some(old) = self.end(seq, Reason::Cancelled, time, news)
-            && !old.is_over(time)
-        {
+        let Some(seq) = self.find(name) else {
+            return;
+        };
+        let has_ended = |order: &WorkingOrder| order.closes && order.is_over(time);
+        if self.order(seq).is_some_and(|order| has_ended(&order)) {
+            return;
+        }
+        if let Some(old) = self.end(seq, Reason::Cancelled, time, news) {
             self.update_later_parts(&old, None, time);
         }
     }

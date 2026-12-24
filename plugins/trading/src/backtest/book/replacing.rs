@@ -55,16 +55,25 @@ impl Book {
     }
 
     /// `new` as the answer that refuses it repeats it, if its row was to replace the order called
-    /// `old`. What replaces a closing order is one too, also if its row forgot to say so. If the
-    /// book doesn't have the old order any more, the row counts.
+    /// `old` or none.
+    ///
+    /// What replaces a closing order is one too, also if its row forgot to say so, and belongs to
+    /// the same order. If the book doesn't have the old order any more, only the row counts, and
+    /// nothing says what the new one belongs to: with its own time it would look like an order that
+    /// the book made.
     pub(super) fn as_refused(&self, new: Asked, old: Option<OrderName>, time: Timestamp) -> Asked {
-        let closes = |name| {
-            let working = self.find(name).and_then(|seq| self.order(seq));
-            let expired = || Some(self.replaceable(name, new.name.time, time)?.1);
-            working.or_else(expired).is_some_and(|order| order.closes)
+        let Some(old) = old else {
+            // A stop placed on its own gives its own time.
+            let is_stop = new.closes && new.stop.is_some();
+            let of = is_stop.then_some(new.name.time);
+            return Asked { of, ..new };
         };
+        let working = self.find(old).and_then(|seq| self.order(seq));
+        let expired = || Some(self.replaceable(old, new.name.time, time)?.1);
+        let known = working.or_else(expired);
         Asked {
-            closes: new.closes || old.is_some_and(closes),
+            closes: new.closes || known.is_some_and(|order| order.closes),
+            of: known.and_then(|order| order.roots.of),
             ..new
         }
     }

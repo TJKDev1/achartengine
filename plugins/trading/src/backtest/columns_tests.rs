@@ -8,7 +8,9 @@ use crate::test_support::{
     no_hand_orders, run_node, strings, timestamps, values,
 };
 use crate::{UNTIL_CANCELLED, reason, terms_schema};
-use achart_core::{ColumnMeta, ColumnType, Dataset, Licence, LicenceRule, Precision, Unit};
+use achart_core::{
+    ColumnMeta, ColumnType, ColumnValues, Dataset, Licence, LicenceRule, Precision, Unit,
+};
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -419,6 +421,106 @@ fn a_refused_replacement_of_a_closing_order_is_one_too() {
     }
     // It ended in the bar at 30, and a row from its close still finds it.
     assert_eq!(last_closes(None, blank), Some(true), "after its one bar");
+}
+
+/// Each order that the fills name as `(order, id, of)`, by its first row.
+fn came_with(orders: &[TestOrder]) -> Vec<(i64, i64, Option<i64>)> {
+    let fills = run(5, orders).swap_remove(0);
+    let of = fills.column("of").unwrap();
+    let ColumnValues::Timestamp(times) = &of.values else {
+        panic!("no times: {of:?}");
+    };
+    let times = times.iter().enumerate();
+    let of = times.map(|(row, time)| of.is_valid(row).then_some(time.0));
+    let mut seen = Vec::new();
+    for ((order, id), of) in timestamps(&fills, "order")
+        .into_iter()
+        .zip(integers(&fills, "id"))
+        .zip(of)
+    {
+        match seen
+            .iter()
+            .find(|row: &&(i64, i64, _)| (row.0, row.1) == (order, id))
+        {
+            Some(row) => assert_eq!(row.2, of, "all rows about an order say the same"),
+            None => seen.push((order, id, of)),
+        }
+    }
+    seen
+}
+
+/// The ids of the first and the second stop of the order with id 0.
+const STOP_ID: i64 = 1 << 32;
+const NEXT_STOP_ID: i64 = 3 << 32;
+
+/// 2 bought at `time` with id 0 and a stop at 90.
+fn bought_with_stop(time: i64) -> TestOrder {
+    TestOrder {
+        stop_loss: Some(90.0),
+        ..TestOrder::market(time, 2.0)
+    }
+}
+
+#[test]
+fn a_moved_stop_doesnt_look_as_if_it_came_with_a_new_order() {
+    let moved = with_name(closing(stop(20, -2.0, 91.0)), STOP_ID);
+    let orders = [
+        bought_with_stop(10),
+        replacing(10, moved),
+        bought_with_stop(20),
+    ];
+    assert_eq!(
+        came_with(&orders),
+        [
+            (10, 0, None),
+            (10, STOP_ID, Some(10)),
+            (20, STOP_ID, Some(10)),
+            (20, 0, None),
+            (20, NEXT_STOP_ID, Some(20)),
+        ]
+    );
+}
+
+#[test]
+fn a_stop_that_ends_in_its_first_row_shows_that_the_broker_made_it() {
+    let orders = [
+        bought_with_stop(10),
+        with_name(TestOrder::market(10, -2.0), 1),
+    ];
+    let made = (10, STOP_ID, Some(10));
+    assert_eq!(came_with(&orders), [(10, 0, None), (10, 1, None), made]);
+    let fills = run(5, &orders).swap_remove(0);
+    assert_eq!(reasons(&fills), [(10, STOP_ID, reason::FLAT.into())]);
+}
+
+#[test]
+fn a_refused_order_says_what_it_would_have_belonged_to() {
+    let purchase = |id| with_name(limit(30, 1.0, 80.0), id);
+    let cases = [
+        ("a move of a made stop", 10, purchase(STOP_ID), Some(10)),
+        (
+            "one of an order that isn't there",
+            15,
+            purchase(STOP_ID),
+            None,
+        ),
+        ("one of a limit order", 20, limit(30, -1.0, 110.0), None),
+    ];
+    for (case, old, last, of) in cases {
+        let orders = [
+            bought_with_stop(10),
+            limit(20, 1.0, 80.0),
+            replacing(old, last),
+        ];
+        let row = (30, last.id.unwrap(), of);
+        assert!(came_with(&orders).contains(&row), "{case}");
+    }
+    // Nothing is held, so both are refused.
+    let sales = [
+        closing(stop(20, -1.0, 90.0)),
+        with_name(closing(limit(20, -1.0, 110.0)), 1),
+    ];
+    assert_eq!(came_with(&sales), [(20, 0, Some(20)), (20, 1, None)]);
 }
 
 /// A bar at `time` that trades at `price` alone.

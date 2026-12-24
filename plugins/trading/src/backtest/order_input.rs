@@ -112,6 +112,7 @@ impl<'a> Orders<'a> {
             limit: self.limit.get(row),
             stop: self.stop.get(row),
             closes: is_set(self.closes, row),
+            of: None,
         }
     }
 

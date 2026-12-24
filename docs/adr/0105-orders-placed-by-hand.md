@@ -125,10 +125,11 @@ value leaves it missing, and a reader connects to a broker without the columns t
 | `positions` | `free: f64` | The part of `position` that no closing order in `open_orders` is there for, with its sign and never past 0. A stop and its target count once. An order that waits for a price counts too, also one that ends at once. |
 | `positions` | `cash: f64`, `free_cash: f64` | The money in the account, in the quote currency, and the part of it that no resting order claims. |
 | `open_orders` | `filled: f64` | What has filled of this order so far, with its sign. Its whole size is this and `remaining`. |
-| `fills`, `hand_fills` | `asked: f64` | The size the order's row asked for, with its sign, before any cut. In every row, so a refused order still shows its side and size. What the old order filled since a replacement's row comes off without a reason, so an `asked` of 3 with a `remaining` of 1 can appear. For a stop or a target that the broker makes, the size it was made for, which grows as more of its order fills. Missing if the row had no valid size. |
+| `fills`, `hand_fills` | `asked: f64` | The size the order's row asked for, with its sign, before any cut. In every row, so a refused order still shows its side and size. What the old order or its partner filled since a replacement's row comes off without a reason, so an `asked` of 3 with a `remaining` of 1 can appear. For a stop or a target that the broker makes, the size it was made for, which grows as more of its order fills. Missing if the row had no valid size. |
 | `fills`, `hand_fills` | `fee: f64` | What this fill cost in fees, in the quote currency. Below 0 if the exchange paid. Missing in a row that fills nothing. |
 | `fills`, `hand_fills` | `limit: f64`, `stop: f64` | The order's own. Missing if it has none, or if its row gave a price that is no number. |
 | `fills`, `hand_fills` | `closes: bool` | Whether it is a closing order. A refused replacement of a closing order says so too, also if its row forgot it. If the broker doesn't know the old order any more, it is what the row said. |
+| `fills`, `hand_fills` | `of: timestamp` | The time of the order that a stop or a target came with, as in `open_orders`. A refused replacement has that of the order it names, and none if the broker doesn't know it. |
 | `fills`, `hand_fills` | `reason: str` | Why the order was refused, ended or cut down. Missing for an ordinary fill. |
 | `fills`, `hand_fills` | `message: str` | The exchange's own words, if it gave any. They come from outside, so a panel shows them as plain text, and the host limits their length. |
 
@@ -147,7 +148,9 @@ its own.
 What a row with a reason says follows from its other columns. If its `quantity` or its `remaining`
 isn't 0, it tells of a cut. If both are 0, the order is over: it was refused if this is its first
 row, and ended otherwise. So a reader that doesn't know a word can still say what happened, and
-`nothing-free` can mean either.
+`nothing-free` can mean either. A stop or a target that the broker makes is never refused, so its
+first row can say that it ended. Its `id` is 2^32 or more and its `of` is its own time, `order`. A
+replacement of such an order has its id too, but an earlier `of`, and it can be refused.
 
 A cut is told in the next row about the order, whether that row fills it or says that it rests, and
 only there. If that row ends the order without a fill, it tells the end instead. What rounding takes
@@ -155,9 +158,9 @@ off is no cut.
 
 These rules say which word an order gets if more than one is true:
 
-- An order whose time is over ends as `expired`, whatever else happens in that bar. A new one says
-  so in its first row. Only a replacement whose time is over is refused, as `late`, since the old
-  order stays.
+- An order whose time is over ends as `expired`, whatever else happens in that bar, unless a row
+  replaces it. A new one says so in its first row. Only a replacement whose time is over is refused,
+  as `late`, since the old order stays.
 - Of the others, the first of `partner-filled`, `flat` and `nothing-free` counts.
 - `flat` is only for an order that rested. If one bar sells everything and another closing order has
   no row yet, that one is refused as `nothing-free`. A stop or a target that the broker makes rests
@@ -179,7 +182,9 @@ host, check each order themselves.
 
 The most that a buy without a limit can be is
 `free_cash / (price * (1 + slippage) * (1 + taker_fee))`, rounded down to `size_step`. A ticket that
-left the slippage out would offer a size that such a broker always refuses.
+left the slippage out would offer a size that such a broker always refuses. The broker may round the
+price with its slippage up to the next `price_step`, and the fee up. So a ticket rounds the same way
+and checks the cost again, or offers one `size_step` less.
 
 In a row that replaces a stop, `take_profit` sets the price of the one target that shares its claim,
 and makes it if there is none. If `take_profit` is missing, the target stays as it is. A target made
@@ -284,8 +289,8 @@ refused all the same if
 - another stop rests on the old order's claim, or, for a target, another target;
 - the position has reached zero or changed side since, which ends the closing orders that rest too.
 
-A cancel of a closing order whose time is over does nothing, since it has ended, and a later row of
-the same step can still move it. So a stop is kept rather than lost.
+A cancel of a closing order whose time is over does nothing, whether or not the broker has ended it
+yet, and a later row of the same step can still move it. So a stop is kept rather than lost.
 
 If it leaves nothing and the old order still rests, what follows depends on that order. An opening
 order ends too, as `replaced`: the row asked for no more than has filled, and the old order would go
