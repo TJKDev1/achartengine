@@ -885,6 +885,24 @@ fn lays_out_by_the_lengths(theme: &Theme) {
 }
 
 #[test]
+fn an_item_just_past_the_columns_bottom_has_no_place() {
+    let theme = Theme::default();
+    let mut panel = Panel::new(&theme, &Halves, size(400, 300), 0.0, None);
+    block(&mut panel, 30.0);
+    let start = panel.row_count();
+    block(&mut panel, 30.0);
+    panel.item(start, ControlId(1));
+
+    let places = panel.item_places(0.0, 200.0, 0.0);
+    let [(ControlId(1), place)] = places.as_slice() else {
+        panic!("the item has one place: {places:?}");
+    };
+    assert_eq!(panel.item_places(0.0, place.y, 0.0), [], "it starts there");
+    let cut = panel.item_places(0.0, place.y + 1.0, 0.0);
+    assert_eq!(cut.len(), 1, "a pixel of it is in view");
+}
+
+#[test]
 fn the_column_ends_a_padding_above_the_footer() {
     let theme = Theme::default();
     let close = [(ControlId(1), "Close", ButtonKind::Primary)];
