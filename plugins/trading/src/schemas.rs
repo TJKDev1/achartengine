@@ -4,9 +4,6 @@ use achart_core::{ColumnSpec, ColumnType, Schema, Timestamp};
 use alloc::vec;
 use alloc::vec::Vec;
 
-#[cfg(doc)]
-use crate::reason;
-
 /// The tag of a port that carries orders (ADR 0031). A strategy's orders output has it, and a
 /// broker's orders input needs it, so an output that only happens to have a `quantity` column
 /// can't feed a broker. The host gives it to a plugin's output only with the `orders` grant.
@@ -132,13 +129,20 @@ fn order_columns() -> Vec<ColumnSpec> {
 /// 0105):
 ///
 /// - `asked` is the size the order's row asked for, with its sign, before the broker cut it. Every
-///   row has it, so a refused order still shows its side and its size. For a stop or a target that
-///   the broker makes, it is the size it was made for. It is missing if the order's row had no
-///   valid size.
-/// - `fee` is what the fill cost in fees, in the quote currency, below 0 if the exchange paid.
-/// - `limit`, `stop` and `closes` are the order's own.
-/// - `reason` says why the order was refused, ended or cut down, with a word of [`reason`]. An
-///   ordinary fill has none.
+///   row has it, so a refused order still shows its side and its size. What the old order filled
+///   since a replacement's row comes off without a reason, so an `asked` of 3 with a `remaining` of
+///   1 can appear. For a stop or a target that the broker makes, it is the size it was made for,
+///   and it grows as more of its order fills. It is missing if the order's row had no valid size.
+/// - `fee` is what the fill cost in fees, in the quote currency, below 0 if the exchange paid. It
+///   is missing in a row that fills nothing.
+/// - `limit` and `stop` are the order's own. A missing one means that the order has none, or that
+///   its row gave a price that is no number.
+/// - `closes` says whether it is a closing order. What replaces one is one too, also if its row
+///   doesn't say so or is refused. If the broker doesn't know the order that a refused row names,
+///   it is what the row said.
+/// - `reason` says why the order was refused, ended or cut down, with a word of
+///   [`reason`](mod@crate::reason), which also explains how to read such a row. An ordinary fill
+///   has none.
 /// - `message` is what the exchange said, in its own words. It comes from outside, so show it as
 ///   plain text only.
 ///
@@ -216,10 +220,15 @@ pub fn open_orders_schema() -> Schema {
 ///
 /// The rest is missing where the broker doesn't know it (ADR 0105):
 ///
-/// - `average` is what each unit held cost, on average and before fees. It is missing when nothing
-///   is held, or when the broker doesn't know what was paid, as for coins bought elsewhere.
-/// - `free` is the part of `position` that no resting order claims, with its sign. A stop and its
-///   target claim the same part. So a ticket can offer it without taking what a stop protects.
+/// - `average` is the average cost of what is held: the mean price of the units bought, or of those
+///   sold for a short position, so it is above 0 for both. A trade that makes the position smaller
+///   doesn't change it, and one that changes its side starts it again at that trade's price. What
+///   the position gains at a price is `position * (price - average)`, before fees. It is missing
+///   when nothing is held, or when the broker doesn't know what was paid, as for coins bought
+///   elsewhere.
+/// - `free` is the part of `position` that no closing order in the open orders is there for, with
+///   its sign, and never past 0. A stop and its target are there for the same part, which counts
+///   once. So a ticket can offer it without taking what a stop protects.
 /// - `cash` is the money in the account, in the market's quote currency, and `free_cash` the part
 ///   of it that no resting order claims.
 #[must_use]
@@ -247,10 +256,11 @@ pub fn positions_schema() -> Schema {
 /// the order goes. It decides nothing: the broker, and for a live order the host, check each order
 /// themselves.
 ///
-/// `taker_fee` and `maker_fee` are shares of an order's value, so 0.0026 is 0.26 %. `min_size` and
-/// `min_value` are the smallest order, in units and in the quote currency. `size_step` and
-/// `price_step` are the steps of sizes and prices. `exits` is how many of a stop and a target an
-/// order may carry: 0, 1 or 2. What the broker doesn't know is missing.
+/// `taker_fee` and `maker_fee` are shares of an order's value, so 0.0026 is 0.26 %. A `maker_fee`
+/// below 0 is a rebate. `min_size` and `min_value` are the smallest order, in units and in the
+/// quote currency. `size_step` and `price_step` are the steps of sizes and prices. `exits` is how
+/// many of a stop and a target an order may carry: 0, 1 for either of them but not both, or 2. What
+/// the broker doesn't know is missing.
 #[must_use]
 pub fn terms_schema() -> Schema {
     Schema {

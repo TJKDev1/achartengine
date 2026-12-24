@@ -121,29 +121,47 @@ value leaves it missing, and a reader connects to a broker without the columns t
 
 | Output | Column | Meaning |
 |--------|--------|---------|
-| `positions` | `average: f64` | What each unit held cost on average, before fees. Missing when nothing is held, or when the broker doesn't know what was paid, as for coins bought elsewhere. |
-| `positions` | `free: f64` | The part of `position` that no resting order claims, stops and targets included, with its sign. |
+| `positions` | `average: f64` | The average cost of what is held, before fees. A trade that makes the position smaller doesn't change it, and one that changes its side starts it again at that trade's price. It is a price, so above 0 for a short position too. The open gain is `position * (price - average)`. Missing when nothing is held, or when the broker doesn't know what was paid, as for coins bought elsewhere. |
+| `positions` | `free: f64` | The part of `position` that no closing order in `open_orders` is there for, with its sign and never past 0. A stop and its target count once. An order that waits for a price counts too, also one that ends at once. |
 | `positions` | `cash: f64`, `free_cash: f64` | The money in the account, in the quote currency, and the part of it that no resting order claims. |
 | `open_orders` | `filled: f64` | What has filled of this order so far, with its sign. Its whole size is this and `remaining`. |
-| `fills`, `hand_fills` | `asked: f64` | The size the order's row asked for, with its sign, before any cut. In every row, so a refused order still shows its side and size. For a stop or a target that the broker makes, the size it was made for. Missing if the row had no valid size. |
-| `fills`, `hand_fills` | `fee: f64` | What this fill cost in fees, in the quote currency. Below 0 if the exchange paid. |
-| `fills`, `hand_fills` | `limit: f64`, `stop: f64`, `closes: bool` | The order's own. |
+| `fills`, `hand_fills` | `asked: f64` | The size the order's row asked for, with its sign, before any cut. In every row, so a refused order still shows its side and size. What the old order filled since a replacement's row comes off without a reason, so an `asked` of 3 with a `remaining` of 1 can appear. For a stop or a target that the broker makes, the size it was made for, which grows as more of its order fills. Missing if the row had no valid size. |
+| `fills`, `hand_fills` | `fee: f64` | What this fill cost in fees, in the quote currency. Below 0 if the exchange paid. Missing in a row that fills nothing. |
+| `fills`, `hand_fills` | `limit: f64`, `stop: f64` | The order's own. Missing if it has none, or if its row gave a price that is no number. |
+| `fills`, `hand_fills` | `closes: bool` | Whether it is a closing order. A refused replacement of a closing order says so too, also if its row forgot it. If the broker doesn't know the old order any more, it is what the row said. |
 | `fills`, `hand_fills` | `reason: str` | Why the order was refused, ended or cut down. Missing for an ordinary fill. |
 | `fills`, `hand_fills` | `message: str` | The exchange's own words, if it gave any. They come from outside, so a panel shows them as plain text, and the host limits their length. |
 
 `pnl` in `positions` stays the profit or loss of the whole account since its start, after fees where
 there are any.
 
-`reason` is one of these words, which `achart-trading` has as constants. A reader that doesn't know
-a word says only what happened, such as "Refused", so a broker may have words of its own.
+`reason` is one of these words, which `achart-trading` has as constants. A broker may have words of
+its own.
 
 | The order was | Words |
 |---------------|-------|
-| refused | `late` (its time was over, or it was placed too long ago), `invalid`, `too-small`, `too-large`, `no-cash`, `nothing-free` (nothing is there for it to close that no other order claims), `no-price`, `too-many`, `gone` (the order it names no longer rests), `already-filled` (the order it was to replace has filled as much as it asks for), `no-account` (the saved account can't be read, or is newer than the broker), `in-use` (another node has the account), `exchange` (the exchange refused it, see `message`) |
+| refused | `late` (it came too late to act on, such as one by hand older than 10 seconds, or it is a replacement whose own time is over), `invalid`, `too-small`, `too-large`, `no-cash`, `nothing-free` (nothing is there for it to close that no other order claims), `no-price`, `too-many`, `gone` (the order it was to replace has ended, which may be because it filled whole), `already-filled` (that order still rests, and has filled as much as this one asks for), `no-account` (the saved account can't be read, or is newer than the broker), `in-use` (another node has the account), `exchange` (the exchange refused it, see `message`) |
 | cut down | `cut-to-cash`, `cut-to-free` |
-| ended | `cancelled`, `replaced`, `expired`, `flat` (the position reached zero or changed side), `partner-filled` (its stop or its target sold all that both would close), `nothing-free` (another order sold what it was there for), `reset` (the strategy or the account started over) |
+| ended | `cancelled`, `replaced`, `expired` (its time was over), `flat` (it rested, and the position reached zero or changed side), `partner-filled` (its stop or its target sold all that both would close), `nothing-free` (another order sold what it was there for), `reset` (the strategy or the account started over) |
 
-A cut is told in the next row about the order, whether that row fills it or says that it rests.
+What a row with a reason says follows from its other columns. If its `quantity` or its `remaining`
+isn't 0, it tells of a cut. If both are 0, the order is over: it was refused if this is its first
+row, and ended otherwise. So a reader that doesn't know a word can still say what happened, and
+`nothing-free` can mean either.
+
+A cut is told in the next row about the order, whether that row fills it or says that it rests, and
+only there. If that row ends the order without a fill, it tells the end instead. What rounding takes
+off is no cut.
+
+These rules say which word an order gets if more than one is true:
+
+- An order whose time is over ends as `expired`, whatever else happens in that bar. A new one says
+  so in its first row. Only a replacement whose time is over is refused, as `late`, since the old
+  order stays.
+- Of the others, the first of `partner-filled`, `flat` and `nothing-free` counts.
+- `flat` is only for an order that rested. If one bar sells everything and another closing order has
+  no row yet, that one is refused as `nothing-free`. A stop or a target that the broker makes rests
+  from the start, since no row asks for it.
 
 `terms` has one row, which is replaced when something changes. The broker is the one that knows: a
 paper broker from its settings and its market, a live one from the exchange. A ticket shows the fee
@@ -153,10 +171,10 @@ host, check each order themselves.
 | Column | Meaning |
 |--------|---------|
 | `time` | When the broker last learned these |
-| `taker_fee: f64`, `maker_fee: f64` | A share of an order's value, so 0.0026 is 0.26 % |
+| `taker_fee: f64`, `maker_fee: f64` | A share of an order's value, so 0.0026 is 0.26 %. A `maker_fee` below 0 is a rebate |
 | `min_size: f64`, `min_value: f64` | The smallest order, in units and in the quote currency |
 | `size_step: f64`, `price_step: f64` | The steps of sizes and prices |
-| `exits: i64` | How many of a stop and a target an order may carry: 0, 1 or 2 |
+| `exits: i64` | How many of a stop and a target an order may carry: 0, 1 for either of them but not both, or 2 |
 
 In a row that replaces a stop, `take_profit` sets the price of the one target that shares its claim,
 and makes it if there is none. If `take_profit` is missing, the target stays as it is. A target made
@@ -245,9 +263,11 @@ never cancels an order placed by hand because something about the strategy chang
 A broker replaces an order in one step where it can. It never leaves two opening orders resting
 where there was one. It takes off what the old order, and any that one replaced, filled at or after
 the row's time. What a stop or a target grew by since then is added, so a user who moves a stop
-while its order fills loses no protection. If that leaves nothing, or the old order has ended, it
-places nothing and answers that the row was refused. The answer's `reason` says which it was. Every
-row that replaces an order gets an answer, so none looks as if it were still on its way.
+while its order fills loses no protection. If its partner sold since then, the new order is cut to
+what both would still have closed: a stop for 2 whose target has sold 1 can be moved with 1 left. If
+that leaves nothing, or the old order has ended, it places nothing and answers that the row was
+refused. The answer's `reason` says which it was. Every row that replaces an order gets an answer,
+so none looks as if it were still on its way.
 
 An opening order whose time is over counts as ended here, though the broker may not have ended it
 yet. A closing order that ended only because its time was over can still be replaced, by a row
@@ -259,8 +279,11 @@ refused all the same if
 - another stop rests on the old order's claim, or, for a target, another target;
 - the position has reached zero or changed side since, which ends the closing orders that rest too.
 
+A cancel of a closing order whose time is over does nothing, since it has ended, and a later row of
+the same step can still move it. So a stop is kept rather than lost.
+
 If it leaves nothing and the old order still rests, what follows depends on that order. An opening
-order ends too, as `replaced`: the row asked for less than has filled, and the old order would go
+order ends too, as `replaced`: the row asked for no more than has filled, and the old order would go
 on for its larger size. A closing order stays, so that no stop is lost. A row that is wrong
 by itself changes nothing, such as one with no quantity or with a price that is no number. Nor does
 one whose own `until` has passed when the broker takes it in: it is refused, and the old order

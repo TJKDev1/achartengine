@@ -181,6 +181,9 @@ pub(crate) fn optional_f64(name: &str, values: &[Option<f64>], meta: ColumnMeta)
 }
 
 /// An `f64` column called `name` that is missing in all of its `len` rows.
+///
+/// It makes the bits of the validity at once, as all zero, which is faster than row by row. They
+/// always have the length that `from_bytes` asks for, so the default is never used.
 pub(crate) fn missing_f64(name: &str, len: usize) -> Column {
     let validity = Validity::from_bytes(&vec![0; len.div_ceil(8)], len).unwrap_or_default();
     Column::with_validity(name, ColumnValues::F64(vec![0.0; len]), validity)

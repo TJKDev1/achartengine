@@ -42,8 +42,9 @@ mod order_input;
 /// change on go out, so a change that ends the list's first order replaces all of it. It is a reset
 /// only when every output is.
 ///
-/// It counts no money and has no exchange behind it, so `fee`, `message`, `cash` and `free_cash`
-/// are always missing, and it has no output of [`terms_schema`](crate::terms_schema).
+/// It has no starting balance, only the sum of what its trades brought in and paid, so `cash` and
+/// `free_cash` are missing. It has no fees and no exchange behind it either, so `fee` and `message`
+/// are missing too, and it has no output of [`terms_schema`](crate::terms_schema).
 ///
 /// At each bar the broker first takes in the order rows dated before it, in the order of their
 /// times, so a strategy that decided on a bar's close can't trade at a price from before it. A
@@ -592,7 +593,7 @@ fn positions_dataset(
         optional_f64("pnl", &pnl, pnl_meta(inputs)),
         optional_f64("average", &averages, average_meta(inputs)),
         Column::new("free", ColumnValues::F64(free)).with_meta(quantity_meta),
-        // It counts no money, so it can't run out of it.
+        // It has no starting balance, only the sum of what its trades brought in and paid.
         missing_f64("cash", rows.len()),
         missing_f64("free_cash", rows.len()),
     ];
