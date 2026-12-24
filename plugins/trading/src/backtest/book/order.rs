@@ -58,10 +58,25 @@ pub(crate) struct WorkingOrder {
     pub(crate) lifetime: Lifetime,
     /// Whether it is a closing order, which can only make a position smaller.
     pub(crate) closes: bool,
+    /// The prices at which what it opens is closed again. A row that places or replaces a stop may
+    /// give one for its target, which the book then makes, so a closing order never keeps any.
+    pub(crate) exits: Exits,
+    /// What a closing order claims, shared with the others that would close the same. An opening
+    /// order has the claim of its stop and its target. The book fills it in.
+    pub(crate) claim: Option<usize>,
+    /// The time of the order that a stop or a target came with. The book fills it in.
+    pub(crate) of: Option<Timestamp>,
     /// Whether the price has reached the stop, which makes a stop-limit order a limit order.
     pub(crate) stop_reached: bool,
     /// Whether the broker has written a row about the order yet.
     pub(crate) answered: bool,
+}
+
+/// The prices at which what an order opens is closed again: at a loss and at a gain.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Exits {
+    pub(crate) stop_loss: Option<f64>,
+    pub(crate) take_profit: Option<f64>,
 }
 
 /// How long an order lives.
@@ -99,7 +114,22 @@ impl WorkingOrder {
     /// and its time isn't over. One whose time is over can't fill, though it may not have ended
     /// yet.
     pub(crate) fn claims_position(&self, time: Timestamp) -> bool {
-        self.closes && self.until().is_some_and(|until| until >= time)
+        self.closes && !self.ends_at_once() && !self.is_over(time)
+    }
+
+    /// Whether `time` is after the last at which the order can trade.
+    pub(crate) fn is_over(&self, time: Timestamp) -> bool {
+        self.until().is_some_and(|until| until < time)
+    }
+
+    /// Whether it is a stop: a closing order with a stop price, whoever placed it.
+    pub(crate) fn is_stop(&self) -> bool {
+        self.closes && self.stop.is_some()
+    }
+
+    /// Whether it is a target: a closing limit order that came with another order.
+    pub(crate) fn is_target(&self) -> bool {
+        self.closes && self.stop.is_none() && self.of.is_some()
     }
 
     /// Makes the order no larger than `size`.
@@ -133,6 +163,23 @@ impl WorkingOrder {
     }
 }
 
+/// Why an order ended without filling whole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum End {
+    /// The broker never took it in.
+    Refused,
+    /// A row cancelled it.
+    Cancelled,
+    /// Another order took its place.
+    Replaced,
+    /// Its time was over.
+    Expired,
+    /// The stop it was the target of sold what both claimed, or the other way round.
+    PartnerFilled,
+    /// Another order sold what it would have closed.
+    NothingLeft,
+}
+
 /// Which way an order trades.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Side {
@@ -141,6 +188,13 @@ pub(crate) enum Side {
 }
 
 impl Side {
+    /// Whether `price` is `limit` or better: no more for a buy, no less for a sell.
+    pub(crate) fn at_or_better(self, price: f64, limit: f64) -> bool {
+        match self {
+            Self::Buy => price <= limit,
+            Self::Sell => price >= limit,
+        }
+    }
     /// The side of an order of `quantity`, or `None` for a quantity of 0, which is no order.
     pub(crate) fn of(quantity: f64) -> Option<Self> {
         match quantity.partial_cmp(&0.0)? {
@@ -168,6 +222,12 @@ pub(crate) struct FillBody {
     pub(crate) price: Option<f64>,
     /// The quantity still open after this row.
     pub(crate) remaining: f64,
+    /// Why the order ended, if it did without filling whole.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the fills have no column for it before #1018")
+    )]
+    pub(crate) end: Option<End>,
 }
 
 impl FillBody {
@@ -198,12 +258,14 @@ impl Fill {
                 quantity: trade.quantity,
                 price: Some(trade.price),
                 remaining,
+                end: None,
             },
         }
     }
 
-    /// The row at `time` that ends the order called `name`, with what was open of it unfilled.
-    pub(crate) fn ended(time: Timestamp, name: OrderName) -> Self {
+    /// The row at `time` that ends the order called `name` for the reason `end`, with what was open
+    /// of it unfilled.
+    pub(crate) fn ended(time: Timestamp, name: OrderName, end: End) -> Self {
         Self {
             time,
             body: FillBody {
@@ -211,6 +273,7 @@ impl Fill {
                 quantity: 0.0,
                 price: None,
                 remaining: 0.0,
+                end: Some(end),
             },
         }
     }
@@ -220,8 +283,11 @@ impl Fill {
         Self {
             time,
             body: FillBody {
+                name: order.name,
+                quantity: 0.0,
+                price: None,
                 remaining: order.quantity,
-                ..Self::ended(time, order.name).body
+                end: None,
             },
         }
     }

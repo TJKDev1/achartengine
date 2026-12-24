@@ -1,6 +1,6 @@
 //! Incremental update, differential and feedback-loop tests for [`BacktestBroker`].
 
-use super::book::{BySource, Instruction, OrderName, Source, Trade, WorkingOrder};
+use super::book::{BySource, End, Instruction, OrderName, Source, Trade, WorkingOrder};
 use super::in_bar::Outcome;
 use super::order_input::Orders;
 use super::{
@@ -59,11 +59,11 @@ impl ReferenceAccount {
                 Some(Instruction::Cancel(name)) => {
                     if let Some(index) = self.working.iter().position(|o| o.name == name) {
                         self.working.remove(index);
-                        self.fills.push(Fill::ended(time, name));
+                        self.fills.push(Fill::ended(time, name, End::Refused));
                     }
                 }
                 Some(Instruction::Refuse(name)) if self.names_seen.insert(name) => {
-                    self.fills.push(Fill::ended(time, name));
+                    self.fills.push(Fill::ended(time, name, End::Refused));
                 }
                 Some(Instruction::Replace { .. }) => panic!("it knows no replacements"),
                 Some(Instruction::Place(_) | Instruction::Refuse(_)) | None => {}
@@ -90,7 +90,7 @@ impl ReferenceAccount {
                         0.0,
                     ));
                 }
-                Outcome::Ended => self.fills.push(Fill::ended(time, order.name)),
+                Outcome::Ended => self.fills.push(Fill::ended(time, order.name, End::Expired)),
                 Outcome::Rests { stop_reached } => {
                     order.stop_reached = stop_reached;
                     if !order.answered {
@@ -1897,12 +1897,13 @@ fn limit_dip_feedback_loop_settles_cleanly_and_matches_full_recompute_to_the_bit
     );
 }
 
-/// Random orders with every column but those this broker refuses, for either input.
+/// Random orders with every column, for either input.
 fn random_full_orders(rng: &mut Rng, timestamps: &[i64]) -> Vec<TestOrder> {
     timestamps
         .iter()
         .map(|&time| {
-            let id = Some(below(rng, 3));
+            // Some name a stop or a target.
+            let id = Some(below(rng, 3) + (below(rng, 4) << 32));
             let named = time - below(rng, 5);
             let strategy = Some(below(rng, 3) == 0);
             if below(rng, 6) == 0 {
@@ -1929,11 +1930,34 @@ fn random_full_orders(rng: &mut Rng, timestamps: &[i64]) -> Vec<TestOrder> {
                 until: (below(rng, 4) > 0).then(|| time + below(rng, 40)),
                 closes: Some(below(rng, 2) == 0),
                 replaces: (below(rng, 4) == 0).then_some(named),
+                stop_loss: price(rng).filter(|_| below(rng, 2) == 0),
+                take_profit: price(rng).filter(|_| below(rng, 2) == 0),
                 strategy: strategy.filter(|_| below(rng, 4) == 0),
                 ..TestOrder::blank(time)
             }
         })
         .collect()
+}
+
+/// Checks that the closing orders claim no more than `broker` holds, and all of them the right way.
+fn assert_claims_fit(broker: &BacktestBroker, label: &str) {
+    let book = &broker.account.book;
+    let position = book.position();
+    for order in book.open_orders().iter().filter(|order| order.closes) {
+        assert!(
+            order.quantity * position < 0.0,
+            "{label}: {order:?} of {position}"
+        );
+    }
+    let claimed: f64 = book
+        .claims(Timestamp(i64::MIN))
+        .values()
+        .map(|claim| claim.size)
+        .sum();
+    assert!(
+        claimed <= position.abs() * (1.0 + 1e-9),
+        "{label}: {claimed} claimed of {position}"
+    );
 }
 
 #[test]
@@ -1977,6 +2001,7 @@ fn random_changes_of_every_input_match_a_new_broker_on_every_output() {
                 let label = format!("{label}, output {port}");
                 assert_dataset_bit_identical(output.as_ref().unwrap(), new, &label);
             }
+            assert_claims_fit(&broker, &label);
             closing_seen += bools(&new[3], "closes")
                 .iter()
                 .filter(|&&closes| closes == Some(true))

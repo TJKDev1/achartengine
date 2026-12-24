@@ -144,14 +144,6 @@ impl Side {
         }
     }
 
-    /// Whether `price` is `limit` or better: no more for a buy, no less for a sell.
-    fn at_or_better(self, price: f64, limit: f64) -> bool {
-        match self {
-            Self::Buy => price <= limit,
-            Self::Sell => price >= limit,
-        }
-    }
-
     /// Whether `price` has reached `stop`: at or above it for a buy, at or below for a sell.
     fn beyond_stop(self, price: f64, stop: f64) -> bool {
         match self {

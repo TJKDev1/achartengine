@@ -222,14 +222,25 @@ An order with `stop_loss` gets a stop order, with `closes` set, that the broker 
 An order with `take_profit` gets a target by rules 1, 3 and 4. An order may have a stop, a target or
 both. On a spot market both claim the same coins, so the two are one claim:
 
-- What one of them sells comes off the other, and when one has filled whole, the other is cancelled.
+- What one of them sells comes off the other. The other stays for what is still unsold, and is
+  cancelled when nothing is. So a target that is smaller than its stop leaves the stop for the rest,
+  and the other way round.
 - A broker that can't rest both rests the stop, and keeps the target itself. When the bid reaches
   the target of a sale, or the ask that of a buy, it sets the stop aside, sends the target as a
   limit order that ends at once, and places the stop again at once for what is left. While the price
   stays there, it tries again at most once a minute. It never leaves the target resting in place of
   the stop.
 - When only the target is left, the broker rests it.
-- If one bar reaches both, the stop fills.
+- If one bar reaches both, the stop fills. A stop with a limit that is reached and can't fill in
+  that bar keeps the target from filling there too.
+- A row without `until` that replaces a stop or a target keeps the lifetime of the order it
+  replaces, so that a strategy which moves its stop and forgets `until` still has one after the next
+  bar. An explicit `until` counts. Without one, any other order lives one bar, also one that
+  replaces an opening order.
+- There is at most one stop on a claim, so a row that would put a second one there, by replacing the
+  target beside a stop, is refused.
+- An order that replaces a stop and isn't one, such as a limit order, stays on the claim. The parts
+  of the opening order that fill later then get no stop, as after a cancel.
 
 The host refuses a price on the wrong side of the order's own. A closing order can have no
 `stop_loss`, and a `take_profit` only if it is a stop. The market must not have reached that
@@ -253,8 +264,10 @@ order:
 2. that input's stops, the newest first;
 3. the other input's, in the same order.
 
-So what is left keeps its stop as long as it can. An order that ends at once sets the others aside,
-so it is cut only by what is held. If a strategy placed it, what orders by hand claim cuts it too.
+So what is left keeps its stop as long as it can. A target beside a stop is cut with it, and an
+order that took the place of another counts as old as that one. An order that ends at once sets the
+others aside, so it is cut only by what is held. If a strategy placed it, what orders by hand claim
+cuts it too.
 
 An order whose `until` has passed claims nothing, though the broker may not have ended it yet. What
 rounding leaves of the largest position since there was none is no position, and closing orders end

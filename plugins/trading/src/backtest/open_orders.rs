@@ -4,7 +4,7 @@ use achart_core::{Column, ColumnMeta, ColumnValues, Dataset, NodeError, Timestam
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::book::{OrderName, Source, WorkingOrder};
+use super::book::{Exits, OrderName, Source, WorkingOrder};
 use crate::datasets::{keyed_by_time, optional_bool, optional_f64, optional_timestamp};
 
 /// One open order: every column of its row that can change.
@@ -19,6 +19,8 @@ pub(super) struct OpenRow {
     stop: Option<f64>,
     until: Option<Timestamp>,
     closes: bool,
+    exits: Exits,
+    of: Option<Timestamp>,
 }
 
 impl OpenRow {
@@ -30,6 +32,8 @@ impl OpenRow {
             stop: order.stop,
             until: order.until(),
             closes: order.closes,
+            exits: order.exits,
+            of: order.of,
         }
     }
 
@@ -42,6 +46,11 @@ impl OpenRow {
             stop,
             until,
             closes,
+            exits: Exits {
+                stop_loss,
+                take_profit,
+            },
+            of,
         } = *self;
         let bits = |price: Option<f64>| price.map(f64::to_bits);
         name == other.name
@@ -50,6 +59,9 @@ impl OpenRow {
             && bits(stop) == bits(other.stop)
             && until == other.until
             && closes == other.closes
+            && bits(stop_loss) == bits(other.exits.stop_loss)
+            && bits(take_profit) == bits(other.exits.take_profit)
+            && of == other.of
     }
 }
 
@@ -66,6 +78,8 @@ pub(super) fn dataset(
     let mut sizes = Vec::with_capacity(rows.len());
     let (mut limits, mut stops) = (Vec::new(), Vec::new());
     let (mut ends, mut closing) = (Vec::new(), Vec::new());
+    let (mut stop_losses, mut take_profits) = (Vec::new(), Vec::new());
+    let mut opened_by = Vec::new();
     for row in rows {
         let OpenRow {
             name,
@@ -74,6 +88,8 @@ pub(super) fn dataset(
             stop,
             until,
             closes,
+            exits,
+            of,
         } = *row;
         times.push(name.time);
         by_strategy.push(name.source == Source::Strategy);
@@ -83,8 +99,13 @@ pub(super) fn dataset(
         stops.push(stop);
         ends.push(until);
         closing.push(closes);
+        stop_losses.push(exits.stop_loss);
+        take_profits.push(exits.take_profit);
+        opened_by.push(of);
     }
-    let no_prices = vec![None; rows.len()];
+    // A backtest has no exchange that could hold an order in the broker's place, and no app that
+    // could stop running.
+    let kept: Vec<Option<bool>> = opened_by.iter().map(|of| of.map(|_| false)).collect();
     let columns = vec![
         Column::new("time", ColumnValues::Timestamp(times)),
         Column::new("strategy", ColumnValues::Bool(by_strategy)),
@@ -94,10 +115,10 @@ pub(super) fn dataset(
         optional_f64("stop", &stops, price_meta.clone()),
         optional_timestamp("until", &ends),
         Column::new("closes", ColumnValues::Bool(closing)),
-        optional_f64("stop_loss", &no_prices, price_meta.clone()),
-        optional_f64("take_profit", &no_prices, price_meta.clone()),
-        optional_timestamp("of", &vec![None; rows.len()]),
-        optional_bool("kept", &vec![None; rows.len()]),
+        optional_f64("stop_loss", &stop_losses, price_meta.clone()),
+        optional_f64("take_profit", &take_profits, price_meta.clone()),
+        optional_timestamp("of", &opened_by),
+        optional_bool("kept", &kept),
     ];
     keyed_by_time(columns, "open orders")
 }

@@ -54,7 +54,8 @@ pub const UNTIL_CANCELLED: Timestamp = Timestamp(i64::MAX);
 /// - `closes` marks a closing order, which can only make a position smaller. The broker cuts it
 ///   down to what is held, and refuses it if nothing is.
 /// - `replaces` names an order as `cancels` does. The row's order takes the place of that one, and
-///   its `quantity` is what may still fill at the row's time.
+///   its `quantity` is what may still fill at the row's time. Without an `until`, an order that
+///   replaces a stop or a target lives as long as that one.
 /// - `stop_loss` and `take_profit` are the prices at which what the order buys or sells is closed
 ///   again, at a loss and at a gain.
 #[must_use]
@@ -149,8 +150,8 @@ pub fn fills_schema() -> Schema {
 /// `of` is the time of the order that a stop or a target came with, so the two can be shown as a
 /// pair. A stop placed on its own gives its own time, and any other order has none. `kept` says of
 /// a stop or a target whether the broker holds it itself, so that it does nothing while the app
-/// isn't running. [`BacktestBroker`](crate::BacktestBroker) makes neither yet and leaves both out
-/// of every row.
+/// isn't running. A [`BacktestBroker`](crate::BacktestBroker) says `false`, since no app has to run
+/// for it.
 #[must_use]
 pub fn open_orders_schema() -> Schema {
     Schema {

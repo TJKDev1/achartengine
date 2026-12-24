@@ -136,8 +136,6 @@ fn a_replacement_is_refused_unless_it_can_take_the_place() {
         ("no such id", other_id, row(|_| ())),
         ("it filled", filled, row(|_| ())),
         ("other side", order, row(|row| row.quantity = Some(-2.0))),
-        ("a stop loss", order, row(|row| row.stop_loss = Some(80.0))),
-        ("a target", order, row(|row| row.take_profit = Some(180.0))),
         ("no number", order, row(|row| row.limit = Some(f64::NAN))),
     ] {
         let answers = run(&bars, &[old, row], &[]);
@@ -200,22 +198,45 @@ fn a_row_with_a_name_that_is_taken_is_skipped() {
     assert_eq!(same.open, [(10, 0, true, 1.0), (10, 0, false, 1.0)]);
 }
 
+/// Rows at 20 of a closing kind, or with prices that are no numbers, which the broker refuses.
+fn orders_with_exits_they_cant_have() -> [(&'static str, TestOrder); 6] {
+    let row = |order: TestOrder, stop_loss, take_profit| TestOrder {
+        stop_loss,
+        take_profit,
+        ..order
+    };
+    let closing = |order| TestOrder {
+        closes: Some(true),
+        ..order
+    };
+    let (nan, bought) = (Some(f64::NAN), TestOrder::market(20, 1.0));
+    let sale = closing(TestOrder::market(20, -1.0));
+    let protecting = closing(stop(20, -1.0, 90.0));
+    [
+        ("a stop loss that is no number", row(bought, nan, None)),
+        ("a target that is no number", row(bought, None, nan)),
+        ("a sale's stop loss", row(sale, Some(80.0), None)),
+        ("a stop's stop loss", row(protecting, Some(80.0), None)),
+        ("a sale's target", row(sale, None, Some(120.0))),
+        (
+            "a target already reached",
+            row(protecting, None, Some(100.0)),
+        ),
+    ]
+}
+
 #[test]
-fn an_order_with_a_stop_loss_or_a_target_is_refused_for_now() {
-    for (stop_loss, take_profit) in [
-        (Some(90.0), None),
-        (None, Some(110.0)),
-        (Some(f64::NAN), None),
-    ] {
-        let order = TestOrder {
-            stop_loss,
-            take_profit,
-            ..TestOrder::market(10, 1.0)
-        };
-        let answers = run(&[quiet(10), quiet(20)], &[order], &[order]);
-        assert_eq!(answers.fills, [closed(20, 10)]);
-        assert_eq!(answers.hand_fills, [closed(20, 10)]);
-        assert_eq!(answers.position, Some(0.0), "no position without its stop");
+fn an_exit_that_the_order_cant_have_refuses_it() {
+    let bars = [quiet(10), quiet(20), quiet(30)];
+    let bought = TestOrder {
+        id: Some(9),
+        ..TestOrder::market(10, 1.0)
+    };
+    for (case, order) in orders_with_exits_they_cant_have() {
+        let answers = run(&bars, &[bought, order], &[]);
+        assert_eq!(answers.fills.last(), Some(&closed(30, 20)), "{case}");
+        assert_eq!(answers.position, Some(1.0), "{case}");
+        assert_eq!(answers.open, [], "{case}");
     }
 }
 

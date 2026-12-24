@@ -4,7 +4,7 @@ use achart_core::Timestamp;
 use alloc::vec::Vec;
 
 use super::Inputs;
-use super::book::{Book, BySource, Mark, News, Source, Trade, WorkingOrder};
+use super::book::{Book, BySource, End, Mark, News, Source, Trade, WorkingOrder};
 use super::in_bar::{BarPrices, Outcome};
 use super::order_input::Orders;
 
@@ -92,6 +92,9 @@ impl Account {
                 .get(row)
                 .map(|close| self.book.cash() + position * close);
             positions.push(PositionRow { position, pnl });
+            if let Some(close) = bars.close.get(row) {
+                self.book.see_price(close);
+            }
             self.bars.push(BarState {
                 next_row: self.next_row,
                 book: self.book.mark(),
@@ -114,18 +117,30 @@ impl Account {
             !order.answered || order.trade(time, bar) != Outcome::Rests { stop_reached }
         };
         self.book.put_in_trading_order(has_news, &mut self.trading);
+        // The claims whose stop this bar reached without filling it, as a limit on it can do. The
+        // bar can't tell whether the price was at the target before that, so the target doesn't
+        // fill.
+        let mut reached = Vec::new();
         for &seq in &self.trading {
             // Another order's fill may have ended or cut it.
             let Some(order) = self.book.order(seq) else {
                 continue;
             };
             match order.trade(time, bar) {
+                Outcome::Filled(_) if order.is_target() && reached.contains(&order.claim) => {
+                    self.book.rest(seq, false, time, news);
+                }
                 Outcome::Filled(price) => {
                     let quantity = order.quantity;
                     self.book.fill(seq, Trade { quantity, price }, time, news);
                 }
-                Outcome::Ended => self.book.end(seq, time, news),
+                Outcome::Ended => {
+                    self.book.end(seq, End::Expired, time, news);
+                }
                 Outcome::Rests { stop_reached } => {
+                    if stop_reached && !order.stop_reached {
+                        reached.push(order.claim);
+                    }
                     self.book.rest(seq, stop_reached, time, news);
                 }
             }

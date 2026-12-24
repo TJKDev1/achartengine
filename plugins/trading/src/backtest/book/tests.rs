@@ -1,7 +1,9 @@
 //! The book's rules with orders that fill in parts, which no bar of the backtest does.
 
 use super::order::is_dust;
-use super::order::{Fill, Instruction, Lifetime, OrderName, Side, Source, Trade, WorkingOrder};
+use super::order::{
+    Exits, Fill, Instruction, Lifetime, OrderName, Side, Source, Trade, WorkingOrder,
+};
 use super::{Book, Mark, News};
 use achart_core::Timestamp;
 use alloc::vec;
@@ -22,6 +24,9 @@ fn order(time: i64, quantity: f64) -> WorkingOrder {
         stop: None,
         lifetime: Lifetime::Until(Timestamp(i64::MAX)),
         closes: false,
+        exits: Exits::default(),
+        claim: None,
+        of: None,
         stop_reached: false,
         answered: false,
     }
@@ -349,4 +354,66 @@ fn a_rewind_takes_back_everything_since_the_mark() {
     assert_eq!(told.open(), []);
     assert_eq!(told.book.position().to_bits(), 0.0f64.to_bits());
     assert_eq!(told.place(order(1, 10.0)), bought, "as if new");
+}
+
+#[test]
+fn a_part_that_fills_after_its_stops_time_gets_a_new_stop() {
+    let mut told = Told::default();
+    let entry = told.place(WorkingOrder {
+        exits: Exits {
+            stop_loss: Some(95.0),
+            take_profit: None,
+        },
+        ..order(1, 2.0)
+    });
+    told.fill(entry, 1.0, 5);
+    let made = told.book.open_orders().into_iter().find(|made| made.closes);
+    let name = made.unwrap().name;
+    let moved = WorkingOrder {
+        name: OrderName {
+            time: Timestamp(6),
+            ..name
+        },
+        stop: Some(97.0),
+        lifetime: Lifetime::Until(Timestamp(10)),
+        ..closing(6, -1.0)
+    };
+    let replace = Instruction::Replace {
+        old: name,
+        order: moved,
+    };
+    told.follow(&replace, 6);
+    told.fill(entry, 1.0, 20);
+    let resting = told.book.open_orders().into_iter();
+    let resting: Vec<_> = resting
+        .map(|order| (order.stop, order.quantity, order.is_over(Timestamp(20))))
+        .collect();
+    assert_eq!(
+        resting,
+        [(Some(97.0), -1.0, false), (Some(97.0), -1.0, true)],
+        "one that can't fill any more mustn't grow"
+    );
+}
+
+#[test]
+fn rounding_in_a_stop_that_grew_is_judged_by_all_it_had() {
+    let mut told = Told::default();
+    let other = told.place(order(1, 10.0));
+    told.fill(other, 10.0, 3);
+    let entry = told.place(WorkingOrder {
+        exits: Exits {
+            stop_loss: Some(95.0),
+            take_profit: None,
+        },
+        ..order(2, 3001.0)
+    });
+    told.fill(entry, 3000.0, 5);
+    told.fill(entry, 0.0001, 6);
+    let mut seqs = Vec::new();
+    told.book
+        .put_in_trading_order(WorkingOrder::is_stop, &mut seqs);
+    told.fill(seqs[0], -0.7, 7);
+    told.rows();
+    told.fill(seqs[0], -2999.3001, 8);
+    assert_eq!(told.rows(), [(8, 2, -2999.3001, 0.0)], "all of it filled");
 }

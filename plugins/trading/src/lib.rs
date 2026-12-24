@@ -40,6 +40,8 @@ mod backtest_graph_tests;
 #[cfg(test)]
 mod bar_replay_graph_tests;
 #[cfg(test)]
+mod exit_cases;
+#[cfg(test)]
 mod forming_bar_graph_tests;
 #[cfg(test)]
 mod limit_dip_graph_tests;

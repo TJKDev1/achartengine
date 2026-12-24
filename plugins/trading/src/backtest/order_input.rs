@@ -2,7 +2,7 @@
 
 use achart_core::{Dataset, NodeError, Timestamp};
 
-use super::book::{Instruction, Lifetime, OrderName, Side, Source, WorkingOrder};
+use super::book::{Exits, Instruction, Lifetime, OrderName, Side, Source, WorkingOrder};
 use crate::datasets::{
     F64Column, OptionalColumn, f64_column, optional_bool_column, optional_i64_column,
     optional_timestamp_column, time_key,
@@ -92,12 +92,9 @@ impl<'a> Orders<'a> {
         if has_non_finite_value(self.limit, row) || has_non_finite_value(self.stop, row) {
             return Some(Instruction::Refuse(name));
         }
-        // This broker makes no stops or targets yet, and an order without the one it asked for
-        // could leave a position with no stop.
-        let asks_for = |price: Option<F64Column<'_>>| price.is_some_and(|p| p.has_value(row));
-        if asks_for(self.stop_loss) || asks_for(self.take_profit) {
+        let Some(exits) = self.exits(row) else {
             return Some(Instruction::Refuse(name));
-        }
+        };
         let lifetime = self
             .until
             .get(row)
@@ -111,6 +108,9 @@ impl<'a> Orders<'a> {
             stop: self.stop.get(row),
             lifetime,
             closes: is_set(self.closes, row),
+            exits,
+            claim: None,
+            of: None,
             stop_reached: false,
             answered: false,
         };
@@ -123,6 +123,26 @@ impl<'a> Orders<'a> {
             source: named_source,
         };
         Some(Instruction::Replace { old, order })
+    }
+
+    /// The prices of the stop and the target that row `row` asks for, or `None` if its order can't
+    /// have them.
+    ///
+    /// What a closing order sells isn't bought again, so it has no stop loss, and only a stop may
+    /// have a target beside it.
+    fn exits(&self, row: usize) -> Option<Exits> {
+        let is_bad = |price: F64Column<'_>| has_non_finite_value(price, row);
+        if self.stop_loss.is_some_and(is_bad) || self.take_profit.is_some_and(is_bad) {
+            return None;
+        }
+        let exits = Exits {
+            stop_loss: self.stop_loss.and_then(|price| price.get(row)),
+            take_profit: self.take_profit.and_then(|price| price.get(row)),
+        };
+        let is_stop = self.stop.has_value(row);
+        let fits = !is_set(self.closes, row)
+            || (exits.stop_loss.is_none() && (is_stop || exits.take_profit.is_none()));
+        fits.then_some(exits)
     }
 }
 
