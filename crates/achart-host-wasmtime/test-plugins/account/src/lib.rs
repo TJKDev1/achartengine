@@ -2,9 +2,12 @@
 //! as a paper broker does, and claims the account's name first.
 //!
 //! It claims the name in its Init, and reads the balance once it holds the name. Each update from
-//! then on adds one to the balance and stores it. A node that doesn't get the name claims it again
-//! in its next update. Every update outputs one row, with whether the node holds the name and the
-//! balance, which is 0 before it is read.
+//! then on adds one to the balance and stores it, or stores the same balance again if the last
+//! write failed. A node that doesn't get the name claims it again in its next update. Every update
+//! outputs one row, with whether the node holds the name and the balance, which is 0 before it is
+//! read.
+//!
+//! The answer to each write wakes the node, so one with an open account updates in every step.
 //!
 //! Settings: `name`, the account's name, or `main` without it, and `fails_at`, the update that
 //! fails, counted from 1.
@@ -23,7 +26,11 @@ enum Account {
     /// Another node holds the name.
     Taken,
     Reading(Token<Option<Vec<u8>>>),
-    Open(i64),
+    Open {
+        balance: i64,
+        /// The last write, kept to see whether it failed.
+        writing: Option<Token<()>>,
+    },
 }
 
 #[derive(Debug)]
@@ -53,16 +60,22 @@ impl AccountNode {
         if let Account::Reading(balance) = &mut self.account
             && let Some(stored) = balance.take()
         {
-            self.account = Account::Open(balance_of(stored?));
+            self.account = Account::Open {
+                balance: balance_of(stored?),
+                writing: None,
+            };
         }
         Ok(())
     }
 
     fn update_account(&mut self) -> Result<(), HostError> {
         self.open()?;
-        if let Account::Open(balance) = &mut self.account {
-            *balance += 1;
-            drop(storage::set(&self.name, &balance.to_le_bytes())?);
+        if let Account::Open { balance, writing } = &mut self.account {
+            let written = writing.as_mut().and_then(Token::take);
+            if !matches!(written, Some(Err(_))) {
+                *balance += 1;
+            }
+            *writing = Some(storage::set(&self.name, &balance.to_le_bytes())?);
         }
         Ok(())
     }
@@ -107,7 +120,7 @@ impl Node for AccountNode {
         let (holds, balance) = match self.account {
             Account::Claiming(_) | Account::Taken => (false, 0),
             Account::Reading(_) => (true, 0),
-            Account::Open(balance) => (true, balance),
+            Account::Open { balance, .. } => (true, balance),
         };
         let row = Dataset::new(
             vec![

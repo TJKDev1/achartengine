@@ -6,7 +6,8 @@ use achart_abi::ErrorKind;
 use achart_host::StorageBackend as _;
 
 use crate::locks::{
-    Access, IN_USE_FILE, LOCK_FILE, NoLock, Patience, WriteLock, lock_folder, where_possible,
+    Access, ClaimLock, IN_USE_FILE, LOCK_FILE, NoLock, Patience, WriteLock, lock_folder,
+    where_possible,
 };
 use crate::tests::empty_folder;
 
@@ -25,6 +26,16 @@ pub(super) fn before_rename(folder: &Path) {
             hook(folder);
         }
     });
+}
+
+/// Sets `key` in `plugin`'s store to `value`.
+pub(crate) fn set(storage: &mut FileStorage, plugin: &str, key: &str, value: &[u8]) {
+    storage.set(plugin, key.into(), value.to_vec()).unwrap();
+}
+
+/// Locks `name` in `plugin`'s store, or gives `None` if another process holds it.
+pub(crate) fn lock_claim(storage: &mut FileStorage, plugin: &str, name: &str) -> Option<ClaimLock> {
+    storage.lock_claim(plugin, name).unwrap()
 }
 
 /// Locks `plugin`'s store in the stores folder `folder`, as another process that writes does.

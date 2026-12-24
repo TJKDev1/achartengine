@@ -12,7 +12,9 @@ use super::{empty_folder, host, reopening_host};
 use crate::Host;
 use crate::YourDefaults;
 use crate::host::tests::{add, i64s, output, wasm};
-use crate::storage::tests::value;
+use crate::locks::StoresLock;
+use crate::storage::tests::{lock_claim, lock_store, value};
+use crate::storage::{FileStorage, Stores};
 
 const PACKAGE: &str = "achart-test-plugin-account";
 const PLUGIN: &str = "test.account";
@@ -281,4 +283,66 @@ fn a_save_deletes_the_lock_files_of_stores_nobody_uses() {
     shared.hosts.clear();
     other.save_workspace(&shared.folder, &[]).unwrap();
     assert!(!old.exists(), "nothing keeps the folder");
+}
+
+#[test]
+fn an_account_goes_on_after_a_write_that_failed() {
+    let folder = empty_folder("claims-write-fails");
+    let mut host = host(&folder);
+    let node = add(&mut host, PACKAGE);
+    run(&mut host, &[node], 4);
+    assert_eq!(row(&host, node), (true, 3));
+    let writing = lock_store(&folder, PLUGIN).unwrap();
+    run(&mut host, &[node], 3);
+    assert_eq!(row(&host, node), (true, 4), "the 4 isn't stored yet");
+    drop(writing);
+    let saved = |host: &Host| value(&mut host.storage.borrow_mut(), PLUGIN, "main").unwrap();
+    assert_eq!(saved(&host), Some(3_i64.to_le_bytes().to_vec()));
+    run(&mut host, &[node], 2);
+    assert_eq!(row(&host, node), (true, 5));
+    assert_eq!(saved(&host), Some(5_i64.to_le_bytes().to_vec()));
+    drop(host);
+    fs::remove_dir_all(folder).unwrap();
+}
+
+/// The lines the host wrote to the logs since the last look.
+fn log(host: &Host) -> Vec<String> {
+    let lines = host.logs().take().into_iter();
+    lines.map(|line| line.message).collect()
+}
+
+#[test]
+fn a_name_that_a_copy_couldnt_lock_is_locked_later() {
+    let folder = empty_folder("claims-no-lock");
+    let mut session = host(&folder);
+    let node = add(&mut session, PACKAGE);
+    run(&mut session, &[node], 4);
+    let copy = folder.with_extension("copy");
+    fs::create_dir_all(&copy).unwrap();
+    let mut other = FileStorage::new(&copy, 1000);
+
+    // With the lock on the folder, it has the names' locks at once.
+    let mut locked = Stores::new(copy.clone(), StoresLock::shared(&copy).ok());
+    locked.copy_claims(&session.storage.borrow());
+    assert!(lock_claim(&mut other, PLUGIN, "main").is_none());
+    drop(locked);
+
+    let mut stores = Stores::new(copy.clone(), None);
+    stores.copy_claims(&session.storage.borrow());
+    assert!(lock_claim(&mut other, PLUGIN, "main").is_some());
+    session.storage.borrow_mut().move_to(stores);
+    assert_eq!(log(&session), [""; 0]);
+    run(&mut session, &[node], 1);
+    let note = format!(
+        "a name that one of the plugin's nodes claimed isn't locked in {}, so another process \
+         may claim it too",
+        copy.display()
+    );
+    assert_eq!(log(&session), [note]);
+    assert!(lock_claim(&mut other, PLUGIN, "main").is_none(), "locked");
+    assert!(row(&session, node).0, "it went on");
+    drop((session, other));
+    for folder in [folder, copy] {
+        fs::remove_dir_all(folder).unwrap();
+    }
 }

@@ -1,4 +1,4 @@
-use achart_host_wasmtime::testing::{NodeLink, TestHost, plugin_node_in};
+use achart_host_wasmtime::testing::{MemoryStorage, NodeLink, TestHost, plugin_node_in};
 use achart_sdk::core::{
     ColumnSpec, ColumnType, ColumnValues, Graph, NodeDescription, NodeId, Schema, Timestamp,
 };
@@ -125,4 +125,26 @@ fn an_account_another_process_holds_stays_closed() {
     app.host.claimed_elsewhere.borrow_mut().remove(&theirs);
     let steps: Vec<_> = (0..4).flat_map(|_| app.step()).collect();
     assert_eq!(steps[2..], [(true, 0), (true, 1)]);
+}
+
+#[test]
+fn a_balance_that_wasnt_stored_is_written_again() {
+    let mut app = App::new(&["a"]);
+    app.step();
+    assert_eq!(app.step(), [(true, 1)]);
+    // A store that takes no balance, until the old one is back.
+    let old = app.host.storage.replace(MemoryStorage::new(4));
+    assert_eq!(app.step(), [(true, 2)], "its write fails");
+    assert_eq!(app.step(), [(true, 2)], "and again");
+    app.host.storage.replace(old);
+    assert_eq!(app.step(), [(true, 2)]);
+    let two = 2_i64.to_le_bytes();
+    let stored = app
+        .host
+        .storage
+        .borrow()
+        .get("test.account", "a")
+        .map(<[u8]>::to_vec);
+    assert_eq!(stored, Some(two.to_vec()));
+    assert_eq!(app.step(), [(true, 3)]);
 }
