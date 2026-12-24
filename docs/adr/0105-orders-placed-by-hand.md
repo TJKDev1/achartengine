@@ -297,18 +297,20 @@ user turns it on. Nothing turns it off for a live order.
 
 **The question about a stop** is the host's own, on paper too, and whoever asked for the cancel. It
 is drawn beside the order, asks once, and has Keep and Remove. It says that the position is left
-without a stop, and that parts of its order that fill later get none. The rules for the confirm
-button and the keys of the screen hold for Remove, with the focus on Keep. The question counts as a
-screen: only one of the two is open at a time, and a panel's request can't replace one that is open.
-It closes after a minute too, and is void once the stop has changed or ended.
+without a stop, and that parts of its order that fill later get none. The focus is on Keep, which is
+also what Enter and Escape do. For Remove, the rules of the screen's confirm button and its keys
+hold. The question counts as a screen: only one of the two is open at a time, and a panel's request
+can't replace one that is open. It closes after a minute too, and is void once the stop has changed
+or ended.
 
 **Cancel all** is the app's panic button. One press concerns every account, live and paper,
 whichever is selected:
 
 - It switches every strategy off first, so none places its orders again. A strategy on a live broker
   is disarmed. A broker that keeps a paper account has a switch on its `orders` input too: while it
-  is off, the host passes the broker no row from there. It stays off, also after a restart, until
-  the user turns it on. Neither is an edit to the graph.
+  is off, the host passes the broker no row from there, and rows that came meanwhile never pass. It
+  stays off, also after a restart, until the user turns it on, on the host's own control and with
+  the app unlocked. Neither is an edit to the graph.
 - It asks nothing. The user holds the button for 0.6 seconds, or presses ⌘ ⇧ ⌫ on macOS and Ctrl
   Shift Backspace elsewhere. The keys work in every window of the app, whatever has the focus and
   whatever is open. A held key counts once. Commands, the palette's plans and the developer channel
@@ -318,8 +320,8 @@ whichever is selected:
 - Each account is cancelled by itself. One that doesn't answer holds up no account with another key,
   and one with the same key only until the request is given up.
 - A live account is reached also while no open workspace uses it, since its orders can still fill.
-  For a paper account that no open workspace uses, the host saves the press, and cancels the orders
-  when a workspace next opens it, before any of them can fill.
+  For a paper account that no open workspace uses, the host saves the press and switches its
+  strategy off, and cancels the orders when a workspace next opens it, before any of them can fill.
 - One that isn't finished is saved with each account and goes on after a restart, for the orders it
   had taken and no others. The result is shown again then.
 
@@ -329,17 +331,18 @@ what the account holds, and whether a position has no stop. For an account that 
 shows holdings and stops as last seen, with the time.
 
 An account isn't reached if its key is missing or has changed since setup, if its exchange is
-switched off, if another running copy of the app holds its key, or if its broker failed or takes no
-orders by hand. The result gives the reason and says that nothing was cancelled there. If another
-copy holds the key, it says that strategies there may still be on. For a paper account that isn't
-open it says that the orders are cancelled when it opens.
+switched off, if another running copy of the app holds its key or has the paper account open, or if
+its broker failed or takes no orders by hand. The result gives the reason and says that nothing was
+cancelled there. If another copy has the account, it says that strategies there may still be on. For
+a paper account that isn't open anywhere it says that the orders are cancelled when it opens.
 
 The result says that all is cancelled only if every account was reached and no order is left there,
-of whatever kind. Trying again concerns only what is still open or not certain.
+of whatever kind. Trying again concerns only what is still open or not certain, and every account
+that wasn't reached.
 
 **Stops too** stands in the result beside the stops an account kept, and takes them on that account
-alone, with the orders that the broker can't tell from a stop. Its question names each of them, and
-confirming takes only those it shows.
+alone, with the orders that the broker can't tell from a stop. It asks the question about a stop
+once for all of them: the question names each, and Remove takes only those it shows.
 
 An order may be on its way at the moment of the press. Cancel all takes it too, but a stop only once
 the user confirmed it in the question of Stops too:

@@ -172,9 +172,10 @@ The host checks an order before it sends it. If a check fails, the order is refu
 | 8. Near the market | yes | yes | no | no | no |
 | 9. Within the maximums | yes | order maximum only | no | no | no |
 
-A strategy's stop that passed its gate before the strategy was disarmed still goes out, also after
-Cancel all: checks 1 and 2 don't hold it up. Otherwise a strategy that was just moving its stop
-would leave the position without one.
+A stop that passed its gate before Cancel all was pressed, or before its strategy was disarmed,
+still goes out, whether a strategy or the user placed it: checks 1, 2 and 3 don't hold it up.
+Otherwise a stop that was just being moved, or that takes the place of a target, would be lost and
+the position left without one.
 
 The host's own orders are a stop or a target it makes, an order it places again, and a close because
 the price is past the stop. An order that was set aside, or whose replacement was refused, is placed
@@ -308,7 +309,7 @@ then the host lists it as one that may still be there. Cancel all also takes ord
 unknown, a stop only if the user confirmed it under Stops too. The host knows from its record which
 are stops. It cancels the order by client id, and again when it shows up, until the outcome is
 known. A Cancel all that isn't finished is in the account's record and goes on after a restart,
-whatever the table above says about orders by hand.
+whatever the table above says.
 
 After it cancelled a partly filled order, the host checks that the part that filled has its stop. It
 places the stop if it is missing, unless the order had none or the user cancelled it.
@@ -322,9 +323,10 @@ of opening orders: of one, or of all with Cancel all. Such a cancel can't spend 
 position or take away its protection. A strategy and the host go on cancelling as if the app weren't
 locked. For the user's cancels these rules hold then:
 
-- **Only opening orders.** Stops, targets and every other closing order stay, and so does an order
-  the host can't tell from one. Cancel all names what it left and says that the app is locked. There
-  is no Stops too.
+- **Nothing takes protection away.** Only opening orders can be cancelled, one by one or with Cancel
+  all. Stops, targets and every other closing order stay, and so does an order the host can't tell
+  from one. Their cancel control and Stops too aren't offered until the app is unlocked. Cancel all
+  names what it left and says that the app is locked.
 - **Only a cancel.** A replacement, a moved line and a close need the app unlocked.
 - **Only on the host's own controls,** by a press or a key. A panel's request is refused, and
   commands, the palette's plans and the developer channel can't cancel.
