@@ -1,6 +1,6 @@
 # 0053: What the desktop host may depend on
 
-- Status: accepted, amended by [ADR 0055](0055-desktop-workspaces-and-node-links.md) and [ADR 0068](0068-lite-web-build.md) (the plain chart moves to `achart-chart`)
+- Status: accepted, amended by [ADR 0055](0055-desktop-workspaces-and-node-links.md), [ADR 0068](0068-lite-web-build.md) (the plain chart moves to `achart-chart`) and #1040 (steps after the clock is set back)
 - Date: 2026-12-10
 - Issue: #230
 - Settles: what [ADR 0023](0023-open-app-and-desktop-host.md) left open
@@ -65,6 +65,13 @@ The demo, `achart-demo`, may depend on `achart-desktop`, `achart-core`, `achart-
 doesn't depend on them.
 
 The host gives the graph its time from the wall clock, and never lets a step's time go back.
+(Amended by #1040.) If the clock is set back, the steps go on from the last time at the pace of a
+monotonic clock until the wall clock is ahead again. The waits that plugins and the host measure
+in steps, such as a reconnect or an autosave, then end when they should. Steps a nanosecond apart
+would keep the time closer to the clock, but every such wait would last until it caught up. The
+price is that the steps stay ahead by as much as the clock went back, for as long as the app runs
+or until the clock is set forward. A clock set forward ends each wait at once, as the time a
+computer sleeps does.
 The journal records each step's time, so a replay reads no clock (DESIGN §7).
 
 ## Consequences
