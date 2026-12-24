@@ -17,7 +17,7 @@ use achart_host_wasmtime::WasmtimeRuntime;
 use super::chart_type::reads_prices;
 use super::loading::Load;
 use super::series::{SeriesKind, start_plugin};
-use super::{Host, Loaded, ReadPlugin, Regranted, settings_version};
+use super::{Host, Loaded, LoadedBy, ReadPlugin, Regranted, settings_version};
 use crate::{Approval, DesktopError, LayerMigration};
 
 mod upgrade;
@@ -224,6 +224,8 @@ impl Host {
         if !self.is_reloadable(plugin) {
             return Err(DesktopError::UnknownPlugin(plugin.to_owned()));
         }
+        // The new module is whose the old one was.
+        let by = self.loaded_by(plugin).unwrap_or(LoadedBy::App);
         if let Some((read, _)) = &reload.node {
             let loaded = self
                 .plugins
@@ -233,7 +235,7 @@ impl Host {
             if self.check_upgrade(loaded, read)?
                 && let Some((read, approved)) = reload.node
             {
-                return self.upgrade_nodes(read.compiled(module, approved));
+                return self.upgrade_nodes(read.compiled(module, approved, by));
             }
         }
         let mut reloaded = Reloaded::default();
@@ -244,7 +246,7 @@ impl Host {
         }
         if let Some((read, approved)) = reload.node {
             let label = format!("Reload {}", read.manifest.display_name());
-            self.install_plugin(read, module, approved);
+            self.install_plugin(read, module, approved, by);
             reloaded.restarted = self.restart_plugin(plugin, label);
             let is_shell = self.shell() == Some(plugin);
             reloaded.shell = is_shell && self.restart_shell_on_new_module();

@@ -19,7 +19,7 @@ use achart_host_wasmtime::{ModuleCompiler, WasmtimeRuntime};
 
 use super::reload::Reload;
 use super::watch::Watches;
-use super::{Host, ReadPlugin, Reloaded};
+use super::{Host, LoadedBy, ReadPlugin, Reloaded};
 use crate::DesktopError;
 use crate::net::Wake;
 
@@ -71,6 +71,7 @@ pub(super) enum Load {
     New {
         read: Box<ReadPlugin>,
         approved: Vec<Permission>,
+        by: LoadedBy,
     },
     /// [`Host::begin_reload`]: the module replaces the loaded plugin's.
     Reload(Box<Reload>),
@@ -133,6 +134,14 @@ impl Loads {
         self.compiling
             .get(id)
             .is_some_and(|compiling| compiling.load.kind() == kind)
+    }
+
+    /// Who began the load of plugin `id` that is compiling, if it isn't loaded yet.
+    pub(super) fn begun_by(&self, id: &str) -> Option<LoadedBy> {
+        match self.compiling.get(id)?.load {
+            Load::New { by, .. } => Some(by),
+            Load::Reload(_) => None,
+        }
     }
 
     /// Starts compiling `wasm` with `compiler` on a worker thread, for `load` of plugin `id`,
@@ -222,12 +231,23 @@ impl Host {
         wasm: Vec<u8>,
         approved: Vec<Permission>,
     ) -> Result<String, DesktopError> {
+        self.begin_load_by(LoadedBy::App, wasm, approved)
+    }
+
+    /// [`begin_load`](Self::begin_load), for `by`.
+    pub(super) fn begin_load_by(
+        &mut self,
+        by: LoadedBy,
+        wasm: Vec<u8>,
+        approved: Vec<Permission>,
+    ) -> Result<String, DesktopError> {
         let read = ReadPlugin::from_wasm(&wasm)?;
         let id = read.manifest.id.clone();
         self.refuse_taken_id(&id)?;
         let load = Load::New {
             read: Box::new(read),
             approved,
+            by,
         };
         self.loads
             .begin(&self.runtime.compiler(), id.clone(), wasm, load);
@@ -267,8 +287,8 @@ impl Host {
             let result = match module {
                 Err(error) => Err(DesktopError::Plugin(error)),
                 Ok(module) => match compiling.load {
-                    Load::New { read, approved } => {
-                        self.install_new_plugin(*read, module, approved);
+                    Load::New { read, approved, by } => {
+                        self.install_new_plugin(*read, module, approved, by);
                         Ok(None)
                     }
                     Load::Reload(reload) => self.swap_module(&plugin, *reload, module).map(Some),

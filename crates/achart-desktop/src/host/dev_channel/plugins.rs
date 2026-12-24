@@ -13,7 +13,7 @@ use achart_host::{Invocation, InvokedBy};
 
 use super::json::{Args, error, number, object, text};
 use super::{DevState, is_sensitive, is_shell};
-use crate::host::Host;
+use crate::host::{Host, LoadedBy};
 use crate::{
     Approval, Decision, InstallError, PermissionPrompt, PluginFile, PluginFolder, PluginLoaded,
 };
@@ -192,14 +192,8 @@ impl Host {
         let file = PluginFile::read(path).map_err(|why| failed(&why.to_string()))?;
         let plugin = file.manifest().id.clone();
         self.refuse_while_waiting()?;
-        let linked = self.dev_state()?.linked.has(&plugin);
-        if !linked && (self.plugins.contains_key(&plugin) || self.is_compiling(&plugin)) {
-            return Err(error(
-                ErrorKind::Refused,
-                &format!(
-                    "the app installed {plugin}; only a plugin the channel linked can be replaced"
-                ),
-            ));
+        if self.loaded_by(&plugin) == Some(LoadedBy::App) {
+            return Err(error(ErrorKind::Refused, &apps_own(&plugin)));
         }
         self.link(file, path, client)
     }
@@ -215,6 +209,7 @@ impl Host {
             .dev_state()?
             .linked
             .path(plugin)
+            .filter(|_| self.loaded_by(plugin) != Some(LoadedBy::App))
             .map(Path::to_owned)
             .ok_or_else(|| not_linked(plugin))?;
         self.refuse_while_waiting()?;
@@ -235,7 +230,7 @@ impl Host {
     /// such as one the user refused, is forgotten and its install removed.
     pub(super) fn plugins_unload(&mut self, args: &Args<'_>) -> Result<Json, ErrorAnswer> {
         let plugin = args.required_text("plugin")?;
-        if !self.dev_state()?.linked.has(plugin) {
+        if !self.is_linked(self.dev_state()?, plugin) {
             return Err(not_linked(plugin));
         }
         if self
@@ -356,7 +351,10 @@ impl Host {
     /// leaves the install the running module came from.
     fn start_linked(&mut self, file: &PluginFile, approval: &Approval) -> Result<(), String> {
         let plugin = file.manifest().id.clone();
-        // The user may have left the prompt open since the first check.
+        // The user may have left the prompt open since the first checks.
+        if self.loaded_by(&plugin) == Some(LoadedBy::App) {
+            return Err(apps_own(&plugin));
+        }
         self.dev_state()
             .and_then(|dev| dev.linked.check_folders(&plugin))
             .map_err(|why| why.to_string())?;
@@ -364,7 +362,9 @@ impl Host {
         let started = if self.plugins.contains_key(&plugin) {
             self.begin_reload(&plugin, wasm, approval)
         } else {
-            self.begin_load(wasm, approval.approved.clone()).map(drop)
+            let approved = approval.approved.clone();
+            self.begin_load_by(LoadedBy::DeveloperTool, wasm, approved)
+                .map(drop)
         };
         started.map_err(|why| why.to_string())?;
         let installed = match self.dev.as_ref() {
@@ -447,6 +447,11 @@ fn arguments(members: &[(String, Json)]) -> Result<Settings, ErrorAnswer> {
 
 fn state_json(plugin: &str, state: &str) -> Json {
     object([("plugin", text(plugin)), ("state", text(state))])
+}
+
+/// Why a tool can't load the plugin `plugin`, which the app runs.
+fn apps_own(plugin: &str) -> String {
+    format!("the app installed {plugin}; only a plugin the channel linked can be replaced")
 }
 
 fn not_linked(plugin: &str) -> ErrorAnswer {

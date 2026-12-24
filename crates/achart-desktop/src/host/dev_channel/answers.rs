@@ -93,12 +93,13 @@ impl Host {
                         "roles",
                         text_list(manifest.roles.iter().map(|&role| role_name(role))),
                     ),
-                    ("linked", Json::Bool(dev.linked.has(id))),
+                    ("linked", Json::Bool(self.is_linked(dev, id))),
                     (
                         "path",
                         optional(
                             dev.linked
                                 .path(id)
+                                .filter(|_| self.is_linked(dev, id))
                                 .map(|path| text(&path.display().to_string())),
                         ),
                     ),
@@ -191,7 +192,7 @@ impl Host {
         let after = args.count("after", 0, u64::MAX)?;
         let limit = args.count("limit", DEFAULT_LOG_PAGE, MAX_LOG_PAGE)?;
         if let Some(plugin) = plugin
-            && !dev.linked.has(plugin)
+            && !self.is_linked(dev, plugin)
         {
             self.refuse_sensitive_logs(plugin)?;
         }
@@ -218,7 +219,7 @@ impl Host {
             let Some(source) = &numbered.line.source else {
                 continue;
             };
-            let readable = dev.linked.has(&source.plugin)
+            let readable = self.is_linked(dev, &source.plugin)
                 || self
                     .plugins
                     .get(&source.plugin)
@@ -259,7 +260,8 @@ impl Host {
     fn node_json(&self, dev: &DevState, id: NodeId) -> Option<Json> {
         let description = self.graph.description(id)?;
         let loaded = self.plugin_of_kind(&description.kind);
-        let text_settings = if loaded.is_some_and(|loaded| dev.linked.has(&loaded.manifest.id)) {
+        let text_settings = if loaded.is_some_and(|loaded| self.is_linked(dev, &loaded.manifest.id))
+        {
             TextSettings::Shown
         } else {
             TextSettings::AsLength

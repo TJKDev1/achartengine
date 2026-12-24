@@ -363,6 +363,128 @@ fn closing_the_channel_unloads_the_plugins_it_linked() {
     );
 }
 
+const HISTOGRAM: &str = "test.histogram";
+
+/// Loads the app's own series plugin [`HISTOGRAM`].
+fn load_series(host: &mut Host) {
+    let series = host.load_series_plugin(&wasm("achart-test-plugin-histogram"));
+    assert_eq!(series.unwrap(), HISTOGRAM);
+}
+
+/// Closes `channel` and lets the loop see it.
+fn close(host: &mut Host, channel: crate::DevChannel) {
+    drop(channel);
+    host.serve_dev_channel(&super::AppView::default());
+    assert!(!host.dev_channel_open());
+}
+
+#[test]
+fn a_tool_cant_load_a_plugin_under_the_id_of_a_series_of_the_app() {
+    let (mut host, channel) = opened("dev-series-id");
+    load_series(&mut host);
+    let path = built("dev-series-id", "achart-test-plugin-histogram");
+    let error = load(&mut host, &path).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Refused, "{error}");
+    close(&mut host, channel);
+    assert!(host.manifest(HISTOGRAM).is_some(), "it stays loaded");
+}
+
+#[test]
+fn a_failed_load_gives_a_tool_no_right_to_the_apps_plugin() {
+    let (mut host, channel) = opened("dev-failed-id");
+    let path = built("dev-failed-id", "achart-test-plugin-histogram");
+    let error = load(&mut host, &path).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Failed, "a series alone: {error}");
+    load_series(&mut host);
+    let named = || Some(args(&format!(r#"{{"plugin":{HISTOGRAM:?}}}"#)));
+    for op in ["plugins.reload", "plugins.unload"] {
+        let error = ask(&mut host, op, named()).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::NotFound, "{op}: {error}");
+    }
+    close(&mut host, channel);
+    assert!(host.manifest(HISTOGRAM).is_some(), "closing leaves it");
+}
+
+#[test]
+fn a_refused_prompt_gives_a_tool_no_look_into_the_apps_broker() {
+    let (mut host, channel) = opened("dev-refused-id");
+    let path = built("dev-refused-id", "achart-test-plugin-logger");
+    let module = trader("achart-test-plugin-logger");
+    std::fs::write(&path, &module).unwrap();
+    load(&mut host, &path).unwrap();
+    let prompt = host.take_dev_prompt().unwrap();
+    host.answer_dev_prompt(prompt.plugin(), &Decision::Refused);
+    host.load_plugin(&module, &[]).unwrap();
+    let node = logging_node(&mut host, "test.trader");
+
+    let plugin = Some(args(r#"{"plugin":"test.trader"}"#));
+    let error = ask(&mut host, "logs.read", plugin).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Refused, "{error}");
+    let page = ask(&mut host, "logs.read", None).unwrap();
+    assert!(items(get(&page, "lines")).is_empty(), "{page:?}");
+    let list = ask(&mut host, "plugins.list", None).unwrap();
+    let entry = &items(get(&list, "plugins"))[0];
+    assert_eq!(get(entry, "linked"), &Json::Bool(false));
+    assert_eq!(get(entry, "path"), &Json::Null);
+    let error = load(&mut host, &path).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Refused, "{error}");
+    close(&mut host, channel);
+    assert!(host.graph().description(node).is_some(), "it runs on");
+    assert!(host.manifest("test.trader").is_some());
+}
+
+#[test]
+fn an_answer_that_comes_after_the_app_loaded_the_plugin_loads_nothing() {
+    let (mut host, _channel) = opened("dev-late-answer");
+    let path = built("dev-late-answer", "achart-test-plugin-marker");
+    load(&mut host, &path).unwrap();
+    let prompt = host.take_dev_prompt().unwrap();
+    host.load_plugin(&wasm("achart-test-plugin-marker"), &[])
+        .unwrap();
+    host.answer_dev_prompt(prompt.plugin(), &Decision::Approved(prompt.approval()));
+    assert!(!host.is_compiling(prompt.plugin()), "no reload began");
+    let list = ask(&mut host, "plugins.list", None).unwrap();
+    let entry = &items(get(&list, "plugins"))[0];
+    assert!(text(get(entry, "last_error")).contains("the app installed"));
+}
+
+#[test]
+fn the_app_loads_no_series_or_drawing_tool_under_a_linked_plugins_id() {
+    use crate::DesktopError::AlreadyLoaded;
+    use crate::install::fixtures::{PLAIN, encoded};
+    use achart_abi::manifest::{Role, SECTION, StaticManifest};
+    const SERIES: StaticManifest = StaticManifest {
+        id: LOGGER,
+        roles: &[Role::Series],
+        ..PLAIN
+    };
+    const TOOL: StaticManifest = StaticManifest {
+        roles: &[Role::Tool],
+        ..SERIES
+    };
+    let (mut host, _channel) = opened("dev-linked-id");
+    let series = wasm("achart-test-plugin-histogram");
+    let series = achart_host::with_section(&series, SECTION, &encoded!(SERIES)).unwrap();
+    let tool = wasm("achart-plugin-trendline");
+    let tool = achart_host::with_section(&tool, SECTION, &encoded!(TOOL)).unwrap();
+    let refused = |host: &mut Host| {
+        for loaded in [
+            host.load_series_plugin(&series),
+            host.load_tool_plugin(&tool),
+        ] {
+            assert!(matches!(loaded, Err(AlreadyLoaded(id)) if id == LOGGER));
+        }
+    };
+    let path = built("dev-linked-id", "achart-test-plugin-logger");
+    load(&mut host, &path).unwrap();
+    refused(&mut host);
+    finish(&mut host, LOGGER);
+    refused(&mut host);
+    let named = args(&format!(r#"{{"plugin":{LOGGER:?}}}"#));
+    ask(&mut host, "plugins.unload", Some(named)).unwrap();
+    host.load_series_plugin(&series).unwrap();
+}
+
 #[test]
 fn a_command_run_over_the_channel_is_marked_as_a_developer_tools() {
     let (mut host, _channel) = opened("dev-run");

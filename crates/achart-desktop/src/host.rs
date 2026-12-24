@@ -296,6 +296,7 @@ impl ReadPlugin {
         self,
         module: <WasmtimeRuntime as Runtime>::Module,
         approved: Vec<Permission>,
+        by: LoadedBy,
     ) -> Loaded {
         Loaded {
             module,
@@ -305,6 +306,7 @@ impl ReadPlugin {
             services: self.services,
             commands: self.commands,
             approved,
+            by,
             digest: self.digest,
         }
     }
@@ -322,8 +324,20 @@ struct Loaded {
     services: Services,
     commands: Commands,
     approved: Vec<Permission>,
+    /// Who loaded it. A reload keeps it.
+    by: LoadedBy,
     /// The digest of its module, which clears its palette store when the module changes.
     digest: ModuleDigest,
+}
+
+/// Who loaded a plugin's module. The developer channel may unload, replace and read only what a
+/// tool loaded (ADR 0074).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LoadedBy {
+    /// The app, for the user.
+    App,
+    /// A developer tool, over the developer channel.
+    DeveloperTool,
 }
 
 impl Host {
@@ -512,7 +526,28 @@ impl Host {
         let read = ReadPlugin::from_wasm(wasm)?;
         self.refuse_taken_id(&read.manifest.id)?;
         let module = self.runtime.load(wasm)?;
-        Ok(self.install_new_plugin(read, module, approved.to_vec()))
+        let approved = approved.to_vec();
+        Ok(self.install_new_plugin(read, module, approved, LoadedBy::App))
+    }
+
+    /// Who loaded the plugin that runs or compiles under the id `id`, or `None` if none does. The
+    /// channel loads node plugins only, so a series or a drawing tool is the app's.
+    fn loaded_by(&self, id: &str) -> Option<LoadedBy> {
+        let series = self.series_kinds.get(id);
+        if series.is_some_and(SeriesKind::is_plugin) || self.drawings.plugins.contains_key(id) {
+            return Some(LoadedBy::App);
+        }
+        let loaded = self.plugins.get(id).map(|loaded| loaded.by);
+        loaded.or_else(|| self.loads.begun_by(id))
+    }
+
+    /// Refuses the app's load of a series or a drawing tool under the id of a plugin that a
+    /// developer tool loaded, so no id ever belongs to both.
+    fn refuse_tools_id(&self, id: &str) -> Result<(), DesktopError> {
+        if self.loaded_by(id) == Some(LoadedBy::DeveloperTool) {
+            return Err(DesktopError::AlreadyLoaded(id.to_owned()));
+        }
+        Ok(())
     }
 
     /// Refuses a load of plugin `id` while one is loaded or compiling under that id.
@@ -533,6 +568,7 @@ impl Host {
         read: ReadPlugin,
         module: <WasmtimeRuntime as Runtime>::Module,
         approved: Vec<Permission>,
+        by: LoadedBy,
     ) -> String {
         let id = read.manifest.id.clone();
         let outdated = read
@@ -540,9 +576,9 @@ impl Host {
             .as_ref()
             .is_some_and(|schema| self.nodes_need_upgrade(&id, schema));
         if !outdated {
-            return self.install_plugin(read, module, approved);
+            return self.install_plugin(read, module, approved, by);
         }
-        let candidate = read.compiled(module, approved);
+        let candidate = read.compiled(module, approved, by);
         let result = self.upgrade_nodes(candidate.clone());
         let installed = result.is_ok();
         self.load_upgrades.push(LoadUpgrade {
@@ -562,8 +598,9 @@ impl Host {
         read: ReadPlugin,
         module: <WasmtimeRuntime as Runtime>::Module,
         approved: Vec<Permission>,
+        by: LoadedBy,
     ) -> String {
-        self.install_compiled(read.compiled(module, approved))
+        self.install_compiled(read.compiled(module, approved, by))
     }
 
     fn install_compiled(&mut self, candidate: Loaded) -> String {

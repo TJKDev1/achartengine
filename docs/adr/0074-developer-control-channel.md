@@ -294,10 +294,13 @@ channel until the user approves it; the manifest changes only with a new module.
 **Linked plugins.** A plugin the channel loads is linked: installed in `dev/plugins/<id>/` with its
 own grants file, apart from the app's plugin folder. `plugins.load` refuses an id the app has
 installed or bundled, and `plugins.reload` and `plugins.unload` refuse a plugin that isn't linked,
-so a client can never replace the code of a plugin the user installed, whatever it was granted. A
-path must be absolute, so a client's working folder never decides which file the host reads. The
-other way round, the app's install in the window refuses an id that is linked, and the plugin
-manager lists linked plugins with the `Dev` mark and can remove them, so the user removes the
+so a client can never replace the code of a plugin the user installed, whatever it was granted. The
+host keeps with each module who loaded it, and that decides: a load that failed or that the user
+refused is listed with its reason, and gives a client no right to a plugin of the app's with the
+same id. While a linked plugin runs, the app can't load a series or a drawing tool under its id
+either. A path must be absolute, so a client's working folder never decides which file the host
+reads. The other way round, the app's install in the window refuses an id that is linked, and the
+plugin manager lists linked plugins with the `Dev` mark and can remove them, so the user removes the
 linked one before installing the plugin in the window.
 
 A linked plugin may be granted at most `orders: paper`. The prompt offers live orders only for an
@@ -334,7 +337,8 @@ each plugin it wants, and a load of an id already in `dev/plugins/` installs it 
 given, with a reload's rules for grants, so a sensitive plugin prompts when the developer loads it,
 never when the channel opens.
 
-**Turning developer mode off** closes the channel and unloads every linked plugin. Their nodes stay
+**Turning developer mode off** closes the channel and unloads every plugin that a client loaded, but
+for one that another plugin needs or that is the running shell. Their nodes stay
 in the graph as nodes of a plugin that isn't loaded, so a workspace saved in dev mode keeps them,
 and they run again once a `plugins.load` links the plugin again. Their installs stay in
 `dev/plugins/` for the next session. A linked broker's paper orders and positions live in its nodes'

@@ -1,13 +1,14 @@
 //! Opening the developer control channel and answering its requests on the event loop
 //! (ADR 0074).
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use achart_core::Timestamp;
 use achart_dev_channel::{ErrorAnswer, ErrorKind, Json, Request};
 
-use super::Host;
+use super::{Host, LoadedBy};
 use crate::Windows;
 use crate::dev_channel::{self, DevChannel, DevChannelError, HELLO_WITHIN, Inbox, Options};
 use crate::net::Wake;
@@ -158,7 +159,17 @@ impl Host {
         }
     }
 
-    /// Forgets the closed channel: frees its histories and unloads every plugin it linked.
+    /// Whether the plugin `id` is one that the channel of `dev` linked, which a tool may read,
+    /// replace and unload. An attempt that failed, or that the user refused, gives a tool no right
+    /// to a plugin of the app's that has the id.
+    fn is_linked(&self, dev: &DevState, id: &str) -> bool {
+        match self.loaded_by(id) {
+            Some(by) => by == LoadedBy::DeveloperTool,
+            None => dev.linked.has(id),
+        }
+    }
+
+    /// Forgets the closed channel: frees its histories and unloads every plugin a tool loaded.
     /// Their nodes stay in the graph as nodes of a plugin that isn't loaded, and their installs
     /// stay in the dev folder for the next session (ADR 0074).
     fn close_dev_channel(&mut self) {
@@ -168,10 +179,18 @@ impl Host {
         dev.recordings.discard(self);
         self.logs.drop_history();
         // Turning dev mode off unloads them all, broker plugins included: the app asks the user
-        // first while a linked broker holds paper orders (ADR 0074). A plugin that's no longer
-        // loaded, or that another needs, stays as it is.
-        for plugin in dev.linked.ids() {
-            let _kept = self.unload_plugin(plugin);
+        // first while a linked broker holds paper orders (ADR 0074). One that another needs, or
+        // that is the running shell, stays as it is.
+        let known = dev
+            .linked
+            .ids()
+            .chain(self.plugins.keys().map(String::as_str));
+        let tools: BTreeSet<String> = known
+            .filter(|id| self.loaded_by(id) == Some(LoadedBy::DeveloperTool))
+            .map(ToOwned::to_owned)
+            .collect();
+        for plugin in tools {
+            let _kept = self.unload_plugin(&plugin);
         }
     }
 
