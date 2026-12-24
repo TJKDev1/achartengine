@@ -220,6 +220,8 @@ fn exchange(
 fn write_error(error: io::Error) -> ClientError {
     if error.kind() == io::ErrorKind::TimedOut {
         ClientError::Timeout
+    } else if platform::is_closed(&error) {
+        ClientError::Closed
     } else {
         ClientError::Io(error)
     }
@@ -230,6 +232,7 @@ fn read_error(error: LineError) -> ClientError {
         LineError::Io(io_error) if io_error.kind() == io::ErrorKind::TimedOut => {
             ClientError::Timeout
         }
+        LineError::Io(io_error) if platform::is_closed(&io_error) => ClientError::Closed,
         LineError::TooLong | LineError::Truncated | LineError::NotUtf8 | LineError::Io(_) => {
             ClientError::Line(error)
         }

@@ -285,6 +285,58 @@ fn a_host_that_closes_before_answering_is_reported() {
 }
 
 #[test]
+fn a_host_that_closed_before_the_request_is_reported() {
+    let (discovery, host) = serve_after_hello("closed-early", |_, _| {});
+    let mut client = Client::connect(&discovery, "test").unwrap();
+    host.join().unwrap();
+    let result = client.request("app.info", None);
+    assert!(
+        matches!(result, Err(ClientError::Closed)),
+        "closed: {result:?}"
+    );
+}
+
+#[test]
+fn a_connection_the_host_closed_is_closed_for_every_call() {
+    for kind in [io::ErrorKind::BrokenPipe, io::ErrorKind::ConnectionReset] {
+        assert!(
+            matches!(write_error(kind.into()), ClientError::Closed),
+            "a write: {kind}"
+        );
+        assert!(
+            matches!(read_error(LineError::Io(kind.into())), ClientError::Closed),
+            "a read: {kind}"
+        );
+    }
+}
+
+#[test]
+fn what_a_host_sent_before_it_closed_is_still_read() {
+    let (mut client, mut host) = UnixStream::pair().unwrap();
+    host.write_all(b"hi").unwrap();
+    drop(host);
+    let mut buf = [0; 8];
+    let read = platform::read(&mut client, &mut buf, Some(SHORT)).unwrap();
+    assert_eq!(&buf[..read], b"hi", "what it sent");
+    let read = platform::read(&mut client, &mut buf, Some(SHORT)).unwrap();
+    assert_eq!(read, 0, "the end");
+}
+
+#[test]
+fn only_the_error_of_a_closed_socket_is_left_out_of_a_timeout() {
+    let closed = io::Error::from_raw_os_error(libc::EINVAL);
+    platform::ignore_closed(Err(closed)).unwrap();
+    let (mut client, _host) = UnixStream::pair().unwrap();
+    // A refused timeout leaves this one, so a read that ignored the refusal would end too.
+    client.set_read_timeout(Some(SHORT)).unwrap();
+    let zero = Some(Duration::ZERO);
+    let read = platform::read(&mut client, &mut [0], zero).unwrap_err();
+    assert_eq!(read.kind(), io::ErrorKind::InvalidInput, "a read");
+    let write = platform::write(&mut client, b"x", zero).unwrap_err();
+    assert_eq!(write.kind(), io::ErrorKind::InvalidInput, "a write");
+}
+
+#[test]
 fn a_request_of_exactly_1_mib_is_sent_and_one_byte_more_is_not() {
     let host = FakeHost::start("long-request", host_answer);
     let mut client = Client::connect(&host.discovery(), "test").unwrap();
@@ -506,7 +558,7 @@ fn a_request_the_host_never_reads_times_out() {
     let (discovery, host) = serve_after_hello("unread", move |_, _| {
         // Reads nothing more until the test is done, so a long request fills the socket. A
         // client with no deadline never finishes, so the host closes after `HOST_READ_TIMEOUT`
-        // anyway, and the write fails with `Io` instead of `Timeout`.
+        // anyway, and the write fails with `Closed` instead of `Timeout`.
         let _timed_out = wait_for_done.recv_timeout(HOST_READ_TIMEOUT);
     });
     let mut client = Client::connect(&discovery, "test").unwrap();
@@ -526,13 +578,13 @@ fn a_request_the_host_never_reads_times_out() {
 #[test]
 fn only_a_wait_that_ran_out_is_a_timeout() {
     let timed_out = || io::Error::from(io::ErrorKind::TimedOut);
-    let reset = || io::Error::from(io::ErrorKind::ConnectionReset);
+    let failed = || io::Error::from(io::ErrorKind::PermissionDenied);
     assert!(
         matches!(write_error(timed_out()), ClientError::Timeout),
         "a write that ran out"
     );
     assert!(
-        matches!(write_error(reset()), ClientError::Io(_)),
+        matches!(write_error(failed()), ClientError::Io(_)),
         "a write that failed"
     );
     assert!(
@@ -541,7 +593,7 @@ fn only_a_wait_that_ran_out_is_a_timeout() {
     );
     assert!(
         matches!(
-            read_error(LineError::Io(reset())),
+            read_error(LineError::Io(failed())),
             ClientError::Line(LineError::Io(_))
         ),
         "a read that failed"
@@ -645,7 +697,7 @@ fn answer_errors_say_what_failed_and_keep_their_cause() {
             false,
         ),
         (
-            ClientError::Io(io::Error::from(io::ErrorKind::BrokenPipe)),
+            ClientError::Io(io::Error::from(io::ErrorKind::PermissionDenied)),
             "can't write to the app",
             true,
         ),
