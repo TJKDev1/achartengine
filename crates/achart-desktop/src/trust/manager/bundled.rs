@@ -16,7 +16,7 @@ use achart_ui::{
 use achart_view::ControlId;
 
 use super::super::layout::{Panel, RowLines, Tree, key_of};
-use super::installed::draw_granted;
+use super::installed::{draw_granted, remove_kind};
 use super::{BundledRow, BundledState, ConfirmLevel};
 
 pub(super) const RESTORE_DEFAULTS: ControlId = ControlId(3);
@@ -115,6 +115,8 @@ pub(super) struct Shown<'a> {
     pub(super) toast: Option<&'a str>,
     /// The row whose permissions are listed under it.
     pub(super) expanded: Option<&'a str>,
+    /// Whether the row with this button has its Remove without an outline.
+    pub(super) quiet: &'a dyn Fn(ControlId) -> bool,
 }
 
 /// Draws the "Built in" rows as `shown` says: the confirmation of one, the permissions of one,
@@ -122,6 +124,8 @@ pub(super) struct Shown<'a> {
 pub(super) fn draw_rows(panel: &mut Panel<'_>, rows: &[BundledRow], shown: Shown<'_>) {
     panel.section("Built in", None);
     for (index, row) in rows.iter().enumerate() {
+        let first = panel.row_count();
+        let control = row_control(index);
         let confirming = shown
             .confirming
             .filter(|confirming| confirming.id == row.id);
@@ -134,16 +138,21 @@ pub(super) fn draw_rows(panel: &mut Panel<'_>, rows: &[BundledRow], shown: Shown
             }
             (Some(confirming), ConfirmLevel::TypeName) => {
                 let start = panel.row_count();
-                let (tree, ids) = row_tree(row, index, panel.row_lines(), None);
+                let (tree, ids) = row_tree(row, index, panel.row_lines(), Action::None);
                 draw_line(panel, row, &tree, &ids);
                 highlight(panel, start);
                 draw_typed(panel, row, confirming);
             }
             // Not confirming, or confirming a row that removes at once.
             (Some(_) | None, _) => {
-                let undo =
-                    shown.toast == Some(row.id.as_str()) && row.state == BundledState::Removed;
-                let (tree, ids) = row_tree(row, index, panel.row_lines(), Some(undo));
+                let action = match row.state {
+                    BundledState::Loaded => Action::Remove {
+                        quiet: (shown.quiet)(control),
+                    },
+                    BundledState::Removed if shown.toast == Some(row.id.as_str()) => Action::Undo,
+                    BundledState::Removed => Action::Restore,
+                };
+                let (tree, ids) = row_tree(row, index, panel.row_lines(), action);
                 draw_line(panel, row, &tree, &ids);
             }
         }
@@ -152,6 +161,7 @@ pub(super) fn draw_rows(panel: &mut Panel<'_>, rows: &[BundledRow], shown: Shown
             draw_granted(panel, &granted);
             panel.gap();
         }
+        panel.item(first, control);
     }
     draw_toast(panel, rows, shown.toast);
 }
@@ -182,13 +192,11 @@ fn draw_toast(panel: &mut Panel<'_>, rows: &[BundledRow], toast: Option<&str>) {
     panel.toast(&tree, &[UNDO], (ColorToken::Text, ColorToken::Background));
 }
 
-/// Draws the rows added since the column had `start` of them as the row being confirmed.
+/// Draws the rows added since the column had `start` of them as the row being confirmed. The fill is
+/// the faint one of a row under the pointer: `color.selected-row` is a solid black or white in some
+/// themes, and text in `color.text` can't be read on it.
 fn highlight(panel: &mut Panel<'_>, start: usize) {
-    panel.band(
-        start,
-        Some(ColorToken::SelectedRow.into()),
-        ColorToken::Accent,
-    );
+    panel.band(start, Some(ColorToken::Hover.into()), ColorToken::Accent);
 }
 
 /// Feeds one event to `row`'s typed confirmation through `dispatch`, laying the field out as
@@ -219,24 +227,38 @@ pub(super) fn names(row: &BundledRow, typed: &str) -> bool {
     typed == row.name
 }
 
+/// The button of a bundled row.
+#[derive(Clone, Copy)]
+enum Action {
+    /// None, while the row's typed confirmation is open.
+    None,
+    /// Remove, without its outline if `quiet`.
+    Remove {
+        quiet: bool,
+    },
+    /// Undo, on the row removed last.
+    Undo,
+    Restore,
+}
+
 /// A loaded or removed row: its name, which shows what it may do, its kind and use, its tags,
-/// and its button. `undo` is `None` while its typed confirmation is open, which leaves the
-/// button out; otherwise a removed row offers Undo while `undo` holds and Restore after.
+/// and the button for `action`.
 fn row_tree(
     row: &BundledRow,
     index: usize,
     lines: RowLines,
-    undo: Option<bool>,
+    action: Action,
 ) -> (Tree, Vec<ControlId>) {
     let name = details_control(index);
-    let (subtitle, label) = match (row.state, undo) {
-        (BundledState::Loaded, _) => (subtitle(row), "Remove"),
-        (BundledState::Removed, Some(true)) => (removed_subtitle(row), "Undo"),
-        (BundledState::Removed, Some(false) | None) => (removed_subtitle(row), "Restore"),
+    let (subtitle, name_kind) = match row.state {
+        BundledState::Loaded => (subtitle(row), ButtonKind::Name),
+        BundledState::Removed => (removed_subtitle(row), ButtonKind::DimName),
     };
-    let name_kind = match row.state {
-        BundledState::Loaded => ButtonKind::Name,
-        BundledState::Removed => ButtonKind::DimName,
+    let button_of = match action {
+        Action::None => None,
+        Action::Remove { quiet } => Some(("Remove", remove_kind(quiet))),
+        Action::Undo => Some(("Undo", ButtonKind::Secondary)),
+        Action::Restore => Some(("Restore", ButtonKind::Secondary)),
     };
     let mut details = vec![Widget::styled(subtitle, TextStyle::Small), Widget::Fill];
     details.extend(
@@ -247,9 +269,9 @@ fn row_tree(
     let name_button = button(1, name, &row.name, name_kind);
     let mut ids = vec![name];
     let mut action = Vec::new();
-    if undo.is_some() {
+    if let Some((label, kind)) = button_of {
         let control = row_control(index);
-        action.push(button(2, control, label, ButtonKind::Secondary));
+        action.push(button(2, control, label, kind));
         ids.push(control);
     }
     let tree = if lines == RowLines::Wrapped {

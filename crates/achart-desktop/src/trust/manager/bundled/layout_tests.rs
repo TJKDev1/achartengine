@@ -1,5 +1,6 @@
 //! Exact layouts of the plugin manager's bundled rows in fixed states: every rectangle, line and
-//! word the screen draws, and every control it can hit, listed in `layouts/<state>.txt`.
+//! word the screen draws, and every control and row the pointer can be over, listed in
+//! `layouts/<state>.txt`.
 //!
 //! The theme's lengths and the window are picked so that sums, differences, products and
 //! quotients of them differ (no 2 px ring beside a 2 px pad), and the panel sits away from the
@@ -22,7 +23,9 @@ use super::super::tests::{bundled, dependent, four_rows, later};
 use super::super::{BundledRow, BundledState, ConfirmLevel, PluginManager};
 use super::{CONFIRM, details_control, row_control};
 use crate::LogicalSize;
-use achart_draw::input::{Button, Input, Modifiers, PointerAction, PointerEvent, TextEvent};
+use achart_draw::input::{
+    Button, Input, Modifiers, PointerAction, PointerEvent, TextEvent, TouchEvent, TouchPhase,
+};
 
 /// The window: the panel is 640 wide, so it sits 40 px in from each side.
 fn window() -> LogicalSize<u32> {
@@ -171,6 +174,14 @@ fn other_cards() -> Vec<(&'static str, PluginManager, LogicalSize<u32>)> {
         &Halves,
     );
 
+    let mut touched = manager();
+    let finger = Input::Touch(TouchEvent {
+        phase: TouchPhase::Started,
+        finger: 1,
+        point: Point::new(0.0, 0.0),
+    });
+    let _response = touched.input(&finger, later(), &theme(), window(), &Halves);
+
     // A name long enough for two lines, so the badge sits beside the first.
     let long = "example.a-plugin-with-an-id-that-takes-more-than-one-line-of-the-title-of-the-card";
     let mut needed = manager().with_trust_mark(Some(wide));
@@ -193,6 +204,7 @@ fn other_cards() -> Vec<(&'static str, PluginManager, LogicalSize<u32>)> {
     vec![
         ("installed", installed, window()),
         ("hovered", hovered, window()),
+        ("touched", touched, window()),
         ("needed", needed, window()),
         ("scrolls", scrolls, window()),
         ("narrow", narrow, slim),
@@ -263,6 +275,9 @@ fn table(screen: &Screen) -> String {
         if let (Target::Control(ControlId(id)), Shape::Rect(rect)) = (shape.target, shape.shape) {
             let _written = writeln!(out, "control {id} {}", rect_text(rect));
         }
+    }
+    for &(ControlId(id), rect) in &screen.items {
+        let _written = writeln!(out, "item {id} {}", rect_text(rect));
     }
     out
 }
@@ -393,6 +408,7 @@ fn expected(state: &str) -> &'static str {
         "installed" => include_str!("layouts/installed.txt"),
         "hovered" => include_str!("layouts/hovered.txt"),
         "needed" => include_str!("layouts/needed.txt"),
+        "touched" => include_str!("layouts/touched.txt"),
         "scrolls" => include_str!("layouts/scrolls.txt"),
         "narrow" => include_str!("layouts/narrow.txt"),
         "narrow-ask" => include_str!("layouts/narrow-ask.txt"),

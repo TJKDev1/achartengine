@@ -35,6 +35,9 @@ use crate::{DOUBLE_CLICK, LogicalSize};
 /// After the app acts on a request it hands the manager the new rows with
 /// [`set_bundled`](Self::set_bundled).
 ///
+/// Remove has no outline until the pointer is over its row, so a list of them stays calm. Fingers
+/// don't hover, so after a touch every Remove has one (#1007).
+///
 /// The manager only asks: a click gives the app a [`ManagerRequest`], and the app opens a
 /// [`PermissionPrompt`](crate::PermissionPrompt) or calls
 /// [`PluginFolder::remove`](crate::PluginFolder::remove). When that refuses because other
@@ -62,8 +65,10 @@ pub struct PluginManager {
     /// The id of the bundled plugin whose permissions show under its row, after a click on its
     /// name.
     expanded: Option<String>,
-    /// Where the pointer is, so the control under it is drawn hovered.
+    /// Where the pointer is, so the row and the control under it are drawn hovered.
     pointer: Option<Point>,
+    /// Whether the last input was a finger's, which hovers over nothing.
+    touched: bool,
     /// The last press, until the pointer moves away from it.
     press: Option<Press>,
     /// The last press that did something, while quick presses there are ignored.
@@ -198,6 +203,24 @@ struct ManagerWindow<'a> {
     measure: &'a dyn Measure,
 }
 
+/// What the pointer is over.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Hovered {
+    control: Option<ControlId>,
+    /// The plugin's row, by its Remove or Restore button.
+    row: Option<ControlId>,
+}
+
+impl Hovered {
+    /// What is at `pointer` on `screen`.
+    fn at(screen: &Screen, pointer: Option<Point>) -> Self {
+        Self {
+            control: pointer.and_then(|point| screen.control_at(point)),
+            row: pointer.and_then(|point| screen.item_at(point)),
+        }
+    }
+}
+
 /// What the user asked the manager for, which the app carries out.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ManagerRequest {
@@ -253,6 +276,7 @@ impl PluginManager {
             toast: None,
             expanded: None,
             pointer: None,
+            touched: false,
             press: None,
             acted: None,
         }
@@ -387,12 +411,25 @@ impl PluginManager {
         response
     }
 
-    /// Keeps where the pointer is and where it last pressed, and returns whether the manager looks
-    /// different for it.
+    /// Keeps where the pointer is and where it last pressed, or that a finger is used in its
+    /// place, and returns whether the manager looks different for it.
     fn follow_pointer(&mut self, input: &Input, window: ManagerWindow<'_>) -> bool {
-        let Input::Pointer(event) = input else {
-            return false;
+        let touched = match input {
+            Input::Pointer(_) => false,
+            Input::Touch(_) => true,
+            Input::Wheel(_) | Input::Key(_) => return false,
         };
+        let switched = std::mem::replace(&mut self.touched, touched) != touched;
+        let Input::Pointer(event) = input else {
+            self.pointer = None;
+            return switched;
+        };
+        self.move_pointer(event, window) || switched
+    }
+
+    /// Keeps where `event` put the pointer or pressed, and returns whether the manager looks
+    /// different for it.
+    fn move_pointer(&mut self, event: &PointerEvent, window: ManagerWindow<'_>) -> bool {
         let pointer = match event.action {
             PointerAction::Left => None,
             PointerAction::Moved => Some(event.point),
@@ -400,7 +437,7 @@ impl PluginManager {
                 self.press = Some(Press {
                     at: event.point,
                     window: window.size,
-                    card: self.draw_hovered(window, None).frame,
+                    card: self.draw_hovered(window, Hovered::default()).frame,
                 });
                 return false;
             }
@@ -420,16 +457,15 @@ impl PluginManager {
         if pointer.is_some_and(|point| is_near(point, press.at)) {
             return false;
         }
-        let held = self.draw_hovered(window, None).frame;
+        let held = self.draw_hovered(window, Hovered::default()).frame;
         self.press = None;
-        self.draw_hovered(window, None).frame != held
+        self.draw_hovered(window, Hovered::default()).frame != held
     }
 
-    /// Moves the pointer to `pointer`, and returns whether it is over another control now.
+    /// Moves the pointer to `pointer`, and returns whether it is over another control or row now.
     fn hover(&mut self, pointer: Option<Point>, window: ManagerWindow<'_>) -> bool {
-        let screen = self.draw_hovered(window, None);
-        let over = |point: Option<Point>| point.and_then(|point| screen.control_at(point));
-        let changed = over(self.pointer) != over(pointer);
+        let screen = self.draw_hovered(window, Hovered::default());
+        let changed = Hovered::at(&screen, self.pointer) != Hovered::at(&screen, pointer);
         self.pointer = pointer;
         changed
     }
@@ -648,21 +684,23 @@ impl PluginManager {
             size,
             measure,
         };
-        let screen = self.draw_hovered(window, None);
+        let screen = self.draw_hovered(window, Hovered::default());
         // Hovering moves nothing, so the first screen says what the pointer is over.
-        match self.pointer.and_then(|point| screen.control_at(point)) {
-            Some(control) => self.draw_hovered(window, Some(control)),
-            None => screen,
+        let hovered = Hovered::at(&screen, self.pointer);
+        if hovered == Hovered::default() {
+            screen
+        } else {
+            self.draw_hovered(window, hovered)
         }
     }
 
-    /// The manager with `hovered` drawn as the control under the pointer.
-    fn draw_hovered(&self, window: ManagerWindow<'_>, hovered: Option<ControlId>) -> Screen {
+    /// The manager with `hovered` drawn as under the pointer.
+    fn draw_hovered(&self, window: ManagerWindow<'_>, hovered: Hovered) -> Screen {
         match &self.stage {
             ManagerStage::List => self.draw_list(window, hovered),
             ManagerStage::ConfirmRemove { id, left_without } => {
-                let list = self.draw_list(window, None);
-                let mut panel = self.card(window, 0.0, hovered);
+                let list = self.draw_list(window, Hovered::default());
+                let mut panel = self.card(window, 0.0, hovered.control);
                 panel.at_least_as_tall_as(list.frame.height);
                 draw_confirm_remove(panel, id, left_without)
             }
@@ -685,8 +723,10 @@ impl PluginManager {
         panel
     }
 
-    fn draw_list(&self, window: ManagerWindow<'_>, hovered: Option<ControlId>) -> Screen {
-        let mut panel = self.card(window, self.scroll, hovered);
+    fn draw_list(&self, window: ManagerWindow<'_>, hovered: Hovered) -> Screen {
+        let mut panel = self.card(window, self.scroll, hovered.control);
+        let quiet = |row: ControlId| !self.touched && hovered.row != Some(row);
+        panel.hover_item(hovered.row);
         panel.heading_with_buttons(
             "Plugins",
             &[
@@ -702,6 +742,7 @@ impl PluginManager {
                 confirming: self.confirming.as_ref(),
                 toast: self.toast.as_deref(),
                 expanded: self.expanded.as_deref(),
+                quiet: &quiet,
             };
             bundled::draw_rows(&mut panel, &self.bundled, shown);
             let count = Some(self.rows.len()).filter(|&count| count > 0);
@@ -711,7 +752,10 @@ impl PluginManager {
             installed::draw_none(&mut panel);
         }
         for (index, row) in self.rows.iter().enumerate() {
-            installed::draw_row(&mut panel, row, row_ids(index));
+            let (review, remove) = row_ids(index);
+            let start = panel.row_count();
+            installed::draw_row(&mut panel, row, (review, remove), quiet(remove));
+            panel.item(start, remove);
         }
         if self.bundled.is_empty() {
             panel.footer_label(&format!("{} installed", self.rows.len()));
