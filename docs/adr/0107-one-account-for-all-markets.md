@@ -278,7 +278,7 @@ it are there. A source that doesn't tell of its gaps can't be traded.
 | At the market, waiting, in a quiet market | Waits for the next price |
 | At the market, waiting, and its market is behind for more than ten seconds | Ends as `no-price`, a close too, before the first missed bar. It never fills at a missed bar, nor at the first price after the gap |
 | New opening order | Waits until every market that shares a currency with it has caught up, and is refused as `late` after ten seconds |
-| New closing order, change or close | The same, but only for the markets of its base. A stop that was reached in BTC/EUR yesterday may have sold the coins that somebody closes in BTC/USD now |
+| New closing order, change or close | The same, but only for the markets that trade its base on either side. A stop that was reached in BTC/EUR yesterday may have sold the coins that somebody closes in BTC/USD now, and a buy in ETH/BTC may have spent them |
 | Cancel, Cancel all | Taken and saved at the press, also while the app is locked, by the rules of ADR 0106. What a missed bar filled before the press stays filled, and the answer says so: "Filled at 60,900 on Tuesday, before you cancelled". Nothing fills after it |
 
 **In the order of time.** The missed bars of all markets that are behind are gone through together,
@@ -332,13 +332,48 @@ every origin in `open_orders`, the answers to its own strategy in `fills`, and t
   workspace's random id and the node.
 - **A workspace that the account hasn't seen** starts with its strategies switched off (#1018). So
   one from somebody else can't trade the user's money by being opened. The account keeps the switch
-  of each origin.
+  of each origin. After the update that brings the shared account, that concerns every workspace of
+  the user's own once, and the app says so.
 - **"Save as"** makes a new id for the copy that goes on running, and the account hands it the
   orders and purchases of the old one. The folder that stays behind counts as not seen. So does one
   that was copied by hand while the first is still there.
 - What changes in one market shows in the others one step later. The account itself is always right.
 - What a node gives out depends on other markets and workspaces, so it is journaled, and a replay
   shows what was.
+
+### Panels and the whole account
+
+A panel has to show every market of the account, also those without a broker node in the workspace,
+and to act on them: a sale in BTC/USD can end a stop in BTC/EUR, and the ticket names it before.
+
+**An account node** is a native node that names an account and no market. It has these outputs, and
+takes no orders:
+
+| Output | A row for each |
+|--------|----------------|
+| `balances` | currency, as above |
+| `holdings` | market in which something was bought and is still held: `market`, `base`, `quote`, `bought_here`, `bought_here_average`, the last price and its time, `pnl`, and whether the market is behind or without prices |
+| `all_orders` | resting order of the account: the columns of `open_orders`, and `market` |
+| `all_fills` | fill of the account, the newest 500: the columns of `hand_fills`, and `market` |
+
+`open_orders` of a broker node goes on having only its own market's. A reader that knows no `market`
+would take the others for its own.
+
+**A panel is connected to an account,** and not to a broker node. The user chooses the account for
+it, and the app sets the market in which the panel places new orders, such as that of the chart in
+use. That is no edit of the graph, and the panel's wires lead to the account node and stay there. So
+nothing is rewired when the user clicks another chart (#1147).
+
+- **Every request names its market.** For a new order it has to be the one the app has set, or the
+  request is refused: the user may have changed the chart between looking and pressing. For a
+  change, a cancel and a close it has to be the market of that order or holding.
+- When the app sets another market, everything the user holds down in the panel ends, as with
+  another connection.
+- The rest is as in ADR 0105: one request for each press, the questions about a stop, and no word
+  about what the panel can't know.
+- **Before a sale,** the host says which orders it would cut or end, in which markets, by the same
+  code that does it. A panel asks it with the request it is about to make, and gets the names from
+  `all_orders`.
 
 ### Saving
 
@@ -428,14 +463,12 @@ An older version of the app can't read the new account, and goes on with its own
 
 A source has to say when bars are missing before it can be traded, which those of today don't.
 
-## Open questions
+## Open question
 
-1. **Can the host run a second graph?** From reading it looks possible: the host's factory gets what
-   it needs part by part and not the whole host. But the host keeps links by node for one graph, and
-   steps only that one. Before anything else is built, a trial has to show it: a source that
-   connects, one that stops, and one whose plugin is loaded anew, with links, results and claims. If
-   it doesn't work, the feeds could be instances without a graph, as those for quotes are
-   ([ADR 0102](0102-quotes-from-a-source.md)), which then need bars and history. That would be
-   decided then.
-2. **May a panel that is connected to an account read its rows without wires** (#1147)? That is
-   decided when the panels need it.
+**Can the host run a second graph?** From reading it looks possible: the host's factory gets what it
+needs part by part and not the whole host. But the host keeps links by node for one graph, and steps
+only that one. Before anything else is built, a trial has to show it: a source that connects, one
+that stops, and one whose plugin is loaded anew, with links, results and claims. If it doesn't work,
+the feeds could be instances without a graph, as those for quotes are
+([ADR 0102](0102-quotes-from-a-source.md)), which then need bars and history. That would be decided
+then.

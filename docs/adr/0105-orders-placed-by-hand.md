@@ -1,7 +1,8 @@
 # 0105: Orders placed by hand reach a broker through the host
 
 - Status: accepted, amended by [ADR 0107](0107-one-account-for-all-markets.md) (an account the host holds has
-  several markets: what its columns count, how a stop gives way on paper, and what happens after a gap)
+  several markets: what its columns count, how a stop gives way on paper, and what happens after
+  a gap)
 - Date: 2026-12-24
 - Issue: #1012
 - Work: #1016, #1017, #1116, #1018 and #1019, in that order
