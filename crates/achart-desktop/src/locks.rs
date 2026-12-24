@@ -321,7 +321,7 @@ mod tests {
 
     use super::{
         Access, ClaimLock, FolderId, IN_USE_FILE, LOCK_FILE, NoLock, Patience, StoresLock,
-        TOO_MANY_OPEN_FILES, WriteLock, lock_folder, where_possible,
+        TOO_MANY_OPEN_FILES, WRITE_PAUSE, WriteLock, lock_folder, pause, where_possible,
     };
     use crate::tests::empty_folder;
 
@@ -380,6 +380,17 @@ mod tests {
         assert!(claim().is_ok(), "a name");
         drop((other, stores));
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the pause has to take real time, or a write gives up at once"
+    )]
+    fn a_pause_lasts_as_long_as_it_says() {
+        let start = std::time::Instant::now();
+        pause();
+        assert!(start.elapsed() >= WRITE_PAUSE);
     }
 
     #[test]

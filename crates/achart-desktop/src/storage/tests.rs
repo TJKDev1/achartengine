@@ -1,6 +1,9 @@
 use std::cell::RefCell;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
 
 use achart_abi::ErrorKind;
 use achart_host::{LockReason, StorageBackend as _};
@@ -11,7 +14,7 @@ use crate::locks::{
 };
 use crate::tests::empty_folder;
 
-use super::{FileStorage, STORE_FILE, Store, Stores, decode, encode};
+use super::{FileStorage, STORE_FILE, Store, Stores, decode, encode, partial_files};
 
 type Hook = Box<dyn FnMut(&Path)>;
 
@@ -439,6 +442,7 @@ fn a_read_locks_a_workspaces_stores_only_if_they_are_there() {
     let exists = |path: &str| folder.join(path).exists();
     read("stores-1");
     assert!(!exists("stores-1"), "a read makes no folder");
+    assert!(!exists(LOCK_FILE), "and has none to lock");
     read("catalogs");
     assert!(!exists("catalogs/in use"), "not a workspace's stores");
     assert!(!exists(LOCK_FILE), "nor the workspace's lock");
@@ -497,6 +501,38 @@ fn a_write_keeps_what_another_process_wrote() {
     fs::remove_dir_all(workspace).unwrap();
 }
 
+/// A save of a workspace on another thread, which holds the lock until the test ends it. It gives up
+/// after 10 seconds, so a call that waits for it fails the test instead of hanging it.
+struct SaveElsewhere {
+    end: mpsc::Sender<()>,
+    thread: thread::JoinHandle<bool>,
+}
+
+impl SaveElsewhere {
+    /// Starts one and waits until it has the lock.
+    fn start(workspace: &Path) -> Self {
+        let (end, ended) = mpsc::channel();
+        let (locked, is_locked) = mpsc::channel();
+        let workspace = workspace.to_owned();
+        let thread = thread::spawn(move || {
+            let lock = lock_folder(&workspace, Access::Save).unwrap();
+            locked.send(()).unwrap();
+            let held = ended.recv_timeout(Duration::from_secs(10)).is_ok();
+            drop(lock);
+            held
+        });
+        is_locked.recv().unwrap();
+        Self { end, thread }
+    }
+
+    /// Ends it, and returns whether it still held the lock.
+    fn end(self) -> bool {
+        // Nobody listens if it gave up, which its answer says.
+        let _gave_up = self.end.send(());
+        self.thread.join().unwrap()
+    }
+}
+
 #[test]
 fn a_write_that_another_process_keeps_waiting_fails() {
     let (workspace, mut ours, mut theirs) = two_processes("write-waits");
@@ -522,11 +558,13 @@ fn a_write_that_another_process_keeps_waiting_fails() {
     assert_eq!(theirs.patience.pauses, 25, "for the next step");
     drop(writing);
     // Once the folder is marked as in use, a save in another process doesn't hold a write up.
-    let save = lock_folder(&workspace, Access::Save).unwrap();
+    assert!(!theirs.needs_lock(), "it is marked");
+    let save = SaveElsewhere::start(&workspace);
     theirs.clear("test.a").unwrap();
     theirs.set("test.a", "k".into(), vec![4]).unwrap();
     assert_eq!(theirs.get("test.a", "k").unwrap(), Some(vec![4]));
-    drop((save, ours, theirs));
+    assert!(save.end(), "a call waited until the save gave up");
+    drop((ours, theirs));
     fs::remove_dir_all(workspace).unwrap();
 }
 
@@ -682,4 +720,13 @@ fn clearing_a_store_that_isnt_there_makes_no_folder() {
     let mut storage = FileStorage::new(folder.join("plugins"), 100);
     storage.clear("test.a").unwrap();
     assert!(!folder.exists());
+}
+
+#[test]
+fn a_folder_that_cant_be_read_isnt_one_without_partial_files() {
+    let folder = empty_folder("storage-partial-files");
+    assert!(partial_files(&folder).unwrap().is_empty());
+    fs::write(&folder, b"a file in its place").unwrap();
+    assert!(partial_files(&folder).is_err());
+    fs::remove_file(folder).unwrap();
 }
