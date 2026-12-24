@@ -259,6 +259,13 @@ pub(crate) fn raised_ground(ctx: Ctx<'_>, rect: Rect, opener: Option<Opener>) ->
     out
 }
 
+/// Where [`raised_ground`] paints a panel that floats in `rect`: on whole pixels if the theme rounds
+/// its corners.
+#[cfg(feature = "decorations")]
+pub(crate) fn painted(ctx: Ctx<'_>, rect: Rect) -> Rect {
+    Rounded::new(ctx, rect, LengthToken::LargeRadius, Corners::All).map_or(rect, |shape| shape.rect)
+}
+
 /// The shadow of a panel that floats in `rect`.
 #[inline(never)]
 fn raised_shadow(rect: Rect) -> Command {

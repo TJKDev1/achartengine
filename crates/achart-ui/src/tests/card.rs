@@ -4,7 +4,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use achart_draw::input::{Button as MouseButton, Input, NamedKey, PointerAction, TouchPhase};
-use achart_draw::theme::LengthToken;
+use achart_draw::theme::{LengthToken, Lengths};
 use achart_draw::{Command, Paint, Rect};
 
 use super::looks::render;
@@ -14,7 +14,10 @@ use crate::testing::{
     HalfEm, Message, commit, key, lengths, moved, pointer, press, release, right_press, touch,
     wheel,
 };
-use crate::{Card, CardClosed, CardFrame, CardPlace, CardResponse, Key, MenuItem, Widget};
+use crate::{
+    Area, Axis, Card, CardClosed, CardFrame, CardPlace, CardResponse, Gap, Key, MenuItem, Stack,
+    Ui, Widget,
+};
 
 const ROOM: Rect = Rect {
     x: 0.0,
@@ -95,7 +98,152 @@ fn a_cards_focus_ring_lies_in_its_padding() {
         panic!("the widgets: {:?}", frame.commands);
     };
     assert_eq!((offset.x, offset.y), (110.0, 86.0));
-    assert_eq!((rect.width, rect.height), (62.0, 52.0));
+    assert_eq!((rect.x, rect.width, rect.height), (0.0, 62.0, 52.0));
+}
+
+/// The left and right edge of a card of `content` at 100, 76 as painted, and those of each line across
+/// it, top to bottom.
+fn dividers(content: &Widget<'_, Message>, lengths: &Lengths) -> ((f32, f32), Vec<(f32, f32)>) {
+    let place = CardPlace {
+        anchor: rect(100.0, 50.0, 40.0, 20.0),
+        room: ROOM,
+    };
+    let frame = Card::new().view(content, place, lengths, &HalfEm::default());
+    let mut painted = (f32::INFINITY, f32::NEG_INFINITY);
+    let mut lines = Vec::new();
+    let mut read = |command: &Command, left: f32| match command {
+        Command::FillTriangles { triangles, .. } => {
+            for point in triangles.iter().flatten() {
+                painted = (painted.0.min(point.x), painted.1.max(point.x));
+            }
+        }
+        Command::Segments { segments, .. } => {
+            let across = segments
+                .iter()
+                .filter(|[from, to]| from.y.to_bits() == to.y.to_bits());
+            lines.extend(across.map(|[from, to]| (from.x + left, to.x + left)));
+        }
+        Command::FillRects { .. }
+        | Command::Polyline { .. }
+        | Command::StrokeRects { .. }
+        | Command::Text { .. }
+        | Command::Clip { .. }
+        | Command::Shadow { .. } => {}
+    };
+    for command in &frame.commands {
+        read(command, 0.0);
+    }
+    let Some(Command::Clip {
+        offset, commands, ..
+    }) = frame.commands.last()
+    else {
+        panic!("the widgets: {:?}", frame.commands);
+    };
+    for command in commands {
+        read(command, offset.x);
+    }
+    (painted, lines)
+}
+
+/// The lengths of a theme that rounds a card's corners.
+fn rounded() -> Lengths {
+    let mut lengths = lengths();
+    lengths.set_length(LengthToken::LargeRadius, 8.0);
+    lengths
+}
+
+#[test]
+fn a_divider_in_a_cards_outer_column_reaches_the_cards_edges() {
+    let text = || Widget::text("Overlays");
+    let outer = Widget::column(vec![text(), Widget::Divider, text(), Widget::Divider]);
+    let mut lengths = rounded();
+    for focus_width in [0.0, 2.0] {
+        lengths.set_length(LengthToken::FocusWidth, focus_width);
+        let (edges, lines) = dividers(&outer, &lengths);
+        assert_eq!(edges, (100.0, 172.0));
+        assert_eq!(lines, [edges, edges], "a focus ring of {focus_width}");
+    }
+    let padded = Widget::Stack(Stack {
+        axis: Axis::Column,
+        gap: Gap::Small,
+        padding: Gap::Medium,
+        children: vec![text(), Widget::Divider],
+    });
+    let (edges, lines) = dividers(&padded, &lengths);
+    assert_eq!(lines, [edges], "a padded column");
+}
+
+#[test]
+fn a_cards_divider_ends_at_the_edge_as_painted() {
+    // Padding of 12.15 makes the card 72.3 wide, which round corners put on 72.
+    let mut lengths = rounded();
+    lengths.set_length(LengthToken::MediumSpace, 8.1);
+    let (edges, lines) = dividers(
+        &Widget::column(vec![Widget::text("Overlays"), Widget::Divider]),
+        &lengths,
+    );
+    assert_eq!(edges, (100.0, 172.0));
+    assert_eq!(lines, [edges]);
+}
+
+#[test]
+fn a_cards_divider_is_as_far_down_as_a_panels() {
+    let (lengths, measure) = (rounded(), HalfEm::default());
+    let content: Widget<'_, Message> = Widget::column(vec![
+        Widget::text("Overlays"),
+        Widget::Divider,
+        Widget::text("Panes"),
+    ]);
+    let across = |commands: &[Command]| -> Vec<f32> {
+        let segments = commands.iter().filter_map(|command| match command {
+            Command::Segments { segments, .. } => Some(segments[0][0].y),
+            Command::FillRects { .. }
+            | Command::FillTriangles { .. }
+            | Command::Polyline { .. }
+            | Command::StrokeRects { .. }
+            | Command::Text { .. }
+            | Command::Clip { .. }
+            | Command::Shadow { .. } => None,
+        });
+        segments.collect()
+    };
+    let area = Area {
+        width: 200.0,
+        height: 200.0,
+        focused: true,
+    };
+    let panel = Ui::new().view(&content, area, &lengths, &measure);
+    let [in_panel] = across(&panel.commands)[..] else {
+        panic!("one line: {:?}", panel.commands);
+    };
+    let place = CardPlace {
+        anchor: rect(100.0, 50.0, 40.0, 20.0),
+        room: ROOM,
+    };
+    let card = Card::new().view(&content, place, &lengths, &measure);
+    // The card starts at 76, and its widgets 12 further down.
+    assert_eq!(across(&card.commands), [76.0 + 12.0 + in_panel]);
+}
+
+#[test]
+fn a_divider_further_inside_a_card_keeps_its_place() {
+    let text = || Widget::text("Overlays");
+    let nested = Widget::column(vec![text(), Widget::column(vec![Widget::Divider])]);
+    let ((left, right), lines) = dividers(&nested, &rounded());
+    assert_eq!(lines, [(left + 12.0, right - 12.0)]);
+    let row = Widget::row(vec![text(), Widget::Divider]);
+    let (_, lines) = dividers(&row, &rounded());
+    assert_eq!(lines, [], "one in a row stands upright");
+}
+
+#[test]
+fn what_doesnt_fit_a_card_ends_at_its_padding() {
+    let narrow = rect(5.0, 0.0, 60.0, 200.0);
+    let frame = view(&mut Card::new(), rect(10.0, 10.0, 40.0, 20.0), narrow);
+    let Some(Command::Clip { offset, rect, .. }) = frame.commands.last() else {
+        panic!("the widgets: {:?}", frame.commands);
+    };
+    assert_eq!((offset.x + rect.x, rect.width), (17.0, 36.0));
 }
 
 #[test]

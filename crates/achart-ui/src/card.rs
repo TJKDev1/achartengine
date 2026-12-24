@@ -1,6 +1,7 @@
 //! A card of widgets that opens beside something the user pressed, such as a colour picker below
 //! its field.
 
+use alloc::vec;
 use alloc::vec::Vec;
 
 use achart_draw::input::{
@@ -8,17 +9,20 @@ use achart_draw::input::{
     TextEvent, TouchEvent, TouchPhase, WheelEvent,
 };
 use achart_draw::text::Measure;
-use achart_draw::theme::{LengthToken, Lengths, Theme};
+use achart_draw::theme::{ColorToken, LengthToken, Lengths, Theme};
 use achart_draw::{Command, Point, Rect, raise};
 
-use crate::draw::shapes::{Opener, inset, raised_ground};
-use crate::draw::{place_axis, popover_gap};
+use crate::draw::shapes::{Opener, inset, painted, raised_ground};
+use crate::draw::{place_axis, popover_gap, segments};
 use crate::layout::{Ctx, wants};
 use crate::ui::{Area, Popover, Response, Roles, TextArea, Ui};
 use crate::widget::{Gap, Widget};
 
 /// A card of widgets beside something the user pressed. It takes every event while it is open, so
 /// focus stays inside it, and says when to close it: on Escape or a press outside.
+///
+/// A [`Widget::Divider`] directly in its outer column runs from edge to edge of the card. One further
+/// inside, such as in a [`Scroll`](crate::Scroll), keeps to its own column.
 ///
 /// The view keeps a `Card` for as long as it is open and draws it last, with
 /// [`view`](Self::view), over everything else. All its places are in the view's pixels.
@@ -118,7 +122,9 @@ impl Card {
             height: room.height,
             focused: true,
         };
-        let mut frame = self.ui.view(content, area, lengths, measure);
+        let mut dividers = Vec::new();
+        let on = (lengths, measure);
+        let mut frame = self.ui.view_with(content, area, on, Some(&mut dividers));
         let (width, height) = (inner + 2.0 * edge, frame.height + 2.0 * edge);
         let rect = beside(anchor, room, (width, height), gap);
         self.rect = Some(rect);
@@ -131,17 +137,14 @@ impl Card {
             ..room
         }));
         if frame.popover.is_some() {
-            frame = self.ui.view(content, area, lengths, measure);
+            frame = self.ui.view_with(content, area, on, Some(&mut dividers));
         }
         let measures = crate::measures::Measures::default();
         let ctx = Ctx::with_roles(lengths, measure, &measures, Roles::default());
-        // The card has the focus while it is open, so its anchor shows no ring.
-        let opener = Opener {
-            rect: anchor,
-            ring: 0.0,
-            clip: room,
-        };
-        let mut commands = raised_ground(ctx, rect, Some(opener));
+        for middle in &mut dividers {
+            *middle += offset.y;
+        }
+        let mut commands = ground(ctx, rect, place, &dividers);
         commands.push(Command::Clip {
             offset,
             rect: Rect {
@@ -281,6 +284,24 @@ impl Card {
             Input::Key(event) => Input::Key(event.clone()),
         }
     }
+}
+
+/// What lies under the widgets of a card in `rect`, with a line from edge to edge at each of
+/// `dividers`, its pixels down the view.
+fn ground(ctx: Ctx<'_>, rect: Rect, place: CardPlace, dividers: &[f32]) -> Vec<Command> {
+    // The card has the focus while it is open, so its anchor shows no ring.
+    let opener = Opener {
+        rect: place.anchor,
+        ring: 0.0,
+        clip: place.room,
+    };
+    let mut commands = raised_ground(ctx, rect, Some(opener));
+    let Rect { x, width, .. } = painted(ctx, rect);
+    commands.extend(dividers.iter().map(|&y| {
+        let line = [Point::new(x, y), Point::new(x + width, y)];
+        segments(ColorToken::Divider, vec![line])
+    }));
+    commands
 }
 
 /// The open list `popover` of a card whose widgets start at `offset`, with room for its shadow.

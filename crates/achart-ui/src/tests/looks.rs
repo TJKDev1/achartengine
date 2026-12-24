@@ -1780,6 +1780,7 @@ fn small_text_tags_and_compact_labels_share_the_baseline_of_body_text() {
             Widget::styled("A", TextStyle::Body),
             Widget::styled("B", TextStyle::Small),
             Widget::styled("C", TextStyle::SmallStrong),
+            Widget::styled("G", TextStyle::SmallBody),
             Widget::styled("D", TextStyle::StrongTag),
             button(1, ButtonKind::Quiet, true),
             button(2, ButtonKind::Name, true),
@@ -1812,7 +1813,7 @@ fn small_text_tags_and_compact_labels_share_the_baseline_of_body_text() {
         })
         .collect();
     let baseline = texts[0].1;
-    assert_eq!(texts.len(), 6);
+    assert_eq!(texts.len(), 7);
     for (word, y, _) in &texts {
         assert_eq!(y.to_bits(), baseline.to_bits(), "{word}: {texts:?}");
     }
@@ -1823,6 +1824,7 @@ fn small_text_tags_and_compact_labels_share_the_baseline_of_body_text() {
             "Pixels(12.0) Token(Text) Token(Text)",
             "Pixels(11.0) Token(TextMuted) Token(Text)",
             "Pixels(11.0) Token(TextMuted) Token(Strong)",
+            "Pixels(11.0) Token(Text) Token(Text)",
             "Pixels(10.0) Token(Text) Token(Text)",
             "Pixels(11.0) Token(TextMuted) Token(Text)",
             "Pixels(12.0) Token(Text) Token(Label)",

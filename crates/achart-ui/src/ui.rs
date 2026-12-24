@@ -463,13 +463,29 @@ impl Ui {
         lengths: &Lengths,
         measure: &dyn Measure,
     ) -> Frame {
+        self.view_with(root, area, (lengths, measure), None)
+    }
+
+    /// As [`view`](Self::view). With `dividers`, a [`Card`](crate::Card) draws those of the outer
+    /// column itself, and gets the middle of each.
+    pub(crate) fn view_with<M>(
+        &mut self,
+        root: &Widget<'_, M>,
+        area: Area,
+        (lengths, measure): (&Lengths, &dyn Measure),
+        dividers: Option<&mut Vec<f32>>,
+    ) -> Frame {
         self.area = area;
         let mut measures = core::mem::take(&mut self.measures);
         measures.begin(lengths, measure);
         measures.begin_view();
         let ctx =
             Ctx::with_roles(lengths, measure, &measures, self.roles).with_compact(self.compact);
-        let laid = self.lay_out(ctx, root);
+        let mut laid = self.lay_out(ctx, root);
+        // Input lays out without this, since a divider takes none and has no key.
+        if let Some(dividers) = dividers {
+            *dividers = laid.lift_dividers();
+        }
         let look = self.look();
         let bounds = self.popover_room();
         let popover = self.open_popover(&laid).and_then(|(widget, open)| {
@@ -684,8 +700,12 @@ fn remember<M>(state: &mut State, laid: &Laid<'_, M>, seen: &mut Vec<Key>) {
             }
             #[cfg(feature = "button-shortcuts")]
             Part::Shortcut { .. } => {}
-            Part::None | Part::Upright | Part::Lines { .. } | Part::Label(_) | Part::Options(_) => {
-            }
+            Part::None
+            | Part::Upright
+            | Part::Lifted
+            | Part::Lines { .. }
+            | Part::Label(_)
+            | Part::Options(_) => {}
         }
     }
     for child in &laid.children {

@@ -281,6 +281,7 @@ pub achart_ui::TextStyle::Label
 pub achart_ui::TextStyle::Lead
 pub achart_ui::TextStyle::Muted
 pub achart_ui::TextStyle::Small
+pub achart_ui::TextStyle::SmallBody
 pub achart_ui::TextStyle::SmallStrong
 pub achart_ui::TextStyle::Strong
 pub achart_ui::TextStyle::StrongTag
