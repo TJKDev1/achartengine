@@ -101,4 +101,5 @@
   - [0104: A plugin says where its keys go and what for](adr/0104-where-a-plugins-keys-go.md)
   - [0105: Orders placed by hand reach a broker through the host](adr/0105-orders-placed-by-hand.md)
   - [0106: The host itself trades for real](adr/0106-live-orders-are-the-hosts.md)
+  - [0107: The host holds an account for all its markets, on paper as for real](adr/0107-one-account-for-all-markets.md)
   - [Template](adr/0000-template.md)
