@@ -1632,7 +1632,9 @@ impl FieldPart {
 
 /// `content` broken into lines no wider than `width` at runs of whitespace, each with its
 /// width. A word wider than `width`, such as a long host name, is broken where the measurer
-/// gives a boundary, so it stays inside; only a character wider than `width` sticks out.
+/// gives a boundary, so it stays inside; only a character wider than `width` sticks out. In
+/// right-to-left text the boundaries' x falls from the start of the content to its end, so a
+/// width is the distance between two of them.
 ///
 /// It reads each boundary once and finds each word's first by a binary search, so a long
 /// label costs time in proportion to its length: the layout runs on every frame and every
@@ -1647,14 +1649,14 @@ pub(crate) fn wrap(content: &str, metrics: &Metrics, width: f32) -> Vec<(String,
     while let Some(&first) = next.next() {
         let mut last = first;
         while let Some(&&piece) = next.peek() {
-            if piece.right - first.left > width {
+            if (piece.end_x - first.start_x).abs() > width {
                 break;
             }
             last = piece;
             next.next();
         }
         let line = content.get(first.start..last.end).unwrap_or_default();
-        lines.push((String::from(line), last.right - first.left));
+        lines.push((String::from(line), (last.end_x - first.start_x).abs()));
     }
     if lines.is_empty() {
         lines.push((String::new(), 0.0));
@@ -1668,8 +1670,8 @@ pub(crate) fn wrap(content: &str, metrics: &Metrics, width: f32) -> Vec<(String,
 struct Piece {
     start: usize,
     end: usize,
-    left: f32,
-    right: f32,
+    start_x: f32,
+    end_x: f32,
 }
 
 /// Adds `word`, from its start to its end in `content`, to `pieces` in pieces no wider than
@@ -1692,12 +1694,12 @@ fn cut(
         .iter()
         .filter(|boundary| content.is_char_boundary(boundary.offset));
     for boundary in inside {
-        if boundary.x - from.1 > width && last.0 > from.0 {
+        if (boundary.x - from.1).abs() > width && last.0 > from.0 {
             pieces.push(Piece {
                 start: from.0,
                 end: last.0,
-                left: from.1,
-                right: last.1,
+                start_x: from.1,
+                end_x: last.1,
             });
             from = last;
         }
@@ -1706,8 +1708,8 @@ fn cut(
     pieces.push(Piece {
         start: from.0,
         end,
-        left: from.1,
-        right: x_before(metrics, past),
+        start_x: from.1,
+        end_x: x_before(metrics, past),
     });
 }
 

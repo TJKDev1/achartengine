@@ -509,6 +509,18 @@ fn text_wraps_at_spaces_to_its_width() {
 }
 
 #[test]
+fn right_to_left_text_wraps_to_its_width() {
+    for (content, chars, expected) in [
+        ("איב גד", 4.0, vec![line("איב"), line("גד")]),
+        ("איב גד", 6.0, vec![line("איב גד")]),
+        // A long word whose Latin letters run from right to left with its first.
+        ("אWWWWW", 3.0, vec![line("אWW"), line("WWW")]),
+    ] {
+        assert_eq!(lines(content, chars), expected, "{content} in {chars}");
+    }
+}
+
+#[test]
 #[expect(
     clippy::disallowed_methods,
     reason = "the test bounds the time wrapping takes; the layout itself reads no clock"

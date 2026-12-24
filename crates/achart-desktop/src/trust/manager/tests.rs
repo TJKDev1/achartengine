@@ -732,6 +732,28 @@ fn asking_about_dependents_while_a_name_is_typed_keeps_the_footer_down() {
 }
 
 #[test]
+fn a_right_to_left_name_stays_in_its_row() {
+    // The shaper lays a run that starts with a Hebrew letter out from right to left, the Latin
+    // ones after it too.
+    const NAMED: StaticManifest = StaticManifest {
+        name: Some("\u{5d0}WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW"),
+        ..PLAIN
+    };
+    let theme = Theme::default();
+    let manager = PluginManager::new(&[listed(&encoded!(NAMED), Some(Vec::new()), None)]);
+    for width in [360, 520, 800] {
+        let size = LogicalSize::new(width, 600);
+        let screen = manager.draw(&theme, size, measure());
+        assert!(texts(&screen).concat().contains("\u{5d0}W"), "{width}");
+        assert_eq!(
+            outside_the_column(&screen, &theme, measure()),
+            [],
+            "{width}"
+        );
+    }
+}
+
+#[test]
 fn an_installed_plugin_shows_its_display_name_and_always_its_id() {
     // Names itself after a bundled plugin, which its id gives away.
     const NAMED: StaticManifest = StaticManifest {

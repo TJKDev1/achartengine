@@ -18,7 +18,8 @@ use achart_draw::{Point, Weight};
 use crate::{Area, Frame, Key, Response, Ui, Widget};
 
 /// Measures every character as half the size wide, with the ascent three quarters of the size
-/// and the descent a quarter, and counts the runs it measured.
+/// and the descent a quarter, and counts the runs it measured. A run that starts with a Hebrew
+/// letter runs from right to left, as all of it does in the renderers' font shaper.
 ///
 /// With the base lengths, a control's text is 12 pixels, so a character is 6 wide, a line 12
 /// tall and a control 20 tall with 4 pixels above and below its label and 8 beside it.
@@ -53,6 +54,11 @@ impl Measure for HalfEm {
             offset: run.content.len(),
             x,
         });
+        if run.content.trim_start().starts_with('א') {
+            for boundary in &mut boundaries {
+                boundary.x = x - boundary.x;
+            }
+        }
         Metrics {
             advance: x,
             ascent: run.size * 0.75,

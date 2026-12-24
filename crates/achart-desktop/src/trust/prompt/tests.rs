@@ -891,6 +891,26 @@ fn a_long_name_and_many_permissions_stay_inside_the_panel_at_every_scroll() {
 }
 
 #[test]
+fn a_right_to_left_name_stays_inside_the_prompt() {
+    const NAMED: StaticManifest = StaticManifest {
+        name: Some("\u{5d0}WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW"),
+        ..SPRAWLING
+    };
+    let theme = Theme::default();
+    let prompt = fresh(&encoded!(NAMED));
+    for width in [360, 520, 800] {
+        let size = LogicalSize::new(width, 700);
+        let screen = prompt.draw(&theme, size, measure());
+        assert!(!screen.controls.is_empty(), "{width}: it has room");
+        assert_eq!(
+            outside_the_column(&screen, &theme, measure()),
+            [],
+            "{width}"
+        );
+    }
+}
+
+#[test]
 fn trust_mark_draws_on_review_and_live_confirmation_in_light_and_dark_themes() {
     let mark = TrustMark::from_oklch(
         "◆",

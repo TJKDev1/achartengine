@@ -1000,13 +1000,17 @@ fn long_words_and_other_scripts_stay_inside_the_column() {
         "東京証券取引所の相場を受け取り、注文を紙の取引として送ります。",
         Tone::Warning,
     );
+    let hebrew = "\u{5d0}".repeat(70);
+    panel.heading(&hebrew);
+    panel.text(&hebrew, Tone::Normal);
+    panel.toggle(ControlId(7), true, &hebrew, "allowed");
     let screen = panel.finish(&[
         (ControlId(1), "Don't install", ButtonKind::Secondary),
         (ControlId(2), "Install", ButtonKind::Primary),
     ]);
     assert_eq!(
         screen.controls.len(),
-        4,
+        5,
         "everything fits: {:?}",
         texts(&screen)
     );
