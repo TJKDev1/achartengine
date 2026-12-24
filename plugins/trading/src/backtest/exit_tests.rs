@@ -5,16 +5,16 @@ use super::account::Account;
 use super::book::{BySource, End, Fill, News, Source, Trade};
 use super::in_bar::BarPrices;
 use super::order_input::Orders;
-use super::test_rows::{bar, closed, filled, limit, quiet, rests, run, stop, with_id};
+use super::test_rows::{bar, closed, filled, quiet, rests, run, stop, with_id};
 use crate::UNTIL_CANCELLED;
 use crate::exit_cases::{
     Bar, CASES, Case, Lives, Market, Name, Order, Part, Resting, Row, Scope, Step, Then, Why,
 };
 use crate::test_support::{
-    Bar as TestBar, TestOrder, bars_with_range, bools, full_orders_dataset, integers,
-    no_hand_orders, run_node, times_with_gaps, values,
+    Bar as TestBar, TestOrder, bars_with_range, bools, full_orders_dataset, hand_orders_dataset,
+    integers, no_hand_orders, run_node, times_with_gaps, values,
 };
-use achart_core::Timestamp;
+use achart_core::{Dataset, Timestamp};
 use alloc::string::String;
 use alloc::vec::Vec;
 use alloc::{format, vec};
@@ -165,8 +165,7 @@ fn run_step(
             }
         }
     }
-    assert!(news.hand.is_empty());
-    news.strategy
+    news.strategy.into_iter().chain(news.hand).collect()
 }
 
 fn check_step(account: &Account, told: &[Fill], step: &Step, way: Way, label: &str) {
@@ -213,20 +212,25 @@ fn check_step(account: &Account, told: &[Fill], step: &Step, way: Way, label: &s
     );
 }
 
-/// Every row of `case`, as the orders dataset has them.
-fn rows_of(case: &Case, way: Way) -> Vec<TestOrder> {
-    let steps = (0..).zip(case.steps);
-    steps
-        .flat_map(|(index, step)| step.rows.iter().map(move |&row| way.row(index, row)))
-        .collect()
+/// Every row of `case`, as both orders datasets have them.
+fn rows_of(case: &Case, way: Way) -> BySource<Dataset> {
+    let all = |rows_in: fn(&Step) -> &'static [Row]| -> Vec<TestOrder> {
+        let steps = (0..).zip(case.steps);
+        let rows =
+            steps.flat_map(|(index, step)| rows_in(step).iter().map(move |&row| (index, row)));
+        rows.map(|(index, row)| way.row(index, row)).collect()
+    };
+    BySource {
+        strategy: full_orders_dataset(&all(|step| step.rows)),
+        hand: hand_orders_dataset(&all(|step| step.by_hand)),
+    }
 }
 
 fn run_case(case: &Case, way: Way) {
-    let dataset = full_orders_dataset(&rows_of(case, way));
-    let hand = no_hand_orders();
+    let rows = rows_of(case, way);
     let orders = BySource {
-        strategy: Orders::read(&dataset, Source::Strategy).unwrap(),
-        hand: Orders::read(&hand, Source::Hand).unwrap(),
+        strategy: Orders::read(&rows.strategy, Source::Strategy).unwrap(),
+        hand: Orders::read(&rows.hand, Source::Hand).unwrap(),
     };
     let mut account = Account::default();
     for (index, step) in (0..).zip(case.steps) {
@@ -260,13 +264,12 @@ fn the_broker_gives_what_the_table_says_of_whole_bars() {
             });
         let bars: Vec<TestBar> = bars.collect();
         assert_eq!(bars.len(), case.steps.len(), "{}: whole bars", case.name);
-        let inputs = [
-            &bars_with_range(&bars),
-            &full_orders_dataset(&rows_of(case, Way::Up)),
-            &no_hand_orders(),
-        ];
+        let rows = rows_of(case, Way::Up);
+        let inputs = [&bars_with_range(&bars), &rows.strategy, &rows.hand];
         let outputs = run_node(&mut BacktestBroker::new(), &inputs);
-        let prices = values(&outputs[0], "price").into_iter().flatten();
+        let of_hand = values(&outputs[2], "price");
+        let prices = values(&outputs[0], "price").into_iter().chain(of_hand);
+        let prices = prices.flatten();
         let expected = case.steps.iter().flat_map(|step| step.fills);
         assert_eq!(
             prices.collect::<Vec<_>>(),

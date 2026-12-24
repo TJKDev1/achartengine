@@ -438,3 +438,76 @@ fn a_replacement_counts_what_filled_of_every_order_it_goes_back_to() {
     told.follow(&third, 9);
     assert_eq!(told.open(), [(7, 4.0)]);
 }
+
+/// The stop that the book made for the order placed at `time`.
+fn stop_of(told: &Told, time: i64) -> WorkingOrder {
+    let mut open = told.book.open_orders().into_iter();
+    open.find(|order| order.is_stop() && order.name.time.0 == time)
+        .unwrap()
+}
+
+#[test]
+fn a_moved_stop_counts_what_the_old_one_grew_by_since_the_row() {
+    let mut told = Told::default();
+    let entry = told.place(with_stop(order(1, 10.0)));
+    told.fill(entry, 3.0, 5);
+    told.fill(entry, 2.0, 6);
+    let old = stop_of(&told, 1).name;
+    // The user saw 3 when they moved the stop at 6, and 5 are held by now.
+    let new = OrderRequest {
+        name: OrderName {
+            time: Timestamp(6),
+            ..old
+        },
+        stop: Some(97.0),
+        ..closing(6, -3.0)
+    };
+    told.follow(&Instruction::Replace { old, new }, 7);
+    assert_eq!(
+        told.open(),
+        [(1, 5.0), (6, -5.0)],
+        "none is left without it"
+    );
+}
+
+#[test]
+fn a_rewind_takes_back_what_stops_and_targets_did() {
+    let mut told = Told::default();
+    let both = Exits {
+        stop_loss: Some(95.0),
+        take_profit: Some(105.0),
+    };
+    let entry = told.place(OrderRequest {
+        exits: both,
+        ..order(1, 10.0)
+    });
+    told.fill(entry, 4.0, 5);
+    let (mark, open) = (told.book.mark(), told.open());
+    assert_eq!(open, [(1, 6.0), (1, -4.0), (1, -4.0)]);
+    let steps = |told: &mut Told| {
+        told.rows();
+        told.fill(entry, 2.0, 6);
+        let old = stop_of(told, 1).name;
+        let new = OrderRequest {
+            name: OrderName {
+                time: Timestamp(6),
+                ..old
+            },
+            stop: Some(97.0),
+            ..closing(6, -4.0)
+        };
+        told.follow(&Instruction::Replace { old, new }, 7);
+        let mut seqs = Vec::new();
+        let is_moved = |order: &WorkingOrder| order.is_stop();
+        told.book.put_in_trading_order(is_moved, &mut seqs);
+        told.fill(seqs[0], -1.0, 8);
+        told.fill(entry, 4.0, 9);
+        (told.rows(), told.open(), told.book.position().to_bits())
+    };
+    let first = steps(&mut told);
+    assert_eq!(first.1, [(1, -9.0), (6, -9.0)]);
+    told.book.rewind_to(mark);
+    assert_eq!(told.open(), open);
+    assert_eq!(stop_of(&told, 1).stop, Some(95.0));
+    assert_eq!(steps(&mut told), first, "it goes the same way again");
+}

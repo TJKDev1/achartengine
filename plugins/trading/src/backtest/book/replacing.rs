@@ -85,16 +85,17 @@ impl Book {
             return Err(Misfit::NothingLeft);
         }
         new.quantity = left;
+        // An opening order's claim is that of the stop and the target it made.
+        let own = old.closes.then_some(old.roots.claim);
         // Two stops on one claim would leave open which of them grows with later fills.
         let mut others = self.working.iter().filter(|&(&other, _)| other != seq);
         let has_other_stop = others.any(|(_, other)| {
-            other.is_stop() && other.roots.claim == old.roots.claim && !other.is_over(time)
+            other.is_stop() && Some(other.roots.claim) == own && !other.is_over(time)
         });
         if (new.is_stop() && has_other_stop) || !self.may_have_its_exits(&new) {
             return Err(Misfit::Invalid);
         }
-        self.cut_to_free(new, Some(old.roots.claim), time)
-            .ok_or(Misfit::NothingFree)
+        self.cut_to_free(new, own, time).ok_or(Misfit::NothingFree)
     }
 
     /// How much has filled, at or after `time`, of the orders in the row of replacements that began

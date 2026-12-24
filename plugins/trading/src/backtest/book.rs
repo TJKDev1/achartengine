@@ -413,11 +413,12 @@ impl Book {
             return;
         };
         let claim = order.roots.claim;
-        let claimed = if order.closes {
-            self.claims(time).get(&claim).copied()
-        } else {
-            None
-        };
+        let resting = self
+            .claims(time)
+            .get(&claim)
+            .map_or(0.0, |claim| claim.size);
+        // An order that ends at once claims nothing, but what is left of it stays too.
+        let claimed = resting.max(order.quantity.abs());
         let rest = order.after_fill(trade.quantity);
         if let Some(rest) = rest {
             self.put(seq, rest);
@@ -438,10 +439,11 @@ impl Book {
         self.largest = largest.max(before.abs()).max(self.position.abs());
         let remaining = rest.map_or(0.0, |rest| rest.quantity);
         news.tell(Fill::filled(time, order.name, trade, remaining));
-        if let Some(claimed) = claimed {
-            let size = claimed.size - trade.quantity.abs();
+        if order.closes {
+            let size = claimed - trade.quantity.abs();
             let end = End::PartnerFilled;
-            self.cut_claim(claim, Cut { size, end }, time, news);
+            let shares = |other: &WorkingOrder| other.roots.claim == claim;
+            self.cut_each(shares, Cut { size, end }, time, news);
         }
         let changed_side = before.is_sign_positive() != self.position.is_sign_positive();
         let is_smaller = self.position.abs() < before.abs();
@@ -487,7 +489,9 @@ impl Book {
                 size: size - excess,
                 end,
             };
-            self.cut_claim(claim, left, time, news);
+            let rests =
+                |order: &WorkingOrder| order.roots.claim == claim && order.claims_position(time);
+            self.cut_each(rests, left, time, news);
             excess -= size;
         }
         let working = self.working.iter();
@@ -501,11 +505,17 @@ impl Book {
         }
     }
 
-    /// Cuts each closing order on `claim`.
-    fn cut_claim(&mut self, claim: ClaimId, cut: Cut, time: Timestamp, news: &mut News) {
+    /// Cuts each closing order that `is_meant`.
+    fn cut_each(
+        &mut self,
+        is_meant: impl Fn(&WorkingOrder) -> bool,
+        cut: Cut,
+        time: Timestamp,
+        news: &mut News,
+    ) {
         let working = self.working.iter();
         let orders: Vec<usize> = working
-            .filter(|(_, order)| order.closes && order.roots.claim == claim)
+            .filter(|(_, order)| order.closes && is_meant(order))
             .map(|(&seq, _)| seq)
             .collect();
         for seq in orders {
@@ -538,5 +548,7 @@ impl Book {
     }
 }
 
+#[cfg(test)]
+mod random_tests;
 #[cfg(test)]
 mod tests;

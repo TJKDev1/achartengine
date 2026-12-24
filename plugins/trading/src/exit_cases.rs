@@ -44,9 +44,14 @@ pub(crate) struct Case {
 /// Rows, then one bar, and what the broker says after it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Step {
+    /// What the strategy asks for.
     pub(crate) rows: &'static [Row],
+    /// What the user asks for by hand, taken in after the strategy's rows. Where a case has both,
+    /// their orders have different ids.
+    pub(crate) by_hand: &'static [Row],
     pub(crate) then: Then,
-    /// The fills, in the order they happened.
+    /// The fills, in the order they happened. Here and in `ended`, those of the strategy's orders
+    /// come before those of orders by hand.
     pub(crate) fills: &'static [Part],
     /// The orders that ended without filling whole, and why, in the order they did.
     pub(crate) ended: &'static [(Name, Why)],
@@ -299,6 +304,7 @@ const fn plain_rests(name: Name, size: f64, limit: f64) -> Resting {
 /// A step in which nothing happens and nothing is there.
 const NOTHING: Step = Step {
     rows: &[],
+    by_hand: &[],
     then: QUIET,
     fills: &[],
     ended: &[],
@@ -1427,6 +1433,15 @@ const CANCELS: &[Case] = &[
     ),
 ];
 
+/// The strategy buys 5 and the user buys 5 by hand.
+const EACH_BOUGHT: Step = Step {
+    rows: &[Row::Place(1, market(5.0))],
+    by_hand: &[Row::Place(2, market(5.0))],
+    fills: &[part(name(0, 1), 5.0, 100.0), part(name(0, 2), 5.0, 100.0)],
+    position: 10.0,
+    ..NOTHING
+};
+
 /// Positions closed by something else than their exits.
 const CLOSES: &[Case] = &[
     case(
@@ -1632,6 +1647,54 @@ const CLOSES: &[Case] = &[
                 fills: &[part(name(1, 0), -2.0, 100.0)],
                 ended: &[(STOP, Why::NothingLeft), (TARGET, Why::NothingLeft)],
                 then: FALLS,
+                ..NOTHING
+            },
+        ],
+    ),
+    case(
+        "a sale by hand ends the user's own stop, and not a strategy's limit order",
+        &[
+            EACH_BOUGHT,
+            Step {
+                rows: &[Row::Place(1, closing_limit(-5.0, 105.0))],
+                by_hand: &[Row::Place(2, closing_stop(-5.0, 95.0))],
+                fills: &[],
+                resting: &[
+                    plain_rests(name(1, 1), -5.0, 105.0),
+                    stop_rests(name(1, 2), -5.0, 95.0, 1),
+                ],
+                ..EACH_BOUGHT
+            },
+            Step {
+                by_hand: &[Row::Place(3, closing_market(-5.0))],
+                fills: &[part(name(2, 3), -5.0, 100.0)],
+                ended: &[(name(1, 2), Why::NothingLeft)],
+                resting: &[plain_rests(name(1, 1), -5.0, 105.0)],
+                position: 5.0,
+                ..NOTHING
+            },
+        ],
+    ),
+    case(
+        "a strategy's sale ends its own stop, and not the user's limit order",
+        &[
+            EACH_BOUGHT,
+            Step {
+                rows: &[Row::Place(1, closing_stop(-5.0, 95.0))],
+                by_hand: &[Row::Place(2, closing_limit(-5.0, 105.0))],
+                fills: &[],
+                resting: &[
+                    stop_rests(name(1, 1), -5.0, 95.0, 1),
+                    plain_rests(name(1, 2), -5.0, 105.0),
+                ],
+                ..EACH_BOUGHT
+            },
+            Step {
+                rows: &[Row::Place(3, closing_market(-5.0))],
+                fills: &[part(name(2, 3), -5.0, 100.0)],
+                ended: &[(name(1, 1), Why::NothingLeft)],
+                resting: &[plain_rests(name(1, 2), -5.0, 105.0)],
+                position: 5.0,
                 ..NOTHING
             },
         ],
@@ -1963,6 +2026,7 @@ const PARTS: &[Case] = &[
                     stop_rests(name(2, stop_id(0, 1)), -1.0, 96.0, 0),
                 ],
                 position: 1.0,
+                ..NOTHING
             },
             Step {
                 then: Then::Fills(&[part(TARGET, -1.0, 103.0)]),
@@ -2003,6 +2067,7 @@ const PARTS: &[Case] = &[
                     stop_rests(name(2, stop_id(0, 1)), -1.0, 90.0, 2),
                 ],
                 position: 1.5,
+                ..NOTHING
             },
         ],
     ),
@@ -2064,6 +2129,38 @@ const PARTS: &[Case] = &[
                     limit_rests(name(2, stop_id(0, 1)), -0.5, 103.0, 0),
                 ],
                 position: 2.0,
+                ..NOTHING
+            },
+        ],
+    ),
+    case_for(
+        Scope::Parts,
+        "a sale at the market that fills in parts goes on beside a smaller stop",
+        &[
+            BOUGHT,
+            Step {
+                rows: &[Row::Replace(STOP, closing_stop(-0.5, 95.0))],
+                ended: &[(STOP, Why::Replaced)],
+                resting: &[
+                    target_rests(TARGET, -2.0, 105.0, 0),
+                    stop_rests(MOVED_STOP, -0.5, 95.0, 0),
+                ],
+                ..HELD
+            },
+            Step {
+                rows: &[Row::Replace(TARGET, closing_market(-2.0))],
+                then: Then::Fills(&[part(name(2, target_id(0, 1)), -1.0, 100.0)]),
+                fills: &[part(name(2, target_id(0, 1)), -1.0, 100.0)],
+                ended: &[(TARGET, Why::Replaced)],
+                resting: &[
+                    stop_rests(MOVED_STOP, -0.5, 95.0, 0),
+                    Resting {
+                        limit: None,
+                        ..limit_rests(name(2, target_id(0, 1)), -1.0, 0.0, 0)
+                    },
+                ],
+                position: 1.0,
+                ..NOTHING
             },
         ],
     ),
