@@ -253,15 +253,17 @@ paper. Nothing turns it off for a live order.
 stops, since they protect the positions, and any order that the broker can't tell from a stop. **Stops
 too** takes both. Its screen names each of them, and confirming takes only those it shows.
 
-An order may be on its way at the moment of the press. If it isn't a stop, or the user picked Stops
-too:
+An order may be on its way at the moment of the press. Cancel all takes it too, but a stop only once
+the user confirmed it on the screen of Stops too:
 
-- one that is set aside isn't placed again;
-- one that is confirmed or past its gate, and not sent yet, isn't sent;
-- of a replacement, neither the old order nor the new one is left.
+- An order that is set aside isn't placed again.
+- One that is confirmed or past its gate, and not sent yet, isn't sent.
+- Of a replacement, neither the old order nor the new one is left. If the old one is a stop and the new
+  one isn't, the stop is kept, or placed again if it was already cancelled.
 
-The broker saves this before it cancels, so a restart doesn't place such an order either. A stop that
-is kept is placed again, or replaced, as if nothing had been pressed.
+A stop that is kept is placed again, or replaced, as if nothing had been pressed. The broker saves what
+it is about to cancel, so a restart doesn't place such an order either. If it can't save that, it
+cancels anyway, and the host says that a restart may place the order again.
 
 Cancel all disarms nothing, so if a strategy is armed, the host says that it may place its orders
 again. An order counts as cancelled once the broker says that it has ended. The host names each order

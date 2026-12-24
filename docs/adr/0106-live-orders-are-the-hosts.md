@@ -278,25 +278,31 @@ A cancel needs no price. The host finds the client id in its record, or the id t
 for an order it didn't place. [ADR 0105](0105-orders-placed-by-hand.md#cancelling-changing-and-closing)
 says what the user can cancel, and what **Cancel all** and **Stops too** take.
 
-**What a cancel can send.** The `Exchange` marks its cancel endpoints and the one field that holds
-order ids. For a cancel the host refuses any other endpoint or field, and an id that isn't one order's
-own. So it never uses an exchange's way to cancel everything, a group or a tag, or a timer that
-cancels later. If cancelling one order also ends another, the host treats both as chosen, and asks
-first if either is a stop.
+**What a cancel can send.** The `Exchange` marks its cancel endpoints and the fields that hold the
+exchange's order id and the client id. Besides what signing needs, a cancel holds only those, and an id
+has to be one order's own. So the host never uses an exchange's way to cancel everything, a group or a
+tag, or a timer that cancels later.
+
+**When a cancel ends two orders.** A stop attached to an order of which nothing has filled protects
+nothing yet, so it goes with that order, without a screen. If cancelling an order would end any other
+stop, the host treats both as chosen and asks first. Cancel all without Stops too keeps such an order
+and names it.
 
 **When it is done.** An order counts as cancelled once the exchange says that it has ended. Until then
 the host lists it as one that may still be there. Cancel all also takes orders whose outcome is
-unknown: the host cancels them by client id, and again when one shows up, until the outcome is known.
-After it cancelled a partly filled order, the host checks that the part that filled has its stop, and
-places it if not.
+unknown, a stop only if the user confirmed it under Stops too. The host knows from its record which are
+stops. It cancels the order by client id, and again when it shows up, until the outcome is known.
+
+After it cancelled a partly filled order, the host checks that the part that filled has its stop. It
+places the stop if it is missing, unless the order had none or the user cancelled it.
 
 **Whose orders.** Cancel all takes every order in the account's market that isn't a stop, also those of
 other programs. It says how many orders the key has resting in other markets.
 
 **While the app is locked,** the only thing the user can start that reaches the exchange is a cancel:
-of one order, or Cancel all, with or without Stops too. A cancel can't spend money or place an order. A
-strategy and the host go on cancelling as if the app weren't locked. For the user's cancels these rules
-hold then:
+of one order, or Cancel all, with or without Stops too. A cancel can't spend money or open a
+position. A strategy and the host go on cancelling as if the app weren't locked. For the user's cancels
+these rules hold then:
 
 - **Only a cancel.** A replacement, a moved line and a close need the app unlocked.
 - **Only on the host's own controls,** by a press or a key. A panel's request is refused, and commands,
@@ -306,7 +312,8 @@ hold then:
 - **Nothing else opens.** The screens show the orders and positions of the account whose orders are
   cancelled. They lead to no setting, trading key, limit or arming, and don't unlock the app.
 - **The panic button works too.** It cancels opening orders and disarms, and disarming sends nothing to
-  the exchange.
+  the exchange. Locked or not, it treats opening orders that are on their way or unknown as Cancel all
+  does.
 - **The host reports it afterwards.** Once the app is unlocked, it lists what the user cancelled while
   it was locked and each position without a stop, until the user dismisses the list. The list is in the
   account's record, so a restart doesn't lose it.
