@@ -467,6 +467,48 @@ fn move_at_5(told: &mut Told, time: i64) {
 }
 
 #[test]
+fn an_order_that_was_over_can_be_replaced_once() {
+    let mut told = Told::default();
+    let held = told.place(order(1, 5.0));
+    told.fill(held, 5.0, 1);
+    let sale = told.place(closing(2, -5.0));
+    told.book
+        .end(sale, Reason::Expired, Timestamp(5), &mut told.news);
+    let first = Instruction::Replace {
+        old: order(2, 1.0).name,
+        new: closing(4, -4.0),
+    };
+    told.follow(&first, 6);
+    told.rows();
+    move_at_5(&mut told, 6);
+    assert_eq!(
+        told.reasons(),
+        [(5, Reason::Gone)],
+        "though 1 is still free"
+    );
+    assert_eq!(told.open(), [(4, -4.0)]);
+}
+
+#[test]
+fn an_order_that_was_over_cant_protect_the_next_position() {
+    let mut told = Told::default();
+    let held = told.place(order(1, 5.0));
+    told.fill(held, 5.0, 1);
+    let sale = told.place(closing(2, -1.0));
+    told.book
+        .end(sale, Reason::Expired, Timestamp(5), &mut told.news);
+    let all = told.place(closing(3, -5.0));
+    told.fill(all, -5.0, 5);
+    let next = told.place(order(4, 5.0));
+    told.fill(next, 5.0, 5);
+    told.rows();
+    // The row's time is the last at which it could move the order.
+    move_at_5(&mut told, 6);
+    assert_eq!(told.reasons(), [(5, Reason::Gone)]);
+    assert_eq!(told.open(), []);
+}
+
+#[test]
 fn a_rewind_forgets_which_orders_were_over() {
     let mut told = Told::default();
     let held = told.place(order(1, 5.0));
