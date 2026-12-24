@@ -1,4 +1,4 @@
-use super::InputTranslator;
+use super::{InputTranslator, Pressing};
 use achart_draw::Point;
 use achart_draw::input::{
     Button, Input, Key, KeyEvent, KeyState, Modifiers, NamedKey, PointerAction, PointerEvent,
@@ -6,7 +6,7 @@ use achart_draw::input::{
 };
 use winit::dpi::PhysicalPosition;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
-use winit::keyboard::{self, ModifiersState, NativeKey, SmolStr};
+use winit::keyboard::{self, KeyCode, ModifiersState, NativeKey, PhysicalKey, SmolStr};
 
 const SHIFT_AND_CONTROL: Modifiers = Modifiers {
     shift: true,
@@ -180,7 +180,7 @@ fn key_events_carry_the_key_and_modifiers() {
     ];
     for (winit, key) in cases {
         assert_eq!(
-            translator.key(&winit, &winit, ElementState::Pressed, false),
+            translator.key(&winit, &winit, KeyState::Pressed),
             Input::Key(KeyEvent {
                 key: key.clone(),
                 unmodified: key,
@@ -197,35 +197,98 @@ fn key_events_carry_the_key_without_modifiers() {
     // Shift+1 on a US layout.
     let bang = keyboard::Key::Character(SmolStr::new("!"));
     let one = keyboard::Key::Character(SmolStr::new("1"));
-    let Input::Key(event) = translator().key(&bang, &one, ElementState::Pressed, false) else {
+    let Input::Key(event) = translator().key(&bang, &one, KeyState::Pressed) else {
         panic!("a key event");
     };
     assert_eq!(event.key, Key::Character("!".into()));
     assert_eq!(event.unmodified, Key::Character("1".into()));
 }
 
+/// The states a translator gives for the events `(state, is_repeat, is_synthetic)` of `key`.
+fn states(
+    translator: &mut InputTranslator,
+    key: KeyCode,
+    events: &[(ElementState, bool, bool)],
+) -> Vec<KeyState> {
+    let each = |&(state, is_repeat, is_synthetic): &(ElementState, bool, bool)| {
+        translator.key_state(Pressing {
+            key: PhysicalKey::Code(key),
+            state,
+            is_repeat,
+            is_synthetic,
+        })
+    };
+    events.iter().map(each).collect()
+}
+
 #[test]
 fn held_keys_repeat() {
-    let translator = translator();
-    let escape = keyboard::Key::Named(keyboard::NamedKey::Escape);
-    let cases = [
-        (ElementState::Pressed, false, KeyState::Pressed),
-        (ElementState::Pressed, true, KeyState::Repeated),
-        (ElementState::Released, false, KeyState::Released),
-        (ElementState::Released, true, KeyState::Released),
+    use ElementState::{Pressed, Released};
+    let events = [
+        (Pressed, false, false),
+        (Pressed, true, false),
+        (Released, false, false),
+        (Released, true, false),
+        (Pressed, false, false),
     ];
-    for (winit, repeat, state) in cases {
-        assert_eq!(
-            translator.key(&escape, &escape, winit, repeat),
-            Input::Key(KeyEvent {
-                key: Key::Named(NamedKey::Escape),
-                unmodified: Key::Named(NamedKey::Escape),
-                state,
-                modifiers: SHIFT_AND_CONTROL,
-            }),
-            "{winit:?}, repeat {repeat}"
-        );
-    }
+    assert_eq!(
+        states(&mut translator(), KeyCode::Escape, &events),
+        [
+            KeyState::Pressed,
+            KeyState::Repeated,
+            KeyState::Released,
+            KeyState::Released,
+            KeyState::Pressed,
+        ]
+    );
+    let escape = keyboard::Key::Named(keyboard::NamedKey::Escape);
+    assert_eq!(
+        translator().key(&escape, &escape, KeyState::Repeated),
+        Input::Key(KeyEvent {
+            key: Key::Named(NamedKey::Escape),
+            unmodified: Key::Named(NamedKey::Escape),
+            state: KeyState::Repeated,
+            modifiers: SHIFT_AND_CONTROL,
+        })
+    );
+}
+
+#[test]
+fn a_key_held_while_the_window_gets_the_focus_is_no_press_until_it_comes_up() {
+    use ElementState::{Pressed, Released};
+    let mut translator = translator();
+    let events = [
+        (Pressed, false, true),
+        // X11 goes on without the mark, and Windows with repeats.
+        (Pressed, false, false),
+        (Pressed, true, false),
+        (Released, false, false),
+        (Pressed, false, false),
+    ];
+    assert_eq!(
+        states(&mut translator, KeyCode::Enter, &events),
+        [
+            KeyState::Repeated,
+            KeyState::Repeated,
+            KeyState::Repeated,
+            KeyState::Released,
+            KeyState::Pressed,
+        ]
+    );
+    // Another key is pressed all the same while one is held over.
+    let held = [(Pressed, false, true)];
+    states(&mut translator, KeyCode::Enter, &held);
+    let press = [(Pressed, false, false)];
+    assert_eq!(
+        states(&mut translator, KeyCode::Space, &press),
+        [KeyState::Pressed]
+    );
+    // The window loses the focus, for which winit makes a release up, and gets it again.
+    let again = [(Released, false, true), (Pressed, false, true)];
+    assert_eq!(
+        states(&mut translator, KeyCode::Enter, &again),
+        [KeyState::Released, KeyState::Repeated]
+    );
 }
 
 #[test]
