@@ -245,13 +245,8 @@ impl Host {
         let mut moving = vec![open.chart];
         moving.extend(open.linked);
         match open.source {
-            Some(source)
-                if self.graph.owner(source) != Some(Owner::Chart(open.chart))
-                    || self.is_drawn_elsewhere(source, &moving) =>
-            {
-                self.open_apart((open, source), &moving, values, charts)
-            }
-            Some(_) | None => self.open_on_source(open, values, charts),
+            Some(source) => self.open_apart((open, source), &moving, values, charts),
+            None => self.open_on_source(open, values, charts),
         }
     }
 
