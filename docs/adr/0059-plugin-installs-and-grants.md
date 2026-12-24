@@ -219,8 +219,10 @@ from and its version, why the host stopped it, what it may do and what else it a
 log. Remove, Restore and Review are on it, and the question about removing a bundled plugin opens
 there. For an installed plugin that others need, the app asks with `confirm_removal`, as from the
 list. An installed row in the list is now one line, with its tags: "Stopped", "Asks for more", "Not
-reviewed", "Paper only", "Network" or "Doesn't load". The row of a stopped one says why in its id's
-place.
+reviewed", "Paper only", "Network" or "Doesn't load". The row of a stopped one says why before its
+id. The id stays, or a plugin that calls itself "Candles" could stop on purpose to hide
+it. Rows are as tall as those of the bundled plugins, so the areas of two rows never overlap and
+the marked row is the one a click acts on.
 
 **The page explains no permission.** It names what the plugin may do and the servers, keys and
 topics that covers, with "(this computer)" beside a local server. The permission prompt keeps its
@@ -229,11 +231,13 @@ explanations, since the user decides there.
 **A name breaks so that no line reads as another.** Broken anywhere, `shop.example.com` could leave
 `example.com` on a line of its own, and a plugin picks the names it asks for. A server's name or an
 id breaks before a dot, and its next line starts further in. A part between two dots that is wider
-than a line breaks after a hyphen, or anywhere, with "…" at the start of the next line. The prompt
-does the same.
+than a line breaks after a hyphen, or anywhere. A line that a name goes on after ends with "…",
+since `api.kraken.com` could otherwise stand alone above the rest of a longer name, and a line that
+starts inside a part starts with "…" too. The prompt does the same.
 
 **An installed plugin can have a bundled one's id.** Its page is its own, and Remove there removes
-the installed one. Logs and stops go by id, so the manager shows neither for the installed one.
+the installed one. It has no Review, since the plugin that runs under that id is the bundled one.
+Logs and stops go by id, so the manager shows neither for the installed one.
 
 **What the plugin says about itself is marked as its own.** The author and the summary come from the
 manifest ([ADR 0012](0012-plugin-manifest.md)), and nobody has checked them. They stand behind a bar
@@ -241,8 +245,8 @@ under the label "Plugin says", and the bar has a least width, since a theme can 
 rows no mark. The label and the words are one row of the panel, which draws a row
 whole or not at all, so no scroll position shows the words without the label. Their characters
 follow the rule for a display name, so a claim has no line break in it. Marks can still stack on a
-letter past its line, so each row with a plugin's words, and each line of the log, draws nothing
-outside itself. A bundled plugin has no
+letter past its line, so each text that a plugin wrote draws nothing outside its own place and
+covers none of the app's words. A bundled plugin has no
 such block, since the app vouches for it: its page says "Built in".
 
 **The log** is a box that scrolls on its own and starts at the newest line. The host's lines are

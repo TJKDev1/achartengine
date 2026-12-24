@@ -240,9 +240,12 @@ impl Hovered {
 /// What the user asked the manager for, which the app carries out.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ManagerRequest {
-    /// Show the permission prompt for this plugin, to review what it may do.
+    /// Show the permission prompt for this installed plugin, to review what it may do. The manager
+    /// never asks it for an installed plugin with the id of a bundled one, which is the one that
+    /// runs under that id.
     Review(String),
-    /// Remove this plugin, with [`PluginFolder::remove`](crate::PluginFolder::remove).
+    /// Remove this installed plugin, with [`PluginFolder::remove`](crate::PluginFolder::remove),
+    /// even if a bundled plugin has the same id.
     Remove(String),
     /// Remove this plugin although others need it, with
     /// [`PluginFolder::remove_anyway`](crate::PluginFolder::remove_anyway).

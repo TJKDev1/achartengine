@@ -348,7 +348,10 @@ impl PluginManager {
             Some(PluginRow::Bundled(row)) => {
                 draw_bundled(&mut panel, row, stopped, self.confirming.as_ref());
             }
-            Some(PluginRow::Installed(row)) => draw_installed(&mut panel, row, stopped),
+            Some(PluginRow::Installed(row)) => {
+                let is_copy = self.bundled.iter().any(|bundled| bundled.id == row.id);
+                draw_installed(&mut panel, row, (stopped, is_copy));
+            }
             None => {}
         }
         if let Some(log) = &page.log {
@@ -398,7 +401,13 @@ fn draw_bundled(
     draw_permissions(panel, &granted);
 }
 
-fn draw_installed(panel: &mut Panel<'_>, row: &ManagerRow, stopped: Option<StopReason>) {
+/// The page of an installed plugin that the host stopped if `stopped`. If it `is_copy`, a bundled
+/// plugin has its id and runs under it.
+fn draw_installed(
+    panel: &mut Panel<'_>,
+    row: &ManagerRow,
+    (stopped, is_copy): (Option<StopReason>, bool),
+) {
     let about = |name, origin| About {
         name,
         origin,
@@ -423,11 +432,12 @@ fn draw_installed(panel: &mut Panel<'_>, row: &ManagerRow, stopped: Option<StopR
     panel.id(&row.id);
     draw_stop(panel, stopped);
     draw_claims(panel, author.as_deref(), summary.as_deref());
-    draw_installed_permissions(panel, &row.state);
+    draw_installed_permissions(panel, &row.state, is_copy);
 }
 
-/// What an installed plugin in `state` may do and what it asks for, with Review.
-fn draw_installed_permissions(panel: &mut Panel<'_>, state: &RowState) {
+/// What an installed plugin in `state` may do and what it asks for, with Review unless it
+/// `is_copy`: a review would change what the bundled plugin with its id may do.
+fn draw_installed_permissions(panel: &mut Panel<'_>, state: &RowState, is_copy: bool) {
     let RowState::Ready {
         granted,
         newly_asked,
@@ -445,7 +455,7 @@ fn draw_installed_permissions(panel: &mut Panel<'_>, state: &RowState) {
         ButtonKind::Secondary
     };
     let review = (REVIEW, "Review…", kind);
-    let can_review = asks || !granted.is_empty();
+    let can_review = !is_copy && (asks || !granted.is_empty());
     panel.section_with_button("Permissions", can_review.then_some(review));
     if asks {
         let title = if *decided {

@@ -11,7 +11,7 @@ use achart_view::ControlId;
 use super::decor::{Band, Toast};
 use super::{
     ButtonSpec, CardFooter, Edges, Footer, Laid, MAX_CARD_WIDTH, Panel, Span, Tree, button_row,
-    clipped, moved, row, translated,
+    moved, row, translated,
 };
 use crate::LogicalSize;
 use crate::trust::mark::TrustMark;
@@ -162,14 +162,34 @@ impl<'t> Panel<'t> {
             self.push_row(laid, left);
             return;
         }
-        let missing = (self.button_height() - laid.height).max(0.0);
-        let mut laid = moved(laid, 0.0, missing / 2.0);
-        laid.height += missing;
+        let mut laid = self.as_tall_as_a_button(laid);
         if let Some(icon) = icon {
             let drawn = self.lay(&Widget::icon(icon, TextStyle::Muted), left, &[]);
             let top = self.icon_top(&laid.commands);
             laid.commands.extend(translated(drawn.commands, -left, top));
         }
+        self.push_list_row(laid, left);
+    }
+
+    /// Adds `tree` as [`card_row`](Self::card_row) does, for a row with words that a plugin wrote,
+    /// which each stay in their line as in [`clipped_row`](Self::clipped_row).
+    pub(crate) fn clipped_card_row(&mut self, tree: &Tree, ids: &[ControlId]) {
+        let left = self.row_left();
+        let laid = self.lay(tree, (self.width - left).max(0.0), ids);
+        let laid = self.as_tall_as_a_button(self.with_texts_clipped(laid));
+        self.push_list_row(laid, left);
+    }
+
+    /// `laid` at least as tall as a button, with what it draws centred.
+    fn as_tall_as_a_button(&self, laid: Laid) -> Laid {
+        let missing = (self.button_height() - laid.height).max(0.0);
+        let mut laid = moved(laid, 0.0, missing / 2.0);
+        laid.height += missing;
+        laid
+    }
+
+    /// Adds `laid` as a list's row, with the space above and below it.
+    fn push_list_row(&mut self, laid: Laid, left: f32) {
         let pad = self.row_pad();
         self.next += pad;
         self.push_row(laid, left);
@@ -220,9 +240,8 @@ impl<'t> Panel<'t> {
             }
             None => (None, Vec::new()),
         };
-        let first = self.rows.len();
         self.section_with(title, actions, &ids);
-        self.make_button_tall(first);
+        self.make_button_tall();
     }
 
     fn section_with(&mut self, title: &str, right: Option<Tree>, ids: &[ControlId]) {
@@ -235,17 +254,15 @@ impl<'t> Panel<'t> {
         self.row_with(&row(Gap::Medium, children), 0.0, ids);
     }
 
-    /// Makes row `index`, the last one, at least as tall as a button, with its text centred.
-    fn make_button_tall(&mut self, index: usize) {
-        let least = self.button_height();
-        let Some(title) = self.rows.get_mut(index) else {
+    /// Makes the last row at least as tall as a button, with its text centred.
+    fn make_button_tall(&mut self) {
+        let Some(mut title) = self.rows.pop() else {
             return;
         };
-        let missing = (least - title.laid.height).max(0.0);
-        let laid = std::mem::take(&mut title.laid);
-        title.laid = moved(laid, 0.0, missing / 2.0);
-        title.laid.height += missing;
-        self.next += missing;
+        let before = title.laid.height;
+        title.laid = self.as_tall_as_a_button(title.laid);
+        self.next += title.laid.height - before;
+        self.rows.push(title);
     }
 
     /// Leaves out the footer while all of the column fits the card.
@@ -503,12 +520,51 @@ impl<'t> Panel<'t> {
     }
 
     /// Adds `tree`, a row with words that a plugin wrote. Marks can stack on a letter past the
-    /// line's top and bottom, so the row draws nothing outside itself.
+    /// line's top and bottom, so each text draws nothing outside its own line, where it could cover
+    /// the app's words.
     pub(crate) fn clipped_row(&mut self, tree: &Tree, ids: &[ControlId]) {
         let left = self.row_left();
         let width = (self.width - left).max(0.0);
         let laid = self.lay(tree, width, ids);
-        self.push_row(moved(clipped(laid, width), left, 0.0), 0.0);
+        let laid = self.with_texts_clipped(laid);
+        self.push_row(moved(laid, left, 0.0), 0.0);
+    }
+
+    /// `laid` with each text clipped to its line, as wide as the text and a small space at its
+    /// sides for a letter that leans out.
+    fn with_texts_clipped(&self, mut laid: Laid) -> Laid {
+        let side = self.theme.length(LengthToken::SmallSpace) / 2.0;
+        for command in &mut laid.commands {
+            let Command::Text {
+                origin,
+                content,
+                size,
+                font,
+                weight,
+                ..
+            } = &*command
+            else {
+                continue;
+            };
+            let metrics = self.measure.measure(&Run {
+                content,
+                size: self.theme.pixels(*size),
+                font: font.clone(),
+                weight: *weight,
+            });
+            let rect = Rect {
+                x: origin.x - side,
+                y: origin.y - metrics.ascent,
+                width: metrics.advance + 2.0 * side,
+                height: metrics.height(),
+            };
+            *command = Command::Clip {
+                offset: Point::new(0.0, 0.0),
+                rect,
+                commands: vec![command.clone()],
+            };
+        }
+        laid
     }
 
     /// How tall `tree`, whose controls are `ids`, is as a row, or `None` if it is too wide for the

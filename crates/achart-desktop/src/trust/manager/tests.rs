@@ -10,7 +10,7 @@ use achart_draw::theme::{ColorToken, Mode, Theme};
 use achart_draw::{Color, Command, Oklch, Point};
 use achart_host::manifest::{Orders, Permission};
 use achart_host::{Dependent, Needed, VersionRange};
-use achart_view::ControlId;
+use achart_view::{ControlId, Shape, Target};
 
 use super::super::describe::describe_briefly;
 use super::super::layout::tests::{
@@ -797,6 +797,45 @@ fn an_installed_rows_remove_is_quiet_until_the_pointer_is_over_the_row() {
     let hovered = manager.draw(&theme, window(), measure());
     assert_eq!(muted(&hovered), [true, false, true, true]);
     assert_eq!(center_of(&hovered, remove), center_of(&plain, remove));
+}
+
+#[test]
+fn the_marked_row_is_the_one_a_click_acts_on() {
+    let rows = ["app.candles", "app.line"].map(|id| bundled(id, &[], false));
+    let manager = four_rows().with_bundled(rows.into());
+    for width in [800, 330] {
+        let size = LogicalSize::new(width, 900);
+        let screen = manager.draw(&Theme::default(), size, measure());
+        assert_eq!(screen.items.len(), 6, "{width}");
+        for pair in screen.items.windows(2) {
+            let (above, below) = (pair[0].1, pair[1].1);
+            assert!(
+                above.y + above.height <= below.y + 0.01,
+                "{width}: {above:?} {below:?}"
+            );
+        }
+        for control in &screen.controls {
+            let (Shape::Rect(rect), Target::Control(id)) = (control.shape, control.target) else {
+                panic!("{control:?}");
+            };
+            if !screen.items.iter().any(|&(item, _)| item == id) {
+                continue;
+            }
+            for y in [rect.y + 0.1, rect.y + rect.height - 0.1] {
+                let point = Point::new(rect.x + 1.0, y);
+                assert_eq!(screen.control_at(point), Some(id), "{width}");
+                assert_eq!(screen.item_at(point), Some(id), "{width}: its own row");
+            }
+        }
+        if width == 800 {
+            let height = |index: usize| screen.items[index].1.height;
+            // The first of the installed ones asks for nothing, so it is on one line.
+            assert!(
+                (height(0) - height(2)).abs() < 0.01,
+                "as tall as a built-in"
+            );
+        }
+    }
 }
 
 #[test]

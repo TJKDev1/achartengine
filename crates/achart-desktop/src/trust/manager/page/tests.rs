@@ -11,7 +11,7 @@ use achart_draw::input::{
 };
 use achart_draw::text::{Measure, Metrics, Run};
 use achart_draw::theme::{ColorToken, Layer, LengthToken, Theme, Token, Value};
-use achart_draw::{Command, Paint, Point, Rect};
+use achart_draw::{Command, Length, Paint, Point, Rect};
 use achart_host::manifest::Permission;
 use achart_host::{LogLevel, Logs, MAX_PLUGIN_LOG_LINES, PluginError, StopRecord};
 
@@ -688,6 +688,31 @@ fn a_log_that_was_scrolled_up_keeps_its_place_while_more_is_logged() {
     );
 }
 
+#[test]
+fn a_log_whose_line_was_dropped_goes_on_at_the_next_one_it_has() {
+    let mut manager = funding();
+    let logs = log_of("kite.funding", 0);
+    let written = logs.written_by("kite.funding");
+    // The app's own lines from long ago, which the log keeps while it drops the plugin's.
+    for _ in 0..12 {
+        written.write(LogLevel::Info, "Started");
+    }
+    for line in 0..40 {
+        written.write_plugin_text(LogLevel::Info, &format!("line {line}"));
+    }
+    assert!(manager.read_log(&logs, &ZoneOffsets::UTC));
+    let place = draw_in(&manager, TALL).log.unwrap();
+    let inside = Point::new(place.rect.x + 9.0, place.rect.y + 9.0);
+    assert!(wheel(&mut manager, inside, 3.0, TALL).redraw);
+    for line in 40..1_500 {
+        written.write_plugin_text(LogLevel::Info, &format!("line {line}"));
+    }
+    assert!(manager.read_log(&logs, &ZoneOffsets::UTC));
+    assert!(shows(&manager, "Started"), "the log still has them");
+    let (_, last) = log_lines(&draw_in(&manager, TALL)).expect("one of the plugin's is in view");
+    assert_eq!(last, 1_500 - MAX_PLUGIN_LOG_LINES, "the oldest there is");
+}
+
 /// Counts the characters it measures.
 struct Counting(std::cell::Cell<usize>);
 
@@ -891,14 +916,24 @@ fn a_stopped_plugin_says_so_in_the_list() {
         .unwrap();
     assert_eq!(
         list[name..name + 4],
-        ["Funding rates", "Ran too long", "Stopped", "Network"],
-        "the reason is in the id's place"
+        [
+            "Funding rates",
+            "Ran too long · kite.funding",
+            "Stopped",
+            "Network"
+        ],
+        "the reason is before the id"
     );
     assert_eq!(ink_of(&manager, "Stopped"), on_panel(ColorToken::DownText));
     drop(record);
     assert!(manager.read_log(&logs, &ZoneOffsets::UTC));
     assert!(!shows(&manager, "Stopped"), "it runs again");
     assert!(shows(&manager, "kite.funding"));
+
+    let mut nameless = PluginManager::new(&[approved(&encoded!(PLAIN))]);
+    let (logs, _record) = stopped_log("test.plain", &error);
+    assert!(nameless.read_log(&logs, &ZoneOffsets::UTC));
+    assert!(shows(&nameless, "test.plain") && shows(&nameless, "Ran too long"));
 
     let (logs, _record) = stopped_log("app.kraken", &error);
     assert!(manager.read_log(&logs, &ZoneOffsets::UTC));
@@ -928,6 +963,11 @@ fn an_installed_plugin_with_a_bundled_ones_id_has_a_page_of_its_own() {
     let (open, _) = row_ids(0);
     assert_eq!(click(&mut manager, open), REDRAWN);
     assert!(shows(&manager, "By Kite Labs"), "{:?}", shown(&manager));
+    assert!(shows(&manager, "Permissions"));
+    assert!(
+        !shows(&manager, "Review…"),
+        "it would review the bundled one"
+    );
     assert!(!manager.read_log(&logs, &ZoneOffsets::UTC));
     assert!(!shows(&manager, "Stopped") && !shows(&manager, "Log"));
     let remove = click(&mut manager, ACT);
@@ -946,25 +986,86 @@ fn an_installed_plugin_with_a_bundled_ones_id_has_a_page_of_its_own() {
     assert_eq!(remove, Some(bundled));
 }
 
-/// Whether each text in `commands` that holds `mark` is in a clip no taller than `most`, or not at
-/// all if `inside` is false.
-fn marks_are_clipped(commands: &[Command], mark: char, most: f32, inside: bool) -> bool {
-    commands.iter().all(|command| match command {
-        Command::Text { content, .. } => inside || !content.contains(mark),
-        Command::Clip { rect, commands, .. } => {
-            marks_are_clipped(commands, mark, most, inside || rect.height <= most)
+/// Adds to `clips` the clip around each text in `commands` that holds `mark`, and to `others` the
+/// place of each line of the others. `by` is how far clips moved them and `clip` the one they are in.
+fn texts_by_mark(
+    commands: &[Command],
+    mark: char,
+    (by, clip): (Point, Option<Rect>),
+    (clips, others): (&mut Vec<Rect>, &mut Vec<(String, Rect)>),
+) {
+    for command in commands {
+        match command {
+            Command::Text {
+                content,
+                origin,
+                size: Length::Pixels(size),
+                font,
+                weight,
+                ..
+            } => {
+                if content.contains(mark) {
+                    clips.push(clip.expect("a text with marks is in a clip"));
+                    continue;
+                }
+                let metrics = measure().measure(&Run {
+                    content,
+                    size: *size,
+                    font: font.clone(),
+                    weight: *weight,
+                });
+                let line = Rect {
+                    x: origin.x + by.x,
+                    y: origin.y + by.y - metrics.ascent,
+                    width: metrics.advance,
+                    height: metrics.height(),
+                };
+                others.push((content.clone(), line));
+            }
+            Command::Clip {
+                offset,
+                rect,
+                commands,
+            } => {
+                let by = Point::new(by.x + offset.x, by.y + offset.y);
+                let clip = Rect {
+                    x: rect.x + by.x,
+                    y: rect.y + by.y,
+                    ..*rect
+                };
+                texts_by_mark(commands, mark, (by, Some(clip)), (clips, others));
+            }
+            Command::Text { .. }
+            | Command::FillRects { .. }
+            | Command::FillTriangles { .. }
+            | Command::Segments { .. }
+            | Command::Polyline { .. }
+            | Command::StrokeRects { .. }
+            | Command::Shadow { .. } => {}
         }
-        Command::FillRects { .. }
-        | Command::FillTriangles { .. }
-        | Command::Segments { .. }
-        | Command::Polyline { .. }
-        | Command::StrokeRects { .. }
-        | Command::Shadow { .. } => true,
-    })
+    }
+}
+
+/// The texts without a mark on `screen` that a text with one could be drawn over, and how many
+/// texts have one.
+fn covered_by_marks(screen: &Screen, mark: char) -> (Vec<String>, usize) {
+    let (mut clips, mut others) = (Vec::new(), Vec::new());
+    let start = (Point::new(0.0, 0.0), None);
+    texts_by_mark(&screen.commands, mark, start, (&mut clips, &mut others));
+    let covers = |a: &Rect, b: &Rect| {
+        let across = a.x + 0.01 < b.x + b.width && b.x + 0.01 < a.x + a.width;
+        across && a.y + 0.01 < b.y + b.height && b.y + 0.01 < a.y + a.height
+    };
+    let covered = others
+        .into_iter()
+        .filter(|(_, line)| clips.iter().any(|clip| covers(clip, line)))
+        .map(|(text, _)| text)
+        .collect();
+    (covered, clips.len())
 }
 
 #[test]
-fn marks_stacked_on_a_letter_stay_in_their_row() {
+fn marks_stacked_on_a_letter_never_reach_the_apps_words() {
     const MARK: char = '\u{301}';
     /// A letter with 20 acute accents on it.
     const STACK: &str = "o\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}\u{301}";
@@ -975,7 +1076,7 @@ fn marks_stacked_on_a_letter_stay_in_their_row() {
     let mut manager = PluginManager::new(&[approved(&encoded!(MARKED))]);
     let list = draw_in(&manager, TALL);
     assert!(texts(&list).concat().contains(MARK));
-    assert!(marks_are_clipped(&list.commands, MARK, 40.0, false));
+    assert_eq!(covered_by_marks(&list, MARK), (Vec::new(), 1));
 
     assert!(manager.show_plugin("kite.funding"));
     let logs = log_of("kite.funding", 1);
@@ -984,7 +1085,8 @@ fn marks_stacked_on_a_letter_stay_in_their_row() {
     assert!(manager.read_log(&logs, &ZoneOffsets::UTC));
     let page = draw_in(&manager, TALL);
     assert_eq!(texts(&page).concat().matches(MARK).count(), 4 * 20);
-    assert!(marks_are_clipped(&page.commands, MARK, 60.0, false));
+    assert!(texts(&page).contains(&"Plugin says"));
+    assert_eq!(covered_by_marks(&page, MARK), (Vec::new(), 4));
 }
 
 #[test]
@@ -1042,7 +1144,7 @@ fn an_id_never_breaks_in_the_middle_of_a_part() {
         .skip_while(|text| !text.starts_with("quantworks"))
         .take(2)
         .collect();
-    assert_eq!(lines.concat(), LONG.id);
+    assert_eq!(lines.concat().replace('…', ""), LONG.id);
     assert!(lines[1].starts_with('.'), "{lines:?}");
 }
 

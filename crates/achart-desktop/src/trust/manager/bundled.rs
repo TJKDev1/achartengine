@@ -302,8 +302,8 @@ fn row_tree(placed: RowLine<'_>, action: Action) -> (Tree, Vec<ControlId>) {
     (tree, ids)
 }
 
-/// The words of the row's tags: Stopped if the host `stopped` the plugin, Required if the app marks it so, and Network if it may reach
-/// the network. A removed row has none.
+/// The words of the row's tags: Stopped if the host `stopped` the plugin, Required if the app marks
+/// it so, and Network if it may reach the network. A removed row has none.
 fn tag_words(row: &BundledRow, stopped: bool) -> Vec<(&'static str, TextStyle)> {
     if row.state == BundledState::Removed {
         return Vec::new();

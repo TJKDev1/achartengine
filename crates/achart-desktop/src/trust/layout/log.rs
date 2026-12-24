@@ -250,8 +250,8 @@ impl Panel<'_> {
         self.measure.measure(&run).advance.ceil()
     }
 
-    /// `row` laid out across the box, as tall as its message and clipped to that, since marks can
-    /// stack on a letter past its line.
+    /// `row` laid out across the box, as tall as its message. The message is clipped to its own
+    /// place, since marks can stack on a letter and cover what the app wrote.
     fn log_row(&mut self, row: &LogRow, columns: Columns) -> Laid {
         let style = if row.from_app {
             TextStyle::SmallStrong
@@ -259,6 +259,7 @@ impl Panel<'_> {
             TextStyle::Code
         };
         let message = self.lay_small(&start_of(&row.message), style, columns.message_width);
+        let message = clipped(message, columns.message_width.max(0.0));
         let time = self.lay_small(&row.time, TextStyle::Code, self.width);
         let word = self.lay_small(row.word, style, self.width);
         let mut commands = Vec::new();
@@ -275,13 +276,12 @@ impl Panel<'_> {
         commands.extend(translated(inked(word.commands, row.ink), columns.word, 0.0));
         let message_commands = inked(message.commands, ColorToken::Text);
         commands.extend(translated(message_commands, columns.message, 0.0));
-        let laid = Laid {
+        Laid {
             commands,
             controls: Vec::new(),
             height: message.height,
             overflows: false,
-        };
-        clipped(laid, self.width)
+        }
     }
 
     fn lay_small(&mut self, text: &str, style: TextStyle, width: f32) -> Laid {
@@ -291,7 +291,7 @@ impl Panel<'_> {
 
 /// The index in `lines` of the line at the bottom edge of a box at `at`, and how much of it is
 /// below that, or `None` if there are no lines. A box whose line the log has dropped is at the
-/// oldest one there is.
+/// next one it still has: the log keeps the app's lines longer than a plugin's.
 fn place_of(lines: &[LogRow], at: Option<LogAt>) -> Option<(usize, f32)> {
     let newest = lines.len().checked_sub(1)?;
     let Some(at) = at else {
@@ -299,7 +299,7 @@ fn place_of(lines: &[LogRow], at: Option<LogAt>) -> Option<(usize, f32)> {
     };
     let index = lines.partition_point(|row| row.number < at.line);
     let kept = lines.get(index).filter(|row| row.number == at.line);
-    Some(kept.map_or((0, 0.0), |_| (index, at.below)))
+    Some((index.min(newest), kept.map_or(0.0, |_| at.below)))
 }
 
 /// As much of `message` as the box shows, with "…" after it if that isn't all.
@@ -316,6 +316,8 @@ fn inked(mut commands: Vec<Command>, ink: ColorToken) -> Vec<Command> {
     for command in &mut commands {
         if let Command::Text { color, .. } = command {
             *color = Paint::Token(ink);
+        } else if let Command::Clip { commands, .. } = command {
+            *commands = inked(std::mem::take(commands), ink);
         }
     }
     commands

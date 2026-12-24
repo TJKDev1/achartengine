@@ -32,8 +32,9 @@ pub(super) struct Listing<'a> {
     pub(super) quiet: bool,
 }
 
-/// Draws `listing` on a line: its name, why it stopped or else its id if the name differs, its tags
-/// and its Remove.
+/// Draws `listing` on a line: its name, why it stopped, its id if the name differs, its tags and
+/// its Remove. A stopped plugin keeps its id, or one that calls itself "Candles" could stop on
+/// purpose to hide it.
 pub(super) fn draw_row(panel: &mut Panel<'_>, listing: Listing<'_>) {
     let row = listing.row;
     let name = match &row.state {
@@ -41,8 +42,9 @@ pub(super) fn draw_row(panel: &mut Panel<'_>, listing: Listing<'_>) {
         RowState::Unreadable(_) => &row.id,
     };
     let detail = match listing.stopped {
-        Some(reason) => stop_words(reason),
-        None => &row.id,
+        Some(reason) if *name == row.id => stop_words(reason).to_owned(),
+        Some(reason) => format!("{} · {}", stop_words(reason), row.id),
+        None => row.id.clone(),
     };
     let ids = [listing.open, listing.remove, listing.open];
     let one_line = panel.row_lines() == RowLines::One;
@@ -52,17 +54,17 @@ pub(super) fn draw_row(panel: &mut Panel<'_>, listing: Listing<'_>) {
         let height = panel.height_if_it_fits(&tree, &ids);
         height.is_some() && height <= panel.height_if_it_fits(&listing.tree(lines, name, ""), &ids)
     };
-    let tree = if one_line && fits(RowLines::One, name, detail) {
-        listing.tree(RowLines::One, name, detail)
+    let tree = if one_line && fits(RowLines::One, name, &detail) {
+        listing.tree(RowLines::One, name, &detail)
     } else {
         // A plugin picks its own name and id, so a long one must not make the card too small to
         // show. Its page has them whole.
         let lines = RowLines::Wrapped;
         let name = cut_to_fit(name, |name| fits(lines, name, ""));
-        let detail = cut_to_fit(detail, |detail| fits(lines, &name, detail));
+        let detail = cut_to_fit(&detail, |detail| fits(lines, &name, detail));
         listing.tree(lines, &name, &detail)
     };
-    panel.clipped_row(&tree, &ids);
+    panel.clipped_card_row(&tree, &ids);
 }
 
 /// `name` if it `fits`, or else as much of its start as fits with "…" after it.

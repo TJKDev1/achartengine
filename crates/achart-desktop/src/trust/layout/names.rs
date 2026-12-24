@@ -1,7 +1,9 @@
 //! Lines with a server's name or a plugin's id, broken so that no line reads as another name.
 //!
 //! Broken anywhere, `shop.example.com` can leave `example.com` on a line of its own, and a plugin
-//! picks the names it asks for. A name breaks before a dot, and its next line starts further in.
+//! picks the names it asks for. A name breaks before a dot if it can, and its next line starts
+//! further in. A line that a name goes on after ends with "…", and one that starts inside a part of
+//! it starts with "…" too.
 
 use achart_draw::text::Run;
 use achart_draw::theme::{FontToken, LengthToken, WeightToken};
@@ -14,11 +16,10 @@ use super::{Laid, Panel, translated};
 enum Joint {
     /// A space, which is left out where the line breaks.
     Space,
-    /// Nothing: the parts are of one name.
-    None,
-    /// Nothing, inside a word without a dot or a hyphen to break at. A line that starts here
-    /// starts with "…".
-    Cut,
+    /// Nothing, before a dot of a name.
+    Dot,
+    /// Nothing, after a hyphen or inside a word. A line that starts here starts with "…".
+    Inside,
 }
 
 impl Panel<'_> {
@@ -96,11 +97,16 @@ impl Panel<'_> {
 /// The lines of `text`: the first no wider than `first` pixels and the others than `next`, as
 /// `measure` gives a line's width. They break at spaces and before dots. A part between two dots
 /// that is wider than a line breaks after its hyphens too, and a part of that which still is
-/// breaks where it has to.
+/// breaks where it has to. A break inside a name shows as "…" at the end of its line, and also at
+/// the start of the next one if that doesn't start with a dot.
 fn broken(text: &str, (first, next): (f32, f32), measure: impl Fn(&str) -> f32) -> Vec<String> {
+    if measure(text) <= first {
+        return vec![text.to_owned()];
+    }
+    let parts = parts(text, next.min(first), &measure);
     let mut lines = Vec::new();
     let mut line = String::new();
-    for (joint, part) in parts(text, next.min(first), &measure) {
+    for (index, &(joint, part)) in parts.iter().enumerate() {
         if line.is_empty() {
             line.push_str(part);
             continue;
@@ -108,34 +114,48 @@ fn broken(text: &str, (first, next): (f32, f32), measure: impl Fn(&str) -> f32) 
         let space = if joint == Joint::Space { " " } else { "" };
         let longer = format!("{line}{space}{part}");
         let width = if lines.is_empty() { first } else { next };
-        if measure(&longer) <= width {
+        let after = parts.iter().skip(index + 1);
+        let rest: String = after
+            .take_while(|(joint, _)| *joint != Joint::Space)
+            .map(|&(_, part)| part)
+            .collect();
+        // The rest of the name can be narrower than the "…" in its place.
+        let fits = |end: &str| measure(&format!("{longer}{end}")) <= width;
+        if fits(&rest) || fits("…") {
             line = longer;
-        } else {
-            lines.push(line);
-            let mark = if joint == Joint::Cut { "…" } else { "" };
-            line = format!("{mark}{part}");
+            continue;
         }
+        if joint != Joint::Space {
+            line.push('…');
+        }
+        lines.push(line);
+        let mark = if joint == Joint::Inside { "…" } else { "" };
+        line = format!("{mark}{part}");
     }
     lines.push(line);
     lines
 }
 
-/// The parts of `text` between which a line may break, each no wider than `width` unless it is
-/// one character.
+/// The parts of `text` between which a line may break. Each fits in `width` with the "…" it may
+/// need around it, unless it is one character.
 fn parts<'a>(text: &'a str, width: f32, measure: &impl Fn(&str) -> f32) -> Vec<(Joint, &'a str)> {
     let mut parts = Vec::new();
     for word in text.split_whitespace() {
+        if measure(word) <= width {
+            parts.push((Joint::Space, word));
+            continue;
+        }
         let mut joint = Joint::Space;
         for label in split_before_dots(word) {
-            if measure(label) <= width {
+            if measure(&format!("{label}…")) <= width {
                 parts.push((joint, label));
-                joint = Joint::None;
-                continue;
+            } else {
+                for part in label.split_inclusive('-') {
+                    cut(part, (joint, width), measure, &mut parts);
+                    joint = Joint::Inside;
+                }
             }
-            for part in label.split_inclusive('-') {
-                cut(part, (joint, width), measure, &mut parts);
-                joint = Joint::None;
-            }
+            joint = Joint::Dot;
         }
     }
     parts
@@ -159,7 +179,8 @@ fn split_before_dots(word: &str) -> Vec<&str> {
     labels
 }
 
-/// Adds `part` to `parts`, after `joint`, in pieces that fit in `width` with a "…" before them.
+/// Adds `part` to `parts`, after `joint`, in pieces that fit in `width` with a "…" at each end where
+/// a line may break.
 fn cut<'a>(
     part: &'a str,
     (mut joint, width): (Joint, f32),
@@ -167,23 +188,20 @@ fn cut<'a>(
     parts: &mut Vec<(Joint, &'a str)>,
 ) {
     let mut rest = part;
-    let shown = |joint: Joint, rest: &str| match joint {
-        Joint::Cut => measure(&format!("…{rest}")),
-        Joint::Space | Joint::None => measure(rest),
-    };
-    while shown(joint, rest) > width {
+    loop {
+        let mark = if joint == Joint::Inside { "…" } else { "" };
+        let fits = |piece: &str| measure(&format!("{mark}{piece}…")) <= width;
+        if fits(rest) {
+            break;
+        }
         let ends: Vec<usize> = rest.char_indices().map(|(at, _)| at).skip(1).collect();
-        let fits = |end: usize| {
-            let piece = rest.get(..end).unwrap_or_default();
-            measure(&format!("…{piece}")) <= width
-        };
-        let fitting = ends.partition_point(|&end| fits(end));
+        let fitting = ends.partition_point(|&end| fits(rest.get(..end).unwrap_or_default()));
         let Some(&end) = ends.get(fitting.saturating_sub(1)) else {
             break;
         };
         let (piece, after) = rest.split_at(end);
         parts.push((joint, piece));
-        joint = Joint::Cut;
+        joint = Joint::Inside;
         rest = after;
     }
     parts.push((joint, rest));
