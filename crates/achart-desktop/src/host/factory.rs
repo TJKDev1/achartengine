@@ -613,13 +613,17 @@ fn node_of(
 }
 
 /// A plugin's node with the token that keeps its [`Linked`] alive. It passes every call on to
-/// the node, so a method `Node` gains needs passing on here too.
+/// the node.
 #[derive(Debug)]
 struct Tracked {
     node: Box<dyn Node>,
     _alive: Rc<()>,
 }
 
+#[deny(
+    clippy::missing_trait_methods,
+    reason = "a method left to its default hides the wrapped node's own"
+)]
 impl Node for Tracked {
     fn inputs(&self) -> Vec<Schema> {
         self.node.inputs()

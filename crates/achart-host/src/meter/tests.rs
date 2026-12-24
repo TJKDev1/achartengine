@@ -169,6 +169,96 @@ fn metered_shows_the_graph_the_node_it_wraps() {
     }
 }
 
+/// Sends its input on with every column, as a bar replay does. Of those columns it only promises
+/// `value`.
+#[derive(Debug)]
+struct Replay;
+
+impl Node for Replay {
+    fn inputs(&self) -> Vec<Schema> {
+        vec![schema()]
+    }
+
+    fn outputs(&self) -> Vec<Schema> {
+        vec![schema()]
+    }
+
+    fn outputs_for(&self, inputs: &[Schema]) -> Vec<Schema> {
+        inputs.to_vec()
+    }
+
+    fn update(
+        &mut self,
+        _: &mut Context<'_>,
+        inputs: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        Ok(inputs.iter().map(|input| input.changes.to_vec()).collect())
+    }
+}
+
+/// Outputs and reads `value` and `volume`: the first node of the chain and the last.
+#[derive(Debug)]
+struct Volume {
+    reads: bool,
+}
+
+impl Volume {
+    fn schema() -> Schema {
+        let mut schema = schema();
+        let volume = ColumnSpec::new("volume", ColumnType::I64);
+        schema.columns.push(volume);
+        schema
+    }
+}
+
+impl Node for Volume {
+    fn inputs(&self) -> Vec<Schema> {
+        self.reads.then(Self::schema).into_iter().collect()
+    }
+
+    fn outputs(&self) -> Vec<Schema> {
+        vec![Self::schema()]
+    }
+
+    fn update(
+        &mut self,
+        _: &mut Context<'_>,
+        inputs: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        if let [input] = inputs {
+            return Ok(vec![input.changes.to_vec()]);
+        }
+        let rows = Dataset::new(
+            vec![
+                Column::new("time", ColumnValues::Timestamp(vec![Timestamp(1)])),
+                Column::new("value", ColumnValues::I64(vec![2])),
+                Column::new("volume", ColumnValues::I64(vec![3])),
+            ],
+            Some("time"),
+        );
+        Ok(vec![vec![Change::Reset(rows.unwrap())]])
+    }
+}
+
+#[test]
+fn a_metered_replay_keeps_the_columns_it_derives_from_its_input() {
+    let mut graph = Graph::new();
+    let source = graph.add_node(Box::new(Volume { reads: false }), describe());
+    let replay = Metered::new(Box::new(Replay), Meter::new());
+    let replay = graph.add_node(Box::new(replay), describe());
+    let reader = graph.add_node(Box::new(Volume { reads: true }), describe());
+    graph.connect(source.output(0), replay.input(0)).unwrap();
+    graph
+        .connect(replay.output(0), reader.input(0))
+        .expect("the replay's output has the volume of its input");
+    graph.step(Timestamp(1)).unwrap();
+    let read = graph.output(reader.output(0)).unwrap().column("volume");
+    assert_eq!(
+        read.map(|column| &column.values),
+        Some(&ColumnValues::I64(vec![3]))
+    );
+}
+
 #[test]
 fn a_meter_says_whether_it_has_a_clock() {
     let meter = Meter::new();
