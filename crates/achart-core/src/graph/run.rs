@@ -253,7 +253,7 @@ pub(super) fn stand_ins(
     let Some(own) = ports.get(node.0) else {
         return stand_ins;
     };
-    for (port, (source, free)) in own.sources.iter().zip(&own.free_inputs).enumerate() {
+    for (port, (source, free)) in own.sources.iter().zip(&own.empty_inputs).enumerate() {
         if let (Some(source), Some(_)) = (*source, free)
             && source.edge == Edge::Forward
             && dataset_of(outputs, source.from).is_none()
@@ -291,14 +291,14 @@ pub(super) fn input_datasets<'a>(
     let mut datasets = Vec::with_capacity(sources.len());
     for (port, source) in sources.iter().enumerate() {
         let Some(source) = *source else {
-            datasets.push(wiring::free_input(ports, node.input(port))?);
+            datasets.push(wiring::empty_input(ports, node.input(port))?);
             continue;
         };
         let resolved = dataset_of(outputs, source.from).or_else(|| match source.edge {
             Edge::Forward => stand_ins
                 .iter()
                 .find_map(|(at, empty)| (*at == port).then_some(empty))
-                .or_else(|| wiring::free_input(ports, node.input(port))),
+                .or_else(|| wiring::empty_input(ports, node.input(port))),
             Edge::Feedback => wiring::empty_output(ports, source.from),
         })?;
         datasets.push(resolved);

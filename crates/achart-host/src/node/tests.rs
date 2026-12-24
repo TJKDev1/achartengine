@@ -772,6 +772,9 @@ impl Node for Shared {
     fn outputs(&self) -> Vec<Schema> {
         self.0.borrow().outputs()
     }
+    fn input_is_optional(&self, port: usize) -> bool {
+        self.0.borrow().input_is_optional(port)
+    }
     fn update(
         &mut self,
         context: &mut Context<'_>,
@@ -819,7 +822,7 @@ impl Recompute for Whole {
         vec![orders_input(&[])]
     }
     fn outputs(&self) -> Vec<Schema> {
-        vec![orders_input(&[ORDERS, LIVE_ORDERS])]
+        vec![tagged(orders(&[]).schema(), &[ORDERS, LIVE_ORDERS])]
     }
     fn recompute(
         &mut self,
@@ -838,15 +841,13 @@ fn sent_to_an_armed_broker(batches: Vec<Vec<Change>>) -> Vec<Vec<Change>> {
     sent_through(vec![batches], Box::new(Recomputed::new(Whole)))
 }
 
-/// What an armed live broker gets behind `strategy`, whose input `i` is fed by a source that
-/// sends what `sources[i]` holds, one batch per step, as [`sent_to_an_armed_broker`] does.
-fn sent_through(sources: Vec<Vec<Vec<Change>>>, strategy: Box<dyn Node>) -> Vec<Vec<Change>> {
-    let steps = sources.iter().map(Vec::len).max().unwrap_or(0);
+/// An armed live broker that answers `updates` updates, with `optional_inputs` of its one input.
+fn armed_broker(updates: usize, optional_inputs: Vec<usize>) -> (Rc<RefCell<TestNode>>, NodeLink) {
     let link = NodeLink::default();
     let declared = Response::Ports {
-        inputs: vec![orders_input(&[LIVE_ORDERS])],
+        inputs: vec![tagged(orders(&[]).schema(), &[LIVE_ORDERS])],
         outputs: Vec::new(),
-        optional_inputs: Vec::new(),
+        optional_inputs,
     };
     let changed = Response::Changes {
         outputs: Vec::new(),
@@ -854,17 +855,26 @@ fn sent_through(sources: Vec<Vec<Vec<Change>>>, strategy: Box<dyn Node>) -> Vec<
         update_again: false,
     };
     let mut responses = vec![declared];
-    responses.extend((0..steps).map(|_| changed.clone()));
-    let broker = Rc::new(RefCell::new(
-        node_linked(&responses, FUEL, link.clone()).unwrap(),
-    ));
+    responses.extend((0..updates).map(|_| changed.clone()));
+    let broker = node_linked(&responses, FUEL, link.clone()).unwrap();
     assert!(link.arm());
-    let mut graph = Graph::with_seed(1);
-    let describe = |kind: &str| NodeDescription {
+    (Rc::new(RefCell::new(broker)), link)
+}
+
+fn describe(kind: &str) -> NodeDescription {
+    NodeDescription {
         kind: kind.into(),
         settings: Vec::new(),
         settings_version: 1,
-    };
+    }
+}
+
+/// What an armed live broker gets behind `strategy`, whose input `i` is fed by a source that
+/// sends what `sources[i]` holds, one batch per step, as [`sent_to_an_armed_broker`] does.
+fn sent_through(sources: Vec<Vec<Vec<Change>>>, strategy: Box<dyn Node>) -> Vec<Vec<Change>> {
+    let steps = sources.iter().map(Vec::len).max().unwrap_or(0);
+    let (broker, link) = armed_broker(steps, Vec::new());
+    let mut graph = Graph::with_seed(1);
     let strategy = graph.add_node(strategy, describe("strategy"));
     let sources: Vec<_> = sources
         .into_iter()
@@ -932,6 +942,128 @@ fn an_armed_gate_passes_no_history_from_a_strategy_with_no_orders() {
     );
 }
 
+/// A feed that sends its next batch each time it updates and could read an input nothing feeds.
+#[derive(Debug)]
+struct FreeInputFeed {
+    script: Script,
+    live_window: u64,
+}
+
+impl Node for FreeInputFeed {
+    fn inputs(&self) -> Vec<Schema> {
+        vec![orders(&[]).schema()]
+    }
+    fn outputs(&self) -> Vec<Schema> {
+        vec![orders(&[]).schema()]
+    }
+    fn input_is_optional(&self, _: usize) -> bool {
+        true
+    }
+    fn live_window(&self) -> u64 {
+        self.live_window
+    }
+    fn update(
+        &mut self,
+        context: &mut Context<'_>,
+        inputs: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        self.script.update(context, inputs)
+    }
+}
+
+#[test]
+fn an_armed_gate_passes_no_bars_that_a_feed_with_a_free_input_fetched_late() {
+    // The feed starts at 10. The bars come at 20: with the widest window only the time it
+    // started tells that they are old, and with none a bar dated after that is late too.
+    let cases = [
+        ("before its start", u64::MAX, [3, 10]),
+        ("late", 0, [12, 19]),
+    ];
+    for (case, live_window, fetched) in cases {
+        let batches = vec![
+            vec![Change::Reset(orders(&[]))],
+            vec![Change::Append(orders(&fetched))],
+            vec![Change::Append(orders(&[30]))],
+        ];
+        let (broker, link) = armed_broker(batches.len(), Vec::new());
+        let mut graph = Graph::with_seed(1);
+        let script = Script(batches);
+        let feed = FreeInputFeed {
+            script,
+            live_window,
+        };
+        let feed = graph.add_node(Box::new(feed), describe("feed"));
+        let strategy = Box::new(Recomputed::new(Whole));
+        let strategy = graph.add_node(strategy, describe("strategy"));
+        let gated = graph.add_node(Box::new(Shared(Rc::clone(&broker))), describe("broker"));
+        graph.connect(feed.output(0), strategy.input(0)).unwrap();
+        graph.connect(strategy.output(0), gated.input(0)).unwrap();
+        for now in [10, 20, 30] {
+            graph.wake(feed);
+            graph.step(Timestamp(now)).unwrap();
+        }
+        assert_eq!(link.arm_state(), Some(ArmState::Armed), "{case}");
+        assert_eq!(
+            sent_inputs(requests(&broker.borrow())),
+            [
+                vec![Change::Reset(orders(&[]))],
+                Vec::new(),
+                vec![Change::Append(orders(&[30]))],
+            ],
+            "{case}: only the bar of its step is live"
+        );
+    }
+}
+
+#[test]
+fn a_strategy_that_starts_beside_an_armed_broker_disarms_it() {
+    for connected_first in [false, true] {
+        let (broker, link) = armed_broker(3, vec![0]);
+        let mut graph = Graph::with_seed(1);
+        let script = Script(vec![
+            Vec::new(),
+            vec![Change::Reset(orders(&[1]))],
+            vec![Change::Append(orders(&[30]))],
+        ]);
+        let script = graph.add_node(Box::new(script), describe("script"));
+        let strategy = Box::new(Recomputed::new(Whole));
+        let strategy = graph.add_node(strategy, describe("strategy"));
+        let gated = graph.add_node(Box::new(Shared(Rc::clone(&broker))), describe("broker"));
+        graph.connect(script.output(0), strategy.input(0)).unwrap();
+        let connect = |graph: &mut Graph| {
+            graph.connect(strategy.output(0), gated.input(0)).unwrap();
+        };
+        if connected_first {
+            connect(&mut graph);
+        }
+        graph.step(Timestamp(10)).unwrap();
+        let state = || link.arm_state();
+        assert_eq!(state(), Some(ArmState::Armed), "it runs without orders");
+        if !connected_first {
+            connect(&mut graph);
+        }
+        graph.wake(script);
+        graph.step(Timestamp(20)).unwrap();
+        assert_eq!(
+            state(),
+            Some(ArmState::Disarmed),
+            "the strategy's first dataset, connected first: {connected_first}"
+        );
+        assert!(link.arm());
+        graph.wake(script);
+        graph.step(Timestamp(30)).unwrap();
+        assert_eq!(
+            sent_inputs(requests(&broker.borrow())),
+            [
+                vec![Change::Reset(orders(&[]))],
+                vec![Change::Reset(orders(&[]))],
+                vec![Change::Append(orders(&[30]))],
+            ],
+            "connected first: {connected_first}"
+        );
+    }
+}
+
 #[test]
 fn an_armed_gate_passes_only_orders_on_live_rows() {
     let batches = vec![
@@ -979,7 +1111,7 @@ impl Recompute for HourLookup {
         vec![orders_input(&[]), orders_input(&[])]
     }
     fn outputs(&self) -> Vec<Schema> {
-        vec![orders_input(&[ORDERS, LIVE_ORDERS])]
+        vec![tagged(orders(&[]).schema(), &[ORDERS, LIVE_ORDERS])]
     }
     fn recompute(
         &mut self,

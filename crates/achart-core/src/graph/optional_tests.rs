@@ -92,6 +92,17 @@ struct Seen {
     orders: Dataset,
     /// The changes on its optional input.
     changes: Vec<Change>,
+    /// The kinds of the changes on its other input.
+    bars: Vec<&'static str>,
+}
+
+fn kind(change: &Change) -> &'static str {
+    match change {
+        Change::Reset(_) => "reset",
+        Change::Append(_) => "append",
+        Change::UpdateLast(_) => "update last",
+        Change::Revise { .. } => "revise",
+    }
 }
 
 /// Reads bars on input 0 and, if `optional`, may go without input 1. Each update adds a bar at
@@ -122,7 +133,7 @@ impl Node for Broker {
         context: &mut Context<'_>,
         inputs: &[Input<'_>],
     ) -> Result<Vec<Vec<Change>>, NodeError> {
-        let [_, orders] = inputs else {
+        let [bars, orders] = inputs else {
             panic!("Broker has two inputs, got {}", inputs.len());
         };
         self.seen.borrow_mut().push(Seen {
@@ -130,6 +141,7 @@ impl Node for Broker {
             starting_over: context.starting_over(),
             orders: orders.dataset.clone(),
             changes: orders.changes.to_vec(),
+            bars: bars.changes.iter().map(kind).collect(),
         });
         let rows = f64::from(u32::try_from(orders.dataset.row_count()).unwrap());
         let row = bar(context.now(), rows);
@@ -142,9 +154,11 @@ impl Node for Broker {
     }
 }
 
-/// Passes its one optional input on with every column it has.
+/// Passes its one input on with every column it has.
 #[derive(Debug)]
-struct Pass;
+struct Pass {
+    optional: bool,
+}
 
 impl Node for Pass {
     fn inputs(&self) -> Vec<Schema> {
@@ -156,7 +170,7 @@ impl Node for Pass {
     }
 
     fn input_is_optional(&self, _port: usize) -> bool {
-        true
+        self.optional
     }
 
     fn outputs_for(&self, inputs: &[Schema]) -> Vec<Schema> {
@@ -174,7 +188,7 @@ impl Node for Pass {
 
 /// Builds this file's nodes. Every broker records into `seen`. A `feed` always works, a `late`
 /// one from time 30, and a `flaky` one except at time 20. A `strict` broker needs both of its
-/// inputs.
+/// inputs, and a `relay` is a `pass` that needs its one.
 fn factory(
     seen: Rc<RefCell<Vec<Seen>>>,
 ) -> impl FnMut(&NodeDescription) -> Result<Box<dyn Node>, NodeError> {
@@ -195,7 +209,8 @@ fn factory(
             orders: bars_schema(),
             seen: Rc::clone(&seen),
         })),
-        "pass" => Ok(Box::new(Pass)),
+        "pass" => Ok(Box::new(Pass { optional: true })),
+        "relay" => Ok(Box::new(Pass { optional: false })),
         other => Err(NodeError {
             message: format!("there is no {other} node"),
         }),
@@ -253,6 +268,7 @@ fn started_over(now: i64, orders: Dataset) -> Vec<Seen> {
         starting_over: true,
         changes: vec![Change::Reset(orders.clone())],
         orders,
+        bars: vec!["reset"],
     }]
 }
 
@@ -275,8 +291,121 @@ fn a_node_runs_while_its_optional_input_is_free() {
             starting_over: false,
             orders: no_orders(),
             changes: Vec::new(),
+            bars: vec!["append"],
         }],
         "it stays empty, and only the bars change"
+    );
+}
+
+/// Adds a broker that reads the output of `node`, and returns what it gets.
+fn read_by_another(graph: &mut Graph, node: NodeId) -> Rc<RefCell<Vec<Seen>>> {
+    let seen = Rc::default();
+    let reader = Broker {
+        optional: true,
+        orders: bars_schema(),
+        seen: Rc::clone(&seen),
+    };
+    let reader = graph.add_node(Box::new(reader), describe("broker"));
+    graph.connect(node.output(0), reader.input(0)).unwrap();
+    seen
+}
+
+/// The kinds of the changes in each update of `seen`.
+fn kinds(seen: &RefCell<Vec<Seen>>) -> Vec<Vec<&'static str>> {
+    seen.take().into_iter().map(|seen| seen.bars).collect()
+}
+
+#[test]
+fn a_free_input_leaves_the_nodes_own_appends_live() {
+    let mut setup = Setup::new("feed");
+    let sent = read_by_another(&mut setup.graph, setup.broker);
+    for now in [10, 20, 30] {
+        setup.step(now);
+    }
+    assert_eq!(kinds(&sent), [["reset"], ["append"], ["append"]]);
+}
+
+/// Has one optional input. It starts with no rows and then sends a row dated as `rows` says at
+/// each update.
+#[derive(Debug)]
+struct Fetch {
+    rows: Vec<i64>,
+    live_window: u64,
+}
+
+impl Node for Fetch {
+    fn inputs(&self) -> Vec<Schema> {
+        vec![bars_schema()]
+    }
+
+    fn outputs(&self) -> Vec<Schema> {
+        vec![bars_schema()]
+    }
+
+    fn input_is_optional(&self, _port: usize) -> bool {
+        true
+    }
+
+    fn live_window(&self) -> u64 {
+        self.live_window
+    }
+
+    fn update(
+        &mut self,
+        context: &mut Context<'_>,
+        _: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        let change = if context.starting_over() {
+            Change::Reset(no_orders())
+        } else {
+            Change::Append(bar(Timestamp(self.rows.remove(0)), 1.0))
+        };
+        Ok(vec![vec![change]])
+    }
+}
+
+/// What a [`Fetch`] with `live_window` sends when it starts at 10 and brings in a row dated
+/// `late` at 20 and one dated 30 at 30, with its input connected to a source of kind `fed`.
+fn sent_by_fetch(late: i64, live_window: u64, fed: Option<&str>) -> Vec<Vec<&'static str>> {
+    let mut graph = Graph::new();
+    let fetch = Fetch {
+        rows: vec![late, 30],
+        live_window,
+    };
+    let fetch = graph.add_node(Box::new(fetch), describe("fetch"));
+    if let Some(kind) = fed {
+        let mut nodes = factory(Rc::default());
+        let source = graph.add_described(describe(kind), &mut nodes).unwrap();
+        graph.connect(source.output(0), fetch.input(0)).unwrap();
+    }
+    let sent = read_by_another(&mut graph, fetch);
+    for now in [10, 20, 30] {
+        graph.wake(fetch);
+        let _failed = graph.step(Timestamp(now));
+    }
+    kinds(&sent)
+}
+
+#[test]
+fn a_node_whose_inputs_are_all_free_dates_its_rows_as_a_source_does() {
+    let live = [["reset"], ["append"], ["append"]];
+    let held_back = [["reset"], ["revise"], ["append"]];
+    let widest = u64::MAX;
+    for fed in [None, Some("late")] {
+        assert_eq!(sent_by_fetch(20, 0, fed), live, "{fed:?}");
+        assert_eq!(sent_by_fetch(15, 0, fed), held_back, "{fed:?}: it is late");
+        assert_eq!(sent_by_fetch(15, 5, fed), live, "{fed:?}: in its window");
+        assert_eq!(
+            sent_by_fetch(10, widest, fed),
+            held_back,
+            "{fed:?}: dated as it started"
+        );
+        assert_eq!(sent_by_fetch(11, widest, fed), live, "{fed:?}");
+    }
+    assert_eq!(
+        sent_by_fetch(11, 0, Some("feed")),
+        live,
+        "with a dataset on the input, that dates the rows"
     );
 }
 
@@ -310,6 +439,7 @@ fn a_source_that_fails_before_its_first_dataset_reads_as_empty() {
             starting_over: false,
             orders: sent.clone(),
             changes: vec![Change::Reset(sent)],
+            bars: vec!["append"],
         }],
         "the first reset comes as a change"
     );
@@ -356,6 +486,13 @@ fn undo_and_redo_of_both_start_the_node_over() {
     assert!(setup.graph.undo(&mut nodes).unwrap().is_step());
     setup.graph.step(Timestamp(60)).unwrap();
     assert_eq!(setup.seen(), started_over(60, orders), "undo disconnect");
+    assert!(setup.graph.redo(&mut nodes).unwrap().is_step());
+    setup.graph.step(Timestamp(70)).unwrap();
+    assert_eq!(
+        setup.seen(),
+        started_over(70, no_orders()),
+        "redo disconnect"
+    );
 }
 
 /// An edit of the graph that takes away what feeds the optional input.
@@ -412,6 +549,7 @@ fn a_source_that_fails_later_leaves_its_last_dataset() {
             starting_over: false,
             orders: sent,
             changes: Vec::new(),
+            bars: vec!["append"],
         }]
     );
 }
@@ -495,6 +633,51 @@ fn a_free_optional_input_counts_as_its_declared_schema() {
     );
     graph.disconnect(pass.input(0));
     assert_eq!(schema(&graph), bars_schema(), "free again");
+}
+
+#[test]
+fn a_reader_starts_over_when_its_empty_input_gets_other_columns() {
+    let seen = Rc::default();
+    let mut nodes = factory(Rc::clone(&seen));
+    let mut graph = Graph::new();
+    let [bars, late, relay, broker] = ["feed", "late", "relay", "broker"]
+        .map(|kind| graph.add_described(describe(kind), &mut nodes).unwrap());
+    graph.connect(bars.output(0), broker.input(0)).unwrap();
+    graph.connect(relay.output(0), broker.input(1)).unwrap();
+    graph.step(Timestamp(10)).unwrap_err();
+    assert_eq!(seen.take(), started_over(10, no_orders()));
+
+    // The relay waits for the feed, which fails, so it has no dataset, but its columns change.
+    graph.connect(late.output(0), relay.input(0)).unwrap();
+    graph.step(Timestamp(20)).unwrap();
+    let with_volume = Dataset::empty(&volume_schema()).unwrap();
+    assert_eq!(seen.take(), started_over(20, with_volume));
+
+    graph.disconnect(relay.input(0));
+    graph.step(Timestamp(21)).unwrap();
+    assert_eq!(seen.take(), started_over(21, no_orders()));
+}
+
+#[test]
+fn a_reader_with_a_dataset_doesnt_start_over_when_the_columns_change() {
+    let seen = Rc::default();
+    let mut nodes = factory(Rc::clone(&seen));
+    let mut graph = Graph::new();
+    let [bars, late, relay, broker] = ["feed", "late", "relay", "broker"]
+        .map(|kind| graph.add_described(describe(kind), &mut nodes).unwrap());
+    graph.connect(bars.output(0), broker.input(0)).unwrap();
+    graph.connect(bars.output(0), relay.input(0)).unwrap();
+    graph.connect(relay.output(0), broker.input(1)).unwrap();
+    graph.step(Timestamp(10)).unwrap_err();
+    seen.take();
+    graph.disconnect(relay.input(0));
+    graph.connect(late.output(0), relay.input(0)).unwrap();
+    graph.step(Timestamp(20)).unwrap();
+    assert_eq!(
+        seen.take(),
+        [],
+        "it keeps the relay's last dataset, whose columns are the same"
+    );
 }
 
 /// Adds a `Broker` whose optional input needs `orders`, with bars on its other input.

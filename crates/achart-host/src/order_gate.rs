@@ -29,6 +29,11 @@ use crate::link::Arming;
 /// none of them pass. Every reset but the first disarms the broker, since it means the wire,
 /// the strategy or its data changed. The first is the input's start, and the user may have
 /// armed the new node just before it arrived.
+///
+/// An [optional](achart_core::Node::input_is_optional) orders input starts with the empty dataset
+/// it reads while no strategy feeds it. So the reset that comes with a strategy's connection, or
+/// with the first dataset of one that had none, isn't the first and disarms the broker. The user
+/// sees that and arms it again.
 #[derive(Debug, Default)]
 pub(crate) struct OrderGate {
     /// The time of the last row the gate saw, passed or not.

@@ -50,6 +50,9 @@ impl Graph {
     /// fits is dropped. Returns the dropped connections, in the order they were dropped, and
     /// adds them to [`take_dropped`](Self::take_dropped)'s list.
     ///
+    /// A consumer whose optional input reads the changed output before its first reset starts
+    /// over: the empty dataset it reads has other columns now, and no change would tell it.
+    ///
     /// The order puts a node after everything feeding it, so each node is derived once, from
     /// its sources' final schemas. Dropping a connection only removes an edge, so the order
     /// computed at the start stays valid.
@@ -103,11 +106,22 @@ impl Graph {
                     wiring::disconnect(&mut self.ports, connection.to);
                     self.unplugged(connection.to);
                     dropped.push(connection);
+                } else if self.reads_empty(connection)
+                    && let Some(inbox) = self.inboxes.get_mut(connection.to.node.0)
+                {
+                    inbox.rewired();
                 }
             }
         }
         self.dropped.extend(dropped.iter().copied());
         dropped
+    }
+
+    /// Whether `connection` feeds an optional input from an output without a dataset, so the
+    /// input reads as empty with the output's columns.
+    fn reads_empty(&self, connection: Connection) -> bool {
+        self.output(connection.from).is_none()
+            && wiring::empty_input(&self.ports, connection.to).is_some()
     }
 
     /// The output schemas `node` has now. Empty if there is no such node.

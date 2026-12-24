@@ -134,9 +134,9 @@ pub trait Node: fmt::Debug {
     /// from older data (ADR 0037). A change carries history if it's a reset, if it comes after
     /// one that did, if it's a revise that rewrites a row older than the output's first live
     /// row or puts an older row in its place, or if it's an append dated at or before the last
-    /// row that came as history on one of the node's inputs (ADR 0044). A node with no inputs
-    /// has no row to date by, so its bound is the time of the step in which it last started
-    /// over (ADR 0047). A source's change whose first new row is dated more than its
+    /// row that came as history on one of the node's inputs (ADR 0044). A node with no inputs,
+    /// or none that has a dataset, has no row to date by, so its bound is the time of the step
+    /// in which it last started over (ADR 0047). A source's change whose first new row is dated more than its
     /// [`live_window`](Self::live_window) before the step's time carries history too
     /// (ADR 0050). The first live row is the first of the rows at the end of the output
     /// that came as appends that carried no history.
@@ -171,8 +171,9 @@ pub trait Node: fmt::Debug {
     }
 
     /// How long before the step's time, in nanoseconds, a row this node brings in can be dated
-    /// and still count as live. Read once, like [`inputs`](Self::inputs). Only a source, a node
-    /// with no inputs, is held to it (ADR 0050).
+    /// and still count as live. Read once, like [`inputs`](Self::inputs). Only a source is held
+    /// to it (ADR 0050): a node with no inputs, or one while none of its inputs has a dataset, as
+    /// when they are all [optional](Self::input_is_optional) and free.
     ///
     /// A source's append, update of the last row or revise whose first new row is dated more
     /// than the window before [`Context::now`] arrived late, as the bars a source fetches after
@@ -459,7 +460,7 @@ pub struct Graph {
     /// replaces, and that reset sets it.
     first_live_row: Vec<Vec<usize>>,
     /// The time of the step in which each node last started over, or `None` until it has. A
-    /// node with no inputs dates its history by it (ADR 0047).
+    /// node dates its history by it while no input of it has a dataset (ADR 0047).
     started_at: Vec<Option<Timestamp>>,
     /// The licence rules of everything the node has read, which [`Graph::licence`] adds to
     /// its outputs' own. They only get stricter while the node lives ([`tighten`]).
@@ -719,14 +720,16 @@ impl Graph {
     /// Removes the connection into input port `port`, of either kind, and returns the output
     /// port that fed it.
     ///
-    /// The node waits from then on, until the port is connected again. Its outputs keep their
-    /// last datasets meanwhile. They go back to the schemas from [`Node::outputs`], so the
-    /// consumers that still fit keep working from those datasets, and the connections that
-    /// relied on a derived column are dropped ([`take_dropped`](Self::take_dropped)). `None`
-    /// if the port doesn't exist or wasn't connected.
+    /// If the port is required, the node waits from then on, until the port is connected again.
+    /// Its outputs keep their last datasets meanwhile. They go back to the schemas from
+    /// [`Node::outputs`], so the consumers that still fit keep working from those datasets, and
+    /// the connections that relied on a derived column are dropped
+    /// ([`take_dropped`](Self::take_dropped)).
     ///
-    /// If the port is [optional](Node::input_is_optional), the node doesn't wait: its next
-    /// update is a reset on every input, with this one empty.
+    /// If it is [optional](Node::input_is_optional), the node starts over with this input empty,
+    /// and derives its schemas from the one it declared for it.
+    ///
+    /// `None` if the port doesn't exist or wasn't connected.
     pub fn disconnect(&mut self, port: InputPort) -> Option<OutputPort> {
         let connection = wiring::disconnect(&mut self.ports, port)?;
         self.unplugged(port);
@@ -989,7 +992,7 @@ impl Graph {
             return;
         };
         inbox.drop_next_step(port.port);
-        if wiring::free_input(&self.ports, port).is_some() {
+        if wiring::empty_input(&self.ports, port).is_some() {
             inbox.rewired();
         }
     }
@@ -1832,15 +1835,15 @@ impl Graph {
     /// this for the minutes of that hour that came as history. The output's live rows can't
     /// show that, so the node's appends are checked against the bounds.
     ///
-    /// A source has no inputs. Its one bound is the time of the step in which it last started
-    /// over (ADR 0047). Rows dated then or before were history when it started, even if they
-    /// arrive later, as bars do when a source fetches them over a host call after answering
-    /// with an empty reset.
+    /// A source, or another node while it [runs like one](Self::runs_like_a_source), has one
+    /// bound: the time of the step in which it last started over (ADR 0047). Rows dated then or
+    /// before were history when it started, even if they arrive later, as bars do when a source
+    /// fetches them over a host call after answering with an empty reset.
     fn history_ends(&self, id: NodeId) -> Vec<Key> {
         let Some(ports) = self.ports.get(id.0) else {
             return Vec::new();
         };
-        if ports.inputs.is_empty() {
+        if self.runs_like_a_source(ports) {
             return match self.started_at.get(id.0).copied().flatten() {
                 Some(started) => vec![Key::Timestamp(started)],
                 None => Vec::new(),
@@ -1864,16 +1867,23 @@ impl Graph {
         ends
     }
 
+    /// Whether no input of the node with `ports` has a dataset, as for a source, which has no
+    /// inputs, or a node whose inputs are all optional and free (ADR 0105). Nothing but the
+    /// clock dates what such a node brings in.
+    fn runs_like_a_source(&self, ports: &Ports) -> bool {
+        let mut sources = ports.sources.iter().flatten();
+        !sources.any(|source| self.output(source.from).is_some())
+    }
+
     /// For a source, the time its new rows have to be dated at or after to be live: the step's
     /// time `now` less the source's [`live_window`](Node::live_window) (ADR 0050). A row dated
     /// earlier arrived late, as the bars a source fetches after a reconnect do. `None` for a
-    /// node with inputs, which is held to its inputs' history instead ([`Graph::history_ends`]).
+    /// node that doesn't [run like a source](Self::runs_like_a_source), which is held to its
+    /// inputs' history instead ([`Graph::history_ends`]).
     fn stale_before(&self, id: NodeId, now: Timestamp) -> Option<Key> {
         let ports = self.ports.get(id.0)?;
         let oldest_live = now.0.saturating_sub_unsigned(ports.live_window);
-        ports
-            .inputs
-            .is_empty()
+        self.runs_like_a_source(ports)
             .then_some(Key::Timestamp(Timestamp(oldest_live)))
     }
 

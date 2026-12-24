@@ -94,17 +94,26 @@ strategy still connects.
 `open_orders` has for each order its name (the input as `strategy: bool`, `time` and `id`), the size
 left, the limit, the stop, `until`, `closes` and `stop_loss`.
 
-**Optional inputs.** An input of any node may now be optional. While nothing is connected to it, or
-its source has no dataset yet, it reads as an empty dataset with its declared columns, as an input
-fed back does before its source's first reset. So a broker runs without a strategy, and beside one
-that has failed. An optional input's schema names its key column.
+**Optional inputs.** An input of any node may now be optional, so a broker runs without a strategy,
+and beside one that has failed. A node declares it with `Node::input_is_optional`, and a plugin in
+its Ports response. An optional input's schema names its key column.
 
-A node declares it with `Node::input_is_optional`, and a plugin in its Ports response. While a
-source is connected and has no dataset, the empty dataset has the source's columns, since the node
-derives its output schemas from them ([ADR 0032](0032-output-schemas-derived-from-inputs.md)).
-Connecting and disconnecting the input, and an undo of either, make the node start over. A source
-that fails after its first reset leaves its last dataset. If the source is replaced, the node starts
-over and reads an empty dataset until the new source sends a reset.
+While nothing is connected to it, it reads as an empty dataset with its declared columns. While its
+source has no dataset yet, the empty dataset has the source's columns, since the node derives its
+output schemas from them ([ADR 0032](0032-output-schemas-derived-from-inputs.md)). If those columns
+change before the source's first reset, the node starts over.
+
+Connecting and disconnecting the input, and an undo of either, make the node start over. So a host
+that writes a confirmed row of `hand_orders` must not rewire the broker in the same step: the row
+would come with the reset, and the gate never passes a reset's rows. It writes the row in the next
+step.
+
+A source that fails after its first reset leaves its last dataset. If the source is replaced, the
+node starts over and reads an empty dataset until the new source sends a reset.
+
+While none of a node's inputs has a dataset, the graph dates its rows as it dates a source's: by the
+time it last started over ([ADR 0047](0047-history-a-source-fetches-and-untimed-feedback.md)) and by
+its live window ([ADR 0050](0050-rows-a-source-brings-in-late.md)).
 
 ### Names
 

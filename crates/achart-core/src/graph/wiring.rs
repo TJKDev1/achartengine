@@ -40,7 +40,7 @@ pub(super) struct Ports {
     /// One entry per input port: for an optional one, a dataset with its schema's columns and no
     /// rows, which it reads while nothing feeds it. `None` for a required input, and for one
     /// whose schema can't describe a dataset. See [`Node::input_is_optional`].
-    pub(super) free_inputs: Vec<Option<Dataset>>,
+    pub(super) empty_inputs: Vec<Option<Dataset>>,
     /// One entry per input port: what feeds it, if anything.
     pub(super) sources: Vec<Option<Source>>,
     /// One entry per output port: the input ports it feeds, over either kind of edge, in the
@@ -118,7 +118,7 @@ impl Ports {
     pub(super) fn signature(&self) -> Signature {
         Signature {
             inputs: self.inputs.clone(),
-            optional: self.free_inputs.iter().map(Option::is_some).collect(),
+            optional: self.empty_inputs.iter().map(Option::is_some).collect(),
             outputs: self.declared_outputs.clone(),
             journaled: self.journaled,
             live_window: self.live_window,
@@ -159,17 +159,17 @@ impl Built {
         for schema in &outputs {
             empty_outputs.push(Dataset::empty(schema));
         }
-        let mut free_inputs = Vec::with_capacity(inputs.len());
+        let mut empty_inputs = Vec::with_capacity(inputs.len());
         for (port, schema) in inputs.iter().enumerate() {
             let optional = node.input_is_optional(port);
-            free_inputs.push(if optional {
+            empty_inputs.push(if optional {
                 Dataset::empty(schema)
             } else {
                 None
             });
         }
         let ports = Ports {
-            free_inputs,
+            empty_inputs,
             sources: vec![None; inputs.len()],
             consumers: vec![Vec::new(); outputs.len()],
             empty_outputs,
@@ -334,8 +334,12 @@ pub(super) fn empty_output(ports: &[Ports], port: OutputPort) -> Option<&Dataset
 
 /// The empty dataset optional input `port` reads while nothing feeds it, or `None` for a
 /// required input.
-pub(super) fn free_input(ports: &[Ports], port: InputPort) -> Option<&Dataset> {
-    ports.get(port.node.0)?.free_inputs.get(port.port)?.as_ref()
+pub(super) fn empty_input(ports: &[Ports], port: InputPort) -> Option<&Dataset> {
+    ports
+        .get(port.node.0)?
+        .empty_inputs
+        .get(port.port)?
+        .as_ref()
 }
 
 /// Every connection out of `node`, by output port, then in the order the consumers connected.
@@ -364,7 +368,7 @@ pub(super) fn input_schemas(ports: &[Ports], node: NodeId) -> Option<Vec<Schema>
         let schema = if let Some(source) = *source {
             fed_schema(ports, source)?
         } else {
-            free_input(ports, node.input(port))?;
+            empty_input(ports, node.input(port))?;
             own.inputs.get(port)?
         };
         schemas.push(schema.clone());

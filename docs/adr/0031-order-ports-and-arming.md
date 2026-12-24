@@ -87,7 +87,10 @@ The broker's copy of the input holds the orders that passed since its last reset
 reaches the broker as an empty reset, and its rows never pass, since they're the strategy's
 history. Every reset but the input's first disarms the broker, since it means the wire, the
 strategy or its data changed. The first is the input's start, which the user may have armed
-the new node for. A new node starts disarmed, so replacing, restarting or rebuilding it on
+the new node for. An optional input ([ADR 0105](0105-orders-placed-by-hand.md)) starts with the
+empty dataset it reads while no strategy feeds it, so connecting a strategy, or the first dataset
+of one that had none, is a later reset and disarms. That errs on the safe side, and the user sees
+that the broker is disarmed. A new node starts disarmed, so replacing, restarting or rebuilding it on
 reload asks the user again.
 
 The app arms and disarms through the node's `NodeLink` with `arm` and `disarm`, and reads the
