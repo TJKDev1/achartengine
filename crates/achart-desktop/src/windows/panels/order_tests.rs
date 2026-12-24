@@ -8,8 +8,9 @@ use achart_abi::Settings;
 use achart_abi::orders::{NewOrder, OrderRequest};
 use achart_chart::testing::key as key_input;
 use achart_core::{ColumnValues, NodeId, Timestamp};
-use achart_draw::Rect;
 use achart_draw::input::{Input, Key, KeyState};
+use achart_draw::theme::ColorToken;
+use achart_draw::{Command, Rect};
 use achart_host::{LogAuthor, OrderRefusal, read_manifest, with_section};
 
 use super::Placement;
@@ -263,6 +264,14 @@ impl Trade {
         refused.map(|refused| refused.latest)
     }
 
+    /// Whether the ticket shows, by its color, that it can order.
+    fn shows_it_can_order(&mut self) -> bool {
+        self.desk.app.draw(self.ticket.0);
+        let viewed = self.desk.app.host.panel_viewed(self.ticket.1).unwrap();
+        let on = |command: &Command| matches!(command, Command::FillRects { color, .. } if *color == ColorToken::Accent.into());
+        viewed.commands.iter().any(on)
+    }
+
     /// Presses in the ticket, and checks that its request reaches the host, which refuses it for
     /// `why`, and that nothing comes of it.
     #[track_caller]
@@ -458,6 +467,28 @@ fn one_press_gives_one_order_however_often_the_panel_asks() {
 }
 
 #[test]
+fn a_panel_shows_whether_it_can_order_as_soon_as_that_changes() {
+    let settings = Settings::new().with("tries", 1);
+    let mut trade = Trade::unconnected("order-shown", "paper", &settings);
+    assert!(!trade.shows_it_can_order());
+    trade.connect().unwrap();
+    assert!(trade.shows_it_can_order());
+    trade.connect_to(None).unwrap();
+    assert!(!trade.shows_it_can_order());
+    trade.connect().unwrap();
+    assert!(trade.shows_it_can_order());
+    // The connection ends by itself.
+    let broker = trade.broker;
+    change_market(&mut trade.desk.app.host, broker);
+    trade.step();
+    assert!(!trade.shows_it_can_order());
+    trade.connect().unwrap();
+    assert!(trade.shows_it_can_order());
+    trade.desk.app.host.set_approval(TICKET, &[]).unwrap();
+    assert!(!trade.shows_it_can_order());
+}
+
+#[test]
 fn an_order_a_panel_writes_on_an_output_never_counts_as_the_users() {
     let settings = Settings::new().with("tries", 1).with("writes", true);
     let mut trade = Trade::unconnected("order-output", "paper", &settings);
@@ -465,6 +496,8 @@ fn an_order_a_panel_writes_on_an_output_never_counts_as_the_users() {
     let hand = trade.broker.input(2);
     let graph = trade.desk.app.host.graph_mut();
     let tags = &graph.outputs(output.node).unwrap()[0].tags;
+    // The host took the tags that only its own node may have, and left it the other.
+    assert!(tags.iter().any(|tag| tag == "orders"), "{tags:?}");
     assert!(!tags.iter().any(|tag| tag.contains("by-hand")), "{tags:?}");
     // Neither in place of the host's node nor beside it.
     assert!(graph.connect(output, hand).is_err());
