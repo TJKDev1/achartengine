@@ -55,6 +55,9 @@ pub struct Screen {
     pub(crate) items: Vec<(ControlId, Rect)>,
     /// Every control once, from the top, those scrolled out of view too: the order Tab goes in.
     pub(crate) stops: Vec<Stop>,
+    /// How far the column has to scroll to show the open question, or its top if it is taller than
+    /// the column.
+    pub(crate) question_scroll: Option<f32>,
 }
 
 /// A control that Tab stops at.
@@ -236,6 +239,8 @@ pub(crate) struct Panel<'t> {
     ringed: Option<ControlId>,
     /// The item drawn with a mark since the keyboard is in it.
     marked_item: Option<ControlId>,
+    /// The first and last row, by index, of the question that is open in the column.
+    question: Option<(usize, usize)>,
     /// What the footer shows at its left while the column doesn't scroll.
     footer_label: Option<String>,
     /// The toast a card pins above its footer, if any.
@@ -298,6 +303,7 @@ impl<'t> Panel<'t> {
             hovered_item: None,
             ringed: None,
             marked_item: None,
+            question: None,
             footer_label: None,
             toast: None,
             laid_field: None,
@@ -496,6 +502,7 @@ impl<'t> Panel<'t> {
         Screen {
             commands: drawn.commands,
             stops: self.stops(&footer, column, max_scroll),
+            question_scroll: self.question_scroll(column, max_scroll),
             controls: drawn
                 .controls
                 .into_iter()
@@ -872,6 +879,7 @@ impl<'t> Panel<'t> {
             log: None,
             items: Vec::new(),
             stops: Vec::new(),
+            question_scroll: None,
         }
     }
 

@@ -7,10 +7,10 @@
 
 use std::time::Duration;
 
-use achart_draw::input::{Key, KeyEvent, KeyState, Modifiers, NamedKey, WheelDelta};
+use achart_draw::input::{Input, Key, KeyEvent, KeyState, Modifiers, NamedKey, WheelDelta};
 use achart_view::{ControlId, Target};
 
-use super::super::layout::scroll_by;
+use super::super::layout::{Screen, scroll_by};
 use super::bundled::{self, CANCEL, CONFIRM, details_control};
 use super::page::{ACT, Group};
 use super::{
@@ -128,7 +128,35 @@ impl PluginManager {
     /// which has it from the start.
     fn start_question(&mut self, window: ManagerWindow<'_>) {
         if self.has_answers() {
-            let _redrawn = self.focus_on(Some(CONFIRM), window);
+            self.focus = Some(CONFIRM);
+        }
+        let screen = self.draw_hovered(window, Hovered::default());
+        if let Some(scroll) = screen.question_scroll {
+            self.scroll_to(scroll);
+        }
+    }
+
+    /// What Enter `event`, the whole of `input`, does in an open typed confirmation: its field and
+    /// buttons get it, once they are in view.
+    pub(super) fn enter_in_question(
+        &mut self,
+        event: &KeyEvent,
+        input: &Input,
+        now: Duration,
+        window: ManagerWindow<'_>,
+    ) -> ManagerResponse {
+        if event.state != KeyState::Pressed || self.just_entered(now) {
+            return ManagerResponse::default();
+        }
+        let screen = self.draw_hovered(window, Hovered::default());
+        if screen.field.is_some() {
+            return self.field_key(input, window);
+        }
+        self.entered = Some(now);
+        self.show(CANCEL, &screen);
+        ManagerResponse {
+            redraw: true,
+            request: None,
         }
     }
 
@@ -168,16 +196,20 @@ impl PluginManager {
     ) -> ManagerResponse {
         self.focus = control;
         let screen = self.draw_hovered(window, Hovered::default());
-        let stop = screen
-            .stops
-            .iter()
-            .find(|stop| Some(stop.control) == control);
-        if let Some(scroll) = stop.and_then(|stop| stop.scroll) {
-            self.scroll_to(scroll);
+        if let Some(control) = control {
+            self.show(control, &screen);
         }
         ManagerResponse {
             redraw: true,
             request: None,
+        }
+    }
+
+    /// Scrolls to `control` if it is one of `screen`'s in the column.
+    fn show(&mut self, control: ControlId, screen: &Screen) {
+        let stop = screen.stops.iter().find(|stop| stop.control == control);
+        if let Some(scroll) = stop.and_then(|stop| stop.scroll) {
+            self.scroll_to(scroll);
         }
     }
 

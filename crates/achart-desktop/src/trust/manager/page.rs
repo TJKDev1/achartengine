@@ -395,7 +395,9 @@ fn draw_bundled(
     };
     draw_about(panel, &about);
     if let Some(confirming) = confirming {
+        let start = panel.row_count();
         bundled::draw_question(panel, row, confirming);
+        panel.question(start);
     }
     draw_stop(panel, stopped);
     panel.section_with_button("Permissions", None);

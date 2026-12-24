@@ -19,6 +19,11 @@ impl Panel<'_> {
         self.marked_item = item;
     }
 
+    /// Makes the rows added since the column had `start` of them the open question.
+    pub(crate) fn question(&mut self, start: usize) {
+        self.question = self.rows.len().checked_sub(1).map(|last| (start, last));
+    }
+
     /// The ring around the control Tab reached, if it is one of the `controls` in view.
     pub(super) fn ring(&self, controls: &[(ControlId, Rect)]) -> Option<Command> {
         let (_, rect) = controls.iter().find(|(id, _)| Some(*id) == self.ringed)?;
@@ -78,6 +83,17 @@ impl Panel<'_> {
         let scroll = self.scroll.max(end + pad - height).min(top);
         // The row itself is in view even if what comes with it isn't.
         Some(scroll.max(end - height).min(max_scroll).max(0.0))
+    }
+
+    /// How far a column `height` tall that can scroll `max_scroll` pixels has to scroll to show the
+    /// open question, moving no more than it must, or its top if it is taller.
+    pub(super) fn question_scroll(&self, height: f32, max_scroll: f32) -> Option<f32> {
+        let (first, last) = self.question?;
+        let (first, last) = (self.rows.get(first)?, self.rows.get(last)?);
+        let pad = self.row_pad();
+        let end = last.top + last.laid.height + pad;
+        let scroll = self.scroll.max(end - height).min(first.top - pad);
+        Some(scroll.min(max_scroll).max(0.0))
     }
 }
 

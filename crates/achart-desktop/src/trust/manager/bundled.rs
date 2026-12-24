@@ -147,6 +147,7 @@ pub(super) fn draw_rows(panel: &mut Panel<'_>, rows: &[BundledRow], shown: Shown
                 let (tree, ids) = ask_tree(row, panel.row_lines());
                 draw_line(panel, row, &tree, &ids);
                 highlight(panel, start);
+                panel.question(first);
             }
             (Some(confirming), ConfirmLevel::TypeName) => {
                 let start = panel.row_count();
@@ -154,6 +155,7 @@ pub(super) fn draw_rows(panel: &mut Panel<'_>, rows: &[BundledRow], shown: Shown
                 draw_line(panel, row, &tree, &ids);
                 highlight(panel, start);
                 draw_question(panel, row, confirming);
+                panel.question(first);
             }
             // Not confirming, or confirming a row that removes at once.
             (Some(_) | None, _) => {

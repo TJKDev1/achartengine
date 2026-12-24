@@ -601,9 +601,10 @@ impl PluginManager {
             return redrawn;
         }
         let response = match level {
-            ConfirmLevel::TypeName => self.field_input(window, |ui, tree, lengths| {
-                ui.input(tree, input, lengths, window.measure)
-            }),
+            ConfirmLevel::TypeName if event.key == Key::Named(NamedKey::Enter) => {
+                self.enter_in_question(event, input, now, window)
+            }
+            ConfirmLevel::TypeName => self.field_key(input, window),
             ConfirmLevel::Ask => self.focus_key(event, now, window).unwrap_or_default(),
             ConfirmLevel::None => ManagerResponse::default(),
         };
@@ -612,6 +613,13 @@ impl PluginManager {
             self.entered = Some(now);
         }
         response
+    }
+
+    /// Hands key `input` to the open typed confirmation's field.
+    fn field_key(&mut self, input: &Input, window: ManagerWindow<'_>) -> ManagerResponse {
+        self.field_input(window, |ui, tree, lengths| {
+            ui.input(tree, input, lengths, window.measure)
+        })
     }
 
     /// The id and confirm level of the bundled row being confirmed, while the list shows.

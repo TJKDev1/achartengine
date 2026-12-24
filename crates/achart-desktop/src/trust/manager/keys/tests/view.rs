@@ -2,7 +2,9 @@
 //! and a question's answers have a ring.
 
 use achart_draw::input::WheelEvent;
+use achart_host::manifest::Permission;
 
+use super::super::super::super::layout::tests::texts;
 use super::super::super::bundled::{CANCEL, CONFIRM};
 use super::*;
 
@@ -77,8 +79,8 @@ fn candles(confirm: ConfirmLevel, effects: usize) -> BundledRow {
     }
 }
 
-fn removal() -> Option<ManagerRequest> {
-    Some(ManagerRequest::RemoveBundled("app.candles".into()))
+fn removal() -> ManagerRequest {
+    ManagerRequest::RemoveBundled("app.candles".into())
 }
 
 #[test]
@@ -155,7 +157,7 @@ fn tab_goes_between_a_questions_answers_and_enter_presses_the_ringed_one() {
         let button = if on_page { ACT } else { row_control(0) };
 
         let mut keys = asking();
-        assert_eq!(keys.press(NamedKey::Enter).request, removal());
+        assert_eq!(keys.press(NamedKey::Enter).request, Some(removal()));
         assert_eq!(keys.manager.focus, Some(button));
 
         for shift in [Modifiers::NONE, Modifiers::SHIFT] {
@@ -178,5 +180,85 @@ fn tab_goes_between_a_questions_answers_and_enter_presses_the_ringed_one() {
         let mut keys = asking();
         assert!(keys.press(NamedKey::Escape).redraw);
         keys.assert_ring_around(button);
+    }
+}
+
+#[test]
+fn a_question_opened_by_key_is_in_view() {
+    for (on_page, width) in [(false, 800), (false, 360), (true, 800), (true, 360)] {
+        let size = LogicalSize::new(width, 260);
+        let asks = candles(ConfirmLevel::Ask, 1);
+        let others = ["app.a", "app.b", "app.c", "app.d"].map(|id| bundled(id, &[], false));
+        let rows = others.into_iter().chain([asks]).collect();
+        let mut keys = Keys::new(PluginManager::new(&[]).with_bundled(rows), size);
+        if on_page {
+            assert!(keys.manager.show_plugin("app.candles"));
+        }
+        let button = if on_page { ACT } else { row_control(4) };
+        while keys.manager.focus != Some(button) {
+            let _next = keys.press(NamedKey::Tab);
+        }
+        let _asked = keys.press(NamedKey::Enter);
+        assert!(keys.manager.confirming.is_some());
+        assert!(
+            keys.shows(CONFIRM) && keys.shows(CANCEL),
+            "{on_page} {width}"
+        );
+        assert_eq!(keys.press(NamedKey::Enter).request, Some(removal()));
+    }
+}
+
+#[test]
+fn a_question_taller_than_the_window_starts_at_its_top_and_shows_its_answers_first() {
+    let asks = candles(ConfirmLevel::Ask, 12);
+    let mut keys = Keys::new(PluginManager::new(&[]).with_bundled(vec![asks]), LOW);
+    assert!(keys.manager.show_plugin("app.candles"));
+    keys.manager.focus = Some(ACT);
+    assert!(keys.press(NamedKey::Enter).redraw);
+    let texts = |keys: &Keys| texts(&keys.screen()).concat();
+    assert!(texts(&keys).contains("Remove candles?"), "{}", texts(&keys));
+    assert!(!keys.shows(CONFIRM));
+    let shown = keys.press(NamedKey::Enter);
+    assert_eq!(shown.request, None);
+    assert!(shown.redraw);
+    keys.assert_ring_around(CONFIRM);
+    assert_eq!(keys.press(NamedKey::Enter).request, Some(removal()));
+}
+
+#[test]
+fn a_typed_question_opens_in_view_and_enter_removes_only_what_it_shows() {
+    for on_page in [false, true] {
+        let asks = BundledRow {
+            // Enough under the page's question to scroll it away.
+            granted: vec![Permission::Storage; 8],
+            ..candles(ConfirmLevel::TypeName, 2)
+        };
+        let others = ["app.a", "app.b", "app.c"].map(|id| bundled(id, &[], false));
+        let rows = others.into_iter().chain([asks]).collect();
+        let size = LogicalSize::new(800, 260);
+        let mut keys = Keys::new(PluginManager::new(&installed()).with_bundled(rows), size);
+        if on_page {
+            assert!(keys.manager.show_plugin("app.candles"));
+        }
+        keys.manager.focus = Some(if on_page { ACT } else { row_control(3) });
+        if !keys.press(NamedKey::Enter).redraw || keys.manager.confirming.is_none() {
+            // The first press showed the button.
+            let _asked = keys.press(NamedKey::Enter);
+        }
+        assert!(keys.screen().field.is_some(), "{on_page}: it is in view");
+        let name = TextEvent::Commit("candles".into());
+        let typed = keys.manager.text(&name, &Theme::default(), size, measure());
+        assert!(typed.redraw);
+
+        // The page's question is at its top, and the list's is below other rows.
+        keys.wheel(if on_page { -100.0 } else { 100.0 });
+        assert!(keys.screen().field.is_none(), "{on_page}: scrolled away");
+        let shown = keys.press(NamedKey::Enter);
+        assert_eq!(shown.request, None);
+        assert!(shown.redraw);
+        assert!(keys.screen().field.is_some());
+        let quick = keys.press_quickly(NamedKey::Enter);
+        assert_eq!(quick, ManagerResponse::default());
+        assert_eq!(keys.press(NamedKey::Enter).request, Some(removal()));
     }
 }
