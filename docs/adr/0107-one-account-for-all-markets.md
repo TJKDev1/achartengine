@@ -225,9 +225,11 @@ its prices are missing, and it holds up no other. If its bars come later, it goe
 with the money that is there at that moment. What the others did meanwhile stays.
 
 **No order fills at an old price.** Orders that rest fill by the table, at the times and prices of
-the bars. An order at the market is different: it is meant for the price the user saw. If it hasn't
-filled ten seconds after it was placed, because no price came, it ends as `no-price` and the user is
-told, also a close. It never fills at a missed bar, nor at the first price after the gap.
+the bars. An order at the market is different: it is meant for the price the user saw. In a quiet
+market it waits for the next price, as today. But if its market falls behind while it waits, or the
+source says that it has no connection for longer than ten seconds, it ends as `no-price` and the
+user is told, also a close. It never fills at a missed bar, nor at the first price after the gap.
+That changes ADR 0105, where such an order trades at the first price it gets.
 
 **A gap longer than the source's history.** A source gives only so much. Kraken has the newest 720
 bars of each length:
