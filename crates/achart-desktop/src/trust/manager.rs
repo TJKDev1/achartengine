@@ -44,8 +44,7 @@ use crate::{DOUBLE_CLICK, LogicalSize};
 /// [`set_bundled`](Self::set_bundled).
 ///
 /// Remove has no outline until the pointer or the keyboard is in its row, so a list of them stays
-/// calm. Fingers
-/// don't hover, so after a touch every Remove has one (#1007).
+/// calm. Fingers don't hover, so after a touch every Remove has one (#1007).
 ///
 /// The manager only asks: a click gives the app a [`ManagerRequest`], and the app opens a
 /// [`PermissionPrompt`](crate::PermissionPrompt) or calls
@@ -600,7 +599,7 @@ impl PluginManager {
             self.confirming = None;
             return redrawn;
         }
-        match level {
+        let response = match level {
             ConfirmLevel::TypeName => self.field_input(window, |ui, tree, lengths| {
                 ui.input(tree, input, lengths, window.measure)
             }),
@@ -609,7 +608,12 @@ impl PluginManager {
                 self.remove_bundled(id)
             }
             ConfirmLevel::Ask | ConfirmLevel::None => ManagerResponse::default(),
+        };
+        if response.request.is_some() {
+            // The keyboard is still on the row's button, which a second Enter would press.
+            self.entered = Some(now);
         }
+        response
     }
 
     /// The id and confirm level of the bundled row being confirmed, while the list shows.

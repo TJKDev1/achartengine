@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use achart_chart::testing::leaves;
-use achart_draw::input::{Button, Input, KeyEvent, PointerAction, PointerEvent};
+use achart_draw::input::{Button, Input, KeyEvent, PointerAction, PointerEvent, TextEvent};
 use achart_draw::theme::{ColorToken, Layer, LengthToken, Theme, Token, Value};
 use achart_draw::{Command, Length, Point, Rect};
 use achart_view::{Shape, Target};
@@ -13,7 +13,9 @@ use super::super::super::layout::tests::{bounds, center_of, measure, on_panel};
 use super::super::bundled::{RESTORE_DEFAULTS, row_control};
 use super::super::page::{ACT, BACK};
 use super::super::tests::{bundled, dependent, later, listed};
-use super::super::{BundledRow, CLOSE, ConfirmLevel, KEEP, ManagerRequest, REMOVE_ANYWAY};
+use super::super::{
+    BundledRow, BundledState, CLOSE, ConfirmLevel, KEEP, ManagerRequest, REMOVE_ANYWAY,
+};
 use super::*;
 use crate::LogicalSize;
 use crate::install::Listed;
@@ -353,6 +355,53 @@ fn a_second_quick_enter_answers_no_question() {
     let response = send_at(&mut manager, enter, sooner + DOUBLE_CLICK);
     let removed = ManagerRequest::RemoveBundled("app.candles".into());
     assert_eq!(response.request, Some(removed));
+    a_quick_enter_after_the_removal_does_nothing(&mut manager, sooner + DOUBLE_CLICK);
+}
+
+#[test]
+fn a_second_quick_enter_does_nothing_after_a_typed_name() {
+    let candles = BundledRow {
+        confirm: ConfirmLevel::TypeName,
+        ..bundled("app.candles", &[], false)
+    };
+    let name = candles.name.clone();
+    let mut manager = PluginManager::new(&[]).with_bundled(vec![candles]);
+    let _name = press(&mut manager, NamedKey::ArrowDown);
+    let _remove = press(&mut manager, NamedKey::Tab);
+    let start = later() + Duration::from_secs(1_000_000);
+    let enter = event(NamedKey::Enter);
+    assert!(send_at(&mut manager, enter.clone(), start).redraw);
+    let typed = TextEvent::Commit(name);
+    assert!(
+        manager
+            .text(&typed, &Theme::default(), TALL, measure())
+            .redraw
+    );
+    let sent = start + DOUBLE_CLICK * 5;
+    let response = send_at(&mut manager, enter, sent);
+    let removed = ManagerRequest::RemoveBundled("app.candles".into());
+    assert_eq!(response.request, Some(removed));
+    a_quick_enter_after_the_removal_does_nothing(&mut manager, sent);
+}
+
+/// Checks that Enter does nothing soon after the one at `sent`, which removed `app.candles`, both
+/// before and after the app hands over the new rows, and that a later one restores the plugin.
+fn a_quick_enter_after_the_removal_does_nothing(manager: &mut PluginManager, sent: Duration) {
+    let enter = event(NamedKey::Enter);
+    let before = sent + DOUBLE_CLICK / 2;
+    let quick = send_at(manager, enter.clone(), before);
+    assert_eq!(quick, ManagerResponse::default(), "before the new rows");
+    assert_eq!(manager.confirming, None);
+    manager.set_bundled(vec![BundledRow {
+        state: BundledState::Removed,
+        ..bundled("app.candles", &[], false)
+    }]);
+    let after = before + DOUBLE_CLICK / 2;
+    let quick = send_at(manager, enter.clone(), after);
+    assert_eq!(quick, ManagerResponse::default(), "after the new rows");
+    let restore = ManagerRequest::RestoreBundled("app.candles".into());
+    let response = send_at(manager, enter, after + DOUBLE_CLICK);
+    assert_eq!(response.request, Some(restore));
 }
 
 #[test]
