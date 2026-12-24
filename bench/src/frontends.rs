@@ -4,8 +4,8 @@
 //! Each list holds as many shapes as the standard chart draws of that kind on a plot 2,000
 //! pixels wide, so the numbers compare with a frame's.
 
-use achart_draw::theme::{ColorToken, DashToken, FontToken, LengthToken, Mode, Theme, WeightToken};
-use achart_draw::{Command, Dash, Paint, Point, Rect, Stroke};
+use achart_draw::theme::{ColorToken, FontToken, LengthToken, Mode, Theme, WeightToken};
+use achart_draw::{Command, Dash, DashPattern, Paint, Point, Rect, Stroke};
 use achart_frontend_canvas::{Recorder, Surface};
 use achart_frontend_wgpu::Tessellator;
 
@@ -23,8 +23,12 @@ pub enum Kind {
     Segments,
     /// A polyline of 8,000 points, as a line at its level of detail.
     Polyline,
-    /// The same polyline, dashed.
-    DashedPolyline,
+    /// The same polyline in dashes, in a pattern of its own that no theme changes.
+    PolylineInDashes,
+    /// The crosshair's two lines across the whole chart.
+    CrosshairLines,
+    /// The same two lines in dashes.
+    CrosshairLinesInDashes,
     /// 2,000 rectangle outlines, as candle borders.
     StrokeRects,
     /// 100 text runs, as axis labels and a legend.
@@ -33,12 +37,14 @@ pub enum Kind {
 
 impl Kind {
     /// Every kind.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 9] = [
         Self::FillRects,
         Self::FillTriangles,
         Self::Segments,
         Self::Polyline,
-        Self::DashedPolyline,
+        Self::PolylineInDashes,
+        Self::CrosshairLines,
+        Self::CrosshairLinesInDashes,
         Self::StrokeRects,
         Self::Text,
     ];
@@ -51,7 +57,9 @@ impl Kind {
             Self::FillTriangles => "fill_triangles",
             Self::Segments => "segments",
             Self::Polyline => "polyline",
-            Self::DashedPolyline => "dashed_polyline",
+            Self::PolylineInDashes => "polyline_in_dashes",
+            Self::CrosshairLines => "crosshair_lines",
+            Self::CrosshairLinesInDashes => "crosshair_lines_in_dashes",
             Self::StrokeRects => "stroke_rects",
             Self::Text => "text",
         }
@@ -85,7 +93,9 @@ impl Kind {
                     .collect(),
             },
             Self::Polyline => polyline(Dash::SOLID),
-            Self::DashedPolyline => polyline(Dash::Token(DashToken::Crosshair)),
+            Self::PolylineInDashes => polyline(dashes()),
+            Self::CrosshairLines => crosshair_lines(Dash::SOLID),
+            Self::CrosshairLinesInDashes => crosshair_lines(dashes()),
             Self::StrokeRects => Command::StrokeRects {
                 stroke: stroke(Dash::SOLID),
                 rects: columns(2_000).map(body).collect(),
@@ -200,6 +210,30 @@ fn polyline(dash: Dash) -> Command {
         stroke: stroke(dash),
         points: columns(8_000).map(|x| Point::new(x, wave(x))).collect(),
     }
+}
+
+/// A line down the chart and one across it, as the crosshair in its middle.
+fn crosshair_lines(dash: Dash) -> Command {
+    // The chart is a few thousand pixels at most, which an `f32` counts exactly.
+    #[expect(clippy::cast_precision_loss, reason = "a chart's size fits an f32")]
+    let (width, height) = (CHART_SIZE.width as f32, CHART_SIZE.height as f32);
+    let (x, y) = (width / 2.0, height / 2.0);
+    Command::Segments {
+        stroke: Stroke {
+            color: ColorToken::Crosshair.into(),
+            width: LengthToken::ThinLineWidth.into(),
+            dash,
+        },
+        segments: vec![
+            [Point::new(x, 0.0), Point::new(x, height)],
+            [Point::new(0.0, y), Point::new(width, y)],
+        ],
+    }
+}
+
+/// Dashes of 4 line widths, 4 apart.
+fn dashes() -> Dash {
+    DashPattern::new(&[4.0, 4.0]).map_or(Dash::SOLID, Dash::Pattern)
 }
 
 fn stroke(dash: Dash) -> Stroke {

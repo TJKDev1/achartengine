@@ -283,7 +283,9 @@ mod linux {
     #[bench::fill_triangles(must(WgpuMesh::new(Kind::FillTriangles)))]
     #[bench::segments(must(WgpuMesh::new(Kind::Segments)))]
     #[bench::polyline(must(WgpuMesh::new(Kind::Polyline)))]
-    #[bench::dashed_polyline(must(WgpuMesh::new(Kind::DashedPolyline)))]
+    #[bench::polyline_in_dashes(must(WgpuMesh::new(Kind::PolylineInDashes)))]
+    #[bench::crosshair_lines(must(WgpuMesh::new(Kind::CrosshairLines)))]
+    #[bench::crosshair_lines_in_dashes(must(WgpuMesh::new(Kind::CrosshairLinesInDashes)))]
     #[bench::stroke_rects(must(WgpuMesh::new(Kind::StrokeRects)))]
     #[bench::text(must(WgpuMesh::new(Kind::Text)))]
     fn wgpu_mesh(mut mesh: WgpuMesh) -> WgpuMesh {
@@ -298,7 +300,9 @@ mod linux {
     #[bench::fill_triangles(CanvasPaint::new(Kind::FillTriangles))]
     #[bench::segments(CanvasPaint::new(Kind::Segments))]
     #[bench::polyline(CanvasPaint::new(Kind::Polyline))]
-    #[bench::dashed_polyline(CanvasPaint::new(Kind::DashedPolyline))]
+    #[bench::polyline_in_dashes(CanvasPaint::new(Kind::PolylineInDashes))]
+    #[bench::crosshair_lines(CanvasPaint::new(Kind::CrosshairLines))]
+    #[bench::crosshair_lines_in_dashes(CanvasPaint::new(Kind::CrosshairLinesInDashes))]
     #[bench::stroke_rects(CanvasPaint::new(Kind::StrokeRects))]
     #[bench::text(CanvasPaint::new(Kind::Text))]
     fn canvas(mut paint: CanvasPaint) -> CanvasPaint {
