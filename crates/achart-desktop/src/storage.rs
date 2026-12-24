@@ -134,8 +134,8 @@ impl Stores {
             if lock.is_none() {
                 let folder = self.folder.display();
                 let note = format!(
-                    "a name that one of the plugin's nodes claimed isn't locked in {folder}, so \
-                     another process may claim it too"
+                    "a name that one of the plugin's nodes claimed couldn't be locked in {folder}; \
+                     until it is, a process that can lock it there gets it too"
                 );
                 self.notes.insert((plugin.to_owned(), note));
             }

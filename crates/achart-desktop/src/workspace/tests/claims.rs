@@ -349,8 +349,8 @@ fn a_name_that_a_copy_couldnt_lock_is_locked_later() {
     assert_eq!(log(&session), [""; 0]);
     run(&mut session, &[node], 1);
     let expected = format!(
-        "a name that one of the plugin's nodes claimed isn't locked in {}, so another process \
-         may claim it too",
+        "a name that one of the plugin's nodes claimed couldn't be locked in {}; until it is, a \
+         process that can lock it there gets it too",
         copy.display()
     );
     assert_eq!(log(&session), [expected]);
