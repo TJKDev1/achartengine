@@ -337,3 +337,6 @@ fn inked(mut commands: Vec<Command>, ink: ColorToken) -> Vec<Command> {
     }
     commands
 }
+
+#[cfg(test)]
+mod tests;

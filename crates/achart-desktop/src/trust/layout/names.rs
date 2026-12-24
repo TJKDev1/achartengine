@@ -62,11 +62,10 @@ impl Panel<'_> {
         };
         let mut indent = 0.0;
         for line in lines {
-            let laid = self.lay(&Widget::styled(line, style), width - indent, &[]);
+            let laid = self.lay(&Widget::styled(line, style), width, &[]);
             let commands = translated(laid.commands, left + indent, whole.height);
             whole.commands.extend(commands);
             whole.height += laid.height;
-            whole.overflows |= laid.overflows;
             indent = hang;
         }
         self.push_row(whole, 0.0);

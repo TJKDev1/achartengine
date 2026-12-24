@@ -1,12 +1,41 @@
 //! Tests of how a name breaks over lines, at a pixel a character.
 
 use achart_draw::Command;
-use achart_draw::theme::Theme;
+use achart_draw::text::{Measure, Metrics, Run};
+use achart_draw::theme::{FontToken, Theme, WeightToken};
+use achart_ui::TextStyle;
 
 use super::super::tests::Halves;
 use super::Panel;
-use super::broken;
+use super::{broken, split_before_dots};
 use crate::LogicalSize;
+
+const WINDOW: LogicalSize<u32> = LogicalSize {
+    width: 360,
+    height: 600,
+};
+
+/// [`Halves`], with `font.mono` three times as wide.
+struct WideMono;
+
+impl Measure for WideMono {
+    fn measure(&self, run: &Run<'_>) -> Metrics {
+        let mut metrics = Halves.measure(run);
+        if run.font == FontToken::Mono.into() {
+            metrics.advance *= 3.0;
+        }
+        metrics
+    }
+}
+
+fn run(content: &str, size: f32) -> Run<'_> {
+    Run {
+        content,
+        size,
+        font: FontToken::Ui.into(),
+        weight: WeightToken::Text.into(),
+    }
+}
 
 fn lines(text: &str, width: usize) -> Vec<String> {
     let pixels = |chars: usize| f32::from(u16::try_from(chars).unwrap());
@@ -139,4 +168,47 @@ fn the_lines_after_a_names_first_start_further_in() {
         }
         assert_eq!(drawn(800, |panel| add(panel, long)).len(), 1, "{index}");
     }
+}
+
+#[test]
+fn a_name_splits_before_its_dots_but_a_sentence_keeps_its_last() {
+    assert_eq!(split_before_dots("api.b.com"), ["api", ".b", ".com"]);
+    assert_eq!(split_before_dots("api.com."), ["api", ".com."]);
+    assert_eq!(split_before_dots(".b"), [".b"]);
+}
+
+#[test]
+fn a_name_is_as_wide_as_its_own_font_makes_it() {
+    let theme = Theme::default();
+    let panel = Panel::card(&theme, &WideMono, WINDOW, 0.0, None);
+    let small = panel.name_width("kite", TextStyle::Small);
+    let code = panel.name_width("kite", TextStyle::Code);
+    assert!(small > 0.0);
+    assert!((code - 3.0 * small).abs() < 0.01, "{code} and {small}");
+}
+
+#[test]
+fn each_line_of_a_cut_name_ends_in_the_column() {
+    let theme = Theme::default();
+    let mut panel = Panel::card(&theme, &Halves, WINDOW, 0.0, None);
+    panel.sub_name(&"w".repeat(200));
+    let row = panel.rows.last().unwrap();
+    let mut whole = 0;
+    for command in &row.laid.commands {
+        let Command::Text {
+            content,
+            origin,
+            size,
+            ..
+        } = command
+        else {
+            panic!("only texts: {command:?}");
+        };
+        let ends = origin.x + Halves.measure(&run(content, theme.pixels(*size))).advance;
+        assert!(ends <= panel.width, "{content} ends at {ends}");
+        whole += content.matches('w').count();
+        assert_eq!(content.ends_with('…'), whole < 200, "{content}");
+    }
+    assert_eq!(whole, 200);
+    assert!(row.laid.commands.len() > 2, "it hangs");
 }
