@@ -168,6 +168,13 @@ fn closing_the_chart_shown_alone_gives_no_hidden_chart_the_keyboard() {
     assert_eq!(app.focus(key), None);
     app.press_key(key, NamedKey::Delete);
     assert_eq!(app.drawn_on(), [left]);
+    let view = app.view(key);
+    let next = KeyboardTarget::Chart(left);
+    assert_eq!(
+        (view.active, view.keyboard),
+        (Some(left), next),
+        "not the shell"
+    );
     app.host.take_shell_inputs();
     app.draw(key);
     assert_eq!(app.focus(key), Some(left));
@@ -310,40 +317,6 @@ fn keyboard_inspect_looks_at_the_chart_shown_alone() {
         panic!("{:?}", found.object);
     };
     assert_eq!(chart, right);
-}
-
-#[test]
-fn a_window_without_the_systems_keyboard_tells_who_has_it_once_it_is_back() {
-    let gained = Event::Text(TextEvent::FocusGained);
-    let lost = Event::Text(TextEvent::FocusLost);
-    let mut app = App::new("shell-inactive-lent", true);
-    let (key, left, _) = app.two_charts();
-    let node = app.panel(key);
-    app.draw(key);
-    app.host.take_shell_inputs();
-    app.windows.set_focused(&mut app.host, key, false);
-    app.answer_view(key, false);
-    assert_eq!(app.keyboard(key), Some(KeyboardTarget::Shell));
-    assert_eq!(app.host.take_shell_inputs(), [], "not yet");
-    app.windows.set_focused(&mut app.host, key, true);
-    assert_eq!(app.host.take_shell_inputs(), [gained]);
-
-    app.windows.set_focused(&mut app.host, key, false);
-    assert_eq!(app.host.take_shell_inputs(), [lost]);
-    app.answer_view(key, true);
-    assert_eq!(app.keyboard(key), Some(KeyboardTarget::Chart(left)));
-    app.inputs(node);
-    app.windows
-        .focus_panel(&mut app.host, key, Some(node))
-        .unwrap();
-    assert_eq!(app.inputs(node), 0, "a panel hears of it later too");
-    app.windows.set_focused(&mut app.host, key, true);
-    assert_eq!(app.inputs(node), 1);
-    app.windows.set_focused(&mut app.host, key, false);
-    assert_eq!(app.inputs(node), 1);
-    app.windows.focus_panel(&mut app.host, key, None).unwrap();
-    assert_eq!(app.inputs(node), 0, "it heard already");
-    assert_eq!(app.host.take_shell_inputs(), [], "it lost it only once");
 }
 
 #[test]

@@ -1014,6 +1014,11 @@ fn window_view(
             }
         })
         .collect();
+    // Nothing has the keyboard once the chart shown alone is closed, until this View's answer says
+    // which charts show. The shell doesn't have it either, so the View names the chart that has it if
+    // the layout shows.
+    let keyboard = window.keyboard_target();
+    let next = window.layout_focus.filter(|_| keyboard.is_none());
     WindowView {
         window: WindowId(key.0),
         width: pixels(size.width),
@@ -1022,10 +1027,11 @@ fn window_view(
         title_bar: frame.title_bar,
         charts,
         panels: window_panels(window, host),
-        active: window.focus(),
-        // Nothing has it if the window hides its charts since the last View, as when the chart
-        // shown alone is closed. This View's answer settles who gets it.
-        keyboard: window.keyboard_target().unwrap_or(KeyboardTarget::Shell),
+        active: window.focus().or(next),
+        // `ask_shell` gave the shell the keyboard of a window without charts.
+        keyboard: keyboard
+            .or(next.map(KeyboardTarget::Chart))
+            .unwrap_or(KeyboardTarget::Shell),
         zone: zone.label(host.stepped_at()),
     }
 }
@@ -1193,8 +1199,7 @@ fn lend_or_take_back_keys(host: &mut Host, id: WindowId, window: &mut ChartWindo
     }
 }
 
-/// Gives the shell the window's keyboard as `keys` says, with [`TextEvent::FocusGained`] if the
-/// window has the system's, or once it does.
+/// Gives the shell the window's keyboard as `keys` says, with [`TextEvent::FocusGained`].
 fn give_shell_keys(
     host: &mut Host,
     window: WindowId,
@@ -1203,9 +1208,6 @@ fn give_shell_keys(
 ) {
     let state = &mut chart_window.panel_state;
     state.shell.keys = keys;
-    if state.inactive {
-        return;
-    }
     let _handled = host.shell_input(ShellInput {
         window,
         event: Event::Text(TextEvent::FocusGained),

@@ -1342,20 +1342,18 @@ fn drawn(key: DrawKey, viewed: &Viewed, theme: &Theme) -> Drawn {
 }
 
 /// Gives the panel `to` the window `window`'s keyboard, or the charts with `None`, and tells
-/// the panel or the shell that loses it and the panel that gets it. In a window without the
-/// system's keyboard it tells nobody: the one that lost it heard so when the window did, and the
-/// one that gets it hears of it when the window does. Returns whether the focus moved.
+/// the panel or the shell that loses it and the panel that gets it. Returns whether the focus
+/// moved.
 pub(super) fn move_focus(
     host: &mut Host,
     window: WindowId,
     state: &mut PanelState,
     to: Option<NodeId>,
 ) -> bool {
-    let tell = !state.inactive;
     let from_shell = state.shell.has_keys();
     state.shell.keys = ShellKeys::None;
     state.shell.asked = None;
-    if from_shell && tell {
+    if from_shell {
         let _handled = host.shell_input(ShellInput {
             window,
             event: Event::Text(TextEvent::FocusLost),
@@ -1365,12 +1363,12 @@ pub(super) fn move_focus(
     if state.focus == to {
         return from_shell;
     }
-    if let Some(lost) = state.focus.filter(|_| tell) {
+    if let Some(lost) = state.focus {
         let _handled = host.panel_input(lost, Event::Text(TextEvent::FocusLost));
     }
     state.focus = to;
     state.notice_button = NoticeButton::Restart;
-    if let Some(gained) = to.filter(|_| tell) {
+    if let Some(gained) = to {
         let _handled = host.panel_input(gained, Event::Text(TextEvent::FocusGained));
     }
     true

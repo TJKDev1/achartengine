@@ -544,20 +544,21 @@ the area the shell gives its Charts item.
 - An edge that isn't a number or is outside 0 to 1, and one past the edge opposite, don't decode.
 
 **View names the active chart** beside the keyboard target: the chart that has the keyboard or had it
-last, or a hidden one the shell just gave it to (#1119). It is the chart F6 goes back to. `nil` stands for a window that shows no chart. A chart the View
-doesn't list doesn't decode.
+last, or a hidden one the shell just gave it to (#1119). It is the chart F6 goes back to. `nil`
+stands for a window that shows no chart. A chart the View doesn't list doesn't decode.
 
 **A hidden chart never has the keyboard** (#1119). A chart shown alone becomes the active one: keys,
 the app's commands and `ChartWindow::focus` go to it, and stay there when the shell shows the layout
 again. A window that hides all its charts has no active chart. If no panel has the keyboard then, the
 shell gets it, with a FocusGained, until a chart shows again, and keeps it only if it asks for it
-meanwhile.
+meanwhile. If nothing has the keyboard once the chart shown alone is closed, the next View names the
+chart that gets it if the shell shows the layout, and not the shell, which didn't get it.
 
 A shell can give the keyboard to a hidden chart, as for a tab it is about to show. That chart is the
 active one at once, so a command in the same press acts on it, and the shell's next View says so. No
-key acts on it yet. If the shell's answer shows the chart, it keeps the keyboard. If not, the request
-is over: the keyboard goes to the chart that has it otherwise, or to the shell if none shows. A click, a
-panel that gets the keyboard and the plain window end the request too.
+key acts on it yet. If the shell's answer shows the chart, it keeps the keyboard. If not, the
+request is over: the keyboard goes to the chart that has it otherwise, or to the shell if none
+shows. A click, a panel that gets the keyboard and the plain window end the request too.
 
 **When a View goes out** needs no rule of its own: a divider that moves, a split, a chart that goes and
 another active chart each change what the View says, as a new symbol does. The shell's answer can
