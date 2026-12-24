@@ -21,10 +21,10 @@ use achart_frontend_wgpu::{InputTranslator, RendererError};
 
 use super::{
     DrawFailure, IconSize, ImeArea, ImeUpdate, LastCall, MultiWindowApp, ONLY, OneWindow,
-    PendingDrops, SentCaret, SinceRebuild, apply_scale_change, attributes, cursor_icon,
-    deliver_file_answers, deliver_plugin_loads, draw_failure, ending_failure, ime_update,
-    last_call, logical_size, loses_focus, monotonic_now, next_step_at, system_mode_change,
-    text_event, typed, windows_to_change,
+    PendingDrops, SentCaret, SinceRebuild, WakeSources, apply_scale_change, attributes,
+    cursor_icon, deliver_file_answers, deliver_plugin_loads, draw_failure, due_step,
+    ending_failure, ime_update, last_call, logical_size, loses_focus, monotonic_now, next_step_at,
+    next_wake, system_mode_change, text_event, typed, windows_to_change,
 };
 use crate::folder_dialog::{DialogRequest, FilePicker, Picked};
 use crate::tests::empty_folder;
@@ -406,6 +406,25 @@ fn the_next_step_waits_unless_feedback_is_waiting() {
     let every = Duration::from_millis(250);
     assert_eq!(next_step_at(now, every, false), now + every, "the interval");
     assert_eq!(next_step_at(now, every, true), now, "at once");
+}
+
+#[test]
+fn the_loop_wakes_for_the_feeds_and_leaves_the_apps_sources_their_pace() {
+    let now = monotonic_now();
+    let at = |seconds| now + Duration::from_secs(seconds);
+    // The first step, and one whose time has come, are the timer's, whatever the feeds need.
+    for feeds in [None, Some(now), Some(at(9))] {
+        assert_eq!(due_step(now, None, feeds), Some(WakeSources::Yes));
+        assert_eq!(due_step(now, Some(now), feeds), Some(WakeSources::Yes));
+    }
+    let tick = Some(at(5));
+    assert_eq!(due_step(now, tick, None), None);
+    assert_eq!(due_step(now, tick, Some(at(1))), None);
+    assert_eq!(due_step(at(1), tick, Some(at(1))), Some(WakeSources::No));
+    assert_eq!(next_wake(tick, None), tick);
+    assert_eq!(next_wake(tick, Some(at(1))), Some(at(1)));
+    assert_eq!(next_wake(tick, Some(at(9))), tick);
+    assert_eq!(next_wake(None, None), None);
 }
 
 #[test]

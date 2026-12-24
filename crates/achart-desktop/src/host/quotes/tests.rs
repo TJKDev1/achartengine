@@ -12,7 +12,8 @@ use achart_host::quotes::{MAX_ENTRIES, QuoteAnswer, QuoteSince};
 use achart_host::{LogAuthor, Quoted, StopReason, StopSlot, read_manifest, with_section};
 use tungstenite::Message;
 
-use super::{EntryRef, LONGEST_WAIT, QuoteState, QuotesStatus, SECOND, wait_after};
+use super::{EntryRef, QuoteState, QuotesStatus};
+use crate::host::restarts::{LONGEST_WAIT, SECOND};
 use crate::host::tests::{cached_host, wasm};
 use crate::host::{LayerTarget, TargetScope, Variant};
 use crate::storage::FileStorage;
@@ -312,14 +313,6 @@ fn a_source_that_spins_fails_or_gives_up_is_stopped() {
         let (error, _) = failure(&host);
         assert!(error.contains(message), "{id}: {error}");
     }
-}
-
-#[test]
-fn the_wait_doubles_up_to_a_minute() {
-    let waits: Vec<i64> = [1, 2, 3, 6, 7, 8, 40, 64, 200, u32::MAX]
-        .map(|failures| wait_after(failures) / SECOND)
-        .to_vec();
-    assert_eq!(waits, [1, 2, 4, 32, 60, 60, 60, 60, 60, 60]);
 }
 
 #[test]

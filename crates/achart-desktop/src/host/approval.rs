@@ -100,6 +100,7 @@ impl Host {
     pub(super) fn restart_plugin(&mut self, plugin: &str, label: String) -> Regranted {
         let (restarted, removed) = self.restart_nodes_of(plugin, label);
         self.stop_quotes(plugin);
+        self.refit_feeds_of(plugin);
         let catalog = match self.restart_catalog(plugin) {
             Ok(true) => CatalogRestart::Restarted,
             Ok(false) => CatalogRestart::NotOpen,

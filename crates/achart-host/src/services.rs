@@ -2097,6 +2097,9 @@ pub struct LogSource {
     pub plugin: String,
     /// The node, or `None` for an instance outside the graph, such as a catalog or the shell.
     pub node: Option<NodeId>,
+    /// The number of the price feed, if the instance is one ([`StopSlot::Feed`]). Its node is in
+    /// a graph of the host's own, so `node` is `None`.
+    pub feed: Option<u64>,
 }
 
 /// A line of a log with its number. In a log's history that is 1 for the first line written after
@@ -2176,7 +2179,8 @@ impl Stop {
         if writer.trial.is_some() {
             return None;
         }
-        let node = writer.source.node.map(StopSlot::Node);
+        let feed = writer.source.feed.map(StopSlot::Feed);
+        let node = writer.source.node.map(StopSlot::Node).or(feed);
         Some(StoppedInstance {
             plugin: writer.source.plugin.clone(),
             slot: self.kept.or(writer.slot).or(node)?,
@@ -2250,6 +2254,7 @@ impl Logs {
                 source: LogSource {
                     plugin: plugin.into(),
                     node: None,
+                    feed: None,
                 },
                 trial: None,
                 slot: None,
@@ -2274,6 +2279,14 @@ impl Logs {
     pub fn name_node(&self, node: NodeId) {
         if let Some(writer) = &self.writer {
             writer.borrow_mut().source.node = Some(node);
+        }
+    }
+
+    /// Names the price feed `feed` in the lines written from now on through this log and its
+    /// clones, as [`name_node`](Self::name_node) names a node.
+    pub fn name_feed(&self, feed: u64) {
+        if let Some(writer) = &self.writer {
+            writer.borrow_mut().source.feed = Some(feed);
         }
     }
 

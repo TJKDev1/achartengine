@@ -88,13 +88,16 @@ pub enum StopSlot {
     Quotes,
     /// A palette provider.
     Palette,
+    /// A price feed of the shared paper account, by its number (ADR 0107). It is a node too, in a
+    /// graph of the host's own.
+    Feed(u64),
 }
 
 impl StopSlot {
     /// Whether only one instance of all plugins can have the place.
     pub(crate) const fn is_single(self) -> bool {
         match self {
-            Self::Node(_) | Self::Shell => true,
+            Self::Node(_) | Self::Shell | Self::Feed(_) => true,
             Self::NewNode
             | Self::Series
             | Self::Tool

@@ -705,6 +705,7 @@ pub fn run_windows(
         failed: BTreeMap::new(),
         started: false,
         next_step: None,
+        next_feeds: None,
         step_clock: StepClock::default(),
         failure: None,
         system_mode: None,
@@ -813,6 +814,23 @@ fn next_step_at(now: Instant, step_every: Duration, feedback_waiting: bool) -> I
     } else {
         now + step_every
     }
+}
+
+/// Which step is due at `now`: the one of the timer at `tick`, or one that only the price feeds need
+/// at `feeds`. The timer's goes first, since it serves the feeds too.
+fn due_step(now: Instant, tick: Option<Instant>, feeds: Option<Instant>) -> Option<WakeSources> {
+    if tick.is_none_or(|tick| tick <= now) {
+        Some(WakeSources::Yes)
+    } else if feeds.is_some_and(|feeds| feeds <= now) {
+        Some(WakeSources::No)
+    } else {
+        None
+    }
+}
+
+/// When the loop wakes next: for the timer's step at `tick` or for the price feeds at `feeds`.
+fn next_wake(tick: Option<Instant>, feeds: Option<Instant>) -> Option<Instant> {
+    tick.into_iter().chain(feeds).min()
 }
 
 /// The mode the system shows `theme` in, if it's a change from `last`, the mode the app was last
@@ -1309,6 +1327,8 @@ struct Runner<A> {
     started: bool,
     /// When the next step is due, once the loop has started.
     next_step: Option<Instant>,
+    /// When the price feeds need a step, if they need one by themselves (ADR 0107).
+    next_feeds: Option<Instant>,
     /// What gives each step its time.
     step_clock: StepClock,
     /// What stopped the app. winit's handlers can't return errors, so the first is kept here,
@@ -1573,23 +1593,27 @@ impl<A: MultiWindowApp> Runner<A> {
     /// Runs one step if it's due, and sets when the loop wakes for the next.
     fn step_if_due(&mut self, event_loop: &ActiveEventLoop) -> Result<(), DesktopError> {
         let now = monotonic_now();
-        let due = self.next_step.is_none_or(|next| next <= now);
-        if due {
-            self.step(WakeSources::Yes)?;
+        if let Some(sources) = due_step(now, self.next_step, self.next_feeds) {
+            self.step(sources)?;
             self.delivered()?;
             self.redraw_all();
-            self.next_step = Some(next_step_at(
-                now,
-                self.options.step_every,
-                self.host.graph().feedback_waiting(),
-            ));
+            let waiting = self.host.graph().feedback_waiting();
+            // A step for the feeds leaves the timer where it was, as one that the network woke.
+            if sources == WakeSources::Yes || waiting {
+                self.next_step = Some(next_step_at(now, self.options.step_every, waiting));
+            }
             // The app may open or close windows as it steps, with no window event to follow.
             self.sync_windows(event_loop)?;
         }
-        if let Some(next) = self.next_step {
+        self.wait_for_next(event_loop);
+        Ok(())
+    }
+
+    /// Sets when the loop wakes if nothing else happens.
+    fn wait_for_next(&self, event_loop: &ActiveEventLoop) {
+        if let Some(next) = next_wake(self.next_step, self.next_feeds) {
             event_loop.set_control_flow(ControlFlow::WaitUntil(next));
         }
-        Ok(())
     }
 
     /// Steps the graph at the time [`StepClock`] gives. A step on the timer runs the app's
@@ -1600,7 +1624,10 @@ impl<A: MultiWindowApp> Runner<A> {
         if sources == WakeSources::Yes {
             self.app.before_step(&mut self.host, now)?;
         }
-        match self.host.step(now) {
+        let stepped = self.host.step(now);
+        let until_feeds = self.host.until_feeds();
+        self.next_feeds = until_feeds.map(|wait| monotonic_now() + wait);
+        match stepped {
             Ok(()) => Ok(()),
             Err(error) => self.app.step_failed(error),
         }
@@ -1935,10 +1962,10 @@ impl<A: MultiWindowApp> Runner<A> {
         let stepped = self.step(WakeSources::No).and_then(|()| self.delivered());
         self.redraw_all();
         if self.host.graph().feedback_waiting() {
-            let now = monotonic_now();
-            self.next_step = Some(now);
-            event_loop.set_control_flow(ControlFlow::WaitUntil(now));
+            self.next_step = Some(monotonic_now());
         }
+        // A feed that failed in this step may be due before the next tick.
+        self.wait_for_next(event_loop);
         if let Err(failure) = stepped.and_then(|()| self.sync_windows(event_loop)) {
             self.fail(event_loop, failure);
         }

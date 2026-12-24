@@ -379,6 +379,7 @@ impl Host {
             self.bus.remove_services(id);
             self.bus.remove_commands(id);
             self.plugins.remove(id);
+            self.refit_feeds_of(id);
         }
         if has_series_plugin {
             self.series.drop_kind(id);

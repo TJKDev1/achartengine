@@ -1,0 +1,758 @@
+//! Price feeds, with a source that a test can make fail (`achart-test-plugin-feed`), and a server
+//! on this machine where a connection matters.
+
+use std::io::ErrorKind;
+use std::net::{TcpListener, TcpStream};
+use std::path::Path;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+use achart_abi::services::{SECTION, StaticNeeded, StaticServices};
+use achart_abi::settings_schema::{
+    self, StaticField, StaticGroup, StaticSettingsSchema, StaticStep, encode_static, static_len,
+};
+use achart_abi::{ConnectionState, Settings, SettingsCodec as _};
+use achart_core::{ColumnValues, Dataset, Graph, NodeId, Timestamp};
+use achart_host::manifest::Permission;
+use achart_host::{LogAuthor, LogSource, StopReason, StopSlot, read_settings_schema, with_section};
+use tungstenite::Message;
+
+use super::{ANSWER_WAIT, Feed, FeedId, FeedState, FeedUnfit, market};
+use crate::host::loading::tests::{finish_after_wakes, rings};
+use crate::host::tests::{host, wasm};
+use crate::install::fixtures::encoded;
+use crate::storage::FileStorage;
+use crate::tests::empty_folder;
+use crate::{Approval, Host, YourDefaults};
+
+const FEED: &str = "test.feed";
+const PACKAGE: &str = "achart-test-plugin-feed";
+const SECOND: i64 = 1_000_000_000;
+const CONNECTED: Option<ConnectionState> = Some(ConnectionState::Connected);
+
+/// The open connections by number, each with what sends it a message.
+type Connections = Arc<Mutex<Vec<(usize, Sender<String>)>>>;
+
+/// A server that sends each message to every open connection.
+struct Server {
+    port: u16,
+    open: Connections,
+    /// `opened` and `closed`, for each connection.
+    news: Receiver<&'static str>,
+}
+
+/// Sends the messages from `messages` over `stream` until the other end closes it.
+fn serve(stream: TcpStream, messages: &Receiver<String>, on_open: impl FnOnce()) {
+    let mut socket = tungstenite::accept(stream).unwrap();
+    let wait = Some(Duration::from_millis(5));
+    socket.get_ref().set_read_timeout(wait).unwrap();
+    on_open();
+    loop {
+        for message in messages.try_iter() {
+            let _gone = socket.send(Message::text(message));
+        }
+        match socket.read() {
+            Ok(Message::Close(_)) => return,
+            Ok(_) => {}
+            Err(tungstenite::Error::Io(error))
+                if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+            Err(_) => return,
+        }
+    }
+}
+
+/// Runs the connection `number`, and tells when it opens and closes.
+fn keep(number: usize, stream: TcpStream, told: &Sender<&'static str>, open: &Connections) {
+    let (sender, messages) = mpsc::channel();
+    serve(stream, &messages, || {
+        open.lock().unwrap().push((number, sender));
+        let _gone = told.send("opened");
+    });
+    open.lock().unwrap().retain(|one| one.0 != number);
+    let _gone = told.send("closed");
+}
+
+impl Server {
+    fn new() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let open = Connections::default();
+        let (told, news) = mpsc::channel();
+        let connections = Arc::clone(&open);
+        thread::spawn(move || {
+            for (number, stream) in listener.incoming().enumerate() {
+                let (told, open) = (told.clone(), Arc::clone(&connections));
+                thread::spawn(move || keep(number, stream.unwrap(), &told, &open));
+            }
+        });
+        Self { port, open, news }
+    }
+
+    fn send(&self, message: &str) {
+        for (_, open) in self.open.lock().unwrap().iter() {
+            open.send(message.into()).unwrap();
+        }
+    }
+
+    /// Waits for the next `count` connections that open or close, and returns what they did.
+    fn next(&self, count: usize) -> Vec<&'static str> {
+        let next = || self.news.recv_timeout(Duration::from_secs(5)).unwrap();
+        (0..count).map(|_| next()).collect()
+    }
+
+    fn settings(&self) -> Settings {
+        settings().with("url", format!("ws://127.0.0.1:{}/", self.port))
+    }
+}
+
+/// A source without a server.
+fn settings() -> Settings {
+    let schema = read_settings_schema(&wasm(PACKAGE)).unwrap().unwrap();
+    schema.defaults()
+}
+
+fn bytes(settings: &Settings) -> Vec<u8> {
+    settings.encode().unwrap()
+}
+
+/// What approves the source's store and `servers`.
+fn approved(servers: &[&Server]) -> Vec<Permission> {
+    let hosts = servers.iter().map(|one| format!("127.0.0.1:{}", one.port));
+    vec![
+        Permission::Storage,
+        Permission::Net(hosts.collect()),
+        Permission::UserHosts,
+    ]
+}
+
+/// A host whose feeds are open, and its clock.
+struct Desk {
+    host: Host,
+    now: i64,
+    rang: Receiver<()>,
+}
+
+impl Desk {
+    fn new(test: &str, servers: &[&Server]) -> Self {
+        let mut desk = Self::without_the_plugin(test);
+        desk.load(&wasm(PACKAGE), servers);
+        desk
+    }
+
+    fn without_the_plugin(test: &str) -> Self {
+        let folder = empty_folder(test);
+        let mut host = host(&folder);
+        let store = empty_folder(&format!("{test}-feeds"));
+        host.open_feeds(FileStorage::new(store, 1_000_000));
+        let (bell, rang) = mpsc::channel();
+        host.network_wake().set(move || {
+            let _gone = bell.send(());
+        });
+        let now = 1_000 * SECOND;
+        Self { host, now, rang }
+    }
+
+    fn load(&mut self, module: &[u8], servers: &[&Server]) {
+        self.host.load_plugin(module, &approved(servers)).unwrap();
+    }
+
+    fn start(&mut self, settings: &Settings) -> FeedId {
+        self.host.start_feed(FEED, bytes(settings)).unwrap()
+    }
+
+    fn node(&mut self, settings: &Settings) -> NodeId {
+        let settings = bytes(settings);
+        self.host
+            .add_node(FEED, settings, YourDefaults::none())
+            .unwrap()
+    }
+
+    /// Steps `nanos` later. No error of a feed is one of the step.
+    fn step_after(&mut self, nanos: i64) {
+        self.now += nanos;
+        self.host.step(Timestamp(self.now)).unwrap();
+    }
+
+    fn step(&mut self) {
+        self.step_after(1);
+    }
+
+    /// Steps when the network wakes the host, as the loop does, until `done`.
+    #[track_caller]
+    fn until(&mut self, what: &str, done: impl Fn(&Host) -> bool) {
+        for _ in 0..200 {
+            self.step_after(1_000_000);
+            if done(&self.host) {
+                return;
+            }
+            let _quiet = self.rang.recv_timeout(Duration::from_millis(50));
+        }
+        panic!("not in time: {what}");
+    }
+
+    fn feed(&self, id: FeedId) -> &Feed {
+        self.host.feed(id).unwrap()
+    }
+
+    fn state(&self, id: FeedId) -> &FeedState {
+        self.feed(id).state()
+    }
+
+    /// The error and how many seconds are left of the wait.
+    #[track_caller]
+    fn waits(&self, id: FeedId) -> (&str, i64) {
+        let FeedState::Waiting { error, retry_at } = self.state(id) else {
+            panic!("{:?}", self.state(id));
+        };
+        (&error.message, (retry_at.0 - self.now) / SECOND)
+    }
+
+    /// Reloads the plugin from `module`.
+    fn reload(&mut self, module: Vec<u8>, servers: &[&Server]) {
+        let approval = Approval {
+            asked: self.host.manifest(FEED).unwrap().permissions.clone(),
+            approved: approved(servers),
+        };
+        let loads = rings(&self.host);
+        self.host.begin_reload(FEED, module, &approval).unwrap();
+        let mut done = finish_after_wakes(&mut self.host, &loads, 1);
+        done.remove(0).result.unwrap();
+    }
+}
+
+fn is_connected(host: &Host, id: FeedId) -> bool {
+    match host.feed(id).unwrap().state() {
+        FeedState::Running { connection } => connection.map(|(state, _)| state) == CONNECTED,
+        FeedState::Starting | FeedState::Waiting { .. } | FeedState::Unfit(_) => false,
+    }
+}
+
+fn closes(rows: Option<&Dataset>) -> Vec<f64> {
+    let Some(rows) = rows else {
+        return Vec::new();
+    };
+    let ColumnValues::F64(closes) = &rows.column("close").unwrap().values else {
+        panic!("the closes are numbers");
+    };
+    closes.clone()
+}
+
+fn of_node(host: &Host, node: NodeId) -> Vec<f64> {
+    closes(host.graph().output(node.output(1)))
+}
+
+/// Whether the source that runs as `node` holds the name it claims.
+fn holds(graph: &Graph, node: NodeId) -> bool {
+    let rows = graph.output(node.output(0)).unwrap();
+    let ColumnValues::Bool(holds) = &rows.column("holds").unwrap().values else {
+        panic!("holds is a flag");
+    };
+    holds == &[true]
+}
+
+fn feed_holds(host: &Host, id: FeedId) -> bool {
+    let feeds = host.feeds.as_ref().unwrap();
+    let node = feeds.by_id[&id].instance.as_ref().unwrap().node;
+    holds(&feeds.graph, node)
+}
+
+/// The plugin's settings, as its schema has them.
+const SETTINGS: StaticSettingsSchema = StaticSettingsSchema::new(&[StaticGroup::inputs(
+    "Feed",
+    &[
+        StaticField::text("url", "Server", "").local(),
+        StaticField::text("market", "Market", "none").not_local(),
+        StaticField::text("claim", "Claim", "").not_local(),
+        StaticField::text("fails", "Fails", "").not_local(),
+        StaticField::bool("tradable", "Tradable", false),
+        StaticField::bool("reads", "Reads", false),
+    ],
+)]);
+
+/// The plugin at settings version `$version`, with the steps that lead there from version 1.
+macro_rules! version {
+    ($version:expr, $steps:expr) => {{
+        const SCHEMA: StaticSettingsSchema = StaticSettingsSchema {
+            version: $version,
+            ..SETTINGS.with_steps($steps)
+        };
+        let bytes = encode_static::<{ static_len(&SCHEMA) }>(&SCHEMA).unwrap();
+        with_section(&wasm(PACKAGE), settings_schema::SECTION, &bytes).unwrap()
+    }};
+}
+
+#[test]
+fn a_feed_runs_beside_a_node_of_the_same_id() {
+    let (ours, theirs) = (Server::new(), Server::new());
+    let mut desk = Desk::new("feeds-both", &[&ours, &theirs]);
+    let node = desk.node(&theirs.settings());
+    let feed = desk.start(&ours.settings());
+    desk.until("both connect", |host| {
+        is_connected(host, feed) && host.connection_state(node) == CONNECTED
+    });
+    let own = desk.host.feeds.as_ref().unwrap().by_id[&feed]
+        .instance
+        .as_ref();
+    assert_eq!(own.unwrap().node, node, "each graph counts from 0");
+    ours.send("1");
+    theirs.send("7");
+    ours.send("2");
+    desk.until("the bars", |host| {
+        closes(host.feed_bars(feed)).len() == 2 && of_node(host, node).len() == 1
+    });
+    assert_eq!(closes(desk.host.feed_bars(feed)), [1.0, 2.0]);
+    assert_eq!(of_node(&desk.host, node), [7.0]);
+    // The workspace knows nothing of it.
+    assert_eq!(desk.host.graph().save().nodes.len(), 1);
+    let _walked = desk.host.undo().unwrap();
+    assert!(desk.host.graph().description(node).is_none());
+    assert!(!desk.host.graph().journal().steps.is_empty());
+    let feeds = &desk.host.feeds.as_ref().unwrap().graph;
+    assert!(feeds.undo_label().is_none() && feeds.journal().steps.is_empty());
+    ours.send("3");
+    desk.until("it goes on", |host| closes(host.feed_bars(feed)).len() == 3);
+    assert_eq!(desk.feed(feed).starts(), 1);
+    assert!(desk.host.remove_feed(feed));
+    assert!(!desk.host.remove_feed(feed) && desk.host.feed(feed).is_none());
+    assert_eq!(ours.next(2), ["opened", "closed"]);
+    assert_ne!(desk.start(&settings()), feed, "no number comes twice");
+}
+
+#[test]
+fn a_stopped_source_starts_again_and_leaves_the_other_graph_alone() {
+    let (ours, theirs) = (Server::new(), Server::new());
+    for (how, reason) in [
+        ("trap", Some(StopReason::Crashed)),
+        ("spin", Some(StopReason::RanTooLong)),
+        ("fail", None),
+    ] {
+        let mut desk = Desk::new(&format!("feeds-{how}"), &[&ours, &theirs]);
+        let node = desk.node(&theirs.settings());
+        let feed = desk.start(&ours.settings());
+        desk.until("both connect", |host| {
+            is_connected(host, feed) && host.connection_state(node) == CONNECTED
+        });
+        assert_eq!(ours.next(1), ["opened"]);
+        ours.send("1");
+        desk.until("a bar", |host| !closes(host.feed_bars(feed)).is_empty());
+        ours.send(how);
+        desk.until("it stops", |host| {
+            matches!(host.feed(feed).unwrap().state(), FeedState::Waiting { .. })
+        });
+        assert_eq!(ours.next(1), ["closed"], "no connection stays open");
+        assert_eq!(desk.waits(feed).1, 1);
+        assert_eq!(desk.host.feed_bars(feed), None);
+        let stops = desk.host.logs().stops();
+        let stops: Vec<_> = stops
+            .iter()
+            .map(|one| (one.slot, one.stopped.reason))
+            .collect();
+        let kept = reason.map(|reason| (StopSlot::Feed(feed.0), reason));
+        assert_eq!(stops, kept.into_iter().collect::<Vec<_>>(), "{how}");
+        theirs.send("5");
+        desk.until("the other goes on", |host| of_node(host, node) == [5.0]);
+        assert_eq!(desk.feed(feed).starts(), 1, "it still waits");
+        desk.step_after(SECOND);
+        assert_eq!(desk.feed(feed).starts(), 2);
+        assert_eq!(desk.host.logs().stops(), [], "it runs again");
+        desk.until("it connects again", |host| is_connected(host, feed));
+        ours.send("9");
+        desk.until("a new bar", |host| closes(host.feed_bars(feed)) == [9.0]);
+        assert_eq!(ours.next(1), ["opened"]);
+        drop(desk);
+        assert_eq!(ours.next(1), ["closed"]);
+    }
+}
+
+#[test]
+fn a_source_that_fails_at_each_start_waits_longer_each_time() {
+    for (fails, says) in [("init", "the start"), ("first", "the first update")] {
+        let mut desk = Desk::new(&format!("feeds-waits-{fails}"), &[]);
+        let feed = desk.start(&settings().with("fails", fails));
+        assert_eq!(desk.host.until_feeds(), Some(Duration::ZERO), "it starts");
+        desk.step();
+        for wait in [1, 2, 4, 8] {
+            let (error, left) = desk.waits(feed);
+            assert!(error.contains(says), "{error}");
+            assert_eq!(left, wait);
+            let left = Duration::from_secs(wait.unsigned_abs());
+            assert_eq!(desk.host.until_feeds(), Some(left));
+            desk.step_after(wait * SECOND - 1);
+            assert_eq!(desk.host.until_feeds(), Some(Duration::from_nanos(1)));
+            assert_eq!(desk.waits(feed), (says, 0), "not yet");
+            desk.step();
+        }
+        // Each line says which feed, and none says a node.
+        let lines = desk.host.logs().plugin_lines(FEED);
+        let source = LogSource {
+            plugin: FEED.into(),
+            node: None,
+            feed: Some(feed.0),
+        };
+        assert!(
+            lines
+                .iter()
+                .all(|line| line.source.as_ref() == Some(&source))
+        );
+        let of_host = lines.iter().filter(|line| line.author == LogAuthor::Host);
+        let of_host: Vec<&str> = of_host.map(|line| line.message.as_str()).collect();
+        assert_eq!(
+            of_host[0],
+            "the price feed stopped, and starts again in 1 s"
+        );
+        assert_eq!(
+            of_host[1],
+            "the price feed stopped, and starts again in 2 s"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.message == says && line.author == LogAuthor::Plugin)
+        );
+    }
+}
+
+#[test]
+fn a_feed_that_ran_for_a_minute_starts_the_waits_again() {
+    let server = Server::new();
+    let mut desk = Desk::new("feeds-ran-long", &[&server]);
+    let feed = desk.start(&server.settings());
+    for (runs, wait) in [(0, 1), (59, 2), (59, 4), (61, 1)] {
+        desk.until("it connects", |host| is_connected(host, feed));
+        desk.step_after(runs * SECOND);
+        server.send("fail");
+        desk.until("it fails", |host| {
+            matches!(host.feed(feed).unwrap().state(), FeedState::Waiting { .. })
+        });
+        assert_eq!(desk.waits(feed), ("the server said so", wait));
+        assert_eq!(server.next(2), ["opened", "closed"]);
+        desk.step_after(wait * SECOND);
+    }
+}
+
+/// A plugin that needs a service of another one.
+const NEEDS: StaticServices = StaticServices {
+    provides: &[],
+    needs: &[StaticNeeded {
+        name: "calendar",
+        range: "^0.3",
+    }],
+};
+
+#[test]
+fn only_a_source_that_can_run_alone_becomes_a_feed() {
+    let folder = empty_folder("feeds-not-open");
+    let mut closed = host(&folder);
+    closed.load_plugin(&wasm(PACKAGE), &approved(&[])).unwrap();
+    let refused = closed.start_feed(FEED, bytes(&settings()));
+    assert_eq!(refused, Err(FeedUnfit::NotOpen));
+    closed.step(Timestamp(1)).unwrap();
+    assert_eq!(closed.until_feeds(), None);
+    assert!(!closed.remove_feed(FeedId(0)) && closed.feed_bars(FeedId(0)).is_none());
+
+    let mut desk = Desk::without_the_plugin("feeds-refused");
+    let refused = desk.host.start_feed(FEED, bytes(&settings()));
+    assert_eq!(refused, Err(FeedUnfit::NoPlugin));
+    let needy = with_section(&wasm(PACKAGE), SECTION, &encoded!(NEEDS)).unwrap();
+    desk.load(&needy, &[]);
+    let refused = desk.host.start_feed(FEED, bytes(&settings()));
+    let why = FeedUnfit::NeedsService("calendar".into());
+    assert_eq!(refused, Err(why));
+    // A panel, and settings that don't fit.
+    let panel = wasm("achart-test-plugin-panel");
+    let panel = desk.host.load_plugin(&panel, &[]).unwrap();
+    let refused = desk.host.start_feed(&panel, bytes(&Settings::new()));
+    assert_eq!(refused, Err(FeedUnfit::NoSource));
+    desk.reload(wasm(PACKAGE), &[]);
+    let refused = desk.host.start_feed(FEED, bytes(&Settings::new()));
+    assert!(
+        matches!(refused, Err(FeedUnfit::Settings(_))),
+        "{refused:?}"
+    );
+    assert_eq!(desk.host.feeds_of(FEED), [], "none was made");
+
+    // That it takes an input shows once it has started.
+    let feed = desk.start(&settings().with("reads", true));
+    desk.step();
+    assert_eq!(desk.state(feed), &FeedState::Unfit(FeedUnfit::NoSource));
+    assert_eq!(
+        desk.host.until_feeds(),
+        None,
+        "it doesn't try again by itself"
+    );
+    let nodes = desk.host.feeds.as_ref().unwrap().graph.descriptions();
+    assert_eq!(nodes.count(), 0, "it is gone");
+}
+
+#[test]
+fn a_reload_starts_the_source_again_in_both_graphs() {
+    let (ours, theirs) = (Server::new(), Server::new());
+    let servers = [&ours, &theirs];
+    let mut desk = Desk::new("feeds-reload", &servers);
+    let node = desk.node(&theirs.settings().with("claim", "main"));
+    let feed = desk.start(&ours.settings().with("claim", "main"));
+    let rival = desk.start(&settings().with("claim", "main"));
+    let waiting = desk.start(&settings().with("fails", "first"));
+    let connected =
+        move |host: &Host| is_connected(host, feed) && host.connection_state(node) == CONNECTED;
+    desk.until("both connect", connected);
+    desk.step_after(SECOND);
+    assert_eq!(desk.waits(waiting).1, 2);
+    let next = with_section(&wasm(PACKAGE), "test.build", &[2]).unwrap();
+    desk.reload(next, &servers);
+    assert_eq!(desk.state(waiting), &FeedState::Starting, "at once");
+    desk.step();
+    assert_eq!(desk.waits(waiting).1, 1, "its waits begin anew");
+    assert_eq!(desk.feed(feed).starts(), 2);
+    desk.until("both connect again", connected);
+    ours.send("4");
+    theirs.send("6");
+    desk.until("a bar each", |host| {
+        closes(host.feed_bars(feed)) == [4.0] && of_node(host, node) == [6.0]
+    });
+    // Each graph has stores of its own, and in each one node holds the name.
+    assert!(holds(desk.host.graph(), node) && feed_holds(&desk.host, feed));
+    assert!(!feed_holds(&desk.host, rival));
+    assert_eq!(ours.next(3), ["opened", "closed", "opened"]);
+    // Other grants build them again too, so none goes on with the old ones.
+    let mut fewer = approved(&servers);
+    fewer.retain(|one| *one != Permission::Storage);
+    desk.host.set_approval(FEED, &fewer).unwrap();
+    assert_eq!(desk.state(feed), &FeedState::Starting);
+    assert_eq!(ours.next(1), ["closed"]);
+}
+
+#[test]
+fn a_new_version_takes_the_settings_over_or_the_feed_stops_until_one_does() {
+    let server = Server::new();
+    let mut desk = Desk::new("feeds-upgrade", &[&server]);
+    let first = bytes(&server.settings().with("market", "BTC/USD"));
+    let feed = desk.host.start_feed(FEED, first.clone()).unwrap();
+    assert_eq!(desk.feed(feed).settings(), (first.as_slice(), 1));
+    desk.until("it connects", |host| is_connected(host, feed));
+    // No node of the workspace is of this plugin, and the feed is brought along all the same.
+    desk.reload(version!(2, &[StaticStep::to(2)]), &[&server]);
+    assert_eq!(desk.feed(feed).settings(), (first.as_slice(), 2));
+    desk.until("it connects again", |host| is_connected(host, feed));
+    assert_eq!(server.next(3), ["opened", "closed", "opened"]);
+    // This one forgets the market, and would go on with the default.
+    desk.reload(
+        version!(
+            3,
+            &[
+                StaticStep::to(2),
+                StaticStep::to(3).with_resets(&["market"]),
+            ]
+        ),
+        &[&server],
+    );
+    let FeedState::Unfit(FeedUnfit::Settings(why)) = desk.state(feed) else {
+        panic!("{:?}", desk.state(feed));
+    };
+    assert_eq!(why, "settings version 3 can't take over `market`");
+    assert_eq!(server.next(1), ["closed"], "the old module doesn't go on");
+    desk.step_after(100 * SECOND);
+    assert_eq!(desk.feed(feed).starts(), 2);
+    assert_eq!(
+        desk.feed(feed).settings(),
+        (first.as_slice(), 2),
+        "the last good ones"
+    );
+    // The next version can.
+    desk.reload(
+        version!(
+            4,
+            &[StaticStep::to(2), StaticStep::to(3), StaticStep::to(4),]
+        ),
+        &[&server],
+    );
+    assert_eq!(desk.feed(feed).settings(), (first.as_slice(), 4));
+    desk.until("it is back", |host| is_connected(host, feed));
+}
+
+#[test]
+fn a_feed_comes_back_with_its_plugin() {
+    let server = Server::new();
+    let mut desk = Desk::new("feeds-unload", &[&server]);
+    let feed = desk.start(&server.settings());
+    let node = desk.node(&settings());
+    desk.until("it connects", |host| is_connected(host, feed));
+    desk.host.unload_plugin(FEED).unwrap();
+    assert_eq!(desk.state(feed), &FeedState::Unfit(FeedUnfit::NoPlugin));
+    assert_eq!(server.next(2), ["opened", "closed"]);
+    desk.step();
+    assert!(desk.host.graph().description(node).is_none());
+    // An undo brings back the workspace's node only.
+    let _walked = desk.host.undo().unwrap();
+    assert_eq!(desk.host.unbuilt_nodes().len(), 1);
+    desk.load(&wasm(PACKAGE), &[&server]);
+    desk.until("it is back", |host| is_connected(host, feed));
+    assert_eq!(desk.feed(feed).starts(), 2);
+}
+
+#[test]
+fn a_feed_goes_on_while_another_workspace_opens() {
+    let server = Server::new();
+    let mut desk = Desk::new("feeds-workspace", &[&server]);
+    let settings = server.settings().with("claim", "main");
+    let feed = desk.start(&settings);
+    let stopped = desk.start(&self::settings().with("fails", "trap"));
+    let _node = desk.node(&settings);
+    let saved = empty_folder("feeds-workspace-saved");
+    desk.host.save_workspace(Path::new(&saved), &[]).unwrap();
+    desk.step();
+    assert_eq!(server.next(2), ["opened", "opened"]);
+    for price in 1..=5 {
+        server.send(&price.to_string());
+    }
+    desk.host.open_workspace(Path::new(&saved)).unwrap();
+    // The workspace's own source starts anew.
+    let mut news = server.next(2);
+    news.sort_unstable();
+    assert_eq!(news, ["closed", "opened"]);
+    for price in 6..=10 {
+        server.send(&price.to_string());
+    }
+    desk.until("all ten", |host| closes(host.feed_bars(feed)).len() == 10);
+    let all: Vec<f64> = (1..=10).map(f64::from).collect();
+    assert_eq!(
+        closes(desk.host.feed_bars(feed)),
+        all,
+        "none lost, none twice"
+    );
+    assert!(feed_holds(&desk.host, feed));
+    assert_eq!(desk.feed(feed).starts(), 1);
+    // Why the other one stopped is still there.
+    let slots = desk.host.logs().stops().into_iter().map(|stop| stop.slot);
+    assert_eq!(slots.collect::<Vec<_>>(), [StopSlot::Feed(stopped.0)]);
+    assert!(desk.host.remove_feed(stopped));
+    assert_eq!(desk.host.logs().stops(), []);
+}
+
+#[test]
+fn the_feeds_step_before_the_workspace() {
+    let mut desk = Desk::new("feeds-first", &[]);
+    let fails = settings().with("fails", "trap");
+    let node = desk.node(&fails);
+    let feed = desk.start(&fails);
+    let error = desk.host.step(Timestamp(desk.now)).unwrap_err().to_string();
+    assert!(
+        error.contains("trapped") || error.contains("node 0"),
+        "{error}"
+    );
+    let slots = desk.host.logs().stops().into_iter().map(|stop| stop.slot);
+    let in_order = [StopSlot::Feed(feed.0), StopSlot::Node(node)];
+    assert_eq!(slots.collect::<Vec<_>>(), in_order, "as they stopped");
+}
+
+#[test]
+fn the_host_says_when_the_feeds_need_a_step() {
+    let mut desk = Desk::new("feeds-wake", &[]);
+    desk.step();
+    assert_eq!(desk.host.until_feeds(), None, "no feed");
+    let quiet = desk.start(&settings());
+    assert_eq!(desk.host.until_feeds(), Some(Duration::ZERO), "it starts");
+    desk.step();
+    // It stored something in its first update, and hears of it.
+    assert_eq!(desk.host.until_feeds(), Some(ANSWER_WAIT));
+    desk.step();
+    let second = Duration::from_secs(1);
+    assert_eq!(
+        desk.host.until_feeds(),
+        Some(second),
+        "nothing waits for it"
+    );
+    let rows = |desk: &Desk| {
+        let feeds = desk.host.feeds.as_ref().unwrap();
+        let node = feeds.by_id[&quiet].instance.as_ref().unwrap().node;
+        let rows = feeds.graph.output(node.output(0)).unwrap();
+        let ColumnValues::I64(updates) = &rows.column("updates").unwrap().values else {
+            panic!("the updates are a count");
+        };
+        updates.clone()
+    };
+    assert_eq!(rows(&desk), [2]);
+    desk.step_after(SECOND / 4);
+    assert_eq!(rows(&desk), [2], "it isn't due");
+    assert_eq!(desk.host.until_feeds(), Some(second * 3 / 4));
+    desk.step_after(SECOND * 3 / 4);
+    assert_eq!(rows(&desk), [3], "it may have a wait of its own");
+    assert_eq!(desk.host.until_feeds(), Some(second));
+    // The one that is due first counts.
+    assert!(desk.host.remove_feed(quiet));
+    let _slow = desk.start(&settings().with("fails", "first"));
+    desk.step();
+    let _next = desk.start(&settings().with("fails", "first"));
+    desk.step_after(SECOND / 2);
+    assert_eq!(desk.host.until_feeds(), Some(Duration::from_millis(500)));
+}
+
+#[test]
+fn a_feed_says_since_when_its_source_is_connected() {
+    let server = Server::new();
+    let mut desk = Desk::new("feeds-since", &[&server]);
+    let silent = desk.start(&settings());
+    let feed = desk.start(&server.settings());
+    desk.step();
+    let started = Timestamp(desk.now);
+    let running = |connection| FeedState::Running { connection };
+    assert_eq!(desk.state(silent), &running(None));
+    let connecting = running(Some((ConnectionState::Connecting, started)));
+    assert_eq!(desk.state(feed), &connecting);
+    desk.until("it connects", |host| is_connected(host, feed));
+    let since = Timestamp(desk.now);
+    let connected = running(Some((ConnectionState::Connected, since)));
+    assert_eq!(desk.state(feed), &connected);
+    server.send("1");
+    desk.until("a bar", |host| !closes(host.feed_bars(feed)).is_empty());
+    assert_eq!(desk.state(feed), &connected, "since then");
+}
+
+#[test]
+fn the_account_finds_the_bars_and_the_market_by_their_columns() {
+    let mut desk = Desk::new("feeds-outputs", &[]);
+    let tradable = settings().with("tradable", true).with("market", "BTC/USD");
+    let feed = desk.start(&tradable);
+    let other = desk.start(&settings());
+    assert!(
+        desk.host.feed_market(feed).is_none(),
+        "before its first update"
+    );
+    desk.step();
+    let market = desk.host.feed_market(feed).unwrap();
+    let ColumnValues::Str(ids) = &market.column("market").unwrap().values else {
+        panic!("a text");
+    };
+    assert_eq!((ids.get(0), ids.len()), (Some("BTC/USD"), 1));
+    assert_eq!(desk.host.feed_bars(feed).unwrap().row_count(), 0);
+    assert!(desk.host.feed_bars(other).is_some());
+    assert!(
+        desk.host.feed_market(other).is_none(),
+        "it runs without one"
+    );
+    assert!(matches!(desk.state(other), FeedState::Running { .. }));
+}
+
+#[test]
+fn the_schemas_are_those_that_sources_have() {
+    assert_eq!(market(), achart_trading::market_schema());
+    let rows = achart_trading::terms_schema();
+    assert!(rows.satisfies(&market()).is_err(), "a broker's terms");
+}
+
+#[test]
+fn each_reason_says_why_a_plugin_cant_run_a_feed() {
+    let all = [
+        FeedUnfit::NotOpen,
+        FeedUnfit::NoPlugin,
+        FeedUnfit::NoSource,
+        FeedUnfit::NeedsService("calendar".into()),
+        FeedUnfit::Settings("too long".into()),
+    ];
+    let texts = all.map(|unfit| unfit.to_string());
+    assert!(texts[3].contains("calendar") && texts[4].contains("too long"));
+    let different: std::collections::BTreeSet<_> = texts.iter().collect();
+    assert_eq!(different.len(), texts.len());
+}

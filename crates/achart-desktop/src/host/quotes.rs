@@ -16,6 +16,7 @@ use achart_host::{
 use achart_host_wasmtime::WasmtimePlugin;
 
 use super::factory::node_error;
+use super::restarts::{Failures, UPDATE_EVERY, Wait};
 use super::{FUEL_PER_REQUEST, Host, Loaded, MEMORY_BYTES, YourDefaults, note_start};
 use crate::DesktopError;
 use crate::net::Network;
@@ -23,16 +24,6 @@ use crate::storage::FileStorage;
 
 /// The versions of `source.quotes` the host takes.
 const RANGE: &str = "^0.1";
-
-const SECOND: i64 = 1_000_000_000;
-
-/// How long an instance goes without an update when nothing waits for it, so it can time its
-/// own reconnect.
-const UPDATE_EVERY: i64 = SECOND;
-
-/// The longest wait before a failed instance starts again. An instance that ran this long
-/// before it failed starts over with a wait of a second.
-const LONGEST_WAIT: i64 = 60 * SECOND;
 
 /// The most bytes of an error the host keeps or passes on that may hold a plugin's own text.
 const MAX_ERROR_BYTES: usize = 1024;
@@ -115,8 +106,7 @@ struct Wanted {
 struct Source {
     /// The settings it runs with, or failed with. `None` if they didn't resolve.
     settings: Option<Vec<u8>>,
-    /// The failures in a row, which the next wait grows with.
-    failures: u32,
+    failures: Failures,
     state: SourceState,
 }
 
@@ -278,7 +268,7 @@ impl Host {
         let (failures, running) = match kept {
             Some(source) if source.waits_at(now) => return source,
             Some(source) => (source.failures, source.into_running()),
-            None => (0, None),
+            None => (Failures::default(), None),
         };
         let started_at = running.as_ref().map_or(now, |running| running.started_at);
         let stepped = match (running, &settings) {
@@ -287,17 +277,10 @@ impl Host {
             (None, Err(error)) => Err(error.clone()),
         }
         .and_then(|running| running.stepped(ids, now));
-        let (failures, state) = match stepped {
-            Ok(running) => (failures, SourceState::Running(running)),
-            Err(error) => {
-                let ran_long = now.0.saturating_sub(started_at.0) >= LONGEST_WAIT;
-                let failures = if ran_long {
-                    1
-                } else {
-                    failures.saturating_add(1)
-                };
-                (failures, self.log_failure(plugin, error, failures, now))
-            }
+        let mut failures = failures;
+        let state = match stepped {
+            Ok(running) => SourceState::Running(running),
+            Err(error) => self.log_failure(plugin, error, failures.count(started_at, now)),
         };
         Source {
             settings: settings.ok(),
@@ -321,29 +304,22 @@ impl Host {
         }))
     }
 
-    /// Writes the `failures`th failure in a row of the source `plugin` to its log, and returns
-    /// the state that waits after it.
-    fn log_failure(
-        &self,
-        plugin: &str,
-        mut error: NodeError,
-        failures: u32,
-        now: Timestamp,
-    ) -> SourceState {
+    /// Writes a failure of the source `plugin` to its log, and returns the state that waits after
+    /// it.
+    fn log_failure(&self, plugin: &str, mut error: NodeError, wait: Wait) -> SourceState {
         // Every step until the retry reads it, so one of many megabytes would slow them all.
         error.message = cut_error(error.message);
-        let wait = wait_after(failures);
         let logs = self.logs.written_by(plugin);
         // The error may be in the plugin's words, so it isn't part of the host's line.
         logs.write_plugin_text(LogLevel::Warn, &error.message);
-        let seconds = wait / SECOND;
+        let seconds = wait.seconds;
         logs.write(
             LogLevel::Warn,
             &format!("the quotes stopped, and start again in {seconds} s"),
         );
         SourceState::Failed {
             error,
-            retry_at: Timestamp(now.0.saturating_add(wait)),
+            retry_at: wait.retry_at,
         }
     }
 
@@ -497,16 +473,6 @@ fn provides_quotes(loaded: &Loaded) -> bool {
         .services
         .provided(SERVICE)
         .is_some_and(|version| range.contains(version))
-}
-
-/// How long a source waits after its `failures`th failure in a row: 1 second, then twice as
-/// long each time, up to [`LONGEST_WAIT`].
-fn wait_after(failures: u32) -> i64 {
-    let doublings = failures.saturating_sub(1);
-    2_i64
-        .checked_pow(doublings)
-        .and_then(|factor| factor.checked_mul(SECOND))
-        .map_or(LONGEST_WAIT, |wait| wait.min(LONGEST_WAIT))
 }
 
 #[cfg(test)]

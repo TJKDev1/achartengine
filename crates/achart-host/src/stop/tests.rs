@@ -222,6 +222,7 @@ fn a_place_of_one_instance_is_taken_from_every_plugin() {
     for (slot, single) in [
         (StopSlot::Shell, true),
         (node(1), true),
+        (StopSlot::Feed(1), true),
         (StopSlot::NewNode, false),
         (StopSlot::Series, false),
         (StopSlot::Tool, false),
@@ -278,8 +279,12 @@ fn the_stops_name_each_instances_plugin_place_and_reason_in_the_order_they_stopp
     let writer = logs.written_by(PLUGIN);
     let named = writer.stop_record();
     writer.name_node(NodeId::from_index(2));
+    let writer = logs.written_by(PLUGIN);
+    let feed = writer.stop_record();
+    writer.name_feed(2);
     catalog.note(StopReason::RanTooLong);
     named.note(StopReason::Crashed);
+    feed.note(StopReason::RanTooLong);
     running.note(StopReason::OutOfMemory);
     close(&logs, StopSlot::Quotes, StopReason::Crashed);
     assert_eq!(
@@ -291,6 +296,7 @@ fn the_stops_name_each_instances_plugin_place_and_reason_in_the_order_they_stopp
                 StopSlot::Node(NodeId::from_index(2)),
                 StopReason::Crashed
             ),
+            (PLUGIN.into(), StopSlot::Feed(2), StopReason::RanTooLong),
             (
                 "ind.other".into(),
                 StopSlot::Node(node),

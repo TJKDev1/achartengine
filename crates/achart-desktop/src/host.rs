@@ -212,6 +212,8 @@ pub struct Host {
     hand_orders: HandOrders,
     /// What panels request of brokers in the user's name (ADR 0105).
     panel_requests: PanelRequests,
+    /// The price feeds of the shared account, once it has opened them (ADR 0107).
+    feeds: Option<feeds::Feeds>,
     /// Which presses the user meant for the window they went to (ADR 0105).
     pub(crate) presses: Presses,
 }
@@ -393,6 +395,7 @@ impl Host {
             stepped_at: None,
             hand_orders: HandOrders::new(Rc::new(wall_clock_nanos), monotonic_clock()),
             panel_requests: PanelRequests::default(),
+            feeds: None,
             presses: Presses::new(monotonic_clock()),
             // The font is built into the renderer, so it doesn't fail to load in practice.
             fonts: Registries::new(measurer.as_deref()),
@@ -641,6 +644,8 @@ impl Host {
     pub fn step(&mut self, now: Timestamp) -> Result<(), DesktopError> {
         self.network.borrow_mut().deliver();
         self.start_storage_step();
+        // Before the workspace, so what their prices do to an account shows there in this step.
+        self.step_feeds(now);
         // Before the orders are sent, so none goes out that a connection to a broker requested
         // which has ended, and before the panels' nodes are woken for what they hear of that.
         self.end_panel_requests();
@@ -873,6 +878,7 @@ impl Host {
             stepped_at: None,
             hand_orders: HandOrders::new(Rc::new(wall_clock_nanos), monotonic_clock()),
             panel_requests: PanelRequests::default(),
+            feeds: None,
             presses: Presses::new(monotonic_clock()),
             measurer: None,
             fonts: Registries::default(),
@@ -1011,6 +1017,11 @@ mod claims;
 mod dev_channel;
 pub(crate) use dev_channel::AppView;
 pub(crate) mod factory;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the shared account will open them (ADR 0107)")
+)]
+mod feeds;
 mod fonts;
 mod hand_orders;
 mod legend_title;
@@ -1023,6 +1034,7 @@ mod panel_orders;
 mod presses;
 mod quotes;
 mod reload;
+mod restarts;
 mod review;
 mod series;
 mod series_command;
