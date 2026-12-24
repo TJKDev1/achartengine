@@ -3,6 +3,7 @@
 
 use core::fmt;
 
+use achart_abi::manifest::valid_name;
 use achart_draw::theme::Theme;
 use achart_draw::{Color, Oklch};
 
@@ -17,13 +18,13 @@ const LIGHTNESS_EPSILON: f64 = 1e-12;
 /// the start of every trust screen's heading so a screen forged inside a plugin panel lacks it.
 ///
 /// The checks in [`new`](Self::new) and [`from_oklch`](Self::from_oklch) hold for the mark's
-/// whole life: the symbol is 1 to [`MAX_SYMBOL_BYTES`](Self::MAX_SYMBOL_BYTES) bytes with at least
-/// one visible character and no control, bidirectional, invisible format, or whitespace
-/// characters, and the colour is opaque.
+/// whole life: the symbol is 1 to [`MAX_SYMBOL_BYTES`](Self::MAX_SYMBOL_BYTES) bytes without
+/// whitespace that would be a [`valid_name`] for a plugin, so every character in it can be seen,
+/// and the colour is opaque.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TrustMark {
-    /// 1 to [`MAX_SYMBOL_BYTES`](Self::MAX_SYMBOL_BYTES) bytes, with at least one visible
-    /// character and free of control, bidirectional, invisible format, and whitespace characters.
+    /// 1 to [`MAX_SYMBOL_BYTES`](Self::MAX_SYMBOL_BYTES) bytes without whitespace, and a
+    /// [`valid_name`].
     symbol: String,
     /// Opaque sRGB colour (`a == 255`).
     color: Color,
@@ -44,12 +45,11 @@ impl TrustMark {
     ///
     /// 1. [`TrustMarkError::SymbolTooLong`] if `symbol` is longer than
     ///    [`MAX_SYMBOL_BYTES`](Self::MAX_SYMBOL_BYTES) bytes,
-    /// 2. [`TrustMarkError::ControlCharacter`] if `symbol` contains a control character, a
-    ///    bidirectional control (`U+061C`, `U+200E..=U+200F`, `U+202A..=U+202E`, `U+2066..=U+2069`),
-    ///    or an invisible format character (`U+00AD`, `U+200B`, `U+2060..=U+2065`, `U+FEFF`),
+    /// 2. [`TrustMarkError::ControlCharacter`] if `symbol` contains a control or another character
+    ///    that can't be seen, which a plugin's name can't hold either (ADR 0012),
     /// 3. [`TrustMarkError::Whitespace`] if `symbol` contains whitespace,
-    /// 4. [`TrustMarkError::EmptySymbol`] if `symbol` is empty or consists only of joiners or
-    ///    variation selectors (`U+200C..=U+200D`, `U+FE00..=U+FE0F`),
+    /// 4. [`TrustMarkError::EmptySymbol`] if `symbol` is empty or starts with a joiner or a
+    ///    variation selector,
     /// 5. [`TrustMarkError::NotOpaque`] if `color.a < 255`.
     pub fn new(symbol: impl Into<String>, color: Color) -> Result<Self, TrustMarkError> {
         let symbol = symbol.into();
@@ -117,7 +117,7 @@ impl TrustMark {
 /// Why [`TrustMark::new`] or [`TrustMark::from_oklch`] rejected a symbol or colour.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TrustMarkError {
-    /// The symbol is empty or contains only invisible joiners or variation selectors.
+    /// The symbol is empty, or starts with a joiner or a variation selector.
     EmptySymbol,
     /// The symbol is longer than [`TrustMark::MAX_SYMBOL_BYTES`] bytes.
     SymbolTooLong {
@@ -126,8 +126,8 @@ pub enum TrustMarkError {
         /// The most bytes allowed.
         max: usize,
     },
-    /// The symbol contains a control, bidirectional, or invisible format character, such as a line
-    /// break, NUL, bidi override, or zero-width space.
+    /// The symbol contains a control or another character that can't be seen, such as a line
+    /// break, a bidi override or a zero-width space.
     ControlCharacter,
     /// The symbol contains whitespace.
     Whitespace,
@@ -142,7 +142,7 @@ impl fmt::Display for TrustMarkError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::EmptySymbol => {
-                f.write_str("a trust mark symbol needs at least one visible character")
+                f.write_str("a trust mark symbol must start with a visible character")
             }
             Self::SymbolTooLong { len, max } => {
                 write!(
@@ -151,8 +151,7 @@ impl fmt::Display for TrustMarkError {
                 )
             }
             Self::ControlCharacter => f.write_str(
-                "a trust mark symbol can't contain control, bidirectional, or invisible format \
-                 characters",
+                "a trust mark symbol can't contain controls or characters that can't be seen",
             ),
             Self::Whitespace => f.write_str("a trust mark symbol can't contain whitespace"),
             Self::NotOpaque => f.write_str("a trust mark colour must be opaque"),
@@ -173,37 +172,21 @@ fn check_symbol(symbol: &str) -> Result<(), TrustMarkError> {
             max: TrustMark::MAX_SYMBOL_BYTES,
         });
     }
-    if symbol.chars().any(is_disallowed_control) {
+    if !symbol.chars().all(may_be_in_a_name) {
         return Err(TrustMarkError::ControlCharacter);
     }
     if symbol.chars().any(char::is_whitespace) {
         return Err(TrustMarkError::Whitespace);
     }
-    if symbol.chars().all(is_joiner_or_variation_selector) {
+    if !valid_name(symbol) {
         return Err(TrustMarkError::EmptySymbol);
     }
     Ok(())
 }
 
-/// Control characters, bidi controls, and invisible format characters that could reorder or hide
-/// text on a trust screen.
-fn is_disallowed_control(c: char) -> bool {
-    c.is_control()
-        || matches!(
-            c,
-            '\u{00AD}'
-                | '\u{061C}'
-                | '\u{200B}'
-                | '\u{200E}'..='\u{200F}'
-                | '\u{202A}'..='\u{202E}'
-                | '\u{2060}'..='\u{2069}'
-                | '\u{FEFF}'
-        )
-}
-
-/// Joiners and variation selectors allowed inside an emoji sequence, but invisible on their own.
-fn is_joiner_or_variation_selector(c: char) -> bool {
-    matches!(c, '\u{200C}'..='\u{200D}' | '\u{FE00}'..='\u{FE0F}')
+/// Whether a plugin's name could hold `c` between two letters.
+fn may_be_in_a_name(c: char) -> bool {
+    valid_name(&String::from_iter(['a', c, 'a']))
 }
 
 fn check_oklch(color: Oklch) -> Result<(), TrustMarkError> {
