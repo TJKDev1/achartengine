@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 
-use achart_abi::{CallResult, CallValue, HostError, SocketEvent};
+use achart_abi::{CallResult, HostError};
 
 /// A call's value, or why it failed.
 pub(crate) type Outcome = Result<Vec<u8>, HostError>;
@@ -25,28 +25,33 @@ struct Calls {
     /// arrived for it.
     waiting: BTreeMap<u64, Waiting>,
     /// The calls whose token or connection was dropped while the host still held results, and
-    /// that the host couldn't be told to forget, with whether each is a stream. Their results
-    /// are thrown away as they arrive, until the last.
+    /// that the host couldn't be told to forget. Their results are thrown away as they arrive,
+    /// until the last.
     abandoned: BTreeMap<u64, Kind>,
 }
 
-/// Whether a call has one result or a stream of them, and what ends the stream.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Whether a call has one result or a stream of them.
+#[derive(Clone, Copy, Debug)]
 pub(crate) enum Kind {
     Once,
-    /// A connection's or event stream's events, which a failure or a Closed event ends.
-    Stream,
-    /// A subscription's messages, which only a failure ends.
-    Subscription,
+    /// A stream of results, and whether one of them is the last. `arrive` must know that before
+    /// the plugin reads the result, to refuse one that comes after it and to tell `stop_waiting`
+    /// whether the host still holds the stream.
+    ///
+    /// The caller passes the function, so that only a plugin that makes such a call links what
+    /// decodes its results.
+    Stream(fn(&Outcome) -> bool),
 }
+
+/// A subscription's messages, which only a failure ends.
+pub(crate) const SUBSCRIPTION: Kind = Kind::Stream(Outcome::is_err);
 
 impl Kind {
     /// Whether `outcome` is the last result a call of this kind gets.
     fn ends(self, outcome: &Outcome) -> bool {
         match self {
             Self::Once => true,
-            Self::Stream => ends_stream(outcome),
-            Self::Subscription => outcome.is_err(),
+            Self::Stream(is_last) => is_last(outcome),
         }
     }
 }
@@ -67,7 +72,7 @@ enum Waiting {
 pub(crate) fn wait_for(id: u64, kind: Kind) {
     let waiting = match kind {
         Kind::Once => Waiting::Once(None),
-        Kind::Stream | Kind::Subscription => Waiting::Stream {
+        Kind::Stream(_) => Waiting::Stream {
             kind,
             events: VecDeque::new(),
             ended: false,
@@ -109,16 +114,6 @@ pub(crate) fn arrive(results: Vec<CallResult>) -> Result<(), String> {
             }
         }
         Ok(())
-    })
-}
-
-/// Whether `outcome` is the last a connection gets: a failure, or a Closed event. `arrive`
-/// must know before the plugin reads the event, to refuse a result that comes after it and to
-/// tell `stop_waiting` whether the host still holds the stream, so it decodes the event here
-/// and the connection decodes it again when it reads it.
-fn ends_stream(outcome: &Outcome) -> bool {
-    outcome.as_ref().map_or(true, |bytes| {
-        SocketEvent::decode(bytes).is_ok_and(|event| event.ends_stream())
     })
 }
 

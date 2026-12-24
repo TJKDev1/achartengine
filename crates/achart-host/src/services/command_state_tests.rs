@@ -254,7 +254,7 @@ fn a_panel_reports_during_an_input_but_not_while_it_draws() {
         report(&mut panel, "crosshair", true),
         refused(
             ErrorKind::Denied,
-            "a panel makes only log and measure calls while it lays out, draws or takes app data"
+            "a panel makes only log, measure and `can_order` calls while it lays out, draws or takes app data"
         )
     );
     link.set_panel_message(Some(PanelMessage::Input));

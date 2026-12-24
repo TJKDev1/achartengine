@@ -24,6 +24,8 @@ use crate::{DecodeError, TooLarge};
 /// | [`HttpResponse`] | `[status, headers: [[name: str, value: str], ...], body: bin]` | HTTP |
 /// | [`SocketEvent`] | `[0, protocol: str]` opened, `[1, text: str]`, `[2, bytes: bin]`, or `[3, code, reason: str]` closed, or `[4, event: str, data: str, id: str]` a server event | connect and event stream, once per event |
 /// | `u64` | an integer | the shell's open window, open panel and split chart, in a [`HostResponse::Value`] |
+/// | [`OrderNews`](crate::orders::OrderNews) | see the type | request order, once per piece of news |
+/// | `bool` | a bool | can order, in a [`HostResponse::Value`] |
 /// | [`Metrics`] | `[advance: f32, ascent: f32, descent: f32, boundaries: [[offset, x: f32], ...]]` | measure text, in a [`HostResponse::Value`] |
 ///
 /// [`CallResult`]: crate::CallResult

@@ -51,8 +51,8 @@ pub trait Panel: Node {
     /// Input after the change, and again after the panel is built anew. A panel that doesn't
     /// override this ignores it.
     ///
-    /// Only log and measure calls work here. The data's licence counts as something the panel
-    /// has read, so it may stop later network calls and copies.
+    /// Only log, measure and can order calls work here. The data's licence counts as something the
+    /// panel has read, so it may stop later network calls and copies.
     ///
     /// ```
     /// use achart_sdk::panel::AppData;

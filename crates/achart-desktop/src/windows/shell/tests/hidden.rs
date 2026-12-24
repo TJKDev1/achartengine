@@ -4,7 +4,8 @@ use achart_abi::panel::Cursor;
 use achart_chart::testing::leaves;
 use achart_core::{NodeId, Owner as GraphOwner, WindowId};
 use achart_draw::input::{
-    Input, Key, Modifiers, NamedKey, PointerAction, TouchEvent, TouchPhase, WheelDelta, WheelEvent,
+    Button, Input, Key, Modifiers, NamedKey, PointerAction, TouchEvent, TouchPhase, WheelDelta,
+    WheelEvent,
 };
 use achart_draw::theme::{LengthToken, Mode, Theme};
 use achart_draw::{Command, Point, Rect};
@@ -12,7 +13,8 @@ use achart_host::manifest::Permission;
 use achart_host::read_manifest;
 use winit::dpi::LogicalSize;
 
-use super::{App, key_press, moved, press, rect, release, secondary, texts};
+use super::calls::undo;
+use super::{App, key_press, moved, pointer, press, rect, release, secondary, texts};
 use crate::YourDefaults;
 use crate::host::Estimate;
 use crate::host::tests::{form_settings, no_settings, wasm};
@@ -482,7 +484,7 @@ fn hidden_marks_no_title_bar_narrow_clamp_and_input_guards() {
         hidden_marks_input(&mut state, &mut cursor, &release(at.x, at.y)),
         used_only
     );
-    let left = achart_chart::testing::pointer(PointerAction::Left, at.x, at.y);
+    let left = pointer(PointerAction::Left, at.x, at.y);
     assert_eq!(hidden_marks_input(&mut state, &mut cursor, &left), None);
     hidden_marks_input(&mut state, &mut cursor, &press(at.x, at.y));
     let _cmds = draw_hidden_marks(
@@ -601,7 +603,7 @@ fn open_dropdown_consumes_pointer_wheel_and_touch_without_leaking_to_shell() {
         app.input(key, &touch_at(TouchPhase::Started, inside.x, inside.y)),
         USED_ONLY
     );
-    let left = achart_chart::testing::pointer(PointerAction::Left, at.x, at.y);
+    let left = pointer(PointerAction::Left, at.x, at.y);
     assert_eq!(app.input(key, &left), USED_ONLY);
     assert_eq!(app.windows.cursor(key), Cursor::Arrow);
     assert!(app.host.take_shell_inputs().is_empty(), "nothing leaked");
@@ -799,4 +801,60 @@ fn hidden_marks_stay_strictly_clear_of_reserved_shells_rect() {
         narrow_res.x - pad,
         "clamped badge stops before reserved",
     );
+}
+
+/// Presses the primary button at `at`, and ends the capture with another button, so the panel
+/// doesn't get what comes next by itself. Then forgets the panel's inputs so far.
+fn press_and_lose_the_capture(app: &mut App, key: WindowKey, node: NodeId, at: Point) {
+    app.input(key, &press(at.x, at.y));
+    app.input(key, &secondary(at.x, at.y));
+    let up = PointerAction::Released(Button::Secondary);
+    app.input(key, &pointer(up, at.x, at.y));
+    assert!(app.inputs(node) >= 3, "the panel had them all");
+}
+
+#[test]
+fn a_panel_hears_of_a_release_that_a_hidden_panels_mark_takes() {
+    let mut app = App::new("hidden-mark-release", false);
+    let (key, _) = app.chart_window();
+    let (shown, _hidden) = (app.panel(key), app.panel(key));
+    place_panels(&mut app, key, vec![(shown, rect(0.0, 40.0, 200.0, 200.0))]);
+    app.draw(key);
+    let on_panel = Point::new(100.0, 150.0);
+    press_and_lose_the_capture(&mut app, key, shown, on_panel);
+    let mark = mark_center(&app, key, 0);
+    app.input(key, &release(mark.x, mark.y));
+    assert_eq!(app.inputs(shown), 1, "that the pointer left");
+    // Nothing is held any more, so the panel hears once of each release.
+    app.input(key, &release(mark.x, mark.y));
+    assert_eq!(app.inputs(shown), 0);
+    app.input(key, &moved(on_panel.x, on_panel.y));
+    assert_eq!(app.inputs(shown), 1, "a pointer that passes by");
+}
+
+#[test]
+fn a_panel_that_goes_away_takes_only_its_own_press_along() {
+    let mut app = App::new("hidden-mark-release-gone", false);
+    let (key, _) = app.chart_window();
+    let (shown, other, _hidden) = (app.panel(key), app.panel(key), app.panel(key));
+    let area = rect(0.0, 40.0, 200.0, 200.0);
+    place_panels(&mut app, key, vec![(shown, area)]);
+    app.draw(key);
+    let on_panel = Point::new(100.0, 150.0);
+    press_and_lose_the_capture(&mut app, key, shown, on_panel);
+    app.windows.close_panel(&mut app.host, key, other).unwrap();
+    app.draw(key);
+    app.inputs(shown);
+    let mark = mark_center(&app, key, 0);
+    app.input(key, &release(mark.x, mark.y));
+    assert_eq!(app.inputs(shown), 1, "that the pointer left");
+
+    press_and_lose_the_capture(&mut app, key, shown, on_panel);
+    app.windows.close_panel(&mut app.host, key, shown).unwrap();
+    undo(&mut app);
+    place_panels(&mut app, key, vec![(shown, area)]);
+    app.draw(key);
+    let mark = mark_center(&app, key, 0);
+    app.input(key, &release(mark.x, mark.y));
+    assert_eq!(app.inputs(shown), 0, "nobody pressed anything in this one");
 }

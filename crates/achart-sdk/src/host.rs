@@ -6,17 +6,18 @@
 //! the answer, so a plugin never handles pointers or MessagePack.
 //!
 //! A call the host answers at once, such as [`log`], returns its answer. A call that needs I/O,
-//! such as [`storage::get`] or [`net::get`], returns a [`Token`] at once, and its result
-//! arrives with a later update, where the node takes it from the token (ADR 0021). A
-//! WebSocket from [`net::connect`] is a [`net::Connection`], whose events arrive the same way
-//! (ADR 0024), and so do those of an [`net::EventStream`] from [`net::event_stream`]
-//! (ADR 0025), and so do a [`bus::Subscription`]'s messages from [`bus::subscribe`]
-//! (ADR 0029). A call to another plugin's service from [`service::call`] returns a token whose
-//! result is the answer, and the requests to a service the plugin serves arrive through a
-//! [`service::Serving`] (ADR 0046). The commands the app runs arrive through a
-//! [`command::Handling`] from [`command::handle`] (ADR 0052). A shell changes the app with the
-//! calls of [`shell`], which the host answers at once (ADR 0064). There's no async: the node keeps
-//! the token, connection or stream and checks it each update.
+//! such as [`storage::get`] or [`net::get`], returns a [`Token`] at once, and its result arrives
+//! with a later update, where the node takes it from the token (ADR 0021). A WebSocket from
+//! [`net::connect`] is a [`net::Connection`], whose events arrive the same way (ADR 0024), and so
+//! do those of an [`net::EventStream`] from [`net::event_stream`] (ADR 0025), and so do a
+//! [`bus::Subscription`]'s messages from [`bus::subscribe`] (ADR 0029). A call to another plugin's
+//! service from [`service::call`] returns a token whose result is the answer, and the requests to a
+//! service the plugin serves arrive through a [`service::Serving`] (ADR 0046). The commands the app
+//! runs arrive through a [`command::Handling`] from [`command::handle`] (ADR 0052). A panel
+//! requests an order in the user's name with [`order::request_order`], and its news arrive through
+//! an [`order::OrderCall`] (ADR 0105). A shell changes the app with the calls of [`shell`], which
+//! the host answers at once (ADR 0064). There's no async: the node keeps the token, connection or
+//! stream and checks it each update.
 //!
 //! There's no host when a plugin's tests run natively, so there [`log`] does nothing and the
 //! calls that need I/O fail with [`ErrorKind::Failed`].
@@ -39,6 +40,7 @@ pub use achart_abi::{
 pub mod bus;
 pub mod command;
 pub mod net;
+pub mod order;
 pub(crate) mod results;
 pub mod service;
 pub mod shell;

@@ -14,6 +14,7 @@ use alloc::vec::Vec;
 use core::cell::{Cell, Ref, RefCell};
 use core::mem;
 
+use crate::panel_orders::PanelOrders;
 use crate::quote_board::QuoteBoard;
 use crate::recording::{RecordConfig, RecordError, RecorderSlot, Recording};
 use crate::socket::{MAX_UNREAD_SOCKET_BYTES, MAX_UNREAD_SOCKET_EVENTS, StreamEnded};
@@ -85,6 +86,8 @@ pub struct NodeLink {
     shell_installed: Rc<RefCell<Option<Installed>>>,
     /// Whether the host stopped the instance, and why.
     stop_record: StopRecord,
+    /// What a panel requests in the user's name (ADR 0105).
+    panel_orders: Rc<RefCell<PanelOrders>>,
 }
 
 /// Which kind of plugin instance a [`NodeLink`] connects to its services.
@@ -434,6 +437,11 @@ impl NodeLink {
         self.kind = InstanceKind::Palette;
     }
 
+    /// What the panel requests in the user's name.
+    pub(crate) fn panel_orders(&self) -> &RefCell<PanelOrders> {
+        &self.panel_orders
+    }
+
     pub(crate) fn probing(&self) -> bool {
         self.probing.get()
     }
@@ -780,8 +788,8 @@ impl Inbox {
         self.0.borrow_mut().streams.insert(id, Stream::default());
     }
 
-    /// Expects a stream of what the app sends call `id`: the invocations of a handle-commands
-    /// call or the sets of a quoted entries call. It has a budget of its own (see
+    /// Expects a stream of what the app sends call `id`: the invocations of a handle-commands call,
+    /// the sets of a quoted entries call or the news of an order. It has a budget of its own (see
     /// [`MAX_UNREAD_INVOCATIONS`]).
     pub(crate) fn open_app_stream(&self, id: u64) {
         let stream = Stream {
@@ -874,6 +882,13 @@ impl Inbox {
     /// now.
     pub(crate) fn push_from_app(&self, id: u64, value: &[u8]) -> Result<(), StreamEnded> {
         self.push_counted(id, value.len(), Licence::default(), || Ok(value.to_vec()))
+    }
+
+    /// Ends stream `id` after what it has got, which the node still takes.
+    pub(crate) fn finish_stream(&self, id: u64) {
+        if let Some(stream) = self.0.borrow_mut().streams.get_mut(&id) {
+            stream.ended = true;
+        }
     }
 
     /// Queues the value `encode` gives, of `len` bytes, for stream `id`, counting it against
