@@ -34,6 +34,7 @@ fn requests() -> Vec<HostRequest<'static>> {
             },
             HostRequest::StorageDelete { key: "cache" },
             HostRequest::StorageKeys,
+            HostRequest::StorageClaim { name: "paper" },
             HostRequest::Forget { id: 0 },
             HostRequest::Forget { id: u64::MAX },
             HostRequest::Http {
@@ -848,9 +849,10 @@ fn abi_11_numbers_every_host_call_and_answer_once() {
         crate::shell::call::SET_ACTIVE_TOOL,
         super::QUOTED_ENTRIES,
         super::REPORT_QUOTES,
+        super::STORAGE_CLAIM,
     ]);
     calls.sort_unstable();
-    assert_eq!(calls, (0..=41).collect::<Vec<u64>>(), "host calls");
+    assert_eq!(calls, (0..=42).collect::<Vec<u64>>(), "host calls");
     let answers = [super::DONE, super::PENDING, super::ERROR, super::VALUE];
     assert_eq!(answers, [0, 1, 2, 3], "answers");
 }
@@ -873,6 +875,19 @@ fn the_quotes_calls_layouts_are_fixed() {
         ),
         (&[0x91, 41], "a report quotes call: an array of 2 at byte 0"),
         (&[0x92, 41, 0], "a report of quotes: a bin at byte 2"),
+    ]);
+}
+
+#[test]
+fn the_storage_claim_layout_is_fixed() {
+    let claim = HostRequest::StorageClaim { name: "ab" };
+    let bytes = [0x92, 42, 0xa2, b'a', b'b'];
+    assert_eq!(claim.encode().unwrap(), bytes);
+    assert_eq!(HostRequest::decode(&bytes), Ok(claim.clone()));
+    assert_eq!(claim.secrets(), None, "it carries no secrets");
+    assert_malformed(&[
+        (&[0x91, 42], "a storage claim: an array of 2 at byte 0"),
+        (&[0x92, 42, 0], "a claimed name: a str at byte 2"),
     ]);
 }
 

@@ -18,6 +18,7 @@ use crate::{DecodeError, TooLarge};
 /// | `()` | `nil` | storage set and delete |
 /// | `Option<Vec<u8>>` | `nil`, or the bytes as a `bin` | storage get |
 /// | `Vec<String>` | `[str, ...]` | storage keys |
+/// | `bool` | `true` or `false` | storage claim |
 /// | `Vec<u8>` | the bytes as a `bin` | subscribe, once per message, and a service call |
 /// | [`ServiceRequest`] | `[id, request: bin]` | serve, once per request |
 /// | [`Invocation`] | `[command: str, point: [time, price: f64] or nil]`, or `[command: str, point, arguments: bin]` with arguments | handle commands, once per invocation |
@@ -124,6 +125,21 @@ impl CallValue for Vec<String> {
         }
         reader.end()?;
         Ok(items)
+    }
+}
+
+impl CallValue for bool {
+    fn encode(&self) -> Result<Vec<u8>, TooLarge> {
+        let mut writer = Writer::new();
+        writer.bool(*self);
+        writer.finish()
+    }
+
+    fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
+        let mut reader = Reader::new(bytes);
+        let value = reader.bool("whether the node holds the name: a bool")?;
+        reader.end()?;
+        Ok(value)
     }
 }
 

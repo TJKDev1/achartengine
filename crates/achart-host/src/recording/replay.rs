@@ -1122,6 +1122,7 @@ fn apply_replay_store_effect(
         }
         HostRequest::Log { .. }
         | HostRequest::StorageKeys
+        | HostRequest::StorageClaim { .. }
         | HostRequest::Http { .. }
         | HostRequest::Connect { .. }
         | HostRequest::Send { .. }

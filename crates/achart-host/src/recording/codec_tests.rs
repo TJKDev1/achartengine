@@ -116,6 +116,7 @@ fn all_host_call_kinds() -> Vec<RecordedHostCall> {
             HostResponse::Pending { id: 12 },
         ),
         (HostCallKind::ReportQuotes, HostResponse::Done),
+        (HostCallKind::StorageClaim, HostResponse::Pending { id: 13 }),
         (
             HostCallKind::Invalid,
             HostResponse::Error(HostError {
@@ -663,7 +664,7 @@ fn a_connection_state_call_is_recorded_by_its_kind() {
 }
 
 #[test]
-fn the_quotes_calls_are_recorded_by_their_kinds() {
+fn the_quotes_calls_and_a_claim_are_recorded_by_their_kinds() {
     for (request, kind, name) in [
         (
             achart_abi::HostRequest::QuotedEntries,
@@ -674,6 +675,11 @@ fn the_quotes_calls_are_recorded_by_their_kinds() {
             achart_abi::HostRequest::ReportQuotes { report: b"" },
             HostCallKind::ReportQuotes,
             "report_quotes",
+        ),
+        (
+            achart_abi::HostRequest::StorageClaim { name: "a" },
+            HostCallKind::StorageClaim,
+            "storage.claim",
         ),
     ] {
         assert_eq!(host_call_kind(&request), Some(kind));

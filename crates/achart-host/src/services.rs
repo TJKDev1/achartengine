@@ -21,10 +21,11 @@ use core::cell::RefCell;
 use core::fmt;
 
 use crate::bus::{InvokedBy, NoSuchCommand, NotAToggle, Route, UNKNOWN_LICENCE};
+use crate::claims::{Waiting, check_name};
 use crate::clipboard::Clipboard;
 use crate::event_stream::{check_event_stream, refuse_accept};
 use crate::grants::GrantCheck;
-use crate::link::{Caller, Inbox, PanelMessage, ShellMessage, StreamState};
+use crate::link::{Caller, Inbox, InstanceKind, PanelMessage, ShellMessage, StreamState};
 use crate::memory::check_inside_memory;
 use crate::net::check_request;
 use crate::quote_board::MAX_REPORTS_PER_UPDATE;
@@ -86,6 +87,13 @@ const MAX_HOST_LOG_BYTES: usize = 8 * 1024;
 /// A call that needs I/O, such as a storage call, gets [`HostResponse::Pending`] with an id
 /// these services number from 0, and its result reaches the node through the [`NodeLink`],
 /// unless the plugin forgets the call first.
+///
+/// # Claims
+///
+/// A claim ([`HostRequest::StorageClaim`]) is a storage call too, and the app answers it from its
+/// [`Claims`](crate::Claims). It is refused as Malformed if the name is empty, Too large past
+/// [`MAX_CLAIM_BYTES`](crate::MAX_CLAIM_BYTES), Denied from an instance that is no node of the
+/// graph, such as a catalog, and Failed without [`with_claims`](Self::with_claims).
 ///
 /// # HTTP requests
 ///
@@ -274,6 +282,8 @@ pub struct HostServices {
     grants: Grants,
     link: NodeLink,
     storage: Option<Backend<dyn StorageBackend>>,
+    /// Whether the app answers claims.
+    takes_claims: bool,
     net: Option<Backend<dyn NetBackend>>,
     secrets: Option<Secrets>,
     bus: Option<Bus>,
@@ -416,6 +426,7 @@ impl HostServices {
             grants,
             link,
             storage: None,
+            takes_claims: false,
             net: None,
             secrets: None,
             bus: None,
@@ -442,6 +453,16 @@ impl HostServices {
             backend,
             plugin: plugin.into(),
         });
+        self
+    }
+
+    /// The same services, taking the names the node claims in its plugin's store, which
+    /// [`with_storage`](Self::with_storage) gives it. Only for an app that keeps
+    /// [`Claims`](crate::Claims), since a claim waits until [`settle`](crate::Claims::settle)
+    /// answers it.
+    #[must_use]
+    pub fn with_claims(mut self) -> Self {
+        self.takes_claims = true;
         self
     }
 
@@ -776,6 +797,7 @@ impl HostServices {
             | HostRequest::StorageSet { .. }
             | HostRequest::StorageDelete { .. }
             | HostRequest::StorageKeys
+            | HostRequest::StorageClaim { .. }
             | HostRequest::Forget { .. }
             | HostRequest::Http { .. }
             | HostRequest::Connect { .. }
@@ -816,6 +838,7 @@ impl HostServices {
             | HostRequest::StorageSet { .. }
             | HostRequest::StorageDelete { .. }
             | HostRequest::StorageKeys
+            | HostRequest::StorageClaim { .. }
             | HostRequest::Forget { .. }
             | HostRequest::Http { .. }
             | HostRequest::Connect { .. }
@@ -854,6 +877,7 @@ impl HostServices {
             HostRequest::StorageKeys => self.start_storage(None, |id, inbox| StorageCall::Keys {
                 done: Completion::new(id, inbox),
             }),
+            HostRequest::StorageClaim { name } => pending_or_refused(self.claim(name)),
             HostRequest::Http {
                 method,
                 url,
@@ -1070,6 +1094,7 @@ impl HostServices {
             | HostRequest::StorageSet { .. }
             | HostRequest::StorageDelete { .. }
             | HostRequest::StorageKeys
+            | HostRequest::StorageClaim { .. }
             | HostRequest::Forget { .. }
             | HostRequest::Http { .. }
             | HostRequest::Connect { .. }
@@ -1177,6 +1202,32 @@ impl HostServices {
         self.next_id += 1;
         backend.start(&storage.plugin, build_call(id, self.link.inbox().clone()));
         HostResponse::Pending { id }
+    }
+
+    /// Takes the node's claim on `name`, which the app answers when it next settles its claims.
+    fn claim(&mut self, name: &str) -> Result<u64, HostError> {
+        let error = |kind, message: String| HostError { kind, message };
+        if !self.grant_check().allows(&Permission::Storage) {
+            let message = "the plugin wasn't granted the storage permission";
+            return Err(error(ErrorKind::Denied, message.into()));
+        }
+        if self.link.kind() != InstanceKind::Node {
+            let message = format!("a {} can't claim a name", self.link.kind_name());
+            return Err(error(ErrorKind::Denied, message));
+        }
+        check_name(name)?;
+        let Some(storage) = self.storage.as_ref().filter(|_| self.takes_claims) else {
+            let message = "the app lets no node claim a name";
+            return Err(error(ErrorKind::Failed, message.into()));
+        };
+        let id = self.next_id;
+        self.next_id += 1;
+        self.link.claims().push(Waiting {
+            plugin: storage.plugin.clone(),
+            name: name.into(),
+            done: Completion::new(id, self.link.inbox().clone()),
+        });
+        Ok(id)
     }
 
     /// The request an HTTP call asks for, if it passes the checks [`HostServices`] lists, or

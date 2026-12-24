@@ -339,6 +339,7 @@ impl NativeHost {
             | HostRequest::CommandAvailability { .. }
             | HostRequest::ConnectionState(_)
             | HostRequest::QuotedEntries
+            | HostRequest::StorageClaim { .. }
             | HostRequest::ReportQuotes { .. }
             | HostRequest::WriteClipboard { .. } => HostResponse::Error(HostError {
                 kind: ErrorKind::Denied,

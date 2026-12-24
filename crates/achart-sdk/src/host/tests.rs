@@ -131,6 +131,7 @@ fn natively_storage_calls_fail() {
     assert_eq!(storage::set("a", &[1]).unwrap_err(), no_host);
     assert_eq!(storage::delete("a").unwrap_err(), no_host);
     assert_eq!(storage::keys().unwrap_err(), no_host);
+    assert_eq!(storage::claim("a").unwrap_err(), no_host);
 }
 
 #[test]

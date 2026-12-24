@@ -121,6 +121,8 @@ const CONNECTION_STATE: u64 = 38;
 const QUOTED_ENTRIES: u64 = 40;
 /// Reports quotes, for a source's quotes instance (ADR 0102).
 const REPORT_QUOTES: u64 = 41;
+/// Claims a name in the plugin's store (ADR 0021).
+const STORAGE_CLAIM: u64 = 42;
 
 // The tags of `HostResponse`'s variants.
 const DONE: u64 = 0;
@@ -171,6 +173,16 @@ pub enum HostRequest<'a> {
     /// Lists the keys in the plugin's store, in byte order. It needs the `storage` permission.
     /// The host answers [`HostResponse::Pending`], and the result's value is a `Vec<String>`.
     StorageKeys,
+    /// Claims `name` in the plugin's store for this node, so no other node of the plugin holds
+    /// it, in this process or another. It needs the `storage` permission, and only a node of the
+    /// graph may make it. The host answers [`HostResponse::Pending`], and the result's value is a
+    /// `bool`: whether this node now holds the name. It then holds it until it is removed or its
+    /// plugin is unloaded. A node built anew keeps it by claiming it again by the end of its
+    /// first Update.
+    StorageClaim {
+        /// The name to claim.
+        name: &'a str,
+    },
     /// Says the plugin no longer wants the result of the pending call `id`. The host throws
     /// the result away, whether it has arrived or not, so it doesn't wake the node. Forgetting
     /// a [`HostRequest::Connect`] closes its connection, and its events stop. It needs no
@@ -421,6 +433,11 @@ impl<'a> HostRequest<'a> {
                 writer.str(key);
             }
             Self::StorageKeys => write_bare(&mut writer, STORAGE_KEYS),
+            Self::StorageClaim { name } => {
+                writer.array(2);
+                writer.uint(STORAGE_CLAIM);
+                writer.str(name);
+            }
             Self::Forget { id } => {
                 writer.array(2);
                 writer.uint(FORGET);
@@ -493,6 +510,7 @@ impl<'a> HostRequest<'a> {
             | Self::StorageSet { .. }
             | Self::StorageDelete { .. }
             | Self::StorageKeys
+            | Self::StorageClaim { .. }
             | Self::Forget { .. }
             | Self::Publish { .. }
             | Self::Subscribe { .. }
@@ -567,6 +585,12 @@ impl<'a> HostRequest<'a> {
             STORAGE_KEYS => {
                 check_fields(fields, 1, "a storage keys call: an array of 1")?;
                 Self::StorageKeys
+            }
+            STORAGE_CLAIM => {
+                check_fields(fields, 2, "a storage claim: an array of 2")?;
+                Self::StorageClaim {
+                    name: reader.str("a claimed name: a str")?,
+                }
             }
             FORGET => {
                 check_fields(fields, 2, "a forget call: an array of 2")?;

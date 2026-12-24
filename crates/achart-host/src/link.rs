@@ -14,6 +14,7 @@ use alloc::vec::Vec;
 use core::cell::{Cell, Ref, RefCell};
 use core::mem;
 
+use crate::claims::ClaimQueue;
 use crate::quote_board::QuoteBoard;
 use crate::recording::{RecordConfig, RecordError, RecorderSlot, Recording};
 use crate::socket::{MAX_UNREAD_SOCKET_BYTES, MAX_UNREAD_SOCKET_EVENTS, StreamEnded};
@@ -48,6 +49,8 @@ pub struct NodeLink {
     /// `None` outside an Update, such as during Init or a panel, shell or tool message.
     step_time: Rc<Cell<Option<Timestamp>>>,
     results: Inbox,
+    /// The names the instance claimed in its plugin's store and waits for.
+    claims: ClaimQueue,
     /// Whether the plugin has a permission that reaches outside the graph, which makes its
     /// node journaled.
     journaled: bool,
@@ -321,6 +324,15 @@ impl NodeLink {
             slot: &self.step_time,
             previous,
         }
+    }
+
+    pub(crate) fn claims(&self) -> &ClaimQueue {
+        &self.claims
+    }
+
+    /// Whether the instance has run its first Update.
+    pub(crate) fn has_updated(&self) -> bool {
+        self.has_updated.get()
     }
 
     pub(crate) fn inbox(&self) -> &Inbox {
@@ -725,6 +737,11 @@ impl Inbox {
     /// Expects the result of call `id`.
     pub(crate) fn expect(&self, id: u64) {
         self.0.borrow_mut().unfinished.insert(id, true);
+    }
+
+    /// Whether the plugin waits for the result of pending call `id`.
+    pub(crate) fn is_wanted(&self, id: u64) -> bool {
+        self.0.borrow().unfinished.get(&id) == Some(&true)
     }
 
     /// Marks pending call `id` as a `StorageGet` for `key` so recordings redact its bytes.
