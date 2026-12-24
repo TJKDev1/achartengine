@@ -2130,6 +2130,7 @@ pub fn achart_core::Graph::description(&self, achart_core::NodeId) -> core::opti
 pub fn achart_core::Graph::descriptions(&self) -> impl core::iter::traits::iterator::Iterator<Item = (achart_core::NodeId, &achart_core::NodeDescription)>
 pub fn achart_core::Graph::disconnect(&mut self, achart_core::InputPort) -> core::option::Option<achart_core::OutputPort>
 pub fn achart_core::Graph::feedback_waiting(&self) -> bool
+pub fn achart_core::Graph::input_is_optional(&self, achart_core::InputPort) -> core::option::Option<bool>
 pub fn achart_core::Graph::inputs(&self, achart_core::NodeId) -> core::option::Option<&[achart_core::Schema]>
 pub fn achart_core::Graph::journal(&self) -> &achart_core::Journal
 pub fn achart_core::Graph::licence(&self, achart_core::OutputPort) -> core::option::Option<achart_core::Licence>

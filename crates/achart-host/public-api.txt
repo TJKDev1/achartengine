@@ -1899,6 +1899,9 @@ pub achart_host::NewOrder::stop: core::option::Option<f64>
 pub achart_host::NewOrder::stop_loss: core::option::Option<f64>
 pub achart_host::NewOrder::take_profit: core::option::Option<f64>
 pub achart_host::NewOrder::until: core::option::Option<achart_core::column::Timestamp>
+impl achart_host::NewOrder
+pub const achart_host::NewOrder::UNTIL_CANCELLED: achart_core::column::Timestamp
+pub const fn achart_host::NewOrder::market(f64) -> Self
 impl core::clone::Clone for achart_host::NewOrder
 pub fn achart_host::NewOrder::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_host::NewOrder
@@ -2965,7 +2968,7 @@ pub fn achart_host::check_settings_for(&achart_abi::settings_schema::SettingsSch
 pub fn achart_host::copy_in(&mut dyn achart_host::Plugin, &[u8]) -> core::result::Result<achart_host::Region, achart_host::PluginError>
 pub fn achart_host::copy_out(&mut dyn achart_host::Plugin, achart_host::Region) -> core::result::Result<alloc::vec::Vec<u8>, achart_host::PluginError>
 pub fn achart_host::dataset_hash(&achart_core::dataset::Dataset) -> u64
-pub fn achart_host::hand_orders_schema(bool) -> achart_core::schema::Schema
+pub fn achart_host::hand_orders_schema() -> achart_core::schema::Schema
 pub fn achart_host::migrate(&achart_abi::settings_schema::SettingsSchema, u32, achart_core::settings::Settings) -> achart_host::Migration
 pub fn achart_host::migrate_for(&achart_abi::settings_schema::SettingsSchema, u32, achart_core::settings::Settings, core::option::Option<&str>) -> achart_host::Migration
 pub fn achart_host::outputs_hash(&[core::option::Option<&achart_core::dataset::Dataset>]) -> u64

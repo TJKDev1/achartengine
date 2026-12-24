@@ -407,9 +407,13 @@ impl Host {
     /// };
     ///
     /// /// Adds a broker that reads `bars` and takes orders by hand. One undo takes back all of it.
-    /// fn add_broker(host: &mut Host, bars: NodeId) -> Result<NodeId, Box<dyn std::error::Error>> {
+    /// fn add_broker(
+    ///     host: &mut Host,
+    ///     bars: NodeId,
+    ///     yours: YourDefaults<'_>,
+    /// ) -> Result<NodeId, Box<dyn std::error::Error>> {
     ///     host.graph_mut().begin_group_with_label("Paper account");
-    ///     let broker = host.add_node("broker.paper", Vec::new(), YourDefaults::none())?;
+    ///     let broker = host.add_node("broker.paper", Vec::new(), yours)?;
     ///     host.graph_mut().connect(bars.output(0), broker.input(0))?;
     ///     host.connect_hand_orders(broker)?;
     ///     host.graph_mut().end_group();
