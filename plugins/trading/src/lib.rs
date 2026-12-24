@@ -37,7 +37,7 @@ pub use limit_dip::LimitDip;
 pub use limit_dip::LimitDipSettings;
 pub use ma_cross::MaCross;
 pub use schemas::{
-    HAND_ORDERS_TAG, ORDERS_TAG, UNTIL_CANCELLED, fills_schema, hand_orders_schema,
+    HAND_ORDERS_TAG, ORDERS_TAG, UNTIL_CANCELLED, fills_schema, hand_orders_schema, market_schema,
     open_orders_schema, orders_schema, positions_schema, terms_schema,
 };
 

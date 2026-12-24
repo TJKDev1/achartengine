@@ -241,8 +241,9 @@
 //! # What to compare
 //!
 //! Compare `fills`, `ended`, `resting` and `position` exactly: prices and sizes are whole steps of
-//! the market and exact in `f64`. The order within `fills` and within `ended` doesn't count, so
-//! sort both sides by [`Name`] first.
+//! the market and exact in `f64`. Only the case about rounding has sizes that `f64` can't hold
+//! exactly, and its position must still be exactly 0. The order within `fills` and within `ended`
+//! doesn't count, so sort both sides by [`Name`] first.
 //!
 //! The table leaves out the rows that only say that an order rests or was cut, and the columns it
 //! has no field for. A row that is skipped, or that cancels an order that isn't there, gets no
@@ -685,6 +686,7 @@ const CASES: &[&[Case]] = &[
     SIZES,
     CANCELS,
     CLOSES,
+    ROUNDING,
     BY_HAND,
     TWICE,
     NAMES,
@@ -2684,6 +2686,39 @@ const USER_BOUGHT_TEN: Step = Step {
     position: 10.0,
     ..NOTHING
 };
+
+/// What rounding leaves of a position counts as none (ADR 0105). An account that kept it would show
+/// a position, and a close of it would send an order that no market takes.
+const ROUNDING: &[Case] = &[Case {
+    market: Market {
+        size_step: 0.1,
+        ..MARKET
+    },
+    ..case(
+        "what rounding leaves of a position is no position",
+        &[
+            Step {
+                rows: &[Row::Place(0, market(0.3))],
+                fills: &[fill(ENTRY, 0.3, 100.0)],
+                position: 0.3,
+                ..NOTHING
+            },
+            // 0.3 less 0.1 and 0.2 isn't 0 in `f64`.
+            Step {
+                rows: &[Row::Place(1, market(-0.1)), Row::Place(2, market(-0.2))],
+                fills: &[fill(name(1, 1), -0.1, 100.0), fill(name(1, 2), -0.2, 100.0)],
+                ..NOTHING
+            },
+            // The next position starts from none.
+            Step {
+                rows: &[Row::Place(3, market(0.5))],
+                fills: &[fill(name(2, 3), 0.5, 100.0)],
+                position: 0.5,
+                ..NOTHING
+            },
+        ],
+    )
+}];
 
 /// A strategy's orders beside those placed by hand.
 const BY_HAND: &[Case] = &[

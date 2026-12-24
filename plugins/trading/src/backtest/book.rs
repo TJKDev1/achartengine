@@ -350,8 +350,7 @@ impl Book {
 
     /// How much is held, without its sign.
     fn held(&self) -> f64 {
-        let size = self.position.abs();
-        if self.is_nothing(size) { 0.0 } else { size }
+        self.position.abs()
     }
 
     /// What the resting closing orders claim of the position at `time`, by claim.
@@ -552,6 +551,10 @@ impl Book {
         self.cash -= trade.quantity * trade.price;
         let largest = if was_none { 0.0 } else { self.largest };
         self.largest = largest.max(before.abs()).max(self.position.abs());
+        if self.is_nothing(self.held()) {
+            // Exactly 0, or the outputs would show a position that nobody can close.
+            self.position = 0.0;
+        }
         let remaining = rest.map_or(0.0, |rest| rest.quantity);
         news.tell(Fill::filled(time, &order, trade, remaining));
         if let Some(claimed) = claimed {
@@ -562,7 +565,7 @@ impl Book {
         }
         let changed_side = before.is_sign_positive() != self.position.is_sign_positive();
         let is_smaller = trade.quantity.is_sign_positive() != before.is_sign_positive();
-        let is_none = self.is_nothing(self.position.abs());
+        let is_none = self.held() == 0.0;
         self.average = self.average_after(before, trade);
         if is_none || changed_side {
             self.end_closing_orders(time, news);
@@ -578,7 +581,7 @@ impl Book {
     /// What each unit held cost on average, once `trade` has made the position what it is now from
     /// what it was `before`: average cost, as [`positions_schema`](crate::positions_schema) says.
     fn average_after(&self, before: f64, trade: Trade) -> Option<f64> {
-        if self.is_nothing(self.position.abs()) {
+        if self.held() == 0.0 {
             return None;
         }
         let is_long = self.position.is_sign_positive();
