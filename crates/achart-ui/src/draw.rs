@@ -1341,7 +1341,8 @@ impl Painter<'_, '_> {
     ///
     /// Each part is the whole text, clipped, so the glyphs stay where they are when a selection
     /// starts or ends between two that kern. At an end of the text the selected part runs on to
-    /// the field's edge, so a glyph that leans out isn't cut.
+    /// the field's edge, so a glyph that leans out isn't cut. Right-to-left text starts at the
+    /// right.
     fn selected_field_text(
         &self,
         rect: Rect,
@@ -1351,21 +1352,22 @@ impl Painter<'_, '_> {
     ) -> Vec<Command> {
         let (start, end) = part.caret.selection();
         let x = |offset| origin.x + x_at(&part.metrics, offset);
+        let edge = rect.x + rect.width;
+        // In right-to-left text the selection's start is to the right of its end.
+        let mut ends = [start, end];
+        ends.sort_by(|&one, &other| x(one).total_cmp(&x(other)));
+        let [first, last] = ends;
         let highlight = Rect {
-            x: x(start),
+            x: x(first),
             y: top,
-            width: x(end) - x(start),
+            width: x(last) - x(first),
             height: self.ctx.line_height(),
         };
         let mut commands = vec![fill(self.look.roles.selected_row, highlight)];
         let color = self.text_color(enabled);
-        let edge = rect.x + rect.width;
-        let from = if start == 0 { rect.x } else { x(start) };
-        let to = if end == part.shown.len() {
-            edge
-        } else {
-            x(end)
-        };
+        let at_end = |offset| offset == 0 || offset == part.shown.len();
+        let from = if at_end(first) { rect.x } else { x(first) };
+        let to = if at_end(last) { edge } else { x(last) };
         for (color, left, right) in [
             (color, rect.x, from),
             (self.look.roles.selected_row_text, from, to),

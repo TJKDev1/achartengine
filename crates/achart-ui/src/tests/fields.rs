@@ -236,6 +236,55 @@ fn composed_text_draws_underlined_at_the_caret_until_it_is_committed() {
 }
 
 #[test]
+fn a_selection_in_right_to_left_text_is_highlighted_from_its_left_end() {
+    let mut panel = form_panel();
+    panel.state.name = "איבגדה".into();
+    // The text starts 8 pixels in, 6 pixels a character, and its first letter is the last of
+    // the six from the left.
+    panel.input(&press(8.0 + 30.0, 10.0));
+    panel.input(&moved(8.0 + 12.0, 10.0));
+    panel.input(&release(8.0 + 12.0, 10.0));
+    let copied = panel.input(&command("c")).copied;
+    assert_eq!(copied.as_deref(), Some("יבג"), "leftwards is onwards");
+    let highlight = filled(&panel.view().commands, ColorToken::SelectedRow);
+    assert_eq!(highlight, [rect(20.0, 4.0, 18.0, 12.0)]);
+
+    // From the start, the selected part runs on to the field's right edge, and to the end to
+    // its left one.
+    let shown = |panel: &mut Panel<_>, color: ColorToken| -> Vec<(f32, f32)> {
+        let mut shown = Vec::new();
+        for command in panel.view().commands {
+            let Command::Clip { commands, .. } = command else {
+                continue;
+            };
+            for part in commands {
+                let Command::Clip { rect, commands, .. } = part else {
+                    continue;
+                };
+                if let [Command::Text { color: ink, .. }] = commands.as_slice()
+                    && *ink == color.into()
+                {
+                    shown.push((rect.x, rect.x + rect.width));
+                }
+            }
+        }
+        shown
+    };
+    let extend = |named| key_with(named, Modifiers::SHIFT);
+    let selected = ColorToken::SelectedRowText;
+    panel.inputs(&[key(NamedKey::Home), extend(NamedKey::ArrowRight)]);
+    let [(from, to)] = shown(&mut panel, selected)[..] else {
+        panic!("one selected part");
+    };
+    assert!((from - 38.0).abs() < 1e-4 && to > 44.0, "{from} {to}");
+    panel.inputs(&[key(NamedKey::End), extend(NamedKey::ArrowLeft)]);
+    let [(from, to)] = shown(&mut panel, selected)[..] else {
+        panic!("one selected part");
+    };
+    assert!(from < 8.0 && (to - 14.0).abs() < 1e-4, "{from} {to}");
+}
+
+#[test]
 fn composing_over_a_selection_draws_no_highlight() {
     let mut panel = named("btc");
     panel.input(&command("a"));
