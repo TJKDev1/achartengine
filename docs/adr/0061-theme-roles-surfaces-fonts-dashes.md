@@ -322,7 +322,7 @@ shift theirs too.
 | Token | Default |
 |---|---|
 | `dash.grid` | `"none"` |
-| `dash.crosshair` | `"none"` |
+| `dash.crosshair` | `"4 4"`, so that it doesn't read as a line of the chart (#1036) |
 | `dash.drawing` | `"none"` |
 | `dash.series-1` to `dash.series-8` | `"none"` |
 

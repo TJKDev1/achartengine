@@ -268,11 +268,12 @@ const fn weight(token: WeightToken) -> &'static str {
     }
 }
 
-/// The dashes: every line is solid in both modes.
+/// The dashes, the same in both modes. The crosshair's lines are dashed, so that they don't read as
+/// lines of the chart.
 const fn dash(token: DashToken) -> &'static str {
     match token {
+        DashToken::Crosshair => "4 4",
         DashToken::Grid
-        | DashToken::Crosshair
         | DashToken::Drawing
         | DashToken::Series1
         | DashToken::Series2

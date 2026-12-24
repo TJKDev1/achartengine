@@ -23,7 +23,7 @@ const LINE_HEIGHT: f64 = 14.0;
 /// The line widths the last-price line draws and skips.
 const PRICE_LINE_DASH: [f32; 2] = [2.0, 3.0];
 /// Pixels between a tag's edge and its text, above and below.
-const TAG_PADDING: f64 = 2.0;
+pub(super) const TAG_PADDING: f64 = 2.0;
 /// How many pixels outside its axis a value may lie and still count as shown. An axis fitted to
 /// a value puts it on the axis's edge, where rounding can push it just outside; half a pixel
 /// is far more than that error and too little to see.

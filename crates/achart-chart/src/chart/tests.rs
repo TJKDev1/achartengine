@@ -31,6 +31,7 @@ use crate::{
     ChartError, LastValues, LegendTitle, SeriesInstance, SeriesInstances, SeriesKinds, Size,
 };
 
+mod crosshair_marks;
 mod grid;
 mod last_values;
 mod latest;
@@ -237,7 +238,7 @@ fn clips(commands: &[Command]) -> Vec<(Rect, usize)> {
 fn crosshair(commands: &[Command]) -> Option<&Vec<[Point; 2]>> {
     commands.iter().find_map(|command| {
         if let Command::Segments { stroke, segments } = command
-            && *stroke == super::CROSSHAIR_STROKE
+            && *stroke == super::crosshair_marks::CROSSHAIR_STROKE
         {
             Some(segments)
         } else {
@@ -2940,7 +2941,7 @@ impl SeriesKinds for NamedKinds {
     }
 }
 
-/// Every legend text command (not an axis label), asserting the legend's font and size.
+/// Every legend text command (not an axis label or a tag), asserting the legend's font and size.
 fn legend_items(commands: &[Command]) -> Vec<(&str, Paint, Point)> {
     commands
         .iter()
@@ -2956,7 +2957,8 @@ fn legend_items(commands: &[Command]) -> Vec<(&str, Paint, Point)> {
             else {
                 return None;
             };
-            if *color == super::LABEL_COLOR {
+            // The text of an axis label or of the crosshair's tags.
+            if [super::LABEL_COLOR, ColorToken::OnAccent.into()].contains(color) {
                 return None;
             }
             assert_eq!(*size, super::LABEL_SIZE, "legend size for {content:?}");
