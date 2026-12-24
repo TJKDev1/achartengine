@@ -1,6 +1,7 @@
 # 0025: Server-sent events through the host
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0106](0106-live-orders-are-the-hosts.md) (at an
+  exchange the app supports, a plugin reaches only the public streams)
 - Date: 2026-12-03
 - Issue: #172
 

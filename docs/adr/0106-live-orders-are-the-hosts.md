@@ -3,13 +3,14 @@
 - Status: accepted
 - Date: 2026-12-24
 - Issue: #1011
-- Work: WORKLINE
+- Work: #990, #1089, #1090, #1013, #1091, #217 and #1092, in that order
 - Amends: [ADR 0026](0026-secrets.md) (plugins no longer sign),
-  [ADR 0104](0104-where-a-plugins-keys-go.md) (an exchange's keys belong to the host),
-  [ADR 0022](0022-http-host-calls.md) and [ADR 0024](0024-websocket-connections.md) (what a plugin
-  reaches on an exchange's servers), [ADR 0031](0031-order-ports-and-arming.md) (who may be a live
-  broker, and what the end of arming does) and [ADR 0049](0049-resting-orders-stops-and-cancels.md)
-  (names, lifetimes, and which orders a reset cancels)
+  [ADR 0104](0104-where-a-plugins-keys-go.md) (a key has no kind, and an exchange's keys belong to
+  the host), [ADR 0022](0022-http-host-calls.md), [ADR 0024](0024-websocket-connections.md) and
+  [ADR 0025](0025-server-sent-events.md) (what a plugin reaches on an exchange's servers),
+  [ADR 0031](0031-order-ports-and-arming.md) (who may be a live broker, and what the end of arming
+  does) and [ADR 0049](0049-resting-orders-stops-and-cancels.md) (names, lifetimes, and which orders
+  a reset cancels)
 
 ## Context
 
@@ -43,8 +44,8 @@ nothing but the risk.
 
 ## Decision
 
-Option 3. The words opening, closing, resting and ended order are those of [ADR
-0105](0105-orders-placed-by-hand.md#terms). The one principle behind the rules below: an opening
+Option 3. The words opening, closing, resting and ended order, and stop, are those
+of [ADR 0105](0105-orders-placed-by-hand.md#terms). The one principle behind the rules below: an opening
 order has to pass every check, and a closing order is held up as little as possible, since refusing
 it can cost the user more than letting it through.
 
@@ -77,11 +78,17 @@ host refuses
 A test network is an exchange of its own, and one that trades on the real books isn't a test
 network. No domain belongs to two exchanges.
 
-**Switched off, not removed.** An exchange is part of the app, so the user can't remove it as they
-remove a plugin. They can switch it off. The host first lists what rests there, since it can't cancel
-anything at an exchange that is off. Then it stops the exchange's live brokers as quitting the app
-does, and uses none of its trading keys until the user switches it on again. Its domains stay closed
-to plugins, so switching it off opens nothing.
+**Switching an exchange off.** An exchange is part of the app, so the user can switch it off but not
+remove it. The host first lists what would be left there: positions, resting orders, orders whose
+outcome is unknown, stops that only the app holds, and orders that would fill without a stop. Then it
+stops the exchange's live brokers as when [the app quits](#arming-locking-and-stopping): a strategy's
+opening orders are cancelled and the others stay.
+
+The exchange is off once every cancel is confirmed and no outcome is unknown, or once the user accepts
+what is left. Until then it is being switched off, which is saved and goes on after a restart. While it
+is off, the host uses none of its keys, and Cancel all and the panic button say that they don't reach
+it. Plugins still reach only its public endpoints. Switching it on again works as a start does: nothing
+is armed, and opening orders a strategy left there are cancelled first.
 
 ### Plugins
 
@@ -95,6 +102,10 @@ can still pass a pasted key on to a server of its own, which nothing here can st
 **No plugin is a live broker.** The host refuses an orders input on a plugin that asks for `net` or
 `user-hosts`, where ADR 0031 gave it a gate. Only the host's own broker has an input that needs
 `orders-live`.
+
+**No plugin gets an exchange's keys.** They are saved apart from the keys of plugins, and no name in a
+manifest refers to one. No plugin can have an entry on one, and the secrets calls never read one. A
+plugin that declares the same name has a key of its own, which starts out empty.
 
 **No plugin signs.** A manifest can no longer ask for a signing key, and the Sign use leaves the
 secrets calls. The Insert use stays for servers that belong to no exchange. There the host can't
@@ -123,24 +134,24 @@ The host checks an order before it sends it. If a check fails, the order is refu
 1. **Fresh.** The order passed its gate at most 10 seconds ago by both clocks: one that doesn't go
    back and counts time asleep, and the wall clock.
 2. **Armed.** The broker has been armed without a break since then.
-3. **Unlocked.** The app isn't locked. It starts out locked. A cancel isn't an order, and [has its
-   own rule](#cancelling-and-the-lock).
+3. **Unlocked.** The app isn't locked. It starts out locked. A cancel isn't an order, and [has
+   rules of its own](#cancelling-and-the-lock).
 4. **Not sent before.** No order with its name was ever sent. A second row with a name that was used
    is dropped with a line in the log, since an answer would be read as the first one's.
 5. **Its market.** The market is the one of the account, with the same id, base, quote and venue as
    at setup, and nothing is borrowed.
 6. **Its steps.** The size and prices fit the market's steps, and the size its minimum. A strategy's
-   size is rounded down, a buy's limit down, a sale's limit up, and a stop to the nearest step. An
+   size is rounded down, a buy's limit down, a sale's limit up, and a stop price to the nearest step. An
    order by hand was rounded before the screen showed it, and is refused if it no longer fits.
 7. **A price.** The host asked for the bid and the ask at most 10 seconds ago, the answer names the
    market, and the bid is below the ask.
 8. **Near the market.** This depends on the order:
-   - With a limit and no stop: a buy's limit is at most 2 % above the ask, a sale's at most 2 %
+   - With a limit and no stop price: a buy's limit is at most 2 % above the ask, a sale's at most 2 %
      below the bid. In the other direction there is no bound.
-   - With a stop: the market hasn't reached it yet. The order also has a limit, at most 5 % from the
-     stop unless the user changes that. Without one it would fill at any price.
+   - With a stop price: the market hasn't reached it yet. The order also has a limit, at most 5 % from
+     the stop price unless the user changes that. Without one it would fill at any price.
    - With neither: the bid and the ask are at most 2 % apart.
-9. **Within the maximums.** The order's value, at the highest of its limit, its stop and the market,
+9. **Within the maximums.** The order's value, at the highest of its limit, its stop price and the market,
    is within the **order maximum**. A strategy's opening orders since it was armed are together
    within the **arming maximum**, and there are at most 20 an hour, the **hourly order count**,
    unless the user changes that. Both maximums are in the market's quote currency and shown with its
@@ -177,7 +188,7 @@ resting closing orders would sell more than it has left, the host makes them sma
 them. So a strategy can never sell more coins than it bought. If the user sold some by hand
 meanwhile, those may be coins the user held before.
 
-**Market orders.** An opening order with neither limit nor stop goes out as a limit order 2 % past
+**Market orders.** An opening order with neither limit nor stop price goes out as a limit order 2 % past
 the ask, or the bid for a sale, that ends at once, so a thin market can't fill it at any price. The
 screen says "Market, at most" with the price, or "at least". A closing one goes out as the
 exchange's own market order, since getting out matters more than the price. The screen says that
@@ -261,28 +272,44 @@ screen of their own.
 position without protection, so closing orders stay. After disarming and after the panic button, the
 host shows each position that has no stop, offers to close it, and says what it couldn't cancel.
 
-A strategy and the host go on cancelling while the app is locked, as if it weren't.
-
 ### Cancelling and the lock
 
 A cancel needs no price. The host finds the client id in its record, or the id the exchange showed
 for an order it didn't place. [ADR 0105](0105-orders-placed-by-hand.md#cancelling-changing-and-closing)
-says what the user can cancel, and what **Cancel all** and its **Stops too** take.
+says what the user can cancel, and what **Cancel all** and **Stops too** take.
 
-While the app is locked, the user can start one thing that reaches the exchange: a cancel, since it
-can only take orders away. That holds for one order and for Cancel all, with Stops too if the user
-picks it. The rules for it:
+**What a cancel can send.** The `Exchange` marks its cancel endpoints and the one field that holds
+order ids. For a cancel the host refuses any other endpoint or field, and an id that isn't one order's
+own. So it never uses an exchange's way to cancel everything, a group or a tag, or a timer that
+cancels later. If cancelling one order also ends another, the host treats both as chosen, and asks
+first if either is a stop.
 
-- **Only a cancel.** A replacement, a moved line and a close need the app unlocked. The host sends
-  the exchange's cancel request, which names the orders and has no field for a price or a size.
-- **Only on the host's own controls,** by a press or a key. A request from a panel is refused while
-  the app is locked, and commands, the palette's plans and the developer channel can't cancel then.
-- **A stop still asks first.** Its screen opens as when the app is unlocked, with every rule for the
-  press, and names each position that is left without a stop.
-- **Nothing else opens.** The screens a cancel needs show the orders and positions of that account.
-  They lead to no setting, key, limit or arming, and don't unlock the app.
-- **It is told afterwards.** Once the app is unlocked, the host shows which orders were cancelled
-  while it was locked, and each position without a stop, until the user has seen it.
+**When it is done.** An order counts as cancelled once the exchange says that it has ended. Until then
+the host lists it as one that may still be there. Cancel all also takes orders whose outcome is
+unknown: the host cancels them by client id, and again when one shows up, until the outcome is known.
+After it cancelled a partly filled order, the host checks that the part that filled has its stop, and
+places it if not.
+
+**Whose orders.** Cancel all takes every order in the account's market that isn't a stop, also those of
+other programs. It says how many orders the key has resting in other markets.
+
+**While the app is locked,** the only thing the user can start that reaches the exchange is a cancel:
+of one order, or Cancel all, with or without Stops too. A cancel can't spend money or place an order. A
+strategy and the host go on cancelling as if the app weren't locked. For the user's cancels these rules
+hold then:
+
+- **Only a cancel.** A replacement, a moved line and a close need the app unlocked.
+- **Only on the host's own controls,** by a press or a key. A panel's request is refused, and commands,
+  the palette's plans and the developer channel can't cancel.
+- **A stop still asks first,** on the same screen and with the same rules for the press as when the app
+  is unlocked. So does an order the host can't tell from a stop.
+- **Nothing else opens.** The screens show the orders and positions of the account whose orders are
+  cancelled. They lead to no setting, trading key, limit or arming, and don't unlock the app.
+- **The panic button works too.** It cancels opening orders and disarms, and disarming sends nothing to
+  the exchange.
+- **The host reports it afterwards.** Once the app is unlocked, it lists what the user cancelled while
+  it was locked and each position without a stop, until the user dismisses the list. The list is in the
+  account's record, so a restart doesn't lose it.
 
 ## Consequences
 
@@ -296,14 +323,15 @@ The host now holds code that trades, for each exchange, and a mistake in it is a
 plugin was. That code is small, handles no text of a plugin's, and is tested against canned answers.
 No test calls an exchange, and the user places the first real order.
 
-A plugin can't add an exchange to trade on. That takes a release of the app, and was already so,
-since each exchange needs its code there. Every copy of the app holds the code of every exchange, and
-a user who doesn't want one can switch it off, not remove it. A broker plugin fills orders on paper
-only, and can't reach the network.
+Adding an exchange to trade on takes a release of the app, as it already did, since each needs its code
+there. No plugin can add one. Every copy of the app holds the code of every exchange, also for a user
+who has switched it off. A broker plugin fills orders on paper only, and can't reach the network.
 
-Anyone at a locked computer can take away the user's orders, stops among them, and leave a position
-without protection. They can't open, enlarge, move or close one, or get at a key. That is the price
-of being able to cancel in a hurry without unlocking the app first.
+Anyone at a locked computer can see the account's orders and positions, cancel the orders, stops among
+them, and disarm the strategies. They can't place or change an order, close a position, or get at a key.
+But an armed strategy may answer a cancel with a closing order of its own, a buy whose stop is gone can
+still fill, and a strategy that was disarmed no longer closes anything. That is the price of cancelling
+in a hurry without unlocking the app first.
 
 A stop without a limit, and a market order that closes, can fill at a bad price in a fast market.
 The other choice is to stay in the position.
@@ -317,9 +345,9 @@ If the app isn't running, a strategy does nothing, and a stop the exchange doesn
 A plugin that signs its requests to get data can't do so any more. No plugin does that today.
 
 The secrets calls lose the Sign use while `ABI_VERSION` 11 still gathers changes, so #990 goes in
-without it. Of ADR 0104's three kinds only the token is left, so the manifest, the grants file and a
-plugin's entry hold no kind. An exchange's keys have an entry for the host's broker instead of a
-plugin, and that entry says which key is sent and which signs, as the `Exchange` does.
+without it. Of ADR 0104's three kinds only the token is left, so the manifest, the grants file, the
+saved key and a plugin's entry hold no kind. An exchange's key is saved with its exchange and with
+whether it is sent or signs.
 
 ## What came of the proposal
 
@@ -329,5 +357,5 @@ This page is complete without #1011, which proposed 15 rules. Those about readin
 - A closing order is cut down to what may be sold, where rule 11 refused it.
 - A cancel is the host's own (12).
 - An order goes out within 10 seconds of the press, not a minute (14).
-- While the app is locked, the user can cancel, and a strategy can still close (15), since a lock
-  mustn't keep anyone from taking an order away or from closing a position.
+- While the app is locked, the user can cancel and a strategy can still close (15), since a lock
+  mustn't keep the user from taking an order away, or a strategy from closing a position.

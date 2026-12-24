@@ -62,7 +62,9 @@ This page and [ADR 0106](0106-live-orders-are-the-hosts.md) use these words in o
   or not its `closes` column is set.
 - A **resting order** is with the broker or the exchange and can still fill.
 - An **ended order** has filled, expired, or been cancelled or refused.
-- A **stop** is a closing order with a stop price, whoever placed it.
+- A **stop** is a closing order with a stop price, whoever placed it. It stays one after the price
+  has reached it, for as long as it rests. An opening order can have a stop price too, and isn't a
+  stop.
 - A **closing price** is the `close` of a bar, which changes while the bar forms.
 
 What kind an order is follows from the market and its side. On a spot market a buy with `closes` set
@@ -240,20 +242,33 @@ paper. Nothing turns it off for a live order.
 
 | The user | What happens |
 |----------|--------------|
-| clicks the host's cancel control | The order is cancelled at once, a strategy's too. If it is a stop, the screen opens first. |
-| clicks the host's Cancel all | Every resting order of the account but its stops is cancelled at once, a strategy's too. |
-| picks Stops too with it | The screen opens. Then the stops are cancelled as well. |
+| clicks the host's cancel control | The order is cancelled at once, a strategy's too. If it is a stop, or the broker can't tell, the screen opens first. |
+| clicks the host's Cancel all | Every resting order of the account except the stops is cancelled at once, a strategy's too. |
+| clicks Cancel all with Stops too | The other orders are cancelled at once. The screen opens for the stops, which are cancelled when the user confirms. |
 | asks through a panel to cancel | The screen opens. |
 | moves a line, or edits an order | The screen shows the old and the new. One row with `replaces` is written. |
 | closes a position | The screen opens. The host works out the side and the size and sets `closes`. |
 
-**Cancel all** keeps the stops, since without them the positions have no protection. An order the
-broker can't tell the kind of is kept too, unless the user picks **Stops too**. A partly filled order
-that is cancelled keeps the stop of the part that filled. An order that is set aside, or confirmed and
-not sent yet, counts as resting here, so it isn't placed afterwards. Cancel all disarms nothing, so the host says
-when an armed strategy may place its orders again. It names each order it kept and each it couldn't
-cancel. All of this works while the app is locked ([ADR
-0106](0106-live-orders-are-the-hosts.md#cancelling-and-the-lock)).
+**Cancel all** concerns one account, and its control names the account and the market. It keeps the
+stops, since they protect the positions, and any order that the broker can't tell from a stop. **Stops
+too** takes both. Its screen names each of them, and confirming takes only those it shows.
+
+An order may be on its way at the moment of the press. If it isn't a stop, or the user picked Stops
+too:
+
+- one that is set aside isn't placed again;
+- one that is confirmed or past its gate, and not sent yet, isn't sent;
+- of a replacement, neither the old order nor the new one is left.
+
+The broker saves this before it cancels, so a restart doesn't place such an order either. A stop that
+is kept is placed again, or replaced, as if nothing had been pressed.
+
+Cancel all disarms nothing, so if a strategy is armed, the host says that it may place its orders
+again. An order counts as cancelled once the broker says that it has ended. The host names each order
+that it kept, that filled first, or that it couldn't cancel.
+
+The host's cancel control and Cancel all, with or without Stops too, also work while the app is
+locked ([ADR 0106](0106-live-orders-are-the-hosts.md#cancelling-and-the-lock)).
 
 The screen for a stop says that the position is left without one, and that parts of its order that
 fill later get none. A strategy's order can be cancelled by hand and not moved, since the strategy
