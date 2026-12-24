@@ -302,7 +302,8 @@ impl Host {
         if self.graph.output(book.open_orders).is_none() {
             return Err(HandOrderError::NotReady);
         }
-        book.check(&self.graph, order)?;
+        let next = HandRequest(self.hand_orders.next);
+        book.check(&self.graph, order, self.is_position_known(broker, next))?;
         let waiting = |request: &&Request| {
             request.broker == Some(broker) && request.state == HandOrderState::Waiting
         };
@@ -315,11 +316,10 @@ impl Host {
         } else if requests.values().filter(waiting).count() >= MAX_WAITING {
             return Err(HandOrderError::TooManyWaiting);
         }
-        let request = HandRequest(self.hand_orders.next);
         self.hand_orders.next += 1;
         let asked = (self.hand_orders.clock)();
         self.hand_orders.requests.insert(
-            request,
+            next,
             Request {
                 broker: Some(broker),
                 order,
@@ -329,7 +329,7 @@ impl Host {
                 answered: false,
             },
         );
-        Ok(request)
+        Ok(next)
     }
 
     /// Takes back `request` if it still [waits](HandOrderState::Waiting), and returns whether it did.
@@ -419,10 +419,11 @@ impl Host {
         let last = written.and_then(|rows| Some(*times(rows, "time")?.last()?));
         let mut last = last.max(outbox.started());
         for id in waits {
+            let known = self.is_position_known(broker, id);
             let Some(request) = self.hand_orders.requests.get_mut(&id) else {
                 continue;
             };
-            match (book.check(&self.graph, request.order), request.order) {
+            match (book.check(&self.graph, request.order, known), request.order) {
                 (Ok(()), _) => {}
                 (Err(HandOrderError::UnknownOrder), HandOrder::Cancel(name)) => {
                     request.state = HandOrderState::AlreadyEnded(name);
@@ -439,6 +440,26 @@ impl Host {
             request.state = HandOrderState::Sent(name);
         }
         self.graph.wake(book.node);
+    }
+
+    /// Whether the position `broker` gives still holds once it gets to `request`: no order asked for
+    /// before that waits, or was sent and has no answer yet. A cancel doesn't change the position.
+    fn is_position_known(&self, broker: NodeId, request: HandRequest) -> bool {
+        let starts_over = self.graph.will_start_over(broker) != Some(false);
+        let earlier = self.hand_orders.requests.range(..request);
+        !earlier
+            .filter(|(_, earlier)| {
+                earlier.broker == Some(broker) && !matches!(earlier.order, HandOrder::Cancel(_))
+            })
+            .any(|(_, earlier)| match earlier.state {
+                HandOrderState::Waiting => true,
+                HandOrderState::Sent(_) => !earlier.answered,
+                // Once the broker has started over, it gives the position of its account again.
+                HandOrderState::Unanswered(_) => starts_over,
+                HandOrderState::NotSent(_)
+                | HandOrderState::Withdrawn
+                | HandOrderState::AlreadyEnded(_) => false,
+            })
     }
 
     /// The requests that still wait for `broker` in the step at `now`, oldest first. Ends the others:

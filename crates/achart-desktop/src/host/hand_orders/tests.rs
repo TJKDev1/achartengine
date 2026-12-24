@@ -440,19 +440,99 @@ fn a_stop_that_protects_the_position_is_not_cancelled_without_asking() {
 }
 
 #[test]
-fn a_waiting_cancel_looks_again_whether_its_order_became_a_stop() {
-    let mut desk = Desk::new("hand-stop-later", "paper");
+fn an_order_in_its_last_bar_goes_to_the_broker() {
+    let mut desk = Desk::new("hand-until", "paper");
+    desk.now = 1000;
+    // The bar opened at 700 seconds and is still forming.
+    let until = Some(Timestamp(700 * SECOND));
+    let limit = desk.sent(HandOrder::Place(NewOrder { until, ..LIMIT }));
+    desk.sent(HandOrder::Place(MARKET));
+    let stop = desk.sent(HandOrder::Place(NewOrder { until, ..STOP }));
+    let moved = desk.sent(HandOrder::Replace {
+        order: stop,
+        with: NewOrder {
+            until,
+            stop: Some(97.0),
+            ..STOP
+        },
+    });
+    assert_eq!(desk.open(), [limit, moved]);
+}
+
+#[test]
+fn an_order_on_its_way_makes_every_stop_price_a_stop() {
+    let mut desk = Desk::new("hand-stop-on-its-way", "paper");
+    let entry = NewOrder {
+        stop: Some(110.0),
+        ..MARKET
+    };
+    let entry = desk.sent(HandOrder::Place(entry));
     let sell_below = NewOrder {
         closes: false,
         ..STOP
     };
-    let order = desk.sent(HandOrder::Place(sell_below));
-    // The market order goes first, and the broker holds a unit once it has filled.
-    desk.sent(HandOrder::Place(MARKET));
+    let sell_below = desk.sent(HandOrder::Place(sell_below));
+    // Without a position neither is a stop. The buy that waits will make one of them one.
+    let buy = desk.ask(HandOrder::Place(MARKET)).unwrap();
+    for order in [entry, sell_below] {
+        let cancelled = desk.ask(HandOrder::Cancel(order));
+        assert_eq!(cancelled, Err(HandOrderError::CancelsStop));
+    }
+    let limit = HandOrder::Replace {
+        order: sell_below,
+        with: LIMIT,
+    };
+    assert_eq!(desk.ask(limit), Err(HandOrderError::ReplacesStop));
+    desk.step();
+    assert!(matches!(desk.state(buy), HandOrderState::Sent(_)));
     assert_eq!(
-        desk.ask(HandOrder::Cancel(order)),
-        Err(HandOrderError::CancelsStop)
+        desk.ask(HandOrder::Cancel(sell_below)),
+        Err(HandOrderError::CancelsStop),
+        "it is one now"
     );
+    // The broker has answered, so the position is known: the entry protects nothing.
+    assert_eq!(desk.sent(HandOrder::Cancel(entry)), entry);
+}
+
+#[test]
+fn an_order_asked_for_after_a_cancel_doesnt_stop_it() {
+    let mut desk = Desk::new("hand-cancel-first", "paper");
+    let entry = NewOrder {
+        stop: Some(110.0),
+        ..MARKET
+    };
+    let entry = desk.sent(HandOrder::Place(entry));
+    let cancel = desk.ask(HandOrder::Cancel(entry)).unwrap();
+    let buy = desk.ask(HandOrder::Place(MARKET)).unwrap();
+    desk.step();
+    assert_eq!(desk.state(cancel), HandOrderState::Sent(entry));
+    assert!(matches!(desk.state(buy), HandOrderState::Sent(_)));
+    assert_eq!(desk.open(), []);
+}
+
+#[test]
+fn only_an_order_that_may_have_filled_makes_the_position_unknown() {
+    let mut desk = Desk::new("hand-stop-no-answer", "paper");
+    let entry = NewOrder {
+        stop: Some(110.0),
+        ..MARKET
+    };
+    let entry = desk.sent(HandOrder::Place(entry));
+    let taken_back = desk.ask(HandOrder::Place(MARKET)).unwrap();
+    assert!(desk.host.withdraw_hand_order(taken_back));
+    let cancel = desk.ask(HandOrder::Cancel(entry)).unwrap();
+    assert!(desk.host.withdraw_hand_order(cancel));
+    // The broker fails in the step that brings the buy, so nobody knows whether it took it.
+    desk.close.set(-1.0);
+    let buy = desk.ask(HandOrder::Place(MARKET)).unwrap();
+    desk.step();
+    assert!(matches!(desk.state(buy), HandOrderState::Unanswered(_)));
+    let refused = Err(HandOrderError::CancelsStop);
+    assert_eq!(desk.ask(HandOrder::Cancel(entry)), refused);
+    // Once it has started over, it gives the position of its account again.
+    desk.close.set(100.0);
+    desk.step();
+    assert_eq!(desk.sent(HandOrder::Cancel(entry)), entry);
 }
 
 #[test]

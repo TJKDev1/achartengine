@@ -98,7 +98,9 @@ pub struct NewOrder {
     pub limit: Option<f64>,
     /// The price that has to trade before it counts.
     pub stop: Option<f64>,
-    /// How long it rests. Without it, the order lives for one bar.
+    /// The last bar it may fill in, by the time that bar opens. Without it, the order lives for one
+    /// bar. During its last bar an order is placed or replaced later than its `until`, so a host
+    /// mustn't refuse it for that: only the broker knows its bars, and answers one that comes late.
     pub until: Option<Timestamp>,
     /// Whether it can only make a position smaller.
     pub closes: bool,

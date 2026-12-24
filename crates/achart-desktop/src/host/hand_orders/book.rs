@@ -82,8 +82,14 @@ impl Book {
         }
     }
 
-    /// Checks everything the host can say about `order` without knowing the market.
-    pub(super) fn check(&self, graph: &Graph, order: HandOrder) -> Result<(), HandOrderError> {
+    /// Checks everything the host can say about `order` without knowing the market. The position the
+    /// broker gives counts only if `is_position_known`.
+    pub(super) fn check(
+        &self,
+        graph: &Graph,
+        order: HandOrder,
+        is_position_known: bool,
+    ) -> Result<(), HandOrderError> {
         match order {
             HandOrder::Place(new) => check_new(new),
             HandOrder::Replace { order, with } => {
@@ -92,12 +98,12 @@ impl Book {
                     return Err(HandOrderError::StrategyOrder);
                 }
                 let stays_a_stop = with.closes && with.stop.is_some();
-                if self.is_stop(graph, order)? && !stays_a_stop {
+                if self.is_stop(graph, order, is_position_known)? && !stays_a_stop {
                     return Err(HandOrderError::ReplacesStop);
                 }
                 Ok(())
             }
-            HandOrder::Cancel(order) if self.is_stop(graph, order)? => {
+            HandOrder::Cancel(order) if self.is_stop(graph, order, is_position_known)? => {
                 Err(HandOrderError::CancelsStop)
             }
             HandOrder::Cancel(_) => Ok(()),
@@ -105,9 +111,14 @@ impl Book {
     }
 
     /// Whether the resting order `name` protects the position, or may do so: it has a stop price and
-    /// would make the position smaller, whether or not the broker marks it as closing. What the host
-    /// can't read counts as a stop.
-    fn is_stop(&self, graph: &Graph, name: OrderName) -> Result<bool, HandOrderError> {
+    /// would make the position smaller, whether or not the broker marks it as closing. If the position
+    /// isn't known, every order with a stop price counts, and so does what the host can't read.
+    fn is_stop(
+        &self,
+        graph: &Graph,
+        name: OrderName,
+        is_position_known: bool,
+    ) -> Result<bool, HandOrderError> {
         let open = graph
             .output(self.open_orders)
             .ok_or(HandOrderError::UnknownOrder)?;
@@ -124,6 +135,7 @@ impl Book {
         }
         let position = self
             .positions
+            .filter(|_| is_position_known)
             .and_then(|port| graph.output(port))
             .and_then(|rows| number(rows, "position", rows.row_count().checked_sub(1)?));
         Ok(match (position, number(open, "remaining", row)) {
