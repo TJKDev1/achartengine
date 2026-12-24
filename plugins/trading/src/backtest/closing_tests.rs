@@ -225,6 +225,27 @@ fn a_sale_cuts_its_own_sides_newest_claims_first() {
 }
 
 #[test]
+fn a_sale_cuts_stops_last() {
+    let bars = [quiet(10), quiet(20), quiet(30), quiet(40)];
+    let target = with_name(closing(limit(20, -5.0, 110.0)), 1);
+    let newer_stop = with_name(closing(stop(20, -5.0, 90.0)), 2);
+    let sale = |quantity| TestOrder::market(30, quantity);
+    let own = run(&bars, &[holding(10.0), target, newer_stop, sale(-5.0)], &[]);
+    assert_eq!(own.open, [(20, 2, true, -5.0)], "what is left is protected");
+    let more = run(&bars, &[holding(10.0), target, newer_stop, sale(-7.0)], &[]);
+    assert_eq!(more.open, [(20, 2, true, -3.0)]);
+
+    // The other input's orders come after the seller's stops, and in the same order.
+    let of_the_user = [
+        closing(limit(20, -4.0, 110.0)),
+        with_name(closing(stop(20, -4.0, 90.0)), 5),
+    ];
+    let strategys = with_name(closing(stop(20, -2.0, 90.0)), 2);
+    let both = run(&bars, &[holding(10.0), strategys, sale(-4.0)], &of_the_user);
+    assert_eq!(both.open, [(20, 0, false, -2.0), (20, 5, false, -4.0)]);
+}
+
+#[test]
 fn buying_more_cuts_no_claim() {
     let bars = [quiet(10), quiet(20), quiet(30), quiet(40)];
     let orders = [

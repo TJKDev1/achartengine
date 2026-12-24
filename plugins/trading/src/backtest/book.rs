@@ -159,23 +159,30 @@ impl Book {
     }
 
     /// Puts `order` in the place of the one called `old`, for what that one didn't fill at or after
-    /// `order`'s time. It refuses `order` and leaves the old one alone if nothing is left, if the old
-    /// one has ended, or if the two trade different ways.
+    /// `order`'s time.
+    ///
+    /// It refuses `order` and leaves the old one alone if that one has ended, if the two trade
+    /// different ways, or if `order` only closes and nothing is there for it. If nothing is left to
+    /// fill, it refuses `order` too. An old opening order then ends, since the user wants less than has
+    /// filled, and an old closing one stays, so that no stop is lost.
     fn replace(&mut self, old: OrderName, order: WorkingOrder, time: Timestamp, news: &mut News) {
         if self.names_seen.contains(&order.name) {
             return;
         }
-        let found = self.find(old);
-        let placed = found.and_then(|seq| {
-            let order = order.in_place_of(self.working.get(&seq)?)?;
-            self.cut_to_held(order, Some(seq))
-        });
-        match (found, placed) {
-            (Some(seq), Some(order)) => {
-                self.end(seq, time, news);
-                self.insert(order);
-            }
-            (Some(_) | None, _) => self.refuse(order.name, time, news),
+        let name = order.name;
+        let found = self.find(old).and_then(|seq| Some((seq, self.order(seq)?)));
+        let Some((seq, old)) = found.filter(|(_, old)| old.side == order.side) else {
+            self.refuse(name, time, news);
+            return;
+        };
+        let left = order.in_place_of(&old);
+        let placed = left.and_then(|order| self.cut_to_held(order, Some(seq)));
+        if placed.is_some() || (left.is_none() && !old.closes) {
+            self.end(seq, time, news);
+        }
+        match placed {
+            Some(order) => self.insert(order),
+            None => self.refuse(name, time, news),
         }
     }
 
@@ -368,7 +375,8 @@ impl Book {
     }
 
     /// Cuts the closing orders down to what is held, if an order of `seller`'s closed a part of it:
-    /// `seller`'s own first, and the newest of them first.
+    /// `seller`'s own first. Of each input's, those with a stop price go last, so that what is left
+    /// keeps its protection, and the newest first.
     fn cut_claims(&mut self, seller: Source, time: Timestamp, news: &mut News) {
         let held = self.held();
         let mut claims: Vec<(usize, WorkingOrder)> = self
@@ -377,7 +385,10 @@ impl Book {
             .filter(|(_, order)| order.closes)
             .map(|(&seq, &order)| (seq, order))
             .collect();
-        claims.sort_by_key(|&(seq, order)| (order.name.source != seller, Reverse(seq)));
+        claims.sort_by_key(|&(seq, order)| {
+            let is_others = order.name.source != seller;
+            (is_others, order.stop.is_some(), Reverse(seq))
+        });
         let resting = claims.iter().filter(|(_, order)| order.rests_to_close());
         let claimed: f64 = resting.map(|(_, order)| order.quantity.abs()).sum();
         let mut excess = claimed - held;

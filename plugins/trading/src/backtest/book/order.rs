@@ -121,14 +121,14 @@ impl WorkingOrder {
     }
 
     /// The order as it takes the place of `old`: without what `old` filled at or after this one's
-    /// time. `None` if nothing is left, or the two trade different ways.
+    /// time. `None` if nothing is left.
     pub(crate) fn in_place_of(mut self, old: &Self) -> Option<Self> {
         // A broker takes a row in before anything dated after it, so of the times at which the old
         // order filled, only the last can be at or after the row's.
         let since = old.filled.filter(|&(at, _)| at >= self.name.time);
         let left = self.quantity - since.map_or(0.0, |(_, filled)| filled);
         let turned = Side::of(left) != Some(self.side);
-        if old.side != self.side || turned || is_dust(left.abs(), self.quantity.abs()) {
+        if turned || is_dust(left.abs(), self.quantity.abs()) {
             return None;
         }
         self.quantity = left;

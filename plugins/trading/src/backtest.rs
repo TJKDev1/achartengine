@@ -46,13 +46,13 @@ mod order_input;
 /// fills in full: there are no partial fills, fees, slippage or limit on the position.
 ///
 /// A row that replaces an order ends that one and takes its place. It is refused, and the old order
-/// stays, if the old one has ended, trades the other way or isn't the row's own input's.
+/// stays, if the old one trades the other way or isn't the row's own input's.
 ///
 /// A closing order, with `closes` set, is cut down to what is held, and refused if nothing is. One
 /// for one bar goes before the others and may close all of it, except that a strategy's leaves what
 /// orders by hand claim. One that rests gets only what no other closing order claims. After an order
 /// closes a part of the position, those claims are cut down to what is left: those of the order's
-/// own input first, the newest first. When the position reaches zero or changes side, every closing
+/// own input first, of each input's the stops last, and the newest first. When the position reaches zero or changes side, every closing
 /// order ends. The broker allows a short position, so an order without `closes` is never a closing
 /// one, whatever is held.
 ///

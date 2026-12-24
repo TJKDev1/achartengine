@@ -148,15 +148,55 @@ fn a_replacement_takes_off_what_filled_since_its_time() {
         assert_eq!(open, [(6, left)], "{case}");
         assert_eq!(rows, [(9, 1, 0.0, 0.0)], "{case}: the old one ended");
     }
+}
+
+#[test]
+fn a_replacement_that_leaves_nothing_ends_an_opening_order() {
     // 0.1 and 0.2 leave a little of 0.3, which is nothing too.
-    for (fills, quantity, stays) in [
-        (vec![(6, 3.0)], 3.0, 7.0),
-        (vec![(6, 3.0)], 2.0, 7.0),
-        (vec![(6, 0.1), (6, 0.2)], 0.3, 10.0 - 0.1 - 0.2),
+    for (fills, quantity) in [
+        (vec![(6, 3.0)], 3.0),
+        (vec![(6, 3.0)], 2.0),
+        (vec![(6, 0.1), (6, 0.2)], 0.3),
     ] {
         let (open, rows) = replaced(&fills, quantity);
-        assert_eq!(open, [(1, stays)], "nothing is left, so the old one stays");
-        assert_eq!(rows, [(9, 6, 0.0, 0.0)], "and the row is refused");
+        assert_eq!(open, [], "the old one would go on for its larger size");
+        assert_eq!(
+            rows,
+            [(9, 1, 0.0, 0.0), (9, 6, 0.0, 0.0)],
+            "it ended, and the row is refused"
+        );
+    }
+}
+
+#[test]
+fn a_replacement_that_leaves_nothing_keeps_a_closing_order() {
+    let mut told = Told::default();
+    let bought = told.place(order(1, 10.0));
+    told.fill(bought, 10.0, 2);
+    let stop = told.place(closing(3, -10.0));
+    told.fill(stop, -4.0, 6);
+    told.rows();
+    let instruction = Instruction::Replace {
+        old: closing(3, -1.0).name,
+        order: closing(5, -4.0),
+    };
+    told.follow(&instruction, 7);
+    assert_eq!(told.open(), [(3, -6.0)], "no protection is lost");
+    assert_eq!(told.rows(), [(7, 5, 0.0, 0.0)], "the row is refused");
+}
+
+#[test]
+fn a_replacement_that_is_wrong_by_itself_changes_nothing() {
+    // A sale can't take a purchase's place, and there is no short position to close.
+    for wrong in [order(6, -4.0), closing(6, 4.0)] {
+        let mut told = Told::default();
+        let seq = told.place(order(1, 10.0));
+        told.fill(seq, 3.0, 5);
+        told.rows();
+        let old = order(1, 1.0).name;
+        told.follow(&Instruction::Replace { old, order: wrong }, 9);
+        assert_eq!(told.rows(), [(9, 6, 0.0, 0.0)], "{wrong:?}");
+        assert_eq!(told.open(), [(1, 7.0)], "{wrong:?}");
     }
 }
 

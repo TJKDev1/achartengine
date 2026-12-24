@@ -195,8 +195,12 @@ never cancels an order placed by hand because something about the strategy chang
 A broker replaces an order in one step where it can. It never leaves two opening orders resting
 where there was one. It takes off what the old order filled at or after the row's time. If that
 leaves nothing, or the old order has ended, it places nothing and answers that the row was refused.
-The old order then stays as it was. The columns of `fills` have no place for the reason yet, which
-#1018 and #1019 settle.
+The columns of `fills` have no place for the reason yet, which #1018 and #1019 settle.
+
+If it leaves nothing, an old opening order ends too, and its last row says so: the row asked for less
+than has filled, and the old order would go on for its larger size. An old closing order stays, so
+that no stop is lost. A row that is wrong by itself changes nothing, such as one with a price that is
+no number.
 
 A replacement trades the same way as the old order and comes on the same input, or it is refused. One
 whose name is taken is skipped, as ADR 0049 has it for a second order of one name, since its answer
@@ -240,9 +244,15 @@ their names, for what stays unsold. A closing order that may rest, such as a lim
 is cut down to what is free, unless it names the stop in `replaces`. The screen then says that the
 position has no stop. A row of `orders` never sets aside an order placed by hand.
 
-If less is held than the resting closing orders claim, the broker cuts them down to it. It starts
-with those of the input whose order closed a part, and with the newest of them. What an order for one
-bar may close is cut only by what is held, since it sets the others aside.
+If less is held than the resting closing orders claim, the broker cuts them down to it, in this
+order:
+
+1. those without a stop price of the input whose order closed a part, the newest first;
+2. that input's stops, the newest first;
+3. the other input's, in the same order.
+
+So what is left keeps its stop as long as it can. What an order for one bar may close is cut only by
+what is held, since it sets the others aside.
 
 When a position reaches zero or changes side, the broker cancels every resting closing order. An old
 stop would otherwise sell the next position.
