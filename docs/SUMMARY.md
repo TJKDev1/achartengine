@@ -100,5 +100,5 @@
   - [0103: Raised panels are lighter than the window in light mode](adr/0103-raised-panels-in-light-mode.md)
   - [0104: A plugin says where its keys go and what for](adr/0104-where-a-plugins-keys-go.md)
   - [0105: Orders placed by hand reach a broker through the host](adr/0105-orders-placed-by-hand.md)
-  - [0106: The host itself trades for real (proposed)](adr/0106-live-orders-are-the-hosts.md)
+  - [0106: The host itself trades for real](adr/0106-live-orders-are-the-hosts.md)
   - [Template](adr/0000-template.md)

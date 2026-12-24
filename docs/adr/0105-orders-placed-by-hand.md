@@ -62,6 +62,7 @@ This page and [ADR 0106](0106-live-orders-are-the-hosts.md) use these words in o
   or not its `closes` column is set.
 - A **resting order** is with the broker or the exchange and can still fill.
 - An **ended order** has filled, expired, or been cancelled or refused.
+- A **stop** is a closing order with a stop price, whoever placed it.
 - A **closing price** is the `close` of a bar, which changes while the bar forms.
 
 What kind an order is follows from the market and its side. On a spot market a buy with `closes` set
@@ -240,9 +241,19 @@ paper. Nothing turns it off for a live order.
 | The user | What happens |
 |----------|--------------|
 | clicks the host's cancel control | The order is cancelled at once, a strategy's too. If it is a stop, the screen opens first. |
+| clicks the host's Cancel all | Every resting order of the account but its stops is cancelled at once, a strategy's too. |
+| picks Stops too with it | The screen opens. Then the stops are cancelled as well. |
 | asks through a panel to cancel | The screen opens. |
 | moves a line, or edits an order | The screen shows the old and the new. One row with `replaces` is written. |
 | closes a position | The screen opens. The host works out the side and the size and sets `closes`. |
+
+**Cancel all** keeps the stops, since without them the positions have no protection. An order the
+broker can't tell the kind of is kept too, unless the user picks **Stops too**. A partly filled order
+that is cancelled keeps the stop of the part that filled. An order that is set aside, or confirmed and
+not sent yet, counts as resting here, so it isn't placed afterwards. Cancel all disarms nothing, so the host says
+when an armed strategy may place its orders again. It names each order it kept and each it couldn't
+cancel. All of this works while the app is locked ([ADR
+0106](0106-live-orders-are-the-hosts.md#cancelling-and-the-lock)).
 
 The screen for a stop says that the position is left without one, and that parts of its order that
 fill later get none. A strategy's order can be cancelled by hand and not moved, since the strategy

@@ -1,6 +1,7 @@
 # 0104: A plugin says where its keys go and what for
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0106](0106-live-orders-are-the-hosts.md) (no plugin signs, so a key
+  has no kind, and an exchange's keys belong to the host)
 - Date: 2026-12-23
 - Issue: #990
 - Amends: [ADR 0026](0026-secrets.md) (a call no longer gives the key's form, and the host checks
