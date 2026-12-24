@@ -172,6 +172,10 @@ The host checks an order before it sends it. If a check fails, the order is refu
 | 8. Near the market | yes | yes | no | no | no |
 | 9. Within the maximums | yes | order maximum only | no | no | no |
 
+A strategy's stop that passed its gate before the strategy was disarmed still goes out, also after
+Cancel all: checks 1 and 2 don't hold it up. Otherwise a strategy that was just moving its stop
+would leave the position without one.
+
 The host's own orders are a stop or a target it makes, an order it places again, and a close because
 the price is past the stop. An order that was set aside, or whose replacement was refused, is placed
 again under its name with a new client id, whoever placed it first. That is why check 4 doesn't
@@ -295,13 +299,16 @@ or a tag, or a timer that cancels later.
 **When a cancel ends two orders.** A stop attached to an order of which nothing has filled protects
 nothing yet, so it goes with that order, without a question. If cancelling an order would end any
 other stop, the host treats both as chosen and asks first. Cancel all without Stops too keeps such
-an order and names it. While the app is locked, such an order can't be cancelled at all.
+an order and names it. While the app is locked, such an order can't be cancelled at all. A stop that
+ended only because its order was cancelled doesn't count as cancelled by the user, so a part that
+filled meanwhile gets its stop.
 
 **When it is done.** An order counts as cancelled once the exchange says that it has ended. Until
 then the host lists it as one that may still be there. Cancel all also takes orders whose outcome is
 unknown, a stop only if the user confirmed it under Stops too. The host knows from its record which
 are stops. It cancels the order by client id, and again when it shows up, until the outcome is
-known.
+known. A Cancel all that isn't finished is in the account's record and goes on after a restart,
+whatever the table above says about orders by hand.
 
 After it cancelled a partly filled order, the host checks that the part that filled has its stop. It
 places the stop if it is missing, unless the order had none or the user cancelled it.
@@ -324,6 +331,9 @@ locked. For the user's cancels these rules hold then:
 - **Nothing else opens.** What the host shows then is the orders and positions of the accounts whose
   orders are cancelled. They lead to no setting, trading key, limit or arming, and don't unlock the
   app.
+- **The lock counts at the press.** When the app locks, an open question or order screen closes, and
+  the result loses Stops too and its offer to close a position. A cancel that was pressed before
+  that goes on.
 - **Cancel all still disarms every strategy.** Disarming sends nothing to the exchange. Opening
   orders that are on their way or unknown are taken as when the app is unlocked.
 - **The host reports it afterwards.** Once the app is unlocked, it lists what the user cancelled
