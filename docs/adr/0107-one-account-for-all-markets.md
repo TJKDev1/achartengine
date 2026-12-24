@@ -6,8 +6,8 @@
 - Work: a trial of a second graph first, then the account, the paper broker, and the live broker
   with #1092
 - Amends: [ADR 0105](0105-orders-placed-by-hand.md) (what `position`, `average`, `pnl`, `cash` and
-  `fee` count, how a stop gives way on paper, orders at the market after a gap, rule 4 of "Paper
-  brokers and bars", and where a paper account is kept),
+  `fee` count, how a stop gives way on paper, orders at the market after a gap, how a panel is
+  connected and asks, rule 4 of "Paper brokers and bars", and where a paper account is kept),
   [ADR 0106](0106-live-orders-are-the-hosts.md) (an account has several markets, and the app's own
   paper broker is no plugin) and [ADR 0049](0049-resting-orders-stops-and-cancels.md) (how long an
   order for one bar lives)
@@ -138,7 +138,7 @@ Plugins need no new call for it. A source without it can be charted and not trad
 | Column | Meaning |
 |--------|---------|
 | `time: timestamp` | When the source last learned these |
-| `market: str` | The market's id at the source |
+| `market: str` | The market's id at the source. Everywhere else a market is named by its source and this id, in every output, request and check, since two exchanges can both call one `BTC/USD` |
 | `base: str`, `quote: str` | The codes of its two currencies. Nothing reads them out of a name such as `BTC/USD` |
 | `size_step`, `price_step`, `min_size`, `min_value: f64` | As in `terms`, missing until the source knows them. The broker's `terms` repeats them for panels |
 | `exits: i64` | As in `terms`: how many of a stop and a target an order may carry. Missing counts as 2 |
@@ -190,9 +190,10 @@ there in this order:
 1. what was bought in the same market: by the user first and then by strategies, or for a strategy's
    sale only its own;
 2. what has no market;
-3. what was bought in other markets, in proportion to what each has left, and in each the user's
-   before the strategies'. What rounding leaves over goes out one unit at a time, each from the
-   market that then has the most, of equal ones from the first by its id.
+3. what was bought in other markets: first the user's in all of them, then what strategies bought
+   and no closing order of theirs claims, and only then the rest. Within each, in proportion to what
+   each market has left. What rounding leaves over goes out one unit at a time, each from the market
+   that then has the most, of equal ones from the first by its id.
 
 - Coins that left through another market leave their own at their average. That market shows no gain
   and no loss for them, since nothing was paid back in its quote.
@@ -298,9 +299,9 @@ it are there. A source that doesn't tell of its gaps can't be traded.
 by the times at which they end, since a fill in one can take the money of an order in another.
 
 **A market without prices for ten seconds is left out.** The user hears it, and it holds nothing up
-any more, also when it comes and goes. A cancel there is carried out, and bars that come later don't
-fill that order. When its bars come, the account goes through them with the money that is there
-then. What the others did meanwhile stays.
+any more, also when it comes and goes. A cancel there is final from then on: no bar that comes later
+fills that order, whenever it is from. When the bars come, the account goes through them with the
+money that is there then. What the others did meanwhile stays.
 
 **A gap longer than the source's history.** Kraken has the newest 720 bars of each length:
 
@@ -329,8 +330,8 @@ computer's clock, which may be wrong.
 - An order that was accepted while its market was behind or left out counts only from the first new
   price after the gap. No missed bar fills it.
 - A cancel pressed while the market is behind is saved with the computer's time and how far that was
-  off the source's when the two were last compared. When the bars come, that says which of them were
-  over before the press. If it isn't known, the order doesn't fill.
+  off the source's when the two were last compared. If the bars come before the market is left out,
+  that says which of them were over before the press. If it isn't known, the order doesn't fill.
 
 **For what no bar reaches,** nothing fills and no price is made up. The account goes on with the
 oldest bar there is, whose open counts as a price after a gap. The user is told from when to when
@@ -377,7 +378,7 @@ takes no orders:
 
 | Output | A row for each |
 |--------|----------------|
-| `account` | one row: whether the account is fine, catching up, in use by another copy or can't be saved, the amount and currency it starts with, and how many entries its history has |
+| `account` | one row: the account's id and kind, whether it is fine, catching up, in use by another copy or can't be saved, the amount and currency it starts with, and how many entries its history has |
 | `balances` | currency, as above |
 | `markets` | market in which something is held or rests, or that the app has set for a panel: `market`, `base`, `quote`, `bought_here`, `bought_here_average`, `pnl`, the last price and its time, whether it is behind or without prices, and the columns of `terms` |
 | `all_orders` | resting order of the account: the columns of `open_orders`, and `market` |
@@ -387,22 +388,31 @@ takes no orders:
 `open_orders` of a broker node goes on having only its own market's. A reader that knows no `market`
 would take the others for its own.
 
+The outputs of an account node all come from one state of the account.
+
 **A panel is connected to an account,** and not to a broker node. The user chooses the account for
 it, and the app sets the market in which the panel places new orders, such as that of the chart in
 use. That is no edit of the graph, and the panel's wires lead to the account node and stay there. So
 nothing is rewired when the user clicks another chart (#1147).
 
-- **Every request names its market.** For a new order it has to be the one the app has set, or the
-  request is refused: the user may have changed the chart between looking and pressing. For a
-  change, a cancel and a close it has to be the market of that order or holding, and an order of a
-  strategy is named with its `origin`.
+- **What it shows and where it orders is one account.** The host connects a panel only to the
+  account of the account node it is wired to. The connection ends as soon as that wire or node goes,
+  or the node names another account, also by an undo.
+- **Every request names its market.** The host tells the panel which one is set before its next View
+  or Input. A new order has to be for that one, or it is refused: the user may have changed the
+  chart between looking and pressing. A change, a cancel and a close name the market of that order
+  or holding, and an order of a strategy is named with its `origin`.
 - When the app sets another market, everything the user holds down in the panel ends, as with
   another connection.
-- The rest is as in ADR 0105: one request for each press, the questions about a stop, and no word
-  about what the panel can't know.
+- **Orders by hand go straight from the host into the account,** those of the app and of a panel,
+  and through no `hand_orders` of a broker node. So they reach a market that has no broker node in
+  the workspace. If there is one, it shows the answers.
+- The rest is as in ADR 0105: one request for each press, and the questions about a stop.
 - **Before a sale,** the host says which orders it would cut or end, in which markets, by the same
-  code that does it. A panel asks it with the request it is about to make, for each size that the
-  user types, so the answer changes nothing, saves nothing and comes at once.
+  code that does it. A panel may ask that for the market set for it, if it is wired to the account
+  node, which shows it those orders anyway. The answer changes nothing, saves nothing and comes at
+  once, so it can be asked for each size that the user types. The user doesn't depend on the panel
+  for it: the host gives the same with the order it shows, on the confirm screen and on paper.
 
 ### Saving
 
@@ -488,6 +498,10 @@ A position is every coin of a kind, and Close sells only those bought in its mar
 can be left after a close, and the app has to show whose coins they are.
 
 Each market with an order or a position keeps a connection open, also when nobody looks at it.
+
+A panel that is connected to an account can close a holding and cancel an order that is no stop in
+all of its markets, one for each press. The control that connects it says "all markets of this
+account".
 
 The first paper broker is a plugin and becomes a part of the app. Its matching and its account stay
 as code, and its store goes.
