@@ -21,8 +21,8 @@ use achart_abi::shell::{
 use achart_abi::{ErrorKind, HostError, Setting, Settings, SettingsCodec};
 use achart_chart::ChartView;
 use achart_core::{
-    AxisId, ChartId, NodeId, Owner as GraphOwner, PaneId, Placement as SeriesPlacement, Series,
-    Timestamp, Walked, WindowId,
+    AxisId, ChartId, NodeError, NodeId, Owner as GraphOwner, PaneId, Placement as SeriesPlacement,
+    Series, Timestamp, Walked, WindowId,
 };
 use achart_draw::input::{
     Button, Input, Key, Modifiers, NamedKey, PointerAction, TextEvent, WheelDelta, WheelEvent,
@@ -43,7 +43,7 @@ use crate::tests::empty_folder;
 use crate::windows::shell::{act_shell_call, node_number, place_palette};
 use crate::{
     CommandRef, CommandRun, KeyOverrides, Keymap, LayerTarget, OpenedEntry, Owner, ShellEffect,
-    Subject, TargetScope, TimeframeRefusal, Variant, WindowError, WindowKey,
+    StackError, Subject, TargetScope, TimeframeRefusal, Variant, WindowError, WindowKey,
 };
 use crate::{Preferences, YourDefaults};
 
@@ -792,10 +792,7 @@ fn the_app_hears_whether_a_refused_timeframe_left_anything_changed() {
 
     app.host.graph_mut().set_undo_limit(0);
     let half = refusal(&mut app);
-    assert!(
-        matches!(half, TimeframeRefusal::NotTakenBack(_)),
-        "{half:?}"
-    );
+    assert!(matches!(half, TimeframeRefusal::HalfMade(_)), "{half:?}");
     assert_eq!((interval(&app), tf(&app, chart)), ("4h".into(), "1h"));
 }
 

@@ -2052,6 +2052,7 @@ impl core::marker::UnsafeUnpin for achart_desktop::TimeframeOutcome
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::TimeframeOutcome
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::TimeframeOutcome
 pub enum achart_desktop::TimeframeRefusal
+pub achart_desktop::TimeframeRefusal::HalfMade(alloc::string::String)
 pub achart_desktop::TimeframeRefusal::NotLoaded(alloc::string::String)
 pub achart_desktop::TimeframeRefusal::NotOffered
 impl core::clone::Clone for achart_desktop::TimeframeRefusal

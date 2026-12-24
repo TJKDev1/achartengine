@@ -193,17 +193,20 @@ pub enum TimeframeRefusal {
     /// The chart can't change to it, and what had changed by then couldn't be taken back
     /// ([`EntryError::NotTakenBack`]). The source may load the new timeframe while the chart is
     /// still named by the old one.
-    NotTakenBack(String),
+    HalfMade(String),
 }
 
 impl TimeframeRefusal {
     pub(super) fn of(error: &WindowError) -> Self {
         let text = cut_error(error.to_string());
-        match error {
-            WindowError::Source(entry) if matches!(**entry, EntryError::NotTakenBack { .. }) => {
-                Self::NotTakenBack(text)
-            }
-            _ => Self::NotLoaded(text),
+        let half_made = matches!(
+            error,
+            WindowError::Source(entry) if matches!(**entry, EntryError::NotTakenBack { .. })
+        );
+        if half_made {
+            Self::HalfMade(text)
+        } else {
+            Self::NotLoaded(text)
         }
     }
 }
