@@ -295,16 +295,19 @@ fn shadow_around(ctx: Ctx<'_>, rect: Rect, opener: Opener) -> Vec<Command> {
     let (far_left, far_right) = (whole(rect.x - reach), whole(rect.x + rect.width + reach));
     let far_bottom = whole(rect.y + rect.height + offset + reach);
     let mut top = whole(rect.y + offset - reach);
-    // Each row's bottom, and the left and right ends of what it leaves out.
-    let notched = (hole.x + notch, right - notch);
-    let (upper, lower) = if rect.y < hole.y {
-        ((hole.y + notch, notched), (bottom, (hole.x, right)))
-    } else {
-        ((bottom - notch, (hole.x, right)), (bottom, notched))
-    };
+    // Only the end of the control that the panel lies past has the notch.
+    let upper = notch.min((hole.y - rect.y).max(0.0));
+    let lower = notch.min((rect.y - hole.y).max(0.0));
     let nothing = (far_right, far_right);
     let mut out = Vec::new();
-    for (row_bottom, (from, to)) in [(hole.y, nothing), upper, lower, (far_bottom, nothing)] {
+    // Each row's bottom, and the left and right ends of what it leaves out.
+    for (row_bottom, (from, to)) in [
+        (hole.y, nothing),
+        (hole.y + upper, (hole.x + upper, right - upper)),
+        (bottom - lower, (hole.x, right)),
+        (bottom, (hole.x + lower, right - lower)),
+        (far_bottom, nothing),
+    ] {
         let height = row_bottom.min(far_bottom) - top;
         if height <= 0.0 {
             continue;
@@ -430,6 +433,86 @@ mod tests {
         };
         let drawn = rounded_outline(ctx, line, flat, rounding);
         assert!(matches!(drawn, Command::StrokeRects { .. }), "{drawn:?}");
+    }
+
+    #[test]
+    fn a_shadow_lies_in_pieces_around_the_control_below_or_above_its_panel() {
+        let at = |x, y, width, height| Rect {
+            x,
+            y,
+            width,
+            height,
+        };
+        // The panel starts 7 right of the control, so neither has a side on the other's.
+        let opener = Opener {
+            rect: at(40.0, 100.0, 30.0, 20.0),
+            ring: 2.0,
+            clip: at(0.0, 0.0, 300.0, 300.0),
+        };
+        let pieces = |panel: Rect, offset: f32| -> Vec<Rect> {
+            let mut lengths = Lengths::base();
+            lengths.set_length(LengthToken::ShadowOffset, offset);
+            lengths.set_length(LengthToken::ShadowBlur, 9.0);
+            let (measure, measures) = (HalfEm::default(), Measures::default());
+            let ctx = Ctx::new(&lengths, &measure, &measures);
+            shadow_around(ctx, panel, opener)
+                .iter()
+                .map(|command| {
+                    let Command::Clip { rect, .. } = command else {
+                        panic!("in a clip: {command:?}");
+                    };
+                    *rect
+                })
+                .collect()
+        };
+        // With its ring the control goes from (38, 98) to (72, 122). The shadow reaches 10 past the
+        // panel on every side, and is moved down by the offset.
+        assert_eq!(
+            pieces(at(47.0, 50.0, 60.0, 42.0), 25.0),
+            [
+                at(37.0, 65.0, 80.0, 33.0),
+                at(37.0, 98.0, 3.0, 2.0),
+                at(70.0, 98.0, 47.0, 2.0),
+                at(37.0, 100.0, 1.0, 22.0),
+                at(72.0, 100.0, 45.0, 22.0),
+                at(37.0, 122.0, 80.0, 5.0),
+            ],
+            "above the control, whose upper corners have a notch"
+        );
+        assert_eq!(
+            pieces(at(47.0, 128.0, 60.0, 42.0), 3.0),
+            [
+                at(37.0, 121.0, 3.0, 1.0),
+                at(70.0, 121.0, 47.0, 1.0),
+                at(37.0, 122.0, 80.0, 61.0),
+            ],
+            "below it, whose lower corners have one"
+        );
+    }
+
+    #[test]
+    fn an_intersection_is_what_both_cover() {
+        let (a, b) = (
+            Rect {
+                x: 10.0,
+                y: 20.0,
+                width: 50.0,
+                height: 60.0,
+            },
+            Rect {
+                x: 30.0,
+                y: 50.0,
+                width: 90.0,
+                height: 10.0,
+            },
+        );
+        let both = Rect {
+            x: 30.0,
+            y: 50.0,
+            width: 30.0,
+            height: 10.0,
+        };
+        assert_eq!((intersection(a, b), intersection(b, a)), (both, both));
     }
 
     #[test]

@@ -246,6 +246,18 @@ fn a_list_wider_than_its_field_stays_in_the_room() {
     assert_eq!(list(&mut panel), Some(rect(122.0, 26.0, 78.0, 28.0)));
     panel.area.width = 70.0;
     assert_eq!(list(&mut panel), Some(rect(0.0, 26.0, 70.0, 28.0)));
+
+    // With text of 14 after it, the field is from 128 to 186, and so is the list's right edge.
+    let mut panel = fixed(|| {
+        Widget::row(vec![
+            Widget::Fill,
+            Widget::dropdown(Key(1), "Source", strings(&["close"]), 0, Message::Chose),
+            Widget::text("x"),
+        ])
+    });
+    panel.area.width = 200.0;
+    panel.input(&press(150.0, 5.0));
+    assert_eq!(list(&mut panel), Some(rect(108.0, 26.0, 78.0, 28.0)));
 }
 
 /// Asserts that the pieces of the shadow of a list at `far` cover each pixel around it once, but
