@@ -350,11 +350,15 @@ every origin in `open_orders`, the answers to its own strategy in `fills`, and t
 - **Names.** Orders by hand get theirs from the account. A strategy's order has its origin: the
   workspace's random id and the node.
 - **What the account hasn't seen starts switched off** (#1018). For each origin it keeps the
-  workspace's id and folder, and the strategy's plugin and settings. If one of these is new, the
-  strategy starts off, and the user switches it on. So a workspace from somebody else can't trade
-  the user's money by being opened, nor one of the user's own that somebody changed and sent back.
-  Share files leave out the ids of the account and of the workspace. After the update that brings
-  the shared account, every strategy of the user's own is off once, and the app says so.
+  workspace's id and folder, and the strategy's plugin and settings. It compares them when a
+  workspace opens and when a plugin comes in another version. If one of them is new, the strategy
+  starts off, the account says which of them it was, and the user switches it on. So a workspace
+  from somebody else can't trade the user's money by being opened, nor one of the user's own that
+  somebody changed and sent back. Share files leave out the ids of the account and of the workspace.
+  After the update that brings the shared account, every strategy of the user's own is off once, and
+  the app says so.
+- **What the user changes in the running app doesn't switch a strategy off:** another setting, or
+  the undo of it. The account notes the new settings in the same step.
 - **"Save as"** makes a new id for the copy that goes on running, and the account hands it the
   orders and purchases of the old one. The folder is written first, with the old id noted in it, so
   a crash in between can be finished at the next start. The folder that stays behind counts as not
