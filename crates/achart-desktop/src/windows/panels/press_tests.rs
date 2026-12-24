@@ -35,7 +35,7 @@ impl Desk {
         app.host.load_plugin(&wasm, &manifest.permissions).unwrap();
         let clock = Rc::new(Cell::new(0));
         let reads = Rc::clone(&clock);
-        app.host.set_press_clock(Rc::new(move || reads.get()));
+        app.host = app.host.with_press_clock(Rc::new(move || reads.get()));
         Self { app, clock }
     }
 
@@ -343,6 +343,22 @@ fn what_is_held_in_a_panel_ends_when_it_loses_the_keyboard() {
         windows.focus_panel(host, ticket.0, None).unwrap();
         gives_nothing(&mut desk, ticket, &rest);
     }
+}
+
+#[test]
+fn switching_away_while_a_key_is_held_isnt_letting_go() {
+    let input = enter(KeyState::Pressed);
+    let (mut desk, _, ticket) = held("press-switch-away", &input);
+    desk.wait(5_000);
+    // winit makes the release up, and the loop notes the window first.
+    desk.app.host.note_window_active(ticket.0, false);
+    let release = enter(KeyState::Released);
+    let host = &mut desk.app.host;
+    assert!(!host.with_input(ticket.0, &release, |host| host.press_counts_at_once()));
+    assert_eq!(desk.asks(ticket, &release).0, 0);
+    // Let go by the user, the same release orders.
+    let (mut desk, _, ticket) = held("press-let-go", &input);
+    assert_eq!(desk.asks(ticket, &release), TAKEN);
 }
 
 #[test]

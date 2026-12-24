@@ -17,18 +17,18 @@ use crate::WindowKey;
 /// How long a window has to be active before a press in it counts, in nanoseconds.
 ///
 /// A press that brings a window to the front reaches the window too, and winit ties nothing between
-/// it and the news that the window is active. So only the time tells such a press apart. On macOS it
-/// came 0 to 3 ms after that news, tried with the example `press_log`. The other systems weren't
+/// it and the news that the window is active. So only the time tells such a press apart. On macOS
+/// it came 0 to 3 ms after that news, tried with the example `press_log`. The other systems weren't
 /// tried yet (#1140).
 const SETTLED: u64 = 300_000_000;
-/// How long before a press the screen it confirms was there, and no other press came, in
-/// nanoseconds.
+/// How long before a press the screen it confirms was there in an active window, and no other press
+/// came, in nanoseconds.
 const APART: u64 = 1_000_000_000;
 /// How much of a stretch of work counts as time that went by, in nanoseconds.
 ///
-/// winit gives no time with an event. A press that waited behind a slow redraw would look as late as
-/// the redraw took, so work hardly counts. It counts a little, so that a window that draws all the
-/// time still settles.
+/// winit gives no time with an event. A press that waited behind a slow redraw would look as late
+/// as the redraw took, so work hardly counts. It counts a little, so that a window that draws all
+/// the time still settles.
 const MOST_WORK: u64 = 50_000_000;
 
 /// When something opened that a press may confirm, from [`Host::press_mark`](Host::press_mark).
@@ -58,10 +58,11 @@ impl Host {
     /// [removing a stop](Self::remove_stop) (ADR 0105). The input has to belong to a press of a
     /// button, a finger or a key for which this holds:
     ///
-    /// - Its window was active for 0.3 seconds when it began. The press that brought the window to
-    ///   the front may be meant for that alone.
     /// - It began at least a second after `since`, so the user had time to read. The press that
     ///   opened a dialog never confirms it, even while it is still held.
+    /// - It began at least a second after its window became active. The press that brought the
+    ///   window to the front may be meant for that alone, and a dialog that opened while the user
+    ///   was elsewhere is as new to them as one that opens now.
     /// - It began at least a second after the press before it, in any window. So a double-click
     ///   doesn't open a dialog and confirm it.
     ///
@@ -71,6 +72,13 @@ impl Host {
     /// The event loop notes each input before the app gets it. What didn't come from the user, such
     /// as a command, a palette plan or the developer channel, is no press. Outside the loop, as in
     /// an app's tests, [`with_input`](Self::with_input) notes one.
+    ///
+    /// An app that runs a command of its own while it handles an input, such as the one the user
+    /// picked with Enter, runs it in [`without_input`](Self::without_input). Otherwise this takes
+    /// the Enter for an answer to what the command asks.
+    ///
+    /// It doesn't know in which window the dialog is, since one may lie over all of them. If yours
+    /// belongs to one window, check that the input is that window's.
     #[must_use]
     pub fn press_counts(&self, since: PressMark) -> bool {
         self.presses.is_apart(since)
@@ -81,7 +89,8 @@ impl Host {
     /// says `false` afterwards.
     ///
     /// This checks less than [`press_counts`](Self::press_counts): only that the window was active
-    /// for 0.3 seconds when the press began. A panel's request for an order goes by the same.
+    /// for 0.3 seconds when the press began. A panel's request for an order goes by the same. Here
+    /// too, run the app's own commands in [`without_input`](Self::without_input).
     #[must_use]
     pub fn press_counts_at_once(&self) -> bool {
         self.presses.is_settled()
@@ -116,6 +125,10 @@ impl Host {
     /// [`press_counts`](Self::press_counts) and a panel's request for an order can tell what the
     /// user meant. The event loop does this for each input, so only an app without the loop calls
     /// it, or an app's test. An app must not call it with an input that didn't come from the user.
+    ///
+    /// The loop also knows how long it worked, and counts little of that as time in which the user
+    /// could look. Without it, a slow redraw counts in full, so a click that waited behind one may
+    /// count though it brought the window forward.
     pub fn with_input<T>(
         &mut self,
         key: WindowKey,
@@ -128,16 +141,35 @@ impl Host {
         handled
     }
 
+    /// Runs `run` as if no input were handled, so no press counts for what it does. A command the
+    /// user picked and the steps of a palette plan run this way: the press that picked them is no
+    /// answer to what they ask. Afterwards the input goes on as before.
+    pub fn without_input<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> T {
+        let input = self.presses.now.take();
+        let ran = run(self);
+        self.presses.now = input;
+        ran
+    }
+
+    /// Notes whether a press counts while the shell runs a command, for tests.
+    #[cfg(test)]
+    pub(crate) fn note_command(&mut self) {
+        let counts = self.press_counts_at_once();
+        self.presses.in_commands.push(counts);
+    }
+
     /// Notes that the system made the window `key` active, or that it no longer is. The event loop
     /// does this, so only an app without the loop calls it, or an app's test.
     pub fn note_window_active(&mut self, key: WindowKey, is_active: bool) {
         self.presses.set_active(key, is_active);
     }
 
-    /// Measures the time between presses with `clock` from now on, in nanoseconds, so an app's test
-    /// needn't wait. Forgets every window and press. An app never calls it while it runs.
-    pub fn set_press_clock(&mut self, clock: Rc<dyn Fn() -> u64>) {
+    /// The host with `clock`, in nanoseconds, to measure the time between presses, so an app's test
+    /// needn't wait.
+    #[must_use]
+    pub fn with_press_clock(mut self, clock: Rc<dyn Fn() -> u64>) -> Self {
         self.presses = Presses::new(clock);
+        self
     }
 
     /// Ends what the user holds down in the panel `node`, which left its window or lost the
@@ -159,6 +191,9 @@ pub(crate) struct Presses {
     latest: Option<u64>,
     /// What the input handled now belongs to, and whether it ends with it.
     now: Option<(WindowKey, Source, Ends)>,
+    /// Whether a press counted in each command the shell ran.
+    #[cfg(test)]
+    pub(crate) in_commands: Vec<bool>,
 }
 
 /// What the event loop does.
@@ -197,8 +232,16 @@ struct Press {
     began: u64,
     /// When the press before it began, in any window.
     before: Option<u64>,
-    /// Whether its window had been active for long enough when it began.
-    is_settled: bool,
+    /// Since when its window was active when it began, if it was.
+    active_since: Option<u64>,
+}
+
+impl Press {
+    /// Whether it began at least `time` after its window became active.
+    fn is_settled(&self, time: u64) -> bool {
+        self.active_since
+            .is_some_and(|since| self.began.saturating_sub(since) >= time)
+    }
 }
 
 /// Something the user can hold down.
@@ -243,6 +286,8 @@ impl Presses {
             windows: BTreeMap::new(),
             latest: None,
             now: None,
+            #[cfg(test)]
+            in_commands: Vec::new(),
         }
     }
 
@@ -359,14 +404,14 @@ impl Presses {
 
     /// Whether the input handled now belongs to a press in a window that had settled.
     pub(super) fn is_settled(&self) -> bool {
-        self.press().is_some_and(|press| press.is_settled)
+        self.press().is_some_and(|press| press.is_settled(SETTLED))
     }
 
     /// Whether it also came long enough after `since` and after the press before it.
     pub(super) fn is_apart(&self, since: PressMark) -> bool {
         self.press().is_some_and(|press| {
             let is_late = |from: u64| press.began.saturating_sub(from) >= APART;
-            press.is_settled && is_late(since.0) && press.before.is_none_or(is_late)
+            press.is_settled(APART) && is_late(since.0) && press.before.is_none_or(is_late)
         })
     }
 
@@ -401,9 +446,7 @@ impl Window {
             source,
             began: time,
             before: latest.replace(time),
-            is_settled: self
-                .active_since
-                .is_some_and(|since| time.saturating_sub(since) >= SETTLED),
+            active_since: self.active_since,
         });
     }
 

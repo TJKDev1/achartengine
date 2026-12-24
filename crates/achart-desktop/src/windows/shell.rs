@@ -523,8 +523,11 @@ impl Windows {
             window: WindowId(key.0),
         };
         host.set_shell_in_command(true);
-        let executed =
-            self.with_shell_bridge(host, |shell| shell.command(request, InvokedBy::User));
+        let executed = host.without_input(|host| {
+            #[cfg(test)]
+            host.note_command();
+            self.with_shell_bridge(host, |shell| shell.command(request, InvokedBy::User))
+        });
         host.set_shell_in_command(false);
         let Some((result, acted)) = executed else {
             return false;

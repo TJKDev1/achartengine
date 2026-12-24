@@ -234,6 +234,27 @@ fn a_press_confirms_only_a_second_after_the_screen_and_the_press_before() {
 }
 
 #[test]
+fn a_press_confirms_only_a_second_after_its_window_came_forward() {
+    let mut desk = Desk::settled();
+    // The dialog opens while the user is in another app.
+    desk.presses.set_active(ONE, false);
+    let opened = desk.presses.mark();
+    desk.wait(60_000);
+    desk.presses.set_active(ONE, true);
+    desk.wait(999);
+    assert!(!desk.confirms(ONE, &enter(KeyState::Pressed), opened));
+    desk.wait(1_000);
+    assert!(!desk.confirms(ONE, &enter(KeyState::Released), opened));
+    assert!(desk.confirms(ONE, &enter(KeyState::Pressed), opened));
+    desk.presses.set_active(ONE, false);
+    desk.presses.set_active(ONE, true);
+    desk.wait(300);
+    assert!(desk.counts(ONE, &down()), "enough for the window");
+    desk.wait(700);
+    assert!(!desk.confirms(ONE, &up(), opened), "it began too soon");
+}
+
+#[test]
 fn a_chord_is_one_press() {
     let mut desk = Desk::settled();
     let opened = desk.presses.mark();
@@ -325,16 +346,16 @@ fn a_window_says_whether_its_presses_can_count() {
 #[test]
 fn only_the_event_loop_notes_an_input() {
     let found = sources();
-    for call in ["with_input(", "note_window_active(", "set_press_clock("] {
+    for call in ["with_input(", "note_window_active(", "with_press_clock("] {
         let callers = found.iter().filter(|(_, text)| text.contains(call));
         for (path, _) in callers {
-            let may = ["/src/window.rs", "/src/host/presses", "/press_tests.rs"];
+            let may = ["/src/window.rs", "/src/host/presses", "tests.rs"];
             assert!(may.iter().any(|part| path.contains(part)), "{call} {path}");
         }
         let in_the_loop = |(path, text): &(String, String)| {
             path.ends_with("/src/window.rs") && text.contains(call)
         };
-        let is_test_only = call == "set_press_clock(";
+        let is_test_only = call == "with_press_clock(";
         assert_eq!(found.iter().any(in_the_loop), !is_test_only, "{call}");
     }
 }

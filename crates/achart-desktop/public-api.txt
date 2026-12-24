@@ -697,6 +697,7 @@ pub achart_desktop::HandOrderError::NotConnected
 pub achart_desktop::HandOrderError::NotReady
 pub achart_desktop::HandOrderError::NothingHeld
 pub achart_desktop::HandOrderError::OtherColumns
+pub achart_desktop::HandOrderError::PositionNotTold
 pub achart_desktop::HandOrderError::PositionUnsure
 pub achart_desktop::HandOrderError::ReplacesStop
 pub achart_desktop::HandOrderError::StopLossOnClosing
@@ -3299,8 +3300,9 @@ pub fn achart_desktop::Host::press_counts(&self, achart_desktop::PressMark) -> b
 pub fn achart_desktop::Host::press_counts_at_once(&self) -> bool
 pub fn achart_desktop::Host::press_mark(&self) -> achart_desktop::PressMark
 pub fn achart_desktop::Host::presses_in(&self, achart_desktop::WindowKey) -> achart_desktop::WindowPresses
-pub fn achart_desktop::Host::set_press_clock(&mut self, alloc::rcs::rc::Rc<dyn core::ops::function::Fn() -> u64>)
 pub fn achart_desktop::Host::with_input<T>(&mut self, achart_desktop::WindowKey, &achart_draw::input::Input, impl core::ops::function::FnOnce(&mut Self) -> T) -> T
+pub fn achart_desktop::Host::with_press_clock(self, alloc::rcs::rc::Rc<dyn core::ops::function::Fn() -> u64>) -> Self
+pub fn achart_desktop::Host::without_input<T>(&mut self, impl core::ops::function::FnOnce(&mut Self) -> T) -> T
 impl achart_desktop::Host
 pub fn achart_desktop::Host::export_defaults(&self, &alloc::collections::btree::map::BTreeMap<alloc::string::String, achart_workspace::share::PluginDefaults>, achart_draw::theme::file::About) -> achart_workspace::share::ShareFile
 pub fn achart_desktop::Host::export_preset(&self, &str, &achart_core::settings::Settings, achart_draw::theme::file::About) -> achart_workspace::share::ShareFile

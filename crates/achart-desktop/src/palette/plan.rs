@@ -255,7 +255,8 @@ impl PaletteLayer {
     ) -> Option<Result<PlanRan, PlanError>> {
         match effect {
             PaletteEffect::RunPlan { steps, undo_title } => {
-                Some(self.run_plan(windows, host, (steps, undo_title), plan))
+                let steps = (steps.as_slice(), undo_title.as_str());
+                Some(host.without_input(|host| self.run_plan(windows, host, steps, plan)))
             }
             PaletteEffect::Close
             | PaletteEffect::Activate(_)

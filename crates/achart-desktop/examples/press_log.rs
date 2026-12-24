@@ -9,6 +9,11 @@
 //! Space, and a click from one of the two into the other. A line shows the milliseconds since the
 //! start and since the window became active. Each press that only brought a window forward has to
 //! say `no`, and one made a moment later `yes`.
+//!
+//! Hold a key while you switch away, and one while you switch to a window. The release that the
+//! system makes up on the way out has to say `no`. A key that was held on the way in has to show as
+//! `Repeated` until it comes up. A `Pressed` for it means that its first repeat has no mark of one,
+//! which is open for Windows (#1140).
 
 #![expect(clippy::print_stdout, reason = "the log is what it is for")]
 
@@ -167,6 +172,14 @@ impl MultiWindowApp for PressLog {
     }
 }
 
+/// The version of winit in the workspace's lock file, since what it reports may change with it.
+fn winit_version() -> String {
+    let lock = concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.lock");
+    let lock = std::fs::read_to_string(lock).unwrap_or_default();
+    let mut lines = lock.lines().skip_while(|line| *line != r#"name = "winit""#);
+    lines.nth(1).unwrap_or("version unknown").to_owned()
+}
+
 fn main() -> Result<(), DesktopError> {
     // Nothing is stored: no plugin runs.
     let store = |name: &str| {
@@ -183,9 +196,10 @@ fn main() -> Result<(), DesktopError> {
         moved: false,
     };
     println!(
-        "{} {}, busy: {}",
+        "{} {}, winit {}, busy: {}",
         std::env::consts::OS,
         std::env::consts::ARCH,
+        winit_version(),
         app.is_busy
     );
     let options = WindowOptions {

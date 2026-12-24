@@ -926,6 +926,12 @@ impl Host {
     /// [`Windows::shell_command`](crate::Windows::shell_command) so host calls made during the
     /// command act on the app's windows.
     pub fn shell_command(&mut self, window: WindowId, command: &str) -> bool {
+        self.without_input(|host| host.run_shell_command(window, command))
+    }
+
+    fn run_shell_command(&mut self, window: WindowId, command: &str) -> bool {
+        #[cfg(test)]
+        self.note_command();
         let Some(hosted) = self.shell.as_mut().filter(|hosted| hosted.failed.is_none()) else {
             return false;
         };

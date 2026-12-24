@@ -307,10 +307,10 @@ judges by what it sent itself whether the order is a stop.
 
 **What counts as a stop.** A stop is removed only once the user has said so
 ([below](#cancelling-changing-and-closing)). Until then the host refuses to cancel one, and to
-replace one with an order that isn't one. It checks when the user asks and again right before it
-writes the row. The app asks the user, with a question that its own code draws, and then calls a
-function of its own for a yes. A resting order counts as a stop if it has a stop price and one of
-these holds:
+replace one with an order that protects the position less. It checks when the user asks and again
+right before it writes the row. The app asks the user, with a question that its own code draws, and
+then calls a function of its own for a yes. A resting order counts as a stop if it has a stop price
+and one of these holds:
 
 - it has `closes` set, whatever the account holds;
 - it trades against the position;
@@ -322,7 +322,22 @@ these holds:
 An unknown order doesn't count for the third: the broker has run since, so its position has what it
 took, and one lost answer would otherwise hold up every later cancel. For a cancel right after a
 change, these rules hold for every order it goes to. An unknown stop is left out if the user named
-another order, so a stop that may rest stays.
+another order, so a stop that may rest stays. If they were asked about the order they named, which
+is a stop itself, and chose Remove, it goes too.
+
+A stop can be moved without a question. The new order protects the position as well as the old one
+if it
+
+- is a stop marked with `closes`, on the same side;
+- is for at least as much as the old one has left, or for all that is held if that is less. While
+  an order is on its way, only the former will do;
+- may fill for as long as the old one. One without `until` keeps the lifetime of the closing order
+  it replaces ([below](#replacing)). If the broker lists no `until` for the old one, the host takes
+  it to rest until it is cancelled;
+- has no limit price beside its stop price, unless the old one had one. The market can go past a
+  limit without filling it.
+
+Any other change of a stop, such as to a size of next to nothing, would remove it in all but name.
 
 One case stays open. An order with a price of its own, or one a strategy sends just then, can fill
 in the very step that brings the cancel, and the host learns of it only afterwards. Then an order
@@ -331,12 +346,18 @@ protect a position.
 
 **Closing.** The host takes the side and the size from what the broker holds in the step in which
 the order goes out, not from when the user asked. It refuses to close if nothing is held. It also
-refuses while it can't be sure how much there is: the broker doesn't say, or an order by hand from
-before waits or has no answer yet, or the broker lists an order at the market that hasn't filled. An
-unknown order doesn't hold it up, for the reason above, and a closing order never sells more than is
-held. The app hears that there is one, so it can tell the user. The close sells what a stop or a
-target claims too, and once nothing is held, the broker ends every closing order that rests, as
-`flat`.
+refuses while it can't be sure how much there is: an order by hand from before waits or has no
+answer yet, or the broker lists an order at the market that hasn't filled. One listed with `closes`
+doesn't hold it up, since it can only make the position smaller and a closing order never sells more
+than is held. Otherwise a strategy whose closing orders keep waiting for a price could hold up the
+user's close for good. An unknown order doesn't hold it up either, for the reason above. The app
+hears that there is one, so it can tell the user. A broker that doesn't say what it holds can't be
+closed this way, and that has an error of its own. The close sells what a stop or a target claims
+too, and once nothing is held, the broker ends every closing order that rests, as `flat`.
+
+The account may still hold something after the close was answered. A strategy may buy in the same
+step, and an entry that rests may fill before the close does, since on paper the close waits for the
+next price. So the app reads `positions` before it says that the position is closed.
 
 **What the host refuses besides.** Numbers that aren't finite, a size of 0, a price on the wrong
 side, and a stop-loss on the wrong side of the target, also for an order at the market, which has no
@@ -555,11 +576,21 @@ the release. The app can end every press too, for when it opens a dialog.
 
 **The app asks by the same record** whether the press it handles was meant for what is on the
 screen. For a dialog it gets the stricter answer: the press also has to begin a second after the
-dialog opened, or after a number in it changed, and a second after any other press. The other answer
-goes by the window alone, for what needs no reading, such as unlocking.
+dialog opened, or after a number in it changed, and a second after any other press. The second also
+starts again when the window becomes active. It is there for reading, and a dialog that opened while
+the user was in another app is new to them when they come back. The other answer goes by the window
+alone, for what needs no reading, such as unlocking.
 
 Only the event loop notes a press. A command, a palette's plan and the developer channel can't make
-one. The actions that a screen reader sends through the semantic tree are meant to count like a
+one. One that runs while a press is handled, such as a plan the user picked with Enter, doesn't see
+that press: it is no answer to what the steps ask. The host does this for the shell's commands and
+for plans, and the app for its own commands, with `Host::without_input`.
+
+On Windows and X11 winit makes up a release of each key that is held when the window loses the
+focus, and says only afterwards that it did. The loop takes such a release for the end of the
+window's turn, so switching away with a key held isn't letting it go on a button.
+
+The actions that a screen reader sends through the semantic tree are meant to count like a
 key's press, with the same waits, once the host passes them on. Before that, a security review has
 to settle what it means for live orders that other programs can send such actions. Until then they
 don't count.
@@ -600,8 +631,8 @@ order.
 The press on the confirm button counts only if
 
 - it starts and ends on the button;
-- a second has passed since the screen opened, since the last press anywhere, and since the last
-  number changed;
+- a second has passed since the screen opened, since its window became active, since the last press
+  anywhere, and since the last number changed;
 - it isn't the press that brought the window to the front.
 
 The button isn't where the pointer was when the screen opened. From the keyboard, ⌘ with Enter
