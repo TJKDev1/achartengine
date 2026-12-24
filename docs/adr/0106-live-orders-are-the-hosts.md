@@ -223,7 +223,7 @@ tells the exchange to drop a request that arrives late, where it can.
 order. Each nonce is higher than the last. Nonces, deadlines and expiry times follow the exchange's
 time, so a wrong clock on the computer blocks nothing. Requests go in this order:
 
-1. the user's cancels and closing orders, and stops the host makes;
+1. the user's cancels and closing orders, and stops and targets the host makes;
 2. a strategy's cancels and closing orders;
 3. opening orders;
 4. reads for the lists.
@@ -330,9 +330,9 @@ cancels these rules hold then:
 At an exchange the app knows, no plugin ever handles a trading key, a signed request or its answer.
 A hostile strategy can lose money only by trading: in the market it was armed for, within the arming
 maximum, at prices near the market when it buys, and by selling what it bought at a bad moment. A
-hostile ticket can bring up a screen, and cancel an order that isn't a stop for each press in it. A
-plugin with prices can lie to a strategy, but the host checks orders against the prices it reads
-itself.
+hostile ticket can bring up a screen, and cancel an order that isn't a stop for each press or key in
+it. A plugin with prices can lie to a strategy, but the host checks orders against the prices it
+reads itself.
 
 The host now holds code that trades, for each exchange, and a mistake in it is as bad as a hostile
 plugin was. That code is small, handles no text of a plugin's, and is tested against canned answers.
