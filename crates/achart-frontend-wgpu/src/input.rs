@@ -106,8 +106,13 @@ impl InputTranslator {
                     is_repeat: event.repeat,
                     is_synthetic: *is_synthetic,
                 };
-                let state = self.key_state(pressed);
+                let state = self.key_state(pressed, cfg!(windows));
                 Some(self.key(&event.logical_key, &key_without_modifiers(event), state))
+            }
+            WindowEvent::Focused(false) => {
+                // A key that comes up now does so in another window.
+                self.held_over.clear();
+                None
             }
             WindowEvent::ModifiersChanged(modifiers) => {
                 self.modifiers = modifiers_of(modifiers.state());
@@ -178,12 +183,17 @@ impl InputTranslator {
     /// On Windows and X11 winit reports a press of every key that is down when the window gets the
     /// focus. Nobody pressed it for this window: Enter may have closed a dialog of another one. So
     /// it counts as a key that is held, and so does whatever comes until it is up.
-    fn key_state(&mut self, pressing: Pressing) -> KeyState {
+    ///
+    /// If `marks_repeats`, as on Windows, a press that isn't marked as a repeat is a new one, whose
+    /// release before it went elsewhere. X11 sends the presses of a held key without the mark, so
+    /// there such a press is lost until the key comes up.
+    fn key_state(&mut self, pressing: Pressing, marks_repeats: bool) -> KeyState {
+        let is_new = marks_repeats && !pressing.is_repeat && !pressing.is_synthetic;
+        if pressing.state == ElementState::Released || is_new {
+            self.held_over.retain(|key| *key != pressing.key);
+        }
         match pressing.state {
-            ElementState::Released => {
-                self.held_over.retain(|key| *key != pressing.key);
-                KeyState::Released
-            }
+            ElementState::Released => KeyState::Released,
             ElementState::Pressed => {
                 if pressing.is_synthetic {
                     self.held_over.push(pressing.key);

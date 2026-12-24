@@ -244,7 +244,8 @@ impl<P: Plugin> PluginPanel<P> {
         let waited = self.link.panel_orders().borrow_mut().begin_event(&event);
         let answer = self.ask(PanelMessage::Input, &PanelRequest::Input(event));
         let mut orders = self.link.panel_orders().borrow_mut();
-        orders.end_event(waited, answer.is_err(), self.link.inbox());
+        let is_handled = matches!(answer, Ok(PanelResponse::Handled(_)));
+        orders.end_event(waited, !is_handled, self.link.inbox());
         drop(orders);
         self.link.read_licence().set(None);
         let answer = answer?;

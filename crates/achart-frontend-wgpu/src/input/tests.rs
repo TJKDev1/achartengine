@@ -211,12 +211,13 @@ fn states(
     events: &[(ElementState, bool, bool)],
 ) -> Vec<KeyState> {
     let each = |&(state, is_repeat, is_synthetic): &(ElementState, bool, bool)| {
-        translator.key_state(Pressing {
+        let pressing = Pressing {
             key: PhysicalKey::Code(key),
             state,
             is_repeat,
             is_synthetic,
-        })
+        };
+        translator.key_state(pressing, false)
     };
     events.iter().map(each).collect()
 }
@@ -288,6 +289,42 @@ fn a_key_held_while_the_window_gets_the_focus_is_no_press_until_it_comes_up() {
     assert_eq!(
         states(&mut translator, KeyCode::Enter, &again),
         [KeyState::Released, KeyState::Repeated]
+    );
+}
+
+#[test]
+fn where_repeats_are_marked_a_press_without_the_mark_is_a_new_one() {
+    let mut translator = translator();
+    let mut press = |is_repeat, is_synthetic| {
+        let pressing = Pressing {
+            key: PhysicalKey::Code(KeyCode::Enter),
+            state: ElementState::Pressed,
+            is_repeat,
+            is_synthetic,
+        };
+        translator.key_state(pressing, true)
+    };
+    assert_eq!(press(false, true), KeyState::Repeated, "held over");
+    assert_eq!(press(true, false), KeyState::Repeated);
+    assert_eq!(press(false, false), KeyState::Pressed);
+    assert_eq!(press(true, false), KeyState::Repeated, "of the new press");
+}
+
+#[test]
+fn a_window_that_loses_the_focus_forgets_what_was_held_over() {
+    let mut translator = translator();
+    let held = [(ElementState::Pressed, false, true)];
+    states(&mut translator, KeyCode::Enter, &held);
+    assert_eq!(translator.translate(&WindowEvent::Focused(true)), None);
+    let press = [(ElementState::Pressed, false, false)];
+    assert_eq!(
+        states(&mut translator, KeyCode::Enter, &press),
+        [KeyState::Repeated]
+    );
+    assert_eq!(translator.translate(&WindowEvent::Focused(false)), None);
+    assert_eq!(
+        states(&mut translator, KeyCode::Enter, &press),
+        [KeyState::Pressed]
     );
 }
 

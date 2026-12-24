@@ -464,23 +464,22 @@ fn without_the_permission_a_connected_panel_cant_order() {
 #[test]
 fn an_input_that_fails_drops_what_was_requested_in_it() {
     let services = services(&[Permission::Orders(Orders::Paper)]).with_orders_from_panels();
-    // The first Input works, the second answers with an error, and the third doesn't answer.
+    // The first Input works. The others answer with an error, with something else, and not at all.
     let answers = [
         p(&PanelResponse::Handled(handled())),
         p(&PanelResponse::Error("no".into())),
+        p(&PanelResponse::Done),
     ];
     let mut fixture = Fixture::with_services(services, &answers, 40);
     assert!(fixture.panel.connect_orders(1));
-    fixture.calls(vec![vec![call(BUY)]; 3]);
+    fixture.calls(vec![vec![call(BUY)]; 4]);
     assert_eq!(fixture.panel.input(down()), Ok(handled()));
-    assert!(fixture.panel.input(down()).is_err());
-    assert!(fixture.panel.input(down()).is_err());
+    for _ in 0..3 {
+        assert!(fixture.panel.input(down()).is_err());
+    }
     let answers = fixture.host_answers();
-    assert_eq!(
-        answers[..2],
-        [pending(0), pending(1)],
-        "all were let through"
-    );
+    let let_through = [pending(0), pending(1), pending(2)];
+    assert_eq!(answers[..3], let_through);
     assert_eq!(
         fixture.panel.take_orders().len(),
         1,

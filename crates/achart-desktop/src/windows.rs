@@ -1661,6 +1661,22 @@ impl Windows {
         input: &Input,
         size: LogicalSize<u32>,
     ) -> Result<Routed, DesktopError> {
+        let routed = self.route_input(host, key, input, size);
+        let left = self.end_unheard_press(host, key, input);
+        let mut routed = routed?;
+        routed.redraw |= left;
+        Ok(routed)
+    }
+
+    /// Does what [`input`](Self::input) says, except for telling a panel of a release that
+    /// something else took.
+    fn route_input(
+        &mut self,
+        host: &mut Host,
+        key: WindowKey,
+        input: &Input,
+        size: LogicalSize<u32>,
+    ) -> Result<Routed, DesktopError> {
         self.forget_gone_panes(host);
         self.sync_shell_state(host, None);
         self.reset_stale_ranges(host.graph());
