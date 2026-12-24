@@ -1353,12 +1353,10 @@ impl Painter<'_, '_> {
         let (start, end) = part.caret.selection();
         let x = |offset| origin.x + x_at(&part.metrics, offset);
         let edge = rect.x + rect.width;
-        let right_to_left = x(start) > x(end);
-        let (first, last) = if right_to_left {
-            (end, start)
-        } else {
-            (start, end)
-        };
+        // In right-to-left text the selection's start is to the right of its end.
+        let mut ends = [start, end];
+        ends.sort_by(|&one, &other| x(one).total_cmp(&x(other)));
+        let [first, last] = ends;
         let highlight = Rect {
             x: x(first),
             y: top,
