@@ -689,6 +689,35 @@ fn a_log_that_was_scrolled_up_keeps_its_place_while_more_is_logged() {
 }
 
 #[test]
+fn a_log_scrolled_by_less_than_a_line_moves_that_far_and_stays() {
+    let mut manager = funding();
+    let logs = log_of("kite.funding", 40);
+    assert!(manager.read_log(&logs, &ZoneOffsets::UTC));
+    let place = draw_in(&manager, TALL).log.unwrap();
+    let inside = Point::new(place.rect.x + 9.0, place.rect.y + 9.0);
+    let view = |manager: &PluginManager| lines_in_view(&draw_in(manager, TALL)).unwrap();
+    let before = view(&manager);
+    let line = before[1].0 - before[0].0;
+
+    assert!(wheel(&mut manager, inside, 0.1, TALL).redraw);
+    let after = view(&manager);
+    let (first, _) = before[0];
+    let (moved, _) = after.iter().find(|(_, line)| *line == before[0].1).unwrap();
+    let by = moved - first;
+    assert!(by > 0.5 && by < line, "{by} of a line's {line}");
+    for (y, number) in &after {
+        if let Some((old, _)) = before.iter().find(|(_, line)| line == number) {
+            assert!((y - old - by).abs() < 0.01, "line {number} moved as far");
+        }
+    }
+
+    logs.written_by("kite.funding")
+        .write_plugin_text(LogLevel::Info, "line 40");
+    assert!(manager.read_log(&logs, &ZoneOffsets::UTC));
+    assert_eq!(view(&manager), after, "it doesn't follow");
+}
+
+#[test]
 fn a_log_whose_line_was_dropped_goes_on_at_the_next_one_it_has() {
     let mut manager = funding();
     let logs = log_of("kite.funding", 0);
