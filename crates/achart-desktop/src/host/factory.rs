@@ -263,6 +263,11 @@ impl Host {
             | StopSlot::Quotes
             | StopSlot::Palette => true,
         });
+        // The new graph can have a series of the same id and kind, which needs an instance of its
+        // own.
+        for kind in self.series_kinds.keys() {
+            self.series.drop_kind(kind);
+        }
         // A preview was in the old graph.
         self.previewing = false;
         self.graphs_opened += 1;

@@ -3,7 +3,9 @@
 use achart_abi::manifest::{self, Role, StaticManifest};
 use achart_abi::{Response, Settings, SettingsCodec as _};
 use achart_chart::testing::{AXIS, PANE, rows};
-use achart_core::{ChartState, NodeDescription, Placement, Series, Timestamp, WindowId};
+use achart_core::{
+    ChartId, ChartState, NodeDescription, Placement, Series, SeriesId, Timestamp, WindowId,
+};
 use achart_draw::Command;
 use achart_draw::theme::{Mode, Theme};
 use achart_host::tools::{Look, Tool as _};
@@ -328,12 +330,51 @@ fn a_series_is_checked_first_and_then_stops_on_its_own() {
     }
 }
 
+#[test]
+fn a_series_of_another_workspace_doesnt_get_the_stopped_instance_of_the_last() {
+    const SERIES: StaticManifest = StaticManifest {
+        roles: &[Role::Series],
+        ..COMPUTE
+    };
+    let mut host = host(&empty_folder("stops-series-open"));
+    host.load_series_plugin(&trapping(&encoded!(SERIES), LIMIT))
+        .unwrap();
+    let (chart, series) = add_series(&mut host, settings(true));
+    host.before_frame(&[chart]);
+    assert_eq!(places(&host), [StopSlot::Series]);
+
+    // The next workspace has a series of the same id and kind, whose settings don't trap.
+    let mut next = host.graph().save();
+    let saved = next.series.iter_mut().find(|saved| saved.id == series);
+    saved.unwrap().series.settings = settings(false);
+    host.run_loaded(&next).unwrap();
+    assert_eq!(places(&host), [], "it went with its workspace");
+    host.before_frame(&[chart]);
+    assert_eq!(places(&host), [], "the new one has an instance that runs");
+    let traps = |line: &String| line == "Stopped: crashed";
+    assert_eq!(
+        host_lines(&host).iter().filter(|line| traps(line)).count(),
+        1
+    );
+}
+
 fn series_stops(manifest: &[u8], traps: Traps) {
     let mut host = host(&empty_folder("stops-series"));
     host.load_series_plugin(&trapping(manifest, traps)).unwrap();
     assert_eq!(host_lines(&host), ["Stopped in a check: crashed"]);
     assert_eq!(reason(&host), None, "nothing the user sees stopped");
 
+    let (chart, series) = add_series(&mut host, no_settings());
+    host.before_frame(&[chart]);
+    assert_eq!(reason(&host), Some(StopReason::Crashed));
+    assert_eq!(places(&host), [StopSlot::Series]);
+    host.graph_mut().remove_series(series).unwrap();
+    host.before_frame(&[chart]);
+    assert_eq!(reason(&host), None, "it is gone");
+}
+
+/// Adds a series of the plugin with `settings` to a chart of its own.
+fn add_series(host: &mut Host, settings: Vec<u8>) -> (ChartId, SeriesId) {
     let graph = host.graph_mut();
     let window = WindowId(1);
     let source = rows(graph, vec![0, 10]).unwrap();
@@ -349,7 +390,7 @@ fn series_stops(manifest: &[u8], traps: Traps) {
     let series = graph
         .add_series(Series {
             kind: PLUGIN.into(),
-            settings: no_settings(),
+            settings,
             settings_version: None,
             inputs: vec![source.output(0)],
             owner: None,
@@ -360,12 +401,7 @@ fn series_stops(manifest: &[u8], traps: Traps) {
             }],
         })
         .unwrap();
-    host.before_frame(&[chart]);
-    assert_eq!(reason(&host), Some(StopReason::Crashed));
-    assert_eq!(places(&host), [StopSlot::Series]);
-    host.graph_mut().remove_series(series).unwrap();
-    host.before_frame(&[chart]);
-    assert_eq!(reason(&host), None, "it is gone");
+    (chart, series)
 }
 
 #[test]
