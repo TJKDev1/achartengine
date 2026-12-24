@@ -485,8 +485,8 @@ stop would otherwise sell the next position.
 
 ### Asking
 
-For an account that the host holds, a panel is connected to the account and not to a broker node, and
-every request names its market
+For an account that the host holds, a panel is connected to the account and not to a broker
+node, and every request names its market
 ([ADR 0107](0107-one-account-for-all-markets.md#panels-and-the-whole-account)).
 
 The user connects a panel to a broker node, on a control of the app's own code and never of a
