@@ -128,7 +128,8 @@ pub use host::{
     PaletteProvider, PaletteProviderFailed, PaletteReview, PaneChoice, PanelDataError, PluginForm,
     PluginLoaded, PreferencesUndoError, QuoteState, QuotesStatus, Regranted, ReloadRefused,
     Reloaded, ReviewOutcome, SERIES_COMMAND, SeriesCommandError, StackError, Subject, TargetScope,
-    TimeframeSet, UnloadError, Unloaded, Variant, WATCH_INTERVAL, YourDefaults, decode_settings,
+    TimeframeOutcome, UnloadError, Unloaded, Variant, WATCH_INTERVAL, YourDefaults,
+    decode_settings,
 };
 pub use install::{
     InstallError, InstalledPlugin, Listed, MAX_PLUGIN_BYTES, MAX_VERSION_LEN, PluginFile,

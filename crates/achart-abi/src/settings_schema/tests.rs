@@ -1184,9 +1184,9 @@ fn a_source_marks_its_timeframe_with_an_alias_on_one_choice_of_timeframes() {
         assert_eq!(schema.timeframes().count(), 0, "{what}");
     }
 
-    let mut number = marked;
-    number.groups[1].fields[0].kind = FieldKind::Text {
+    let mut text = marked;
+    text.groups[1].fields[0].kind = FieldKind::Text {
         default: "4h".into(),
     };
-    assert_eq!(number.timeframe_field(), None, "not a choice");
+    assert_eq!(text.timeframe_field(), None, "not a choice");
 }

@@ -28,7 +28,7 @@ use crate::windows::panels::{panel_closed_effect, pixels};
 use crate::windows::{NewChart, SymbolChanged, WindowError, WindowKey, Windows};
 use crate::{
     ChartTypeError, DesktopError, Host, LayerTarget, OpenedEntry, StackError, Subject, TargetScope,
-    TimeframeSet, Variant,
+    TimeframeOutcome, Variant,
 };
 
 /// Something the app should act on — recorded by a shell's host calls, by the plain window's
@@ -92,7 +92,7 @@ pub enum ShellEffect {
         opened: OpenedEntry,
     },
     /// The shell asked for another timeframe (`SetTimeframe`) on a chart with no source, or with
-    /// one whose settings don't mark the one that picks it ([`TimeframeSet::LeftToApp`]). Nothing
+    /// one whose settings don't mark the one that picks it ([`TimeframeOutcome::LeftToApp`]). Nothing
     /// changed: an app that knows how loads the timeframe and names the chart with
     /// [`Host::set_chart_timeframe`], in one undo group.
     SetTimeframe {
@@ -498,21 +498,21 @@ fn set_timeframe_call(
         .set_timeframe(host, window, chart, timeframe)
         .map_err(|error| window_error(&error))?;
     let effect = match set {
-        TimeframeSet::Unchanged => return Ok(ShellCallAnswer::Done),
-        TimeframeSet::Loaded { old, opened } => ShellEffect::TimeframeChanged {
+        TimeframeOutcome::Unchanged => return Ok(ShellCallAnswer::Done),
+        TimeframeOutcome::Loaded { old, opened } => ShellEffect::TimeframeChanged {
             window,
             chart,
             old,
             opened,
         },
-        TimeframeSet::LeftToApp => ShellEffect::SetTimeframe {
+        TimeframeOutcome::LeftToApp => ShellEffect::SetTimeframe {
             window,
             chart,
             timeframe: timeframe.to_owned(),
         },
-        TimeframeSet::NotOffered => {
+        TimeframeOutcome::NotOffered => {
             return Err(malformed(format!(
-                "the source of {chart} doesn't come in {timeframe}"
+                "the source of {chart} doesn't offer {timeframe}"
             )));
         }
     };

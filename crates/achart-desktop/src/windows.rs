@@ -46,7 +46,7 @@ use winit::dpi::LogicalSize;
 
 use crate::keymap::{PrimaryModifier, ReservedAction, ReservedChords};
 use crate::theme::saved::ThemeLayer;
-use crate::{DesktopError, EntryError, Host, StackError, Subject, ThemeStack, TimeframeSet};
+use crate::{DesktopError, EntryError, Host, StackError, Subject, ThemeStack, TimeframeOutcome};
 
 const DIVIDER_STROKE: Stroke = Stroke {
     color: Paint::Token(ColorToken::Border),
@@ -1466,14 +1466,15 @@ impl Windows {
     }
 
     /// Loads the source of the chart `chart` in the window `key` in `timeframe` and names the
-    /// chart by it, in one undo group (ADR 0064). The source is the one the View names: the one
-    /// the first series of the chart's first pane reads. Other sources on the chart stay as they
-    /// are. If another chart draws the source, this one gets a copy of it. The next draw or input
+    /// chart by it, in one undo group (ADR 0064). The source is the one the View names: that of
+    /// the series the first pane's readout reads. Other sources on the chart stay as they are. If another chart draws the source, this one gets a copy of it. The next draw or input
     /// may move the chart to the [starting range](Self::set_starting_range).
     ///
     /// The source marks the setting that picks its timeframe
     /// ([`SettingsSchema::timeframe_field`](achart_abi::settings_schema::SettingsSchema::timeframe_field)).
-    /// With none, this changes nothing and returns [`TimeframeSet::LeftToApp`].
+    /// Returns [`TimeframeOutcome::NotOffered`] if the source lacks the timeframe, and
+    /// [`TimeframeOutcome::LeftToApp`] if it marks no such setting and the chart has another name.
+    /// Neither changes anything.
     ///
     /// # Errors
     ///
@@ -1486,7 +1487,7 @@ impl Windows {
         key: WindowKey,
         chart: ChartId,
         timeframe: &str,
-    ) -> Result<TimeframeSet, WindowError> {
+    ) -> Result<TimeframeOutcome, WindowError> {
         let window = self.open.get(&key).ok_or(WindowError::NoSuchWindow(key))?;
         let shown = window
             .chart(chart)

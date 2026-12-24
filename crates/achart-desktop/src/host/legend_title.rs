@@ -70,7 +70,7 @@ fn primary_numbers(schema: &SettingsSchema, settings: &Settings) -> String {
 }
 
 /// Whether `field`'s `when` holds for `settings`. A field without one always applies.
-fn applies(field: &Field, settings: &Settings) -> bool {
+pub(in crate::host) fn applies(field: &Field, settings: &Settings) -> bool {
     field.when.as_ref().is_none_or(|when| {
         settings
             .get(&when.field)

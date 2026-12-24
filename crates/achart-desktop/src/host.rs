@@ -61,7 +61,7 @@ use series::SeriesKind;
 pub use settings_stack::{
     AddToChart, AddToChartError, AddedToChart, ChartReset, DefaultsError, EntryError,
     FormWithoutNode, LayerTarget, LoadUpgrade, Narrower, OpenEntry, OpenedEntry, PaneChoice,
-    PluginForm, PreferencesUndoError, StackError, Subject, TargetScope, TimeframeSet, Variant,
+    PluginForm, PreferencesUndoError, StackError, Subject, TargetScope, TimeframeOutcome, Variant,
     YourDefaults,
 };
 

@@ -1,9 +1,11 @@
+use achart_abi::Setting;
 use achart_core::{LayerScope, SettingsLayer};
-use achart_host::settings_schema::{Choice, Field, FieldKind, Importance, TIMEFRAME_ALIAS};
+use achart_host::LayerValues;
+use achart_host::settings_schema::{Choice, Field, FieldKind, Importance, TIMEFRAME_ALIAS, When};
 
 use super::shared::{add, assert_as_before, draw, fed_by, owner, read_by, sma};
 use super::*;
-use crate::TimeframeSet;
+use crate::TimeframeOutcome;
 
 /// Gives the plugin `plugin` a setting `interval` that picks its timeframe: `1m`, `1h` or `4h`.
 fn mark(host: &mut Host, plugin: &str) {
@@ -55,8 +57,8 @@ fn walks_own(walk: NodeId, variant: Variant) -> LayerTarget {
     }
 }
 
-fn loaded(node: NodeId) -> TimeframeSet {
-    TimeframeSet::Loaded {
+fn loaded(node: NodeId) -> TimeframeOutcome {
+    TimeframeOutcome::Loaded {
         old: "1h".into(),
         opened: OpenedEntry {
             node,
@@ -122,7 +124,7 @@ fn a_chart_that_shares_its_source_gets_its_own_for_another_timeframe() {
     let theirs = draw(&mut host, walk, &[second]);
     let before = host.graph().save();
     let set = host.load_timeframe(second, Some(walk), "1m").unwrap();
-    let TimeframeSet::Loaded { opened, .. } = set else {
+    let TimeframeOutcome::Loaded { opened, .. } = set else {
         panic!("{set:?}");
     };
     assert_ne!(opened.node, walk);
@@ -145,7 +147,7 @@ fn a_timeframe_the_source_lacks_changes_nothing() {
     let (mut host, [first, _], walk) = timed("timeframe-lacks");
     let before = host.graph().save();
     let set = host.load_timeframe(first, Some(walk), "5m");
-    assert_eq!(set, Ok(TimeframeSet::NotOffered));
+    assert_eq!(set, Ok(TimeframeOutcome::NotOffered));
     assert_eq!(host.graph().save(), before);
 }
 
@@ -154,14 +156,14 @@ fn only_a_chart_and_source_that_agree_have_nothing_to_load() {
     let (mut host, [first, _], walk) = timed("timeframe-same");
     let revision = host.graph().revision();
     let set = host.load_timeframe(first, Some(walk), "1h");
-    assert_eq!(set, Ok(TimeframeSet::Unchanged));
+    assert_eq!(set, Ok(TimeframeOutcome::Unchanged));
     assert_eq!(host.graph().revision(), revision);
 
     // Named by a timeframe that its source never loaded, as before #1050.
     host.set_chart_timeframe(first, "4h".into()).unwrap();
     let set = host.load_timeframe(first, Some(walk), "4h").unwrap();
     assert!(
-        matches!(set, TimeframeSet::Loaded { ref old, .. } if old == "4h"),
+        matches!(set, TimeframeOutcome::Loaded { ref old, .. } if old == "4h"),
         "{set:?}"
     );
     assert_eq!(interval(&host, walk), "4h");
@@ -179,6 +181,130 @@ fn a_value_for_the_symbol_that_overrides_the_timeframe_refuses_it() {
         panic!("{set:?}");
     };
     assert_eq!(host.graph().save(), before);
+}
+
+#[test]
+fn values_for_a_symbol_or_a_timeframe_of_other_settings_refuse_nothing() {
+    let (mut host, [first, _], walk) = timed("timeframe-other-variants");
+    let own = Settings::new()
+        .with("start", 250.0)
+        .with("volatility", 0.02);
+    let on_btc = Settings::new().with("start", 300.0);
+    let on_4h = Settings::new().with("volatility", 0.05);
+    let layers = [
+        (Variant::All, own.clone()),
+        (Variant::Symbol("BTCUSDT".into()), on_btc.clone()),
+        (Variant::Timeframe("4h".into()), on_4h.clone()),
+    ];
+    for (variant, values) in &layers {
+        host.set_settings_layer(&walks_own(walk, variant.clone()), values)
+            .unwrap();
+    }
+    let set = host.load_timeframe(first, Some(walk), "4h");
+    assert_eq!(set, Ok(loaded(walk)));
+    let settings = settings_of(&host, walk);
+    assert_eq!(
+        (
+            settings.str("interval"),
+            settings.f64("start"),
+            settings.f64("volatility")
+        ),
+        (Ok("4h"), Ok(300.0), Ok(0.05)),
+        "the values for this symbol and timeframe apply"
+    );
+    let kept = |variant| host.settings_layer(&walks_own(walk, variant)).unwrap();
+    assert_eq!(
+        kept(Variant::All),
+        Some(LayerValues::Applied(own.with("interval", "4h"))),
+        "its own layer gains only the timeframe"
+    );
+    assert_eq!(
+        kept(Variant::Timeframe("4h".into())),
+        Some(LayerValues::Applied(on_4h))
+    );
+}
+
+#[test]
+fn a_copy_keeps_what_the_other_charts_layers_give_the_source() {
+    let (mut host, [first, second], walk) = timed("timeframe-shared-layers");
+    let theirs = draw(&mut host, walk, &[second]);
+    let of_first = LayerTarget {
+        scope: TargetScope::Chart(first),
+        ..walks_own(walk, Variant::All)
+    };
+    let given = Settings::new().with("start", 250.0);
+    host.set_settings_layer(&of_first, &given).unwrap();
+    // An own layer, so that the source doesn't take its values from its description alone.
+    let own = Settings::new().with("volatility", 0.02);
+    host.set_settings_layer(&walks_own(walk, Variant::All), &own)
+        .unwrap();
+    assert_eq!(settings_of(&host, walk).f64("start"), Ok(250.0));
+
+    host.load_timeframe(second, Some(walk), "4h").unwrap();
+    let copy = read_by(&host, theirs);
+    assert_ne!(copy, walk);
+    let settings = settings_of(&host, copy);
+    assert_eq!(
+        (
+            settings.str("interval"),
+            settings.f64("start"),
+            settings.f64("volatility")
+        ),
+        (Ok("4h"), Ok(250.0), Ok(0.02))
+    );
+    assert_eq!(interval(&host, walk), "1h");
+}
+
+#[test]
+fn a_source_that_nothing_owns_passes_to_the_only_chart_that_draws_it() {
+    let (mut host, [first, second], _) = timed("timeframe-unowned");
+    let unowned = |host: &mut Host| {
+        let schema = host.schema_of(WALK).unwrap();
+        let settings = schema.defaults().with("start", 250.0).encode().unwrap();
+        host.add_node(WALK, settings, YourDefaults::none()).unwrap()
+    };
+    let alone = unowned(&mut host);
+    draw(&mut host, alone, &[second]);
+    let set = host.load_timeframe(second, Some(alone), "4h");
+    assert_eq!(set, Ok(loaded(alone)));
+    assert_eq!(owner(&host, alone), Some(Owner::Chart(second)));
+    let settings = settings_of(&host, alone);
+    assert_eq!(
+        (settings.str("interval"), settings.f64("start")),
+        (Ok("4h"), Ok(250.0))
+    );
+
+    let shared = unowned(&mut host);
+    draw(&mut host, shared, &[first]);
+    let theirs = draw(&mut host, shared, &[second]);
+    host.load_timeframe(second, Some(shared), "1m").unwrap();
+    assert_ne!(read_by(&host, theirs), shared, "another chart draws it");
+    assert_eq!(owner(&host, shared), None);
+}
+
+#[test]
+fn a_timeframe_that_applies_in_one_mode_is_left_to_the_app_in_the_others() {
+    let (mut host, [first, _], walk) = timed("timeframe-when");
+    let loaded = host.plugins.get_mut(WALK).unwrap();
+    let schema = loaded.schema.as_mut().unwrap();
+    let interval = schema.groups[0].fields.last_mut().unwrap();
+    interval.when = Some(When {
+        field: "start".into(),
+        values: vec![Setting::from(250.0)],
+    });
+    let before = host.graph().save();
+    let set = host.load_timeframe(first, Some(walk), "4h");
+    assert_eq!(set, Ok(TimeframeOutcome::LeftToApp));
+    assert_eq!(host.graph().save(), before);
+
+    let own = walks_own(walk, Variant::All);
+    let meets = Settings::new().with("start", 250.0);
+    host.set_settings_layer(&own, &meets).unwrap();
+    let set = host.load_timeframe(first, Some(walk), "4h");
+    assert!(
+        matches!(set, Ok(TimeframeOutcome::Loaded { .. })),
+        "{set:?}"
+    );
 }
 
 #[test]
@@ -209,9 +335,9 @@ fn a_chart_whose_source_marks_no_timeframe_is_left_to_the_app() {
         (Some(average), "a node with inputs"),
     ] {
         let set = host.load_timeframe(first, source, "4h");
-        assert_eq!(set, Ok(TimeframeSet::LeftToApp), "{what}");
+        assert_eq!(set, Ok(TimeframeOutcome::LeftToApp), "{what}");
         let set = host.load_timeframe(first, source, "1h");
-        assert_eq!(set, Ok(TimeframeSet::Unchanged), "{what}");
+        assert_eq!(set, Ok(TimeframeOutcome::Unchanged), "{what}");
     }
     assert_eq!(host.graph().save(), before);
 }

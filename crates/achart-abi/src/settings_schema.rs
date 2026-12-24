@@ -344,8 +344,8 @@ impl SettingsSchema {
     /// as a chart names it, such as `5m` or `4h` ([`Timeframe::chart_timeframe`]). `None` if there
     /// are several, since nothing says which one a chart's timeframe is.
     ///
-    /// The host sets it when a shell sets the timeframe of a chart that shows the source
-    /// (ADR 0064).
+    /// The host sets it when a shell sets the timeframe of a chart that shows the source, as long
+    /// as the source's other settings meet the setting's [`when`](Field::when) (ADR 0064).
     ///
     /// [`Timeframe::chart_timeframe`]: crate::catalog::Timeframe::chart_timeframe
     #[must_use]

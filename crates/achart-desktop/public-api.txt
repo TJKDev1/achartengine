@@ -2018,30 +2018,30 @@ impl core::marker::Unpin for achart_desktop::ThemeSource
 impl core::marker::UnsafeUnpin for achart_desktop::ThemeSource
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ThemeSource
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::ThemeSource
-pub enum achart_desktop::TimeframeSet
-pub achart_desktop::TimeframeSet::LeftToApp
-pub achart_desktop::TimeframeSet::Loaded
-pub achart_desktop::TimeframeSet::Loaded::old: alloc::string::String
-pub achart_desktop::TimeframeSet::Loaded::opened: achart_desktop::OpenedEntry
-pub achart_desktop::TimeframeSet::NotOffered
-pub achart_desktop::TimeframeSet::Unchanged
-impl core::clone::Clone for achart_desktop::TimeframeSet
-pub fn achart_desktop::TimeframeSet::clone(&self) -> Self
-impl core::cmp::Eq for achart_desktop::TimeframeSet
-impl core::cmp::PartialEq for achart_desktop::TimeframeSet
-pub fn achart_desktop::TimeframeSet::eq(&self, &Self) -> bool
-impl core::fmt::Debug for achart_desktop::TimeframeSet
-pub fn achart_desktop::TimeframeSet::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for achart_desktop::TimeframeSet
-impl core::marker::Forget for achart_desktop::TimeframeSet
-impl core::marker::Freeze for achart_desktop::TimeframeSet
-impl core::marker::Move for achart_desktop::TimeframeSet
-impl core::marker::Send for achart_desktop::TimeframeSet
-impl core::marker::Sync for achart_desktop::TimeframeSet
-impl core::marker::Unpin for achart_desktop::TimeframeSet
-impl core::marker::UnsafeUnpin for achart_desktop::TimeframeSet
-impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::TimeframeSet
-impl core::panic::unwind_safe::UnwindSafe for achart_desktop::TimeframeSet
+pub enum achart_desktop::TimeframeOutcome
+pub achart_desktop::TimeframeOutcome::LeftToApp
+pub achart_desktop::TimeframeOutcome::Loaded
+pub achart_desktop::TimeframeOutcome::Loaded::old: alloc::string::String
+pub achart_desktop::TimeframeOutcome::Loaded::opened: achart_desktop::OpenedEntry
+pub achart_desktop::TimeframeOutcome::NotOffered
+pub achart_desktop::TimeframeOutcome::Unchanged
+impl core::clone::Clone for achart_desktop::TimeframeOutcome
+pub fn achart_desktop::TimeframeOutcome::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::TimeframeOutcome
+impl core::cmp::PartialEq for achart_desktop::TimeframeOutcome
+pub fn achart_desktop::TimeframeOutcome::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::TimeframeOutcome
+pub fn achart_desktop::TimeframeOutcome::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::TimeframeOutcome
+impl core::marker::Forget for achart_desktop::TimeframeOutcome
+impl core::marker::Freeze for achart_desktop::TimeframeOutcome
+impl core::marker::Move for achart_desktop::TimeframeOutcome
+impl core::marker::Send for achart_desktop::TimeframeOutcome
+impl core::marker::Sync for achart_desktop::TimeframeOutcome
+impl core::marker::Unpin for achart_desktop::TimeframeOutcome
+impl core::marker::UnsafeUnpin for achart_desktop::TimeframeOutcome
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::TimeframeOutcome
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::TimeframeOutcome
 pub enum achart_desktop::TrustMarkError
 pub achart_desktop::TrustMarkError::ControlCharacter
 pub achart_desktop::TrustMarkError::EmptySymbol
@@ -5369,7 +5369,7 @@ pub fn achart_desktop::Windows::set_shell_chord(&mut self, achart_abi::commands:
 pub fn achart_desktop::Windows::set_starting_range(&mut self, achart_view::range::ChartRange)
 pub fn achart_desktop::Windows::set_symbol(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, achart_core::chart::ChartId, &str) -> core::result::Result<alloc::vec::Vec<achart_desktop::SymbolChanged>, achart_desktop::WindowError>
 pub fn achart_desktop::Windows::set_theme(&mut self, achart_desktop::ThemeStack)
-pub fn achart_desktop::Windows::set_timeframe(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, achart_core::chart::ChartId, &str) -> core::result::Result<achart_desktop::TimeframeSet, achart_desktop::WindowError>
+pub fn achart_desktop::Windows::set_timeframe(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, achart_core::chart::ChartId, &str) -> core::result::Result<achart_desktop::TimeframeOutcome, achart_desktop::WindowError>
 pub fn achart_desktop::Windows::set_window_theme(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, achart_draw::theme::Layer) -> core::result::Result<(), achart_desktop::WindowError>
 pub fn achart_desktop::Windows::shown_charts(&self, achart_desktop::WindowKey) -> alloc::vec::Vec<achart_core::chart::ChartId>
 pub fn achart_desktop::Windows::split(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, achart_view::layout::Beside, achart_desktop::NewChart) -> core::result::Result<achart_core::chart::ChartId, achart_desktop::WindowError>

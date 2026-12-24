@@ -1,6 +1,6 @@
 # 0064: A shell arranges each window, and the host keeps the content and the trust marks
 
-- Status: accepted, amended by [ADR 0098](0098-nodes-own-nodes.md) (the app hears of panels that open and close), #306 (the layouts of the messages and calls, which events act, and what the host and app refuse), [ADR 0074](0074-developer-control-channel.md) (the title bar shows a `Dev` mark while the developer control channel is open, and no shell host call acts during a command the channel runs), [ADR 0075](0075-command-palette.md) (the host draws the command palette, and the shell opens it with call 33), #593 (a Charts item says where the charts' legends start), [ADR 0078](0078-toggle-command-state.md) (Installed says whether each toggle is on), [ADR 0065](0065-series-plugins.md)'s amendment for #688 (call 36 sets a chart's type), #684 to #689 (what the shell's chrome needs from the host: chord labels, the tool plugins and the active tool, the time zone, the readout's parts, and each chart's source with its connection state, which a source reports with host call 38) and #722 (the readout's change is since the previous session's close or a day before, and says which), #736 (call 39 selects or clears a drawing tool), [ADR 0102](0102-quotes-from-a-source.md) (a source's quotes instance reports its connection with host call 38 too), #843 (a late View is logged, and only a hung one fails the shell) and #1050 (Set timeframe loads the chart's source, and View lists the timeframes the source comes in)
+- Status: accepted, amended by [ADR 0098](0098-nodes-own-nodes.md) (the app hears of panels that open and close), #306 (the layouts of the messages and calls, which events act, and what the host and app refuse), [ADR 0074](0074-developer-control-channel.md) (the title bar shows a `Dev` mark while the developer control channel is open, and no shell host call acts during a command the channel runs), [ADR 0075](0075-command-palette.md) (the host draws the command palette, and the shell opens it with call 33), #593 (a Charts item says where the charts' legends start), [ADR 0078](0078-toggle-command-state.md) (Installed says whether each toggle is on), [ADR 0065](0065-series-plugins.md)'s amendment for #688 (call 36 sets a chart's type), #684 to #689 (what the shell's chrome needs from the host: chord labels, the tool plugins and the active tool, the time zone, the readout's parts, and each chart's source with its connection state, which a source reports with host call 38) and #722 (the readout's change is since the previous session's close or a day before, and says which), #736 (call 39 selects or clears a drawing tool), [ADR 0102](0102-quotes-from-a-source.md) (a source's quotes instance reports its connection with host call 38 too), #843 (a late View is logged, and only a hung one fails the shell) and #1050 (Set timeframe loads the chart's source, and View lists the timeframes the source offers)
 - Date: 2026-12-12
 - Issue: #269
 - Depends on: #267 ([ADR 0062](0062-layered-settings-presets-and-sharing.md), PR #312)
@@ -543,19 +543,19 @@ or 2 flat, compares the values themselves, so a rise too small for the decimals 
 the change up. `achart-view`'s `Readout` writes them. The shell no longer gets the readout as
 one string; nothing outside the shell role read it.
 
-**The source and its connection (#685).** A chart in View gains `source: [name: str,
-connection state or nil, timeframes: [str, ...]] or nil` (the timeframes since #1050, below), for the `BTC-PERP Kraken` header and the `Kraken · Connected`
-status bar. The source is the node that the series the readout reads takes its main input
-from, followed up to a node with no forward input, so a chart that shows an SMA of Kraken's
-bars names Kraken. At a node with several inputs the walk takes the lowest-numbered port that
-has a forward connection: port 0 when it is connected, so an indicator that reads Kraken's
-bars on its first input and another symbol's on its second names Kraken, and otherwise the
-next connected port. A source that mixes several feeds has no single name, and
-the lowest port is a rule a plugin author can see and order inputs by. The walk skips
-feedback edges (ADR 0042), which lead back down the graph, so a node that reads only its own
-later output is its own source; forward edges have no cycle, and the walk takes at most one
-step a node in any case. Its name is its plugin's display name from the manifest, or the
-node's kind without one. The source is nil when the first pane shows no series.
+**The source and its connection (#685).** A chart in View gains `source: [name: str, connection
+state or nil] or nil`, for the `BTC-PERP Kraken` header and the `Kraken · Connected` status bar.
+#1050 adds a third value, `timeframes: [str, ...]`; see its amendment below. The source is the node
+that the series the readout reads takes its main input from, followed up to a node with no forward
+input, so a chart that shows an SMA of Kraken's bars names Kraken. At a node with several inputs the
+walk takes the lowest-numbered port that has a forward connection: port 0 when it is connected, so
+an indicator that reads Kraken's bars on its first input and another symbol's on its second names
+Kraken, and otherwise the next connected port. A source that mixes several feeds has no single name,
+and the lowest port is a rule a plugin author can see and order inputs by. The walk skips feedback
+edges (ADR 0042), which lead back down the graph, so a node that reads only its own later output is
+its own source; forward edges have no cycle, and the walk takes at most one step a node in any case.
+Its name is its plugin's display name from the manifest, or the node's kind without one. The source
+is nil when the first pane shows no series.
 
 Only the source knows how its connection stands: the host sees its sockets open and close, but
 not that a closed one waits out a backoff before it reconnects, or that a refused key ends it.
@@ -648,11 +648,12 @@ name back.
 
 **The host loads the source.** On Set timeframe the host sets the timeframe in the own settings
 layer of the chart's source, beside the values that layer has, and names the chart, in one undo
-step. The source is the one View names: the source of the series the readout reads. It is loaded as
-an entry of a catalog is ([ADR 0067](0067-sources-list-what-they-can-load.md)), so a chart that
-shares its source with another gets a copy, and the indicators between the source and the chart
-read the same node as before. Charts of the same link group keep their timeframes, since a group
-shares the symbol. A second source on the chart, such as one it is compared with, keeps its own.
+step. It changes no other setting of the source. The source is the one View names: the source of the
+series the readout reads. A chart that shares its source with another gets a copy, as when it opens
+an entry of a catalog ([ADR 0067](0067-sources-list-what-they-can-load.md)), and the indicators that
+only this chart draws read the copy. A source that nothing owns and no other chart draws passes to
+the chart instead. Charts of the same link group keep their timeframes, since a group shares the
+symbol. A second source on the chart, such as one it is compared with, keeps its own.
 
 **The source marks the setting.** It is the choice among its input settings that has the alias
 `timeframe` ([ADR 0077](0077-search-terms-for-settings.md)) and whose every value is a timeframe as
@@ -664,9 +665,10 @@ to be built again to get what the alias gives it now.
 **A timeframe the source lacks is refused** as Malformed, before anything changes. View lists the
 ones it has, as `timeframes`, in the order of the setting's options, so a shell can offer only
 those. If a value for the chart's symbol or timeframe overrides the setting, the host refuses the
-call too, as it does for an entry.
+call too, as it does for an entry. Such a value for another setting refuses nothing, and applies.
 
 **Anything else goes to the app.** A chart with no source, or whose source marks no such setting,
-has an empty list. The host then answers Done, changes nothing, and tells the app with
-`ShellEffect::SetTimeframe`, since only the app knows what the chart should load. The chart keeps
-the name that its bars have.
+has an empty list. So does one whose source has the setting for one mode only (a `when` that its
+other settings don't meet), since it then loads its bars by another setting. The host then answers
+Done, changes nothing, and tells the app with `ShellEffect::SetTimeframe`, since only the app knows
+what the chart should load. The chart keeps the name that its bars have.

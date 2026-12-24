@@ -470,6 +470,31 @@ fn nodes_without_an_owner_follow_only_the_chart_that_draws_them() {
 }
 
 #[test]
+fn an_entry_on_a_source_that_nothing_owns_gives_it_to_the_chart() {
+    let (mut host, first, second) = charted("entry-unowned");
+    let source = host
+        .add_resolved(CATALOG, None, YourDefaults::none())
+        .unwrap();
+    let ours = draw(&mut host, source, &[first]);
+    let before = host.graph().save();
+    let eth = entry("SYM042");
+    let opened = host.open_entry(&open(&eth, first, Some(source))).unwrap();
+    assert_eq!(opened.node, source, "no copy, which would leave it running");
+    assert_eq!(read_by(&host, ours), source);
+    assert_eq!(owner(&host, source), Some(Owner::Chart(first)));
+    assert_eq!(
+        settings_of(&host, source).get("symbol"),
+        Some(&"SYM042".into())
+    );
+    undo(&mut host);
+    assert_as_before(&host, &before);
+
+    draw(&mut host, source, &[second]);
+    let opened = host.open_entry(&open(&eth, first, Some(source))).unwrap();
+    assert_ne!(opened.node, source, "the second chart draws it too");
+}
+
+#[test]
 fn a_feedback_wire_and_a_preset_are_copied_and_a_nodes_node_stays_with_it() {
     let (mut host, first, second) = charted("entry-shared-details");
     let walk = add(&mut host, WALK, first);
