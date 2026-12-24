@@ -17,7 +17,7 @@ use achart_host::{InvalidValue, check_input_values};
 use achart_view::LayoutError;
 
 use super::{Pending, StackError, Subject, YourDefaults, encoded, layer_bytes, own_target};
-use crate::host::factory::{Linked, keep_links, node_error};
+use crate::host::factory::{Linked, node_error};
 use crate::host::{Host, SeriesKind};
 
 /// A node of a loaded plugin to add to a chart, with its input values and the pane its series
@@ -237,7 +237,7 @@ impl Host {
         // only be checked after the start, and a chart with nothing to feed the node starts it
         // and drops it.
         let (built, linked) = self
-            .start(&description)
+            .start(&description, None)
             .map_err(|error| AddToChartError::NotStarted(node_error(error)))?;
         let wires = wires(&self.graph, add.chart, &built.inputs())?;
         Ok(StartedAdd {
@@ -288,7 +288,7 @@ impl Host {
                 .map_err(AddToChartError::Connect)?;
         }
         let series = self.add_column_series(node, add, placement)?;
-        keep_links(&mut self.links, vec![(node, started.linked)]);
+        self.links.keep(vec![(node, started.linked)]);
         Ok(AddedToChart {
             node,
             series,

@@ -163,7 +163,7 @@ pub use hand_orders::{
     HAND_ORDER_WAIT, HAND_ORDERS_KIND, HandOrderAct, HandOrderRow, HandOrdersNode,
     HandOrdersOutbox, hand_orders_schema,
 };
-pub use link::{ArmState, NodeLink};
+pub use link::{ArmState, NodeLink, StrategySwitch};
 pub use manifest_section::{
     read_commands, read_manifest, read_services, read_settings_schema, with_section,
 };

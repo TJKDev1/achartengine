@@ -40,7 +40,7 @@ use crate::{
     Bus, Completion, Delivered, Grants, HostCall, HttpRequest, MAX_SOCKETS_PER_NODE,
     MAX_STORAGE_KEY_BYTES, NetBackend, NodeLink, Plugin, PluginError, Region, SecretBackend,
     SentMessage, ServerEvents, SocketEvents, SocketId, SocketRequest, StopReason, StopRecord,
-    StopSlot, Stopped, StorageBackend, StorageCall, Trial, copy_in, copy_out,
+    StopSlot, Stopped, StorageBackend, StorageCall, StrategySwitch, Trial, copy_in, copy_out,
 };
 
 pub use achart_abi::MAX_HOST_CALL_BYTES;
@@ -472,6 +472,15 @@ impl HostServices {
     #[must_use]
     pub fn with_claims(mut self) -> Self {
         self.takes_claims = true;
+        self
+    }
+
+    /// The same services, for a broker whose strategy the user switched before the node was built
+    /// (ADR 0105), as for one that is built again. A paper broker starts with its strategy as
+    /// `switch` says. A live one starts disarmed all the same.
+    #[must_use]
+    pub fn with_strategy_switch(self, switch: StrategySwitch) -> Self {
+        self.link.set_strategy_switch(switch);
         self
     }
 

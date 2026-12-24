@@ -993,6 +993,30 @@ impl core::marker::Unpin for achart_host::StorageCall
 impl core::marker::UnsafeUnpin for achart_host::StorageCall
 impl !core::panic::unwind_safe::RefUnwindSafe for achart_host::StorageCall
 impl !core::panic::unwind_safe::UnwindSafe for achart_host::StorageCall
+pub enum achart_host::StrategySwitch
+pub achart_host::StrategySwitch::NeverOff
+pub achart_host::StrategySwitch::Off
+pub achart_host::StrategySwitch::OnAgain
+impl core::clone::Clone for achart_host::StrategySwitch
+pub fn achart_host::StrategySwitch::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::StrategySwitch
+impl core::cmp::PartialEq for achart_host::StrategySwitch
+pub fn achart_host::StrategySwitch::eq(&self, &Self) -> bool
+impl core::default::Default for achart_host::StrategySwitch
+pub fn achart_host::StrategySwitch::default() -> Self
+impl core::fmt::Debug for achart_host::StrategySwitch
+pub fn achart_host::StrategySwitch::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_host::StrategySwitch
+impl core::marker::StructuralPartialEq for achart_host::StrategySwitch
+impl core::marker::Forget for achart_host::StrategySwitch
+impl core::marker::Freeze for achart_host::StrategySwitch
+impl core::marker::Move for achart_host::StrategySwitch
+impl core::marker::Send for achart_host::StrategySwitch
+impl core::marker::Sync for achart_host::StrategySwitch
+impl core::marker::Unpin for achart_host::StrategySwitch
+impl core::marker::UnsafeUnpin for achart_host::StrategySwitch
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::StrategySwitch
+impl core::panic::unwind_safe::UnwindSafe for achart_host::StrategySwitch
 pub enum achart_host::TargetState
 pub achart_host::TargetState::Editable
 pub achart_host::TargetState::Newer(u32)
@@ -1575,6 +1599,7 @@ pub fn achart_host::HostServices::with_secrets(self, alloc::rcs::rc::Rc<dyn acha
 pub fn achart_host::HostServices::with_services(self, &str, achart_abi::services::Services) -> Self
 pub fn achart_host::HostServices::with_shell(self, alloc::rcs::rc::Rc<core::cell::RefCell<dyn achart_host::ShellActions>>) -> Self
 pub fn achart_host::HostServices::with_storage(self, &str, alloc::rcs::rc::Rc<core::cell::RefCell<dyn achart_host::StorageBackend>>) -> Self
+pub fn achart_host::HostServices::with_strategy_switch(self, achart_host::StrategySwitch) -> Self
 impl achart_host::HostCall for achart_host::HostServices
 pub fn achart_host::HostServices::host_call(&mut self, &mut dyn achart_host::Plugin, u32, u32) -> core::result::Result<u64, achart_host::PluginError>
 impl core::fmt::Debug for achart_host::HostServices
@@ -2002,6 +2027,9 @@ pub fn achart_host::NodeLink::received_licence(&self) -> achart_core::meta::Lice
 pub fn achart_host::NodeLink::start_recording(&self, achart_host::RecordConfig) -> core::result::Result<(), achart_host::RecordError>
 pub fn achart_host::NodeLink::stop_record(&self) -> &achart_host::StopRecord
 pub fn achart_host::NodeLink::stop_recording(&self) -> core::result::Result<achart_host::Recording, achart_host::RecordError>
+pub fn achart_host::NodeLink::strategy_switch(&self) -> core::option::Option<achart_host::StrategySwitch>
+pub fn achart_host::NodeLink::switch_strategy_off(&self) -> bool
+pub fn achart_host::NodeLink::switch_strategy_on(&self) -> bool
 impl core::clone::Clone for achart_host::NodeLink
 pub fn achart_host::NodeLink::clone(&self) -> Self
 impl core::default::Default for achart_host::NodeLink

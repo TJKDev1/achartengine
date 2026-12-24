@@ -2,7 +2,7 @@
 //! store-read redaction.
 
 use achart_abi::manifest::{Manifest, Permission, Role};
-use achart_abi::tags::LIVE_ORDERS;
+use achart_abi::tags::{LIVE_ORDERS, ORDERS, ORDERS_BY_HAND};
 use achart_abi::{
     CallResult, CallValue, ErrorKind, HostError, HostRequest, HostResponse, LogLevel, Response,
 };
@@ -27,7 +27,7 @@ use super::{
 use crate::test_runtime::{RefuseHostCalls, TestPlugin, TestRuntime};
 use crate::{
     Bus, Grants, HostServices, Limits, Logs, MemoryStorage, NodeLink, PluginNode, Runtime,
-    StorageBackend, StorageCall,
+    StorageBackend, StorageCall, StrategySwitch,
 };
 
 const FUEL: u64 = 1_000;
@@ -1120,6 +1120,59 @@ fn mid_session_gated_orders_input_emits_empty_reset_without_historical_rows() {
         rec2.steps[0].inputs,
         vec![vec![Change::Reset(empty2), Change::Append(live_bar)]]
     );
+}
+
+#[test]
+fn a_mid_session_recording_of_a_switched_off_broker_holds_no_history() {
+    let tagged = |tag: &str| {
+        let mut schema = schema("close");
+        schema.tags = vec![tag.into()];
+        schema
+    };
+    let init = Response::Ports {
+        inputs: vec![tagged(ORDERS), tagged(ORDERS_BY_HAND)],
+        outputs: vec![schema("out")],
+        optional_inputs: Vec::new(),
+    };
+    let done = changes_response(vec![Vec::new()], Rng::new(1), false);
+    let history = bars(&[1, 2], &[10.0, 20.0]);
+    let no_rows = bars(&[], &[]);
+    for (switch, recorded) in [
+        (StrategySwitch::NeverOff, history.clone()),
+        (StrategySwitch::Off, no_rows.clone()),
+        (StrategySwitch::OnAgain, no_rows.clone()),
+    ] {
+        let link = NodeLink::default();
+        let mut node =
+            node_with_responses(&[init.clone(), done.clone(), done.clone()], link.clone());
+        let mut update = |changes: &[Change]| {
+            let mut rng = Rng::new(7);
+            let mut context =
+                Context::new(Timestamp(1), &mut rng, false).with_read_licence(Licence::default());
+            let inputs = [
+                Input {
+                    dataset: &history,
+                    changes,
+                },
+                Input {
+                    dataset: &no_rows,
+                    changes: &[],
+                },
+            ];
+            node.update(&mut context, &inputs).unwrap();
+        };
+        update(&[Change::Reset(history.clone())]);
+        link.set_strategy_switch(switch);
+        link.start_recording(RecordConfig::for_kind("broker"))
+            .unwrap();
+        update(&[]);
+        let recording = link.stop_recording().unwrap();
+        assert_eq!(
+            recording.steps[0].inputs[0],
+            [Change::Reset(recorded)],
+            "{switch:?}"
+        );
+    }
 }
 
 #[test]

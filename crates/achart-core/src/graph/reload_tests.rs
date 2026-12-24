@@ -97,11 +97,14 @@ fn a_reload_reserves_the_ids_the_history_puts_nodes_back_in() {
     let (mut graph, [.., spare]) = chain();
     graph.remove(spare);
     let mut reloaded = reload(&graph);
+    let next = reloaded.next_node_id();
+    assert_eq!(next.index(), spare.index() + 1, "not the removed one's");
     assert_eq!(
         reloaded.undo(&mut nodes()).map(|walked| walked.is_step()),
         Ok(true),
         "the remove"
     );
+    assert_eq!(reloaded.next_node_id(), next);
     assert_eq!(shape(&reloaded), shape(&chain().0), "the spare is back");
     assert!(
         reloaded.edits.contains(&HostEdit::Reserve { node: spare }),

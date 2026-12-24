@@ -5,7 +5,7 @@ use achart_core::{
 };
 use achart_host::{LogLevel, NodeLink};
 
-use super::{Linked, Tracked, keep_links};
+use super::{Linked, Links, Tracked};
 use crate::Host;
 use crate::host::tests::{add, host, no_settings, wasm};
 use crate::tests::empty_folder;
@@ -148,11 +148,12 @@ fn only_links_of_nodes_in_the_graph_are_kept() {
         logs: achart_host::Logs::new(),
         alive: Rc::downgrade(alive),
     };
-    let mut links = [(node, linked(&kept))].into_iter().collect();
+    let mut links = Links::default();
+    links.keep(vec![(node, linked(&kept))]);
     let dropped = Rc::new(());
     let unplaced = linked(&dropped);
     drop(dropped);
-    keep_links(&mut links, vec![(node, unplaced)]);
+    links.keep(vec![(node, unplaced)]);
     assert!(
         links
             .get(&node)
@@ -160,7 +161,7 @@ fn only_links_of_nodes_in_the_graph_are_kept() {
         "a node built but not put in place leaves the link of the node it was for"
     );
     drop(kept);
-    keep_links(&mut links, Vec::new());
+    links.keep(Vec::new());
     assert!(links.is_empty(), "a link goes with its node");
 }
 

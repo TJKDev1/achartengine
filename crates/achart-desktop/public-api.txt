@@ -2091,6 +2091,32 @@ impl core::marker::Unpin for achart_desktop::StopKept
 impl core::marker::UnsafeUnpin for achart_desktop::StopKept
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::StopKept
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::StopKept
+#[non_exhaustive] pub enum achart_desktop::StrategySwitchError
+pub achart_desktop::StrategySwitchError::Live
+pub achart_desktop::StrategySwitchError::NoSuchBroker
+pub achart_desktop::StrategySwitchError::NoSwitch
+pub achart_desktop::StrategySwitchError::NotRunning
+impl core::clone::Clone for achart_desktop::StrategySwitchError
+pub fn achart_desktop::StrategySwitchError::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::StrategySwitchError
+impl core::cmp::PartialEq for achart_desktop::StrategySwitchError
+pub fn achart_desktop::StrategySwitchError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_desktop::StrategySwitchError
+impl core::fmt::Debug for achart_desktop::StrategySwitchError
+pub fn achart_desktop::StrategySwitchError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_desktop::StrategySwitchError
+pub fn achart_desktop::StrategySwitchError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_desktop::StrategySwitchError
+impl core::marker::StructuralPartialEq for achart_desktop::StrategySwitchError
+impl core::marker::Forget for achart_desktop::StrategySwitchError
+impl core::marker::Freeze for achart_desktop::StrategySwitchError
+impl core::marker::Move for achart_desktop::StrategySwitchError
+impl core::marker::Send for achart_desktop::StrategySwitchError
+impl core::marker::Sync for achart_desktop::StrategySwitchError
+impl core::marker::Unpin for achart_desktop::StrategySwitchError
+impl core::marker::UnsafeUnpin for achart_desktop::StrategySwitchError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::StrategySwitchError
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::StrategySwitchError
 pub enum achart_desktop::Subject
 pub achart_desktop::Subject::Node(achart_core::graph::NodeId)
 pub achart_desktop::Subject::Series(achart_core::series::SeriesId)
@@ -2116,6 +2142,28 @@ impl core::marker::Unpin for achart_desktop::Subject
 impl core::marker::UnsafeUnpin for achart_desktop::Subject
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Subject
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Subject
+#[non_exhaustive] pub enum achart_desktop::SwitchedOff
+pub achart_desktop::SwitchedOff::Already
+pub achart_desktop::SwitchedOff::NotRunning
+pub achart_desktop::SwitchedOff::Now
+impl core::clone::Clone for achart_desktop::SwitchedOff
+pub fn achart_desktop::SwitchedOff::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::SwitchedOff
+impl core::cmp::PartialEq for achart_desktop::SwitchedOff
+pub fn achart_desktop::SwitchedOff::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::SwitchedOff
+pub fn achart_desktop::SwitchedOff::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_desktop::SwitchedOff
+impl core::marker::StructuralPartialEq for achart_desktop::SwitchedOff
+impl core::marker::Forget for achart_desktop::SwitchedOff
+impl core::marker::Freeze for achart_desktop::SwitchedOff
+impl core::marker::Move for achart_desktop::SwitchedOff
+impl core::marker::Send for achart_desktop::SwitchedOff
+impl core::marker::Sync for achart_desktop::SwitchedOff
+impl core::marker::Unpin for achart_desktop::SwitchedOff
+impl core::marker::UnsafeUnpin for achart_desktop::SwitchedOff
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::SwitchedOff
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::SwitchedOff
 pub enum achart_desktop::TargetScope
 pub achart_desktop::TargetScope::Chart(achart_core::chart::ChartId)
 pub achart_desktop::TargetScope::Defaults
@@ -3475,6 +3523,11 @@ pub fn achart_desktop::Host::set_command_series(&mut self, core::option::Option<
 pub fn achart_desktop::Host::set_series_value(&mut self, achart_core::series::SeriesId, &str, achart_core::settings::Setting) -> core::result::Result<(), achart_desktop::StackError>
 impl achart_desktop::Host
 pub fn achart_desktop::Host::set_approval(&mut self, &str, &[achart_abi::manifest::Permission]) -> core::result::Result<achart_desktop::Regranted, achart_desktop::DesktopError>
+impl achart_desktop::Host
+pub fn achart_desktop::Host::strategy_is_on(&self, achart_core::graph::NodeId) -> core::result::Result<bool, achart_desktop::StrategySwitchError>
+pub fn achart_desktop::Host::switch_all_strategies_off(&mut self) -> alloc::vec::Vec<(achart_core::graph::NodeId, core::result::Result<achart_desktop::SwitchedOff, achart_desktop::StrategySwitchError>)>
+pub fn achart_desktop::Host::switch_strategy_off(&mut self, achart_core::graph::NodeId) -> core::result::Result<achart_desktop::SwitchedOff, achart_desktop::StrategySwitchError>
+pub fn achart_desktop::Host::switch_strategy_on(&mut self, achart_core::graph::NodeId) -> core::result::Result<(), achart_desktop::StrategySwitchError>
 impl achart_desktop::Host
 pub fn achart_desktop::Host::take_load_upgrades(&mut self) -> alloc::vec::Vec<achart_desktop::LoadUpgrade>
 impl core::fmt::Debug for achart_desktop::Host

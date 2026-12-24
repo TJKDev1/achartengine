@@ -742,6 +742,17 @@ impl Graph {
         Some(connection.from)
     }
 
+    /// The id that the next node added gets. A graph never gives an id to a second node, so it is
+    /// above the id of every node the graph has or had, also of one whose add was undone.
+    ///
+    /// A [load](Self::load) leaves the ids free that its history can bring nodes back in, so this
+    /// is above those too. It can be the id of a node that was removed before the save and that no
+    /// step of the history knows.
+    #[must_use]
+    pub fn next_node_id(&self) -> NodeId {
+        NodeId(self.nodes.len())
+    }
+
     /// A number that changes whenever an edit, an undo or redo, an ended group or an
     /// [undo limit](Self::set_undo_limit) changes what [`save`](Self::save) returns. Steps,
     /// wakes and [`load_older`](Self::load_older) leave it alone.

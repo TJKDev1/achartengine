@@ -18,7 +18,7 @@ use super::PluginNode;
 use crate::test_runtime::{RefuseHostCalls, TestPlugin, TestRuntime};
 use crate::{
     ArmState, Grants, HostServices, Limits, LogAuthor, LogLine, Logs, NodeLink, Plugin,
-    PluginError, RecordConfig, Runtime, StopReason, Usage,
+    PluginError, RecordConfig, Runtime, StopReason, StrategySwitch, Usage,
 };
 
 /// Fuel for each request. The test plugin starts with 100, so finding less than 50 left
@@ -704,6 +704,161 @@ fn an_input_for_orders_by_hand_stands_alone_and_has_a_time_key() {
     }
 }
 
+/// A node that takes a strategy's orders on `first` and more orders on `second`, after `updates`
+/// answers that change nothing.
+fn broker(first: &[&str], second: &[&str], link: NodeLink, updates: usize) -> TestNode {
+    let declared = Response::Ports {
+        inputs: vec![orders_input(first), orders_input(second)],
+        outputs: Vec::new(),
+        optional_inputs: Vec::new(),
+    };
+    let done = Response::Changes {
+        outputs: Vec::new(),
+        rng: Rng::new(1),
+        update_again: false,
+    };
+    let answers: Vec<Response> = core::iter::once(declared)
+        .chain(core::iter::repeat_n(done, updates))
+        .collect();
+    node_linked(&answers, FUEL, link).unwrap()
+}
+
+#[test]
+fn every_paper_broker_has_a_switch() {
+    let cases: [(&[&str], &[&str], bool, bool); 5] = [
+        (&[ORDERS], &[ORDERS_BY_HAND], false, true),
+        (&[ORDERS_BY_HAND], &[ORDERS], false, true),
+        (&[ORDERS], &[], false, true),
+        (&[], &[ORDERS_BY_HAND], false, false),
+        // On a networked plugin both are live, so the user arms it.
+        (&[ORDERS], &[ORDERS_BY_HAND], true, false),
+    ];
+    for (first, second, networked, has_switch) in cases {
+        let link = NodeLink::new(false, None, networked);
+        let node = broker(first, second, link.clone(), 0);
+        let about = format!("{first:?} beside {second:?}, networked {networked}");
+        let expected = has_switch.then_some(StrategySwitch::NeverOff);
+        assert_eq!(link.strategy_switch(), expected, "{about}");
+        assert_eq!(node.journaled(), has_switch || networked, "{about}");
+        assert_eq!(link.switch_strategy_off(), has_switch, "{about}");
+        let expected = has_switch.then_some(StrategySwitch::Off);
+        assert_eq!(link.strategy_switch(), expected, "{about}");
+    }
+}
+
+#[test]
+fn a_paper_broker_starts_with_the_switch_as_the_user_left_it() {
+    let signature = |left| {
+        let link = NodeLink::default();
+        link.set_strategy_switch(left);
+        let node = broker(&[ORDERS], &[], link.clone(), 0);
+        assert_eq!(link.strategy_switch(), Some(left));
+        (node.inputs(), node.outputs(), node.journaled())
+    };
+    let never_off = signature(StrategySwitch::NeverOff);
+    assert!(never_off.2, "a replay can't know what the user does");
+    for left in [StrategySwitch::Off, StrategySwitch::OnAgain] {
+        assert_eq!(signature(left), never_off, "{left:?}");
+    }
+
+    let link = NodeLink::new(false, None, true);
+    link.set_strategy_switch(StrategySwitch::OnAgain);
+    let _live = broker(&[ORDERS], &[ORDERS_BY_HAND], link.clone(), 0);
+    assert_eq!(link.arm_state(), Some(ArmState::Disarmed));
+    assert_eq!(link.strategy_switch(), None, "the user arms a live broker");
+
+    let link = NodeLink::default();
+    link.set_strategy_switch(StrategySwitch::Off);
+    let _other = broker(&[], &[], link.clone(), 0);
+    assert_eq!(link.strategy_switch(), None, "no input for orders");
+}
+
+#[test]
+fn switching_on_never_makes_a_strategy_that_was_off_never_off() {
+    let link = NodeLink::default();
+    assert!(!link.switch_strategy_off() && !link.switch_strategy_on());
+    assert!(!link.arm(), "nothing to arm");
+    let _node = broker(&[ORDERS], &[ORDERS_BY_HAND], link.clone(), 0);
+    let state = || link.strategy_switch().unwrap();
+    assert!(link.switch_strategy_on());
+    assert_eq!(state(), StrategySwitch::NeverOff);
+    assert!(link.switch_strategy_off());
+    assert_eq!(state(), StrategySwitch::Off);
+    for _again in 0..2 {
+        assert!(link.switch_strategy_on());
+        assert_eq!(state(), StrategySwitch::OnAgain);
+    }
+    assert!(!link.arm(), "a paper broker isn't armed");
+    link.disarm();
+    assert_eq!(state(), StrategySwitch::OnAgain);
+}
+
+#[test]
+fn a_broker_trades_on_paper_or_for_real() {
+    let declared = Response::Ports {
+        inputs: vec![orders_input(&[LIVE_ORDERS]), orders_input(&[ORDERS])],
+        outputs: Vec::new(),
+        optional_inputs: Vec::new(),
+    };
+    let message = "input 1 takes a strategy's orders on paper and input 0 live ones, and a broker \
+                   trades either on paper or for real";
+    assert_eq!(node_answering(&[declared]).unwrap_err(), error(message));
+}
+
+#[test]
+fn a_strategys_orders_on_paper_need_a_time_key() {
+    let mut keyless = orders_input(&[ORDERS]);
+    keyless.key = None;
+    let declared = Response::Ports {
+        inputs: vec![keyless],
+        outputs: Vec::new(),
+        optional_inputs: Vec::new(),
+    };
+    let message = "input 0 takes a strategy's orders that the user can switch off, so it needs \
+                   a time key, but it doesn't";
+    assert_eq!(node_answering(&[declared]).unwrap_err(), error(message));
+}
+
+#[test]
+fn a_switched_off_strategys_orders_never_reach_the_plugin() {
+    let link = NodeLink::new(false, None, false);
+    let mut node = broker(&[ORDERS], &[ORDERS_BY_HAND], link.clone(), 4);
+    let _init = requests(&node);
+    let no_rows = orders(&[]);
+    let mut update = |times: &[i64], change: Change| {
+        let dataset = orders(times);
+        let changes = [change];
+        let by_hand = Input {
+            dataset: &no_rows,
+            changes: &[],
+        };
+        let mut rng = Rng::new(1);
+        let mut context = Context::new(Timestamp(7), &mut rng, false);
+        let strategy = Input {
+            dataset: &dataset,
+            changes: &changes,
+        };
+        node.update(&mut context, &[strategy, by_hand]).unwrap();
+        let sent = requests(&node).pop().unwrap();
+        let Request::Update { inputs, .. } = sent else {
+            panic!("{sent:?}");
+        };
+        inputs[0].clone()
+    };
+    let history = Change::Reset(orders(&[1, 2]));
+    assert_eq!(update(&[1, 2], history.clone()), [history], "all of it");
+
+    assert!(link.switch_strategy_off());
+    assert_eq!(update(&[1, 2, 3], Change::Append(orders(&[3]))), []);
+
+    assert!(link.switch_strategy_on());
+    let next = Change::Append(orders(&[4]));
+    assert_eq!(update(&[1, 2, 3, 4], next.clone()), [next]);
+    let again = Change::Reset(orders(&[1, 2, 3, 4]));
+    let empty = Change::Reset(orders(&[]));
+    assert_eq!(update(&[1, 2, 3, 4], again), [empty], "without the third");
+}
+
 #[test]
 fn a_tag_the_host_doesnt_know_fails_the_node() {
     let unknown = || tagged(schema("close"), &["orders-later"]);
@@ -750,13 +905,13 @@ fn a_live_orders_input_needs_a_time_key() {
 }
 
 #[test]
-fn only_a_live_orders_input_gets_a_gate() {
-    let cases: [(&[&str], Option<ArmState>); 3] = [
-        (&[], None),
-        (&[ORDERS], None),
-        (&[ORDERS, LIVE_ORDERS], Some(ArmState::Disarmed)),
+fn each_strategys_orders_have_a_gate_and_only_live_ones_are_armed() {
+    let cases: [(&[&str], bool, Option<ArmState>); 3] = [
+        (&[], false, None),
+        (&[ORDERS], true, None),
+        (&[ORDERS, LIVE_ORDERS], true, Some(ArmState::Disarmed)),
     ];
-    for (tags, gate) in cases {
+    for (tags, has_gate, arming) in cases {
         let link = NodeLink::default();
         let declared = Response::Ports {
             inputs: vec![orders_input(tags)],
@@ -764,11 +919,14 @@ fn only_a_live_orders_input_gets_a_gate() {
             optional_inputs: Vec::new(),
         };
         let node = node_linked(&[declared], FUEL, link.clone()).unwrap();
-        assert_eq!(link.arm_state(), gate, "{tags:?}");
-        assert_eq!(node.journaled(), gate.is_some(), "{tags:?} journaled");
-        assert_eq!(link.arm(), gate.is_some(), "{tags:?} can be armed");
+        assert_eq!(node.gates[0].is_some(), has_gate, "{tags:?}");
+        assert_eq!(node.journaled(), has_gate, "{tags:?} journaled");
+        assert_eq!(link.arm_state(), arming, "{tags:?}");
+        assert_eq!(link.arm(), arming.is_some(), "{tags:?} can be armed");
         link.disarm();
-        assert_eq!(link.arm_state(), gate, "{tags:?} disarmed again");
+        assert_eq!(link.arm_state(), arming, "{tags:?} disarmed again");
+        let switched = link.strategy_switch().is_some();
+        assert_eq!(switched, has_gate && arming.is_none(), "{tags:?} switch");
     }
 }
 

@@ -65,5 +65,10 @@ pub const PARTNER_FILLED: &str = "partner-filled";
 /// order that never rested is refused as [`NOTHING_FREE`] then. A stop or a target that the broker
 /// makes rests from the start, since no row asks for it.
 pub const FLAT: &str = "flat";
-/// Ended: the strategy or the account started over.
+/// Ended: the strategy or the account started over, and this order could have opened a position.
+///
+/// The strategy started over if its rows arrive as a reset while the broker isn't starting over
+/// itself (`Context::starting_over`). The reset is empty if the user has switched the strategy off,
+/// or did before. The strategy's stops, targets and other closing orders stay, since they protect a
+/// position, and so does every order placed by hand.
 pub const RESET: &str = "reset";

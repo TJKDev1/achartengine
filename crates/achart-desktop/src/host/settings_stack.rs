@@ -39,7 +39,7 @@ use achart_host::{
 };
 use achart_workspace::share::DefaultsVariant;
 
-use super::factory::{Linked, keep_links, node_error};
+use super::factory::{Linked, node_error};
 use super::{Host, SeriesKind};
 use crate::{DesktopError, SavedDefaults};
 
@@ -810,7 +810,7 @@ impl Host {
         {
             return Err(StackError::Owner(OwnerError::NoSuchOwner(owner)).into());
         }
-        let (node, linked) = self.start(&description)?;
+        let (node, linked) = self.start(&description, None)?;
         self.graph.begin_group();
         let added = copy
             .into_iter()
@@ -836,7 +836,7 @@ impl Host {
                 return Err(error.into());
             }
         };
-        keep_links(&mut self.links, vec![(id, linked)]);
+        self.links.keep(vec![(id, linked)]);
         Ok(id)
     }
 
@@ -1354,12 +1354,11 @@ impl Host {
                         settings,
                         settings_version: schema.version,
                     };
-                    let (built, linked) =
-                        self.start(&description)
-                            .map_err(|error| StackError::Build {
-                                node,
-                                error: node_error(error),
-                            })?;
+                    let started = self.start(&description, Some(node));
+                    let (built, linked) = started.map_err(|error| StackError::Build {
+                        node,
+                        error: node_error(error),
+                    })?;
                     plan.nodes.push(Rebuilt {
                         node,
                         description,
@@ -1413,7 +1412,7 @@ impl Host {
             self.graph
                 .replace(rebuilt.node, rebuilt.description, &mut factory)
                 .map_err(StackError::Replace)?;
-            keep_links(&mut self.links, vec![(rebuilt.node, rebuilt.linked)]);
+            self.links.keep(vec![(rebuilt.node, rebuilt.linked)]);
         }
         for (id, series) in plan.series {
             self.graph

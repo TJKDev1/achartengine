@@ -22,12 +22,11 @@ use crate::socket::{MAX_UNREAD_SOCKET_BYTES, MAX_UNREAD_SOCKET_EVENTS, StreamEnd
 use crate::{InvokedBy, MAX_UNANSWERED_REQUESTS, MAX_UNREAD_INVOCATIONS, Meter, StopRecord};
 
 /// The connection between a plugin's [`HostServices`](crate::HostServices) and its
-/// [`PluginNode`](crate::PluginNode). Get it with
-/// [`HostServices::link`](crate::HostServices::link) and give it to
-/// [`PluginNode::new`](crate::PluginNode::new). One link serves one node: a node built on it
-/// takes over its arming, so build a node again with fresh services. Clones share one
-/// connection. It holds an `Rc`,
-/// so a node and its services stay on one thread.
+/// [`PluginNode`](crate::PluginNode). Get it with [`HostServices::link`](crate::HostServices::link)
+/// and give it to [`PluginNode::new`](crate::PluginNode::new). One link serves one node: a node
+/// built on it takes over its arming or its strategy's switch, so build a node again with fresh
+/// services. Clones share one connection. It holds an `Rc`, so a node and its services stay on one
+/// thread.
 ///
 /// The results of the plugin's pending host calls reach the node through it. A result arrives
 /// when one of the app's backends finishes a call or reports an event on a connection, which
@@ -59,7 +58,9 @@ pub struct NodeLink {
     orders: Option<Orders>,
     /// Whether the plugin was granted network access, which makes an orders input live.
     networked: bool,
-    arming: Arming,
+    /// The say the user has in a strategy's orders, which the node and the app share, or `None`
+    /// while the node has no input for them that the host may hold back.
+    strategy: Rc<Cell<Option<StrategyControl>>>,
     /// What the node used in its latest update (ADR 0034).
     meter: Meter,
     /// Which kind of instance these services belong to: a graph node, a source's catalog
@@ -205,20 +206,68 @@ impl NodeLink {
     /// [`LIVE_ORDERS`](achart_abi::tags::LIVE_ORDERS). A new node starts disarmed.
     #[must_use]
     pub fn arm_state(&self) -> Option<ArmState> {
-        self.arming.state()
+        match self.strategy.get() {
+            Some(StrategyControl::Arming(state)) => Some(state),
+            Some(StrategyControl::Switch(_)) | None => None,
+        }
     }
 
     /// Lets the node's live orders pass on, from the next order its gate sees. Call it once the
     /// user has confirmed. Returns `false`, and arms nothing, if the node has no gate.
     #[must_use = "arming fails on a node without a gate"]
     pub fn arm(&self) -> bool {
-        self.arming.arm()
+        let has_gate = self.arm_state().is_some();
+        if has_gate {
+            let armed = StrategyControl::Arming(ArmState::Armed);
+            self.strategy.set(Some(armed));
+        }
+        has_gate
     }
 
     /// Stops the node's live orders until [`arm`](Self::arm). Does nothing to a node without a
     /// gate.
     pub fn disarm(&self) {
-        self.arming.disarm();
+        if self.arm_state().is_some() {
+            let disarmed = StrategyControl::Arming(ArmState::Disarmed);
+            self.strategy.set(Some(disarmed));
+        }
+    }
+
+    /// Whether a paper broker gets its strategy's orders, or `None` if the node has no input for a
+    /// strategy's orders on paper (ADR 0105). A new node starts as [`StrategySwitch::NeverOff`], or
+    /// as [`HostServices::with_strategy_switch`](crate::HostServices::with_strategy_switch) says.
+    #[must_use]
+    pub fn strategy_switch(&self) -> Option<StrategySwitch> {
+        match self.strategy.get() {
+            Some(StrategyControl::Switch(switch)) => Some(switch),
+            Some(StrategyControl::Arming(_)) | None => None,
+        }
+    }
+
+    /// Switches a paper broker's strategy off, from the next change on its input. Returns `false`,
+    /// and does nothing, if the node has no such switch.
+    #[must_use = "a node without a switch goes on taking its strategy's orders"]
+    pub fn switch_strategy_off(&self) -> bool {
+        let has_switch = self.strategy_switch().is_some();
+        if has_switch {
+            self.set_strategy_switch(StrategySwitch::Off);
+        }
+        has_switch
+    }
+
+    /// Switches a paper broker's strategy on again, from the next change on its input. One that is
+    /// on stays as it is. Returns `false`, and does nothing, if the node has no such switch.
+    #[must_use = "a node without a switch has nothing to switch on"]
+    pub fn switch_strategy_on(&self) -> bool {
+        let switch = self.strategy_switch();
+        if switch == Some(StrategySwitch::Off) {
+            self.set_strategy_switch(StrategySwitch::OnAgain);
+        }
+        switch.is_some()
+    }
+
+    pub(crate) fn set_strategy_switch(&self, to: StrategySwitch) {
+        self.strategy.set(Some(StrategyControl::Switch(to)));
     }
 
     /// The meter this node records each update's fuel and time in. The app takes the usage
@@ -284,8 +333,9 @@ impl NodeLink {
         self.networked
     }
 
-    pub(crate) fn arming(&self) -> &Arming {
-        &self.arming
+    /// Gives the user this say in a strategy's orders, or none.
+    pub(crate) fn set_strategy_control(&self, control: Option<StrategyControl>) {
+        self.strategy.set(control);
     }
 
     /// Whether results wait for the node's next update, so the app should wake it.
@@ -528,38 +578,27 @@ pub enum ArmState {
     Armed,
 }
 
-/// The gate's state that a node and the app share, or `None` while the node has no gate.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Arming(Rc<Cell<Option<ArmState>>>);
+/// Whether a paper broker gets its strategy's orders (ADR 0105), from
+/// [`NodeLink::strategy_switch`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StrategySwitch {
+    /// Everything the strategy sends reaches the broker, its history too.
+    #[default]
+    NeverOff,
+    /// Nothing reaches the broker, and what came meanwhile never will.
+    Off,
+    /// The strategy's new orders reach the broker, and nothing from before.
+    OnAgain,
+}
 
-impl Arming {
-    /// Gives the node a gate, disarmed, or takes it away.
-    pub(crate) fn install(&self, gated: bool) {
-        self.0.set(gated.then_some(ArmState::Disarmed));
-    }
-
-    pub(crate) fn state(&self) -> Option<ArmState> {
-        self.0.get()
-    }
-
-    /// Arms the gate, and returns whether there is one.
-    pub(crate) fn arm(&self) -> bool {
-        let gated = self.0.get().is_some();
-        if gated {
-            self.0.set(Some(ArmState::Armed));
-        }
-        gated
-    }
-
-    pub(crate) fn armed(&self) -> bool {
-        self.0.get() == Some(ArmState::Armed)
-    }
-
-    pub(crate) fn disarm(&self) {
-        if self.0.get().is_some() {
-            self.0.set(Some(ArmState::Disarmed));
-        }
-    }
+/// What the user has a say in about a strategy's orders: a live broker is armed (ADR 0031), and a
+/// paper broker's strategy is switched (ADR 0105). No node has both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StrategyControl {
+    /// The broker trades for real.
+    Arming(ArmState),
+    /// The broker trades on paper.
+    Switch(StrategySwitch),
 }
 
 /// Where the results of a node's pending host calls wait for the node.

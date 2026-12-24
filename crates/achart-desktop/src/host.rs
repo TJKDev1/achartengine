@@ -43,6 +43,7 @@ pub use series::decode_settings;
 pub use series_command::{SERIES_COMMAND, SeriesCommandError};
 pub use shell::CommandRun;
 pub(crate) use shell::{PlainBarMode, ShellBridge, ShellSlot, WasmShell};
+pub use strategy_switch::{StrategySwitchError, SwitchedOff};
 pub use unload::{Kept, MissingPlugin, UnloadError, Unloaded};
 pub use watch::WATCH_INTERVAL;
 
@@ -58,7 +59,6 @@ use crate::trust::TrustMark;
 use crate::window::{monotonic_clock, wall_clock_nanos};
 use crate::workspace::{LeftOut, WorkspaceFile};
 use crate::{DesktopError, Preferences, PreferencesError};
-use factory::Linked;
 pub use older::MAX_LOADED_ROWS;
 pub(crate) use older::Shown;
 #[cfg(test)]
@@ -131,7 +131,7 @@ pub struct Host {
     /// host from reading the clock.
     catalog_seeds: Rng,
     /// The link of each node that runs a plugin, which says when its calls have results.
-    links: BTreeMap<NodeId, Linked>,
+    links: links::Links,
     /// What the latest opened workspace couldn't load, which each save keeps.
     pub(crate) left_out: LeftOut,
     pub(crate) workspace_file: WorkspaceFile,
@@ -374,7 +374,7 @@ impl Host {
             panel_data: BTreeMap::new(),
             palette_storage: palette::palette_stores(),
             catalog_seeds: Rng::new(seed),
-            links: BTreeMap::new(),
+            links: links::Links::default(),
             left_out: LeftOut::default(),
             workspace_file: WorkspaceFile::default(),
             disk: Disk::default(),
@@ -852,7 +852,7 @@ impl Host {
             panel_data: BTreeMap::new(),
             palette_storage: Rc::clone(&self.palette_storage),
             catalog_seeds: Rng::new(0),
-            links: BTreeMap::new(),
+            links: links::Links::default(),
             left_out: LeftOut::default(),
             workspace_file: WorkspaceFile::default(),
             disk: Disk::default(),
@@ -1012,6 +1012,7 @@ pub(crate) mod factory;
 mod fonts;
 mod hand_orders;
 mod legend_title;
+mod links;
 pub(crate) mod loading;
 mod older;
 mod palette;
@@ -1025,6 +1026,7 @@ mod series;
 mod series_command;
 mod settings_stack;
 mod shell;
+mod strategy_switch;
 mod toggle;
 pub(crate) mod tools;
 mod unload;

@@ -11,7 +11,7 @@ use achart_core::{
     SchemaMismatch, Timestamp, Validity,
 };
 use achart_draw::theme::About;
-use achart_host::{HAND_ORDERS_KIND, HandOrdersNode, HandOrdersOutbox, read_manifest};
+use achart_host::{HAND_ORDERS_KIND, HandOrdersNode, HandOrdersOutbox};
 
 use super::check::{Listed, OnItsWay, Position, Resting, check_new};
 use super::origin::Origin;
@@ -20,11 +20,10 @@ use super::{
     HandOrder, HandOrderError, HandOrderRequest, HandOrderState, MAX_REMEMBERED, MAX_WAITING,
     NewOrder, OrderName, Request, node_description,
 };
-use crate::host::tests::{host, sources, wasm};
+use crate::host::tests::test_broker::{Bars, SECOND, add_broker, load_broker, native};
+use crate::host::tests::{host, sources};
 use crate::tests::empty_folder;
-use crate::{BrokerPorts, Host, ShareExportError, YourDefaults};
-
-const SECOND: i64 = 1_000_000_000;
+use crate::{BrokerPorts, Host, ShareExportError};
 
 /// An order at the market for one unit.
 const MARKET: NewOrder = NewOrder::market(1.0);
@@ -49,71 +48,6 @@ const STOP: NewOrder = NewOrder {
     until: Some(NewOrder::UNTIL_CANCELLED),
     ..MARKET
 };
-
-/// A source of bars, one for each step it is woken in, with the close the test sets. If the clock
-/// goes back, a bar has the time of the last one.
-#[derive(Debug)]
-struct Bars {
-    close: Rc<Cell<f64>>,
-    last: Timestamp,
-}
-
-impl Bars {
-    fn new(close: &Rc<Cell<f64>>) -> Self {
-        Self {
-            close: Rc::clone(close),
-            last: Timestamp(0),
-        }
-    }
-}
-
-fn bars_description() -> NodeDescription {
-    NodeDescription {
-        kind: "bars".into(),
-        settings: Vec::new(),
-        settings_version: 0,
-    }
-}
-
-impl Node for Bars {
-    fn inputs(&self) -> Vec<Schema> {
-        Vec::new()
-    }
-
-    fn outputs(&self) -> Vec<Schema> {
-        vec![Schema {
-            columns: vec![
-                ColumnSpec::new("time", ColumnType::Timestamp),
-                ColumnSpec::new("close", ColumnType::F64),
-            ],
-            key: Some(ColumnType::Timestamp),
-            tags: Vec::new(),
-        }]
-    }
-
-    fn update(
-        &mut self,
-        context: &mut Context<'_>,
-        _: &[Input<'_>],
-    ) -> Result<Vec<Vec<Change>>, NodeError> {
-        self.last = self.last.max(context.now());
-        let row = Dataset::new(
-            vec![
-                Column::new("time", ColumnValues::Timestamp(vec![self.last])),
-                Column::new("close", ColumnValues::F64(vec![self.close.get()])),
-            ],
-            Some("time"),
-        );
-        let row = row.map_err(|error| NodeError {
-            message: error.to_string(),
-        })?;
-        Ok(vec![vec![if context.starting_over() {
-            Change::Reset(row)
-        } else {
-            Change::Append(row)
-        }]])
-    }
-}
 
 /// Passes on what it reads.
 #[derive(Debug)]
@@ -164,14 +98,12 @@ impl Market {
         let wall = Rc::new(Cell::new(0));
         let clock = Rc::clone(&wall);
         host.hand_orders.clock = Rc::new(move || clock.get());
-        let wasm = wasm("achart-test-plugin-broker");
-        let manifest = read_manifest(&wasm).unwrap();
-        host.load_plugin(&wasm, &manifest.permissions).unwrap();
+        load_broker(host);
         let close = Rc::new(Cell::new(100.0));
         let bars = host
             .graph_mut()
-            .add_node(Box::new(Bars::new(&close)), bars_description());
-        let broker = add(host, kind);
+            .add_node(Box::new(Bars::new(&close)), native("bars"));
+        let broker = add_broker(host, kind);
         let graph = host.graph_mut();
         graph.connect(bars.output(0), broker.input(0)).unwrap();
         Self {
@@ -198,7 +130,7 @@ pub(crate) fn rebuild_bars(
 ) {
     let next = NodeDescription {
         settings,
-        ..bars_description()
+        ..native("bars")
     };
     let close = Rc::clone(close);
     let mut build = move |_: &NodeDescription| {
@@ -239,10 +171,7 @@ impl Desk {
 
     /// Puts a [`Relay`] between the bars and the broker.
     fn relay(&mut self) {
-        let description = NodeDescription {
-            kind: "relay".into(),
-            ..bars_description()
-        };
+        let description = native("relay");
         let (bars, broker) = (self.bars.output(0), self.broker.input(0));
         let graph = self.host.graph_mut();
         let relay = graph.add_node(Box::new(Relay), description);
@@ -255,10 +184,7 @@ impl Desk {
 
     /// Connects a [`Strategy`] that buys at `limit`, or at the market, whenever it is woken.
     fn strategy(&mut self, limit: Option<f64>) -> NodeId {
-        let description = NodeDescription {
-            kind: "strategy".into(),
-            ..bars_description()
-        };
+        let description = native("strategy");
         let graph = self.host.graph_mut();
         let strategy = graph.add_node(Box::new(Strategy { limit }), description);
         graph
@@ -274,7 +200,7 @@ impl Desk {
     fn feed_anew(&mut self, to: InputPort) {
         let bars = Box::new(Bars::new(&self.close));
         let graph = self.host.graph_mut();
-        self.bars = graph.add_node(bars, bars_description());
+        self.bars = graph.add_node(bars, native("bars"));
         graph.disconnect(to).unwrap();
         graph.connect(self.bars.output(0), to).unwrap();
     }
@@ -376,17 +302,6 @@ impl Desk {
         let times = times(rows, "time").unwrap();
         times.iter().map(|time| time.0).collect()
     }
-}
-
-/// Adds a node of the test broker plugin of `kind`.
-pub(crate) fn add(host: &mut Host, kind: &str) -> NodeId {
-    let settings = Settings::new().with("kind", kind);
-    host.add_node(
-        "test.broker",
-        settings.encode().unwrap(),
-        YourDefaults::none(),
-    )
-    .unwrap()
 }
 
 /// The test broker of `kind` for `market`, a setting it ignores.
@@ -734,19 +649,13 @@ impl Node for Circle {
 #[test]
 fn a_broker_that_feeds_its_own_bars_has_an_end_to_what_it_is_bound_to() {
     let mut desk = Desk::new("hand-circle", "paper");
-    let description = NodeDescription {
-        kind: "circle".into(),
-        ..bars_description()
-    };
+    let description = native("circle");
     let (bars, broker) = (desk.bars, desk.broker);
     let graph = desk.host.graph_mut();
     let circle = graph.add_node(Box::new(Circle), description);
     graph.disconnect(broker.input(0)).unwrap();
     graph.connect(bars.output(0), circle.input(0)).unwrap();
-    let relay = NodeDescription {
-        kind: "relay".into(),
-        ..bars_description()
-    };
+    let relay = native("relay");
     let relay = graph.add_node(Box::new(Relay), relay);
     graph.connect(circle.output(0), relay.input(0)).unwrap();
     graph.connect(relay.output(0), broker.input(0)).unwrap();
@@ -758,7 +667,7 @@ fn a_broker_that_feeds_its_own_bars_has_an_end_to_what_it_is_bound_to() {
         .unwrap();
     let before = Origin::of(graph, broker).unwrap();
     // The way round leads back to the broker, whose inputs for orders still don't count.
-    let strategy = add(&mut desk.host, "forger");
+    let strategy = add_broker(&mut desk.host, "forger");
     let graph = desk.host.graph_mut();
     graph.connect(strategy.output(0), broker.input(1)).unwrap();
     assert_eq!(Origin::of(graph, broker), Some(before));
@@ -1304,7 +1213,7 @@ fn only_a_node_of_the_hosts_kind_on_a_forward_wire_feeds_a_broker() {
     let bars = || Box::new(Bars::new(&Rc::default()));
     let relay = |kind: &str| NodeDescription {
         kind: kind.into(),
-        ..bars_description()
+        ..native("bars")
     };
     let to = graph.add_node(Box::new(Relay), relay("relay"));
     let input = to.input(0);
@@ -1312,7 +1221,7 @@ fn only_a_node_of_the_hosts_kind_on_a_forward_wire_feeds_a_broker() {
         feeding_node(&graph, input),
         Err(HandOrderError::NotConnected)
     );
-    let other = graph.add_node(bars(), bars_description());
+    let other = graph.add_node(bars(), native("bars"));
     graph.connect(other.output(0), input).unwrap();
     assert_eq!(feeding_node(&graph, input), Err(HandOrderError::InputTaken));
     graph.disconnect(input).unwrap();
@@ -1696,7 +1605,7 @@ fn an_order_with_a_stop_price_protects_what_it_trades_against() {
 #[test]
 fn two_brokers_with_orders_of_the_same_name_are_kept_apart() {
     let mut desk = Desk::new("hand-two-brokers", "paper");
-    let quiet = add(&mut desk.host, "mute");
+    let quiet = add_broker(&mut desk.host, "mute");
     let bars = desk.bars.output(0);
     let graph = desk.host.graph_mut();
     graph.connect(bars, quiet.input(0)).unwrap();
@@ -1893,7 +1802,7 @@ fn a_stop_price_may_protect_what_a_close_leaves() {
 fn a_position_the_broker_doesnt_tell_isnt_closed() {
     let mut desk = Desk::new("hand-close-untold", "paper");
     let told = BrokerPorts::of(desk.host.graph(), desk.broker).unwrap();
-    let quiet = add(&mut desk.host, "paper");
+    let quiet = add_broker(&mut desk.host, "paper");
     let read = |positions| BrokerPorts { positions, ..told }.position(desk.host.graph());
     assert_eq!(read(told.positions), Ok(0.0));
     let not_told = Err(HandOrderError::PositionNotTold);
@@ -2018,7 +1927,7 @@ fn an_order_waits_out_a_step_in_which_the_broker_starts_over() {
     type Edit = fn(&mut Desk);
     let edits: [(&str, Edit); 5] = [
         ("a strategy connected", |desk| {
-            let strategy = add(&mut desk.host, "forger");
+            let strategy = add_broker(&mut desk.host, "forger");
             let input = desk.broker.input(1);
             desk.host
                 .graph_mut()
@@ -2026,7 +1935,7 @@ fn an_order_waits_out_a_step_in_which_the_broker_starts_over() {
                 .unwrap();
         }),
         ("an undo of that", |desk| {
-            let strategy = add(&mut desk.host, "forger");
+            let strategy = add_broker(&mut desk.host, "forger");
             let input = desk.broker.input(1);
             desk.host
                 .graph_mut()
@@ -2282,7 +2191,7 @@ fn one_undo_takes_back_the_broker_and_the_hosts_node() {
     desk.host
         .graph_mut()
         .begin_group_with_label("Paper account");
-    let broker = add(&mut desk.host, "paper");
+    let broker = add_broker(&mut desk.host, "paper");
     let bars = desk.bars.output(0);
     let graph = desk.host.graph_mut();
     graph.connect(bars, broker.input(0)).unwrap();
@@ -2350,7 +2259,7 @@ fn removing_the_broker_takes_the_hosts_node_along_and_ends_what_waits() {
 fn a_node_that_feeds_a_second_reader_sends_nothing() {
     let mut desk = Desk::new("hand-second-reader", "paper");
     let request = desk.ask(HandOrder::Place(MARKET)).unwrap();
-    let spy = add(&mut desk.host, "forger");
+    let spy = add_broker(&mut desk.host, "forger");
     let wires = desk.host.graph().connections(desk.broker);
     let hand = wires.iter().find(|wire| wire.to == desk.broker.input(2));
     let from = hand.unwrap().from;
@@ -2382,7 +2291,7 @@ fn missing_tag(wired: Result<(), ConnectError>) -> String {
 #[test]
 fn no_plugin_can_feed_a_brokers_orders_by_hand() {
     let mut desk = Desk::without_node("hand-forged", "paper");
-    let forger = add(&mut desk.host, "forger");
+    let forger = add_broker(&mut desk.host, "forger");
     let input = desk.broker.input(2);
     let graph = desk.host.graph_mut();
     let tags = &graph.outputs(forger).unwrap()[0].tags;
@@ -2415,7 +2324,7 @@ fn no_plugin_can_feed_a_brokers_orders_by_hand() {
 #[test]
 fn what_a_plugin_sends_counts_as_a_strategys_order_only() {
     let mut desk = Desk::new("hand-hostile", "paper");
-    let forger = add(&mut desk.host, "forger");
+    let forger = add_broker(&mut desk.host, "forger");
     let graph = desk.host.graph_mut();
     graph
         .connect(forger.output(0), desk.broker.input(1))
@@ -2432,8 +2341,8 @@ fn what_a_plugin_sends_counts_as_a_strategys_order_only() {
 
 /// A strategy that buys one in each step in which it is woken: at `limit`, or at the market.
 #[derive(Debug)]
-struct Strategy {
-    limit: Option<f64>,
+pub(crate) struct Strategy {
+    pub(crate) limit: Option<f64>,
 }
 
 impl Node for Strategy {
@@ -2521,7 +2430,7 @@ fn a_strategys_order_is_cancelled_by_hand_and_the_users_of_that_time_stays() {
 #[test]
 fn a_live_broker_gets_no_order_and_no_node_for_paper() {
     let mut desk = Desk::without_node("hand-live", "paper");
-    let live = add(&mut desk.host, "live");
+    let live = add_broker(&mut desk.host, "live");
     let bars = desk.bars.output(0);
     let graph = desk.host.graph_mut();
     graph.connect(bars, live.input(0)).unwrap();
@@ -2546,7 +2455,7 @@ fn a_node_that_is_no_broker_takes_no_orders() {
         desk.host.connect_hand_orders(bars),
         Err(HandOrderError::TakesNone)
     );
-    let forger = add(&mut desk.host, "forger");
+    let forger = add_broker(&mut desk.host, "forger");
     desk.host.connect_hand_orders(forger).unwrap();
     assert_eq!(
         desk.host.order_by_hand(forger, HandOrder::Place(MARKET)),
@@ -2578,7 +2487,7 @@ fn a_workspace_opened_again_forgets_the_orders_and_takes_new_ones() {
     desk.bars = desk
         .host
         .graph_mut()
-        .add_node(Box::new(Bars::new(&close)), bars_description());
+        .add_node(Box::new(Bars::new(&close)), native("bars"));
     let (from, to) = (desk.bars.output(0), desk.broker.input(0));
     desk.host.graph_mut().connect(from, to).unwrap();
     assert_eq!(
