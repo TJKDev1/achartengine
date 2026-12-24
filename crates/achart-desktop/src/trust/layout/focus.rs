@@ -75,3 +75,6 @@ impl Panel<'_> {
         Some(scroll.min(max_scroll).max(0.0))
     }
 }
+
+#[cfg(test)]
+mod tests;
