@@ -117,7 +117,10 @@ pub enum ShellCall<'a> {
         /// The symbol, 1 to [`MAX_SYMBOL_BYTES`] bytes.
         symbol: &'a str,
     },
-    /// Sets a chart's timeframe.
+    /// Loads a chart's source in another timeframe and names the chart by it, in one undo step.
+    /// The host refuses a timeframe that isn't among the
+    /// [`timeframes`](super::ChartSource::timeframes) of the chart's source. If the source lists
+    /// none, the host changes nothing and leaves the call to the app.
     SetTimeframe {
         /// The chart.
         chart: ChartId,

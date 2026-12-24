@@ -1,6 +1,6 @@
 # 0064: A shell arranges each window, and the host keeps the content and the trust marks
 
-- Status: accepted, amended by [ADR 0098](0098-nodes-own-nodes.md) (the app hears of panels that open and close), #306 (the layouts of the messages and calls, which events act, and what the host and app refuse), [ADR 0074](0074-developer-control-channel.md) (the title bar shows a `Dev` mark while the developer control channel is open, and no shell host call acts during a command the channel runs), [ADR 0075](0075-command-palette.md) (the host draws the command palette, and the shell opens it with call 33), #593 (a Charts item says where the charts' legends start), [ADR 0078](0078-toggle-command-state.md) (Installed says whether each toggle is on), [ADR 0065](0065-series-plugins.md)'s amendment for #688 (call 36 sets a chart's type), #684 to #689 (what the shell's chrome needs from the host: chord labels, the tool plugins and the active tool, the time zone, the readout's parts, and each chart's source with its connection state, which a source reports with host call 38) and #722 (the readout's change is since the previous session's close or a day before, and says which), #736 (call 39 selects or clears a drawing tool), [ADR 0102](0102-quotes-from-a-source.md) (a source's quotes instance reports its connection with host call 38 too), and #843 (a late View is logged, and only a hung one fails the shell)
+- Status: accepted, amended by [ADR 0098](0098-nodes-own-nodes.md) (the app hears of panels that open and close), #306 (the layouts of the messages and calls, which events act, and what the host and app refuse), [ADR 0074](0074-developer-control-channel.md) (the title bar shows a `Dev` mark while the developer control channel is open, and no shell host call acts during a command the channel runs), [ADR 0075](0075-command-palette.md) (the host draws the command palette, and the shell opens it with call 33), #593 (a Charts item says where the charts' legends start), [ADR 0078](0078-toggle-command-state.md) (Installed says whether each toggle is on), [ADR 0065](0065-series-plugins.md)'s amendment for #688 (call 36 sets a chart's type), #684 to #689 (what the shell's chrome needs from the host: chord labels, the tool plugins and the active tool, the time zone, the readout's parts, and each chart's source with its connection state, which a source reports with host call 38) and #722 (the readout's change is since the previous session's close or a day before, and says which), #736 (call 39 selects or clears a drawing tool), [ADR 0102](0102-quotes-from-a-source.md) (a source's quotes instance reports its connection with host call 38 too), #843 (a late View is logged, and only a hung one fails the shell) and #1050 (Set timeframe loads the chart's source, and View lists the timeframes the source comes in)
 - Date: 2026-12-12
 - Issue: #269
 - Depends on: #267 ([ADR 0062](0062-layered-settings-presets-and-sharing.md), PR #312)
@@ -229,7 +229,7 @@ lets it change nothing. Each call is answered at once with the value form of ADR
 | Remove chart | 24 | removes a chart from its layout |
 | Move chart | 25 | moves a chart to another window (ADR 0058's `move_chart`) |
 | Set symbol | 26 | sets a chart's symbol, and its link group's |
-| Set timeframe | 27 | sets a chart's timeframe |
+| Set timeframe | 27 | loads a chart's source in another timeframe and names the chart by it (#1050) |
 | Set link group | 28 | puts a chart in a link group, or none |
 | Run command | 29 | runs a command by its id, on a node for a node's menu entry, as if the user had pressed its chord |
 | Open settings | 30 | opens the host's settings form for a target layer and a view |
@@ -544,7 +544,7 @@ the change up. `achart-view`'s `Readout` writes them. The shell no longer gets t
 one string; nothing outside the shell role read it.
 
 **The source and its connection (#685).** A chart in View gains `source: [name: str,
-connection state or nil] or nil`, for the `BTC-PERP Kraken` header and the `Kraken · Connected`
+connection state or nil, timeframes: [str, ...]] or nil` (the timeframes since #1050, below), for the `BTC-PERP Kraken` header and the `Kraken · Connected`
 status bar. The source is the node that the series the readout reads takes its main input
 from, followed up to a node with no forward input, so a chart that shows an SMA of Kraken's
 bars names Kraken. At a node with several inputs the walk takes the lowest-numbered port that
@@ -639,3 +639,34 @@ the log says that the deadline was the cause.
 A shell whose every View is late, but whose calls each end within 2 s, stays the app's shell.
 The user can leave it with the chord the host reserves for the plain window, which the host
 handles between Views.
+
+## Amendment: Set timeframe loads the bars (#1050)
+
+Set timeframe only named the chart. Its source went on loading the bars it had, so every app
+showed a 1h chart called 4h until it loaded the source itself, and a redo could put the wrong
+name back.
+
+**The host loads the source.** On Set timeframe the host sets the timeframe in the own settings
+layer of the chart's source, beside the values that layer has, and names the chart, in one undo
+step. The source is the one View names: the source of the series the readout reads. It is loaded as
+an entry of a catalog is ([ADR 0067](0067-sources-list-what-they-can-load.md)), so a chart that
+shares its source with another gets a copy, and the indicators between the source and the chart
+read the same node as before. Charts of the same link group keep their timeframes, since a group
+shares the symbol. A second source on the chart, such as one it is compared with, keeps its own.
+
+**The source marks the setting.** It is the choice among its input settings that has the alias
+`timeframe` ([ADR 0077](0077-search-terms-for-settings.md)) and whose every value is a timeframe as
+a chart names it, such as `5m`, `4h` or `1M`. That is how achart-app's sources declare theirs
+already, so none has to change. A source with two such settings marks none. A field of its own in
+the schema would let the SDK refuse a value like `60` at compile time, and every source would have
+to be built again to get what the alias gives it now.
+
+**A timeframe the source lacks is refused** as Malformed, before anything changes. View lists the
+ones it has, as `timeframes`, in the order of the setting's options, so a shell can offer only
+those. If a value for the chart's symbol or timeframe overrides the setting, the host refuses the
+call too, as it does for an entry.
+
+**Anything else goes to the app.** A chart with no source, or whose source marks no such setting,
+has an empty list. The host then answers Done, changes nothing, and tells the app with
+`ShellEffect::SetTimeframe`, since only the app knows what the chart should load. The chart keeps
+the name that its bars have.

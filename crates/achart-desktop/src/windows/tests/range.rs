@@ -218,9 +218,7 @@ fn an_undo_of_a_new_timeframe_starts_over_and_one_taken_back_doesnt() {
     let mut app = starting_on_latest("range-relabel-undo");
     let key = app.open(None);
     let chart = app.first(key);
-    app.windows
-        .set_timeframe(&mut app.host, key, chart, "1m")
-        .unwrap();
+    app.relabel(chart, Relabel::Timeframe, "1m");
     app.windows.set_range(key, chart, fixed()).unwrap();
     app.draw(key, ONE);
 

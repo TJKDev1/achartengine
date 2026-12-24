@@ -27,7 +27,8 @@ use crate::shell::ShellChoice;
 use crate::windows::panels::{panel_closed_effect, pixels};
 use crate::windows::{NewChart, SymbolChanged, WindowError, WindowKey, Windows};
 use crate::{
-    ChartTypeError, DesktopError, Host, LayerTarget, StackError, Subject, TargetScope, Variant,
+    ChartTypeError, DesktopError, Host, LayerTarget, OpenedEntry, StackError, Subject, TargetScope,
+    TimeframeSet, Variant,
 };
 
 /// Something the app should act on — recorded by a shell's host calls, by the plain window's
@@ -79,7 +80,7 @@ pub enum ShellEffect {
     },
     /// The shell changed a chart's symbol (`SetSymbol`), including each chart linked to it.
     SymbolChanged(SymbolChanged),
-    /// The shell changed a chart's timeframe (`SetTimeframe`).
+    /// The shell changed a chart's timeframe (`SetTimeframe`), and the chart's source loads it.
     TimeframeChanged {
         /// The window the chart is in.
         window: WindowKey,
@@ -87,6 +88,20 @@ pub enum ShellEffect {
         chart: ChartId,
         /// Its timeframe before the change.
         old: String,
+        /// The source that loads the new one, and the wires that no longer fit.
+        opened: OpenedEntry,
+    },
+    /// The shell asked for another timeframe (`SetTimeframe`) on a chart with no source, or with
+    /// one whose settings don't mark the one that picks it ([`TimeframeSet::LeftToApp`]). Nothing
+    /// changed: an app that knows how loads the timeframe and names the chart with
+    /// [`Host::set_chart_timeframe`], in one undo group.
+    SetTimeframe {
+        /// The window the chart is in.
+        window: WindowKey,
+        /// The chart.
+        chart: ChartId,
+        /// The timeframe the shell asked for.
+        timeframe: String,
     },
     /// The shell ran one of the app's own commands (`RunCommand` with `plugin: None`).
     RunCommand {
@@ -478,17 +493,30 @@ fn set_timeframe_call(
     chart: ChartId,
     timeframe: &str,
 ) -> Result<ShellCallAnswer, HostError> {
-    let key = existing_chart_window(windows, chart)?;
-    if let Some(old) = windows
-        .set_timeframe(host, key, chart, timeframe)
-        .map_err(|error| window_error(&error))?
-    {
-        windows.effects.push(ShellEffect::TimeframeChanged {
-            window: key,
+    let window = existing_chart_window(windows, chart)?;
+    let set = windows
+        .set_timeframe(host, window, chart, timeframe)
+        .map_err(|error| window_error(&error))?;
+    let effect = match set {
+        TimeframeSet::Unchanged => return Ok(ShellCallAnswer::Done),
+        TimeframeSet::Loaded { old, opened } => ShellEffect::TimeframeChanged {
+            window,
             chart,
             old,
-        });
-    }
+            opened,
+        },
+        TimeframeSet::LeftToApp => ShellEffect::SetTimeframe {
+            window,
+            chart,
+            timeframe: timeframe.to_owned(),
+        },
+        TimeframeSet::NotOffered => {
+            return Err(malformed(format!(
+                "the source of {chart} doesn't come in {timeframe}"
+            )));
+        }
+    };
+    windows.effects.push(effect);
     Ok(ShellCallAnswer::Done)
 }
 
@@ -845,9 +873,10 @@ fn window_error(error: &WindowError) -> HostError {
         | WindowError::SameWindow(_)
         | WindowError::Layout(_)
         | WindowError::NoSuchPanel(_) => malformed(error.to_string()),
-        WindowError::Saved(_) | WindowError::Edit(_) | WindowError::Unwritable(_) => {
-            failed(error.to_string())
-        }
+        WindowError::Saved(_)
+        | WindowError::Edit(_)
+        | WindowError::Source(_)
+        | WindowError::Unwritable(_) => failed(error.to_string()),
     }
 }
 

@@ -61,7 +61,8 @@ use series::SeriesKind;
 pub use settings_stack::{
     AddToChart, AddToChartError, AddedToChart, ChartReset, DefaultsError, EntryError,
     FormWithoutNode, LayerTarget, LoadUpgrade, Narrower, OpenEntry, OpenedEntry, PaneChoice,
-    PluginForm, PreferencesUndoError, StackError, Subject, TargetScope, Variant, YourDefaults,
+    PluginForm, PreferencesUndoError, StackError, Subject, TargetScope, TimeframeSet, Variant,
+    YourDefaults,
 };
 
 /// The fuel each request to a plugin gets: its budget of WebAssembly instructions. It is ten

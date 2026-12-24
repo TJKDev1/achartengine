@@ -1,6 +1,7 @@
 # 0077: Settings fields carry aliases and keywords, as commands do
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0064](0064-shell-role.md)'s amendment for #1050 (the alias `timeframe`
+  marks the setting that picks a source's timeframe)
 - Date: 2026-12-19
 - Issue: #510
 - Amends: [ADR 0062](0062-layered-settings-presets-and-sharing.md) (a field may carry search
@@ -68,7 +69,8 @@ is checked against the field as before.
 **Language.** Terms are in the language of the field's label. Labels aren't localised yet; when
 a record localises them, it localises the terms with them. The palette lowercases terms as it
 lowercases titles. A bare query matches a keyword in full, by prefix or as a substring, never
-fuzzily.
+fuzzily. The alias `timeframe` on a source's setting also tells the host what the setting is
+(ADR 0064), so a localised schema keeps that alias as declared.
 
 ## Consequences
 

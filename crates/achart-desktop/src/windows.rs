@@ -46,7 +46,7 @@ use winit::dpi::LogicalSize;
 
 use crate::keymap::{PrimaryModifier, ReservedAction, ReservedChords};
 use crate::theme::saved::ThemeLayer;
-use crate::{DesktopError, Host, StackError, Subject, ThemeStack};
+use crate::{DesktopError, EntryError, Host, StackError, Subject, ThemeStack, TimeframeSet};
 
 const DIVIDER_STROKE: Stroke = Stroke {
     color: Paint::Token(ColorToken::Border),
@@ -136,6 +136,8 @@ pub enum WindowError {
     Saved(WindowsError),
     /// The host refused the graph's edit of a window or a chart.
     Edit(StackError),
+    /// The host couldn't load the chart's source in another timeframe.
+    Source(Box<EntryError>),
     /// The window has no panel with this node.
     NoSuchPanel(NodeId),
     /// The graph's theme layer for this window or chart is from a newer version or doesn't
@@ -153,6 +155,7 @@ impl fmt::Display for WindowError {
             Self::Layout(error) => write!(f, "{error}"),
             Self::Saved(error) => write!(f, "{error}"),
             Self::Edit(error) => write!(f, "{error}"),
+            Self::Source(error) => write!(f, "{error}"),
             Self::NoSuchPanel(node) => write!(f, "the window has no panel with {node}"),
             Self::Unwritable(scope) => write!(
                 f,
@@ -169,6 +172,7 @@ impl std::error::Error for WindowError {
             Self::Layout(error) => Some(error),
             Self::Saved(error) => Some(error),
             Self::Edit(error) => Some(error),
+            Self::Source(error) => Some(error.as_ref()),
             Self::NoSuchWindow(_)
             | Self::SameWindow(_)
             | Self::NoSuchPanel(_)
@@ -1461,35 +1465,36 @@ impl Windows {
         self.starting_range = range;
     }
 
-    /// Sets the timeframe of the chart `chart` in the window `key` through the host
-    /// ([`Host::set_chart_timeframe`]), in one undo group, and returns its previous timeframe if
-    /// it changed. The next draw or input may move the chart to the
-    /// [starting range](Self::set_starting_range).
+    /// Loads the source of the chart `chart` in the window `key` in `timeframe` and names the
+    /// chart by it, in one undo group (ADR 0064). The source is the one the View names: the one
+    /// the first series of the chart's first pane reads. Other sources on the chart stay as they
+    /// are. If another chart draws the source, this one gets a copy of it. The next draw or input
+    /// may move the chart to the [starting range](Self::set_starting_range).
+    ///
+    /// The source marks the setting that picks its timeframe
+    /// ([`SettingsSchema::timeframe_field`](achart_abi::settings_schema::SettingsSchema::timeframe_field)).
+    /// With none, this changes nothing and returns [`TimeframeSet::LeftToApp`].
     ///
     /// # Errors
     ///
     /// [`WindowError::NoSuchWindow`] if the window isn't open, [`WindowError::Layout`] if it has
-    /// no such chart, and [`WindowError::Edit`] if the host refuses the timeframe change.
+    /// no such chart, and [`WindowError::Source`] if the source can't load the timeframe, as when
+    /// a value for the chart's symbol overrides it.
     pub fn set_timeframe(
         &mut self,
         host: &mut Host,
         key: WindowKey,
         chart: ChartId,
         timeframe: &str,
-    ) -> Result<Option<String>, WindowError> {
+    ) -> Result<TimeframeSet, WindowError> {
         let window = self.open.get(&key).ok_or(WindowError::NoSuchWindow(key))?;
-        if window.chart(chart).is_none() {
-            return Err(ChartLayoutError::NoSuchChart(chart).into());
-        }
-        let old = host
-            .graph()
+        let shown = window
             .chart(chart)
-            .map(|state| state.timeframe.clone());
-        if old.as_deref() == Some(timeframe) {
-            return Ok(None);
-        }
-        host.set_chart_timeframe(chart, timeframe.to_owned())?;
-        Ok(old)
+            .ok_or(ChartLayoutError::NoSuchChart(chart))?;
+        let pane = shown.panes.panes().first();
+        let source = pane.and_then(|pane| host.source_node(chart, pane.id));
+        host.load_timeframe(chart, source, timeframe)
+            .map_err(|error| WindowError::Source(Box::new(error)))
     }
 
     /// Puts the chart `chart` of the window `key` in `group`, or removes it from its link group

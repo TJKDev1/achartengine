@@ -416,6 +416,7 @@ fn window_view() -> WindowView {
             source: Some(ChartSource {
                 name: "Kraken".into(),
                 connection: Some(ConnectionState::Connected),
+                timeframes: vec!["1m".into(), "1h".into()],
             }),
         }],
         panels: vec![WindowPanel {

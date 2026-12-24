@@ -691,6 +691,11 @@ impl StaticField {
 
     /// Sets other names search matches as this field's label: at most 4, each 1 to 32 bytes
     /// (ADR 0077).
+    ///
+    /// On a source, the alias `timeframe` also marks the choice that picks its timeframe, such as
+    /// an `interval`. If each value is a timeframe as a chart names it (a count, then `t` for
+    /// ticks, `s`, `m`, `h`, `d` or `w`, or `M` for months), the host sets it when the user picks
+    /// a timeframe for the chart, and the chart's shell offers the choices (ADR 0064).
     #[must_use]
     pub const fn with_aliases(mut self, aliases: &'static [&'static str]) -> Self {
         self.aliases = aliases;

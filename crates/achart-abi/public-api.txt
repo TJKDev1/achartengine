@@ -396,6 +396,7 @@ pub achart_abi::catalog::Timeframe::settings: achart_core::settings::Settings
 pub achart_abi::catalog::Timeframe::unit: achart_abi::catalog::TimeUnit
 impl achart_abi::catalog::Timeframe
 pub fn achart_abi::catalog::Timeframe::chart_timeframe(&self) -> alloc::string::String
+pub fn achart_abi::catalog::Timeframe::read_chart_timeframe(&str) -> core::option::Option<(u32, achart_abi::catalog::TimeUnit)>
 impl core::clone::Clone for achart_abi::catalog::Timeframe
 pub fn achart_abi::catalog::Timeframe::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_abi::catalog::Timeframe
@@ -2411,6 +2412,8 @@ pub fn achart_abi::settings_schema::SettingsSchema::defaults(&self) -> achart_co
 pub fn achart_abi::settings_schema::SettingsSchema::field(&self, &str) -> core::option::Option<&achart_abi::settings_schema::Field>
 pub fn achart_abi::settings_schema::SettingsSchema::fields(&self) -> impl core::iter::traits::iterator::Iterator<Item = &achart_abi::settings_schema::Field>
 pub fn achart_abi::settings_schema::SettingsSchema::fill_defaults(&self, achart_core::settings::Settings) -> achart_core::settings::Settings
+pub fn achart_abi::settings_schema::SettingsSchema::timeframe_field(&self) -> core::option::Option<&achart_abi::settings_schema::Field>
+pub fn achart_abi::settings_schema::SettingsSchema::timeframes(&self) -> impl core::iter::traits::iterator::Iterator<Item = &str>
 pub fn achart_abi::settings_schema::SettingsSchema::unknown<'a>(&self, &'a achart_core::settings::Settings) -> impl core::iter::traits::iterator::Iterator<Item = &'a str>
 impl achart_abi::settings_schema::SettingsSchema
 pub fn achart_abi::settings_schema::SettingsSchema::decode(&[u8], achart_abi::settings_schema::StyleGroups) -> core::result::Result<Self, achart_abi::DecodeError>
@@ -2500,6 +2503,7 @@ pub const achart_abi::settings_schema::MAX_OPTIONS: usize
 pub const achart_abi::settings_schema::MAX_PRESETS: usize
 pub const achart_abi::settings_schema::MAX_STEPS: usize
 pub const achart_abi::settings_schema::SECTION: &str
+pub const achart_abi::settings_schema::TIMEFRAME_ALIAS: &str
 pub trait achart_abi::settings_schema::ToSchema
 pub fn achart_abi::settings_schema::ToSchema::to_schema(self) -> achart_abi::settings_schema::SettingsSchema
 impl achart_abi::settings_schema::ToSchema for achart_core::settings::schema::StaticSettingsSchema
@@ -2781,6 +2785,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_abi::shell::ShellResponse
 pub struct achart_abi::shell::ChartSource
 pub achart_abi::shell::ChartSource::connection: core::option::Option<achart_abi::ConnectionState>
 pub achart_abi::shell::ChartSource::name: alloc::string::String
+pub achart_abi::shell::ChartSource::timeframes: alloc::vec::Vec<alloc::string::String>
 impl core::clone::Clone for achart_abi::shell::ChartSource
 pub fn achart_abi::shell::ChartSource::clone(&self) -> Self
 impl core::cmp::Eq for achart_abi::shell::ChartSource
@@ -3843,6 +3848,8 @@ pub fn achart_abi::settings_schema::SettingsSchema::defaults(&self) -> achart_co
 pub fn achart_abi::settings_schema::SettingsSchema::field(&self, &str) -> core::option::Option<&achart_abi::settings_schema::Field>
 pub fn achart_abi::settings_schema::SettingsSchema::fields(&self) -> impl core::iter::traits::iterator::Iterator<Item = &achart_abi::settings_schema::Field>
 pub fn achart_abi::settings_schema::SettingsSchema::fill_defaults(&self, achart_core::settings::Settings) -> achart_core::settings::Settings
+pub fn achart_abi::settings_schema::SettingsSchema::timeframe_field(&self) -> core::option::Option<&achart_abi::settings_schema::Field>
+pub fn achart_abi::settings_schema::SettingsSchema::timeframes(&self) -> impl core::iter::traits::iterator::Iterator<Item = &str>
 pub fn achart_abi::settings_schema::SettingsSchema::unknown<'a>(&self, &'a achart_core::settings::Settings) -> impl core::iter::traits::iterator::Iterator<Item = &'a str>
 impl achart_abi::settings_schema::SettingsSchema
 pub fn achart_abi::settings_schema::SettingsSchema::decode(&[u8], achart_abi::settings_schema::StyleGroups) -> core::result::Result<Self, achart_abi::DecodeError>

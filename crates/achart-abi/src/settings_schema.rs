@@ -106,6 +106,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
+use crate::catalog::Timeframe;
 use crate::{Setting, Settings};
 
 pub use declare::{
@@ -121,6 +122,10 @@ pub use migration::{OutOfRange, Rename, Step, Transform, ValuePair, same_setting
 
 /// The name of the custom section that holds the settings schema.
 pub const SECTION: &str = "achart.settings";
+
+/// The alias by which a source marks the setting that picks its timeframe, such as an
+/// `interval` ([`SettingsSchema::timeframe_field`]).
+pub const TIMEFRAME_ALIAS: &str = "timeframe";
 
 // The tags of `FieldKind`'s variants.
 const INT: u64 = 0;
@@ -334,6 +339,38 @@ impl SettingsSchema {
         self.fields().find(|field| field.name == name)
     }
 
+    /// The setting that picks the timeframe a source loads, if the schema marks one: the choice in
+    /// an input group that has the alias [`TIMEFRAME_ALIAS`] and whose every value is a timeframe
+    /// as a chart names it, such as `5m` or `4h` ([`Timeframe::chart_timeframe`]). `None` if there
+    /// are several, since nothing says which one a chart's timeframe is.
+    ///
+    /// The host sets it when a shell sets the timeframe of a chart that shows the source
+    /// (ADR 0064).
+    ///
+    /// [`Timeframe::chart_timeframe`]: crate::catalog::Timeframe::chart_timeframe
+    #[must_use]
+    pub fn timeframe_field(&self) -> Option<&Field> {
+        let inputs = self
+            .groups
+            .iter()
+            .filter(|group| group.role == GroupRole::Inputs);
+        let mut marked = inputs
+            .flat_map(|group| &group.fields)
+            .filter(|field| field.picks_timeframe());
+        let field = marked.next()?;
+        marked.next().is_none().then_some(field)
+    }
+
+    /// The timeframes a source can load, as a chart names them, in the order of its
+    /// [`timeframe_field`](Self::timeframe_field)'s options. None if it marks no such setting.
+    pub fn timeframes(&self) -> impl Iterator<Item = &str> {
+        let options = match self.timeframe_field().map(|field| &field.kind) {
+            Some(FieldKind::Choice { options, .. }) => options.as_slice(),
+            _ => &[],
+        };
+        options.iter().map(|option| option.value.as_str())
+    }
+
     /// Every setting at its default, which is what "reset to defaults" gives.
     #[must_use]
     pub fn defaults(&self) -> Settings {
@@ -427,6 +464,18 @@ impl Default for SettingsSchema {
 }
 
 impl Field {
+    /// Whether this is a choice marked as a source's timeframe, with timeframes to choose from
+    /// ([`SettingsSchema::timeframe_field`]).
+    fn picks_timeframe(&self) -> bool {
+        let FieldKind::Choice { options, .. } = &self.kind else {
+            return false;
+        };
+        self.aliases.iter().any(|alias| alias == TIMEFRAME_ALIAS)
+            && options
+                .iter()
+                .all(|option| Timeframe::read_chart_timeframe(&option.value).is_some())
+    }
+
     /// The setting's default value.
     #[must_use]
     pub fn default_value(&self) -> Setting {

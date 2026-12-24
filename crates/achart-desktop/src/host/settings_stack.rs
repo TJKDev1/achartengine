@@ -707,8 +707,10 @@ impl Host {
         })
     }
 
-    /// Shows `timeframe` on `chart`, as [`set_chart_symbol`](Self::set_chart_symbol) shows a
-    /// symbol.
+    /// Names `chart` by `timeframe`, as [`set_chart_symbol`](Self::set_chart_symbol) shows a
+    /// symbol. Its source keeps the bars it has: [`Windows::set_timeframe`] loads others.
+    ///
+    /// [`Windows::set_timeframe`]: crate::Windows::set_timeframe
     ///
     /// # Errors
     ///
@@ -1707,7 +1709,7 @@ mod without_node;
 
 pub use chart_add::{AddToChart, AddToChartError, AddedToChart, PaneChoice};
 pub use defaults::{DefaultsError, PreferencesUndoError};
-pub use entry::{EntryError, OpenEntry, OpenedEntry, YourDefaults};
+pub use entry::{EntryError, OpenEntry, OpenedEntry, TimeframeSet, YourDefaults};
 pub use opening::LoadUpgrade;
 pub use reset::ChartReset;
 pub use without_node::{FormWithoutNode, Narrower, PluginForm};

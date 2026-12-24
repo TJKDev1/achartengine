@@ -11,7 +11,8 @@ use achart_abi::manifest::{Role, StaticManifest};
 use achart_abi::palette::Scope;
 use achart_abi::panel::Event;
 use achart_abi::settings_schema::{
-    StaticField, StaticGroup, StaticSettingsSchema, encode_static, static_len,
+    self, StaticChoice, StaticField, StaticGroup, StaticSettingsSchema, TIMEFRAME_ALIAS,
+    encode_static, static_len,
 };
 use achart_abi::shell::{
     CommandName, FormView, KeyboardTarget, SettingsTarget, SettingsVariant, ShellCall,
@@ -41,8 +42,8 @@ use crate::host::tests::{f64s, no_settings, wake_and_step, wasm};
 use crate::tests::empty_folder;
 use crate::windows::shell::{act_shell_call, node_number, place_palette};
 use crate::{
-    CommandRef, CommandRun, KeyOverrides, Keymap, LayerTarget, Owner, ShellEffect, Subject,
-    TargetScope, Variant, WindowError, WindowKey,
+    CommandRef, CommandRun, KeyOverrides, Keymap, LayerTarget, OpenedEntry, Owner, ShellEffect,
+    Subject, TargetScope, Variant, WindowError, WindowKey,
 };
 use crate::{Preferences, YourDefaults};
 
@@ -634,8 +635,102 @@ fn tf(app: &App, chart: ChartId) -> &str {
     &app.host.graph().chart(chart).unwrap().timeframe
 }
 
+/// Adds the random walk with a setting that picks its timeframe, `1h` or `4h`, and shows it on
+/// `chart`.
+fn show_timed_walk(app: &mut App, chart: ChartId) -> NodeId {
+    const INTERVALS: &[StaticChoice] = &[
+        StaticChoice {
+            value: "1h",
+            label: "1 hour",
+        },
+        StaticChoice {
+            value: "4h",
+            label: "4 hours",
+        },
+    ];
+    const SETTINGS: StaticSettingsSchema = StaticSettingsSchema::new(&[StaticGroup::inputs(
+        "Walk",
+        &[
+            StaticField::f64("start", "Start", 100.0, 0.01..=1_000.0, 1.0),
+            StaticField::f64("volatility", "Volatility", 0.01, 0.0..=0.99, 0.01),
+            StaticField::choice("interval", "Interval", "1h", INTERVALS)
+                .with_aliases(&[TIMEFRAME_ALIAS]),
+        ],
+    )]);
+    let section = encode_static::<{ static_len(&SETTINGS) }>(&SETTINGS).unwrap();
+    let walk = wasm("achart-test-plugin-random-walk");
+    let walk = with_section(&walk, settings_schema::SECTION, &section).unwrap();
+    let id = app.host.load_plugin(&walk, &[]).unwrap();
+    let owner = Some(GraphOwner::Chart(chart));
+    let node = app
+        .host
+        .add_resolved(&id, owner, YourDefaults::none())
+        .unwrap();
+    show_close(app, chart, node);
+    node
+}
+
 #[test]
-fn set_symbol_timeframe_and_link_group_record_undoable_edits() {
+fn set_timeframe_loads_the_charts_source_and_tells_the_app() {
+    let mut app = App::new("shell-timeframe", false);
+    let (window, chart) = app.chart_window();
+    let source = show_timed_walk(&mut app, chart);
+    let view = app.view(window).charts[0].source.clone().unwrap();
+    assert_eq!(view.timeframes, ["1h", "4h"]);
+    let (_, linked) = app.chart_window();
+    for chart in [chart, linked] {
+        let group = Some(LinkGroup(3));
+        act_done(&mut app, ShellCall::SetLinkGroup { chart, group });
+    }
+    let set = |timeframe| ShellCall::SetTimeframe { chart, timeframe };
+
+    let refused = act(&mut app, set("5m")).unwrap_err();
+    assert_eq!(refused.kind, ErrorKind::Malformed);
+    act_done(&mut app, set("1h"));
+    assert_eq!(app.windows.take_shell_effects(), [], "nothing to load");
+
+    act_done(&mut app, set("4h"));
+    let opened = OpenedEntry {
+        node: source,
+        dropped: Vec::new(),
+    };
+    let changed = ShellEffect::TimeframeChanged {
+        window,
+        chart,
+        old: "1h".into(),
+        opened,
+    };
+    assert_eq!(app.windows.take_shell_effects(), [changed]);
+    assert_eq!((tf(&app, chart), tf(&app, linked)), ("4h", "1h"));
+    let loaded = app.host.graph().description(source).unwrap();
+    let loaded = Settings::decode(&loaded.settings).unwrap();
+    assert_eq!(loaded.str("interval"), Ok("4h"));
+    undo(&mut app);
+    assert_eq!(tf(&app, chart), "1h");
+}
+
+#[test]
+fn a_timeframe_the_engine_cant_load_is_the_apps_to_set() {
+    let mut app = App::new("shell-timeframe-app", false);
+    let (window, chart) = app.chart_window();
+    let before = app.host.graph().revision();
+    let call = ShellCall::SetTimeframe {
+        chart,
+        timeframe: "4h",
+    };
+    act_done(&mut app, call);
+    let asked = ShellEffect::SetTimeframe {
+        window,
+        chart,
+        timeframe: "4h".into(),
+    };
+    assert_eq!(app.windows.take_shell_effects(), [asked]);
+    assert_eq!(tf(&app, chart), "1h", "it keeps the name of its bars");
+    assert_eq!(app.host.graph().revision(), before);
+}
+
+#[test]
+fn set_symbol_and_link_group_record_undoable_edits() {
     let mut app = App::new("shell-chart-props", false);
     let (w1, c1) = app.chart_window();
     let (w2, c2) = app.chart_window();
@@ -651,20 +746,7 @@ fn set_symbol_timeframe_and_link_group_record_undoable_edits() {
         },
     );
     assert_eq!((sym(&app, c1), sym(&app, c2)), ("ADA", "ADA"));
-    let set_4h = ShellCall::SetTimeframe {
-        chart: c1,
-        timeframe: "4h",
-    };
-    act_done(&mut app, set_4h);
-    assert_eq!(tf(&app, c1), "4h");
-    let effects = app.windows.take_shell_effects();
-    assert!(
-        effects
-            .iter()
-            .any(|e| matches!(e, ShellEffect::TimeframeChanged { old, .. } if old == "1h"))
-    );
     let rev = app.host.graph().revision();
-    act_done(&mut app, set_4h);
     act_done(
         &mut app,
         ShellCall::SetLinkGroup {
@@ -673,8 +755,6 @@ fn set_symbol_timeframe_and_link_group_record_undoable_edits() {
         },
     );
     assert_eq!(app.host.graph().revision(), rev, "no-op edits add no step");
-    undo(&mut app);
-    assert_eq!(tf(&app, c1), "1h");
     undo(&mut app);
     assert_eq!((sym(&app, c1), sym(&app, c2)), ("BTC", "BTC"));
     undo(&mut app);
@@ -1161,12 +1241,7 @@ fn load_schema_cmd_panel(app: &mut App) -> String {
     let schema_bytes = encode_static::<{ static_len(&SCHEMA) }>(&SCHEMA).unwrap();
     let cmd_bytes = CMDS.encode::<{ CMDS.encoded_len() }>().unwrap();
     let patched = with_section(&raw, achart_abi::manifest::SECTION, &manifest_bytes).unwrap();
-    let patched = with_section(
-        &patched,
-        achart_abi::settings_schema::SECTION,
-        &schema_bytes,
-    )
-    .unwrap();
+    let patched = with_section(&patched, settings_schema::SECTION, &schema_bytes).unwrap();
     let patched = with_section(&patched, achart_abi::commands::SECTION, &cmd_bytes).unwrap();
     app.host.load_plugin(&patched, &[]).unwrap()
 }

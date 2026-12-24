@@ -798,3 +798,43 @@ fn a_version_is_compatible_as_a_caret_range_takes_it() {
         );
     }
 }
+
+#[test]
+fn a_chart_timeframe_reads_back_and_nothing_else_does() {
+    for (unit, name) in [
+        (TimeUnit::Ticks, "100t"),
+        (TimeUnit::Seconds, "30s"),
+        (TimeUnit::Minutes, "5m"),
+        (TimeUnit::Hours, "4h"),
+        (TimeUnit::Days, "1d"),
+        (TimeUnit::Weeks, "1w"),
+        (TimeUnit::Months, "1M"),
+    ] {
+        let (count, read) = Timeframe::read_chart_timeframe(name).unwrap();
+        assert_eq!(read, unit, "{name}");
+        let timeframe = Timeframe {
+            count,
+            unit,
+            settings: Settings::new(),
+        };
+        assert_eq!(timeframe.chart_timeframe(), name);
+    }
+    for other in [
+        "",
+        "m",
+        "5",
+        "0m",
+        "05m",
+        "+5m",
+        "-5m",
+        "5 m",
+        "5x",
+        "5D",
+        "m5",
+        "1h30m",
+        "5\u{fc}",
+        "4294967296m",
+    ] {
+        assert_eq!(Timeframe::read_chart_timeframe(other), None, "{other:?}");
+    }
+}

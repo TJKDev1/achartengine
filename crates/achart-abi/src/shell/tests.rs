@@ -130,6 +130,7 @@ fn window_view() -> WindowView {
                 source: Some(ChartSource {
                     name: "Kraken".into(),
                     connection: Some(ConnectionState::Reconnecting),
+                    timeframes: vec!["1m".into(), "4h".into()],
                 }),
             },
             WindowChart {
@@ -141,6 +142,7 @@ fn window_view() -> WindowView {
                 source: Some(ChartSource {
                     name: "achart.csv".into(),
                     connection: None,
+                    timeframes: Vec::new(),
                 }),
             },
         ],
@@ -440,6 +442,7 @@ fn the_view_layout_is_fixed() {
             source: Some(ChartSource {
                 name: "k".into(),
                 connection: Some(ConnectionState::Offline),
+                timeframes: vec!["1d".into()],
             }),
         }],
         panels: vec![WindowPanel {
@@ -461,8 +464,8 @@ fn the_view_layout_is_fixed() {
     expected.extend([0x91, 0x96, 4, 0xa1, b's', 0xa1, b't', 0xc0]);
     // The readout: ["9", ["-1", nil, down, session close]].
     expected.extend([0x92, 0xa1, b'9', 0x94, 0xa2, b'-', b'1', 0xc0, 1, 1]);
-    // The source: ["k", offline].
-    expected.extend([0x92, 0xa1, b'k', 3]);
+    // The source: ["k", offline, ["1d"]].
+    expected.extend([0x93, 0xa1, b'k', 3, 0x91, 0xa2, b'1', b'd']);
     expected.extend([0x91, 0x93, 6, 0xa1, b'p', 0xa1, b'T']);
     expected.extend([0x92, 1, 4]);
     expected.extend([0x92, 0xa1, b'z', 0xa1, b'o']);
@@ -1233,8 +1236,8 @@ fn each_direction_decodes_from_its_tag_and_round_trips() {
 #[test]
 fn a_charts_source_has_a_known_connection_state() {
     let view = ShellRequest::View(window_view()).encode().unwrap();
-    // The first chart's source is ["Kraken", reconnecting].
-    let kraken = [0x92, 0xa6, b'K', b'r', b'a', b'k', b'e', b'n', 2];
+    // The first chart's source is ["Kraken", reconnecting, [...]].
+    let kraken = [0x93, 0xa6, b'K', b'r', b'a', b'k', b'e', b'n', 2];
     let start = view
         .windows(kraken.len())
         .position(|window| window == kraken)
@@ -1250,13 +1253,13 @@ fn a_charts_source_has_a_known_connection_state() {
             at: state
         })
     );
-    let mut no_name = view.get(..start).unwrap().to_vec();
-    no_name.extend([0x91, 0xa0]);
-    no_name.extend(view.get(state + 1..).unwrap());
+    let mut no_timeframes = view.clone();
+    no_timeframes[start] = 0x92;
     assert_eq!(
-        ShellRequest::decode(&no_name),
+        ShellRequest::decode(&no_timeframes),
         Err(DecodeError::Malformed {
-            expected: "a chart's source: [name: str, connection state or nil]",
+            expected: "a chart's source: [name: str, connection state or nil, timeframes: \
+                       [str, ...]]",
             at: start
         })
     );

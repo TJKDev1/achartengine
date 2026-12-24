@@ -21,6 +21,10 @@ use crate::host::Host;
 use crate::host::factory::{keep_links, node_error};
 use crate::host::wires::{candidates, same_kind};
 
+mod timeframe;
+
+pub use timeframe::TimeframeSet;
+
 /// An entry of a source's catalog to open on a chart, and what goes with it (ADR 0067).
 #[derive(Clone, Debug)]
 pub struct OpenEntry<'a> {
@@ -87,7 +91,7 @@ pub struct OpenedEntry {
 }
 
 /// Why the host couldn't open an entry. It then made no edit.
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum EntryError {
     /// The entry's values don't fit the plugin's settings schema, so the app shows the entry as
     /// one it can't open, with this.
@@ -169,6 +173,34 @@ impl From<StackError> for EntryError {
     }
 }
 
+/// Where values that load a source go: what [`OpenEntry`] says apart from the entry itself.
+#[derive(Clone)]
+struct Place<'a> {
+    /// The source's plugin.
+    plugin: &'a str,
+    /// The chart that shows it.
+    chart: ChartId,
+    /// The source it replaces, or `None` to add one.
+    source: Option<NodeId>,
+    /// The charts that move with the chart.
+    linked: &'a [ChartId],
+    your_defaults: YourDefaults<'a>,
+    pane: Option<AppEdit>,
+}
+
+impl<'a> Place<'a> {
+    fn of(open: &OpenEntry<'a>) -> Self {
+        Self {
+            plugin: open.plugin,
+            chart: open.chart,
+            source: open.source,
+            linked: open.linked,
+            your_defaults: open.your_defaults,
+            pane: open.pane.clone(),
+        }
+    }
+}
+
 /// What the chart edits of opening an entry change: each chart's state before and after.
 type ChartEdits = Vec<(ChartId, ChartState, ChartState)>;
 
@@ -237,16 +269,27 @@ impl Host {
     /// the graph refused an edit partway and the edits before it couldn't be taken back.
     pub fn open_entry(&mut self, open: &OpenEntry<'_>) -> Result<OpenedEntry, EntryError> {
         let (values, charts) = self.check_entry(open)?;
-        let mut moving = vec![open.chart];
-        moving.extend(open.linked);
-        match open.source {
+        self.load(&Place::of(open), values, charts)
+    }
+
+    /// Loads `values` in the source at `place`, or in a copy of it if another chart owns or draws
+    /// it too, and makes `charts`' edits, all in one undo group.
+    fn load(
+        &mut self,
+        place: &Place<'_>,
+        values: Settings,
+        charts: ChartEdits,
+    ) -> Result<OpenedEntry, EntryError> {
+        let mut moving = vec![place.chart];
+        moving.extend(place.linked);
+        match place.source {
             Some(source)
-                if self.graph.owner(source) != Some(Owner::Chart(open.chart))
+                if self.graph.owner(source) != Some(Owner::Chart(place.chart))
                     || self.is_drawn_elsewhere(source, &moving) =>
             {
-                self.open_apart((open, source), &moving, values, charts)
+                self.open_apart((place, source), &moving, values, charts)
             }
-            Some(_) | None => self.open_on_source(open, values, charts),
+            Some(_) | None => self.open_on_source(place, values, charts),
         }
     }
 
@@ -263,32 +306,32 @@ impl Host {
         Ok((values, self.chart_edits(open)?))
     }
 
-    /// Opens the entry on a copy of `source`, `open`'s source, for the charts in `moving`, since
+    /// Opens the entry on a copy of `source`, `place`'s source, for the charts in `moving`, since
     /// another chart owns or draws the source too, all in one undo group.
     fn open_apart(
         &mut self,
-        (open, source): (&OpenEntry<'_>, NodeId),
+        (place, source): (&Place<'_>, NodeId),
         moving: &[ChartId],
         values: Settings,
         charts: ChartEdits,
     ) -> Result<OpenedEntry, EntryError> {
-        if self.is_of(source, open.plugin) {
+        if self.is_of(source, place.plugin) {
             // The copy gets the source's own layers, so an entry they override is refused here,
             // before any edit.
-            let (mut pending, _) = self.pending_for(open, &charts)?;
-            let owner = Some(Owner::Chart(open.chart));
+            let (mut pending, _) = self.pending_for(place, &charts)?;
+            let owner = Some(Owner::Chart(place.chart));
             self.layer_in_place(source, owner, &values, &mut pending)?;
         }
         self.graph.begin_group();
         let opened = self
-            .split_source(source, open.chart, moving)
+            .split_source(source, place.chart, moving)
             .map_err(EntryError::Stack)
             .and_then(|(copy, dropped)| {
-                let open = OpenEntry {
+                let place = Place {
                     source: Some(copy),
-                    ..open.clone()
+                    ..place.clone()
                 };
-                let mut opened = self.open_on_source(&open, values, charts)?;
+                let mut opened = self.open_on_source(&place, values, charts)?;
                 opened.dropped.splice(0..0, dropped);
                 Ok(opened)
             });
@@ -312,10 +355,10 @@ impl Host {
     /// The charts and the copy of your defaults as opening the entry leaves them, and that copy.
     fn pending_for(
         &self,
-        open: &OpenEntry<'_>,
+        place: &Place<'_>,
         charts: &ChartEdits,
     ) -> Result<(Pending, DefaultsCopy), StackError> {
-        let copy = self.defaults_copy(open.plugin, open.your_defaults)?;
+        let copy = self.defaults_copy(place.plugin, place.your_defaults)?;
         let mut pending = Pending::with_copy(&copy);
         for (chart, _, after) in charts {
             pending.charts.insert(*chart, after.clone());
@@ -323,22 +366,22 @@ impl Host {
         Ok((pending, copy))
     }
 
-    /// Opens the entry on `open.source`, which only `open.chart` and its linked charts draw, or on
-    /// a new source.
+    /// Opens the entry on `place.source`, which only `place.chart` and its linked charts draw, or
+    /// on a new source.
     fn open_on_source(
         &mut self,
-        open: &OpenEntry<'_>,
+        place: &Place<'_>,
         values: Settings,
         charts: ChartEdits,
     ) -> Result<OpenedEntry, EntryError> {
-        let (pending, copy) = self.pending_for(open, &charts)?;
+        let (pending, copy) = self.pending_for(place, &charts)?;
         let mut subjects: Vec<Subject> = charts
             .iter()
             .flat_map(|(chart, _, _)| self.owned_by_chart(*chart))
             .collect();
         subjects.sort_unstable();
         subjects.dedup();
-        let same_plugin = open.source.filter(|&node| self.is_of(node, open.plugin));
+        let same_plugin = place.source.filter(|&node| self.is_of(node, place.plugin));
         let prepared = Prepared {
             values,
             pending,
@@ -346,7 +389,7 @@ impl Host {
             edits: Edits {
                 charts,
                 copy,
-                pane: open.pane.clone(),
+                pane: place.pane.clone(),
             },
         };
         match same_plugin {
@@ -354,7 +397,7 @@ impl Host {
                 let dropped = self.open_in_place(node, prepared)?;
                 Ok(OpenedEntry { node, dropped })
             }
-            None => self.open_new(open, prepared),
+            None => self.open_new(place, prepared),
         }
     }
 
@@ -535,7 +578,7 @@ impl Host {
     /// opened on if there was one.
     fn open_new(
         &mut self,
-        open: &OpenEntry<'_>,
+        place: &Place<'_>,
         prepared: Prepared,
     ) -> Result<OpenedEntry, EntryError> {
         let Prepared {
@@ -544,25 +587,25 @@ impl Host {
             mut subjects,
             edits,
         } = prepared;
-        let schema = self.schema_of(open.plugin)?;
-        let owner = Owner::Chart(open.chart);
-        if let Some(old) = open.source {
+        let schema = self.schema_of(place.plugin)?;
+        let owner = Owner::Chart(place.chart);
+        if let Some(old) = place.source {
             subjects.retain(|subject| *subject != Subject::Node(old));
         }
-        let stack = self.stack_of(open.plugin, Some(owner), None, &pending);
+        let stack = self.stack_of(place.plugin, Some(owner), None, &pending);
         let own = encoded(&values)?;
         let resolved = self.resolve_over(schema, &stack, &pending, &own)?;
         let description = NodeDescription {
-            kind: open.plugin.to_owned(),
+            kind: place.plugin.to_owned(),
             settings: encoded(&resolved.settings)?,
             settings_version: schema.version,
         };
         let (built, linked) = self
             .start(&description)
             .map_err(|error| EntryError::NotStarted(node_error(error)))?;
-        let moves = open.source.map(|old| self.moves(old, built.as_ref()));
+        let moves = place.source.map(|old| self.moves(old, built.as_ref()));
         let added = Added {
-            replaced: open.source,
+            replaced: place.source,
             owner,
             built,
             description,

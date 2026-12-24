@@ -507,6 +507,10 @@ pub struct ChartSource {
     /// How the source's connection stands, as it last reported it, or `None` if it hasn't
     /// reported since it started or last failed, as a source that reads a file never does.
     pub connection: Option<ConnectionState>,
+    /// The timeframes the source can load, as [`ShellCall::SetTimeframe`] takes them, such as
+    /// `5m`, in the source's order. Empty if its settings don't say, and then the app answers the
+    /// call.
+    pub timeframes: Vec<String>,
 }
 
 /// A panel of a window, as a View lists it.
@@ -866,11 +870,15 @@ fn write_window_view(writer: &mut Writer, view: &WindowView) {
         }
         match &chart.source {
             Some(source) => {
-                writer.array(2);
+                writer.array(3);
                 writer.str(&source.name);
                 match source.connection {
                     Some(state) => writer.uint(state.tag()),
                     None => writer.nil(),
+                }
+                writer.array(source.timeframes.len());
+                for timeframe in &source.timeframes {
+                    writer.str(timeframe);
                 }
             }
             None => writer.nil(),
@@ -1050,24 +1058,31 @@ fn read_window_chart(reader: &mut Reader<'_>) -> Result<WindowChart, DecodeError
     })
 }
 
-/// Reads a chart's source as `[name: str, connection state or nil]`.
+/// Reads a chart's source as `[name: str, connection state or nil, timeframes: [str, ...]]`.
 fn read_source(reader: &mut Reader<'_>) -> Result<ChartSource, DecodeError> {
     const EXPECTED: &str = "a connection state: 0 connected, 1 connecting, 2 reconnecting, \
                             3 offline or 4 error, or nil";
-    reader.fields(2, "a chart's source: [name: str, connection state or nil]")?;
+    reader.fields(
+        3,
+        "a chart's source: [name: str, connection state or nil, timeframes: [str, ...]]",
+    )?;
     let name = reader.str("a source's name: a str")?.into();
-    if reader.nil() {
-        return Ok(ChartSource {
-            name,
-            connection: None,
-        });
+    let connection = if reader.nil() {
+        None
+    } else {
+        let at = reader.at();
+        let state = ConnectionState::from_tag(reader.uint(EXPECTED)?);
+        Some(state.ok_or(malformed(EXPECTED, at))?)
+    };
+    let len = reader.array("a source's timeframes: an array")?;
+    let mut timeframes = reader.vec_for(len);
+    for _ in 0..len {
+        timeframes.push(reader.str("a timeframe: a str")?.into());
     }
-    let at = reader.at();
-    let connection =
-        ConnectionState::from_tag(reader.uint(EXPECTED)?).ok_or(malformed(EXPECTED, at))?;
     Ok(ChartSource {
         name,
-        connection: Some(connection),
+        connection,
+        timeframes,
     })
 }
 
