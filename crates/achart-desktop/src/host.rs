@@ -28,6 +28,7 @@ pub use chart_type::{CHART_TYPE_COMMAND, ChartTypeError};
 pub(crate) use loading::Loads;
 pub use loading::PluginLoaded;
 pub use palette::{PaletteProvider, PaletteProviderFailed};
+pub(crate) use quotes::cut_error;
 pub use quotes::{EntryRef, QuoteState, QuotesStatus};
 pub use reload::{ReloadRefused, Reloaded};
 pub use review::{PaletteReview, ReviewOutcome};

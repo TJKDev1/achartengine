@@ -102,7 +102,7 @@ fn a_source_loads_the_timeframe_and_names_its_chart_in_one_step() {
 
 #[test]
 fn a_source_without_an_owner_stays_without_one() {
-    let (mut host, [first, second], walk) = timed("timeframe-unowned");
+    let (mut host, [first, _], walk) = timed("timeframe-unowned");
     host.set_owner(Subject::Node(walk), None).unwrap();
     // A value for the timeframe holds for the nodes a chart owns, so not for this one.
     let on_4h = walks_own(walk, Variant::Timeframe("4h".into()));
@@ -120,18 +120,52 @@ fn a_source_without_an_owner_stays_without_one() {
     assert_eq!(state(&host), on("1h"));
     assert!(host.redo().unwrap().is_step());
     assert_eq!(state(&host), on("4h"));
+}
 
-    // Once another chart draws it too, this one gets a copy, which it owns.
-    draw(&mut host, walk, &[second]);
-    let set = host.load_timeframe(first, Some(walk), "1h").unwrap();
+#[test]
+fn a_chart_that_shares_a_source_without_an_owner_owns_its_copy() {
+    let (mut host, [first, second], walk) = timed("timeframe-unowned-shared");
+    host.set_owner(Subject::Node(walk), None).unwrap();
+    let theirs = draw(&mut host, walk, &[second]);
+    let set = host.load_timeframe(second, Some(walk), "4h").unwrap();
     let TimeframeOutcome::Loaded { opened, .. } = set else {
         panic!("{set:?}");
     };
-    assert_eq!(owner(&host, opened.node), Some(Owner::Chart(first)));
+    assert_ne!(opened.node, walk);
+    assert_eq!(read_by(&host, theirs), opened.node);
+    assert_eq!(owner(&host, opened.node), Some(Owner::Chart(second)));
     assert_eq!(
         (owner(&host, walk), interval(&host, walk)),
-        (None, "4h".into())
+        (None, "1h".into())
     );
+    assert_eq!(named(&host, first), "1h");
+}
+
+#[test]
+fn a_source_without_an_owner_still_follows_the_defaults_of_its_other_settings() {
+    let (mut host, [first, _], walk) = timed("timeframe-unowned-defaults");
+    host.set_owner(Subject::Node(walk), None).unwrap();
+    let own = walks_own(walk, Variant::All);
+    let on_1h = Settings::new().with("interval", "1h");
+    host.set_settings_layer(&own, &on_1h).unwrap();
+    let of_all = |variant| LayerTarget {
+        scope: TargetScope::Workspace,
+        ..walks_own(walk, variant)
+    };
+    let on_btc = Settings::new().with("start", 300.0);
+    host.set_settings_layer(&of_all(Variant::Symbol("BTCUSDT".into())), &on_btc)
+        .unwrap();
+
+    host.load_timeframe(first, Some(walk), "4h").unwrap();
+    assert_eq!(
+        host.settings_layer(&own).unwrap(),
+        Some(LayerValues::Applied(Settings::new().with("interval", "4h"))),
+        "nothing else"
+    );
+    let default = Settings::new().with("start", 250.0);
+    host.set_settings_layer(&of_all(Variant::All), &default)
+        .unwrap();
+    assert_eq!(settings_of(&host, walk).f64("start"), Ok(250.0));
 }
 
 #[test]
@@ -333,13 +367,10 @@ fn a_copy_keeps_what_the_other_charts_layers_give_the_source() {
 
 #[test]
 fn a_source_that_nothing_owns_keeps_its_other_settings() {
-    let (mut host, [first, second], _) = timed("timeframe-unowned-settings");
-    let unowned = |host: &mut Host| {
-        let schema = host.schema_of(WALK).unwrap();
-        let settings = schema.defaults().with("start", 250.0).encode().unwrap();
-        host.add_node(WALK, settings, YourDefaults::none()).unwrap()
-    };
-    let alone = unowned(&mut host);
+    let (mut host, [_, second], _) = timed("timeframe-unowned-settings");
+    let schema = host.schema_of(WALK).unwrap();
+    let settings = schema.defaults().with("start", 250.0).encode().unwrap();
+    let alone = host.add_node(WALK, settings, YourDefaults::none()).unwrap();
     draw(&mut host, alone, &[second]);
     let set = host.load_timeframe(second, Some(alone), "4h");
     assert_eq!(set, Ok(loaded(alone)));
@@ -349,13 +380,6 @@ fn a_source_that_nothing_owns_keeps_its_other_settings() {
         (settings.str("interval"), settings.f64("start")),
         (Ok("4h"), Ok(250.0))
     );
-
-    let shared = unowned(&mut host);
-    draw(&mut host, shared, &[first]);
-    let theirs = draw(&mut host, shared, &[second]);
-    host.load_timeframe(second, Some(shared), "1m").unwrap();
-    assert_ne!(read_by(&host, theirs), shared, "another chart draws it");
-    assert_eq!(owner(&host, shared), None);
 }
 
 #[test]

@@ -22,25 +22,15 @@ use achart_view::{Beside, Chart, Direction, Place};
 use winit::dpi::PhysicalSize;
 
 use super::node_number;
+use crate::host::cut_error;
 use crate::keymap::ReservedAction;
 use crate::shell::ShellChoice;
 use crate::windows::panels::{panel_closed_effect, pixels};
 use crate::windows::{NewChart, SymbolChanged, WindowError, WindowKey, Windows};
 use crate::{
-    ChartTypeError, DesktopError, Host, LayerTarget, OpenedEntry, StackError, Subject, TargetScope,
-    TimeframeOutcome, Variant,
+    ChartTypeError, DesktopError, EntryError, Host, LayerTarget, OpenedEntry, StackError, Subject,
+    TargetScope, TimeframeOutcome, Variant,
 };
-
-/// Why a chart's source doesn't load a timeframe the shell asked for
-/// ([`ShellEffect::TimeframeRefused`]).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum TimeframeRefusal {
-    /// The source doesn't offer it ([`TimeframeOutcome::NotOffered`]).
-    NotOffered,
-    /// The source offers it but can't load it, as when a value for the chart's symbol overrides
-    /// it. Holds the message of the error.
-    NotLoaded(String),
-}
 
 /// Something the app should act on — recorded by a shell's host calls, by the plain window's
 /// `Shells` menu ([`ShellEffect::ShellChanged`]), or by a host-reserved chord
@@ -114,8 +104,8 @@ pub enum ShellEffect {
         /// The timeframe the shell asked for.
         timeframe: String,
     },
-    /// The shell asked for a timeframe (`SetTimeframe`) that the chart's source doesn't load. The
-    /// shell's call was refused and nothing changed, so the app can tell the user why.
+    /// The shell asked for a timeframe (`SetTimeframe`) that the chart can't change to. The shell's
+    /// call was refused, and the app can tell the user why.
     TimeframeRefused {
         /// The window the chart is in.
         window: WindowKey,
@@ -123,7 +113,7 @@ pub enum ShellEffect {
         chart: ChartId,
         /// The timeframe the shell asked for.
         timeframe: String,
-        /// Why the source doesn't load it.
+        /// Why the chart can't change to it.
         reason: TimeframeRefusal,
     },
     /// The shell ran one of the app's own commands (`RunCommand` with `plugin: None`).
@@ -186,6 +176,36 @@ pub enum ShellEffect {
         /// Which reserved action was triggered.
         action: ReservedAction,
     },
+}
+
+/// Why a chart didn't change to a timeframe the shell asked for
+/// ([`ShellEffect::TimeframeRefused`]). A text it holds is that of the error, cut to 1024 bytes. It
+/// is for a log: the user needs the app's own words, since it names nodes and settings, or is a
+/// plugin's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TimeframeRefusal {
+    /// The source doesn't offer it ([`TimeframeOutcome::NotOffered`]). Nothing changed.
+    NotOffered,
+    /// The source offers it, but the chart can't change to it, as when a value for the chart's
+    /// symbol overrides it, or when an indicator's plugin refuses its values for that timeframe.
+    /// Nothing changed.
+    NotLoaded(String),
+    /// The chart can't change to it, and what had changed by then couldn't be taken back
+    /// ([`EntryError::NotTakenBack`]). The source may load the new timeframe while the chart is
+    /// still named by the old one.
+    NotTakenBack(String),
+}
+
+impl TimeframeRefusal {
+    pub(super) fn of(error: &WindowError) -> Self {
+        let text = cut_error(error.to_string());
+        match error {
+            WindowError::Source(entry) if matches!(**entry, EntryError::NotTakenBack { .. }) => {
+                Self::NotTakenBack(text)
+            }
+            _ => Self::NotLoaded(text),
+        }
+    }
 }
 
 /// Computes the command palette box rectangle in window pixels for `window_size`, preferred
@@ -523,36 +543,36 @@ fn set_timeframe_call(
         timeframe: timeframe.to_owned(),
         reason,
     };
-    let set = match windows.set_timeframe(host, window, chart, timeframe) {
-        Ok(set) => set,
-        Err(error) => {
-            let reason = TimeframeRefusal::NotLoaded(error.to_string());
-            windows.effects.push(refused(reason));
-            return Err(window_error(&error));
+    let (effect, answer) = match windows.set_timeframe(host, window, chart, timeframe) {
+        Ok(TimeframeOutcome::Unchanged) => return Ok(ShellCallAnswer::Done),
+        Ok(TimeframeOutcome::Loaded { old, opened }) => {
+            let changed = ShellEffect::TimeframeChanged {
+                window,
+                chart,
+                old,
+                opened,
+            };
+            (changed, Ok(ShellCallAnswer::Done))
         }
-    };
-    let effect = match set {
-        TimeframeOutcome::Unchanged => return Ok(ShellCallAnswer::Done),
-        TimeframeOutcome::Loaded { old, opened } => ShellEffect::TimeframeChanged {
-            window,
-            chart,
-            old,
-            opened,
-        },
-        TimeframeOutcome::LeftToApp => ShellEffect::SetTimeframe {
-            window,
-            chart,
-            timeframe: timeframe.to_owned(),
-        },
-        TimeframeOutcome::NotOffered => {
-            windows.effects.push(refused(TimeframeRefusal::NotOffered));
-            return Err(malformed(format!(
-                "the source of {chart} doesn't offer {timeframe}"
-            )));
+        Ok(TimeframeOutcome::LeftToApp) => {
+            let left = ShellEffect::SetTimeframe {
+                window,
+                chart,
+                timeframe: timeframe.to_owned(),
+            };
+            (left, Ok(ShellCallAnswer::Done))
         }
+        Ok(TimeframeOutcome::NotOffered) => {
+            let error = malformed(format!("the source of {chart} doesn't offer {timeframe}"));
+            (refused(TimeframeRefusal::NotOffered), Err(error))
+        }
+        Err(error) => (
+            refused(TimeframeRefusal::of(&error)),
+            Err(window_error(&error)),
+        ),
     };
     windows.effects.push(effect);
-    Ok(ShellCallAnswer::Done)
+    answer
 }
 
 /// Sets a chart's type, and then makes the chart-type commands mark it: the shell acted on this

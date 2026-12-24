@@ -284,9 +284,10 @@ impl Host {
         let opened = self
             .source_apart(source, open.chart, moving)
             .map_err(EntryError::Stack)
-            .and_then(|(copy, dropped)| {
+            .and_then(|(source, dropped)| {
+                self.claim_source(source, open.chart)?;
                 let open = OpenEntry {
-                    source: Some(copy),
+                    source: Some(source),
                     ..open.clone()
                 };
                 let mut opened = self.open_on_source(&open, values, charts)?;
