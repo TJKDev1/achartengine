@@ -8,7 +8,8 @@ use achart_host::NewOrder;
 
 use super::ports::{flag, number, open_row};
 use super::{
-    BrokerPorts, HandOrder, HandOrderError, HandOrderRequest, HandOrderState, HandOrders, OrderName,
+    BrokerPorts, HandOrder, HandOrderError, HandOrderRequest, HandOrderState, HandOrders,
+    OrderName, Request,
 };
 
 /// What the user asks of `broker`.
@@ -20,11 +21,30 @@ pub(super) struct Asked<'a> {
     pub(super) order: HandOrder,
     /// For a cancel, what [`HandOrders::line_of`] gave when the user asked.
     pub(super) line: &'a [OrderName],
+    pub(super) stops: Stops,
+}
+
+/// What to do about a stop that an order would take away (ADR 0105, "Asking").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Stops {
+    /// Refuse the order, since nobody has asked the user yet.
+    Keep,
+    /// Take it away: the user chose Remove when the app asked.
+    Remove,
+}
+
+/// What goes out for a request.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Goes {
+    /// This order.
+    Order(NewOrder),
+    /// A cancel of each of these.
+    Cancels(Vec<OrderName>),
 }
 
 impl HandOrders {
     /// Checks everything the host can say about what the user asks without knowing the market, and
-    /// returns the orders a cancel goes to: of its line, those that may rest.
+    /// returns what goes out for it: for a cancel, the orders of its line that may rest.
     ///
     /// A new order is a stop only if it says so with `closes`, since only then does it protect the
     /// position for sure. An old one counts as a stop as soon as it might protect it.
@@ -33,14 +53,15 @@ impl HandOrders {
         graph: &Graph,
         ports: &BrokerPorts,
         asked: Asked<'_>,
-    ) -> Result<Vec<OrderName>, HandOrderError> {
+    ) -> Result<Goes, HandOrderError> {
         let open = ports.open(graph)?;
         let position = Position {
             held: ports.held(graph),
             on_their_way: self.on_their_way(asked.broker, asked.request, open),
         };
         match asked.order {
-            HandOrder::Place(new) => check_new(new).map(|()| Vec::new()),
+            HandOrder::Place(new) => check_new(new).map(|()| Goes::Order(new)),
+            HandOrder::Close => position.closing_order().map(Goes::Order),
             HandOrder::Replace { order, with } => {
                 check_new(with)?;
                 if order.strategy {
@@ -48,18 +69,21 @@ impl HandOrders {
                 }
                 let row = open_row(open, order)?.ok_or(HandOrderError::UnknownOrder)?;
                 let stays_a_stop = with.closes && with.stop.is_some();
-                if position.is_protected_by(Resting::in_row(open, row)) && !stays_a_stop {
+                let is_stop = position.is_protected_by(Resting::in_row(open, row));
+                if is_stop && !stays_a_stop && asked.stops == Stops::Keep {
                     return Err(HandOrderError::ReplacesStop);
                 }
-                Ok(Vec::new())
+                Ok(Goes::Order(with))
             }
             HandOrder::Cancel(order) => {
                 let waiting = self.waiting_replacements(asked.broker, asked.request, asked.line);
                 let mut replacements = waiting.map(|(_, with)| Resting::from(with));
-                if replacements.any(|with| position.is_protected_by(with)) {
+                let has_stop = replacements.any(|with| position.is_protected_by(with));
+                if has_stop && asked.stops == Stops::Keep {
                     return Err(HandOrderError::CancelsStop);
                 }
                 self.cancelled_with(asked, open, &position, order)
+                    .map(Goes::Cancels)
             }
         }
     }
@@ -75,9 +99,10 @@ impl HandOrders {
     ) -> Result<Vec<OrderName>, HandOrderError> {
         let mut names = Vec::new();
         let mut may_have_moved = false;
+        let stays = |order| asked.stops == Stops::Keep && position.is_protected_by(order);
         for &name in asked.line {
             if let Some(row) = open_row(open, name)? {
-                if position.is_protected_by(Resting::in_row(open, row)) {
+                if stays(Resting::in_row(open, row)) {
                     return Err(HandOrderError::CancelsStop);
                 }
                 names.push(name);
@@ -87,7 +112,7 @@ impl HandOrders {
             let Some((new, is_unknown)) = self.unanswered(asked.broker, name) else {
                 continue;
             };
-            if !position.is_protected_by(new.into()) {
+            if !stays(new.into()) {
                 names.push(name);
             } else if is_unknown && name != order {
                 // The user named another order of the line, so a stop that may rest stays.
@@ -167,7 +192,10 @@ impl HandOrders {
             .filter(move |(_, request)| request.waits_for(broker))
             .filter_map(move |(&id, request)| match request.order {
                 HandOrder::Replace { order, with } if orders.contains(&order) => Some((id, with)),
-                HandOrder::Place(_) | HandOrder::Replace { .. } | HandOrder::Cancel(_) => None,
+                HandOrder::Place(_)
+                | HandOrder::Replace { .. }
+                | HandOrder::Cancel(_)
+                | HandOrder::Close => None,
             })
     }
 
@@ -175,7 +203,7 @@ impl HandOrders {
     /// knows what became of it.
     fn unanswered(&self, broker: NodeId, name: OrderName) -> Option<(NewOrder, bool)> {
         self.requests.values().find_map(|request| {
-            let new = request.order.new_order()?;
+            let new = request.new_order()?;
             let is_unknown = match request.state {
                 HandOrderState::Sent(own) if own == name => false,
                 HandOrderState::Unknown(own) if own == name => true,
@@ -208,7 +236,7 @@ impl HandOrders {
                         HandOrderState::Waiting | HandOrderState::Sent(_)
                     )
             })
-            .filter_map(|earlier| Some(earlier.order.new_order()?.quantity));
+            .filter_map(Request::size);
         let has = |name, row| open.column(name).is_some_and(|column| column.is_valid(row));
         let at_the_market = (0..open.row_count())
             .filter(|&row| !has("limit", row) && !has("stop", row))
@@ -218,12 +246,25 @@ impl HandOrders {
     }
 }
 
-impl HandOrder {
-    /// The order it places, if it places one.
+impl Request {
+    /// The order it places, if it places one and that is known. The size of a close is known only
+    /// once it goes out.
     fn new_order(&self) -> Option<NewOrder> {
-        match *self {
-            Self::Place(new) | Self::Replace { with: new, .. } => Some(new),
-            Self::Cancel(_) => None,
+        match self.order {
+            HandOrder::Place(new) | HandOrder::Replace { with: new, .. } => Some(new),
+            HandOrder::Close => self.closes_with,
+            HandOrder::Cancel(_) => None,
+        }
+    }
+
+    /// The size of the order it places, `None` if it places none. A close that hasn't gone out may
+    /// trade either way, which is no number.
+    fn size(&self) -> Option<f64> {
+        match self.order {
+            HandOrder::Cancel(_) => None,
+            HandOrder::Place(_) | HandOrder::Replace { .. } | HandOrder::Close => {
+                Some(self.new_order().map_or(f64::NAN, |new| new.quantity))
+            }
         }
     }
 }
@@ -269,6 +310,25 @@ impl From<NewOrder> for Resting {
 }
 
 impl Position {
+    /// The order that closes the whole position at the market. The broker sees to the closing
+    /// orders that rest, which claim the same.
+    ///
+    /// # Errors
+    ///
+    /// [`HandOrderError::NothingHeld`], or [`HandOrderError::PositionUnsure`] if the broker doesn't
+    /// say what it holds or another order may change it before this one gets there.
+    fn closing_order(&self) -> Result<NewOrder, HandOrderError> {
+        let held = self.held.filter(|held| held.is_finite());
+        let held = held.filter(|_| self.on_their_way.is_empty());
+        match held.ok_or(HandOrderError::PositionUnsure)? {
+            0.0 => Err(HandOrderError::NothingHeld),
+            held => Ok(NewOrder {
+                closes: true,
+                ..NewOrder::market(-held)
+            }),
+        }
+    }
+
     /// Whether `order` protects the position, or may do so: it has a stop price, and it is marked
     /// as closing or trades against what is held or on its way. So does an order the host can't
     /// read, and every one with a stop price if the broker doesn't say what it holds.

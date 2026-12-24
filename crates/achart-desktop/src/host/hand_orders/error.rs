@@ -36,11 +36,17 @@ pub enum HandOrderError {
     UnknownOrder,
     /// The order is a strategy's, which would place its own again. It can only be cancelled.
     StrategyOrder,
-    /// The order protects the position, so the host has to ask the user before it cancels it.
+    /// The order protects the position, so the user has to be asked before it is cancelled:
+    /// [`Host::remove_stop`](crate::Host::remove_stop).
     CancelsStop,
     /// The order protects the position and the one to take its place wouldn't, so the host has to
     /// ask the user first.
     ReplacesStop,
+    /// The account holds nothing, so there is nothing to close.
+    NothingHeld,
+    /// The host can't be sure how much there is to close: the broker doesn't say what it holds, or
+    /// another order may still change it, as one that waits or has no answer yet.
+    PositionUnsure,
     /// Too many orders wait for this broker already.
     TooManyWaiting,
     /// The broker couldn't take the order in time, and one that comes late is dangerous.
@@ -76,6 +82,8 @@ impl fmt::Display for HandOrderError {
             Self::ReplacesStop => {
                 "the order is a stop, and the new one wouldn't protect the position"
             }
+            Self::NothingHeld => "there is no position to close",
+            Self::PositionUnsure => "another order may still change the position",
             Self::TooManyWaiting => "too many orders wait for the broker",
             Self::TooLate => "the broker couldn't take the order in time",
             Self::BrokerGone => "the broker is gone",

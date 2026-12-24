@@ -25,7 +25,7 @@ mod ports;
 
 pub use error::HandOrderError;
 
-use check::Asked;
+use check::{Asked, Goes, Stops};
 use origin::Origin;
 pub use ports::BrokerPorts;
 use ports::{feeding_node, hand_input, times};
@@ -56,6 +56,15 @@ pub enum HandOrder {
     /// and so on through a line of replacements. One that still waits is withdrawn. A replacement
     /// that is a stop stays if its answer was lost and the cancel names another order.
     Cancel(OrderName),
+    /// Close the whole position at the market.
+    ///
+    /// The host takes the side and the size from what the broker holds when the order goes out, not
+    /// from when the user asked. So it refuses this while another order may still change that. It
+    /// sells what a stop or a target claims too, and once nothing is held the broker ends every
+    /// closing order that rests, with the reason `flat` in its answers. Those are the orders of
+    /// [`open_orders`](BrokerPorts::open_orders) with `closes` set, so an app that asks the user
+    /// first can name them.
+    Close,
 }
 
 /// A request made with [`Host::order_by_hand`], to ask what became of it.
@@ -120,6 +129,9 @@ struct Request {
     line: Vec<OrderName>,
     /// For a cancel that went out, the orders it went to.
     cancels: Vec<OrderName>,
+    /// For a close that went out, the order that closes.
+    closes_with: Option<NewOrder>,
+    stops: Stops,
     /// The wall clock's time when the app asked.
     asked: i64,
     /// The time of the first step after that, which dates the order.
@@ -277,7 +289,9 @@ impl Request {
     /// an account, which only the broker's own settings can change.
     fn is_for_another(&self, now: Option<&Origin>) -> bool {
         match self.order {
-            HandOrder::Place(_) | HandOrder::Replace { .. } => now != Some(&self.origin),
+            HandOrder::Place(_) | HandOrder::Replace { .. } | HandOrder::Close => {
+                now != Some(&self.origin)
+            }
             HandOrder::Cancel(_) => now.is_none_or(|now| now.broker != self.origin.broker),
         }
     }
@@ -559,6 +573,41 @@ impl Host {
         broker: NodeId,
         order: HandOrder,
     ) -> Result<HandOrderRequest, HandOrderError> {
+        self.request_by_hand(broker, order, Stops::Keep)
+    }
+
+    /// Cancels the order `stop` at `broker` although it is a stop, which
+    /// [`HandOrder::Cancel`] refuses. If it isn't one, this does the same as that.
+    ///
+    /// Only call this after the user chose Remove in a question that the app's own code drew, and
+    /// never because a plugin says so. ADR 0105 has the rules for that question, "Cancelling,
+    /// changing and closing": it says that the position is left without a stop, and it is one of a
+    /// kind at a time. Keep has the focus, and is what Enter and Escape do. The press on Remove
+    /// counts only if it starts and ends on the button, a second after the question opened and
+    /// after the last press anywhere, and the button is never where the pointer was. From the
+    /// keyboard it is ⌘ or Ctrl with Enter. A panel can choose where the question appears, so none
+    /// of this may be left out. The question closes after a minute, and once the stop has changed
+    /// or ended.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`order_by_hand`](Self::order_by_hand) for a cancel.
+    pub fn remove_stop(
+        &mut self,
+        broker: NodeId,
+        stop: OrderName,
+    ) -> Result<HandOrderRequest, HandOrderError> {
+        self.request_by_hand(broker, HandOrder::Cancel(stop), Stops::Remove)
+    }
+
+    /// Asks `broker` for `order` as [`order_by_hand`](Self::order_by_hand) says, and does with a stop
+    /// what `stops` says.
+    pub(super) fn request_by_hand(
+        &mut self,
+        broker: NodeId,
+        order: HandOrder,
+        stops: Stops,
+    ) -> Result<HandOrderRequest, HandOrderError> {
         let ports = BrokerPorts::of(&self.graph, broker)?;
         let hand_orders = &mut self.hand_orders;
         hand_orders.node_of(&self.graph, broker)?;
@@ -566,13 +615,14 @@ impl Host {
         let open = ports.open(&self.graph)?;
         let line = match order {
             HandOrder::Cancel(name) => hand_orders.line_of(broker, name, open)?,
-            HandOrder::Place(_) | HandOrder::Replace { .. } => Vec::new(),
+            HandOrder::Place(_) | HandOrder::Replace { .. } | HandOrder::Close => Vec::new(),
         };
         let asks = Asked {
             broker,
             request: next,
             order,
             line: &line,
+            stops,
         };
         hand_orders.check(&self.graph, &ports, asks)?;
         // Only a cancel has a line.
@@ -583,9 +633,13 @@ impl Host {
         }
         let origin = Origin::of(&self.graph, broker).ok_or(HandOrderError::NoSuchBroker)?;
         let hand_orders = &mut self.hand_orders;
-        let mut waiting = (hand_orders.requests.iter()).filter(|(_, own)| own.waits_for(broker));
+        let mut waiting =
+            (hand_orders.requests.iter_mut()).filter(|(_, own)| own.waits_for(broker));
         if matches!(order, HandOrder::Cancel(_)) {
-            if let Some((&same, _)) = waiting.find(|(_, request)| request.order == order) {
+            if let Some((&same, request)) = waiting.find(|(_, request)| request.order == order) {
+                if stops == Stops::Remove {
+                    request.stops = stops;
+                }
                 return Ok(same);
             }
         } else if waiting.count() >= MAX_WAITING {
@@ -602,6 +656,8 @@ impl Host {
                 origin,
                 line,
                 cancels: Vec::new(),
+                closes_with: None,
+                stops,
                 asked,
                 first_step: None,
             },
@@ -701,17 +757,20 @@ impl Host {
         let last = written.and_then(|rows| Some(*times(rows, "time")?.last()?));
         let mut last = last.max(outbox.started());
         for id in waits {
-            let Some(names) = self.may_still_go(broker, id, &ports) else {
+            let Some(goes) = self.may_still_go(broker, id, &ports) else {
                 continue;
             };
             if let Some(request) = self.hand_orders.requests.get_mut(&id) {
-                let (rows, name) = rows_of(request, &names, now, last);
+                let (rows, name) = rows_of(request, &goes, now, last);
                 for row in rows {
                     last = Some(row.time);
                     outbox.push(row);
                 }
                 request.state = HandOrderState::Sent(name);
-                request.cancels = names;
+                match goes {
+                    Goes::Cancels(names) => request.cancels = names,
+                    Goes::Order(order) => request.closes_with = Some(order),
+                }
             }
         }
         self.graph.wake(node);
@@ -726,7 +785,7 @@ impl Host {
         broker: NodeId,
         id: HandOrderRequest,
         ports: &BrokerPorts,
-    ) -> Option<Vec<OrderName>> {
+    ) -> Option<Goes> {
         let hand_orders = &mut self.hand_orders;
         let request = hand_orders.requests.get(&id)?;
         let order = request.order;
@@ -735,10 +794,11 @@ impl Host {
             request: id,
             order,
             line: &request.line,
+            stops: request.stops,
         };
         let checked = hand_orders.check(&self.graph, ports, asked);
         let ended = match (checked, order) {
-            (Ok(names), _) => return Some(names),
+            (Ok(goes), _) => return Some(goes),
             (Err(HandOrderError::NotReady), _) => return None,
             (Err(HandOrderError::UnknownOrder), HandOrder::Cancel(name)) => {
                 HandOrderState::AlreadyEnded(name)
@@ -796,34 +856,40 @@ impl Host {
     }
 }
 
-/// The rows that do what `request` asks, dated after `last`, and the name of the order it is about.
-/// A cancel has a row for each order in `names`.
+/// The rows for what `goes` out for `request`, dated after `last`, and the name of the order it is
+/// about. A cancel has a row for each order it goes to.
 ///
 /// An order has the time of the first step after the user asked for it. If the clock went back, it
 /// is dated just after the row before it. A cancel uses up no name, so its row has the time of the
 /// step.
 fn rows_of(
     request: &Request,
-    names: &[OrderName],
+    goes: &Goes,
     now: Timestamp,
     last: Option<Timestamp>,
 ) -> (Vec<HandOrderRow>, OrderName) {
     let after_last = last.map_or(i64::MIN, |last| last.0.saturating_add(1));
     let dated = |time: Timestamp| Timestamp(time.0.max(after_last));
-    let placed = |id, order, replaces| {
-        let time = dated(request.first_step.unwrap_or(now));
-        let name = OrderName {
-            strategy: false,
-            time,
-            id,
-        };
-        let does = HandOrderAct::Place { order, replaces };
-        (vec![HandOrderRow { time, id, does }], name)
+    let replaces = match request.order {
+        HandOrder::Replace { order, .. } | HandOrder::Cancel(order) => Some(order),
+        HandOrder::Place(_) | HandOrder::Close => None,
     };
-    match request.order {
-        HandOrder::Place(order) => placed(0, order, None),
-        HandOrder::Replace { order, with } => placed(order.id, with, Some(order.time)),
-        HandOrder::Cancel(name) => {
+    match goes {
+        Goes::Order(order) => {
+            let time = dated(request.first_step.unwrap_or(now));
+            let id = replaces.map_or(0, |old| old.id);
+            let name = OrderName {
+                strategy: false,
+                time,
+                id,
+            };
+            let does = HandOrderAct::Place {
+                order: *order,
+                replaces: replaces.map(|old| old.time),
+            };
+            (vec![HandOrderRow { time, id, does }], name)
+        }
+        Goes::Cancels(names) => {
             let times = (dated(now).0..).map(Timestamp);
             let row = |(time, name): (Timestamp, &OrderName)| HandOrderRow {
                 time,
@@ -833,7 +899,11 @@ fn rows_of(
                     strategy: name.strategy,
                 },
             };
-            (times.zip(names).map(row).collect(), name)
+            let rows: Vec<HandOrderRow> = times.zip(names).map(row).collect();
+            // A cancel names its order, so `replaces` is that one.
+            let first = names.first().copied();
+            let named = replaces.or(first).unwrap_or(NO_ORDER);
+            (rows, named)
         }
     }
 }
