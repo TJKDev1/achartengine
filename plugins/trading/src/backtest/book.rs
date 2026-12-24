@@ -165,8 +165,7 @@ impl Book {
         self.cash
     }
 
-    /// What each unit held cost on average, without what the trades that made the position smaller
-    /// brought in. It is `None` while nothing is held.
+    /// What each unit held cost on average, or `None` while nothing is held.
     pub(super) fn average(&self) -> Option<f64> {
         self.average
     }
@@ -552,12 +551,7 @@ impl Book {
         let changed_side = before.is_sign_positive() != self.position.is_sign_positive();
         let is_smaller = trade.quantity.is_sign_positive() != before.is_sign_positive();
         let is_none = self.is_nothing(self.position.abs());
-        self.average = match self.average {
-            _ if is_none => None,
-            Some(average) if !changed_side => Some(self.average_after(average, trade)),
-            // What a trade opens cost its own price.
-            Some(_) | None => Some(trade.price),
-        };
+        self.average = self.average_after(before, trade);
         if is_none || changed_side {
             self.end_closing_orders(time, news);
         } else if is_smaller {
@@ -569,14 +563,23 @@ impl Book {
         }
     }
 
-    /// What each unit held costs on average after `trade`, which `position` already counts, if it
-    /// was `average` before. A trade that makes the position smaller doesn't change it.
-    fn average_after(&self, average: f64, trade: Trade) -> f64 {
-        if trade.quantity.is_sign_positive() == self.position.is_sign_positive() {
+    /// What each unit held cost on average, once `trade` has made the position what it is now from
+    /// what it was `before`: average cost, as [`positions_schema`](crate::positions_schema) says.
+    fn average_after(&self, before: f64, trade: Trade) -> Option<f64> {
+        if self.is_nothing(self.position.abs()) {
+            return None;
+        }
+        let is_long = self.position.is_sign_positive();
+        let kept = self.average;
+        let Some(average) = kept.filter(|_| before.is_sign_positive() == is_long) else {
+            // What a trade opens cost its own price.
+            return Some(trade.price);
+        };
+        Some(if trade.quantity.is_sign_positive() == is_long {
             average + (trade.price - average) * (trade.quantity / self.position)
         } else {
             average
-        }
+        })
     }
 
     /// Ends every order that only closes, since what it would close is gone. No row can replace one

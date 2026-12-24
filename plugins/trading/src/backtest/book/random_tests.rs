@@ -12,6 +12,7 @@ use achart_core::{Rng, Timestamp};
 use alloc::collections::BTreeSet;
 use alloc::format;
 use alloc::string::String;
+use alloc::vec;
 use alloc::vec::Vec;
 
 /// An order as the model has it. Sizes and prices are whole.
@@ -36,6 +37,24 @@ struct Plain {
 }
 
 impl Plain {
+    /// An order without a price for `left`, which trades or ends the first time it can.
+    fn market(name: OrderName, left: i64) -> Self {
+        Self {
+            name,
+            left,
+            limit: None,
+            stop: None,
+            until: None,
+            closes: false,
+            stop_loss: None,
+            take_profit: None,
+            group: 0,
+            chain: 0,
+            is_target: false,
+            of: None,
+        }
+    }
+
     fn has_price(&self) -> bool {
         self.limit.is_some() || self.stop.is_some()
     }
@@ -484,17 +503,16 @@ fn random_order(rng: &mut Rng, time: i64, held: i64) -> Plain {
     let (limit, stop) = (price(2), price(2));
     // Few closing orders may have a stop loss, and those that can't are refused.
     let (stop_loss, take_profit) = (price(if closes { 12 } else { 2 }), price(2));
-    Plain {
-        name: OrderName {
-            time: Timestamp(time),
-            id: below(rng, 3),
-            source: if below(rng, 2) == 0 {
-                Source::Strategy
-            } else {
-                Source::Hand
-            },
+    let name = OrderName {
+        time: Timestamp(time),
+        id: below(rng, 3),
+        source: if below(rng, 2) == 0 {
+            Source::Strategy
+        } else {
+            Source::Hand
         },
-        left: sign * (1 + below(rng, 8)),
+    };
+    Plain {
         limit,
         stop,
         until: match below(rng, 4) {
@@ -505,10 +523,7 @@ fn random_order(rng: &mut Rng, time: i64, held: i64) -> Plain {
         closes,
         stop_loss,
         take_profit,
-        group: 0,
-        chain: 0,
-        is_target: false,
-        of: None,
+        ..Plain::market(name, sign * (1 + below(rng, 8)))
     }
 }
 
@@ -541,6 +556,46 @@ enum Event {
     Expire,
     /// The order with this name could trade, and ends since it didn't.
     Miss(OrderName),
+}
+
+/// What happens in one step: now and then a few things that rarely come together by chance, and
+/// otherwise one. No order placed here before has the id `new_id`, or one above it.
+fn random_events(rng: &mut Rng, model: &Model, time: i64, new_id: i64) -> Vec<Event> {
+    let held = model.held;
+    if held == 0 || below(rng, 12) > 0 {
+        return vec![random_event(rng, model, time)];
+    }
+    let at_market = |id: i64, source, left| {
+        let time = Timestamp(time);
+        let id = new_id + id;
+        Plain::market(OrderName { time, id, source }, left)
+    };
+    let (some, grows) = (1 + below(rng, 4), held.signum() * (1 + below(rng, 4)));
+    if !model.expired.is_empty() {
+        // The position closes, and a new one opens before anyone has moved an order that is over.
+        let sale = at_market(0, Source::Hand, -held);
+        let purchase = at_market(1, Source::Hand, grows);
+        let filled = |order: Plain| [Event::Place(order), Event::Fill(order.name, order.left)];
+        return [filled(sale), filled(purchase)].concat();
+    }
+    // A sale of the strategy's waits for a price when the user claims a part, and more is bought.
+    let waits = Plain {
+        closes: true,
+        ..at_market(0, Source::Strategy, -held)
+    };
+    let claims = Plain {
+        closes: true,
+        limit: Some(100),
+        until: Some(UNTIL_CANCELLED.0),
+        ..at_market(1, Source::Hand, -held.signum() * some)
+    };
+    let purchase = at_market(2, Source::Strategy, grows);
+    vec![
+        Event::Place(waits),
+        Event::Place(claims),
+        Event::Place(purchase),
+        Event::Fill(purchase.name, grows),
+    ]
 }
 
 fn random_event(rng: &mut Rng, model: &Model, time: i64) -> Event {
@@ -703,9 +758,13 @@ fn random_rows_and_fills_do_what_a_plain_reading_of_the_rules_says() {
         let mut rng = Rng::new(seed + 11_000);
         let (mut book, mut model) = (Book::default(), Model::default());
         let mut time = 10;
-        for step in 0..80 {
-            time += below(&mut rng, 3);
-            let event = random_event(&mut rng, &model, time);
+        let mut events = Vec::new();
+        for step in 0..120 {
+            if events.is_empty() {
+                time += below(&mut rng, 3);
+                events = random_events(&mut rng, &model, time, 10 * (step + 1));
+            }
+            let event = events.remove(0);
             let label = format!("seed {seed}, step {step}");
             let before = book.clone();
             let mark = book.mark();

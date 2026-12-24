@@ -1487,8 +1487,100 @@ const EACH_BOUGHT: Step = Step {
     ..NOTHING
 };
 
+/// Two of the strategy's sales in one bar, each for all that is held.
+const TWO_SALES: &[Row] = &[
+    Row::Place(1, closing_market(-2.0)),
+    Row::Place(2, closing_market(-2.0)),
+];
+
 /// Positions closed by something else than their exits.
 const CLOSES: &[Case] = &[
+    case(
+        "a sale that comes with one that sells everything is refused",
+        &[
+            BOUGHT_PLAIN,
+            Step {
+                rows: TWO_SALES,
+                fills: &[part(name(1, 1), -2.0, 100.0)],
+                ended: &[(name(1, 2), NOTHING_FREE)],
+                ..NOTHING
+            },
+        ],
+    ),
+    case(
+        "a stop placed with a sale of everything is refused",
+        &[
+            BOUGHT_PLAIN,
+            Step {
+                rows: &[
+                    Row::Place(1, closing_stop(-2.0, 95.0)),
+                    Row::Place(2, closing_market(-2.0)),
+                ],
+                fills: &[part(name(1, 2), -2.0, 100.0)],
+                ended: &[(name(1, 1), NOTHING_FREE)],
+                ..NOTHING
+            },
+        ],
+    ),
+    case(
+        "a stop whose time is over ends for that when everything is sold",
+        &[
+            BOUGHT_PLAIN,
+            Step {
+                rows: &[Row::Place(
+                    1,
+                    living(closing_stop(-2.0, 95.0), Lives::Until(1)),
+                )],
+                resting: &[stop_rests(name(1, 1), -2.0, 95.0, 1)],
+                ..HELD
+            },
+            Step {
+                rows: &[Row::Place(2, closing_market(-2.0))],
+                fills: &[part(name(2, 2), -2.0, 100.0)],
+                ended: &[(name(1, 1), EXPIRED)],
+                ..NOTHING
+            },
+        ],
+    ),
+    case(
+        "a target whose time is over ends for that when its stop fills",
+        &[
+            BOUGHT,
+            Step {
+                rows: &[Row::Replace(
+                    TARGET,
+                    living(closing_limit(-2.0, 105.0), Lives::Until(1)),
+                )],
+                ended: &[(TARGET, REPLACED)],
+                resting: &[
+                    stop_rests(STOP, -2.0, 95.0, 0),
+                    target_rests(MOVED_TARGET, -2.0, 105.0, 0),
+                ],
+                ..HELD
+            },
+            Step {
+                then: FALLS,
+                fills: &[part(STOP, -2.0, 95.0)],
+                ended: &[(MOVED_TARGET, EXPIRED)],
+                ..NOTHING
+            },
+        ],
+    ),
+    case(
+        "an order that comes after its own time ends for that",
+        &[
+            BOUGHT_PLAIN,
+            Step {
+                rows: &[Row::Place(
+                    1,
+                    living(resting_limit(1.0, 90.0), Lives::Until(0)),
+                )],
+                ended: &[(name(1, 1), EXPIRED)],
+                position: 2.0,
+                ..NOTHING
+            },
+        ],
+    ),
     case(
         "a close at the market ends both",
         &[

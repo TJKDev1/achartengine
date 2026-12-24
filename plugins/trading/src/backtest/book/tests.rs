@@ -585,6 +585,58 @@ fn a_moved_stop_counts_what_the_old_one_grew_by_since_the_row() {
 }
 
 #[test]
+fn a_stop_that_grows_says_so_in_what_it_asked_for() {
+    let mut told = Told::default();
+    let entry = told.place(with_stop(order(1, 10.0)));
+    told.fill(entry, 4.0, 5);
+    let mut seqs = Vec::new();
+    told.book
+        .put_in_trading_order(WorkingOrder::is_stop, &mut seqs);
+    told.book.rest(seqs[0], false, Timestamp(5), &mut told.news);
+    told.fill(entry, 2.0, 6);
+    told.fill(seqs[0], -1.0, 7);
+    let rows = told.news.strategy.iter().map(|row| row.body);
+    let of_stop = rows.filter(|row| row.order.closes);
+    let of_stop: Vec<_> = of_stop
+        .map(|row| (row.order.size, row.quantity, row.remaining))
+        .collect();
+    let (four, six) = (Some(-4.0), Some(-6.0));
+    let grown = [(four, 0.0, -4.0), (six, 0.0, -6.0), (six, -1.0, -5.0)];
+    assert_eq!(of_stop, grown);
+}
+
+#[test]
+fn a_stop_whose_time_is_over_is_gone_once_its_target_sold_everything() {
+    let mut told = Told::default();
+    let other = told.place(order(0, 5.0));
+    told.fill(other, 5.0, 0);
+    let stop = OrderRequest {
+        stop: Some(95.0),
+        limit: None,
+        exits: Exits {
+            stop_loss: None,
+            take_profit: Some(105.0),
+        },
+        ..closing(2, -2.0)
+    };
+    told.place(stop);
+    let seq_of = |told: &Told, is_wanted: fn(&WorkingOrder) -> bool| {
+        let mut seqs = Vec::new();
+        told.book.put_in_trading_order(is_wanted, &mut seqs);
+        seqs[0]
+    };
+    let its_stop = seq_of(&told, WorkingOrder::is_stop);
+    told.book
+        .end(its_stop, Reason::Expired, Timestamp(5), &mut told.news);
+    let its_target = seq_of(&told, WorkingOrder::is_target);
+    told.fill(its_target, -2.0, 5);
+    move_at_5(&mut told, 6);
+    assert_eq!(told.open(), []);
+    let reasons = [(2, Reason::Expired), (5, Reason::Gone)];
+    assert_eq!(told.reasons(), reasons, "nothing rests any more");
+}
+
+#[test]
 fn a_rewind_takes_back_what_stops_and_targets_did() {
     let mut told = Told::default();
     let both = Exits {
