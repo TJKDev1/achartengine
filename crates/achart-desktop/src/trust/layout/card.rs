@@ -413,7 +413,7 @@ impl<'t> Panel<'t> {
     }
 
     /// The space above and below a card's row.
-    fn row_pad(&self) -> f32 {
+    pub(super) fn row_pad(&self) -> f32 {
         ROW_PAD * self.theme.length(LengthToken::SmallSpace)
     }
 

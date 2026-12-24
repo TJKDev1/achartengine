@@ -6,15 +6,15 @@ use achart_draw::input::{
     Button, Input, Key, KeyEvent, KeyState, Modifiers, NamedKey, PointerAction, PointerEvent,
     WheelDelta, WheelEvent,
 };
-use achart_draw::theme::{Mode, Theme};
-use achart_draw::{Color, Oklch, Point};
+use achart_draw::theme::{ColorToken, Mode, Theme};
+use achart_draw::{Color, Command, Oklch, Point};
 use achart_host::manifest::{Orders, Permission};
 use achart_host::{Dependent, Needed, VersionRange};
 use achart_view::ControlId;
 
 use super::super::describe::describe;
 use super::super::layout::tests::{
-    all_tokens, assert_draws_trust_mark, center_of, measure, outside_the_column, texts,
+    all_tokens, assert_draws_trust_mark, center_of, measure, on_panel, outside_the_column, texts,
 };
 use super::super::mark::TrustMark;
 use super::{
@@ -765,6 +765,38 @@ fn an_installed_plugin_shows_its_display_name_and_always_its_id() {
         ],
         "the id once when it is the name"
     );
+}
+
+#[test]
+fn an_installed_rows_remove_is_quiet_until_the_pointer_is_over_the_row() {
+    let theme = Theme::default();
+    let mut manager = four_rows();
+    let plain = manager.draw(&theme, window(), measure());
+    let (review, remove) = row_ids(1);
+    let muted = |screen: &super::Screen| {
+        let muted = on_panel(ColorToken::TextMuted);
+        let labels = screen.commands.iter().filter_map(|command| {
+            let Command::Text { content, color, .. } = command else {
+                return None;
+            };
+            (content == "Remove").then_some(*color == muted)
+        });
+        labels.collect::<Vec<_>>()
+    };
+    assert_eq!(muted(&plain), [true; 4]);
+    let over = Input::Pointer(PointerEvent {
+        action: PointerAction::Moved,
+        point: center_of(&plain, review),
+        modifiers: Modifiers::default(),
+    });
+    assert!(
+        manager
+            .input(&over, later(), &theme, window(), measure())
+            .redraw
+    );
+    let hovered = manager.draw(&theme, window(), measure());
+    assert_eq!(muted(&hovered), [true, false, true, true]);
+    assert_eq!(center_of(&hovered, remove), center_of(&plain, remove));
 }
 
 #[test]

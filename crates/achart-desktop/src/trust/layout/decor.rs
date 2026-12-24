@@ -23,6 +23,17 @@ pub(super) struct Band {
     pub(super) indented: bool,
 }
 
+/// A group of rows that are one item of a list, such as a plugin's line and the lines under it.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Item {
+    /// The control that names the item.
+    pub(super) id: ControlId,
+    /// The first row of the group, by index.
+    pub(super) first: usize,
+    /// The last row of the group, by index.
+    pub(super) last: usize,
+}
+
 /// A toast laid out at the column's left edge, which the panel pins above its footer, and what
 /// fills it.
 #[derive(Debug)]
@@ -54,6 +65,73 @@ impl Panel<'_> {
                 indented: self.inset > 0.0,
             });
         }
+    }
+
+    /// Marks the rows added since the column had `start` of them as one item, which the screen
+    /// finds under the pointer by `id`, one of its controls.
+    pub(crate) fn item(&mut self, start: usize, id: ControlId) {
+        let Some(last) = self.rows.len().checked_sub(1) else {
+            return;
+        };
+        if start <= last {
+            self.items.push(Item {
+                id,
+                first: start,
+                last,
+            });
+        }
+    }
+
+    /// Draws `item` on a fill, since the pointer is over it. An item with a [`band`](Self::band)
+    /// has that fill alone.
+    pub(crate) fn hover_item(&mut self, item: Option<ControlId>) {
+        self.hovered_item = item;
+    }
+
+    /// The fill of the hovered item, inside the card's outline, for items at `places`.
+    pub(super) fn hover_fill(&self, places: &[(ControlId, Rect)]) -> Option<Command> {
+        let item = self
+            .items
+            .iter()
+            .find(|item| Some(item.id) == self.hovered_item)?;
+        let within = |band: &Band| band.first >= item.first && band.last <= item.last;
+        if self.bands.iter().any(within) {
+            return None;
+        }
+        let (_, place) = places.iter().find(|(id, _)| *id == item.id)?;
+        let border = self.theme.length(LengthToken::ThinLineWidth);
+        let (left, width) = (place.x + border, place.width - 2.0 * border);
+        Some(fill_rect(
+            ColorToken::Hover,
+            left,
+            place.y,
+            width,
+            place.height,
+        ))
+    }
+
+    /// Where each item is for rows that start at `body_top`, scrolled by `scroll`: across the
+    /// panel, with the space above and below its rows, and cut off at `body_top` and `bottom`.
+    pub(super) fn item_places(
+        &self,
+        body_top: f32,
+        bottom: f32,
+        scroll: f32,
+    ) -> Vec<(ControlId, Rect)> {
+        let pad = self.row_pad();
+        let place = |item: &Item| {
+            let (first, last) = (self.rows.get(item.first)?, self.rows.get(item.last)?);
+            let top = (body_top + first.top - scroll - pad).max(body_top);
+            let end = (body_top + last.top + last.laid.height - scroll + pad).min(bottom);
+            let rect = Rect {
+                x: self.frame.x,
+                y: top,
+                width: self.frame.width,
+                height: end - top,
+            };
+            (end > top).then_some((item.id, rect))
+        };
+        self.items.iter().filter_map(place).collect()
     }
 
     /// Pins `tree`, whose controls are `ids`, above the footer as a card's toast, outside the

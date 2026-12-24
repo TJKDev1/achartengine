@@ -49,6 +49,8 @@ pub struct Screen {
     pub(crate) field: Option<FieldPlace>,
     /// Where the panel is.
     pub(crate) frame: Span,
+    /// Where each of the panel's [items](Panel::item) is, as far as it is in view.
+    pub(crate) items: Vec<(ControlId, Rect)>,
 }
 
 /// Where a panel starts in the window and how tall it is, in pixels.
@@ -77,6 +79,15 @@ impl Screen {
             Target::Control(id) => Some(id),
             Target::Series { .. } | Target::Drawing(_) | Target::Handle { .. } => None,
         }
+    }
+
+    /// The item under `point`, if any, by the control that names it.
+    pub(crate) fn item_at(&self, point: Point) -> Option<ControlId> {
+        let item = self
+            .items
+            .iter()
+            .find(|&&(_, rect)| contains(rect, point))?;
+        Some(item.0)
     }
 }
 
@@ -194,6 +205,10 @@ pub(crate) struct Panel<'t> {
     focused: bool,
     /// Groups of rows drawn on a fill with an accent bar, from [`band`](Self::band).
     bands: Vec<decor::Band>,
+    /// Groups of rows that are one item of a list, from [`item`](Self::item).
+    items: Vec<decor::Item>,
+    /// The item drawn on a fill since the pointer is over it.
+    hovered_item: Option<ControlId>,
     /// What the footer shows at its left while the column doesn't scroll.
     footer_label: Option<String>,
     /// The toast a card pins above its footer, if any.
@@ -248,6 +263,8 @@ impl<'t> Panel<'t> {
             enabled: true,
             focused: false,
             bands: Vec::new(),
+            items: Vec::new(),
+            hovered_item: None,
             footer_label: None,
             toast: None,
             laid_field: None,
@@ -413,10 +430,7 @@ impl<'t> Panel<'t> {
         let too_small = footer.buttons.overflows
             || footer_top < self.top
             || !header_fits
-            || self
-                .rows
-                .iter()
-                .any(|row| row.laid.overflows || row.laid.height > column)
+            || !self.rows_fit(column)
             || (!scrolls && self.next > column);
         if too_small {
             return self.too_small_screen();
@@ -424,6 +438,8 @@ impl<'t> Panel<'t> {
         let max_scroll = (self.next - column).max(0.0);
         let scroll = self.scroll.min(max_scroll);
         let mut commands = raised_panel(self.theme, self.frame);
+        let items = self.item_places(body_top, bottom, scroll);
+        commands.extend(self.hover_fill(&items));
         commands.extend(self.band_commands(body_top, bottom, scroll));
         let mut drawn = Drawn {
             commands,
@@ -454,7 +470,15 @@ impl<'t> Panel<'t> {
             max_scroll,
             field,
             frame: self.span(),
+            items,
         }
+    }
+
+    /// Whether each row fits a column `height` tall.
+    fn rows_fit(&self, height: f32) -> bool {
+        self.rows
+            .iter()
+            .all(|row| !row.laid.overflows && row.laid.height <= height)
     }
 
     /// Places each row wholly in view between `body_top` and `bottom` when the column has
@@ -785,6 +809,7 @@ impl<'t> Panel<'t> {
             max_scroll: 0.0,
             field: None,
             frame: self.span(),
+            items: Vec::new(),
         }
     }
 

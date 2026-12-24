@@ -6,14 +6,15 @@ use std::time::Duration;
 use achart_chart::testing::{leaves, pointer};
 use achart_draw::input::{
     Button, Input, Key, KeyEvent, KeyState, Modifiers, NamedKey, PointerAction, TextEvent,
+    TouchEvent, TouchPhase, WheelDelta, WheelEvent,
 };
 use achart_draw::text::{Measure, Metrics, Run};
 use achart_draw::theme::{ColorToken, LengthToken, Theme, WeightToken};
-use achart_draw::{Command, Paint, Point, Weight};
+use achart_draw::{Command, Point, Rect, Weight};
 use achart_view::{ControlId, Target};
 
 use super::super::super::describe::describe;
-use super::super::super::layout::tests::{center_of, measure, outside_the_column, texts};
+use super::super::super::layout::tests::{center_of, measure, on_panel, outside_the_column, texts};
 use super::super::tests::{bundled, later};
 use super::super::{
     BundledRow, BundledState, ConfirmLevel, ManagerRequest, ManagerResponse, PluginManager,
@@ -460,26 +461,30 @@ fn shown_of_one(row: BundledRow) -> Vec<String> {
 }
 
 #[test]
-fn the_row_being_confirmed_is_highlighted() {
-    let fills = |manager: &PluginManager| -> usize {
+fn the_row_being_confirmed_has_a_bar_and_a_faint_fill() {
+    let bar = Theme::default().length(LengthToken::SelectedRowMarkWidth);
+    let bars = |manager: &PluginManager| -> Vec<Rect> {
         let screen = manager.draw(&Theme::default(), window(), measure());
-        leaves(&screen.commands)
-            .into_iter()
-            .filter(|command| {
-                matches!(
-                    command,
-                    Command::FillRects {
-                        color: Paint::Raised(ColorToken::SelectedRow, 2),
-                        ..
-                    }
-                )
-            })
-            .count()
+        let mut bars = Vec::new();
+        for command in leaves(&screen.commands) {
+            if let Command::FillRects { rects, .. } = command {
+                bars.extend(rects.iter().filter(|rect| (rect.width - bar).abs() < 0.01));
+            }
+        }
+        bars
     };
     let mut manager = manager(candles(ConfirmLevel::Ask));
-    assert_eq!(fills(&manager), 0, "no row is highlighted at first");
+    assert_eq!(bars(&manager), [], "no row is highlighted at first");
     let _opened = click(&mut manager, row_control(0));
-    assert_eq!(fills(&manager), 1, "the asking row is");
+    let [bar] = bars(&manager)[..] else {
+        panic!("one bar, beside the asking row");
+    };
+    let fill = hover_fill(&manager, window()).expect("a fill behind the asking row");
+    let edges = [fill.x - bar.x, fill.y - bar.y, fill.height - bar.height];
+    assert!(
+        edges.iter().all(|gap| gap.abs() < 0.01),
+        "{fill:?}, {bar:?}"
+    );
 }
 
 #[test]
@@ -540,6 +545,164 @@ fn the_control_under_the_pointer_is_drawn_hovered() {
     let away = Point::new(1.0, 1.0);
     assert!(moved_to(&mut manager, away).redraw, "off the button");
     assert_eq!(manager.draw(&theme, window(), measure()), plain);
+}
+
+/// Whether control `id` is drawn with an outline.
+fn is_outlined(manager: &PluginManager, id: ControlId) -> bool {
+    let screen = manager.draw(&Theme::default(), window(), measure());
+    let centre = center_of(&screen, id);
+    leaves(&screen.commands).iter().any(|command| {
+        let Command::Polyline { stroke, points } = command else {
+            return false;
+        };
+        // A button's outline is around its centre and the card's far from it.
+        let near = |point: &Point| (point.x - centre.x).abs() < 60.0;
+        stroke.color == on_panel(ColorToken::Border)
+            && points.iter().all(near)
+            && points.iter().any(|point| point.y < centre.y)
+            && points.iter().any(|point| point.y > centre.y)
+    })
+}
+
+#[test]
+fn remove_has_an_outline_only_while_the_pointer_is_over_its_row() {
+    let mut second = candles(ConfirmLevel::Ask);
+    second.id = "app.line".into();
+    second.summary = "Draws prices as a line".into();
+    let rows = vec![
+        candles(ConfirmLevel::Ask),
+        second,
+        removed(candles(ConfirmLevel::Ask)),
+    ];
+    let mut manager = PluginManager::new(&[]).with_bundled(rows);
+    let (first, second, third) = (row_control(0), row_control(1), row_control(2));
+    let outlined =
+        |manager: &PluginManager| [first, second, third].map(|id| is_outlined(manager, id));
+    assert_eq!(
+        outlined(&manager),
+        [false, false, true],
+        "Restore keeps its own"
+    );
+
+    let theme = Theme::default();
+    let plain = manager.draw(&theme, window(), measure());
+    let name = center_of(&plain, details_control(1));
+    assert!(moved_to(&mut manager, name).redraw);
+    assert_eq!(outlined(&manager), [false, true, true]);
+    let hovered = manager.draw(&theme, window(), measure());
+    assert_eq!(hovered.controls, plain.controls, "nothing moves");
+    let above = Point::new(name.x + 200.0, center_of(&plain, first).y);
+    assert!(moved_to(&mut manager, above).redraw);
+    assert_eq!(outlined(&manager), [true, false, true], "between controls");
+    let summary = Point::new(name.x, name.y + 20.0);
+    assert!(moved_to(&mut manager, summary).redraw);
+    assert_eq!(
+        outlined(&manager),
+        [false, true, true],
+        "the line under a name is part of its row"
+    );
+    assert!(moved_to(&mut manager, Point::new(1.0, summary.y)).redraw);
+    assert_eq!(outlined(&manager), [false, false, true], "beside the card");
+}
+
+/// The fill behind the row under the pointer, if one is drawn.
+fn hover_fill(manager: &PluginManager, size: LogicalSize<u32>) -> Option<Rect> {
+    let screen = manager.draw(&Theme::default(), size, measure());
+    let mut fills = Vec::new();
+    for command in leaves(&screen.commands) {
+        if let Command::FillRects { color, rects } = command
+            && *color == on_panel(ColorToken::Hover)
+        {
+            fills.extend(rects);
+        }
+    }
+    assert!(fills.len() < 2, "{fills:?}");
+    fills.first().copied()
+}
+
+#[test]
+fn the_row_under_the_pointer_has_a_fill_in_a_scrolled_list_too() {
+    let low = LogicalSize::new(800, 260);
+    let theme = Theme::default();
+    let send = |manager: &mut PluginManager, event: &Input| {
+        manager.input(event, later(), &theme, low, measure())
+    };
+    let rows = (0..12).map(|n| BundledRow {
+        id: format!("app.row-{n}"),
+        ..candles(ConfirmLevel::Ask)
+    });
+    let mut manager = PluginManager::new(&[]).with_bundled(rows.collect());
+    assert_eq!(hover_fill(&manager, low), None);
+    let wheel = Input::Wheel(WheelEvent {
+        point: Point::new(400.0, 130.0),
+        delta: WheelDelta::Pixels { x: 0.0, y: -95.0 },
+        modifiers: Modifiers::default(),
+    });
+    assert!(send(&mut manager, &wheel).redraw);
+    let scrolled = manager.draw(&theme, low, measure());
+    let row = row_control(5);
+    let button = center_of(&scrolled, row);
+    let over = pointer(PointerAction::Moved, button.x, button.y);
+    assert!(send(&mut manager, &over).redraw);
+    let fill = hover_fill(&manager, low).unwrap();
+    let middle = fill.y + fill.height / 2.0;
+    assert!((middle - button.y).abs() < 1.0, "{fill:?}, {button:?}");
+    let on_press = pointer(PointerAction::Pressed(Button::Primary), button.x, button.y);
+    assert!(send(&mut manager, &on_press).redraw);
+    assert!(
+        hover_fill(&manager, low).is_some(),
+        "a row that asks has one fill, not a second for the pointer"
+    );
+}
+
+#[test]
+fn a_touch_takes_the_fill_away() {
+    let mut manager = manager(candles(ConfirmLevel::Ask));
+    let plain = manager.draw(&Theme::default(), window(), measure());
+    let name = center_of(&plain, details_control(0));
+    assert!(moved_to(&mut manager, name).redraw);
+    let fill = hover_fill(&manager, window()).unwrap();
+    let border = Theme::default().length(LengthToken::ThinLineWidth);
+    let card = manager.draw(&Theme::default(), window(), measure());
+    let (_, row) = card.items[0];
+    assert_eq!(
+        (fill.x, fill.width),
+        (row.x + border, row.width - 2.0 * border)
+    );
+    let finger = Input::Touch(TouchEvent {
+        phase: TouchPhase::Started,
+        finger: 1,
+        point: Point::new(1.0, 1.0),
+    });
+    let response = manager.input(&finger, later(), &Theme::default(), window(), measure());
+    assert!(response.redraw);
+    assert_eq!(hover_fill(&manager, window()), None);
+}
+
+#[test]
+fn every_remove_has_an_outline_after_a_touch() {
+    let mut manager = manager(candles(ConfirmLevel::Ask));
+    let finger = Input::Touch(TouchEvent {
+        phase: TouchPhase::Started,
+        finger: 1,
+        point: Point::new(1.0, 1.0),
+    });
+    let touch = |manager: &mut PluginManager| {
+        manager.input(&finger, later(), &Theme::default(), window(), measure())
+    };
+    assert!(touch(&mut manager).redraw);
+    assert!(is_outlined(&manager, row_control(0)));
+    assert!(!touch(&mut manager).redraw, "a second one changes nothing");
+    let _response = key(&mut manager, NamedKey::Enter);
+    assert!(
+        is_outlined(&manager, row_control(0)),
+        "a key hovers neither"
+    );
+    assert!(moved_to(&mut manager, Point::new(1.0, 1.0)).redraw);
+    assert!(
+        !is_outlined(&manager, row_control(0)),
+        "the pointer is back"
+    );
 }
 
 #[test]
