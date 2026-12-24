@@ -53,8 +53,8 @@ impl OpenRow {
     }
 }
 
-/// Builds the open orders dataset for `rows`, sorted by name, with these metadata for the quantities
-/// and the prices.
+/// Builds the open orders dataset for `rows`, sorted by name, with these metadata for the
+/// quantities and the prices.
 pub(super) fn dataset(
     rows: &[OpenRow],
     quantity_meta: ColumnMeta,

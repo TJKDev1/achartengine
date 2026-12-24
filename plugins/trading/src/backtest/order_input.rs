@@ -64,8 +64,8 @@ impl<'a> Orders<'a> {
     }
 
     /// What row `row` asks of the broker, or `None` if it asks nothing: it has no id, or it
-    /// places an order with no quantity or a quantity of 0. A row that replaces an order always asks
-    /// for something, so whoever wrote it gets an answer.
+    /// places an order with no quantity or a quantity of 0. A row that replaces an order always
+    /// asks for something, so whoever wrote it gets an answer.
     pub(super) fn instruction(&self, row: usize) -> Option<Instruction> {
         let time = *self.times.get(row)?;
         let id = self.ids.get(row)?;
@@ -92,8 +92,8 @@ impl<'a> Orders<'a> {
         if has_non_finite_value(self.limit, row) || has_non_finite_value(self.stop, row) {
             return Some(Instruction::Refuse(name));
         }
-        // This broker makes no stops or targets yet, and an order without the one it asked for could
-        // leave a position with no stop.
+        // This broker makes no stops or targets yet, and an order without the one it asked for
+        // could leave a position with no stop.
         let asks_for = |price: Option<F64Column<'_>>| price.is_some_and(|p| p.has_value(row));
         if asks_for(self.stop_loss) || asks_for(self.take_profit) {
             return Some(Instruction::Refuse(name));

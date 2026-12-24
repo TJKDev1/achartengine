@@ -25,8 +25,8 @@ fn random_row(rng: &mut Rng, time: i64) -> TestOrder {
     }
 }
 
-/// Whether the order of this open row, placed as one of `rows`, claims a part of the position in the
-/// bar at `time`: it only closes, rests, and isn't over.
+/// Whether the order of this open row, placed as one of `rows`, claims a part of the position in
+/// the bar at `time`: it only closes, rests, and isn't over.
 fn claims(open: &Open, rows: &[(bool, TestOrder)], time: i64) -> bool {
     let &(placed, _, is_strategys, _) = open;
     rows.iter().any(|&(strategy, row)| {
@@ -39,8 +39,8 @@ fn near(a: f64, b: f64) -> bool {
     (a - b).abs() < 1e-9
 }
 
-/// What the bar at `time` did with `row`, the only one taken in there, judged by what was `held` and
-/// `open` before it.
+/// What the bar at `time` did with `row`, the only one taken in there, judged by what was `held`
+/// and `open` before it.
 fn judge(
     (strategy, row): (bool, TestOrder),
     held: f64,

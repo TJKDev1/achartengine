@@ -3,8 +3,8 @@
 use achart_core::Timestamp;
 use core::cmp::Ordering;
 
-/// The largest part of an order or a position that sums of binary fractions may leave of it, such as
-/// what is left of 0.1 and 0.2 once 0.3 is sold.
+/// The largest part of an order or a position that sums of binary fractions may leave of it, such
+/// as what is left of 0.1 and 0.2 once 0.3 is sold.
 const DUST: f64 = 1e-12;
 
 /// Whether `size` is so small a part of `whole` that it is nothing but rounding. A `size` below 0,
@@ -96,7 +96,8 @@ impl WorkingOrder {
     }
 
     /// Whether the order claims a part of the position at `time`: it is a closing order that rests,
-    /// and its time isn't over. One whose time is over can't fill, though it may not have ended yet.
+    /// and its time isn't over. One whose time is over can't fill, though it may not have ended
+    /// yet.
     pub(crate) fn claims_position(&self, time: Timestamp) -> bool {
         self.closes && self.until().is_some_and(|until| until >= time)
     }
@@ -117,8 +118,8 @@ impl WorkingOrder {
         Some(self)
     }
 
-    /// The order as it takes the place of `old`, of which `filled` has filled since this one's time.
-    /// Both must trade the same way and come on the same input.
+    /// The order as it takes the place of `old`, of which `filled` has filled since this one's
+    /// time. Both must trade the same way and come on the same input.
     pub(crate) fn in_place_of(mut self, old: &Self, filled: f64) -> Result<Self, Misfit> {
         if old.side != self.side || old.name.source != self.name.source {
             return Err(Misfit::Unlike);
@@ -187,7 +188,8 @@ pub(crate) struct Fill {
 }
 
 impl Fill {
-    /// The row at `time` that fills `trade` of the order called `name`, with `remaining` still open.
+    /// The row at `time` that fills `trade` of the order called `name`, with `remaining` still
+    /// open.
     pub(crate) fn filled(time: Timestamp, name: OrderName, trade: Trade, remaining: f64) -> Self {
         Self {
             time,

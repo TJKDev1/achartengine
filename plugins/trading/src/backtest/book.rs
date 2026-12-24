@@ -178,9 +178,9 @@ impl Book {
     /// `order`'s time.
     ///
     /// It refuses `order` and leaves the old one alone if that one has ended, if the two are
-    /// [unlike](Misfit::Unlike), or if `order` only closes and nothing is there for it. If nothing is
-    /// left to fill, it refuses `order` too. An old opening order then ends, since the user wants less
-    /// than has filled, and an old closing one stays, so that no stop is lost.
+    /// [unlike](Misfit::Unlike), or if `order` only closes and nothing is there for it. If nothing
+    /// is left to fill, it refuses `order` too. An old opening order then ends, since the user
+    /// wants less than has filled, and an old closing one stays, so that no stop is lost.
     fn replace(&mut self, old: OrderName, order: WorkingOrder, time: Timestamp, news: &mut News) {
         let name = order.name;
         if self.names_seen.contains(&name) {
@@ -288,8 +288,8 @@ impl Book {
         self.held() - self.claimed(spared, None, time)
     }
 
-    /// `order`, cut down to what it may close at `time` if it is a closing order, or `None` if that is
-    /// nothing. The working order at `replaced` makes room for it.
+    /// `order`, cut down to what it may close at `time` if it is a closing order, or `None` if that
+    /// is nothing. The working order at `replaced` makes room for it.
     ///
     /// An order that rests may close only what no other claims.
     fn cut_to_free(
@@ -343,8 +343,8 @@ impl Book {
         self.working.get(&seq).copied()
     }
 
-    /// The order at `seq` rests at `time`, and the price has reached its stop if `stop_reached`. The
-    /// first time, it writes a row that says so.
+    /// The order at `seq` rests at `time`, and the price has reached its stop if `stop_reached`.
+    /// The first time, it writes a row that says so.
     pub(super) fn rest(
         &mut self,
         seq: usize,
@@ -370,8 +370,8 @@ impl Book {
         }
     }
 
-    /// Fills the order at `seq`, or a part of it, with `trade`, and does what follows for the closing
-    /// orders: they end with the position, and claim no more than is left of it.
+    /// Fills the order at `seq`, or a part of it, with `trade`, and does what follows for the
+    /// closing orders: they end with the position, and claim no more than is left of it.
     pub(super) fn fill(&mut self, seq: usize, trade: Trade, time: Timestamp, news: &mut News) {
         let Some(order) = self.order(seq) else {
             return;
@@ -416,11 +416,12 @@ impl Book {
         }
     }
 
-    /// Cuts the closing orders down to what is held at `time`, once an order of `trader`'s has filled.
+    /// Cuts the closing orders down to what is held at `time`, once an order of `trader`'s has
+    /// filled.
     ///
     /// Those that rest are cut together, `trader`'s own first. Of each input's, those with a stop
-    /// price go last, so that what is left keeps its protection, and the newest first. Those that end
-    /// at once are cut one by one to what each may close now.
+    /// price go last, so that what is left keeps its protection, and the newest first. Those that
+    /// end at once are cut one by one to what each may close now.
     fn cut_claims(&mut self, trader: Source, time: Timestamp, news: &mut News) {
         let mut closing: Vec<(usize, WorkingOrder)> = self
             .working

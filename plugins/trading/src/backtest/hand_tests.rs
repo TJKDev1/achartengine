@@ -81,7 +81,8 @@ fn a_cancel_by_hand_reaches_an_order_placed_at_its_own_time() {
 
 #[test]
 fn rows_of_both_inputs_are_taken_in_by_time() {
-    // The strategy's cancel at 12 comes before the user's order at 15, and its order at 18 after it.
+    // The strategy's cancel at 12 comes before the user's order at 15, and its order at 18 after
+    // it.
     let bars = [quiet(10), quiet(20)];
     let orders = [
         limit(10, 1.0, 95.0),

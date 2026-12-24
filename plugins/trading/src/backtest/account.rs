@@ -107,8 +107,8 @@ impl Account {
     /// Trades the working orders in the bar at `time`, which traded at `bar`, and writes a row for
     /// each that fills, ends, or rests with no row about it yet.
     pub(super) fn trade_bar(&mut self, time: Timestamp, bar: BarPrices, news: &mut News) {
-        // Most orders rest on as they were. No other order's fill changes that, since what becomes of
-        // an order doesn't depend on its size.
+        // Most orders rest on as they were. No other order's fill changes that, since what becomes
+        // of an order doesn't depend on its size.
         let has_news = |order: &WorkingOrder| {
             let stop_reached = order.stop_reached;
             !order.answered || order.trade(time, bar) != Outcome::Rests { stop_reached }
@@ -132,9 +132,9 @@ impl Account {
         }
     }
 
-    /// Takes in the rows of both orders inputs dated before the bar at `time`, in the order of their
-    /// times. Of two rows with one time the strategy's comes first, so a user can cancel an order
-    /// placed at the time of the cancel.
+    /// Takes in the rows of both orders inputs dated before the bar at `time`, in the order of
+    /// their times. Of two rows with one time the strategy's comes first, so a user can cancel an
+    /// order placed at the time of the cancel.
     pub(super) fn take_in_orders_before(
         &mut self,
         time: Timestamp,

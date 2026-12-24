@@ -96,8 +96,8 @@ impl OrderRows {
         self.cancels.push(Some(order_time));
     }
 
-    /// The orders dataset, with `price_meta` on the limits and stops. The strategies here use none of
-    /// the columns of ADR 0105, so those are missing in every row.
+    /// The orders dataset, with `price_meta` on the limits and stops. The strategies here use none
+    /// of the columns of ADR 0105, so those are missing in every row.
     ///
     /// # Errors
     ///
