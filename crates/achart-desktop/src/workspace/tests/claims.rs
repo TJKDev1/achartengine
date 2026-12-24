@@ -271,7 +271,7 @@ fn a_save_deletes_the_lock_files_of_stores_nobody_uses() {
         names.sort();
         names
     };
-    let files = ["being written", "claim test.account 61", "in use"];
+    let files = ["claim test.account 61", "in use", "write test.account"];
     assert_eq!(locks(&old), files);
     // The first save from another session makes a folder of its own and sweeps this one, once
     // this session is gone.

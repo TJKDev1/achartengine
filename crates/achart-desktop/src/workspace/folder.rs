@@ -9,9 +9,9 @@ use achart_workspace::{ReadWorkspace, StoresFolder, Workspace};
 
 use super::{WORKSPACE_FILE, WorkspaceError, read_error};
 use crate::disk::{Disk, parent_of};
-use crate::locks::{Access, CLAIM_PREFIX, IN_USE_FILE, StoresLock, WRITE_FILE, lock_folder};
+use crate::locks::{Access, CLAIM_PREFIX, IN_USE_FILE, StoresLock, WRITE_PREFIX, lock_folder};
 use crate::storage::{
-    FileStorage, PARTIAL_FILE, STORE_FILE, Stores, is_store_file, names_a_plugin,
+    FileStorage, STORE_FILE, Stores, is_store_file, names_a_plugin, partial_files,
 };
 
 /// What an open read, and the stores it goes with.
@@ -47,14 +47,14 @@ fn find_after(folder: &Path, before_lock: impl FnOnce()) -> Result<Found, Worksp
     let (mut version, mut read) = parse(&text)?;
     before_lock();
     // A save may be replacing the file and deleting the stores it named.
-    let _no_save = lock_folder(folder, Access::Stores);
+    let _no_save = lock_folder(folder, Access::Stores).ok();
     let now = read_text()?;
     if now != text {
         (version, read) = parse(&now)?;
         text = now;
     }
     let folder = folder.join(read.workspace.stores.to_string());
-    let lock = StoresLock::shared(&folder);
+    let lock = StoresLock::shared(&folder).ok();
     let mut stores = Stores::new(folder, lock);
     // Look now, so a store that another process deletes later is missed. If it can't be listed,
     // the first read of a store tries again.
@@ -97,7 +97,7 @@ impl NewStores {
         let name = StoresFolder::Numbered(number);
         let folder = workspace.join(name.to_string());
         disk.create_dir(&folder).map_err(at(&folder))?;
-        let lock = StoresLock::shared(&folder);
+        let lock = StoresLock::shared(&folder).ok();
         let mut new = Self {
             name,
             stores: Stores::new(folder, lock),
@@ -211,7 +211,7 @@ pub(super) fn sweep(disk: &Disk, workspace: &Path, keep: impl Fn(StoresFolder, &
 /// Removes the stores in `folder` unless a process uses them, then the folder if nothing else is
 /// in it.
 fn remove_stores(disk: &Disk, folder: &Path) -> io::Result<()> {
-    let Some(lock) = StoresLock::try_exclusive(folder) else {
+    let Ok(lock) = StoresLock::try_exclusive(folder) else {
         return Ok(());
     };
     for entry in entries_by_name(folder)? {
@@ -224,8 +224,10 @@ fn remove_stores(disk: &Disk, folder: &Path) -> io::Result<()> {
         if !is_plugin || !entry.file_type()?.is_dir() {
             continue;
         }
-        for file in [STORE_FILE, PARTIAL_FILE] {
-            let path = entry.path().join(file);
+        // Nobody writes a store here, so a partial file is one that a crash left.
+        let mut files = partial_files(&entry.path())?;
+        files.insert(0, entry.path().join(STORE_FILE));
+        for path in files {
             if is_store_file(&path) {
                 disk.remove_file(&path)?;
             }
@@ -243,7 +245,7 @@ fn remove_stores(disk: &Disk, folder: &Path) -> io::Result<()> {
 /// to hold a name. It is empty, and a link isn't one.
 fn is_lock_file(path: &Path) -> bool {
     let name = path.file_name().and_then(|name| name.to_str());
-    name.is_some_and(|name| name == WRITE_FILE || name.starts_with(CLAIM_PREFIX))
+    name.is_some_and(|name| name.starts_with(WRITE_PREFIX) || name.starts_with(CLAIM_PREFIX))
         && path
             .symlink_metadata()
             .is_ok_and(|meta| meta.is_file() && meta.len() == 0)

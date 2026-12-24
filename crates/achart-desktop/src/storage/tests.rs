@@ -1,12 +1,37 @@
+use std::cell::RefCell;
 use std::fs;
+use std::path::{Path, PathBuf};
 
 use achart_abi::ErrorKind;
 use achart_host::StorageBackend as _;
 
-use crate::locks::{Access, IN_USE_FILE, LOCK_FILE, WRITE_FILE, WriteLock, lock_folder};
+use crate::locks::{
+    Access, IN_USE_FILE, LOCK_FILE, NoLock, Patience, WriteLock, lock_folder, where_possible,
+};
 use crate::tests::empty_folder;
 
-use super::{FileStorage, PARTIAL_FILE, STORE_FILE, Store, Stores, decode, encode};
+use super::{FileStorage, STORE_FILE, Store, Stores, decode, encode};
+
+type Hook = Box<dyn FnMut(&Path)>;
+
+thread_local! {
+    /// What a test runs before each rename of a store file, given the plugin's folder.
+    static BEFORE_RENAME: RefCell<Option<Hook>> = const { RefCell::new(None) };
+}
+
+pub(super) fn before_rename(folder: &Path) {
+    BEFORE_RENAME.with_borrow_mut(|hook| {
+        if let Some(hook) = hook {
+            hook(folder);
+        }
+    });
+}
+
+/// Locks `plugin`'s store in the stores folder `folder`, as another process that writes does.
+/// Doesn't wait.
+pub(crate) fn lock_store(folder: &Path, plugin: &str) -> Result<WriteLock, NoLock> {
+    WriteLock::wait(folder, plugin, &mut Patience { pauses: 0 })
+}
 
 /// `plugin`'s value under `key`, for the tests of what keeps stores.
 pub(crate) fn value(
@@ -269,7 +294,7 @@ fn clear_removes_one_plugins_store_from_memory_and_disk() {
     let mut storage = FileStorage::new(&folder, 1000);
     storage.set("test.a", "k".into(), vec![1, 2]).unwrap();
     storage.set("test.b", "k".into(), vec![3, 4]).unwrap();
-    let partial = folder.join("test.a").join(PARTIAL_FILE);
+    let partial = folder.join("test.a").join("store.partial.5e");
     fs::write(&partial, b"leftover").unwrap();
 
     storage.clear("test.a").unwrap();
@@ -422,7 +447,7 @@ fn a_store_no_save_keeps_whole_starts_again_when_its_folder_goes() {
 }
 
 /// Two processes with the stores of one workspace open.
-fn two_processes(test: &str) -> (std::path::PathBuf, FileStorage, FileStorage) {
+fn two_processes(test: &str) -> (PathBuf, FileStorage, FileStorage) {
     let workspace = empty_folder(test);
     let stores = workspace.join("plugins");
     let ours = FileStorage::new(&stores, 100);
@@ -457,22 +482,29 @@ fn a_write_keeps_what_another_process_wrote() {
 fn a_write_that_another_process_keeps_waiting_fails() {
     let (workspace, mut ours, mut theirs) = two_processes("write-waits");
     ours.set("test.a", "k".into(), vec![1]).unwrap();
-    let writing = WriteLock::wait(ours.folder()).unwrap();
+    let writing = lock_store(ours.folder(), "test.a").unwrap();
+    let store = ours.folder().join("test.a");
+    let message = format!(
+        "couldn't lock {}: another process is writing it",
+        store.display()
+    );
     for refused in [
         theirs.set("test.a", "k".into(), vec![2]),
         theirs.delete("test.a", "k"),
+        theirs.clear("test.a"),
     ] {
         let error = refused.unwrap_err();
-        assert_eq!(error.kind, ErrorKind::Failed);
-        assert_eq!(
-            error.message,
-            "another process is writing the stores of this workspace"
-        );
+        assert_eq!((error.kind, &error.message), (ErrorKind::Failed, &message));
+        assert_eq!(theirs.patience.pauses, 0, "the first waited for all");
     }
-    assert_eq!(theirs.get("test.a", "k").unwrap(), Some(vec![1]));
+    assert!(store.join(STORE_FILE).exists());
+    theirs.set("test.b", "k".into(), vec![2]).unwrap();
+    theirs.start_step();
+    assert_eq!(theirs.patience.pauses, 25, "for the next step");
     drop(writing);
-    // A save in another process doesn't hold it up.
+    // Once the folder is marked as in use, a save in another process doesn't hold a write up.
     let save = lock_folder(&workspace, Access::Save).unwrap();
+    theirs.clear("test.a").unwrap();
     theirs.set("test.a", "k".into(), vec![4]).unwrap();
     assert_eq!(theirs.get("test.a", "k").unwrap(), Some(vec![4]));
     drop((save, ours, theirs));
@@ -480,17 +512,66 @@ fn a_write_that_another_process_keeps_waiting_fails() {
 }
 
 #[test]
+fn a_store_stays_locked_until_its_new_file_is_in_place() {
+    let (workspace, mut ours, _theirs) = two_processes("locked-until-rename");
+    let renames = std::rc::Rc::new(std::cell::Cell::new(0));
+    let seen = std::rc::Rc::clone(&renames);
+    BEFORE_RENAME.set(Some(Box::new(move |store| {
+        let lock = lock_store(store.parent().unwrap(), "test.a");
+        assert!(matches!(lock, Err(NoLock::Taken)), "free too early");
+        seen.set(seen.get() + 1);
+    })));
+    ours.set("test.a", "k".into(), vec![1]).unwrap();
+    ours.delete("test.a", "k").unwrap();
+    BEFORE_RENAME.set(None);
+    assert_eq!(renames.get(), 2);
+    assert!(lock_store(ours.folder(), "test.a").is_ok(), "free after it");
+    drop(ours);
+    fs::remove_dir_all(workspace).unwrap();
+}
+
+#[test]
 fn a_write_cut_short_leaves_the_old_store() {
     let (workspace, mut ours, mut theirs) = two_processes("cut-short");
+    assert_ne!(ours.partial, theirs.partial);
     ours.set("test.a", "k".into(), vec![1]).unwrap();
     // What a process that ends in the middle of a write leaves.
-    let partial = ours.folder().join("test.a").join(PARTIAL_FILE);
+    let partial = ours.folder().join("test.a").join("store.partial.5e");
     fs::write(&partial, b"ACHS\x01\x01\0\0\0k\x09").unwrap();
     assert_eq!(theirs.get("test.a", "k").unwrap(), Some(vec![1]));
     theirs.set("test.a", "l".into(), vec![2]).unwrap();
-    assert!(!partial.exists(), "the next write replaced it");
+    assert!(!partial.exists(), "its first write there removes it");
     ours.set("test.a", "m".into(), vec![3]).unwrap();
     assert_eq!(ours.keys("test.a").unwrap(), ["k", "l", "m"]);
+    let files = fs::read_dir(ours.folder().join("test.a")).unwrap();
+    assert_eq!(files.count(), 1, "only the store");
+    drop((ours, theirs));
+    fs::remove_dir_all(workspace).unwrap();
+}
+
+#[test]
+fn a_store_that_is_damaged_after_a_process_read_it_is_written_again() {
+    let (workspace, mut ours, mut theirs) = two_processes("damaged-since");
+    ours.set("test.a", "k".into(), vec![1]).unwrap();
+    let store = ours.folder().join("test.a").join(STORE_FILE);
+    fs::write(&store, b"ACHS\x01\x01\0").unwrap();
+    let message = format!("{} is damaged", store.display());
+    let error = theirs.set("test.a", "l".into(), vec![2]).unwrap_err();
+    assert_eq!(error.message, message, "it never read it whole");
+    ours.set("test.a", "m".into(), vec![3]).unwrap();
+    let note = format!("{message} since it was last read, so the next write replaces it");
+    let note = note.replace("is damaged", "was damaged");
+    assert_eq!(
+        Vec::from_iter(ours.start_step()),
+        [("test.a".to_owned(), note)]
+    );
+    assert_eq!(ours.start_step().len(), 0, "once");
+    assert_eq!(theirs.keys("test.a").unwrap(), ["k", "m"]);
+
+    fs::remove_file(&store).unwrap();
+    fs::create_dir(&store).unwrap();
+    let error = ours.set("test.a", "n".into(), vec![4]).unwrap_err();
+    assert!(error.message.starts_with("couldn't read"), "{error:?}");
     drop((ours, theirs));
     fs::remove_dir_all(workspace).unwrap();
 }
@@ -500,17 +581,56 @@ fn a_write_cut_short_leaves_the_old_store() {
 fn stores_work_where_nothing_can_be_locked_and_claims_fail() {
     let (workspace, mut ours, mut theirs) = two_processes("no-locks");
     let stores = workspace.join("plugins");
-    for name in [IN_USE_FILE, WRITE_FILE, "claim test.a 6b"] {
+    for name in [IN_USE_FILE, "write test.a", "claim test.a 6b"] {
         fs::create_dir_all(stores.join(name)).unwrap();
     }
     fs::create_dir(workspace.join(LOCK_FILE)).unwrap();
+    fs::create_dir(stores.join("test.a")).unwrap();
+    let partial = stores.join("test.a").join("store.partial.5e");
+    fs::write(&partial, b"ACHS").unwrap();
+    assert!(
+        where_possible(lock_store(&stores, "test.a"))
+            .unwrap()
+            .is_none()
+    );
     ours.set("test.a", "ours".into(), vec![1]).unwrap();
     theirs.set("test.a", "theirs".into(), vec![2]).unwrap();
     ours.set("test.a", "ours".into(), vec![3]).unwrap();
     assert_eq!(ours.keys("test.a").unwrap(), ["ours", "theirs"]);
-    let error = ours.lock_claim("test.a", "k").unwrap_err();
-    assert_eq!(error.kind, ErrorKind::Failed);
-    assert!(error.message.contains("claim test.a 6b"), "{error:?}");
+    assert!(partial.exists(), "another process may be writing it");
+    // A name whose own file could be locked fails too, since a save could delete that file.
+    for name in ["k", "l"] {
+        let error = ours.lock_claim("test.a", name).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Failed);
+        assert!(error.message.contains("couldn't lock a name"), "{error:?}");
+    }
+    fs::remove_dir(stores.join(IN_USE_FILE)).unwrap();
+    assert!(ours.lock_claim("test.a", "k").is_err(), "not its own");
     assert!(ours.lock_claim("test.a", "l").unwrap().is_some());
+    drop((ours, theirs));
     fs::remove_dir_all(workspace).unwrap();
+}
+
+/// Before its first save, an app may keep its stores in a folder that isn't named like one of a
+/// workspace's.
+#[test]
+fn a_name_is_claimed_in_any_stores_folder() {
+    let folder = empty_folder("unsaved");
+    let mut ours = FileStorage::new(&folder, 100);
+    let mut theirs = FileStorage::new(&folder, 100);
+    let held = ours.lock_claim("test.a", "k").unwrap();
+    assert!(held.is_some() && folder.join(IN_USE_FILE).exists());
+    assert!(theirs.lock_claim("test.a", "k").unwrap().is_none());
+    drop(held);
+    assert!(theirs.lock_claim("test.a", "k").unwrap().is_some());
+    drop((ours, theirs));
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn clearing_a_store_that_isnt_there_makes_no_folder() {
+    let folder = empty_folder("clear-nothing");
+    let mut storage = FileStorage::new(folder.join("plugins"), 100);
+    storage.clear("test.a").unwrap();
+    assert!(!folder.exists());
 }

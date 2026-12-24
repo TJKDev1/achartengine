@@ -16,12 +16,17 @@ use crate::{Completion, NodeLink};
 pub const MAX_CLAIM_BYTES: usize = 64;
 
 /// The most names the nodes of one plugin may hold at once. A claim past it gets
-/// [`ErrorKind::TooLarge`], so a plugin can't make an app keep a lock for every string.
-pub const MAX_CLAIMS: usize = 256;
+/// [`ErrorKind::TooLarge`], so one plugin can't take every name of [`MAX_CLAIMS`].
+pub const MAX_CLAIMS_PER_PLUGIN: usize = 16;
+
+/// The most names the nodes of all plugins may hold at once. A claim past it gets
+/// [`ErrorKind::TooLarge`]. An app may keep a file open for each name, and macOS lets an app that
+/// was started from the Finder open 256 files in all.
+pub const MAX_CLAIMS: usize = 64;
 
 /// A claim a node made that the app hasn't answered yet.
 #[derive(Debug)]
-pub(crate) struct Waiting {
+pub(crate) struct WaitingClaim {
     pub(crate) plugin: String,
     pub(crate) name: String,
     pub(crate) done: Completion<bool>,
@@ -30,7 +35,7 @@ pub(crate) struct Waiting {
 /// The claims one instance of a plugin made and waits for. Its clones share them.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ClaimQueue {
-    waiting: Rc<RefCell<Vec<Waiting>>>,
+    waiting: Rc<RefCell<Vec<WaitingClaim>>>,
     instance: Instance,
 }
 
@@ -46,12 +51,12 @@ impl PartialEq for Instance {
 }
 
 impl ClaimQueue {
-    pub(crate) fn push(&self, claim: Waiting) {
+    pub(crate) fn push(&self, claim: WaitingClaim) {
         self.waiting.borrow_mut().push(claim);
     }
 
     /// Removes and returns the claims whose answers the node still wants.
-    fn take(&self) -> Vec<Waiting> {
+    fn take(&self) -> Vec<WaitingClaim> {
         let mut waiting = self.waiting.take();
         waiting.retain(|claim| claim.done.is_wanted());
         waiting
@@ -68,6 +73,8 @@ impl ClaimQueue {
 pub struct Claims<L> {
     /// By plugin and name.
     held: BTreeMap<(String, String), Held<L>>,
+    /// How many times [`settle`](Self::settle) found a name without a lock.
+    unlocked: u32,
 }
 
 #[derive(Debug)]
@@ -75,15 +82,16 @@ struct Held<L> {
     node: NodeId,
     /// The instance that claimed the name last. A node that was built anew has another one until
     /// it claims the name again.
-    by: Instance,
-    #[expect(dead_code, reason = "kept to be dropped with the claim")]
-    lock: L,
+    instance: Instance,
+    /// `None` only in a table that [`Claims::with_locks`] made.
+    lock: Option<L>,
 }
 
 impl<L> Default for Claims<L> {
     fn default() -> Self {
         Self {
             held: BTreeMap::new(),
+            unlocked: 0,
         }
     }
 }
@@ -98,83 +106,139 @@ impl<L> Claims<L> {
     /// A name stays with its node when the node is built anew, if the new instance claims it again
     /// by the end of its first Update. The claims are answered in the order of `nodes`, and each
     /// node's in the order it made them. A name that no node here holds goes to the one whose claim
-    /// is first, once `lock` gives a lock for the plugin and the name. `lock` returns `None` if
-    /// someone else who shares the stores holds it, and an error if it can't tell, which fails the
-    /// claim.
+    /// is first, once `take_lock` gives a lock for the plugin and the name. `take_lock` returns
+    /// `None` if someone else who shares the stores holds it, and an error if it can't tell, which
+    /// fails the claim.
+    ///
+    /// A node that failed keeps the names it held. The claims it made in the update that failed
+    /// fail too, so it takes no name.
     ///
     /// The next holder must find everything the last one wrote. An app whose
     /// [`StorageBackend`](crate::StorageBackend) finishes a set later than it starts drops an `L`
-    /// only once the plugin's writes are done. Where others write the stores too, `lock` reads
+    /// only once the plugin's writes are done. Where others write the stores too, `take_lock` reads
     /// again what the app keeps of the plugin's store.
     pub fn settle<'a>(
         &mut self,
         nodes: impl IntoIterator<Item = (NodeId, &'a NodeLink)>,
-        mut lock: impl FnMut(&str, &str) -> Result<Option<L>, HostError>,
+        mut take_lock: impl FnMut(&str, &str) -> Result<Option<L>, HostError>,
     ) {
+        // Three passes over every node, in this order. First each node renews the names it claims
+        // again. Then those it didn't renew are free, so the last pass can give them to any claim,
+        // also to one of a node that comes earlier.
         let mut running = BTreeMap::new();
         let mut waiting = Vec::new();
         for (node, link) in nodes {
             let queue = link.claims();
-            let by = &queue.instance;
+            let instance = &queue.instance;
+            let has_failed = link.has_failed();
             for claim in queue.take() {
                 let key = (claim.plugin, claim.name);
                 if let Some(held) = self.held.get_mut(&key).filter(|held| held.node == node) {
-                    held.by = by.clone();
+                    held.instance = instance.clone();
                 }
-                waiting.push((node, by.clone(), key, claim.done));
+                if has_failed {
+                    claim.done.finish(Err(HostError {
+                        kind: ErrorKind::Failed,
+                        message: "the node failed".into(),
+                    }));
+                } else {
+                    waiting.push((node, instance.clone(), key, claim.done));
+                }
             }
-            running.insert(node, (by.clone(), link.has_updated()));
+            // Until its first Update ends well, a new instance may still claim what the node held.
+            let may_renew = has_failed || !link.has_updated();
+            running.insert(node, (instance.clone(), may_renew));
         }
         self.held.retain(|_, held| {
             running
                 .get(&held.node)
-                .is_some_and(|(by, has_updated)| held.by == *by || !has_updated)
+                .is_some_and(|(instance, may_renew)| held.instance == *instance || *may_renew)
         });
-        for (node, by, key, done) in waiting {
-            done.finish(self.claim(node, by, key, &mut lock));
+        self.take_missing_locks(&mut take_lock);
+        for (node, instance, key, done) in waiting {
+            done.finish(self.claim(node, instance, key, &mut take_lock));
         }
     }
 
-    /// Whether `node`'s instance `by` holds the name `key` now, taking it if it is free.
+    /// Tries again for the locks that [`with_locks`](Self::with_locks) didn't get, in the 1st, 2nd,
+    /// 4th, 8th call that finds one missing and so on: where nothing can be locked, a try in each
+    /// step would only slow the app down.
+    fn take_missing_locks(
+        &mut self,
+        take_lock: &mut impl FnMut(&str, &str) -> Result<Option<L>, HostError>,
+    ) {
+        let held = self.held.iter_mut();
+        let mut missing = held.filter(|(_, held)| held.lock.is_none()).peekable();
+        if missing.peek().is_none() {
+            return;
+        }
+        self.unlocked = self.unlocked.saturating_add(1);
+        if self.unlocked.is_power_of_two() {
+            for ((plugin, name), held) in missing {
+                held.lock = take_lock(plugin, name).ok().flatten();
+            }
+        }
+    }
+
+    /// Whether `node`, which runs `instance`, holds the name `key` now, taking it if it is free.
     fn claim(
         &mut self,
         node: NodeId,
-        by: Instance,
+        instance: Instance,
         key: (String, String),
-        lock: &mut impl FnMut(&str, &str) -> Result<Option<L>, HostError>,
+        take_lock: &mut impl FnMut(&str, &str) -> Result<Option<L>, HostError>,
     ) -> Result<bool, HostError> {
         if let Some(held) = self.held.get(&key) {
             return Ok(held.node == node);
         }
         let (plugin, name) = &key;
-        let names = self.held.keys().filter(|(owner, _)| owner == plugin);
-        if names.count() >= MAX_CLAIMS {
-            return Err(HostError {
+        let too_many = |message| {
+            Err(HostError {
                 kind: ErrorKind::TooLarge,
-                message: alloc::format!("the plugin's nodes hold {MAX_CLAIMS} names already"),
-            });
+                message,
+            })
+        };
+        let of_plugin = self.held.keys().filter(|(owner, _)| owner == plugin);
+        if of_plugin.count() >= MAX_CLAIMS_PER_PLUGIN {
+            return too_many(alloc::format!(
+                "the plugin's nodes hold {MAX_CLAIMS_PER_PLUGIN} names already"
+            ));
         }
-        let Some(lock) = lock(plugin, name)? else {
+        if self.held.len() >= MAX_CLAIMS {
+            return too_many(alloc::format!(
+                "the nodes of all plugins hold {MAX_CLAIMS} names already"
+            ));
+        }
+        let Some(lock) = take_lock(plugin, name)? else {
             return Ok(false);
         };
-        self.held.insert(key, Held { node, by, lock });
+        let held = Held {
+            node,
+            instance,
+            lock: Some(lock),
+        };
+        self.held.insert(key, held);
         Ok(true)
     }
 
-    /// The same names held by the same nodes, each with the lock that `lock` gives for its plugin
-    /// and its name, for stores that were copied. This table keeps its own locks.
-    pub fn with_locks<M>(&self, mut lock: impl FnMut(&str, &str) -> M) -> Claims<M> {
+    /// The same names held by the same nodes, each with the lock that `take_lock` gives for its
+    /// plugin and its name, for stores that were copied. This table keeps its own locks.
+    ///
+    /// A node goes on holding a name for which `take_lock` returns `None`, since it was told that
+    /// it does. [`settle`](Self::settle) tries for the lock again from time to time.
+    pub fn with_locks<M>(&self, mut take_lock: impl FnMut(&str, &str) -> Option<M>) -> Claims<M> {
         let held = self.held.iter().map(|(key, held)| {
             let (plugin, name) = key;
             let copy = Held {
                 node: held.node,
-                by: held.by.clone(),
-                lock: lock(plugin, name),
+                instance: held.instance.clone(),
+                lock: take_lock(plugin, name),
             };
             (key.clone(), copy)
         });
         Claims {
             held: held.collect(),
+            unlocked: 0,
         }
     }
 

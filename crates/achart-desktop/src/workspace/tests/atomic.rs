@@ -242,11 +242,12 @@ fn the_names_new_stores_need_are_on_disk_before_the_rename() {
             &sync_own,
             "rename workspace.json",
             &sync_own,
-            "remove being written",
             "remove store",
             "remove test.own1",
             "remove store",
             "remove test.shared",
+            "remove write test.own1",
+            "remove write test.shared",
             "remove in use",
             "remove plugins",
         ]
@@ -439,7 +440,7 @@ fn a_save_removes_only_what_it_wrote() {
     let left = folder.join("stores-6");
     for (plugin, file, bytes) in [
         ("test.a", "store", &b"AC"[..]),
-        ("test.b", "store.partial", b"ACHS\x01\x02"),
+        ("test.b", "store.partial.5e", b"ACHS\x01\x02"),
     ] {
         fs::create_dir_all(left.join(plugin)).unwrap();
         fs::write(left.join(plugin).join(file), bytes).unwrap();

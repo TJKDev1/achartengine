@@ -617,7 +617,7 @@ impl Host {
     /// and the graph steps again the next time.
     pub fn step(&mut self, now: Timestamp) -> Result<(), DesktopError> {
         self.network.borrow_mut().deliver();
-        self.settle_claims();
+        self.start_storage_step();
         let graph = &mut self.graph;
         // A node the app removed through `graph_mut` is gone, and its link goes.
         self.links.retain(|&node, linked| {

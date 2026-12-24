@@ -335,6 +335,11 @@ impl NodeLink {
         self.has_updated.get()
     }
 
+    /// Whether the instance ever failed. One that takes its place has a link of its own.
+    pub(crate) fn has_failed(&self) -> bool {
+        self.results.failures() > 0
+    }
+
     pub(crate) fn inbox(&self) -> &Inbox {
         &self.results
     }

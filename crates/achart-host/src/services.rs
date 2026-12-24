@@ -21,7 +21,7 @@ use core::cell::RefCell;
 use core::fmt;
 
 use crate::bus::{InvokedBy, NoSuchCommand, NotAToggle, Route, UNKNOWN_LICENCE};
-use crate::claims::{Waiting, check_name};
+use crate::claims::{WaitingClaim, check_name};
 use crate::clipboard::Clipboard;
 use crate::event_stream::{check_event_stream, refuse_accept};
 use crate::grants::GrantCheck;
@@ -1179,11 +1179,8 @@ impl HostServices {
         key: Option<&str>,
         build_call: impl FnOnce(u64, Inbox) -> StorageCall,
     ) -> HostResponse {
-        if !self.grant_check().allows(&Permission::Storage) {
-            return refuse(
-                ErrorKind::Denied,
-                "the plugin wasn't granted the storage permission".into(),
-            );
+        if let Err(error) = self.check_storage_grant() {
+            return HostResponse::Error(error);
         }
         if let Some(refusal) = key.and_then(refuse_key) {
             return refusal;
@@ -1204,13 +1201,20 @@ impl HostServices {
         HostResponse::Pending { id }
     }
 
+    fn check_storage_grant(&self) -> Result<(), HostError> {
+        if self.grant_check().allows(&Permission::Storage) {
+            return Ok(());
+        }
+        Err(HostError {
+            kind: ErrorKind::Denied,
+            message: "the plugin wasn't granted the storage permission".into(),
+        })
+    }
+
     /// Takes the node's claim on `name`, which the app answers when it next settles its claims.
     fn claim(&mut self, name: &str) -> Result<u64, HostError> {
         let error = |kind, message: String| HostError { kind, message };
-        if !self.grant_check().allows(&Permission::Storage) {
-            let message = "the plugin wasn't granted the storage permission";
-            return Err(error(ErrorKind::Denied, message.into()));
-        }
+        self.check_storage_grant()?;
         if self.link.kind() != InstanceKind::Node {
             let message = format!("a {} can't claim a name", self.link.kind_name());
             return Err(error(ErrorKind::Denied, message));
@@ -1222,7 +1226,7 @@ impl HostServices {
         };
         let id = self.next_id;
         self.next_id += 1;
-        self.link.claims().push(Waiting {
+        self.link.claims().push(WaitingClaim {
             plugin: storage.plugin.clone(),
             name: name.into(),
             done: Completion::new(id, self.link.inbox().clone()),

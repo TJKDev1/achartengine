@@ -8,7 +8,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
-use super::{Claims, MAX_CLAIM_BYTES, MAX_CLAIMS};
+use super::{Claims, MAX_CLAIM_BYTES, MAX_CLAIMS_PER_PLUGIN};
 use crate::test_runtime::{TestPlugin, TestRuntime};
 use crate::{
     Grants, HostServices, Limits, Logs, MemoryStorage, NodeLink, Plugin as _, Region, Runtime as _,
@@ -282,7 +282,7 @@ fn copied_stores_have_the_same_claims_with_locks_of_their_own() {
     let folder = Folder::default();
     let claims = app
         .claims
-        .with_locks(|plugin, name| folder.lock(plugin, name).unwrap());
+        .with_locks(|plugin, name| folder.lock(plugin, name));
     let mut copy = App { folder, claims };
     assert_eq!(app.folder.locked(), ["test.paper a"], "it keeps its own");
     drop(app);
@@ -298,28 +298,115 @@ fn copied_stores_have_the_same_claims_with_locks_of_their_own() {
     assert_eq!(rival.told(), [Ok(true)]);
 }
 
-#[test]
-fn a_plugins_nodes_hold_at_most_256_names() {
-    let mut app = App::default();
-    let (mut many, mut rival) = (Instance::of(PLUGIN), Instance::of(PLUGIN));
-    let mut other = Instance::of("test.other");
-    for name in 0..MAX_CLAIMS {
-        many.claim(&alloc::format!("{name}"));
+fn too_many(message: &str) -> Result<bool, HostError> {
+    Err(HostError {
+        kind: ErrorKind::TooLarge,
+        message: message.into(),
+    })
+}
+
+/// A node of `plugin` that claims as many names as one plugin may hold.
+fn claiming_all(plugin: &str) -> Instance {
+    let mut node = Instance::of(plugin);
+    for name in 0..MAX_CLAIMS_PER_PLUGIN {
+        node.claim(&alloc::format!("{name}"));
     }
+    node
+}
+
+#[test]
+fn a_plugins_nodes_hold_at_most_16_names() {
+    let mut app = App::default();
+    let (many, mut rival) = (claiming_all(PLUGIN), Instance::of(PLUGIN));
+    let mut other = Instance::of("test.other");
     rival.claim("one more");
     rival.claim("0");
     other.claim("one more");
     app.settle(&[(1, &many), (2, &rival), (3, &other)]);
-    assert!(many.told().iter().all(|told| *told == Ok(true)));
-    let full = HostError {
-        kind: ErrorKind::TooLarge,
-        message: "the plugin's nodes hold 256 names already".into(),
-    };
-    assert_eq!(rival.told(), [Err(full), Ok(false)]);
+    assert_eq!(many.told(), vec![Ok(true); 16]);
+    let full = too_many("the plugin's nodes hold 16 names already");
+    assert_eq!(rival.told(), [full, Ok(false)]);
     assert_eq!(other.told(), [Ok(true)], "another plugin's");
     rival.claim("one more");
     app.settle(&[(2, &rival)]);
     assert_eq!(rival.told(), [Ok(true)], "they are free again");
+}
+
+#[test]
+fn an_apps_nodes_hold_at_most_64_names() {
+    let mut app = App::default();
+    let many: Vec<_> = (0..4)
+        .map(|id| claiming_all(&alloc::format!("test.many{id}")))
+        .collect();
+    let mut last = Instance::claiming("a");
+    let nodes = || many.iter().enumerate();
+    let with_last: Vec<_> = nodes().chain([(9, &last)]).collect();
+    app.settle(&with_last);
+    assert!(many.iter().all(|node| node.told() == vec![Ok(true); 16]));
+    let full = too_many("the nodes of all plugins hold 64 names already");
+    assert_eq!(last.told(), [full]);
+    assert_eq!(app.folder.locked().len(), 64);
+    last.claim("a");
+    let without_first: Vec<_> = nodes().skip(1).chain([(9, &last)]).collect();
+    app.settle(&without_first);
+    assert_eq!(last.told(), [Ok(true)]);
+}
+
+#[test]
+fn a_node_that_fails_keeps_what_it_held_and_takes_nothing() {
+    let mut app = App::default();
+    let mut node = Instance::claiming("a");
+    app.settle(&[(1, &node)]);
+    node.link.mark_updated();
+    node.claim("a");
+    node.claim("b");
+    node.link.inbox().mark_failed();
+    app.settle(&[(1, &node)]);
+    assert_eq!(app.folder.locked(), ["test.paper a"]);
+    let failed = Err(HostError {
+        kind: ErrorKind::Failed,
+        message: "the node failed".into(),
+    });
+    assert_eq!(node.told(), [Ok(true), failed.clone(), failed]);
+    // Built anew, it fails before it claims the name again.
+    let new = Instance::of(PLUGIN);
+    new.link.mark_updated();
+    new.link.inbox().mark_failed();
+    app.settle(&[(1, &new)]);
+    assert_eq!(app.holder("a"), Some(1));
+}
+
+#[test]
+fn a_lock_that_a_copy_didnt_get_is_tried_for_again() {
+    let mut app = App::default();
+    let node = Instance::claiming("a");
+    app.settle(&[(1, &node)]);
+    let mut copy = app.claims.with_locks(|_, _| None::<Lock>);
+    let folder = Folder::default();
+    let mut tries = 0;
+    let mut settle = |copy: &mut Claims<Lock>, works: bool| {
+        copy.settle([(NodeId::from_index(1), &node.link)], |plugin, name| {
+            tries += 1;
+            if works {
+                return Ok(folder.lock(plugin, name));
+            }
+            Err(HostError {
+                kind: ErrorKind::Failed,
+                message: "too many open files".into(),
+            })
+        });
+        tries
+    };
+    let after: Vec<_> = (0..8).map(|_| settle(&mut copy, false)).collect();
+    assert_eq!(after, [1, 2, 2, 3, 3, 3, 3, 4], "in the 1st, 2nd, 4th, 8th");
+    assert_eq!(copy.holder(PLUGIN, "a"), Some(NodeId::from_index(1)));
+    for _ in 9..16 {
+        settle(&mut copy, true);
+    }
+    assert_eq!(folder.locked(), [""; 0]);
+    assert_eq!(settle(&mut copy, true), 5);
+    assert_eq!(folder.locked(), ["test.paper a"]);
+    assert_eq!(settle(&mut copy, true), 5, "it has the lock");
 }
 
 #[test]

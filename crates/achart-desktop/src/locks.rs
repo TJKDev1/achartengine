@@ -1,33 +1,88 @@
-//! The locks between processes that have one workspace open. They keep a save from deleting
-//! stores another process uses (ADR 0096), and a name a node claimed for it alone (ADR 0021).
+//! The locks between processes that share stores.
 //!
-//! The system drops a lock when its process ends. A file is locked even where it can only be
-//! read, so a process that may not write in a workspace still keeps its stores.
+//! | File | Who locks it | What it protects | If it is taken |
+//! |---|---|---|---|
+//! | `.workspace.lock` in the workspace's folder | A save, alone. A process that finds its stores or marks them as in use, together with others. | Which stores folder `workspace.json` names, and that folder until it is marked (ADR 0096) | The process waits. A save holds it only while it writes. |
+//! | `in use` in a stores folder | A process for as long as it uses the stores, together with others. A save that deletes the folder, alone. | The folder and the lock files in it, from being deleted (ADR 0096) | The save leaves the folder. |
+//! | `write <plugin id>` in a stores folder | A process while it changes that plugin's store | What another process wrote to the store (ADR 0021) | The process waits, for 50 ms in all in one step, and then the write fails. |
+//! | `claim <plugin id> <name in hex>` in a stores folder | A process while one of its nodes holds the name | The name (ADR 0021) | The claim gets `false`. |
+//!
+//! A process takes `.workspace.lock` first, then `in use`, and only then one of the others. Two
+//! processes can't wait for each other: a process that waits for `.workspace.lock` holds nothing
+//! that another waits for without giving up, and one that has it waits for no other lock.
+//!
+//! The system drops a lock when its process ends. A lock file stays when nobody holds it, since
+//! deleting one lets two processes lock two files. A file is locked even where it can only be read,
+//! so a process that may not write in a workspace still keeps its stores.
 
 use std::fmt::Write as _;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// Locked while a save changes a workspace's folder, and while a process finds its stores or marks
-/// them as in use. It stays when nobody holds it, since deleting a lock file lets two processes lock two
-/// files.
 pub(crate) const LOCK_FILE: &str = ".workspace.lock";
-/// Locked in a stores folder while a process uses the stores. A plugin id has no space, so no
-/// plugin's folder has this name.
+/// A plugin id has no space, so no plugin's folder has the name of this file or of the two below.
 pub(crate) const IN_USE_FILE: &str = "in use";
-/// Locked in a workspace's stores folder while a process writes one of the stores.
-pub(crate) const WRITE_FILE: &str = "being written";
-/// How often a write asks for the lock while another process writes, and how long it waits in
-/// between: 50 ms in all. A write waits for one store to reach the disk, which takes a few
-/// milliseconds, so that is enough for several.
-const WRITE_TRIES: u32 = 25;
-const WRITE_WAIT: Duration = Duration::from_millis(2);
-/// What the name of each file starts with that is locked in a stores folder while a node holds a
-/// name. After it come the plugin's id and the name in hex, so names that differ only in case
-/// are different files on every platform.
+/// What the name of a store's write lock starts with. The plugin's id comes after it.
+pub(crate) const WRITE_PREFIX: &str = "write ";
+/// What the name of a claimed name's lock starts with. After it come the plugin's id and the name
+/// in hex, so names that differ only in case are different files on every platform.
 pub(crate) const CLAIM_PREFIX: &str = "claim ";
+/// How long a write waits before it asks for the lock again. Writing a store to the disk takes a
+/// few milliseconds, so a shorter wait would only ask more often.
+const WRITE_PAUSE: Duration = Duration::from_millis(2);
+/// How many times the writes of one step wait, which makes 50 ms in all.
+const PAUSES_IN_A_STEP: u32 = 25;
+/// The system's errors for too many open files, in one process or in all.
+#[cfg(unix)]
+const TOO_MANY_OPEN_FILES: &[i32] = &[23, 24];
+#[cfg(not(unix))]
+const TOO_MANY_OPEN_FILES: &[i32] = &[4];
+
+/// Why a process didn't get a lock.
+#[derive(Debug)]
+pub(crate) enum NoLock {
+    /// Another process holds it.
+    Taken,
+    /// An error that goes away, such as too many open files.
+    Passing(io::Error),
+    /// Nothing can be locked there, as on some network shares.
+    Impossible(io::Error),
+}
+
+impl From<io::Error> for NoLock {
+    fn from(error: io::Error) -> Self {
+        let too_many_files = error
+            .raw_os_error()
+            .is_some_and(|code| TOO_MANY_OPEN_FILES.contains(&code));
+        if too_many_files || error.kind() == io::ErrorKind::Interrupted {
+            Self::Passing(error)
+        } else {
+            Self::Impossible(error)
+        }
+    }
+}
+
+impl From<TryLockError> for NoLock {
+    fn from(error: TryLockError) -> Self {
+        match error {
+            TryLockError::WouldBlock => Self::Taken,
+            TryLockError::Error(error) => error.into(),
+        }
+    }
+}
+
+/// The lock, or `None` where nothing can be locked, so that stores work there too. Any other
+/// reason for having no lock is an error.
+pub(crate) fn where_possible<T>(lock: Result<T, NoLock>) -> io::Result<Option<T>> {
+    match lock {
+        Ok(lock) => Ok(Some(lock)),
+        Err(NoLock::Impossible(_)) => Ok(None),
+        Err(NoLock::Passing(error)) => Err(error),
+        Err(NoLock::Taken) => Err(io::Error::other("another process is writing it")),
+    }
+}
 
 /// Why a process locks a workspace's folder.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -39,71 +94,98 @@ pub(crate) enum Access {
 }
 
 /// Locks the workspace's `folder` until the file is dropped. Waits for a save in another
-/// process, which holds the lock only while it writes. `None` if the lock file can't be opened
-/// or locked, as on some network shares.
-pub(crate) fn lock_folder(folder: &Path, access: Access) -> Option<File> {
+/// process, which holds the lock only while it writes.
+pub(crate) fn lock_folder(folder: &Path, access: Access) -> Result<File, NoLock> {
     let lock = open(&folder.join(LOCK_FILE))?;
     match access {
         Access::Stores => lock.lock_shared(),
         Access::Save => lock.lock(),
-    }
-    .ok()?;
-    Some(lock)
+    }?;
+    Ok(lock)
 }
 
 /// The lock on a stores folder, held until it is dropped.
 ///
-/// Take one only while holding the workspace's folder with [`lock_folder`], so that no save
-/// deletes the lock file in between.
+/// In a workspace, take one only while holding the workspace's folder with [`lock_folder`], so
+/// that no save deletes the lock file in between.
 #[derive(Debug)]
 pub(crate) struct StoresLock {
+    folder: PathBuf,
     _file: File,
 }
 
 impl StoresLock {
-    /// Marks `folder` as in use. Several processes may. `None` if there is no folder or it can't
-    /// be locked.
-    pub(crate) fn shared(folder: &Path) -> Option<Self> {
+    /// Marks `folder` as in use. Several processes may.
+    pub(crate) fn shared(folder: &Path) -> Result<Self, NoLock> {
         let file = open(&folder.join(IN_USE_FILE))?;
-        file.lock_shared().ok()?;
-        Some(Self { _file: file })
+        file.lock_shared()?;
+        Ok(Self {
+            folder: folder.to_path_buf(),
+            _file: file,
+        })
     }
 
-    /// Locks `folder` for deleting it, or gives `None` if a process uses it or it can't be
-    /// locked.
-    pub(crate) fn try_exclusive(folder: &Path) -> Option<Self> {
+    /// Locks `folder` for deleting it, unless a process uses it.
+    pub(crate) fn try_exclusive(folder: &Path) -> Result<Self, NoLock> {
         let file = open(&folder.join(IN_USE_FILE))?;
-        file.try_lock().ok()?;
-        Some(Self { _file: file })
+        file.try_lock()?;
+        Ok(Self {
+            folder: folder.to_path_buf(),
+            _file: file,
+        })
     }
 }
 
-/// The lock on writing the stores of a workspace's stores folder, held until it is dropped.
+/// How much longer the writes of one step may wait for other processes. Together they get 50 ms, so
+/// that a plugin that writes many times in an update can't hold the window up for longer.
+#[derive(Debug)]
+pub(crate) struct Patience {
+    /// How many more times they may wait for [`WRITE_PAUSE`].
+    pub(crate) pauses: u32,
+}
+
+impl Default for Patience {
+    fn default() -> Self {
+        Self {
+            pauses: PAUSES_IN_A_STEP,
+        }
+    }
+}
+
+/// The lock on changing one plugin's store, held until it is dropped.
 #[derive(Debug)]
 pub(crate) struct WriteLock {
-    /// `None` where nothing can be locked, as on some network shares.
-    _file: Option<File>,
+    _file: File,
 }
 
 impl WriteLock {
-    /// Locks the stores in `folder`, or gives `None` if other processes write there for as long as
-    /// this waits, which is 50 ms. A save doesn't take this lock, so a write never waits for one.
-    pub(crate) fn wait(folder: &Path) -> Option<Self> {
-        Self::wait_with(folder, pause)
+    /// Locks `plugin`'s store in the stores folder `folder`, waiting for other processes while
+    /// `patience` lasts.
+    pub(crate) fn wait(
+        folder: &Path,
+        plugin: &str,
+        patience: &mut Patience,
+    ) -> Result<Self, NoLock> {
+        Self::wait_with(folder, plugin, patience, pause)
     }
 
-    fn wait_with(folder: &Path, mut pause: impl FnMut()) -> Option<Self> {
-        let Some(file) = open(&folder.join(WRITE_FILE)) else {
-            return Some(Self { _file: None });
-        };
-        for _ in 0..WRITE_TRIES {
-            match file.try_lock() {
-                Ok(()) => return Some(Self { _file: Some(file) }),
-                Err(TryLockError::Error(_)) => return Some(Self { _file: None }),
-                Err(TryLockError::WouldBlock) => pause(),
+    fn wait_with(
+        folder: &Path,
+        plugin: &str,
+        patience: &mut Patience,
+        mut pause: impl FnMut(),
+    ) -> Result<Self, NoLock> {
+        let file = open(&folder.join(format!("{WRITE_PREFIX}{plugin}")))?;
+        loop {
+            match file.try_lock().map_err(NoLock::from) {
+                Ok(()) => return Ok(Self { _file: file }),
+                Err(NoLock::Taken) if patience.pauses > 0 => {
+                    patience.pauses -= 1;
+                    pause();
+                }
+                Err(no_lock) => return Err(no_lock),
             }
         }
-        None
     }
 }
 
@@ -112,7 +194,7 @@ impl WriteLock {
     reason = "nothing says when another process drops its lock"
 )]
 fn pause() {
-    std::thread::sleep(WRITE_WAIT);
+    std::thread::sleep(WRITE_PAUSE);
 }
 
 /// The lock on a name that a node claimed in its plugin's store, held until it is dropped.
@@ -122,25 +204,17 @@ pub(crate) struct ClaimLock {
 }
 
 impl ClaimLock {
-    /// Locks `name` for `plugin` in the stores folder `folder`, or gives `None` if another process
-    /// holds it. Take one only while holding the folder's [`StoresLock`], so that no save deletes
-    /// the file.
-    pub(crate) fn try_new(folder: &Path, plugin: &str, name: &str) -> io::Result<Option<Self>> {
+    /// Locks `name` for `plugin` in the folder that `stores` marks as in use, so that no save
+    /// deletes the file.
+    pub(crate) fn try_new(stores: &StoresLock, plugin: &str, name: &str) -> Result<Self, NoLock> {
         let mut file_name = format!("{CLAIM_PREFIX}{plugin} ");
         for byte in name.bytes() {
             // Writing to a string can't fail.
             let _written = write!(file_name, "{byte:02x}");
         }
-        let path = folder.join(file_name);
-        let Some(file) = open(&path) else {
-            let message = format!("couldn't open {}", path.display());
-            return Err(io::Error::other(message));
-        };
-        match file.try_lock() {
-            Ok(()) => Ok(Some(Self { _file: file })),
-            Err(TryLockError::WouldBlock) => Ok(None),
-            Err(TryLockError::Error(error)) => Err(error),
-        }
+        let file = open(&stores.folder.join(file_name))?;
+        file.try_lock()?;
+        Ok(Self { _file: file })
     }
 }
 
@@ -188,24 +262,27 @@ impl FolderId {
 
 /// Opens the lock file at `path`, making it if it's missing. One that may only be read, such as
 /// another user's, still locks.
-fn open(path: &Path) -> Option<File> {
-    OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(path)
-        .or_else(|_| File::open(path))
-        .ok()
-        .filter(|file| file.metadata().is_ok_and(|meta| meta.is_file()))
+fn open(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    let file = options.open(path).or_else(|error| {
+        // Where both fail, the first says why there is no lock.
+        File::open(path).map_err(|_| error)
+    })?;
+    if file.metadata()?.is_file() {
+        Ok(file)
+    } else {
+        Err(io::Error::other("there is something else in its place"))
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
+    use std::{fs, io};
 
     use super::{
-        Access, ClaimLock, FolderId, IN_USE_FILE, LOCK_FILE, StoresLock, WriteLock, lock_folder,
+        Access, ClaimLock, FolderId, IN_USE_FILE, LOCK_FILE, NoLock, Patience, StoresLock,
+        TOO_MANY_OPEN_FILES, WriteLock, lock_folder, where_possible,
     };
     use crate::tests::empty_folder;
 
@@ -224,7 +301,7 @@ mod tests {
         drop(save);
         assert!(other.try_lock().is_ok(), "free again");
         let missing = folder.join("missing");
-        assert!(lock_folder(&missing, Access::Stores).is_none());
+        assert!(lock_folder(&missing, Access::Stores).is_err());
         drop(other);
         fs::remove_dir_all(folder).unwrap();
     }
@@ -240,11 +317,11 @@ mod tests {
             permissions.set_readonly(true);
             fs::set_permissions(&path, permissions).unwrap();
         }
-        assert!(lock_folder(&folder, Access::Stores).is_some());
+        assert!(lock_folder(&folder, Access::Stores).is_ok());
         let live = StoresLock::shared(&folder).unwrap();
-        assert!(StoresLock::try_exclusive(&folder).is_none(), "in use");
+        assert!(StoresLock::try_exclusive(&folder).is_err(), "in use");
         drop(live);
-        assert!(StoresLock::try_exclusive(&folder).is_some());
+        assert!(StoresLock::try_exclusive(&folder).is_ok());
         #[cfg(windows)]
         for file in [LOCK_FILE, IN_USE_FILE] {
             // Windows deletes no read-only file.
@@ -258,25 +335,30 @@ mod tests {
     }
 
     #[test]
-    fn a_write_waits_for_another_a_while() {
+    fn the_writes_of_a_step_wait_for_others_25_times_in_all() {
         let folder = empty_folder("locks-write");
         fs::create_dir_all(&folder).unwrap();
-        let mut writing = WriteLock::wait(&folder);
+        let mut writing = WriteLock::wait(&folder, "test.a", &mut Patience::default()).ok();
         assert!(writing.is_some());
+        let mut patience = Patience::default();
         let mut pauses = 0;
-        let waited = WriteLock::wait_with(&folder, || pauses += 1);
-        assert!(waited.is_none(), "it gives up");
+        let mut wait = |pause: &mut dyn FnMut()| {
+            WriteLock::wait_with(&folder, "test.a", &mut patience, || {
+                pauses += 1;
+                pause();
+            })
+        };
+        let next = wait(&mut || writing = None);
+        assert!(next.is_ok(), "the other is done after one pause");
+        assert!(matches!(wait(&mut || {}), Err(NoLock::Taken)), "it holds");
+        assert!(matches!(wait(&mut || {}), Err(NoLock::Taken)), "at once");
         assert_eq!(pauses, 25);
-        let next = WriteLock::wait_with(&folder, || {
-            pauses += 1;
-            if pauses == 28 {
-                writing = None;
-            }
-        });
-        assert!(next.is_some(), "the other is done");
-        assert_eq!(pauses, 28, "and it looks again at once");
-        assert!(WriteLock::wait_with(&folder, || {}).is_none(), "it holds");
+        let other = WriteLock::wait_with(&folder, "test.b", &mut patience, || {});
+        assert!(other.is_ok(), "another plugin's store");
         drop(next);
+        let free = WriteLock::wait_with(&folder, "test.a", &mut patience, || {});
+        assert!(free.is_ok(), "one that is free takes no wait");
+        drop((other, free));
         fs::remove_dir_all(folder).unwrap();
     }
 
@@ -284,17 +366,36 @@ mod tests {
     fn a_name_is_locked_for_its_plugin_alone() {
         let folder = empty_folder("locks-claim");
         fs::create_dir_all(&folder).unwrap();
-        let claim = |plugin, name| ClaimLock::try_new(&folder, plugin, name).unwrap();
+        let stores = StoresLock::shared(&folder).unwrap();
+        let claim = |plugin, name| ClaimLock::try_new(&stores, plugin, name);
         let held = claim("test.a", "Main/é").unwrap();
-        assert!(claim("test.a", "Main/é").is_none(), "taken");
+        assert!(matches!(claim("test.a", "Main/é"), Err(NoLock::Taken)));
         let others = [claim("test.b", "Main/é"), claim("test.a", "main/é")];
-        assert!(others.iter().all(Option::is_some));
+        assert!(others.iter().all(Result::is_ok));
         let file = folder.join("claim test.a 4d61696e2fc3a9");
         assert!(file.is_file(), "the name in hex");
         drop(held);
-        assert!(claim("test.a", "Main/é").is_some(), "free again");
-        drop(others);
+        assert!(claim("test.a", "Main/é").is_ok(), "free again");
+        drop((others, stores));
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn only_an_error_that_stays_means_that_nothing_can_be_locked() {
+        for &code in TOO_MANY_OPEN_FILES {
+            let error = io::Error::from_raw_os_error(code);
+            assert!(matches!(error.into(), NoLock::Passing(_)), "{code}");
+        }
+        let interrupted = NoLock::from(io::Error::from(io::ErrorKind::Interrupted));
+        let error = where_possible::<()>(Err(interrupted)).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+        for kind in [io::ErrorKind::Unsupported, io::ErrorKind::PermissionDenied] {
+            let no_lock = NoLock::from(io::Error::from(kind));
+            assert!(where_possible::<()>(Err(no_lock)).unwrap().is_none());
+        }
+        let taken = where_possible::<()>(Err(NoLock::Taken)).unwrap_err();
+        assert_eq!(taken.to_string(), "another process is writing it");
+        assert!(where_possible(Ok(())).unwrap().is_some());
     }
 
     #[test]

@@ -152,7 +152,7 @@ pub use bus::{
     MAX_QUEUED_BUS_MESSAGES, MAX_UNANSWERED_REQUESTS, MAX_UNREAD_INVOCATIONS, PluginCommands,
     Reply, Unreached,
 };
-pub use claims::{Claims, MAX_CLAIM_BYTES, MAX_CLAIMS};
+pub use claims::{Claims, MAX_CLAIM_BYTES, MAX_CLAIMS, MAX_CLAIMS_PER_PLUGIN};
 pub use clipboard::{Clipboard, MemoryClipboard};
 pub use event_stream::{EVENT_STREAM_TYPE, ServerEvents};
 pub use grants::Grants;

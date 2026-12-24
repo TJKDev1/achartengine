@@ -700,7 +700,7 @@ impl Host {
         // file, so nothing there may return an error.
         let canonical_folder = workspace_folder(folder)?;
         // Held until the end, so no other save picks the same name or deletes the new stores.
-        let lock = lock_folder(folder, Access::Save);
+        let lock = lock_folder(folder, Access::Save).ok();
         let (stores_name, new_stores) = self.prepare_stores(folder)?;
         workspace.stores = stores_name;
         let bytes = workspace.to_json().into_bytes();
