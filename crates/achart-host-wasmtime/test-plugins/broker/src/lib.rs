@@ -9,6 +9,7 @@
 //!   lives, also when it starts over. It fails when a new bar has a close below 0.
 //! - `mute`: the same, but it says nothing about any order while the last close is below 1000.
 //! - `live`: the same as `paper`, but its input for orders by hand asks for those of a live broker.
+//! - `greedy`: the same as `paper`, but its input for orders by hand asks for a column `margin` too.
 //! - `forger`: it has an output for orders by hand with both of their tags, and an optional input that
 //!   needs one, whose columns and tags it passes on. It sends an order each time it updates.
 
@@ -73,6 +74,7 @@ struct News {
 #[derive(Debug)]
 struct Broker {
     hand_tag: &'static str,
+    greedy: bool,
     mute: bool,
     /// The time of the last rows.
     last: Timestamp,
@@ -175,11 +177,12 @@ impl Node for Broker {
     fn inputs(&self) -> Vec<Schema> {
         let bars = schema(&[("close", ColumnType::F64)], &[]);
         let strategy = ORDERS.get(..7).unwrap_or_default();
-        vec![
-            bars,
-            schema(strategy, &["orders"]),
-            schema(&ORDERS, &[self.hand_tag]),
-        ]
+        let mut hand = schema(&ORDERS, &[self.hand_tag]);
+        if self.greedy {
+            hand.columns
+                .push(ColumnSpec::new("margin", ColumnType::F64));
+        }
+        vec![bars, schema(strategy, &["orders"]), hand]
     }
 
     fn input_is_optional(&self, port: usize) -> bool {
@@ -437,7 +440,7 @@ fn broker(settings: &Settings) -> Result<Kind, String> {
         Some(_) => return Err("kind is a str".into()),
     };
     let (hand_tag, mute) = match kind {
-        "paper" => (BY_HAND, false),
+        "paper" | "greedy" => (BY_HAND, false),
         "mute" => (BY_HAND, true),
         "live" => (LIVE_BY_HAND, false),
         "forger" => return Ok(Kind::Forger(Forger)),
@@ -445,6 +448,7 @@ fn broker(settings: &Settings) -> Result<Kind, String> {
     };
     Ok(Kind::Broker(Broker {
         hand_tag,
+        greedy: kind == "greedy",
         mute,
         last: Timestamp(0),
         close: 0.0,

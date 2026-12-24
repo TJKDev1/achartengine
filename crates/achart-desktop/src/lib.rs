@@ -122,16 +122,16 @@ pub use form::{
 };
 pub use grants_file::{Approval, DamagedGrants, MAX_HOST_LEN, valid_host};
 pub use host::{
-    AddToChart, AddToChartError, AddedToChart, AppState, AppStateError, CHART_TYPE_COMMAND,
-    CatalogFailed, CatalogRestart, ChartReset, ChartTypeError, CommandRun, DefaultsError,
-    EntryError, EntryRef, FUEL_PER_REQUEST, FormWithoutNode, HandOrder, HandOrderError,
-    HandOrderState, HandRequest, Host, Kept, LayerTarget, LoadUpgrade, MAX_LOADED_ROWS,
-    MEMORY_BYTES, MissingPlugin, Narrower, NotRestarted, OpenEntry, OpenedEntry, OrderName,
-    PaletteProvider, PaletteProviderFailed, PaletteReview, PaneChoice, PanelDataError, PluginForm,
-    PluginLoaded, PreferencesUndoError, QuoteState, QuotesStatus, Regranted, ReloadRefused,
-    Reloaded, ReviewOutcome, SERIES_COMMAND, SeriesCommandError, StackError, Subject, TargetScope,
-    TimeframeOutcome, UnloadError, Unloaded, Variant, WATCH_INTERVAL, YourDefaults,
-    decode_settings,
+    AddToChart, AddToChartError, AddedToChart, AppState, AppStateError, BrokerPorts,
+    CHART_TYPE_COMMAND, CatalogFailed, CatalogRestart, ChartReset, ChartTypeError, CommandRun,
+    DefaultsError, EntryError, EntryRef, FUEL_PER_REQUEST, FormWithoutNode, HandOrder,
+    HandOrderError, HandOrderRequest, HandOrderState, Host, Kept, LayerTarget, LoadUpgrade,
+    MAX_LOADED_ROWS, MEMORY_BYTES, MissingPlugin, Narrower, NotRestarted, OpenEntry, OpenedEntry,
+    OrderName, PaletteProvider, PaletteProviderFailed, PaletteReview, PaneChoice, PanelDataError,
+    PluginForm, PluginLoaded, PreferencesUndoError, QuoteState, QuotesStatus, Regranted,
+    ReloadRefused, Reloaded, ReviewOutcome, SERIES_COMMAND, SeriesCommandError, StackError,
+    Subject, TargetScope, TimeframeOutcome, UnloadError, Unloaded, Variant, WATCH_INTERVAL,
+    YourDefaults, decode_settings,
 };
 pub use install::{
     InstallError, InstalledPlugin, Listed, MAX_PLUGIN_BYTES, MAX_VERSION_LEN, PluginFile,

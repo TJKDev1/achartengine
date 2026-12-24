@@ -1,5 +1,6 @@
-use achart_core::{ColumnValues, Dataset, Graph, Node, NodeDescription, NodeId, Timestamp};
+use achart_core::{ColumnValues, Dataset, Graph, Node, NodeDescription, NodeId, Schema, Timestamp};
 use alloc::boxed::Box;
+use alloc::vec;
 use alloc::vec::Vec;
 
 use super::{
@@ -79,7 +80,7 @@ fn a_row_has_the_columns_of_what_it_does() {
         },
     };
     let rows = dataset(&[place(10, None), place(11, Some(10)), cancel]).unwrap();
-    let schema = hand_orders_schema(false);
+    let schema = hand_orders_schema();
     assert_eq!(rows.schema().columns, schema.columns);
     assert_eq!(times(&rows), [10, 11, 12]);
     let expected = [
@@ -138,10 +139,12 @@ fn a_node_is_a_journaled_source_with_the_tag_for_paper() {
         panic!("one output");
     };
     assert_eq!(output.tags, ["orders-by-hand"]);
-    assert_eq!(hand_orders_schema(true).tags, ["orders-by-hand-live"]);
-    assert!(output.satisfies(&hand_orders_schema(false)).is_ok());
-    assert!(output.satisfies(&hand_orders_schema(true)).is_err());
-    assert!(hand_orders_schema(true).satisfies(output).is_err());
+    assert!(output.satisfies(&hand_orders_schema()).is_ok());
+    let live = Schema {
+        tags: vec!["orders-by-hand-live".into()],
+        ..hand_orders_schema()
+    };
+    assert!(output.satisfies(&live).is_err(), "it can't feed a live one");
 }
 
 #[test]
@@ -175,8 +178,10 @@ fn a_replay_shows_the_rows_and_sends_none() {
 
 #[test]
 fn the_schema_is_the_one_a_broker_reads() {
-    assert_eq!(
-        hand_orders_schema(false),
-        achart_trading::hand_orders_schema()
-    );
+    assert_eq!(hand_orders_schema(), achart_trading::hand_orders_schema());
+}
+
+#[test]
+fn an_order_can_rest_as_long_as_a_broker_knows() {
+    assert_eq!(NewOrder::UNTIL_CANCELLED, achart_trading::UNTIL_CANCELLED);
 }

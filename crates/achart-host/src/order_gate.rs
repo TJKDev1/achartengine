@@ -6,7 +6,8 @@ use alloc::vec::Vec;
 
 use crate::link::Arming;
 
-/// Passes the orders that reach a live broker's input while it's armed.
+/// Passes each new order that reaches a broker's input once: on a live broker's input for a
+/// strategy's orders while it's armed, and on an input for orders [by hand](Self::by_hand) always.
 ///
 /// Only an append's rows can be new orders. An update or a revise passes nothing, because it
 /// rewrites rows the gate has seen or carries history: the graph sends a node's appends on as a

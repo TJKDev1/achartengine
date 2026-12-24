@@ -285,8 +285,9 @@ impl<P: Plugin + fmt::Debug> Node for PluginNode<P> {
     }
 
     fn journaled(&self) -> bool {
-        // What passes a gate depends on when the user armed it, and what a panel returns on
-        // what the user did in it, neither of which a replay can know.
+        // What a broker does that trades for real depends on the exchange and on when the user armed
+        // it, and what a panel returns on what the user did in it. A replay can know none of that.
+        // The gate for orders by hand passes the same rows each time, so it needs no journal.
         let trades_for_real =
             |input| has_tag(input, LIVE_ORDERS) || has_tag(input, LIVE_ORDERS_BY_HAND);
         self.panel || self.link.journaled() || self.inputs.iter().any(trades_for_real)

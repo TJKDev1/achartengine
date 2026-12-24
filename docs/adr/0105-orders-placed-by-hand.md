@@ -264,6 +264,26 @@ feed the input, and a node for paper can't be wired to a live broker. The node h
 declares a live window, so its rows count as live ([ADR
 0047](0047-history-a-source-fetches-and-untimed-feedback.md)).
 
+The app has the host add the node in the undo group in which it adds the broker, so one undo takes
+back both (#1018). If the host added it by itself, the user could never undo past that. The broker owns
+the node, so removing or restoring one takes the other along
+([ADR 0098](0098-nodes-own-nodes.md)).
+
+**Waiting for a broker that starts over.** That can take more than a step. A new order or a replacement
+waits at most 10 seconds and is then dropped, since one that comes late is dangerous. Time the machine
+slept counts. This holds on paper too, before the broker's gate. Check 1 of
+[ADR 0106](0106-live-orders-are-the-hosts.md) has the same number for a live order, counted from the
+gate on. A cancel waits as long as it takes, since a lost cancel is dangerous too, and ends if its
+order does. While something waits, the host wakes a broker whose last update failed, and the user can
+take the request back.
+
+**Without an answer.** If a broker starts over before it has said anything about an order that went
+out, nobody knows whether it took it. The host calls the order unknown and never sends it again. If the
+order shows up at the broker later, the broker has answered after all.
+
+**While an order is on its way** the position isn't known. For the question about a stop, every resting
+order with a stop price counts as a stop then.
+
 `hand_orders` has a gate of its own, so its times don't touch the strategy's. The gate passes an
 append's rows and never a reset's. It doesn't wait for the broker to be armed: arming is how the
 user approves a strategy's orders, and the user has confirmed each of these rows, or asked for it on

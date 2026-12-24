@@ -12,12 +12,15 @@ pub enum HandOrderError {
     Live,
     /// Something other than the host's node feeds the broker's input for orders by hand.
     InputTaken,
-    /// The broker has no node of the host's yet: [`Host::add_hand_orders`](crate::Host::add_hand_orders)
+    /// The broker's input for orders by hand asks for a column the host doesn't write.
+    OtherColumns,
+    /// The broker has no node of the host's yet: [`Host::connect_hand_orders`](crate::Host::connect_hand_orders)
     /// adds it.
     NotConnected,
     /// The host's node feeds something besides its broker, which would get the user's orders too.
     FeedsOthers,
-    /// The broker hasn't run yet, as while its bars haven't come.
+    /// The broker hasn't run yet, as while its bars haven't come, or the orders that rest at it can't
+    /// be read.
     NotReady,
     /// The size or a price isn't a finite number.
     NotANumber,
@@ -29,7 +32,7 @@ pub enum HandOrderError {
     StopLossOnClosing,
     /// A closing order can have a target only if it is a stop.
     TargetOnClosing,
-    /// No such order rests at the broker, as far as the broker says.
+    /// No such order rests at the broker: it has ended, or there never was one.
     UnknownOrder,
     /// The order is a strategy's, which would place its own again. It can only be cancelled.
     StrategyOrder,
@@ -53,6 +56,7 @@ impl fmt::Display for HandOrderError {
             Self::TakesNone => "the broker takes no orders by hand",
             Self::Live => "the broker trades for real, which orders by hand can't do yet",
             Self::InputTaken => "something else feeds the broker's input for orders by hand",
+            Self::OtherColumns => "the broker asks for more than an order by hand has",
             Self::NotConnected => "the broker isn't set up for orders by hand",
             Self::FeedsOthers => "the orders by hand would reach more than this broker",
             Self::NotReady => "the broker isn't running yet",

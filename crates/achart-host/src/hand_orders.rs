@@ -4,7 +4,7 @@
 //! to it, through the [`HandOrdersOutbox`] they share. Its output has the tag a broker's input for
 //! such orders needs, which the host drops from every plugin's output.
 
-use achart_abi::tags::{LIVE_ORDERS_BY_HAND, ORDERS_BY_HAND};
+use achart_abi::tags::ORDERS_BY_HAND;
 use achart_core::{
     Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Input, Node, NodeError,
     Schema, Timestamp, Validity,
@@ -21,20 +21,16 @@ use core::mem;
 pub const HAND_ORDERS_KIND: &str = "achart:orders-by-hand";
 
 /// How long a new order or a replacement may wait for its broker, in nanoseconds: 10 seconds. A host
-/// drops one that has waited longer, since the user no longer expects it. It is also how far a row
+/// drops one that has waited longer, since the user no longer expects it (ADR 0105, "Waiting for a
+/// broker that starts over"). It is also how far a row
 /// may be dated before the step that brings it and still count as live.
 pub const HAND_ORDER_WAIT: u64 = 10_000_000_000;
 
-/// What the host's node writes and a broker reads: the columns of a strategy's orders and
-/// `strategy`, keyed by `time`, with the tag for a broker on paper or a `live` one.
+/// What the host's node writes and a broker on paper reads: the columns of a strategy's orders and
+/// `strategy`, keyed by `time`.
 #[must_use]
-pub fn hand_orders_schema(live: bool) -> Schema {
+pub fn hand_orders_schema() -> Schema {
     let column = |(name, kind): (&str, ColumnType)| ColumnSpec::new(name, kind);
-    let tag = if live {
-        LIVE_ORDERS_BY_HAND
-    } else {
-        ORDERS_BY_HAND
-    };
     Schema {
         columns: [
             ("time", ColumnType::Timestamp),
@@ -53,7 +49,7 @@ pub fn hand_orders_schema(live: bool) -> Schema {
         .map(column)
         .into(),
         key: Some(ColumnType::Timestamp),
-        tags: vec![tag.into()],
+        tags: vec![ORDERS_BY_HAND.into()],
     }
 }
 
@@ -90,6 +86,10 @@ pub enum HandOrderAct {
 }
 
 /// An order to place: what it asks for, without its name.
+///
+/// Without a limit and a stop it is a market order, and with both it becomes a limit order once its
+/// stop has traded. A broker may refuse an order for what it can't do, such as a `stop_loss` or a
+/// `take_profit`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NewOrder {
     /// How much: above 0 buys and below 0 sells.
@@ -101,6 +101,7 @@ pub struct NewOrder {
     /// The last bar it may fill in, by the time that bar opens. Without it, the order lives for one
     /// bar. During its last bar an order is placed or replaced later than its `until`, so a host
     /// mustn't refuse it for that: only the broker knows its bars, and answers one that comes late.
+    /// [`UNTIL_CANCELLED`](Self::UNTIL_CANCELLED) makes it rest until it fills or is cancelled.
     pub until: Option<Timestamp>,
     /// Whether it can only make a position smaller.
     pub closes: bool,
@@ -108,6 +109,25 @@ pub struct NewOrder {
     pub stop_loss: Option<f64>,
     /// The price at which it is closed again at a gain.
     pub take_profit: Option<f64>,
+}
+
+impl NewOrder {
+    /// The [`until`](Self::until) of an order that rests until it fills or is cancelled.
+    pub const UNTIL_CANCELLED: Timestamp = Timestamp(i64::MAX);
+
+    /// An order for `quantity` at the market, to start from: above 0 buys and below 0 sells.
+    #[must_use]
+    pub const fn market(quantity: f64) -> Self {
+        Self {
+            quantity,
+            limit: None,
+            stop: None,
+            until: None,
+            closes: false,
+            stop_loss: None,
+            take_profit: None,
+        }
+    }
 }
 
 /// The rows the host's node sends in its next update, which the host fills right before a step.
@@ -149,17 +169,13 @@ impl HandOrdersOutbox {
 #[derive(Debug)]
 pub struct HandOrdersNode {
     outbox: HandOrdersOutbox,
-    live: bool,
 }
 
 impl HandOrdersNode {
     /// The node for a broker on paper, which sends what the host puts in `outbox`.
     #[must_use]
     pub fn on_paper(outbox: HandOrdersOutbox) -> Self {
-        Self {
-            outbox,
-            live: false,
-        }
+        Self { outbox }
     }
 }
 
@@ -169,7 +185,7 @@ impl Node for HandOrdersNode {
     }
 
     fn outputs(&self) -> Vec<Schema> {
-        vec![hand_orders_schema(self.live)]
+        vec![hand_orders_schema()]
     }
 
     fn update(

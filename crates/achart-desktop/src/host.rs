@@ -25,7 +25,9 @@ pub use app_state::{AppState, AppStateError};
 pub use approval::{CatalogRestart, NotRestarted, Regranted};
 pub use catalog::CatalogFailed;
 pub use chart_type::{CHART_TYPE_COMMAND, ChartTypeError};
-pub use hand_orders::{HandOrder, HandOrderError, HandOrderState, HandRequest, OrderName};
+pub use hand_orders::{
+    BrokerPorts, HandOrder, HandOrderError, HandOrderRequest, HandOrderState, OrderName,
+};
 pub(crate) use loading::Loads;
 pub use loading::PluginLoaded;
 pub use palette::{PaletteProvider, PaletteProviderFailed};
@@ -612,6 +614,8 @@ impl Host {
     /// what the plugins published on the bus during the step (DESIGN §6.4). It also runs the
     /// quotes of the entries the app shows, outside the graph
     /// ([`set_quoted_entries`](Self::set_quoted_entries)).
+    ///
+    /// Orders placed by hand go out here, and nowhere else ([`order_by_hand`](Self::order_by_hand)).
     ///
     /// `now` must not go back; [`step_time`](crate::step_time) makes one from the wall clock
     /// that doesn't. The app wakes its sources with [`Graph::wake`] before calling this.
