@@ -39,13 +39,13 @@ pub(super) fn open(address: &str) -> Result<Stream, ClientError> {
 
 /// Reads what has arrived, waiting at most `timeout` for something to, or without a limit for
 /// `None`. A wait that runs out fails with [`io::ErrorKind::TimedOut`]. `timeout` must not be
-/// zero.
+/// zero. After the host has closed, this still reads what it sent before, and then the end.
 pub(super) fn read(
     stream: &mut Stream,
     buf: &mut [u8],
     timeout: Option<Duration>,
 ) -> io::Result<usize> {
-    stream.set_read_timeout(timeout)?;
+    ignore_closed(stream.set_read_timeout(timeout))?;
     stream.read(buf).map_err(would_block_as_timed_out)
 }
 
@@ -56,8 +56,25 @@ pub(super) fn write(
     buf: &[u8],
     timeout: Option<Duration>,
 ) -> io::Result<usize> {
-    stream.set_write_timeout(timeout)?;
+    ignore_closed(stream.set_write_timeout(timeout))?;
     stream.write(buf).map_err(would_block_as_timed_out)
+}
+
+/// The result of setting a timeout, without the `EINVAL` that macOS gives once the other end has
+/// closed. The read or write after it doesn't wait then, and reports the close itself (#1008).
+pub(super) fn ignore_closed(result: io::Result<()>) -> io::Result<()> {
+    match result {
+        Err(error) if error.raw_os_error() == Some(libc::EINVAL) => Ok(()),
+        result => result,
+    }
+}
+
+/// Whether a read or write failed because the host closed the connection.
+pub(super) fn is_closed(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset
+    )
 }
 
 /// A socket reports a wait that ran out as [`io::ErrorKind::WouldBlock`]; the client expects

@@ -218,6 +218,13 @@ fn has_win32_code(error: &io::Error, code: u32) -> bool {
     error.raw_os_error().and_then(|raw| u32::try_from(raw).ok()) == Some(code)
 }
 
+/// Whether a call on the pipe failed because the host closed it.
+pub(super) fn is_closed(error: &io::Error) -> bool {
+    [ERROR_PIPE_NOT_CONNECTED, ERROR_NO_DATA, ERROR_BROKEN_PIPE]
+        .into_iter()
+        .any(|code| has_win32_code(error, code))
+}
+
 /// Checks the pipe's server is the process `channel.json` names, then returns that process's
 /// user.
 pub(super) fn server_user(stream: &Stream, discovery: &Discovery) -> Result<User, ClientError> {
@@ -235,10 +242,7 @@ pub(super) fn server_user(stream: &Stream, discovery: &Discovery) -> Result<User
 /// is the app closing the connection, as a Unix client sees it when its read ends. Any other
 /// failure to read the server's process is a failed check.
 fn server_process_error(error: io::Error) -> ClientError {
-    let closed = [ERROR_PIPE_NOT_CONNECTED, ERROR_NO_DATA, ERROR_BROKEN_PIPE]
-        .into_iter()
-        .any(|code| has_win32_code(&error, code));
-    if closed {
+    if is_closed(&error) {
         ClientError::Closed
     } else {
         ClientError::PeerCheck(error)
