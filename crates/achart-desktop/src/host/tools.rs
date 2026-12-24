@@ -8,7 +8,7 @@ use achart_draw::Command;
 use achart_draw::input::{Input, Key, KeyState, NamedKey};
 use achart_host::manifest::Role;
 use achart_host::tools::{Editor, Plot, Response, Tool};
-use achart_host::{Limits, NoHostCalls, PluginTool, Runtime as _, read_manifest};
+use achart_host::{Limits, NoHostCalls, PluginTool, Runtime as _, StopSlot, read_manifest};
 use achart_host_wasmtime::WasmtimePlugin;
 use std::collections::BTreeMap;
 
@@ -49,8 +49,9 @@ impl Host {
             plugin: manifest.id.clone(),
         };
         let id = manifest.id;
-        let tool = PluginTool::new(instance, &id, FUEL_PER_REQUEST)
-            .with_stop_record(self.logs.written_by(&id).stop_record());
+        let record = self.logs.written_by(&id).stop_record();
+        record.take_place(StopSlot::Tool);
+        let tool = PluginTool::new(instance, &id, FUEL_PER_REQUEST).with_stop_record(record);
         self.drawings.plugins.insert(id.clone(), (listing, tool));
         self.forget_removal_if_back(&id);
         Ok(id)

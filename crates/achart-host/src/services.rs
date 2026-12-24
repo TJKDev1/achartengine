@@ -40,7 +40,8 @@ use crate::{
     Bus, Completion, Delivered, Grants, HostCall, HttpRequest, MAX_SOCKETS_PER_NODE,
     MAX_STORAGE_KEY_BYTES, NetBackend, NodeLink, Plugin, PluginError, Region, SecretBackend,
     SentMessage, ServerEvents, SocketEvents, SocketId, SocketRequest, StopReason, StopRecord,
-    StopSlot, Stopped, StorageBackend, StorageCall, StrategySwitch, Trial, copy_in, copy_out,
+    StopSlot, Stopped, StoppedInstance, StorageBackend, StorageCall, StrategySwitch, Trial,
+    copy_in, copy_out,
 };
 
 pub use achart_abi::MAX_HOST_CALL_BYTES;
@@ -2020,8 +2021,9 @@ fn refuse(kind: ErrorKind, message: String) -> HostResponse {
 /// Beside both, the log keeps the newest lines of each plugin apart, at most
 /// [`MAX_PLUGIN_LOG_LINES`] and [`MAX_PLUGIN_LOG_BYTES`] of each, and the host's lines about a
 /// plugin apart from its own, so none that logs a lot pushes out why it or another one stopped.
-/// [`plugin_lines`](Self::plugin_lines) reads them without taking, and
-/// [`stopped`](Self::stopped) says whether and why the host stopped a plugin.
+/// [`plugin_lines`](Self::plugin_lines) reads them without taking.
+/// [`stopped`](Self::stopped) says whether and why the host stopped a plugin, and
+/// [`stops`](Self::stops) lists every instance that is stopped.
 ///
 /// The app may print a message to a terminal or show it in a window, so the log replaces with
 /// U+FFFD each control character, such as escape, carriage return or NUL, each line and
@@ -2043,6 +2045,8 @@ struct Writer {
     source: LogSource,
     /// Whether the instance is a trial, whose stop doesn't count for the plugin.
     trial: Option<Trial>,
+    /// The place the instance has, or gets once its trial ends.
+    slot: Option<StopSlot>,
 }
 
 /// A line of a node's log.
@@ -2134,6 +2138,8 @@ struct LogBook {
     instances: u64,
     /// The instances that are stopped, in the order they stopped.
     stops: Vec<Stop>,
+    /// The stops that [`Logs::take_stops_changed`] saw last, each with its instance's number.
+    seen_stops: Vec<(u64, StoppedInstance)>,
 }
 
 /// The newest lines from and about one plugin.
@@ -2160,6 +2166,21 @@ impl Stop {
         self.writer.as_ref().is_some_and(|writer| {
             let writer = writer.borrow();
             writer.trial.is_none() && writer.source.plugin == plugin
+        })
+    }
+
+    /// What the app may show of the stop, or `None` for a trial and for an instance of no plugin or
+    /// without a place.
+    fn shown(&self) -> Option<StoppedInstance> {
+        let writer = self.writer.as_ref()?.borrow();
+        if writer.trial.is_some() {
+            return None;
+        }
+        let node = writer.source.node.map(StopSlot::Node);
+        Some(StoppedInstance {
+            plugin: writer.source.plugin.clone(),
+            slot: self.kept.or(writer.slot).or(node)?,
+            stopped: self.stopped,
         })
     }
 }
@@ -2231,6 +2252,7 @@ impl Logs {
                     node: None,
                 },
                 trial: None,
+                slot: None,
             }))),
         }
     }
@@ -2386,6 +2408,34 @@ impl Logs {
             .map(|stop| stop.stopped)
     }
 
+    /// Every instance that is stopped now, in the order they stopped. It leaves out
+    /// [trials](Self::on_trial), which don't count for their plugins, and an instance that the host
+    /// gave no place, with [`StopRecord::take_place`] or [`name_node`](Self::name_node).
+    ///
+    /// An instance leaves the list once it runs again, another takes its place, or its place or
+    /// its plugin is gone. One that is started again and stops again is a new entry with a new
+    /// time.
+    #[must_use]
+    pub fn stops(&self) -> Vec<StoppedInstance> {
+        let book = self.book.borrow();
+        book.stops.iter().filter_map(Stop::shown).collect()
+    }
+
+    /// Whether [`stops`](Self::stops) changed since the last call. Clones share what was seen, so
+    /// only one reader should call it.
+    #[must_use]
+    pub fn take_stops_changed(&self) -> bool {
+        let mut book = self.book.borrow_mut();
+        let stops: Vec<_> = book
+            .stops
+            .iter()
+            .filter_map(|stop| Some((stop.instance, stop.shown()?)))
+            .collect();
+        let changed = stops != book.seen_stops;
+        book.seen_stops = stops;
+        changed
+    }
+
     /// A record of the stops of one instance of the plugin this log names. An instance with
     /// [`HostServices`] has one on its [`NodeLink`]. A tool and a series have no services, so the
     /// host gives them one of these.
@@ -2441,14 +2491,33 @@ impl Logs {
         if self.is_on_trial() || self.stop_of(instance).is_none() {
             return;
         }
-        self.end_kept_stop(slot);
+        self.end_stops_in(slot);
         let mut book = self.book.borrow_mut();
         if let Some(stop) = book.stops.iter_mut().find(|stop| stop.instance == instance) {
             stop.kept = Some(slot);
         }
     }
 
-    /// Ends the stop kept for `slot` of the plugin this log names, unless it is a trial's log.
+    /// Puts the instance that writes to this log in `slot`, and ends the stop kept there, unless it
+    /// is a trial.
+    pub(crate) fn take_place(&self, slot: StopSlot) {
+        if let Some(writer) = &self.writer {
+            writer.borrow_mut().slot = Some(slot);
+        }
+        self.end_stops_in(slot);
+    }
+
+    /// Ends the stop kept in `slot`: this log's plugin's, or any plugin's if the place has only one
+    /// instance. Does nothing for a trial.
+    fn end_stops_in(&self, slot: StopSlot) {
+        if slot.is_single() && self.writer.is_some() && !self.is_on_trial() {
+            self.retain_stops(|_, kept| kept != slot);
+        } else {
+            self.end_kept_stop(slot);
+        }
+    }
+
+    /// Ends the stop that this log's plugin has kept in `slot`, unless the instance is a trial.
     pub(crate) fn end_kept_stop(&self, slot: StopSlot) {
         let Some(source) = self.source().filter(|_| !self.is_on_trial()) else {
             return;

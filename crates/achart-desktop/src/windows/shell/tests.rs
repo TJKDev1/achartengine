@@ -1058,8 +1058,8 @@ fn a_shell_that_fails_leaves_each_window_to_its_placement() {
     let labels = texts(&commands);
     assert!(labels.contains(&"Charts".to_owned()), "{labels:?}");
     assert!(
-        labels.contains(&format!("{SHELL} stopped")),
-        "names the failed shell: {labels:?}"
+        labels.contains(&format!("{SHELL} crashed")),
+        "names the failed shell and why: {labels:?}"
     );
     assert!(labels.contains(&"Restart".to_owned()), "{labels:?}");
     assert!(labels.contains(&"Reset layout".to_owned()), "{labels:?}");

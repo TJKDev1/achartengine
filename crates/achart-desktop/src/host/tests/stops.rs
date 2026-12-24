@@ -3,11 +3,13 @@
 use achart_abi::manifest::{self, Role, StaticManifest};
 use achart_abi::{Response, Settings, SettingsCodec as _};
 use achart_chart::testing::{AXIS, PANE, rows};
-use achart_core::{ChartState, NodeDescription, Placement, Series, Timestamp, WindowId};
+use achart_core::{
+    ChartId, ChartState, NodeDescription, Placement, Series, SeriesId, Timestamp, WindowId,
+};
 use achart_draw::Command;
 use achart_draw::theme::{Mode, Theme};
 use achart_host::tools::{Look, Tool as _};
-use achart_host::{LogAuthor, StopReason, Trial, with_section};
+use achart_host::{LogAuthor, StopReason, StopSlot, Trial, with_section};
 use achart_view::{Frame, LinearScale, Span, TimeScale, XScale, YScale, ZoneOffsets};
 
 use super::{Host, YourDefaults, empty_folder, host, no_settings};
@@ -142,6 +144,15 @@ fn reason(host: &Host) -> Option<StopReason> {
     stopped.map(|stopped| stopped.reason)
 }
 
+/// The places of the plugin's stopped instances.
+fn places(host: &Host) -> Vec<StopSlot> {
+    let stops = host.logs().stops().into_iter();
+    stops
+        .inspect(|stop| assert_eq!(stop.plugin, PLUGIN))
+        .map(|stop| stop.slot)
+        .collect()
+}
+
 /// The host's lines about the plugin.
 fn host_lines(host: &Host) -> Vec<String> {
     let lines = host.logs().plugin_lines(PLUGIN).into_iter();
@@ -165,6 +176,9 @@ fn a_new_node_that_traps_leaves_why_until_one_starts() {
         assert_eq!(reason(&host), None, "it wasn't started");
         assert!(!add(&mut host, true));
         assert_eq!(reason(&host), Some(StopReason::Crashed), "{traps:?}");
+        assert_eq!(places(&host), [StopSlot::NewNode]);
+        assert!(host.take_stops_changed(), "{traps:?}");
+        assert!(!host.take_stops_changed(), "once");
         assert_eq!(host_lines(&host), ["Stopped as it started: crashed"]);
 
         if traps == LIMIT {
@@ -175,6 +189,7 @@ fn a_new_node_that_traps_leaves_why_until_one_starts() {
         }
         host.unload_plugin(PLUGIN).unwrap();
         assert_eq!(reason(&host), None, "unloaded");
+        assert_eq!(places(&host), []);
         assert!(host_lines(&host).is_empty());
     }
 }
@@ -245,6 +260,9 @@ fn a_node_that_starts_doesnt_hide_that_another_didnt() {
         let mut host = half_built(test, long);
         assert_eq!(reason(&host), Some(StopReason::Crashed), "{test}");
 
+        let unbuilt = host.unbuilt_nodes()[0].node.id;
+        assert_eq!(places(&host), [StopSlot::Node(unbuilt)]);
+
         // An edit that starts a node of the plugin and is then refused leaves everything.
         let ids: Vec<_> = host.graph().descriptions().map(|(id, _)| id).collect();
         host.with_factory(|_, factory| {
@@ -286,6 +304,31 @@ fn another_workspace_has_none_of_the_stopped_nodes() {
 }
 
 #[test]
+fn a_kept_stop_goes_with_the_plugin_that_the_node_ran() {
+    let host = half_built("stops-kind", [true, false]);
+    let unbuilt = host.unbuilt_nodes()[0].node.id;
+    let built = host.graph().descriptions().next().unwrap().0;
+    let keep = |host: &Host, plugin: &str, node| {
+        let record = host.logs().written_by(plugin).stop_record();
+        record.note_error(&achart_host::PluginError::OutOfFuel);
+        record.keep(StopSlot::Node(node));
+    };
+    for node in [unbuilt, built] {
+        keep(&host, PLUGIN, node);
+        host.forget_gone_stops();
+        let stops = host.logs().stops();
+        let kept = stops.iter().any(|stop| stop.slot == StopSlot::Node(node));
+        assert!(kept, "{node:?} is of the plugin");
+        keep(&host, "test.other", node);
+        host.forget_gone_stops();
+        assert!(
+            host.logs().stopped("test.other").is_none(),
+            "{node:?} isn't"
+        );
+    }
+}
+
+#[test]
 fn a_refused_replace_leaves_the_plugin_running() {
     let mut host = host(&empty_folder("stops-replace"));
     host.load_plugin(&trapping(&encoded!(COMPUTE), LIMIT), &[])
@@ -312,12 +355,51 @@ fn a_series_is_checked_first_and_then_stops_on_its_own() {
     }
 }
 
+#[test]
+fn a_series_of_another_workspace_doesnt_get_the_stopped_instance_of_the_last() {
+    const SERIES: StaticManifest = StaticManifest {
+        roles: &[Role::Series],
+        ..COMPUTE
+    };
+    let mut host = host(&empty_folder("stops-series-open"));
+    host.load_series_plugin(&trapping(&encoded!(SERIES), LIMIT))
+        .unwrap();
+    let (chart, series) = add_series(&mut host, settings(true));
+    host.before_frame(&[chart]);
+    assert_eq!(places(&host), [StopSlot::Series]);
+
+    // The next workspace has a series of the same id and kind, whose settings don't trap.
+    let mut next = host.graph().save();
+    let saved = next.series.iter_mut().find(|saved| saved.id == series);
+    saved.unwrap().series.settings = settings(false);
+    host.run_loaded(&next).unwrap();
+    assert_eq!(places(&host), [], "it went with its workspace");
+    host.before_frame(&[chart]);
+    assert_eq!(places(&host), [], "the new one has an instance that runs");
+    let traps = |line: &String| line == "Stopped: crashed";
+    assert_eq!(
+        host_lines(&host).iter().filter(|line| traps(line)).count(),
+        1
+    );
+}
+
 fn series_stops(manifest: &[u8], traps: Traps) {
     let mut host = host(&empty_folder("stops-series"));
     host.load_series_plugin(&trapping(manifest, traps)).unwrap();
     assert_eq!(host_lines(&host), ["Stopped in a check: crashed"]);
     assert_eq!(reason(&host), None, "nothing the user sees stopped");
 
+    let (chart, series) = add_series(&mut host, no_settings());
+    host.before_frame(&[chart]);
+    assert_eq!(reason(&host), Some(StopReason::Crashed));
+    assert_eq!(places(&host), [StopSlot::Series]);
+    host.graph_mut().remove_series(series).unwrap();
+    host.before_frame(&[chart]);
+    assert_eq!(reason(&host), None, "it is gone");
+}
+
+/// Adds a series of the plugin with `settings` to a chart of its own.
+fn add_series(host: &mut Host, settings: Vec<u8>) -> (ChartId, SeriesId) {
     let graph = host.graph_mut();
     let window = WindowId(1);
     let source = rows(graph, vec![0, 10]).unwrap();
@@ -333,7 +415,7 @@ fn series_stops(manifest: &[u8], traps: Traps) {
     let series = graph
         .add_series(Series {
             kind: PLUGIN.into(),
-            settings: no_settings(),
+            settings,
             settings_version: None,
             inputs: vec![source.output(0)],
             owner: None,
@@ -344,11 +426,7 @@ fn series_stops(manifest: &[u8], traps: Traps) {
             }],
         })
         .unwrap();
-    host.before_frame(&[chart]);
-    assert_eq!(reason(&host), Some(StopReason::Crashed));
-    host.graph_mut().remove_series(series).unwrap();
-    host.before_frame(&[chart]);
-    assert_eq!(reason(&host), None, "it is gone");
+    (chart, series)
 }
 
 #[test]
@@ -375,6 +453,7 @@ fn a_tool_that_traps_counts_as_stopped() {
     };
     assert!(tool.draw(&[], &frame, Look::Plain).is_err());
     assert_eq!(reason(&host), Some(StopReason::Crashed));
+    assert_eq!(places(&host), [StopSlot::Tool]);
 }
 
 #[test]
@@ -401,6 +480,34 @@ fn a_shell_that_traps_counts_as_stopped_until_another_takes_its_place() {
     host.start_shell(PLUGIN, None, &theme, None).unwrap();
     assert!(host.shell_failure().is_some(), "Start traps");
     assert_eq!(reason(&host), Some(StopReason::Crashed));
+    assert_eq!(places(&host), [StopSlot::Shell]);
     host.stop_shell();
     assert_eq!(reason(&host), None, "the app runs no shell now");
+}
+
+#[test]
+fn a_shell_that_didnt_start_isnt_listed_once_another_runs_or_none_is_picked() {
+    const SHELL: StaticManifest = StaticManifest {
+        roles: &[Role::Shell],
+        ..COMPUTE
+    };
+    const OTHER: StaticManifest = StaticManifest {
+        id: "test.other",
+        ..SHELL
+    };
+    let theme = Theme::new(Mode::Dark);
+    let mut host = host(&empty_folder("stops-shells"));
+    host.load_plugin(&trapping(&encoded!(SHELL), Traps::InStart), &[])
+        .unwrap();
+    host.load_plugin(&trapping(&encoded!(OTHER), NEVER), &[])
+        .unwrap();
+    assert!(host.start_shell(PLUGIN, None, &theme, None).is_err());
+    assert_eq!(places(&host), [StopSlot::Shell]);
+    host.start_shell("test.other", None, &theme, None).unwrap();
+    assert_eq!(reason(&host), None, "the other took the place");
+
+    assert!(host.start_shell(PLUGIN, None, &theme, None).is_err());
+    assert_eq!(reason(&host), Some(StopReason::Crashed), "it was picked");
+    host.stop_shell();
+    assert_eq!(host.logs().stops(), [], "none was picked");
 }

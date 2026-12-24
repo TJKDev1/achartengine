@@ -257,8 +257,17 @@ impl Host {
         // The old graph's nodes and series are gone with it.
         self.logs.retain_stops(|_, slot| match slot {
             StopSlot::Node(_) | StopSlot::NewNode | StopSlot::Series => false,
-            StopSlot::Shell | StopSlot::Catalog | StopSlot::Quotes | StopSlot::Palette => true,
+            StopSlot::Tool
+            | StopSlot::Shell
+            | StopSlot::Catalog
+            | StopSlot::Quotes
+            | StopSlot::Palette => true,
         });
+        // The new graph can have a series of the same id and kind, which needs an instance of its
+        // own.
+        for kind in self.series_kinds.keys() {
+            self.series.drop_kind(kind);
+        }
         // A preview was in the old graph.
         self.previewing = false;
         self.graphs_opened += 1;
@@ -320,17 +329,37 @@ impl Host {
         started
     }
 
+    /// Whether [`Logs::stops`], the instances the host stopped and why, changed since the last
+    /// call, so the app should read it again.
+    ///
+    /// Call it in [`delivered`](crate::MultiWindowApp::delivered), which runs after every step and
+    /// each input, and return `true` from there if this does and a window shows the stops, so that
+    /// it draws again. If a plugin stops while a window draws, the app hears of it after the next
+    /// step or input.
+    ///
+    /// Only one reader should call it, since the next call says `false` until something changes.
+    pub fn take_stops_changed(&mut self) -> bool {
+        self.logs.take_stops_changed()
+    }
+
     /// Forgets the kept stops of nodes and series that are no longer in the workspace.
     pub(super) fn forget_gone_stops(&self) {
         self.logs.retain_stops(|plugin, slot| match slot {
+            // The node can have become one of another plugin.
             StopSlot::Node(id) => {
-                self.graph.description(id).is_some() || is_unbuilt(self.left_out.unbuilt(), id)
+                let unbuilt = self.left_out.unbuilt().iter().map(|entry| &entry.node);
+                let mut unbuilt = unbuilt.filter(|node| node.id == id);
+                self.graph
+                    .description(id)
+                    .or_else(|| unbuilt.next().map(|node| &node.description))
+                    .is_some_and(|description| description.kind == plugin)
             }
             StopSlot::Series => self
                 .graph
                 .series_in_order()
                 .any(|(_, series)| series.kind == plugin),
             StopSlot::NewNode
+            | StopSlot::Tool
             | StopSlot::Shell
             | StopSlot::Catalog
             | StopSlot::Quotes
@@ -366,13 +395,13 @@ impl Linked {
         self.alive.strong_count() > 0
     }
 
-    /// Notes that the graph has the node as `node`: its log lines name it, and it ends what was
-    /// kept of the instance before it.
+    /// Notes that the graph has the node as `node`: its log lines name it, and it takes the
+    /// place of the instance before it.
     pub(super) fn note_kept(&self, node: NodeId) {
         self.logs.name_node(node);
         let record = self.link.stop_record();
         record.end_trial();
-        record.end_kept(StopSlot::Node(node));
+        record.take_place(StopSlot::Node(node));
         record.end_kept(StopSlot::NewNode);
     }
 }

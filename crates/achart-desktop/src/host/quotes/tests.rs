@@ -9,7 +9,7 @@ use achart_abi::{ConnectionState, Settings};
 use achart_core::{Licence, LicenceRule, Timestamp};
 use achart_host::manifest::Permission;
 use achart_host::quotes::{MAX_ENTRIES, QuoteAnswer, QuoteSince};
-use achart_host::{LogAuthor, Quoted, StopReason, read_manifest, with_section};
+use achart_host::{LogAuthor, Quoted, StopReason, StopSlot, read_manifest, with_section};
 use tungstenite::Message;
 
 use super::{EntryRef, LONGEST_WAIT, QuoteState, QuotesStatus, SECOND, wait_after};
@@ -228,6 +228,7 @@ fn each_reason_a_plugin_stops_for_is_known() {
         show(&mut host, &[id], 7);
         let stopped = host.logs().stopped(QUOTES).unwrap();
         assert_eq!(stopped.reason, reason, "{id}");
+        assert_eq!(host.logs().stops()[0].slot, StopSlot::Quotes);
         let lines = host.logs().plugin_lines(QUOTES);
         let line = lines
             .iter()

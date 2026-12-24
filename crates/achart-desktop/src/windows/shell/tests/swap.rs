@@ -292,7 +292,9 @@ fn picking_none_shows_plain_window_bar_without_notice_while_no_shell_app_omits_b
     assert!(labels.contains(&"Clicks".to_owned()), "{labels:?}");
     assert!(labels.contains(&"None".to_owned()), "{labels:?}");
     assert!(
-        !labels.iter().any(|text| text.contains("stopped")),
+        !labels
+            .iter()
+            .any(|text| text.starts_with(&format!("{SHELL} "))),
         "no failure notice in None mode: {labels:?}"
     );
     assert!(!labels.contains(&"Restart".to_owned()), "{labels:?}");

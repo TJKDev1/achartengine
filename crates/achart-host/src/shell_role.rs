@@ -370,10 +370,7 @@ impl<P: Plugin> PluginShell<P> {
     fn fail(&mut self, failure: ShellFailure) -> ShellCallError {
         // The states the shell reported of its toggles no longer hold (ADR 0078).
         self.link.inbox().mark_failed();
-        self.link.stop_record().note(match &failure {
-            ShellFailure::Trapped(error) => StopReason::from(error),
-            ShellFailure::Refused(_) | ShellFailure::Answer(_) => StopReason::Crashed,
-        });
+        self.link.stop_record().note(StopReason::from(&failure));
         self.failed = Some(failure.clone());
         ShellCallError::Failed(failure)
     }
@@ -504,6 +501,15 @@ impl fmt::Display for ShellFailure {
 }
 
 impl core::error::Error for ShellFailure {}
+
+impl From<&ShellFailure> for StopReason {
+    fn from(failure: &ShellFailure) -> Self {
+        match failure {
+            ShellFailure::Trapped(error) => Self::from(error),
+            ShellFailure::Refused(_) | ShellFailure::Answer(_) => Self::Crashed,
+        }
+    }
+}
 
 /// The failure for an answer of the wrong kind to `request`.
 fn wrong_answer(request: &str, answer: &ShellResponse) -> ShellFailure {

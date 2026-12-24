@@ -240,7 +240,7 @@ fn note_start<T>(
 ) -> Result<T, DesktopError> {
     let started = start();
     match &started {
-        Ok(_) => record.end_kept(slot),
+        Ok(_) => record.take_place(slot),
         Err(error) => {
             note_failed_start(record, error);
             record.keep(slot);
@@ -738,7 +738,9 @@ impl Host {
     /// app takes its node or series out of the graph. One that didn't start, or that the host
     /// closed because it failed, counts until another is in its place or the place is gone. An
     /// edit the graph refuses changes nothing. A new module forgets the stops of instances that
-    /// are gone, and unloading the plugin its lines too.
+    /// are gone, and unloading the plugin its lines too. [`Logs::stops`] lists every stopped
+    /// instance with its place, and [`take_stops_changed`](Self::take_stops_changed) says when to
+    /// read it again.
     #[must_use]
     pub fn logs(&self) -> &Logs {
         &self.logs

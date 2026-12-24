@@ -1,0 +1,1 @@
+- **host:** `StopSlot` has `Tool`, so a `match` on it needs an arm for that (#1131, ADR 0014).

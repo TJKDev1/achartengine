@@ -18,6 +18,7 @@ use achart_draw::input::{
 use achart_draw::text::{Measure, Metrics, Run};
 use achart_draw::theme::{ColorToken, FontToken, LengthToken, Lengths, Theme, WeightToken};
 use achart_draw::{Command, Dash, Font, Length, Paint, Point, Rect, Stroke, Weight};
+use achart_host::StopReason;
 use achart_ui::{
     Area as UiArea, Button, ButtonKind, Frame as UiFrame, Key as UiKey, TextStyle, Ui, Widget,
 };
@@ -1149,12 +1150,21 @@ struct BarModel {
     shell_options: Vec<Cow<'static, str>>,
     shell_choices: Vec<ShellChoice>,
     selected_shell: usize,
+    /// The shell that the bar names.
     notice: Option<String>,
+    /// Why that shell stopped, if it did.
+    why: Option<StopReason>,
     show_recovery: bool,
     show_return: bool,
 }
 
 impl BarModel {
+    /// What the bar says if it has room.
+    fn whole_notice(&self) -> Option<String> {
+        let shell = self.notice.as_deref()?;
+        Some(notice_text(shell, self.why))
+    }
+
     fn of(window: &ChartWindow, host: &Host, mode: PlainBarMode<'_>) -> Self {
         let mut tabs = Vec::with_capacity(window.panels.len() + 1);
         tabs.push(Cow::Borrowed("Charts"));
@@ -1171,10 +1181,10 @@ impl BarModel {
         };
         let shells = host.installed_shells();
         let (shell_options, shell_choices, selected_shell) = shell_menu_entries(&shells, mode);
-        let (notice, show_recovery, show_return) = match mode {
-            PlainBarMode::None => (None, false, false),
-            PlainBarMode::Failed(shell) => (Some(format!("{shell} stopped")), true, false),
-            PlainBarMode::Escape(shell) => (Some(shell.to_owned()), false, true),
+        let (shell, why) = match mode {
+            PlainBarMode::None => (None, None),
+            PlainBarMode::Failed { shell, why } => (Some(shell), Some(why)),
+            PlainBarMode::Escape(shell) => (Some(shell), None),
         };
         Self {
             tabs,
@@ -1182,9 +1192,10 @@ impl BarModel {
             shell_options,
             shell_choices,
             selected_shell,
-            notice,
-            show_recovery,
-            show_return,
+            notice: shell.map(str::to_owned),
+            why,
+            show_recovery: why.is_some(),
+            show_return: shell.is_some() && why.is_none(),
         }
     }
 
@@ -1288,7 +1299,7 @@ fn shell_menu_entries(
     choices.push(ShellChoice::None);
     let selected = match mode {
         PlainBarMode::None => none_index,
-        PlainBarMode::Failed(shell) | PlainBarMode::Escape(shell) => installed
+        PlainBarMode::Failed { shell, .. } | PlainBarMode::Escape(shell) => installed
             .iter()
             .position(|id| id == shell)
             .unwrap_or_else(|| {
@@ -1309,7 +1320,8 @@ fn plan_bar(model: &BarModel, inner_w: f32, metrics: BarMetrics, measure: &dyn M
     let (shell_labels, shells_w) =
         fit_dropdown_labels(&model.shell_options, shells_budget, metrics, measure);
     let controls_w = buttons_w + shells_w;
-    let notice_extra = model.notice.as_deref().map_or(0.0, |text| {
+    let notice = model.whole_notice();
+    let notice_extra = notice.as_deref().map_or(0.0, |text| {
         metrics.gap + metrics.text_w(text, measure) + 1.0
     });
     let seg_w = metrics.segmented_w(&model.tabs, measure);
@@ -1319,7 +1331,7 @@ fn plan_bar(model: &BarModel, inner_w: f32, metrics: BarMetrics, measure: &dyn M
             tabs_as_dropdown: false,
             tab_labels: model.tabs.clone(),
             shell_labels,
-            notice: model.notice.clone(),
+            notice,
         };
     }
     if seg_w <= inner_w {
@@ -1337,7 +1349,7 @@ fn plan_bar(model: &BarModel, inner_w: f32, metrics: BarMetrics, measure: &dyn M
             tabs_as_dropdown: true,
             tab_labels,
             shell_labels,
-            notice: model.notice.clone(),
+            notice,
         };
     }
     two_row_plan(
@@ -1377,7 +1389,7 @@ fn two_row_plan(
     let notice = model
         .notice
         .as_deref()
-        .and_then(|text| truncate_notice(text, rem, metrics.text_size, measure));
+        .and_then(|shell| fit_notice(shell, model.why, rem, metrics.text_size, measure));
     BarPlan {
         rows: 2,
         tabs_as_dropdown,
@@ -1407,6 +1419,33 @@ fn fit_dropdown_labels(
         .collect();
     let width = metrics.dropdown_w(&fitted, measure);
     (fitted, width)
+}
+
+/// What the bar says of `shell` and `why` it stopped, no wider than `max_width`. The shell's id is
+/// shortened first, since the reason tells the user more.
+fn fit_notice(
+    shell: &str,
+    why: Option<StopReason>,
+    max_width: f32,
+    size: f32,
+    measure: &dyn Measure,
+) -> Option<String> {
+    let whole = notice_text(shell, why);
+    if why.is_none() || measure_ui_text(&whole, size, measure).advance <= max_width {
+        return truncate_notice(&whole, max_width, size, measure);
+    }
+    let reason = notice_text("", why);
+    let left = max_width - measure_ui_text(&reason, size, measure).advance;
+    let short = truncate_notice(shell, left, size, measure);
+    short.map_or_else(
+        || truncate_notice(reason.trim_start(), max_width, size, measure),
+        |short| Some(format!("{short}{reason}")),
+    )
+}
+
+/// `shell`, and `why` it stopped after a space.
+fn notice_text(shell: &str, why: Option<StopReason>) -> String {
+    why.map_or_else(|| shell.to_owned(), |why| format!("{shell} {why}"))
 }
 
 fn truncate_notice(text: &str, max_width: f32, size: f32, measure: &dyn Measure) -> Option<String> {
@@ -1788,14 +1827,25 @@ mod tests {
         assert_eq!(opts, vec!["alpha", "beta", "None"]);
         assert_eq!(choices[2], ShellChoice::None);
 
-        let (_, _, idx_a) = shell_menu_entries(&shells, PlainBarMode::Failed("alpha"));
+        let (_, _, idx_a) = shell_menu_entries(
+            &shells,
+            PlainBarMode::Failed {
+                shell: "alpha",
+                why: StopReason::Crashed,
+            },
+        );
         assert_eq!(idx_a, 0);
         let (_, _, idx_b) = shell_menu_entries(&shells, PlainBarMode::Escape("beta"));
         assert_eq!(idx_b, 1);
 
         // A failed shell absent from `installed_shells()` gets a distinct index from `"None"`.
-        let (miss_opts, miss_choices, miss_idx) =
-            shell_menu_entries(&shells, PlainBarMode::Failed("missing"));
+        let (miss_opts, miss_choices, miss_idx) = shell_menu_entries(
+            &shells,
+            PlainBarMode::Failed {
+                shell: "missing",
+                why: StopReason::Crashed,
+            },
+        );
         assert_eq!(miss_idx, 3);
         assert_ne!(miss_idx, 2, "must not collide with None index");
         assert_eq!(miss_opts[2], "None");
@@ -1966,6 +2016,7 @@ mod tests {
             shell_choices: vec![ShellChoice::None; shells.len()],
             selected_shell: 0,
             notice: notice.map(str::to_owned),
+            why: None,
             show_recovery: recovery_return.0,
             show_return: recovery_return.1,
         }
@@ -2119,6 +2170,46 @@ mod tests {
             plan_bar(&model, exact_shells - 0.5, bm, &Estimate).shell_labels[0],
             "abcdef..."
         );
+    }
+
+    #[test]
+    fn a_narrow_bar_shortens_the_shells_id_before_the_reason() {
+        let fit = |why, chars: f32| {
+            // Each character is 7.2 pixels wide.
+            fit_notice("abcdefghij", why, 7.2 * chars + 0.1, 12.0, &Estimate)
+        };
+        for (chars, says) in [
+            (18.0, Some("abcdefghij crashed")),
+            (17.0, Some("abcdef... crashed")),
+            (12.0, Some("a... crashed")),
+            (11.0, Some("crashed")),
+            (7.0, Some("crashed")),
+            (5.0, Some("cr...")),
+            (3.0, None),
+        ] {
+            let notice = fit(Some(StopReason::Crashed), chars);
+            assert_eq!(notice.as_deref(), says, "{chars} characters");
+        }
+        assert_eq!(fit(None, 7.0).as_deref(), Some("abcd..."), "no reason");
+        assert_eq!(fit(None, 2.0), None, "no room at all");
+    }
+
+    #[test]
+    fn a_failed_shells_reason_counts_for_the_bars_width() {
+        let bm = distinct_metrics();
+        let mut model = sample_model(&["Charts"], &["s"], Some("abcdefghij"), (true, false));
+        model.why = Some(StopReason::Crashed);
+        let plan = |width| plan_bar(&model, width, bm, &Estimate);
+        let whole = "abcdefghij crashed";
+        let row = bm.segmented_w(&model.tabs, &Estimate)
+            + trailing_buttons_width(&model, bm, &Estimate)
+            + bm.dropdown_w(&model.shell_options, &Estimate)
+            + 2.0 * bm.gap;
+        let one = plan(row + bm.gap + bm.text_w(whole, &Estimate) + 1.0);
+        assert_eq!((one.rows, one.notice.as_deref()), (1, Some(whole)));
+        let two = plan(row);
+        assert_eq!(two.rows, 2);
+        assert!(two.notice.unwrap().ends_with(" crashed"));
     }
 
     #[test]

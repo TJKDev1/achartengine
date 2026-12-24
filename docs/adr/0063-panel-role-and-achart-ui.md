@@ -220,9 +220,9 @@ hygiene rather than what keeps the replay exact.
 
 A panel's errors and failures work as a `PluginNode`'s: each message gets the same fuel, a trap or
 running out of fuel fails the node, and the host then draws a notice in the panel's area with the
-plugin's id and two buttons, restart, which is `Graph::restart` of its node, and close. The
-plugin's own error answer fails only that message. For a View it means the host draws the panel's
-last list with an error mark in its corner, and asks again at the next redraw.
+plugin's id, why it stopped, and two buttons, restart, which is `Graph::restart` of its node, and
+close. The plugin's own error answer fails only that message. For a View it means the host draws the
+panel's last list with an error mark in its corner, and asks again at the next redraw.
 
 ### Focus and routing
 

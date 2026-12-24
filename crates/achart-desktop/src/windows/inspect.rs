@@ -482,9 +482,10 @@ fn panel_layers<'a>(
             }
             let error = state.drew_error_mark(node);
             panel_list(placed.area, &viewed.commands, error, theme)
-        } else if let Some(plugin) = host.panel_plugin(node) {
-            let (failed, _buttons) =
-                notice(plugin, theme, host.measurer(), state.notice_focus(node));
+        } else if let Some(failure) = host.panel_failure(node) {
+            let focus = state.notice_focus(node);
+            let width = placed.area.width;
+            let (failed, _buttons) = notice(failure, width, theme, host.measurer(), focus);
             panel_list(placed.area, &failed, false, theme)
         } else {
             continue;

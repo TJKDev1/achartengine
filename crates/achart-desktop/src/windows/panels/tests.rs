@@ -13,7 +13,7 @@ use achart_draw::text::{Measure, Metrics, Run};
 use crate::host::Estimate;
 use achart_draw::theme::{ColorToken, LengthToken, Mode, Theme};
 use achart_draw::{Command, Paint, Point, Rect};
-use achart_host::read_manifest;
+use achart_host::{StopReason, read_manifest};
 use achart_view::{Chart, ChartRange, PaneLayout};
 use winit::dpi::LogicalSize;
 
@@ -120,7 +120,7 @@ fn forgetting_a_panel_takes_its_focus_pointer_capture_and_notice() {
     };
     state
         .notices
-        .insert(one, notice("a.b", &theme, &Estimate, None).1);
+        .insert(one, notice(CRASHED, 400.0, &theme, &Estimate, None).1);
     state.keep(&[one]);
     assert_eq!(state.cursor, Cursor::Arrow, "the pointer's panel went");
     assert_eq!(state.pointer, None);
@@ -148,13 +148,12 @@ impl Measure for Tens {
     }
 }
 
-#[test]
-fn a_notice_names_the_plugin_over_its_restart_and_close_buttons() {
-    let theme = Theme::new(Mode::Dark);
-    let gap = theme.length(LengthToken::MediumSpace);
-    let padding = theme.length(LengthToken::SmallSpace);
-    let (commands, buttons) = notice("a.b", &theme, &Tens, None);
-    let texts: Vec<(&str, Point)> = commands
+/// A failed panel's plugin and why it stopped.
+const CRASHED: (&str, StopReason) = ("a.b", StopReason::Crashed);
+
+/// The texts in `commands`, with their origins.
+fn texts_at(commands: &[Command]) -> Vec<(&str, Point)> {
+    commands
         .iter()
         .filter_map(|command| match command {
             Command::Text {
@@ -168,11 +167,45 @@ fn a_notice_names_the_plugin_over_its_restart_and_close_buttons() {
             | Command::Shadow { .. }
             | Command::Clip { .. } => None,
         })
-        .collect();
+        .collect()
+}
+
+#[test]
+fn a_notice_too_wide_for_its_panel_has_the_reason_on_a_line_of_its_own() {
+    let theme = Theme::new(Mode::Dark);
+    let gap = theme.length(LengthToken::MediumSpace);
+    let slow = ("a.b", StopReason::OutOfMemory);
+    // "a.b ran out of memory" is 21 characters of 10 pixels.
+    let fits = 210.0 + 2.0 * gap;
+    let (commands, one_line) = notice(slow, fits, &theme, &Tens, None);
+    let first = Point::new(gap, gap + 15.0);
+    assert_eq!(texts_at(&commands)[0], ("a.b ran out of memory", first));
+
+    let (commands, two_lines) = notice(slow, fits - 1.0, &theme, &Tens, None);
+    let second = Point::new(gap, gap + 20.0 + 15.0);
+    assert_eq!(
+        texts_at(&commands)[..2],
+        [("a.b", first), ("ran out of memory", second)]
+    );
+    let below = |rect: Rect| Rect {
+        y: rect.y + 20.0,
+        ..rect
+    };
+    assert_eq!(two_lines.restart, below(one_line.restart));
+    assert_eq!(two_lines.close, below(one_line.close));
+}
+
+#[test]
+fn a_notice_says_why_the_plugin_stopped_over_its_restart_and_close_buttons() {
+    let theme = Theme::new(Mode::Dark);
+    let gap = theme.length(LengthToken::MediumSpace);
+    let padding = theme.length(LengthToken::SmallSpace);
+    let (commands, buttons) = notice(CRASHED, 400.0, &theme, &Tens, None);
+    let texts = texts_at(&commands);
     assert_eq!(
         texts,
         [
-            ("a.b", Point::new(gap, gap + 15.0)),
+            ("a.b crashed", Point::new(gap, gap + 15.0)),
             (
                 "Restart",
                 Point::new(gap + padding, 2.0 * gap + 20.0 + padding + 15.0)
@@ -205,7 +238,7 @@ fn a_notice_names_the_plugin_over_its_restart_and_close_buttons() {
 #[test]
 fn a_notice_button_is_pressed_inside_it_and_text_is_estimated_without_a_measurer() {
     let theme = Theme::new(Mode::Dark);
-    let (_, buttons) = notice("a.b", &theme, &Tens, None);
+    let (_, buttons) = notice(CRASHED, 400.0, &theme, &Tens, None);
     let inside = |rect: Rect| Point::new(rect.x + 1.0, rect.y + 1.0);
     assert_eq!(
         buttons.hit(inside(buttons.restart)),
@@ -927,7 +960,7 @@ fn a_failed_panel_shows_a_notice_whose_buttons_restart_and_close_it() {
     let key = app.chart_window();
     let node = app.failing_panel(key);
     let drawn = app.draw(key);
-    assert_eq!(texts(&drawn), ["test.panel", "Restart", "Close"]);
+    assert_eq!(texts(&drawn), ["test.panel crashed", "Restart", "Close"]);
     assert!(app.host.panel_failed(node));
     let buttons = app.windows.window(key).unwrap().panel_state.notices[&node];
     let at = |rect: Rect| (AREA.x + rect.x + 1.0, AREA.y + rect.y + 1.0);
@@ -1580,6 +1613,41 @@ fn inspect_finds_a_popover_above_the_panels_only_while_it_shows() {
         [ColorToken::Surface2.into()],
         "no popover without focus"
     );
+}
+
+#[test]
+fn a_narrow_failed_panels_notice_goes_by_the_panels_width() {
+    let mut app = App::new("panels-failed-narrow");
+    let key = app.chart_window();
+    let node = app.failing_panel(key);
+    app.draw(key);
+    let button = |app: &App| {
+        let window = app.windows.window(key).unwrap();
+        window.panel_state.notices[&node].restart
+    };
+    let on_one_line = button(&app);
+    let area = Rect {
+        width: 90.0,
+        ..AREA
+    };
+    let placement = Placement {
+        charts: None,
+        panels: vec![placed(node.index(), area)],
+    };
+    app.windows.place(&mut app.host, key, placement).unwrap();
+    let drawn = texts(&app.draw(key));
+    assert_eq!(drawn[..2], ["test.panel", "crashed"], "on two lines");
+    let restart = button(&app);
+    assert!(restart.y > on_one_line.y, "below both");
+    // Inspect finds the button where the window drew it, and nothing above it.
+    let fill = |app: &mut App, y| {
+        let found = app.inspect(key, (area.x + restart.x + 1.0, y)).unwrap();
+        inspected_tokens(&found).first().copied()
+    };
+    let top = area.y + restart.y;
+    let accent = Some(ColorToken::Accent.into());
+    assert_eq!(fill(&mut app, top + 1.0), accent);
+    assert_ne!(fill(&mut app, top - 1.0), accent);
 }
 
 #[test]

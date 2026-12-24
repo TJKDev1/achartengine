@@ -14,8 +14,8 @@ use achart_core::{Licence, NodeDescription, NodeId, Owner, WindowId};
 use achart_draw::text::{Boundary, Measure, Metrics, Run};
 use achart_draw::theme::Theme;
 use achart_host::{
-    HostServices, LogLevel, Logs, Meter, OrderRefusal, PanelCallError, PluginError, PluginPanel,
-    RefusedOrders,
+    HostServices, LogLevel, Logs, Meter, NodeLink, OrderRefusal, PanelCallError, PluginError,
+    PluginPanel, RefusedOrders, StopReason,
 };
 use achart_host_wasmtime::WasmtimePlugin;
 
@@ -278,8 +278,15 @@ pub(crate) enum PanelFrame<'a> {
         /// it changed.
         version: u64,
     },
-    /// The plugin failed: the host draws a notice with its id, restart and close.
-    Failed { plugin: &'a str },
+    /// The plugin failed: the host draws a notice with its id and why, restart and close.
+    Failed { plugin: &'a str, why: StopReason },
+}
+
+/// Why the panel with `link` stopped, as its stop record says, so that its notice gives the reason
+/// that [`Logs::stops`] does. `error`, the panel's own failure, says it if the record has none.
+fn why_stopped(link: &NodeLink, error: &PluginError) -> StopReason {
+    let stopped = link.stop_record().stopped();
+    stopped.map_or_else(|| error.into(), |stopped| stopped.reason)
 }
 
 /// The renderer's text measurer when loaded, or [`Estimate`] otherwise.
@@ -413,12 +420,11 @@ impl Host {
         view: View,
     ) -> Option<PanelFrame<'_>> {
         let watch = self.view_watch.as_ref();
-        let hosted = self
+        let linked = self
             .links
             .get_mut(&node)
-            .filter(|linked| linked.is_alive())?
-            .panel
-            .as_mut()?;
+            .filter(|linked| linked.is_alive())?;
+        let hosted = linked.panel.as_mut()?;
         if hosted.panel.failed().is_none() {
             let _fonts = self.measurer.as_ref().map(|m| m.enter(&theme.fonts));
             let logs = self.logs.written_by(&hosted.plugin);
@@ -428,9 +434,10 @@ impl Host {
             send_data(hosted, data);
             refresh(hosted, view, watch, &logs);
         }
-        Some(if hosted.panel.failed().is_some() {
+        Some(if let Some(error) = hosted.panel.failed() {
             PanelFrame::Failed {
                 plugin: &hosted.plugin,
+                why: why_stopped(&linked.link, &error),
             }
         } else {
             PanelFrame::Drawn {
@@ -526,6 +533,15 @@ impl Host {
             .then_some(&hosted.cache.last)
     }
 
+    /// The id of the plugin the panel `node` runs and why it stopped, or `None` if the node isn't
+    /// a panel or hasn't failed.
+    pub(crate) fn panel_failure(&self, node: NodeId) -> Option<(&str, StopReason)> {
+        let linked = self.links.get(&node).filter(|linked| linked.is_alive())?;
+        let hosted = linked.panel.as_ref()?;
+        let error = hosted.panel.failed()?;
+        Some((&hosted.plugin, why_stopped(&linked.link, &error)))
+    }
+
     /// The id of the plugin the panel `node` runs, or `None` if the node isn't a panel.
     pub(crate) fn panel_plugin(&self, node: NodeId) -> Option<&str> {
         Some(&self.hosted(node)?.plugin)
@@ -554,8 +570,7 @@ impl Host {
     /// isn't a panel.
     #[must_use]
     pub fn panel_failed(&self, node: NodeId) -> bool {
-        self.hosted(node)
-            .is_some_and(|hosted| hosted.panel.failed().is_some())
+        self.panel_failure(node).is_some()
     }
 
     /// The panel side of the node `node`, while the graph holds it.
