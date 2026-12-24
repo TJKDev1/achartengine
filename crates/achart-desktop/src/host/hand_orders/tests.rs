@@ -1,6 +1,7 @@
 //! Orders by hand through a real plugin's gate, with the test broker (`achart-test-plugin-broker`).
 
 use std::cell::Cell;
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::rc::Rc;
 
@@ -13,6 +14,7 @@ use achart_draw::theme::About;
 use achart_host::{HandOrdersNode, HandOrdersOutbox, read_manifest};
 
 use super::check::{Position, Resting, check_new};
+use super::origin::Origin;
 use super::ports::{flag, number, open_row, times};
 use super::{
     HandOrder, HandOrderError, HandOrderRequest, HandOrderState, MAX_REMEMBERED, MAX_WAITING,
@@ -429,6 +431,7 @@ fn a_stop_loss_and_a_target_are_on_their_sides_of_the_price() {
         (with(MARKET, Some(120.0), Some(80.0)), Err(WrongSide)),
         (with(MARKET, Some(80.0), Some(80.0)), Err(WrongSide)),
         (with(sell_now, Some(120.0), Some(80.0)), Ok(())),
+        (with(sell_now, Some(80.0), Some(80.0)), Err(WrongSide)),
         (with(sell_now, Some(80.0), Some(120.0)), Err(WrongSide)),
         (with(LIMIT, Some(80.0), Some(120.0)), Ok(())),
         (with(LIMIT, Some(90.0), None), Err(WrongSide)),
@@ -633,6 +636,64 @@ fn an_order_that_waits_never_goes_to_another_broker() {
         }
         assert_eq!(desk.written(), [0; 0], "{about}");
     }
+}
+
+/// Bars that also read, one step late, what the broker holds and what a later node passed on.
+#[derive(Debug)]
+struct Circle;
+
+impl Node for Circle {
+    fn inputs(&self) -> Vec<Schema> {
+        let bars = Relay.inputs().remove(0);
+        let mut position = bars.clone();
+        position.columns.remove(1);
+        vec![bars.clone(), position, bars]
+    }
+
+    fn outputs(&self) -> Vec<Schema> {
+        Relay.outputs()
+    }
+
+    fn update(
+        &mut self,
+        context: &mut Context<'_>,
+        inputs: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        Relay.update(context, &inputs[..1])
+    }
+}
+
+#[test]
+fn a_broker_that_feeds_its_own_bars_has_an_end_to_what_it_is_bound_to() {
+    let mut desk = Desk::new("hand-circle", "paper");
+    let description = NodeDescription {
+        kind: "circle".into(),
+        ..bars_description()
+    };
+    let (bars, broker) = (desk.bars, desk.broker);
+    let graph = desk.host.graph_mut();
+    let circle = graph.add_node(Box::new(Circle), description);
+    graph.disconnect(broker.input(0)).unwrap();
+    graph.connect(bars.output(0), circle.input(0)).unwrap();
+    let relay = NodeDescription {
+        kind: "relay".into(),
+        ..bars_description()
+    };
+    let relay = graph.add_node(Box::new(Relay), relay);
+    graph.connect(circle.output(0), relay.input(0)).unwrap();
+    graph.connect(relay.output(0), broker.input(0)).unwrap();
+    graph
+        .connect_feedback(broker.output(3), circle.input(1))
+        .unwrap();
+    graph
+        .connect_feedback(relay.output(0), circle.input(2))
+        .unwrap();
+    let before = Origin::of(graph, broker).unwrap();
+    // The way round leads back to the broker, whose inputs for orders still don't count.
+    let strategy = add(&mut desk.host, "forger");
+    let graph = desk.host.graph_mut();
+    graph.connect(strategy.output(0), broker.input(1)).unwrap();
+    assert_eq!(Origin::of(graph, broker), Some(before));
 }
 
 #[test]
@@ -947,6 +1008,10 @@ fn a_cancel_of_a_replacement_takes_the_old_order_too() {
         desk.step();
         assert_eq!(desk.state(cancel), HandOrderState::Answered(name));
         assert_eq!(desk.open(), [], "{with:?}");
+        // One that was taken is answered twice: when it rests, and when it is cancelled.
+        let answers = times(desk.output(1), "order").unwrap();
+        let about_it = answers.iter().filter(|&&time| time == name.time).count();
+        assert_eq!(about_it, if with == MOVED { 2 } else { 1 }, "{with:?}");
     }
 }
 
@@ -1216,6 +1281,60 @@ fn an_order_with_a_stop_price_protects_what_it_trades_against() {
         !is_stop(limit, None, &[1.0]),
         "without a stop price it is none"
     );
+}
+
+#[test]
+fn two_brokers_with_orders_of_the_same_name_are_kept_apart() {
+    let mut desk = Desk::new("hand-two-brokers", "paper");
+    let quiet = add(&mut desk.host, "mute");
+    let bars = desk.bars.output(0);
+    let graph = desk.host.graph_mut();
+    graph.connect(bars, quiet.input(0)).unwrap();
+    desk.host.connect_hand_orders(quiet).unwrap();
+    desk.step();
+    desk.step();
+    let ask = |desk: &mut Desk, order| desk.host.order_by_hand(quiet, order).unwrap();
+    // Both go out in one step, so they have one name.
+    let place = HandOrder::Place(LIMIT);
+    let (here, there) = (desk.ask(place).unwrap(), ask(&mut desk, place));
+    desk.step();
+    let HandOrderState::Answered(name) = desk.state(here) else {
+        panic!("{:?}", desk.state(here));
+    };
+    assert_eq!(desk.state(there), HandOrderState::Sent(name));
+    // What is on its way to one says nothing about a stop at the other.
+    let stop = NewOrder {
+        closes: false,
+        ..STOP
+    };
+    let stop = desk.sent(HandOrder::Place(stop));
+    let buy = ask(&mut desk, HandOrder::Place(MARKET));
+    let cancel = desk.ask(HandOrder::Cancel(stop)).unwrap();
+    desk.step();
+    assert!(matches!(desk.state(buy), HandOrderState::Sent(_)));
+    assert_eq!(desk.state(cancel), HandOrderState::Answered(stop));
+    // Nor does a cancel at one reach the order of that name at the other.
+    assert_eq!(desk.sent(HandOrder::Cancel(name)), name);
+    assert_eq!(desk.open(), []);
+    assert_eq!(desk.state(there), HandOrderState::Sent(name));
+    desk.close.set(1000.0);
+    desk.step();
+    assert_eq!(desk.state(there), HandOrderState::Answered(name));
+}
+
+#[test]
+fn a_cancel_is_judged_by_its_own_order_only() {
+    let mut desk = Desk::new("hand-cancel-own", "mute");
+    // A stop without an answer, asked for before the order to cancel.
+    let (stop, _) = desk.went_out(HandOrder::Place(STOP));
+    let (_, name) = desk.went_out(HandOrder::Place(SELL));
+    let cancel = desk.ask(HandOrder::Cancel(name)).unwrap();
+    desk.rebuild_bars(Vec::new());
+    desk.step();
+    assert!(matches!(desk.state(stop), HandOrderState::Unknown(_)));
+    desk.step();
+    assert_eq!(desk.state(cancel), HandOrderState::Sent(name));
+    assert_eq!(desk.request(cancel).cancels, [name]);
 }
 
 #[test]
@@ -1559,6 +1678,21 @@ fn a_node_that_feeds_a_second_reader_sends_nothing() {
     assert_eq!(desk.written(), [0; 0]);
 }
 
+const BY_HAND: &str = "orders-by-hand";
+
+/// The tag for lack of which the graph refused a wire.
+#[track_caller]
+fn missing_tag(wired: Result<(), ConnectError>) -> String {
+    let Err(ConnectError::Schema {
+        mismatch: SchemaMismatch::MissingTag { tag },
+        ..
+    }) = wired
+    else {
+        panic!("{wired:?}");
+    };
+    tag
+}
+
 #[test]
 fn no_plugin_can_feed_a_brokers_orders_by_hand() {
     let mut desk = Desk::without_node("hand-forged", "paper");
@@ -1567,19 +1701,139 @@ fn no_plugin_can_feed_a_brokers_orders_by_hand() {
     let graph = desk.host.graph_mut();
     let tags = &graph.outputs(forger).unwrap()[0].tags;
     assert_eq!(tags, &["orders", "orders-live"], "what it was granted");
-    assert!(graph.connect(forger.output(0), input).is_err());
-    assert!(graph.connect_feedback(forger.output(0), input).is_err());
+    // It does try: it has an order in the user's name to send.
+    desk.step();
+    let sent = desk.host.graph().output(forger.output(0)).unwrap();
+    assert_eq!(number(sent, "quantity", 0), Some(1.0));
+    let graph = desk.host.graph_mut();
+    assert_eq!(missing_tag(graph.connect(forger.output(0), input)), BY_HAND);
+    let wired = graph.connect_feedback(forger.output(0), input);
+    assert_eq!(missing_tag(wired), BY_HAND);
     assert!(graph.connect(desk.bars.output(0), input).is_err());
     // Nor by passing on what the host's node writes.
     let hand = desk.host.connect_hand_orders(desk.broker).unwrap();
     let graph = desk.host.graph_mut();
     graph.disconnect(input).unwrap();
     graph.connect(hand.output(0), forger.input(0)).unwrap();
-    assert!(graph.connect(forger.output(0), input).is_err());
+    let passed_on = &graph.outputs(forger).unwrap()[0];
+    let has_all = passed_on.columns.iter().any(|own| own.name == "strategy");
+    assert!(has_all, "it passes on every column, and every tag it can");
+    assert_eq!(passed_on.tags, ["orders", "orders-live"]);
+    assert_eq!(missing_tag(graph.connect(forger.output(0), input)), BY_HAND);
     assert_eq!(
         desk.ask(HandOrder::Place(MARKET)),
         Err(HandOrderError::NotConnected)
     );
+}
+
+#[test]
+fn what_a_plugin_sends_counts_as_a_strategys_order_only() {
+    let mut desk = Desk::new("hand-hostile", "paper");
+    let forger = add(&mut desk.host, "forger");
+    let graph = desk.host.graph_mut();
+    graph
+        .connect(forger.output(0), desk.broker.input(1))
+        .unwrap();
+    desk.step();
+    let before = desk.output(0).row_count();
+    desk.host.graph_mut().wake(forger);
+    desk.step();
+    assert_eq!(desk.output(0).row_count(), before + 1, "its order arrives");
+    assert_eq!(desk.position().to_bits(), 1.0_f64.to_bits());
+    assert_eq!(desk.output(1).row_count(), 0, "and not as the user's");
+    assert_eq!(desk.written(), [0; 0]);
+}
+
+/// A strategy that rests one buy at 90 in the step in which it is first woken.
+#[derive(Debug)]
+struct Strategy;
+
+impl Node for Strategy {
+    fn inputs(&self) -> Vec<Schema> {
+        Vec::new()
+    }
+
+    fn outputs(&self) -> Vec<Schema> {
+        let columns = [
+            ("time", ColumnType::Timestamp),
+            ("id", ColumnType::I64),
+            ("quantity", ColumnType::F64),
+            ("limit", ColumnType::F64),
+            ("stop", ColumnType::F64),
+            ("until", ColumnType::Timestamp),
+            ("cancels", ColumnType::Timestamp),
+        ];
+        vec![Schema {
+            columns: (columns.into_iter())
+                .map(|(name, kind)| ColumnSpec::new(name, kind))
+                .collect(),
+            key: Some(ColumnType::Timestamp),
+            tags: vec!["orders".into()],
+        }]
+    }
+
+    fn update(
+        &mut self,
+        context: &mut Context<'_>,
+        _: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        if context.starting_over() {
+            let none = Dataset::empty(&self.outputs()[0]).unwrap();
+            return Ok(vec![vec![Change::Reset(none)]]);
+        }
+        let missing = || Validity::from_bools([false]);
+        let no_price = || ColumnValues::F64(vec![0.0]);
+        let no_time = || ColumnValues::Timestamp(vec![Timestamp(0)]);
+        let columns = vec![
+            Column::new("time", ColumnValues::Timestamp(vec![context.now()])),
+            Column::new("id", ColumnValues::I64(vec![0])),
+            Column::new("quantity", ColumnValues::F64(vec![1.0])),
+            Column::new("limit", ColumnValues::F64(vec![90.0])),
+            Column::with_validity("stop", no_price(), missing()),
+            Column::with_validity("until", no_time(), missing()),
+            Column::with_validity("cancels", no_time(), missing()),
+        ];
+        let order = Dataset::new(columns, Some("time")).unwrap();
+        Ok(vec![vec![Change::Append(order)]])
+    }
+}
+
+#[test]
+fn a_strategys_order_is_cancelled_by_hand_and_the_users_of_that_time_stays() {
+    let mut desk = Desk::new("hand-strategy", "paper");
+    let description = NodeDescription {
+        kind: "strategy".into(),
+        ..bars_description()
+    };
+    let graph = desk.host.graph_mut();
+    let strategy = graph.add_node(Box::new(Strategy), description);
+    graph
+        .connect(strategy.output(0), desk.broker.input(1))
+        .unwrap();
+    desk.step();
+    desk.step();
+    // Both are placed in one step, so only whose they are tells them apart.
+    desk.host.graph_mut().wake(strategy);
+    let own = desk.sent(HandOrder::Place(LIMIT));
+    let theirs = OrderName {
+        strategy: true,
+        ..own
+    };
+    let mut open = desk.open();
+    open.sort_unstable();
+    assert_eq!(open, [own, theirs]);
+    let change = HandOrder::Replace {
+        order: theirs,
+        with: MOVED,
+    };
+    assert_eq!(desk.ask(change), Err(HandOrderError::StrategyOrder));
+    let answers = desk.output(1).row_count();
+    assert_eq!(desk.sent(HandOrder::Cancel(theirs)), theirs);
+    assert_eq!(desk.open(), [own]);
+    assert_eq!(desk.output(1).row_count(), answers, "none by hand");
+    assert_eq!(desk.sent(HandOrder::Cancel(own)), own);
+    assert_eq!(desk.open(), []);
+    assert_eq!(desk.output(1).row_count(), answers + 1);
 }
 
 #[test]
@@ -1735,6 +1989,37 @@ fn a_cancel_that_waits_is_checked_again_before_it_goes() {
     let refused = HandOrderError::CancelsStop;
     assert_eq!(desk.state(late), HandOrderState::NotSent(refused));
     assert!(desk.open().contains(&stop));
+}
+
+#[test]
+fn every_reason_has_words_of_its_own() {
+    use HandOrderError as Error;
+    let reasons = [
+        Error::NoSuchBroker,
+        Error::TakesNone,
+        Error::Live,
+        Error::InputTaken,
+        Error::OtherColumns,
+        Error::NotConnected,
+        Error::FeedsOthers,
+        Error::NotReady,
+        Error::NotANumber,
+        Error::NoSize,
+        Error::WrongSide,
+        Error::StopLossOnClosing,
+        Error::TargetOnClosing,
+        Error::UnknownOrder,
+        Error::StrategyOrder,
+        Error::CancelsStop,
+        Error::ReplacesStop,
+        Error::TooManyWaiting,
+        Error::TooLate,
+        Error::BrokerGone,
+        Error::BrokerChanged,
+    ];
+    let words: BTreeSet<String> = reasons.iter().map(ToString::to_string).collect();
+    assert_eq!(words.len(), reasons.len());
+    assert!(words.iter().all(|words| !words.is_empty()));
 }
 
 /// `open_orders` with one order of time 3 and id 0, and `strategy` as given.

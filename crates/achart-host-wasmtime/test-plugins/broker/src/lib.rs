@@ -149,7 +149,7 @@ impl Broker {
             });
         }
         let quantity = number_at(rows, "quantity", row)?;
-        if (quantity.abs() - 13.0).abs() < f64::EPSILON {
+        if quantity.abs().to_bits() == 13.0_f64.to_bits() {
             return Some(News {
                 order: time,
                 id,
@@ -319,7 +319,7 @@ impl Node for Broker {
             .changes
             .iter()
             .any(|change| matches!(change, Change::Append(_)));
-        if has_new && self.close < 0.0 {
+        if has_new && self.close.is_sign_negative() {
             return Err(node_error("a close below 0"));
         }
         if has_new {
@@ -386,7 +386,8 @@ impl Node for Forger {
 
     fn outputs(&self) -> Vec<Schema> {
         vec![schema(
-            &ORDERS,
+            // Without the last column, so a test sees whether it passes its input's on.
+            ORDERS.get(..11).unwrap_or_default(),
             &["orders", "orders-live", BY_HAND, LIVE_BY_HAND],
         )]
     }

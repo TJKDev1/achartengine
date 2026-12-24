@@ -52,9 +52,8 @@ impl HandOrders {
                 Ok(Vec::new())
             }
             HandOrder::Cancel(order) => {
-                let waiting = self.waiting_replacements(asked.broker, asked.line);
-                let earlier = waiting.filter(|(id, _)| *id < asked.request);
-                let mut replacements = earlier.map(|(_, with)| Resting::from(with));
+                let waiting = self.waiting_replacements(asked.broker, asked.request, asked.line);
+                let mut replacements = waiting.map(|(_, with)| Resting::from(with));
                 if replacements.any(|with| position.is_protected_by(with)) {
                     return Err(HandOrderError::CancelsStop);
                 }
@@ -153,14 +152,16 @@ impl HandOrders {
         Err(HandOrderError::UnknownOrder)
     }
 
-    /// The requests that wait to replace one of `orders` at `broker`, each with the new order.
+    /// The requests before `request` that wait to replace one of `orders` at `broker`, each with
+    /// the new order.
     pub(super) fn waiting_replacements<'a>(
         &'a self,
         broker: NodeId,
+        request: HandOrderRequest,
         orders: &'a [OrderName],
     ) -> impl Iterator<Item = (HandOrderRequest, NewOrder)> + 'a {
         self.requests
-            .iter()
+            .range(..request)
             .filter(move |(_, request)| request.waits_for(broker))
             .filter_map(move |(&id, request)| match request.order {
                 HandOrder::Replace { order, with } if orders.contains(&order) => Some((id, with)),

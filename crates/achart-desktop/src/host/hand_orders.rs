@@ -581,7 +581,7 @@ impl Host {
         };
         hand_orders.check(&self.graph, &ports, asks)?;
         // Only a cancel has a line.
-        let replacements = hand_orders.waiting_replacements(broker, &line);
+        let replacements = hand_orders.waiting_replacements(broker, next, &line);
         let withdrawn: Vec<HandOrderRequest> = replacements.map(|(id, _)| id).collect();
         for id in withdrawn {
             self.withdraw_hand_order(id);
