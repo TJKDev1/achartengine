@@ -11,8 +11,8 @@ pub(super) enum Outcome {
     Filled(f64),
     /// It closed unfilled: its one bar is over, or the bar is after its `until`.
     Closed,
-    /// It rests, for the next bar.
-    Rests,
+    /// It rests, for the next bar, and the price has reached its stop by now if `stop_reached`.
+    Rests { stop_reached: bool },
 }
 
 /// The prices one bar traded at, each `None` where the bar is missing it.
@@ -28,7 +28,7 @@ impl WorkingOrder {
     ///
     /// A bar dated after the order's `until` closes it before it trades. A bar missing a price
     /// the order needs doesn't count as one of its bars: it rests, even if it lives one bar.
-    pub(super) fn trade(&mut self, time: Timestamp, bar: BarPrices) -> Outcome {
+    pub(super) fn trade(&self, time: Timestamp, bar: BarPrices) -> Outcome {
         if let Lifetime::Until(until) = self.lifetime
             && time > until
         {
@@ -36,20 +36,21 @@ impl WorkingOrder {
         }
         match self.fill_price(bar) {
             Attempt::Filled(price) => Outcome::Filled(price),
-            Attempt::NotFilled => match self.lifetime {
+            Attempt::NotFilled { stop_reached } => match self.lifetime {
                 Lifetime::OneBar => Outcome::Closed,
-                Lifetime::Until(_) => Outcome::Rests,
+                Lifetime::Until(_) => Outcome::Rests { stop_reached },
             },
-            Attempt::MissingPrices => Outcome::Rests,
+            Attempt::MissingPrices => Outcome::Rests {
+                stop_reached: self.stop_reached,
+            },
         }
     }
 
-    /// Where the order fills in `bar`, if it does, marking its stop reached if the bar reaches
-    /// it.
+    /// Where the order fills in `bar`, if it does, and whether the bar reaches its stop.
     ///
     /// A market order needs only the open. Any other needs the open, the high and the low,
     /// since it can't tell otherwise whether a price was reached.
-    fn fill_price(&mut self, bar: BarPrices) -> Attempt {
+    fn fill_price(&self, bar: BarPrices) -> Attempt {
         let Some(open) = bar.open else {
             return Attempt::MissingPrices;
         };
@@ -62,9 +63,11 @@ impl WorkingOrder {
         let full_bar = FullBar { open, high, low };
         match self.stop {
             Some(stop) if !self.stop_reached => self.reach_stop(stop, full_bar),
-            Some(_) | None => self.limit.map_or(Attempt::NotFilled, |limit| {
-                self.side.limit_fill(limit, full_bar)
-            }),
+            Some(_) | None => {
+                let limit = self.limit;
+                let price = limit.and_then(|limit| self.side.limit_fill(limit, full_bar));
+                Attempt::at(price, self.stop_reached)
+            }
         }
     }
 
@@ -77,33 +80,42 @@ impl WorkingOrder {
     /// as a limit order from the next bar, since the bar can't tell whether its price came back
     /// to the limit after the stop.
     ///
-    /// Once the price reaches the stop, it marks the stop reached for the bars after.
-    fn reach_stop(&mut self, stop: f64, bar: FullBar) -> Attempt {
+    /// Once the price reaches the stop, it counts as reached for the bars after.
+    fn reach_stop(&self, stop: f64, bar: FullBar) -> Attempt {
         let reached_at_open = self.side.beyond_stop(bar.open, stop);
         let reached_in_bar = self.side.beyond_stop(self.side.toward_stop(bar), stop);
         if !reached_at_open && !reached_in_bar {
-            return Attempt::NotFilled;
+            return Attempt::at(None, false);
         }
-        self.stop_reached = true;
-        match (self.limit, reached_at_open) {
+        let price = match (self.limit, reached_at_open) {
             // A stop order past its stop at the open, as after a gap.
-            (None, true) => Attempt::Filled(bar.open),
-            (None, false) => Attempt::Filled(stop),
+            (None, true) => Some(bar.open),
+            (None, false) => Some(stop),
             // A stop-limit order trades as a limit order from the open.
             (Some(limit), true) => self.side.limit_fill(limit, bar),
-            (Some(limit), false) if self.side.at_or_better(stop, limit) => Attempt::Filled(stop),
+            (Some(limit), false) if self.side.at_or_better(stop, limit) => Some(stop),
             // The bar can't tell whether the price came back to the limit after the stop.
-            (Some(_), false) => Attempt::NotFilled,
-        }
+            (Some(_), false) => None,
+        };
+        Attempt::at(price, true)
     }
 }
 
 /// The result of trying an order in one bar.
 enum Attempt {
     Filled(f64),
-    NotFilled,
+    /// The price has reached the order's stop by now if `stop_reached`.
+    NotFilled {
+        stop_reached: bool,
+    },
     /// The bar lacks a price the order needs.
     MissingPrices,
+}
+
+impl Attempt {
+    fn at(price: Option<f64>, stop_reached: bool) -> Self {
+        price.map_or(Self::NotFilled { stop_reached }, Self::Filled)
+    }
 }
 
 /// A bar that has its open, high and low.
@@ -117,17 +129,17 @@ struct FullBar {
 impl Side {
     /// Where a limit order fills in `bar`: at the open if the open is at its `limit` or
     /// better, else at its limit if the bar's low (for a buy) or high (for a sell) reaches it.
-    fn limit_fill(self, limit: f64, bar: FullBar) -> Attempt {
+    fn limit_fill(self, limit: f64, bar: FullBar) -> Option<f64> {
         let toward_limit = match self {
             Self::Buy => bar.low,
             Self::Sell => bar.high,
         };
         if self.at_or_better(bar.open, limit) {
-            Attempt::Filled(bar.open)
+            Some(bar.open)
         } else if self.at_or_better(toward_limit, limit) {
-            Attempt::Filled(limit)
+            Some(limit)
         } else {
-            Attempt::NotFilled
+            None
         }
     }
 

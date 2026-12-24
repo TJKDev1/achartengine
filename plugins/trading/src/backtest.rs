@@ -531,6 +531,8 @@ struct Account {
     book: Book,
     /// State recorded after each bar processed so far.
     bars: Vec<BarState>,
+    /// The orders of the bar being traded, kept so each bar doesn't need new room for them.
+    trading: Vec<usize>,
 }
 
 impl Account {
@@ -588,9 +590,16 @@ impl Account {
     /// Trades the working orders in the bar at `time`, which traded at `bar`, and writes a row for
     /// each that fills, ends, or rests with no row about it yet.
     fn trade_bar(&mut self, time: Timestamp, bar: BarPrices, news: &mut News) {
-        for seq in self.book.in_trading_order() {
+        // Most orders rest on as they were. No other order's fill changes that, since what becomes of
+        // an order doesn't depend on its size.
+        let has_news = |order: &WorkingOrder| {
+            let stop_reached = order.stop_reached;
+            !order.answered || order.trade(time, bar) != Outcome::Rests { stop_reached }
+        };
+        self.book.put_in_trading_order(has_news, &mut self.trading);
+        for &seq in &self.trading {
             // Another order's fill may have ended or cut it.
-            let Some(mut order) = self.book.order(seq) else {
+            let Some(order) = self.book.order(seq) else {
                 continue;
             };
             match order.trade(time, bar) {
@@ -598,7 +607,9 @@ impl Account {
                     self.book.fill(seq, (order.quantity, price), time, news);
                 }
                 Outcome::Closed => self.book.end(seq, time, news),
-                Outcome::Rests => self.book.rest(seq, order.stop_reached, time, news),
+                Outcome::Rests { stop_reached } => {
+                    self.book.rest(seq, stop_reached, time, news);
+                }
             }
         }
     }

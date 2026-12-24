@@ -267,19 +267,26 @@ impl Book {
         Some(order)
     }
 
-    /// The working orders, by the numbers that name them here, in the order they trade. A closing
-    /// order for one bar goes first, since it sets aside the orders that rest. The others go in the
-    /// order they came.
-    pub(super) fn in_trading_order(&self) -> Vec<usize> {
-        let sets_aside = |order: &WorkingOrder| order.closes && order.is_for_one_bar();
-        let mut order: Vec<usize> = Vec::with_capacity(self.working.len());
-        let of_kind = |first: bool| {
-            let working = self.working.iter();
-            working.filter_map(move |(&seq, order)| (sets_aside(order) == first).then_some(seq))
-        };
-        order.extend(of_kind(true));
-        order.extend(of_kind(false));
-        order
+    /// Puts the working orders for which `has_news` into `order`, by the numbers that name them here,
+    /// in the order they trade. A closing order for one bar goes first, since it sets aside the
+    /// orders that rest. The others go in the order they came.
+    pub(super) fn put_in_trading_order(
+        &self,
+        has_news: impl Fn(&WorkingOrder) -> bool,
+        order: &mut Vec<usize>,
+    ) {
+        let sets_aside = |working: &WorkingOrder| working.closes && working.is_for_one_bar();
+        let mut one_goes_first = false;
+        order.clear();
+        for (&seq, working) in &self.working {
+            if has_news(working) {
+                one_goes_first |= sets_aside(working);
+                order.push(seq);
+            }
+        }
+        if one_goes_first {
+            order.sort_by_key(|seq| !self.working.get(seq).is_some_and(sets_aside));
+        }
     }
 
     /// The working order at `seq`, or `None` once it has ended.

@@ -53,9 +53,9 @@ impl Told {
 
     /// Where the working order placed at `time` is.
     fn seq(&self, time: i64) -> usize {
-        self.book
-            .in_trading_order()
-            .into_iter()
+        let mut seqs = Vec::new();
+        self.book.put_in_trading_order(|_| true, &mut seqs);
+        seqs.into_iter()
             .find(|&seq| self.book.order(seq).unwrap().name.time == Timestamp(time))
             .unwrap()
     }

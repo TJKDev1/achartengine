@@ -84,7 +84,8 @@ impl ReferenceAccount {
                         .push(Fill::filled(time, order.name, (order.quantity, price), 0.0));
                 }
                 Outcome::Closed => self.fills.push(Fill::closed(time, order.name)),
-                Outcome::Rests => {
+                Outcome::Rests { stop_reached } => {
+                    order.stop_reached = stop_reached;
                     if !order.answered {
                         self.fills.push(Fill::resting(time, &order));
                         order.answered = true;
