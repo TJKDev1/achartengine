@@ -903,6 +903,26 @@ fn an_item_just_past_the_columns_bottom_has_no_place() {
 }
 
 #[test]
+fn only_a_band_of_its_own_rows_keeps_the_fill_off_a_hovered_item() {
+    let theme = Theme::default();
+    let mut panel = Panel::new(&theme, &Halves, size(400, 300), 0.0, None);
+    for id in 1..=3 {
+        let start = panel.row_count();
+        block(&mut panel, 30.0);
+        panel.item(start, ControlId(id));
+        if id == 2 {
+            panel.band(start, None, ColorToken::Border);
+        }
+    }
+    let places = panel.item_places(0.0, 200.0, 0.0);
+    let filled = [1, 2, 3].map(|id| {
+        panel.hover_item(Some(ControlId(id)));
+        panel.hover_fill(&places).is_some()
+    });
+    assert_eq!(filled, [true, false, true]);
+}
+
+#[test]
 fn the_column_ends_a_padding_above_the_footer() {
     let theme = Theme::default();
     let close = [(ControlId(1), "Close", ButtonKind::Primary)];
