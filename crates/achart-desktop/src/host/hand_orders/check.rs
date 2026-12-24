@@ -1,6 +1,8 @@
 //! What the host checks of an order by hand, when the app asks for it and again before it goes out
 //! (ADR 0105).
 
+use std::collections::BTreeSet;
+
 use achart_core::{Dataset, Graph, NodeId};
 use achart_host::NewOrder;
 
@@ -133,14 +135,14 @@ impl HandOrders {
                 _ => None,
             })
             .collect();
-        let mut line = vec![order];
-        let mut to_look_at = line.clone();
+        let mut line = Vec::new();
+        let mut seen = BTreeSet::from([order]);
+        let mut to_look_at = vec![order];
         while let Some(name) = to_look_at.pop() {
+            line.push(name);
             for link in links.iter().filter(|link| link.contains(&name)) {
-                // One end is `name`, so at most the other is new.
-                let other = link.iter().find(|other| !line.contains(other)).copied();
-                line.extend(other);
-                to_look_at.extend(other);
+                let others = link.iter().copied();
+                to_look_at.extend(others.filter(|&other| seen.insert(other)));
             }
         }
         for &name in &line {
