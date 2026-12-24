@@ -19,7 +19,7 @@ use core::fmt;
 
 use crate::link::ShellMessage;
 use crate::node::call_export;
-use crate::{InvokedBy, NodeLink, Plugin, PluginError};
+use crate::{InvokedBy, NodeLink, Plugin, PluginError, StopReason};
 
 /// What carries out the shell's calls for the app: opening and closing windows and panels,
 /// changing charts, running commands and opening the host's screens (ADR 0064).
@@ -370,6 +370,10 @@ impl<P: Plugin> PluginShell<P> {
     fn fail(&mut self, failure: ShellFailure) -> ShellCallError {
         // The states the shell reported of its toggles no longer hold (ADR 0078).
         self.link.inbox().mark_failed();
+        self.link.stop_record().note(match &failure {
+            ShellFailure::Trapped(error) => StopReason::from(error),
+            ShellFailure::Refused(_) | ShellFailure::Answer(_) => StopReason::Crashed,
+        });
         self.failed = Some(failure.clone());
         ShellCallError::Failed(failure)
     }

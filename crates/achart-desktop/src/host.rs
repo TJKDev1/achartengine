@@ -13,8 +13,8 @@ use achart_core::{
 use achart_host::manifest::{Manifest, Permission, Role};
 use achart_host::settings_schema::SettingsSchema;
 use achart_host::{
-    Bus, Clipboard, Commands, Grants, Logs, ModuleDigest, NodeLink, Runtime, Services, Unreached,
-    read_commands, read_manifest, read_services, read_settings_schema,
+    Bus, Clipboard, Commands, Grants, Logs, ModuleDigest, NodeLink, Runtime, Services, StopRecord,
+    StopSlot, Unreached, read_commands, read_manifest, read_services, read_settings_schema,
 };
 use achart_host_wasmtime::{ModuleCompiler, WasmtimeRuntime};
 use achart_palette::previews_before_a_pick;
@@ -44,6 +44,7 @@ use crate::folder_dialog::FileDialogs;
 use crate::net::{Network, Tuning, Wake};
 use crate::storage::FileStorage;
 use crate::trust::TrustMark;
+use crate::window::wall_clock_nanos;
 use crate::workspace::{LeftOut, WorkspaceFile};
 use crate::{DesktopError, Preferences, PreferencesError};
 use factory::Linked;
@@ -197,6 +198,40 @@ pub struct Host {
     clipboard: Rc<RefCell<dyn Clipboard>>,
 }
 
+/// An empty log that stamps its lines with the wall clock's time.
+fn logs_with_wall_clock() -> Logs {
+    let logs = Logs::new();
+    logs.set_clock(Rc::new(|| Timestamp(wall_clock_nanos())));
+    logs
+}
+
+/// Runs `start`, which starts an instance of a plugin for `slot`, and notes in `record` how that
+/// went. If it failed in a call into the plugin, the plugin counts as stopped until an instance
+/// starts for the slot, though this one is gone.
+fn note_start<T>(
+    record: &StopRecord,
+    slot: StopSlot,
+    start: impl FnOnce() -> Result<T, DesktopError>,
+) -> Result<T, DesktopError> {
+    let started = start();
+    match &started {
+        Ok(_) => record.end_kept(slot),
+        Err(error) => {
+            note_failed_start(record, error);
+            record.keep(slot);
+        }
+    }
+    started
+}
+
+/// Notes in `record` that its instance failed to start with `error`. The calls into the plugin
+/// note their own failures, but a module that didn't start made none.
+fn note_failed_start(record: &StopRecord, error: &DesktopError) {
+    if let DesktopError::Plugin(error) = error {
+        record.note_error(error);
+    }
+}
+
 /// What a load reads from a plugin's module before compiling it: its manifest, the role its
 /// nodes take, and its settings schema, services and commands.
 struct ReadPlugin {
@@ -304,7 +339,7 @@ impl Host {
             graph: Graph::with_seed(seed),
             runtime,
             bus: Bus::new(),
-            logs: Logs::new(),
+            logs: logs_with_wall_clock(),
             storage: Rc::new(RefCell::new(storage)),
             catalog_storage: Rc::new(RefCell::new(catalog_storage)),
             // ureq reads the proxy from the environment, as `ALL_PROXY`, `HTTPS_PROXY` or
@@ -484,10 +519,12 @@ impl Host {
     }
 
     fn install_compiled(&mut self, candidate: Loaded) -> String {
+        // What stopped the module before says nothing about this one.
+        self.logs.forget_stops(&candidate.manifest.id);
         // Ordinary loads and same-version reloads make services and commands available
         // during Init. A migration must wait until the graph accepts the new nodes.
         self.register_plugin(&candidate);
-        let Ok(staged) = self.stage_plugin(candidate, |id, graph, factory, left_out| {
+        let Ok(staged) = self.stage_plugin(candidate, None, |id, graph, factory, left_out| {
             let (unbuilt, unconnected) = left_out.parts_mut();
             // Each failed node stays unbuilt with its error. The install still succeeds.
             let _rebuilt = graph.rebuild_unbuilt(id, factory, unbuilt, unconnected);
@@ -566,6 +603,7 @@ impl Host {
         self.note_fuel(now, &failed);
         self.step_quotes(now);
         self.forget_panel_data();
+        self.forget_gone_stops();
         self.stepped_at = Some(now);
         self.record_dev_usage(now);
         self.deliver();
@@ -630,7 +668,16 @@ impl Host {
         &self.bus
     }
 
-    /// The log lines of every plugin's node.
+    /// The log lines of every plugin, each stamped with the wall clock's time, and why the host
+    /// stopped those it did.
+    ///
+    /// [`Logs::plugin_lines`] gives one plugin's newest lines, and [`Logs::stopped`] says
+    /// whether and why it stopped: a node, panel, series, tool, shell, catalog, palette provider
+    /// or quotes of it. That holds until the instance runs again, another takes its place, or the
+    /// app takes its node or series out of the graph. One that didn't start, or that the host
+    /// closed because it failed, counts until another is in its place or the place is gone. An
+    /// edit the graph refuses changes nothing. A new module forgets the stops of instances that
+    /// are gone, and unloading the plugin its lines too.
     #[must_use]
     pub fn logs(&self) -> &Logs {
         &self.logs

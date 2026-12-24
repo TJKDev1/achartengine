@@ -69,7 +69,7 @@ impl<P: Plugin> PluginCatalog<P> {
         }
         let init = encode_init(settings, None).map_err(|error| node_error(&error))?;
         link.set_probing(true);
-        let (probed, _spent) = exchange(&mut plugin, fuel, &init);
+        let (probed, _spent) = exchange(&mut plugin, link.stop_record(), fuel, &init);
         link.set_probing(false);
         match probed? {
             Response::Ports { inputs, .. } if inputs.is_empty() => {}

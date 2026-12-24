@@ -17,7 +17,8 @@ use std::path::PathBuf;
 use achart_host::{HostCall, Limits, Plugin, PluginError, Runtime};
 use wasmtime::{
     AsContext, AsContextMut, Caller, Config, Engine, Extern, Func, Instance, Linker, Memory,
-    Module, Store, StoreLimits, StoreLimitsBuilder, Trap, Val, ValType,
+    Module, ResourceLimiter, Store, StoreLimits, StoreLimitsBuilder, Trap, Val, ValType,
+    WasmBacktrace,
 };
 
 pub use cache::MODULE_CACHE_BYTES;
@@ -148,13 +149,16 @@ impl Runtime for WasmtimeRuntime {
         let state = State {
             host: Some(host),
             // One instance with one memory and one table, so the caps below are the whole budget.
-            limits: StoreLimitsBuilder::new()
-                .memory_size(limits.memory_bytes)
-                .table_elements(TABLE_ELEMENTS)
-                .instances(1)
-                .memories(1)
-                .tables(1)
-                .build(),
+            limits: WatchedLimits {
+                limits: StoreLimitsBuilder::new()
+                    .memory_size(limits.memory_bytes)
+                    .table_elements(TABLE_ELEMENTS)
+                    .instances(1)
+                    .memories(1)
+                    .tables(1)
+                    .build(),
+                memory_refused: false,
+            },
         };
         let mut store = Store::new(self.engine(), state);
         store.limiter(|state| &mut state.limits);
@@ -168,7 +172,7 @@ impl Runtime for WasmtimeRuntime {
             .map_err(|error| invalid_module(&error))?;
         let instance = linker
             .instantiate(&mut store, module)
-            .map_err(instantiate_error)?;
+            .map_err(|error| instantiate_error(error, store.data().limits.memory_refused))?;
         let memory = instance
             .get_memory(&mut store, "memory")
             .ok_or_else(no_memory)?;
@@ -243,6 +247,7 @@ impl<H: HostCall + 'static> Plugin for WasmtimePlugin<H> {
         if let Some(ticks) = self.deadline_ticks {
             self.store.set_epoch_deadline(ticks);
         }
+        self.store.data_mut().limits.memory_refused = false;
         call_func(&mut self.store, func, name, args)
     }
 
@@ -252,6 +257,10 @@ impl<H: HostCall + 'static> Plugin for WasmtimePlugin<H> {
 
     fn write(&mut self, ptr: u32, bytes: &[u8]) -> Result<(), PluginError> {
         write_memory(&mut self.store, self.memory, ptr, bytes)
+    }
+
+    fn memory_refused(&self) -> bool {
+        self.store.data().limits.memory_refused
     }
 
     fn set_fuel(&mut self, fuel: u64) -> Result<(), PluginError> {
@@ -277,7 +286,62 @@ impl<H: HostCall + 'static> Plugin for WasmtimePlugin<H> {
 struct State<H> {
     /// Taken out while `host_call` runs, so the handler can be given the plugin.
     host: Option<H>,
+    limits: WatchedLimits,
+}
+
+/// The caps on what the instance may allocate, which note when it was refused memory.
+///
+/// A refusal stops nothing by itself: `memory.grow` returns -1 and the plugin runs on. It only
+/// helps [`call_error`] to explain a trap that follows.
+struct WatchedLimits {
     limits: StoreLimits,
+    /// Whether the plugin was refused memory in this call, with nothing since to show that it got
+    /// by without: it hasn't got more memory or called the host.
+    memory_refused: bool,
+}
+
+impl ResourceLimiter for WatchedLimits {
+    fn memory_growing(
+        &mut self,
+        current: usize,
+        desired: usize,
+        maximum: Option<usize>,
+    ) -> wasmtime::Result<bool> {
+        let allowed = self.limits.memory_growing(current, desired, maximum)?;
+        self.memory_refused = !allowed;
+        Ok(allowed)
+    }
+
+    fn memory_grow_failed(&mut self, error: wasmtime::Error) -> wasmtime::Result<()> {
+        // The computer had no memory left for a growth that the cap allowed.
+        self.memory_refused = true;
+        self.limits.memory_grow_failed(error)
+    }
+
+    fn table_growing(
+        &mut self,
+        current: usize,
+        desired: usize,
+        maximum: Option<usize>,
+    ) -> wasmtime::Result<bool> {
+        self.limits.table_growing(current, desired, maximum)
+    }
+
+    fn table_grow_failed(&mut self, error: wasmtime::Error) -> wasmtime::Result<()> {
+        self.limits.table_grow_failed(error)
+    }
+
+    fn instances(&self) -> usize {
+        self.limits.instances()
+    }
+
+    fn tables(&self) -> usize {
+        self.limits.tables()
+    }
+
+    fn memories(&self) -> usize {
+        self.limits.memories()
+    }
 }
 
 /// The `achart::host_call` import: hands the call to the host's [`HostCall`] handler.
@@ -290,6 +354,7 @@ fn host_call_import<H: HostCall + 'static>(
         caller.data_mut().host.take().ok_or_else(|| {
             wasmtime::Error::new(PluginError::Trap("`host_call` re-entered".into()))
         })?;
+    caller.data_mut().limits.memory_refused = false;
     let mut plugin = CallerPlugin {
         caller: &mut caller,
     };
@@ -320,6 +385,7 @@ impl<H: 'static> Plugin for CallerPlugin<'_, '_, H> {
             .get_export(name)
             .and_then(Extern::into_func)
             .ok_or_else(|| PluginError::NoSuchExport(name.into()))?;
+        self.caller.data_mut().limits.memory_refused = false;
         call_func(&mut *self.caller, func, name, args)
     }
 
@@ -333,6 +399,10 @@ impl<H: 'static> Plugin for CallerPlugin<'_, '_, H> {
         write_memory(&mut *self.caller, memory, ptr, bytes)
     }
 
+    fn memory_refused(&self) -> bool {
+        self.caller.data().limits.memory_refused
+    }
+
     fn set_fuel(&mut self, fuel: u64) -> Result<(), PluginError> {
         self.caller.set_fuel(fuel).map_err(from_wasmtime)
     }
@@ -343,8 +413,8 @@ impl<H: 'static> Plugin for CallerPlugin<'_, '_, H> {
 }
 
 /// Calls `func`, converting the integer arguments and results to and from wasm types.
-fn call_func(
-    mut store: impl AsContextMut,
+fn call_func<H: 'static>(
+    mut store: impl AsContextMut<Data = State<H>>,
     func: Func,
     name: &str,
     args: &[u64],
@@ -361,7 +431,10 @@ fn call_func(
         .collect::<Result<Vec<_>, _>>()?;
     let mut results = vec![Val::I32(0); ty.results().len()];
     func.call(&mut store, &params, &mut results)
-        .map_err(from_wasmtime)?;
+        .map_err(|error| {
+            let memory_refused = store.as_context().data().limits.memory_refused;
+            call_error(error, memory_refused)
+        })?;
     results.iter().map(from_val).collect()
 }
 
@@ -436,11 +509,43 @@ fn from_wasmtime(error: wasmtime::Error) -> PluginError {
     }
 }
 
+/// Converts the `error` of a failed call. A trap after the plugin was refused memory becomes
+/// [`PluginError::OutOfMemory`] if the refusal looks like its cause.
+fn call_error(error: wasmtime::Error, memory_refused: bool) -> PluginError {
+    if memory_refused && is_out_of_memory(&error) {
+        PluginError::OutOfMemory
+    } else {
+        from_wasmtime(error)
+    }
+}
+
+/// Whether the trap `error`, which followed a refusal of memory, looks like it came from that.
+///
+/// Rust's collections can't report a refusal, so they abort with `unreachable`. A panic ends in
+/// the same trap, also that of a plugin that handled the refusal and failed later for another
+/// reason. The names of the functions that ran tell the two apart. A plugin built without names
+/// counts as out of memory. Any other trap, such as a division by zero, has a cause of its own.
+///
+/// It is a best guess, and ADR 0014 lists the cases it gets wrong.
+fn is_out_of_memory(error: &wasmtime::Error) -> bool {
+    if error.downcast_ref::<Trap>() != Some(&Trap::UnreachableCodeReached) {
+        return false;
+    }
+    let ran = |part: &str| {
+        error.downcast_ref::<WasmBacktrace>().is_some_and(|trace| {
+            let mut names = trace.frames().iter().filter_map(|frame| frame.func_name());
+            names.any(|name| name.contains(part))
+        })
+    };
+    // Without `std`, Rust's handler for a refused allocation panics itself.
+    !ran("panicking") || ran("alloc_error")
+}
+
 /// Instantiation fails either because the module doesn't link, or because its start
 /// function trapped.
-fn instantiate_error(error: wasmtime::Error) -> PluginError {
+fn instantiate_error(error: wasmtime::Error, memory_refused: bool) -> PluginError {
     if error.downcast_ref::<Trap>().is_some() || error.is::<PluginError>() {
-        from_wasmtime(error)
+        call_error(error, memory_refused)
     } else {
         invalid_module(&error)
     }

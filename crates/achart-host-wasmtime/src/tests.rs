@@ -8,7 +8,9 @@ use achart_host::{
     Runtime, SeriesCallError, copy_in, copy_out,
 };
 
-use crate::{TABLE_ELEMENTS, WasmtimePlugin, WasmtimeRuntime, no_memory};
+use wasmtime::{ResourceLimiter as _, StoreLimitsBuilder};
+
+use crate::{TABLE_ELEMENTS, WasmtimePlugin, WasmtimeRuntime, WatchedLimits, no_memory};
 
 /// A plugin with a bump allocator, an export that forwards to `host_call`, one that loops
 /// forever, and ones that grow its memory and its table.
@@ -511,4 +513,225 @@ fn debug_output_hides_wasmtime_internals() {
         "WasmtimePlugin { deadline_ticks: None, .. }",
         "plugin"
     );
+}
+
+/// Exports that are refused memory and trap in one way or another. It starts with one page, and
+/// [`limits`] allows a second.
+const REFUSED: &str = r#"
+(module
+  (import "achart" "host_call" (func $host_call (param i32 i32) (result i64)))
+  (memory (export "memory") 1)
+  (func (export "alloc") (param $len i32) (result i32)
+    (if (i32.gt_u (local.get $len) (i32.const 8)) (then (call $refused)))
+    (i32.const 0))
+  (func (export "free") (param i32 i32))
+  (func $refused (drop (memory.grow (i32.const 2))))
+  (func (export "refused") (call $refused))
+  (func (export "trap") unreachable)
+  (func (export "abort") (call $refused) unreachable)
+  (func $alloc_error (export "alloc_error") (call $refused) (call $panicking))
+  (func $panicking unreachable)
+  (func (export "panic") (call $refused) (call $panicking))
+  (func (export "divide") (param i32) (result i32)
+    (call $refused)
+    (i32.div_u (i32.const 1) (local.get 0)))
+  (func (export "grow_again") (call $refused) (drop (memory.grow (i32.const 1))) unreachable)
+  (func (export "ask_host") (call $refused)
+    (drop (call $host_call (i32.const 0) (i32.const 0)))
+    unreachable))
+"#;
+
+/// Answers every host call with nothing.
+struct Silent;
+
+impl HostCall for Silent {
+    fn host_call(&mut self, _: &mut dyn Plugin, _: u32, _: u32) -> Result<u64, PluginError> {
+        Ok(0)
+    }
+}
+
+/// Tries to answer each host call with a few bytes, then with many, and notes what came of it.
+struct Answers(Rc<RefCell<Vec<PluginError>>>);
+
+impl HostCall for Answers {
+    fn host_call(&mut self, plugin: &mut dyn Plugin, _: u32, _: u32) -> Result<u64, PluginError> {
+        for answer in [&b"abc"[..], b"more than 8 bytes"] {
+            let refused = copy_in(plugin, answer).unwrap_err();
+            self.0.borrow_mut().push(refused);
+        }
+        Ok(0)
+    }
+}
+
+#[test]
+fn a_host_call_learns_whether_the_plugin_was_refused_memory_for_the_answer() {
+    let runtime = WasmtimeRuntime::new().unwrap();
+    let module = runtime.load(REFUSED.as_bytes()).unwrap();
+    let noted = Rc::new(RefCell::new(Vec::new()));
+    let host = Answers(Rc::clone(&noted));
+    let mut plugin = runtime.instantiate(&module, limits(), host).unwrap();
+    plugin.call("ask_host", &[]).unwrap_err();
+    let noted = noted.take();
+    assert!(
+        matches!(noted[..], [PluginError::Abi(_), PluginError::OutOfMemory]),
+        "{noted:?}"
+    );
+}
+
+#[test]
+fn a_trap_is_out_of_memory_only_if_a_refusal_caused_it() {
+    let runtime = WasmtimeRuntime::new().unwrap();
+    let module = runtime.load(REFUSED.as_bytes()).unwrap();
+    let mut plugin = runtime.instantiate(&module, limits(), Silent).unwrap();
+    for (export, out_of_memory, why) in [
+        ("abort", true, "nothing shows that it went on"),
+        ("alloc_error", true, "Rust's handler, which may panic"),
+        ("panic", false, "it handled the refusal and panicked later"),
+        ("grow_again", false, "it got memory after the refusal"),
+        ("ask_host", false, "it called the host after the refusal"),
+        ("trap", false, "it wasn't refused anything"),
+    ] {
+        let error = plugin.call(export, &[]).unwrap_err();
+        assert_eq!(
+            error == PluginError::OutOfMemory,
+            out_of_memory,
+            "{export}: {why}: {error}"
+        );
+    }
+    let divided = plugin.call("divide", &[0]).unwrap_err();
+    assert!(matches!(divided, PluginError::Trap(_)), "{divided}");
+    assert_eq!(plugin.call("refused", &[]), Ok(vec![]));
+    let later = plugin.call("trap", &[]).unwrap_err();
+    assert!(
+        matches!(later, PluginError::Trap(_)),
+        "the refusal was in an earlier call: {later}"
+    );
+    assert_eq!(
+        copy_in(&mut plugin, b"more than 8 bytes"),
+        Err(PluginError::OutOfMemory),
+        "`alloc` was refused memory"
+    );
+    let unasked = copy_in(&mut plugin, b"abc").unwrap_err();
+    assert!(
+        matches!(unasked, PluginError::Abi(_)),
+        "a plugin can't choose the reason by returning 0: {unasked}"
+    );
+}
+
+/// Ways a Rust plugin meets a refusal of 1 GiB.
+const RUST_REFUSED: &str = r#"
+use std::hint::black_box;
+const GIB: usize = 1 << 30;
+#[unsafe(no_mangle)] pub extern "C" fn collection() {
+    drop(black_box(vec![1u8; black_box(GIB)]));
+}
+#[unsafe(no_mangle)] pub extern "C" fn handled_then_panic() {
+    assert!(Vec::<u8>::new().try_reserve_exact(black_box(GIB)).is_err());
+    let list = black_box([1, 2]);
+    black_box(list[black_box(9)]);
+}
+#[unsafe(no_mangle)] pub extern "C" fn unwrapped() {
+    Vec::<u8>::new().try_reserve_exact(black_box(GIB)).unwrap();
+}
+"#;
+
+/// [`RUST_REFUSED`] as `rustc` builds it with `strip`.
+fn rust_refused(strip: &str) -> Vec<u8> {
+    let folder =
+        std::env::temp_dir().join(format!("achart-refused-{strip}-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let source = folder.join("refused.rs");
+    std::fs::write(&source, RUST_REFUSED).unwrap();
+    let rustc = std::path::Path::new(env!("CARGO"))
+        .with_file_name(format!("rustc{}", std::env::consts::EXE_SUFFIX));
+    let built = std::process::Command::new(rustc)
+        .args(["--edition=2024", "--crate-type=cdylib", "-Copt-level=1"])
+        .args([
+            "--target=wasm32-unknown-unknown",
+            &format!("-Cstrip={strip}"),
+        ])
+        .arg("--out-dir")
+        .arg(&folder)
+        .arg(&source)
+        .status()
+        .unwrap();
+    assert!(built.success());
+    let wasm = std::fs::read(folder.join("refused.wasm")).unwrap();
+    std::fs::remove_dir_all(folder).unwrap();
+    wasm
+}
+
+#[test]
+fn rusts_own_functions_tell_a_refusal_from_a_later_panic_unless_stripped() {
+    let runtime = WasmtimeRuntime::new().unwrap();
+    // ADR 0014 lists the guesses that are wrong: a stripped plugin that handled the refusal, and
+    // a refusal that the plugin turned into a panic itself.
+    for (strip, handled_then_panic, unwrapped) in [("none", false, false), ("symbols", true, true)]
+    {
+        let module = runtime.load(&rust_refused(strip)).unwrap();
+        let limits = Limits {
+            fuel: u64::MAX,
+            memory_bytes: 256 * PAGE,
+            deadline_ticks: None,
+        };
+        let mut plugin = runtime.instantiate(&module, limits, Silent).unwrap();
+        for (export, out_of_memory) in [
+            ("collection", true),
+            ("handled_then_panic", handled_then_panic),
+            ("unwrapped", unwrapped),
+        ] {
+            let error = plugin.call(export, &[]).unwrap_err();
+            assert_eq!(
+                error == PluginError::OutOfMemory,
+                out_of_memory,
+                "{export}, strip = {strip}: {error}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_start_function_can_run_out_of_memory() {
+    let runtime = WasmtimeRuntime::new().unwrap();
+    let start = |body: &str| {
+        let wat = format!(
+            "(module (memory (export \"memory\") 1) (func $start {body} unreachable) (start $start))"
+        );
+        let module = runtime.load(wat.as_bytes()).unwrap();
+        runtime
+            .instantiate(&module, limits(), Silent)
+            .err()
+            .unwrap()
+    };
+    assert_eq!(
+        start("(drop (memory.grow (i32.const 2)))"),
+        PluginError::OutOfMemory
+    );
+    assert!(matches!(start(""), PluginError::Trap(_)));
+}
+
+#[test]
+fn watching_the_limits_changes_none() {
+    let mut watched = WatchedLimits {
+        limits: StoreLimitsBuilder::new()
+            .memory_size(PAGE)
+            .table_elements(2)
+            .instances(3)
+            .tables(4)
+            .memories(5)
+            .trap_on_grow_failure(true)
+            .build(),
+        memory_refused: false,
+    };
+    assert_eq!(watched.instances(), 3);
+    assert_eq!(watched.tables(), 4);
+    assert_eq!(watched.memories(), 5);
+    assert!(watched.table_growing(0, 2, None).unwrap());
+    assert!(watched.table_growing(0, 3, None).is_err());
+    assert!(watched.memory_growing(0, PAGE, None).unwrap());
+    let failed = || wasmtime::Error::msg("the computer has none left");
+    assert!(watched.table_grow_failed(failed()).is_err());
+    assert!(!watched.memory_refused, "a table isn't memory");
+    assert!(watched.memory_grow_failed(failed()).is_err());
+    assert!(watched.memory_refused);
 }

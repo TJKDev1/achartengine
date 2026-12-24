@@ -49,7 +49,8 @@ impl Host {
             plugin: manifest.id.clone(),
         };
         let id = manifest.id;
-        let tool = PluginTool::new(instance, &id, FUEL_PER_REQUEST);
+        let tool = PluginTool::new(instance, &id, FUEL_PER_REQUEST)
+            .with_stop_record(self.logs.written_by(&id).stop_record());
         self.drawings.plugins.insert(id.clone(), (listing, tool));
         self.forget_removal_if_back(&id);
         Ok(id)

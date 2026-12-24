@@ -9,7 +9,7 @@ use achart_abi::{ConnectionState, Settings};
 use achart_core::{Licence, LicenceRule, Timestamp};
 use achart_host::manifest::Permission;
 use achart_host::quotes::{MAX_ENTRIES, QuoteAnswer, QuoteSince};
-use achart_host::{Quoted, read_manifest, with_section};
+use achart_host::{LogAuthor, Quoted, StopReason, read_manifest, with_section};
 use tungstenite::Message;
 
 use super::{EntryRef, LONGEST_WAIT, QuoteState, QuotesStatus, SECOND, wait_after};
@@ -216,6 +216,40 @@ fn nothing_runs_without_entries() {
 }
 
 #[test]
+fn each_reason_a_plugin_stops_for_is_known() {
+    let folder = empty_folder("quotes-reasons");
+    let mut host = host(&folder);
+    for (id, reason) in [
+        ("trap", StopReason::Crashed),
+        ("spin", StopReason::RanTooLong),
+        // The test plugins are built without function names, as the guide recommends.
+        ("hoard", StopReason::OutOfMemory),
+    ] {
+        show(&mut host, &[id], 7);
+        let stopped = host.logs().stopped(QUOTES).unwrap();
+        assert_eq!(stopped.reason, reason, "{id}");
+        let lines = host.logs().plugin_lines(QUOTES);
+        let line = lines
+            .iter()
+            .rfind(|line| line.message == format!("Stopped: {reason}"))
+            .unwrap();
+        assert_eq!(line.author, LogAuthor::Host, "{id}");
+        assert!(line.written_at.is_some() && stopped.at.is_some(), "{id}");
+        show(&mut host, &[], 8);
+    }
+}
+
+#[test]
+fn a_source_that_answers_with_an_error_isnt_stopped() {
+    let folder = empty_folder("quotes-clean-error");
+    let mut host = host(&folder);
+    show(&mut host, &["fail"], 7);
+    let (error, _) = failure(&host);
+    assert_eq!(error, "the entry asks for an error");
+    assert_eq!(host.logs().stopped(QUOTES), None);
+}
+
+#[test]
 fn a_failed_source_waits_longer_each_time() {
     let folder = empty_folder("quotes-retry");
     let mut host = host(&folder);
@@ -235,16 +269,19 @@ fn a_failed_source_waits_longer_each_time() {
         .iter()
         .find(|line| line.message.starts_with("the quotes stopped, "))
         .expect("a line in the log");
-    assert!(
-        first
-            .message
-            .starts_with("the quotes stopped, and start again in 1 s: "),
-        "{first:?}"
-    );
+    assert_eq!(first.message, "the quotes stopped, and start again in 1 s");
+    assert_eq!(first.author, LogAuthor::Host);
     assert_eq!(first.source.as_ref().unwrap().plugin, QUOTES);
+    let error = logged
+        .iter()
+        .find(|line| line.message.contains("trapped"))
+        .expect("the error in the log");
+    assert_eq!(error.author, LogAuthor::Plugin, "it may hold its words");
 
+    assert!(host.logs().stopped(QUOTES).is_some(), "while it waits");
     show(&mut host, &["BTC"], now);
     assert!(price(&host, "BTC").is_some(), "it starts again");
+    assert_eq!(host.logs().stopped(QUOTES), None);
     show(&mut host, &["trap"], now + 1);
     assert_eq!(
         failure(&host).1,

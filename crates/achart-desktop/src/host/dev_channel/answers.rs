@@ -12,7 +12,9 @@ use achart_abi::settings_schema::{FieldKind, SettingsSchema};
 use achart_abi::{Setting, Settings, SettingsCodec};
 use achart_core::{Edge, NodeId, Owner};
 use achart_dev_channel::{ErrorAnswer, ErrorKind, Json};
-use achart_host::{LogLevel, LogSource, MAX_LOG_LINES, NumberedLine, Usage, outputs_hash};
+use achart_host::{
+    LogAuthor, LogLevel, LogSource, MAX_LOG_LINES, NumberedLine, Trial, Usage, outputs_hash,
+};
 
 use super::json::{Args, error, float, node, number, object, optional, text, text_list};
 use super::usage::USAGE_STEPS;
@@ -521,9 +523,33 @@ fn log_line_json(numbered: &NumberedLine, source: &LogSource) -> Json {
         ("level", text(level_name(line.level))),
         ("message", text(&line.message)),
         ("step", optional(line.step.map(|step| number(step.0)))),
+        (
+            "written_at",
+            optional(line.written_at.map(|at| number(at.0))),
+        ),
+        ("author", text(author_name(line.author))),
+        (
+            "trial",
+            optional(line.trial.map(|trial| text(trial_name(trial)))),
+        ),
         ("plugin", text(&source.plugin)),
         ("node", optional(source.node.map(node))),
     ])
+}
+
+fn author_name(author: LogAuthor) -> &'static str {
+    match author {
+        LogAuthor::Plugin => "plugin",
+        LogAuthor::Host => "host",
+    }
+}
+
+fn trial_name(trial: Trial) -> &'static str {
+    match trial {
+        Trial::Start => "start",
+        Trial::NewBuild => "new-build",
+        Trial::Check => "check",
+    }
 }
 
 fn level_name(level: LogLevel) -> &'static str {

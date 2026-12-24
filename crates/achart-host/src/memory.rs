@@ -37,8 +37,10 @@ impl Region {
 ///
 /// # Errors
 ///
-/// [`PluginError::Abi`] if `bytes` is longer than `u32::MAX` or `alloc` returns 0, its answer
-/// for "out of memory". Otherwise any error from calling `alloc` or writing the buffer.
+/// [`PluginError::Abi`] if `bytes` is longer than `u32::MAX`. If `alloc` returns 0, which says
+/// that it has no room, [`PluginError::OutOfMemory`] if the plugin was refused memory and
+/// [`PluginError::Abi`] if it wasn't. Otherwise any error from calling `alloc` or writing the
+/// buffer.
 pub fn copy_in(plugin: &mut dyn Plugin, bytes: &[u8]) -> Result<Region, PluginError> {
     let len = u32::try_from(bytes.len()).map_err(|error| {
         PluginError::Abi(format!("{} bytes don't fit in a u32: {error}", bytes.len()))
@@ -108,8 +110,9 @@ fn call_alloc(plugin: &mut dyn Plugin, len: u32) -> Result<u32, PluginError> {
         )));
     };
     match u32::try_from(ptr) {
+        Ok(0) if plugin.memory_refused() => Err(PluginError::OutOfMemory),
         Ok(0) => Err(PluginError::Abi(format!(
-            "`alloc` has no room for {len} bytes"
+            "`alloc` has no room for {len} bytes, though it was refused no memory"
         ))),
         Ok(ptr) => Ok(ptr),
         Err(error) => Err(PluginError::Abi(format!("`alloc` returned {ptr}: {error}"))),
@@ -119,9 +122,40 @@ fn call_alloc(plugin: &mut dyn Plugin, len: u32) -> Result<u32, PluginError> {
 #[cfg(test)]
 mod tests {
     use super::{Region, copy_in, copy_out};
-    use crate::PluginError;
     use crate::test_runtime::TestPlugin;
+    use crate::{Plugin, PluginError};
     use alloc::vec::Vec;
+
+    /// A plugin whose `alloc` returns 0, on a backend that can't tell a refusal.
+    struct NoRoom;
+
+    impl Plugin for NoRoom {
+        fn call(&mut self, _: &str, _: &[u64]) -> Result<Vec<u64>, PluginError> {
+            Ok([0].into())
+        }
+
+        fn read(&mut self, _: u32, _: &mut [u8]) -> Result<(), PluginError> {
+            Ok(())
+        }
+
+        fn write(&mut self, _: u32, _: &[u8]) -> Result<(), PluginError> {
+            Ok(())
+        }
+
+        fn set_fuel(&mut self, _: u64) -> Result<(), PluginError> {
+            Ok(())
+        }
+
+        fn fuel(&self) -> Result<u64, PluginError> {
+            Ok(0)
+        }
+    }
+
+    #[test]
+    fn an_alloc_without_a_refusal_breaks_the_abi() {
+        let refused = copy_in(&mut NoRoom, b"x");
+        assert!(matches!(refused, Err(PluginError::Abi(_))), "{refused:?}");
+    }
 
     #[test]
     fn regions_pack_high_pointer_and_low_length() {
@@ -160,7 +194,7 @@ mod tests {
         plugin.memory_full = true;
         assert_eq!(
             copy_in(&mut plugin, b"hello"),
-            Err(PluginError::Abi("`alloc` has no room for 5 bytes".into())),
+            Err(PluginError::OutOfMemory),
             "a zero pointer is refused before writing"
         );
     }

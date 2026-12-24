@@ -436,6 +436,10 @@ fn a_shell_whose_new_module_does_not_start_keeps_running_the_old_one() {
     let reloaded = finished[0].result.as_ref().unwrap().as_ref().unwrap();
     assert!(!reloaded.shell, "the new instance didn't start");
     assert_eq!(host.running_shell(), before, "the old instance runs on");
+    assert_eq!(host.logs().stopped(&id), None);
+    let lines = host.logs().plugin_lines(&id);
+    let line = &lines.last().unwrap().message;
+    assert!(line.starts_with("The new build stopped: "), "{line}");
     let _cleanup = fs::remove_dir_all(&folder);
 }
 
@@ -485,6 +489,7 @@ fn a_failed_shell_is_replaced_even_by_one_that_fails() {
     assert!(finished[0].result.is_ok(), "{finished:?}");
     assert!(host.shell_failure().is_some(), "the new one failed too");
     assert_ne!(failure(&host), before, "it took the failed one's place");
+    assert!(host.logs().stopped(&id).is_some(), "it is the shell now");
     let _cleanup = fs::remove_dir_all(&folder);
 }
 
@@ -584,6 +589,7 @@ fn a_failed_upgrade_keeps_the_live_node_and_can_still_build_the_old_plugin() {
         "{result:?}"
     );
     assert_eq!(host.graph().description(node), Some(&before));
+    assert_eq!(host.logs().stopped(COUNTER), None, "the old build runs on");
     wake_and_step(&mut host, node, 2);
     assert_eq!(i64s(&host, node, "count"), [2]);
     let extra = host

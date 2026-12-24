@@ -10,7 +10,7 @@ use achart_abi::{
     CallResult, CallValue, HostRequest, HostResponse, Request, Response, encode_init,
     encode_outputs_for,
 };
-use achart_core::{Change, Dataset, Rng};
+use achart_core::{Change, Dataset, NodeError, Rng};
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::format;
 use alloc::rc::Rc;
@@ -22,7 +22,7 @@ use core::fmt;
 
 use crate::node::exchange;
 use crate::services::read_request;
-use crate::{HostCall, Limits, Plugin, PluginError, Region, Runtime, copy_in};
+use crate::{HostCall, Limits, Plugin, PluginError, Region, Runtime, StopRecord, copy_in};
 
 use super::hash::{changes_hash, dataset_hash, outputs_hash};
 use super::{
@@ -467,6 +467,16 @@ fn check_replay_role(role: Role) -> Result<(), NodeReplayError> {
     }
 }
 
+/// Runs `request` on the fuel the recorded node had. Nobody asks a replay whether its plugin
+/// stopped, so its record goes at once.
+fn replay_exchange(
+    plugin: &mut dyn Plugin,
+    recording: &Recording,
+    request: &[u8],
+) -> (Result<Response, NodeError>, Option<u64>) {
+    exchange(plugin, &StopRecord::default(), recording.fuel, request)
+}
+
 fn run_init<P: Plugin>(
     plugin: &mut P,
     host: &Rc<RefCell<ReplayHostState>>,
@@ -478,7 +488,7 @@ fn run_init<P: Plugin>(
         encode_init(&recording.description.settings, recording.orders).map_err(|error| {
             NodeReplayError::Recording(format!("couldn't encode Init request: {error}"))
         })?;
-    let (response, _spent) = exchange(plugin, recording.fuel, &request);
+    let (response, _spent) = replay_exchange(plugin, recording, &request);
     take_host_error(host)?;
     let response = response.map_err(|error| NodeReplayError::Plugin {
         phase: ReplayPhase::Init,
@@ -576,7 +586,7 @@ impl<P: Plugin> ReplayLoop<'_, P> {
         let request = encode_outputs_for(&entry.inputs).map_err(|error| {
             NodeReplayError::Recording(format!("couldn't encode OutputsFor request: {error}"))
         })?;
-        let (response, _spent) = exchange(self.plugin, self.recording.fuel, &request);
+        let (response, _spent) = replay_exchange(self.plugin, self.recording, &request);
         take_host_error(self.host)?;
         let response = response.map_err(|error| NodeReplayError::Plugin {
             phase,
@@ -623,7 +633,7 @@ impl<P: Plugin> ReplayLoop<'_, P> {
         .map_err(|error| {
             NodeReplayError::Recording(format!("couldn't encode Update request: {error}"))
         })?;
-        let (response, _spent) = exchange(self.plugin, self.recording.fuel, &request);
+        let (response, _spent) = replay_exchange(self.plugin, self.recording, &request);
         take_host_error(self.host)?;
         self.verify_step_response(step_index, step, response)
     }
@@ -632,7 +642,7 @@ impl<P: Plugin> ReplayLoop<'_, P> {
         &mut self,
         step_index: usize,
         step: &RecordedStep,
-        response: Result<Response, achart_core::NodeError>,
+        response: Result<Response, NodeError>,
     ) -> Result<(), NodeReplayError> {
         match &step.outcome {
             StepOutcome::Error(recorded_msg) => {
@@ -735,7 +745,7 @@ struct RecordedOutputs<'a> {
 fn check_recorded_error(
     step: usize,
     recorded_msg: &str,
-    response: Result<Response, achart_core::NodeError>,
+    response: Result<Response, NodeError>,
 ) -> Result<(), NodeReplayError> {
     match response {
         Err(actual) => check_error_match(step, recorded_msg, actual.message),
@@ -763,7 +773,7 @@ fn check_recorded_error(
 
 fn extract_step_changes(
     step: usize,
-    response: Result<Response, achart_core::NodeError>,
+    response: Result<Response, NodeError>,
 ) -> Result<(Vec<Vec<Change>>, Rng, bool), NodeReplayError> {
     match response {
         Ok(Response::Changes {

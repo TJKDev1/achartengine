@@ -224,6 +224,27 @@ impl core::marker::Unpin for achart_host::LayerValues
 impl core::marker::UnsafeUnpin for achart_host::LayerValues
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::LayerValues
 impl core::panic::unwind_safe::UnwindSafe for achart_host::LayerValues
+pub enum achart_host::LogAuthor
+pub achart_host::LogAuthor::Host
+pub achart_host::LogAuthor::Plugin
+impl core::clone::Clone for achart_host::LogAuthor
+pub fn achart_host::LogAuthor::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::LogAuthor
+impl core::cmp::PartialEq for achart_host::LogAuthor
+pub fn achart_host::LogAuthor::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::LogAuthor
+pub fn achart_host::LogAuthor::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_host::LogAuthor
+impl core::marker::StructuralPartialEq for achart_host::LogAuthor
+impl core::marker::Forget for achart_host::LogAuthor
+impl core::marker::Freeze for achart_host::LogAuthor
+impl core::marker::Move for achart_host::LogAuthor
+impl core::marker::Send for achart_host::LogAuthor
+impl core::marker::Sync for achart_host::LogAuthor
+impl core::marker::Unpin for achart_host::LogAuthor
+impl core::marker::UnsafeUnpin for achart_host::LogAuthor
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::LogAuthor
+impl core::panic::unwind_safe::UnwindSafe for achart_host::LogAuthor
 pub enum achart_host::Migration
 pub achart_host::Migration::Current
 pub achart_host::Migration::Current::dropped: alloc::vec::Vec<achart_host::Dropped>
@@ -364,12 +385,15 @@ pub achart_host::PluginError::OutOfBounds
 pub achart_host::PluginError::OutOfBounds::len: usize
 pub achart_host::PluginError::OutOfBounds::ptr: u32
 pub achart_host::PluginError::OutOfFuel
+pub achart_host::PluginError::OutOfMemory
 pub achart_host::PluginError::Trap(alloc::string::String)
 impl core::clone::Clone for achart_host::PluginError
 pub fn achart_host::PluginError::clone(&self) -> Self
 impl core::cmp::Eq for achart_host::PluginError
 impl core::cmp::PartialEq for achart_host::PluginError
 pub fn achart_host::PluginError::eq(&self, &Self) -> bool
+impl core::convert::From<&achart_host::PluginError> for achart_host::StopReason
+pub fn achart_host::StopReason::from(&achart_host::PluginError) -> Self
 impl core::error::Error for achart_host::PluginError
 impl core::fmt::Debug for achart_host::PluginError
 pub fn achart_host::PluginError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -818,6 +842,58 @@ impl core::marker::Unpin for achart_host::StepOutcome
 impl core::marker::UnsafeUnpin for achart_host::StepOutcome
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::StepOutcome
 impl core::panic::unwind_safe::UnwindSafe for achart_host::StepOutcome
+pub enum achart_host::StopReason
+pub achart_host::StopReason::Crashed
+pub achart_host::StopReason::OutOfMemory
+pub achart_host::StopReason::RanTooLong
+impl core::clone::Clone for achart_host::StopReason
+pub fn achart_host::StopReason::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::StopReason
+impl core::cmp::PartialEq for achart_host::StopReason
+pub fn achart_host::StopReason::eq(&self, &Self) -> bool
+impl core::convert::From<&achart_host::PluginError> for achart_host::StopReason
+pub fn achart_host::StopReason::from(&achart_host::PluginError) -> Self
+impl core::fmt::Debug for achart_host::StopReason
+pub fn achart_host::StopReason::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_host::StopReason
+pub fn achart_host::StopReason::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_host::StopReason
+impl core::marker::StructuralPartialEq for achart_host::StopReason
+impl core::marker::Forget for achart_host::StopReason
+impl core::marker::Freeze for achart_host::StopReason
+impl core::marker::Move for achart_host::StopReason
+impl core::marker::Send for achart_host::StopReason
+impl core::marker::Sync for achart_host::StopReason
+impl core::marker::Unpin for achart_host::StopReason
+impl core::marker::UnsafeUnpin for achart_host::StopReason
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::StopReason
+impl core::panic::unwind_safe::UnwindSafe for achart_host::StopReason
+pub enum achart_host::StopSlot
+pub achart_host::StopSlot::Catalog
+pub achart_host::StopSlot::NewNode
+pub achart_host::StopSlot::Node(achart_core::graph::NodeId)
+pub achart_host::StopSlot::Palette
+pub achart_host::StopSlot::Quotes
+pub achart_host::StopSlot::Series
+pub achart_host::StopSlot::Shell
+impl core::clone::Clone for achart_host::StopSlot
+pub fn achart_host::StopSlot::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::StopSlot
+impl core::cmp::PartialEq for achart_host::StopSlot
+pub fn achart_host::StopSlot::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::StopSlot
+pub fn achart_host::StopSlot::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_host::StopSlot
+impl core::marker::StructuralPartialEq for achart_host::StopSlot
+impl core::marker::Forget for achart_host::StopSlot
+impl core::marker::Freeze for achart_host::StopSlot
+impl core::marker::Move for achart_host::StopSlot
+impl core::marker::Send for achart_host::StopSlot
+impl core::marker::Sync for achart_host::StopSlot
+impl core::marker::Unpin for achart_host::StopSlot
+impl core::marker::UnsafeUnpin for achart_host::StopSlot
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::StopSlot
+impl core::panic::unwind_safe::UnwindSafe for achart_host::StopSlot
 pub enum achart_host::StorageCall
 pub achart_host::StorageCall::Delete
 pub achart_host::StorageCall::Delete::done: achart_host::Completion<()>
@@ -864,6 +940,28 @@ impl core::marker::Unpin for achart_host::TargetState
 impl core::marker::UnsafeUnpin for achart_host::TargetState
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::TargetState
 impl core::panic::unwind_safe::UnwindSafe for achart_host::TargetState
+pub enum achart_host::Trial
+pub achart_host::Trial::Check
+pub achart_host::Trial::NewBuild
+pub achart_host::Trial::Start
+impl core::clone::Clone for achart_host::Trial
+pub fn achart_host::Trial::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::Trial
+impl core::cmp::PartialEq for achart_host::Trial
+pub fn achart_host::Trial::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::Trial
+pub fn achart_host::Trial::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_host::Trial
+impl core::marker::StructuralPartialEq for achart_host::Trial
+impl core::marker::Forget for achart_host::Trial
+impl core::marker::Freeze for achart_host::Trial
+impl core::marker::Move for achart_host::Trial
+impl core::marker::Send for achart_host::Trial
+impl core::marker::Sync for achart_host::Trial
+impl core::marker::Unpin for achart_host::Trial
+impl core::marker::UnsafeUnpin for achart_host::Trial
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::Trial
+impl core::panic::unwind_safe::UnwindSafe for achart_host::Trial
 pub enum achart_host::ValueProblem
 pub achart_host::ValueProblem::Invalid(achart_abi::settings_schema::Problem)
 pub achart_host::ValueProblem::NotAnInput
@@ -1482,10 +1580,13 @@ impl core::marker::UnsafeUnpin for achart_host::Listener
 impl !core::panic::unwind_safe::RefUnwindSafe for achart_host::Listener
 impl !core::panic::unwind_safe::UnwindSafe for achart_host::Listener
 pub struct achart_host::LogLine
+pub achart_host::LogLine::author: achart_host::LogAuthor
 pub achart_host::LogLine::level: achart_abi::host_call::LogLevel
 pub achart_host::LogLine::message: alloc::string::String
 pub achart_host::LogLine::source: core::option::Option<achart_host::LogSource>
 pub achart_host::LogLine::step: core::option::Option<achart_core::column::Timestamp>
+pub achart_host::LogLine::trial: core::option::Option<achart_host::Trial>
+pub achart_host::LogLine::written_at: core::option::Option<achart_core::column::Timestamp>
 impl core::clone::Clone for achart_host::LogLine
 pub fn achart_host::LogLine::clone(&self) -> Self
 impl core::cmp::Eq for achart_host::LogLine
@@ -1527,12 +1628,21 @@ pub struct achart_host::Logs
 impl achart_host::Logs
 pub fn achart_host::Logs::drop_history(&self)
 pub fn achart_host::Logs::dropped(&self) -> u64
+pub fn achart_host::Logs::forget_plugin(&self, &str)
+pub fn achart_host::Logs::forget_stops(&self, &str)
 pub fn achart_host::Logs::history_after(&self, u64) -> core::option::Option<achart_host::HistoryPage>
 pub fn achart_host::Logs::keep_history(&self)
 pub fn achart_host::Logs::name_node(&self, achart_core::graph::NodeId)
 pub fn achart_host::Logs::new() -> Self
+pub fn achart_host::Logs::on_trial(self, achart_host::Trial) -> Self
+pub fn achart_host::Logs::plugin_lines(&self, &str) -> alloc::vec::Vec<achart_host::LogLine>
+pub fn achart_host::Logs::retain_stops(&self, impl core::ops::function::Fn(&str, achart_host::StopSlot) -> bool)
+pub fn achart_host::Logs::set_clock(&self, achart_host::LogClock)
+pub fn achart_host::Logs::stop_record(&self) -> achart_host::StopRecord
+pub fn achart_host::Logs::stopped(&self, &str) -> core::option::Option<achart_host::Stopped>
 pub fn achart_host::Logs::take(&self) -> alloc::vec::Vec<achart_host::LogLine>
 pub fn achart_host::Logs::write(&self, achart_abi::host_call::LogLevel, &str)
+pub fn achart_host::Logs::write_plugin_text(&self, achart_abi::host_call::LogLevel, &str)
 pub fn achart_host::Logs::written_by(&self, &str) -> Self
 impl core::clone::Clone for achart_host::Logs
 pub fn achart_host::Logs::clone(&self) -> Self
@@ -1731,6 +1841,7 @@ pub fn achart_host::NodeLink::is_recording(&self) -> bool
 pub fn achart_host::NodeLink::meter(&self) -> achart_host::Meter
 pub fn achart_host::NodeLink::received_licence(&self) -> achart_core::meta::Licence
 pub fn achart_host::NodeLink::start_recording(&self, achart_host::RecordConfig) -> core::result::Result<(), achart_host::RecordError>
+pub fn achart_host::NodeLink::stop_record(&self) -> &achart_host::StopRecord
 pub fn achart_host::NodeLink::stop_recording(&self) -> core::result::Result<achart_host::Recording, achart_host::RecordError>
 impl core::clone::Clone for achart_host::NodeLink
 pub fn achart_host::NodeLink::clone(&self) -> Self
@@ -1952,17 +2063,18 @@ pub fn achart_host::PluginSeries<P>::reloads(&self) -> u32
 pub fn achart_host::PluginSeries<P>::start<R>(&R, &<R as achart_host::Runtime>::Module, impl core::convert::Into<alloc::string::String>, u64) -> core::result::Result<Self, achart_host::PluginError> where R: achart_host::Runtime<Plugin<achart_host::NoHostCalls> = P>
 pub fn achart_host::PluginSeries<P>::start_with_limits<R>(&R, &<R as achart_host::Runtime>::Module, achart_host::Limits, impl core::convert::Into<alloc::string::String>, u64) -> core::result::Result<Self, achart_host::PluginError> where R: achart_host::Runtime<Plugin<achart_host::NoHostCalls> = P>
 pub fn achart_host::PluginSeries<P>::user_reload<R>(&mut self, &R, &<R as achart_host::Runtime>::Module, &mut achart_core::graph::Graph, achart_core::series::SeriesId) -> core::result::Result<achart_host::Binding, achart_host::SeriesCallError> where R: achart_host::Runtime<Plugin<achart_host::NoHostCalls> = P>
+pub fn achart_host::PluginSeries<P>::with_stop_record(self, achart_host::StopRecord) -> Self
 impl<P: core::fmt::Debug> core::fmt::Debug for achart_host::PluginSeries<P>
 pub fn achart_host::PluginSeries<P>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<P> core::marker::Forget for achart_host::PluginSeries<P>
 impl<P> core::marker::Freeze for achart_host::PluginSeries<P> where P: core::marker::Freeze
 impl<P> core::marker::Move for achart_host::PluginSeries<P>
-impl<P> core::marker::Send for achart_host::PluginSeries<P> where P: core::marker::Send
-impl<P> core::marker::Sync for achart_host::PluginSeries<P> where P: core::marker::Sync
+impl<P> !core::marker::Send for achart_host::PluginSeries<P>
+impl<P> !core::marker::Sync for achart_host::PluginSeries<P>
 impl<P> core::marker::Unpin for achart_host::PluginSeries<P> where P: core::marker::Unpin
 impl<P> core::marker::UnsafeUnpin for achart_host::PluginSeries<P> where P: core::marker::UnsafeUnpin
-impl<P> core::panic::unwind_safe::RefUnwindSafe for achart_host::PluginSeries<P> where P: core::panic::unwind_safe::RefUnwindSafe
-impl<P> core::panic::unwind_safe::UnwindSafe for achart_host::PluginSeries<P> where P: core::panic::unwind_safe::UnwindSafe
+impl<P> !core::panic::unwind_safe::RefUnwindSafe for achart_host::PluginSeries<P>
+impl<P> !core::panic::unwind_safe::UnwindSafe for achart_host::PluginSeries<P>
 pub struct achart_host::PluginShell<P>
 impl<P: achart_host::Plugin> achart_host::PluginShell<P>
 pub fn achart_host::PluginShell<P>::command(&mut self, achart_abi::shell::ShellCommand, achart_host::InvokedBy) -> core::result::Result<(), achart_host::ShellCallError>
@@ -1989,6 +2101,7 @@ impl<P> !core::panic::unwind_safe::UnwindSafe for achart_host::PluginShell<P>
 pub struct achart_host::PluginTool<P>
 impl<P: achart_host::Plugin> achart_host::PluginTool<P>
 pub fn achart_host::PluginTool<P>::new(P, impl core::convert::Into<alloc::string::String>, u64) -> Self
+pub fn achart_host::PluginTool<P>::with_stop_record(self, achart_host::StopRecord) -> Self
 impl<P: achart_host::Plugin> achart_tools::Tool for achart_host::PluginTool<P>
 pub fn achart_host::PluginTool<P>::create(&self, achart_draw::Point, &achart_view::frame::Frame) -> core::result::Result<achart_tools::Created, achart_tools::ToolError>
 pub fn achart_host::PluginTool<P>::drag(&self, &[u8], achart_tools::Drag, &achart_view::frame::Frame) -> core::result::Result<alloc::vec::Vec<u8>, achart_tools::ToolError>
@@ -1999,12 +2112,12 @@ pub fn achart_host::PluginTool<P>::fmt(&self, &mut core::fmt::Formatter<'_>) -> 
 impl<P> core::marker::Forget for achart_host::PluginTool<P>
 impl<P> !core::marker::Freeze for achart_host::PluginTool<P>
 impl<P> core::marker::Move for achart_host::PluginTool<P>
-impl<P> core::marker::Send for achart_host::PluginTool<P> where core::cell::RefCell<P>: core::marker::Send
+impl<P> !core::marker::Send for achart_host::PluginTool<P>
 impl<P> !core::marker::Sync for achart_host::PluginTool<P>
 impl<P> core::marker::Unpin for achart_host::PluginTool<P> where core::cell::RefCell<P>: core::marker::Unpin
 impl<P> core::marker::UnsafeUnpin for achart_host::PluginTool<P> where core::cell::RefCell<P>: core::marker::UnsafeUnpin
 impl<P> !core::panic::unwind_safe::RefUnwindSafe for achart_host::PluginTool<P>
-impl<P> core::panic::unwind_safe::UnwindSafe for achart_host::PluginTool<P> where core::cell::RefCell<P>: core::panic::unwind_safe::UnwindSafe
+impl<P> !core::panic::unwind_safe::UnwindSafe for achart_host::PluginTool<P>
 pub struct achart_host::Provider
 pub achart_host::Provider::plugin: alloc::string::String
 pub achart_host::Provider::version: achart_abi::services::version::Version
@@ -2363,6 +2476,7 @@ pub fn achart_host::SharedPlugin<P>::new(P) -> Self
 impl<P: achart_host::Plugin> achart_host::Plugin for achart_host::SharedPlugin<P>
 pub fn achart_host::SharedPlugin<P>::call(&mut self, &str, &[u64]) -> core::result::Result<alloc::vec::Vec<u64>, achart_host::PluginError>
 pub fn achart_host::SharedPlugin<P>::fuel(&self) -> core::result::Result<u64, achart_host::PluginError>
+pub fn achart_host::SharedPlugin<P>::memory_refused(&self) -> bool
 pub fn achart_host::SharedPlugin<P>::read(&mut self, u32, &mut [u8]) -> core::result::Result<(), achart_host::PluginError>
 pub fn achart_host::SharedPlugin<P>::set_deadline(&mut self, core::option::Option<u64>) -> core::result::Result<core::option::Option<u64>, achart_host::PluginError>
 pub fn achart_host::SharedPlugin<P>::set_fuel(&mut self, u64) -> core::result::Result<(), achart_host::PluginError>
@@ -2444,6 +2558,49 @@ impl core::marker::Unpin for achart_host::SocketRequest
 impl core::marker::UnsafeUnpin for achart_host::SocketRequest
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::SocketRequest
 impl core::panic::unwind_safe::UnwindSafe for achart_host::SocketRequest
+pub struct achart_host::StopRecord(_)
+impl achart_host::StopRecord
+pub fn achart_host::StopRecord::end_kept(&self, achart_host::StopSlot)
+pub fn achart_host::StopRecord::end_trial(&self)
+pub fn achart_host::StopRecord::keep(&self, achart_host::StopSlot)
+pub fn achart_host::StopRecord::note_error(&self, &achart_host::PluginError)
+pub fn achart_host::StopRecord::stopped(&self) -> core::option::Option<achart_host::Stopped>
+impl core::clone::Clone for achart_host::StopRecord
+pub fn achart_host::StopRecord::clone(&self) -> Self
+impl core::default::Default for achart_host::StopRecord
+pub fn achart_host::StopRecord::default() -> Self
+impl core::fmt::Debug for achart_host::StopRecord
+pub fn achart_host::StopRecord::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_host::StopRecord
+impl core::marker::Freeze for achart_host::StopRecord
+impl core::marker::Move for achart_host::StopRecord
+impl !core::marker::Send for achart_host::StopRecord
+impl !core::marker::Sync for achart_host::StopRecord
+impl core::marker::Unpin for achart_host::StopRecord
+impl core::marker::UnsafeUnpin for achart_host::StopRecord
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_host::StopRecord
+impl !core::panic::unwind_safe::UnwindSafe for achart_host::StopRecord
+pub struct achart_host::Stopped
+pub achart_host::Stopped::at: core::option::Option<achart_core::column::Timestamp>
+pub achart_host::Stopped::reason: achart_host::StopReason
+impl core::clone::Clone for achart_host::Stopped
+pub fn achart_host::Stopped::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::Stopped
+impl core::cmp::PartialEq for achart_host::Stopped
+pub fn achart_host::Stopped::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::Stopped
+pub fn achart_host::Stopped::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_host::Stopped
+impl core::marker::StructuralPartialEq for achart_host::Stopped
+impl core::marker::Forget for achart_host::Stopped
+impl core::marker::Freeze for achart_host::Stopped
+impl core::marker::Move for achart_host::Stopped
+impl core::marker::Send for achart_host::Stopped
+impl core::marker::Sync for achart_host::Stopped
+impl core::marker::Unpin for achart_host::Stopped
+impl core::marker::UnsafeUnpin for achart_host::Stopped
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::Stopped
+impl core::panic::unwind_safe::UnwindSafe for achart_host::Stopped
 pub struct achart_host::StoreReadMarker
 pub achart_host::StoreReadMarker::id: u64
 pub achart_host::StoreReadMarker::key: alloc::string::String
@@ -2605,6 +2762,8 @@ pub const achart_host::MAX_LAYER_BYTES: usize
 pub const achart_host::MAX_LOG_BYTES: usize
 pub const achart_host::MAX_LOG_LINES: usize
 pub const achart_host::MAX_MEASURED_BYTES: usize
+pub const achart_host::MAX_PLUGIN_LOG_BYTES: usize
+pub const achart_host::MAX_PLUGIN_LOG_LINES: usize
 pub const achart_host::MAX_QUEUED_BUS_BYTES: usize
 pub const achart_host::MAX_QUEUED_BUS_MESSAGES: usize
 pub const achart_host::MAX_RECORDING_BYTES: usize
@@ -2647,6 +2806,7 @@ pub fn achart_host::CannedNet::send(&mut self, achart_host::SocketId, achart_abi
 pub trait achart_host::Plugin
 pub fn achart_host::Plugin::call(&mut self, &str, &[u64]) -> core::result::Result<alloc::vec::Vec<u64>, achart_host::PluginError>
 pub fn achart_host::Plugin::fuel(&self) -> core::result::Result<u64, achart_host::PluginError>
+pub fn achart_host::Plugin::memory_refused(&self) -> bool
 pub fn achart_host::Plugin::read(&mut self, u32, &mut [u8]) -> core::result::Result<(), achart_host::PluginError>
 pub fn achart_host::Plugin::set_deadline(&mut self, core::option::Option<u64>) -> core::result::Result<core::option::Option<u64>, achart_host::PluginError>
 pub fn achart_host::Plugin::set_fuel(&mut self, u64) -> core::result::Result<(), achart_host::PluginError>
@@ -2654,6 +2814,7 @@ pub fn achart_host::Plugin::write(&mut self, u32, &[u8]) -> core::result::Result
 impl<P: achart_host::Plugin> achart_host::Plugin for achart_host::SharedPlugin<P>
 pub fn achart_host::SharedPlugin<P>::call(&mut self, &str, &[u64]) -> core::result::Result<alloc::vec::Vec<u64>, achart_host::PluginError>
 pub fn achart_host::SharedPlugin<P>::fuel(&self) -> core::result::Result<u64, achart_host::PluginError>
+pub fn achart_host::SharedPlugin<P>::memory_refused(&self) -> bool
 pub fn achart_host::SharedPlugin<P>::read(&mut self, u32, &mut [u8]) -> core::result::Result<(), achart_host::PluginError>
 pub fn achart_host::SharedPlugin<P>::set_deadline(&mut self, core::option::Option<u64>) -> core::result::Result<core::option::Option<u64>, achart_host::PluginError>
 pub fn achart_host::SharedPlugin<P>::set_fuel(&mut self, u64) -> core::result::Result<(), achart_host::PluginError>
@@ -2701,3 +2862,4 @@ pub fn achart_host::resolve(&achart_abi::settings_schema::SettingsSchema, &[acha
 pub fn achart_host::resolve_for(&achart_abi::settings_schema::SettingsSchema, &[achart_host::Layer<'_>], core::option::Option<&str>) -> achart_host::Resolved
 pub fn achart_host::with_section(&[u8], &str, &[u8]) -> core::result::Result<alloc::vec::Vec<u8>, achart_host::PluginError>
 pub type achart_host::Clock = alloc::rcs::rc::Rc<dyn core::ops::function::Fn() -> u64>
+pub type achart_host::LogClock = alloc::rcs::rc::Rc<dyn core::ops::function::Fn() -> achart_core::column::Timestamp>

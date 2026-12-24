@@ -50,9 +50,9 @@ pub use achart_host::with_section;
 pub use achart_host::{Binding, NoHostCalls, PluginSeries, SeriesCallError};
 /// What a [`TestHost`] holds, and the link [`plugin_node_in`] returns.
 pub use achart_host::{
-    Bus, CannedNet, CannedSecrets, CannedSocket, Delivered, HttpResponse, Listener, LogLine, Logs,
-    MemoryClipboard, MemoryStorage, NodeLink, Secret, SecretKind, SentMessage, SocketEvents,
-    SocketMessage,
+    Bus, CannedNet, CannedSecrets, CannedSocket, Delivered, HttpResponse, Listener, LogAuthor,
+    LogLine, Logs, MemoryClipboard, MemoryStorage, NodeLink, Secret, SecretKind, SentMessage,
+    SocketEvents, SocketMessage,
 };
 /// Reads the commands a plugin offers, what the app sends when it runs one and who started it,
 /// and the messages of the engine's topics (ADR 0052).

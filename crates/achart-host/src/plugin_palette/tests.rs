@@ -17,8 +17,8 @@ use super::PluginPalette;
 use crate::link::Caller;
 use crate::test_runtime::{TestPlugin, TestRuntime};
 use crate::{
-    Bus, CannedNet, Grants, HostServices, Limits, LogLine, Logs, NetBackend, NodeLink, Plugin,
-    Runtime, Version,
+    Bus, CannedNet, Grants, HostServices, Limits, LogAuthor, LogLine, Logs, NetBackend, NodeLink,
+    Plugin, Runtime, Version,
 };
 
 const FUEL: u64 = 50;
@@ -542,6 +542,9 @@ fn palette_logs_carry_the_step_time_during_update_and_none_during_open() {
         level: LogLevel::Info,
         message: message.into(),
         step,
+        written_at: None,
+        author: LogAuthor::Plugin,
+        trial: None,
         source: None,
     };
     assert_eq!(
@@ -550,6 +553,11 @@ fn palette_logs_carry_the_step_time_during_update_and_none_during_open() {
             entry("init-palette", None),
             entry("update-50", Some(Timestamp(50))),
             entry("before-trap", Some(Timestamp(51))),
+            LogLine {
+                level: LogLevel::Error,
+                author: LogAuthor::Host,
+                ..entry("Stopped: crashed", None)
+            },
         ]
     );
 }

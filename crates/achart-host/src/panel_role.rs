@@ -102,6 +102,13 @@ impl<P: Plugin> Plugin for SharedPlugin<P> {
         self.with(|plugin| plugin.fuel())
     }
 
+    fn memory_refused(&self) -> bool {
+        self.0
+            .plugin
+            .try_borrow()
+            .is_ok_and(|plugin| plugin.memory_refused())
+    }
+
     fn set_deadline(&mut self, ticks: Option<u64>) -> Result<Option<u64>, PluginError> {
         if let Some(error) = self.failed() {
             return Err(error);
@@ -318,6 +325,12 @@ impl<P: Plugin> PluginPanel<P> {
             }
             Err(error) => Err(error),
         };
+        // A plugin that is busy refuses the message too, but no call into it failed.
+        if let Err(error) = &answer
+            && self.plugin.failed().is_some()
+        {
+            self.link.stop_record().note_error(error);
+        }
         match PanelResponse::decode(&answer.map_err(PanelCallError::Failed)?) {
             Ok(PanelResponse::Error(message)) => Err(PanelCallError::Plugin(message)),
             Ok(response) => Ok(response),

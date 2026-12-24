@@ -723,7 +723,8 @@ from its first update, so its Init lines have a plugin and no node. While the ch
 log also keeps a numbered history under the same limits, 1,000 lines and 1 MiB, which
 `logs.read` pages through and the app's `take` never empties. `logs.read` takes a plugin, a node,
 `after` and `limit`, refuses a sensitive plugin asked for by name, and leaves sensitive plugins'
-lines out of every other answer.
+lines out of every other answer. Each line also says who wrote it and when (#983,
+[ADR 0014](0014-host-calls.md)).
 
 **Usage.** The history of each node's usage reads the meter with `Meter::latest` after each step,
 which leaves the latest usage for the app's `take`. `usage.read` with a node pages through its

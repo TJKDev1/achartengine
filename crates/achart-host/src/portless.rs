@@ -40,7 +40,7 @@ impl<P: Plugin> Portless<P> {
         let read_licence = link.read_licence();
         // The instance has read no rows, so it may send what it holds anywhere.
         read_licence.set(Some(Licence::default()));
-        let (response, _spent) = exchange(&mut plugin, fuel, request);
+        let (response, _spent) = exchange(&mut plugin, link.stop_record(), fuel, request);
         read_licence.set(None);
         let mut instance = Self {
             plugin,
@@ -83,7 +83,9 @@ impl<P: Plugin> Portless<P> {
         &self.link
     }
 
-    /// Ends the instance's streams and requests if `outcome` is a failure, and passes it on.
+    /// Ends the instance's streams and requests if `outcome` is a failure, and passes it on. A
+    /// failed call has noted a stop by now. An error the plugin answered with is none, as for a
+    /// node.
     fn note_failure(&mut self, outcome: Result<(), NodeError>) -> Result<(), NodeError> {
         if let Err(error) = &outcome {
             let kind = self.link.kind_name();
@@ -106,7 +108,12 @@ impl<P: Plugin> Portless<P> {
         read_licence.set(Some(Licence::default()));
         let (response, _spent) = {
             let _step = self.link.enter_step(now);
-            exchange(&mut self.plugin, self.fuel, &request)
+            exchange(
+                &mut self.plugin,
+                self.link.stop_record(),
+                self.fuel,
+                &request,
+            )
         };
         read_licence.set(None);
         match response? {

@@ -14,6 +14,7 @@ use achart_abi::manifest::valid_id;
 use achart_abi::{Settings, SettingsCodec as _};
 use achart_chart::SeriesKinds as _;
 use achart_core::{ChartId, ColumnType, LayerScope, Schema, Series, SeriesId};
+use achart_host::Trial;
 use achart_host::settings_schema::SettingsSchema;
 use achart_series::Bound;
 
@@ -259,6 +260,8 @@ impl Host {
         let mut kinds = HostKinds {
             runtime: &self.runtime,
             kinds: &self.series_kinds,
+            logs: &self.logs,
+            trial: Some(Trial::Check),
         };
         let mut instance = kinds.start(kind)?.ok()?;
         instance.bind(settings, &[]).ok()

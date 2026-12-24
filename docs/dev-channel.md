@@ -130,8 +130,13 @@ line styles and columns keep their values.
 
 Optional filters `plugin` (string id) and `node` combine. The default limit is 200.
 Returns `step`, `session`, `reset`, `next`, `dropped` and `lines`. Each line has a number
-`n`, `level` (`trace`, `debug`, `info`, `warn` or `error`), `message`, `plugin` and
-nullable `step` and `node`. The cursor advances past skipped lines too.
+`n`, `level` (`trace`, `debug`, `info`, `warn` or `error`), `message`, `plugin`, `author`,
+and nullable `trial`, `step`, `written_at` and `node`. `author` is `plugin` for the plugin's own
+words and `host` for a line the host wrote about it, such as `Stopped: ran too long`. `step` is
+the time of the step that wrote the line and `written_at` the wall clock's time, both in
+nanoseconds since the Unix epoch. `trial` is `null` for a line of an instance in use. Otherwise it
+says what the instance ran for: `start` before it is in place, `new-build` for a reload that isn't
+done, or `check`. The cursor advances past skipped lines too.
 
 The host includes lines from linked plugins and loaded non-sensitive plugins. Naming an
 unlinked sensitive plugin gets `refused` and naming an unknown plugin gets `not-found`.

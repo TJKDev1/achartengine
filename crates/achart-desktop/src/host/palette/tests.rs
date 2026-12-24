@@ -6,7 +6,7 @@ use achart_core::Licence;
 use achart_core::Timestamp;
 use achart_host::manifest::Permission;
 use achart_host::palette::{ASK_SERVICE, Problem, SEARCH_SERVICE, SearchAnswer, SearchRequest};
-use achart_host::{Reply, read_manifest};
+use achart_host::{Reply, StopReason, read_manifest};
 
 use crate::host::tests::{cached_host, wasm};
 use crate::host::{CatalogRestart, YourDefaults};
@@ -127,6 +127,10 @@ fn a_trapped_instance_is_stopped_and_returned() {
     assert_eq!(failed[0].plugin, PALETTE);
     assert_eq!(host.running_palette_providers().count(), 0);
     assert!(reply.take().expect("a failure").is_err());
+    let stopped = host.logs().stopped(PALETTE).unwrap();
+    assert_eq!(stopped.reason, StopReason::Crashed);
+    let lines = host.logs().plugin_lines(PALETTE);
+    assert_eq!(lines.last().unwrap().message, "Stopped: crashed");
 }
 
 #[test]

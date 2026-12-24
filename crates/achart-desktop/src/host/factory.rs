@@ -15,13 +15,17 @@ use achart_core::{
 use achart_host::manifest::Role;
 use achart_host::{
     Bus, Clipboard, Grants, HostServices, InvokedBy, Limits, Logs, Measure, NetBackend, NodeLink,
-    PluginNode, PluginPanel, Runtime, SharedPlugin, StorageBackend, check_settings_for,
+    PluginNode, PluginPanel, Runtime, SharedPlugin, StopRecord, StopSlot, StorageBackend, Trial,
+    check_settings_for,
 };
 use achart_host_wasmtime::{WasmtimePlugin, WasmtimeRuntime};
 
 use super::older::OlderRows;
 use super::panel::HostedPanel;
-use super::{FUEL_PER_REQUEST, Host, LeftOut, Loaded, MEMORY_BYTES, StackError, settings_version};
+use super::{
+    FUEL_PER_REQUEST, Host, LeftOut, Loaded, MEMORY_BYTES, StackError, note_failed_start,
+    settings_version,
+};
 use crate::DesktopError;
 use crate::net::Network;
 use crate::storage::FileStorage;
@@ -57,11 +61,13 @@ impl Host {
     }
 
     /// Builds against the candidate without replacing the live plugin or its links.
+    /// With a `trial`, the nodes count as the plugin's only once the candidate is published.
     /// On error the candidate and its links drop here. The edit must leave the graph
     /// and left-out lists intact on error. Init can still call external services.
     pub(super) fn stage_plugin<E>(
         &mut self,
         candidate: Loaded,
+        trial: Option<Trial>,
         edit: impl FnOnce(&str, &mut Graph, &mut dyn NodeFactory, &mut LeftOut) -> Result<(), E>,
     ) -> Result<StagedPlugin, E> {
         let mut factory = Factory {
@@ -72,6 +78,8 @@ impl Host {
             network: &self.network,
             bus: &self.bus,
             logs: &self.logs,
+            trial: trial.unwrap_or(Trial::Start),
+            failed: Vec::new(),
             measurer: self.measurer.as_ref(),
             clipboard: &self.clipboard,
             built: Vec::new(),
@@ -82,8 +90,12 @@ impl Host {
             &mut factory,
             &mut self.left_out,
         )?;
-        let built = factory.built;
-        Ok(StagedPlugin { candidate, built })
+        let (built, failed) = (factory.built, factory.failed);
+        Ok(StagedPlugin {
+            candidate,
+            built,
+            failed,
+        })
     }
 
     /// Keeps the module and the links of the nodes the graph accepted. The plugin's quotes start
@@ -93,6 +105,7 @@ impl Host {
         self.stop_quotes(&id);
         self.plugins.insert(id.clone(), staged.candidate);
         keep_links(&mut self.links, staged.built);
+        keep_unbuilt_stops(self.left_out.unbuilt(), staged.failed);
         self.forget_removal_if_back(&id);
         id
     }
@@ -108,6 +121,8 @@ impl Host {
             network: &self.network,
             bus: &self.bus,
             logs: &self.logs,
+            trial: Trial::Start,
+            failed: Vec::new(),
             measurer: self.measurer.as_ref(),
             clipboard: &self.clipboard,
             built: Vec::new(),
@@ -123,8 +138,10 @@ impl Host {
                     .redo_keeping_unbuilt(&mut factory, unbuilt, unconnected)
             }
         };
-        let built = factory.built;
+        let (built, failed) = (factory.built, factory.failed);
         keep_links(&mut self.links, built);
+        keep_unbuilt_stops(self.left_out.unbuilt(), failed);
+        self.forget_gone_stops();
         // An undo or a redo is the app's walk of the history, whoever pressed the chord, and an
         // invocation that reaches no node then needs no notice (#512).
         self.rerun_walked_toggles(result, InvokedBy::App)
@@ -189,13 +206,17 @@ impl Host {
             network: &self.network,
             bus: &self.bus,
             logs: &self.logs,
+            trial: Trial::Start,
+            failed: Vec::new(),
             measurer: self.measurer.as_ref(),
             clipboard: &self.clipboard,
             built: Vec::new(),
         };
         let result = edit(&mut self.graph, &mut factory);
-        let built = factory.built;
+        let (built, failed) = (factory.built, factory.failed);
         keep_links(&mut self.links, built);
+        keep_unbuilt_stops(self.left_out.unbuilt(), failed);
+        self.forget_gone_stops();
         result
     }
 
@@ -211,13 +232,20 @@ impl Host {
             network: &self.network,
             bus: &self.bus,
             logs: &self.logs,
+            trial: Trial::Start,
+            failed: Vec::new(),
             measurer: self.measurer.as_ref(),
             clipboard: &self.clipboard,
             built: Vec::new(),
         };
         let loaded = Graph::load(saved, &mut factory)?;
-        let built = factory.built;
+        let (built, failed) = (factory.built, factory.failed);
         self.graph = loaded.graph;
+        // The old graph's nodes and series are gone with it.
+        self.logs.retain_stops(|_, slot| match slot {
+            StopSlot::Node(_) | StopSlot::NewNode | StopSlot::Series => false,
+            StopSlot::Shell | StopSlot::Catalog | StopSlot::Quotes | StopSlot::Palette => true,
+        });
         // A preview was in the old graph.
         self.previewing = false;
         self.graphs_opened += 1;
@@ -227,6 +255,7 @@ impl Host {
         self.links.clear();
         self.panel_data.clear();
         keep_links(&mut self.links, built);
+        keep_unbuilt_stops(&loaded.unbuilt, failed);
         Ok(LoadReport {
             unbuilt: loaded.unbuilt,
             unconnected: loaded.unconnected,
@@ -242,7 +271,7 @@ impl Host {
         &self,
         description: &NodeDescription,
     ) -> Result<(Box<dyn Node>, Linked), DesktopError> {
-        let factory = Factory {
+        let mut factory = Factory {
             runtime: &self.runtime,
             plugins: &self.plugins,
             candidate: None,
@@ -250,11 +279,45 @@ impl Host {
             network: &self.network,
             bus: &self.bus,
             logs: &self.logs,
+            trial: Trial::Start,
+            failed: Vec::new(),
             measurer: self.measurer.as_ref(),
             clipboard: &self.clipboard,
             built: Vec::new(),
         };
-        factory.start(description, None)
+        let started = factory.start(description, None);
+        // An instance that a running node was to get leaves that node running, and one for a
+        // new node leaves the plugin's others. With none, the plugin does nothing at all.
+        let plugin = &description.kind;
+        let has_nodes = self
+            .graph
+            .descriptions()
+            .any(|(_, node)| node.kind == *plugin);
+        if !has_nodes {
+            for (_, record) in factory.failed {
+                record.end_trial();
+                record.keep(StopSlot::NewNode);
+            }
+        }
+        started
+    }
+
+    /// Forgets the kept stops of nodes and series that are no longer in the workspace.
+    pub(super) fn forget_gone_stops(&self) {
+        self.logs.retain_stops(|plugin, slot| match slot {
+            StopSlot::Node(id) => {
+                self.graph.description(id).is_some() || is_unbuilt(self.left_out.unbuilt(), id)
+            }
+            StopSlot::Series => self
+                .graph
+                .series_in_order()
+                .any(|(_, series)| series.kind == plugin),
+            StopSlot::NewNode
+            | StopSlot::Shell
+            | StopSlot::Catalog
+            | StopSlot::Quotes
+            | StopSlot::Palette => true,
+        });
     }
 }
 
@@ -292,10 +355,29 @@ pub(super) fn keep_links(links: &mut BTreeMap<NodeId, Linked>, built: Vec<(NodeI
     for (node, linked) in built {
         if linked.is_alive() {
             linked.logs.name_node(node);
+            let record = linked.link.stop_record();
+            record.end_trial();
+            record.end_kept(StopSlot::Node(node));
+            record.end_kept(StopSlot::NewNode);
             links.insert(node, linked);
         }
     }
     links.retain(|_, linked| linked.is_alive());
+}
+
+/// Keeps why the nodes in `failed` didn't start, for those that ended up in `unbuilt`. The edit of
+/// any other was refused, so the graph is as it was, with the node's old instance if it had one.
+fn keep_unbuilt_stops(unbuilt: &[Unbuilt], failed: Vec<(Option<NodeId>, StopRecord)>) {
+    for (node, record) in failed {
+        if let Some(node) = node.filter(|&node| is_unbuilt(unbuilt, node)) {
+            record.end_trial();
+            record.keep(StopSlot::Node(node));
+        }
+    }
+}
+
+fn is_unbuilt(unbuilt: &[Unbuilt], node: NodeId) -> bool {
+    unbuilt.iter().any(|entry| entry.node.id == node)
 }
 
 /// The log a node of `plugin` writes to, which names `node` if the graph gave its id already.
@@ -342,6 +424,7 @@ pub(super) fn node_error(error: DesktopError) -> NodeError {
 pub(super) struct StagedPlugin {
     pub(super) candidate: Loaded,
     built: Vec<(NodeId, Linked)>,
+    failed: Vec<(Option<NodeId>, StopRecord)>,
 }
 
 /// The host's [`NodeFactory`]: it builds a node of a loaded plugin from a description whose
@@ -354,6 +437,11 @@ struct Factory<'a> {
     network: &'a Rc<RefCell<Network>>,
     bus: &'a Bus,
     logs: &'a Logs,
+    /// What the nodes are on trial for until they are in the graph.
+    trial: Trial,
+    /// The record of each node that failed to start in a call into its plugin, with the node's
+    /// id if the graph gave one. What the failure means depends on how the edit ends.
+    failed: Vec<(Option<NodeId>, StopRecord)>,
     /// What answers a panel's measure calls, if the host has it.
     measurer: Option<&'a Rc<TextMeasurer>>,
     /// Where a panel's copies go (ADR 0009).
@@ -403,7 +491,7 @@ impl Factory<'_> {
     /// its link. Its log lines name `node` from Init on if the graph gave the id already, and
     /// from when the host keeps its link otherwise.
     fn start(
-        &self,
+        &mut self,
         description: &NodeDescription,
         node: Option<NodeId>,
     ) -> Result<(Box<dyn Node>, Linked), DesktopError> {
@@ -425,7 +513,7 @@ impl Factory<'_> {
         if let Some(schema) = &loaded.schema {
             check_settings_for(schema, &description.settings, Some(&loaded.manifest.id))?;
         }
-        let logs = node_logs(self.logs, &loaded.manifest.id, node);
+        let logs = node_logs(self.logs, &loaded.manifest.id, node).on_trial(self.trial);
         let services = self.services(loaded, logs.clone());
         let link = services.link();
         let limits = Limits {
@@ -435,8 +523,19 @@ impl Factory<'_> {
             // Fuel stops a plugin that never returns, at the same point on every machine.
             deadline_ticks: None,
         };
-        let plugin = self.runtime.instantiate(&loaded.module, limits, services)?;
-        let (node, panel) = node_of(plugin, loaded, &description.settings, &link)?;
+        let started = self
+            .runtime
+            .instantiate(&loaded.module, limits, services)
+            .map_err(DesktopError::Plugin)
+            .and_then(|plugin| node_of(plugin, loaded, &description.settings, &link));
+        let (built, panel) = match started {
+            Ok(started) => started,
+            Err(error) => {
+                note_failed_start(link.stop_record(), &error);
+                self.failed.push((node, link.stop_record().clone()));
+                return Err(error);
+            }
+        };
         let alive = Rc::new(());
         let linked = Linked {
             link,
@@ -445,7 +544,7 @@ impl Factory<'_> {
             alive: Rc::downgrade(&alive),
         };
         let tracked = Tracked {
-            node,
+            node: built,
             _alive: alive,
         };
         Ok((Box::new(tracked), linked))

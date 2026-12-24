@@ -4,6 +4,7 @@ pub use achart_desktop::Beside
 pub use achart_desktop::CacheError
 pub use achart_desktop::CardPlace
 pub use achart_desktop::CommandOwner
+pub use achart_desktop::ConnectionState
 pub use achart_desktop::Cursor
 pub use achart_desktop::FramePosition
 pub use achart_desktop::FrameSize

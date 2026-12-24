@@ -19,6 +19,8 @@ use crate::storage::FileStorage;
 use crate::tests::empty_folder;
 use crate::trust::TrustMark;
 
+mod stops;
+
 /// The test plugin or plugin `package`, built for wasm32.
 pub(crate) fn wasm(package: &str) -> Vec<u8> {
     build_plugin!(package).unwrap()

@@ -11,7 +11,7 @@ use achart_abi::SettingsCodec as _;
 use achart_core::{HistoryDropped, NodeError, NodeId, SeriesId};
 use achart_host::manifest::{Manifest, Permission, Role};
 use achart_host::settings_schema::SettingsSchema;
-use achart_host::{Runtime, read_manifest, read_settings_schema};
+use achart_host::{Runtime, Trial, read_manifest, read_settings_schema};
 use achart_host_wasmtime::WasmtimeRuntime;
 
 use super::chart_type::reads_prices;
@@ -260,8 +260,13 @@ impl Host {
         schema: &SettingsSchema,
         module: &<WasmtimeRuntime as Runtime>::Module,
     ) -> Result<bool, NodeError> {
-        let mut instance =
-            start_plugin(&self.runtime, module, plugin).map_err(|message| NodeError { message })?;
+        let record = self
+            .logs
+            .written_by(plugin)
+            .on_trial(Trial::NewBuild)
+            .stop_record();
+        let mut instance = start_plugin(&self.runtime, module, plugin, record)
+            .map_err(|message| NodeError { message })?;
         let defaults = schema.defaults().encode().map_err(|error| NodeError {
             message: error.to_string(),
         })?;
@@ -293,6 +298,7 @@ impl Host {
         };
         // The old schema may be the last one that can report losses from earlier edits.
         self.remember_workspace_losses(plugin);
+        self.logs.forget_stops(plugin);
         let ReadSeries { manifest, schema } = read;
         self.series_kinds.insert(
             plugin.to_owned(),

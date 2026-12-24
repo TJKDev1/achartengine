@@ -19,20 +19,24 @@ use achart_core::WindowId;
 use achart_draw::theme::Theme;
 use achart_host::manifest::Role;
 use achart_host::{
-    Commands, Grants, HostServices, Invocation, InvokeError, InvokedBy, Limits, Measure,
-    PluginError, PluginShell, Runtime, ShellActions, ShellCallError, ShellFailure,
+    Commands, Grants, HostServices, Invocation, InvokeError, InvokedBy, Limits, Logs, Measure,
+    PluginError, PluginShell, Runtime, ShellActions, ShellCallError, ShellFailure, StopRecord,
+    StopSlot, Trial,
 };
 use achart_host_wasmtime::WasmtimePlugin;
 
 use super::panel::{HUNG_VIEW_TICKS, LateViews, PanelTheme, ViewWatch};
-use super::{CHART_TYPE_COMMAND, FUEL_PER_REQUEST, Host, MEMORY_BYTES, SERIES_COMMAND};
+use super::{
+    CHART_TYPE_COMMAND, FUEL_PER_REQUEST, Host, MEMORY_BYTES, SERIES_COMMAND, note_failed_start,
+};
 use crate::DesktopError;
 use crate::keymap::{CommandRef, Keymap, Owner, Platform, chord_label};
 use crate::shell::{ShellChoice, ShellContext};
 use crate::windows::{Windows, act_shell_call};
 
-/// A freshly instantiated shell and its optional desktop bridge.
-type PreparedShell = (WasmShell, Option<Rc<RefCell<ShellBridge>>>);
+/// A shell that got no message yet, its record, which is on trial, and its bridge if it has the
+/// desktop's.
+type PreparedShell = (WasmShell, StopRecord, Option<Rc<RefCell<ShellBridge>>>);
 
 /// The host's shell slot (ADR 0064).
 #[derive(Debug, Default)]
@@ -259,7 +263,7 @@ impl Host {
         theme: &Theme,
         actions: Option<Rc<RefCell<dyn ShellActions>>>,
     ) -> Result<(), DesktopError> {
-        let prepared = self.prepare_shell_instance(plugin, actions.clone())?;
+        let prepared = self.prepare_shell_instance(plugin, actions.clone(), Trial::Start)?;
         if let Some(bytes) = state.as_ref() {
             self.shell_states.insert(plugin.to_owned(), bytes.clone());
         }
@@ -435,7 +439,8 @@ impl Host {
                 Ok(())
             }
             ShellChoice::Plugin(plugin) => {
-                let prepared = self.prepare_shell_instance(plugin, env.actions.clone())?;
+                let prepared =
+                    self.prepare_shell_instance(plugin, env.actions.clone(), Trial::Start)?;
                 let _saved = self.save_shell_state();
                 let state = self.shell_states.get(plugin).cloned();
                 self.start_prepared(
@@ -469,7 +474,7 @@ impl Host {
         let Some(plugin) = self.shell.as_ref().map(|hosted| hosted.plugin.clone()) else {
             return Ok(false);
         };
-        let prepared = self.prepare_shell_instance(&plugin, env.actions.clone())?;
+        let prepared = self.prepare_shell_instance(&plugin, env.actions.clone(), Trial::Start)?;
         let state = match mode {
             RelaunchState::Saved => self.shell_states.get(&plugin).cloned(),
             RelaunchState::Reset => None,
@@ -491,6 +496,7 @@ impl Host {
         &self,
         plugin: &str,
         actions: Option<Rc<RefCell<dyn ShellActions>>>,
+        trial: Trial,
     ) -> Result<PreparedShell, DesktopError> {
         let loaded = self
             .plugins
@@ -499,25 +505,51 @@ impl Host {
         if !loaded.manifest.roles.contains(&Role::Shell) {
             return Err(DesktopError::NotAShell(plugin.to_owned()));
         }
-        let (services, bridge) = self.shell_services(loaded, actions);
+        let logs = self.logs.written_by(plugin).on_trial(trial);
+        let (services, bridge) = self.shell_services(loaded, logs, actions);
         let link = services.link();
         let limits = Limits {
             fuel: FUEL_PER_REQUEST,
             memory_bytes: MEMORY_BYTES,
             deadline_ticks: None,
         };
-        let instance = self.runtime.instantiate(&loaded.module, limits, services)?;
-        Ok((PluginShell::new(instance, link, FUEL_PER_REQUEST), bridge))
+        let record = link.stop_record().clone();
+        let instance = self
+            .runtime
+            .instantiate(&loaded.module, limits, services)
+            .map_err(DesktopError::Plugin)
+            .inspect_err(|error| {
+                note_failed_start(&record, error);
+                // A shell of the plugin that is in place stays there.
+                if self.shell() != Some(plugin) {
+                    record.end_trial();
+                    record.keep(StopSlot::Shell);
+                }
+            })?;
+        let shell = PluginShell::new(instance, link, FUEL_PER_REQUEST);
+        Ok((shell, record, bridge))
     }
 
     fn start_prepared(&mut self, prepared: PreparedShell, launch: ShellLaunch<'_>) {
+        let record = prepared.1.clone();
         let hosted = self.started(prepared, launch);
+        self.put_in_place(hosted, &record);
+    }
+
+    /// Makes `hosted`, whose stops `record` notes, the app's shell. It may have failed already.
+    fn put_in_place(&mut self, hosted: HostedShell, record: &StopRecord) {
         self.shell = ShellSlot::Active(Box::new(hosted));
+        record.end_trial();
+        record.end_kept(StopSlot::Shell);
     }
 
     /// Starts `prepared` with `launch` and sends it the theme and the installed list, without
     /// putting it in the shell slot.
-    fn started(&mut self, (shell, bridge): PreparedShell, launch: ShellLaunch<'_>) -> HostedShell {
+    fn started(
+        &mut self,
+        (shell, _, bridge): PreparedShell,
+        launch: ShellLaunch<'_>,
+    ) -> HostedShell {
         let _fonts = self.measurer.as_ref().map(|m| m.enter(&launch.theme.fonts));
         self.shell_generation = self.shell_generation.wrapping_add(1);
         let mut hosted = HostedShell {
@@ -597,9 +629,11 @@ impl Host {
         };
         let (plugin, old_running) = (old.plugin.clone(), old.failed.is_none());
         let env = self.cached_shell_env();
-        let Ok(prepared) = self.prepare_shell_instance(&plugin, env.actions.clone()) else {
+        let prepared = self.prepare_shell_instance(&plugin, env.actions.clone(), Trial::NewBuild);
+        let Ok(prepared) = prepared else {
             return false;
         };
+        let record = prepared.1.clone();
         let launch = ShellLaunch {
             plugin: &plugin,
             state: self.shell_states.get(&plugin).cloned(),
@@ -610,7 +644,7 @@ impl Host {
         let new = self.started(prepared, launch);
         let started = new.failed.is_none();
         if started || !old_running {
-            self.shell = ShellSlot::Active(Box::new(new));
+            self.put_in_place(new, &record);
         }
         started
     }
@@ -636,17 +670,15 @@ impl Host {
     fn shell_services(
         &self,
         loaded: &super::Loaded,
+        logs: Logs,
         actions: Option<Rc<RefCell<dyn ShellActions>>>,
     ) -> (HostServices, Option<Rc<RefCell<ShellBridge>>>) {
         // A shell may hold no permission (ADR 0064), so it gets no grants, storage, network or
         // bus: what it sees of the user's work it can't send anywhere. It only reports its
         // toggles' states, which the app shows (ADR 0078).
-        let services = HostServices::new(
-            self.logs.written_by(&loaded.manifest.id),
-            Grants::new(&loaded.manifest, &[]),
-        )
-        .with_plugin(&loaded.manifest.id)
-        .with_command_states(self.bus.clone());
+        let services = HostServices::new(logs, Grants::new(&loaded.manifest, &[]))
+            .with_plugin(&loaded.manifest.id)
+            .with_command_states(self.bus.clone());
         let services = match &self.measurer {
             Some(measurer) => {
                 let measure: Rc<dyn Measure> = Rc::<TextMeasurer>::clone(measurer);

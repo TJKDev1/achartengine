@@ -195,10 +195,15 @@ fn graph_hash_gives_each_nodes_output_hash() {
 fn logs_read_pages_through_the_lines_with_their_source() {
     let (mut host, _channel, node) = stepped_logger("dev-logs");
     let _taken = host.logs().take();
+    let about_it = host.logs().written_by("test.logger");
+    about_it.write(achart_host::LogLevel::Warn, "from the host");
     let first = ask(&mut host, "logs.read", Some(args(r#"{"limit":1}"#))).unwrap();
     let lines = items(get(&first, "lines"));
     assert_eq!(lines.len(), 1, "the limit");
     assert_eq!(text(get(&lines[0], "plugin")), "test.logger", "its plugin");
+    assert_eq!(text(get(&lines[0], "author")), "plugin");
+    assert_eq!(text(get(&lines[0], "trial")), "start", "from Init");
+    assert!(number(get(&lines[0], "written_at")) > 0, "the wall clock");
     assert_eq!(
         get(&lines[0], "node"),
         &Json::Null,
@@ -226,6 +231,12 @@ fn logs_read_pages_through_the_lines_with_their_source() {
         rest_lines.iter().all(|line| number(get(line, "n")) > next),
         "only lines after the cursor"
     );
+    let from_host = rest_lines
+        .iter()
+        .find(|line| text(get(line, "message")) == "from the host")
+        .expect("the host's line");
+    assert_eq!(text(get(from_host, "author")), "host");
+    assert_eq!(get(from_host, "trial"), &Json::Null);
     let stepped = rest_lines
         .iter()
         .find(|line| get(line, "step") == &Json::Number("20".to_owned()))

@@ -10,13 +10,13 @@ use achart_abi::services::VersionRange;
 use achart_core::{NodeError, Timestamp};
 use achart_host::quotes::{MAX_ENTRIES, QuoteAnswer, SERVICE, valid_entry_id};
 use achart_host::{
-    Grants, HostServices, Limits, LogLevel, NetBackend, PluginQuotes, Quoted, Runtime,
+    Grants, HostServices, Limits, LogLevel, NetBackend, PluginQuotes, Quoted, Runtime, StopSlot,
     StorageBackend,
 };
 use achart_host_wasmtime::WasmtimePlugin;
 
 use super::factory::node_error;
-use super::{FUEL_PER_REQUEST, Host, Loaded, MEMORY_BYTES, YourDefaults};
+use super::{FUEL_PER_REQUEST, Host, Loaded, MEMORY_BYTES, YourDefaults, note_start};
 use crate::DesktopError;
 use crate::net::Network;
 use crate::storage::FileStorage;
@@ -328,13 +328,13 @@ impl Host {
         // Or the string would keep the room of the whole error.
         error.message.shrink_to_fit();
         let wait = wait_after(failures);
-        self.logs.written_by(plugin).write(
+        let logs = self.logs.written_by(plugin);
+        // The error may be in the plugin's words, so it isn't part of the host's line.
+        logs.write_plugin_text(LogLevel::Warn, &error.message);
+        let seconds = wait / SECOND;
+        logs.write(
             LogLevel::Warn,
-            &format!(
-                "the quotes stopped, and start again in {} s: {}",
-                wait / SECOND,
-                error.message
-            ),
+            &format!("the quotes stopped, and start again in {seconds} s"),
         );
         SourceState::Failed {
             error,
@@ -391,15 +391,18 @@ impl Host {
             memory_bytes: MEMORY_BYTES,
             deadline_ticks: None,
         };
-        let instance = self.runtime.instantiate(&loaded.module, limits, services)?;
+        let record = link.stop_record().clone();
         let seed = self.catalog_seeds.next_u64();
-        Ok(PluginQuotes::open(
-            instance,
-            settings,
-            FUEL_PER_REQUEST,
-            seed,
-            link,
-        )?)
+        note_start(&record, StopSlot::Quotes, || {
+            let instance = self.runtime.instantiate(&loaded.module, limits, services)?;
+            Ok(PluginQuotes::open(
+                instance,
+                settings,
+                FUEL_PER_REQUEST,
+                seed,
+                link,
+            )?)
+        })
     }
 }
 
@@ -432,7 +435,10 @@ impl Running {
         let idle_for = now.0.saturating_sub(self.updated_at.0);
         if self.instance.has_work() || idle_for >= UPDATE_EVERY {
             self.updated_at = now;
-            self.instance.update(now)?;
+            self.instance.update(now).inspect_err(|_| {
+                let record = self.instance.link().stop_record();
+                record.keep(StopSlot::Quotes);
+            })?;
         }
         Ok(self)
     }

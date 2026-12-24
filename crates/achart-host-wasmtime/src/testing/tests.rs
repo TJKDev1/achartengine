@@ -8,7 +8,9 @@ use achart_core::{Change, Column, ColumnValues, Context, Dataset, Node, Rng, Tim
 use achart_indicators::Sma;
 
 use achart_host::manifest::{self, Manifest, Role, StaticManifest};
-use achart_host::{Grants, HostServices, Limits, LogLevel, LogLine, Runtime as _, read_manifest};
+use achart_host::{
+    Grants, HostServices, Limits, LogAuthor, LogLevel, LogLine, Runtime as _, read_manifest,
+};
 
 use crate::testing::{
     Logs, START_FUEL, TEST_STORAGE_QUOTA, TestHost, cached_runtime, compare, node_without_manifest,
@@ -593,10 +595,15 @@ fn a_wasm_error_or_trap_in_update_keeps_its_step_time_and_clears_it_after() {
         level: LogLevel::Warn,
         message: "hi".into(),
         step,
+        written_at: None,
+        author: LogAuthor::Plugin,
+        trial: None,
         source: None,
     };
+    let mut lines = logs.take();
+    assert_eq!(lines.pop().unwrap().message, "Stopped: crashed");
     assert_eq!(
-        logs.take(),
+        lines,
         [
             entry(None),
             entry(Some(Timestamp(42))),

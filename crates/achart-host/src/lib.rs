@@ -96,6 +96,7 @@ mod settings_form;
 mod settings_stack;
 mod shell_role;
 mod socket;
+mod stop;
 mod storage;
 #[cfg(test)]
 mod test_runtime;
@@ -187,8 +188,9 @@ pub use series::{
 };
 pub use service_registry::{Dependent, NeedProblem, Provider, UnmetNeed};
 pub use services::{
-    HistoryPage, HostServices, LogLine, LogSource, Logs, MAX_HOST_CALL_BYTES, MAX_LOG_BYTES,
-    MAX_LOG_LINES, MAX_MEASURED_BYTES, MAX_SUBSCRIPTIONS_PER_NODE, NumberedLine,
+    HistoryPage, HostServices, LogAuthor, LogClock, LogLine, LogSource, Logs, MAX_HOST_CALL_BYTES,
+    MAX_LOG_BYTES, MAX_LOG_LINES, MAX_MEASURED_BYTES, MAX_PLUGIN_LOG_BYTES, MAX_PLUGIN_LOG_LINES,
+    MAX_SUBSCRIPTIONS_PER_NODE, NumberedLine,
 };
 pub use settings_form::{
     FormEntry, FormSection, SettingsForm, TargetState, View, check_settings, check_settings_for,
@@ -206,6 +208,7 @@ pub use socket::{
     MAX_SOCKETS_PER_NODE, MAX_UNREAD_SOCKET_BYTES, MAX_UNREAD_SOCKET_EVENTS, SocketEvents,
     SocketId, SocketRequest, StreamEnded,
 };
+pub use stop::{StopReason, StopRecord, StopSlot, Stopped, Trial};
 pub use storage::{
     Completion, MAX_STORAGE_KEY_BYTES, MemoryStorage, ModuleDigest, PaletteStorage, StorageBackend,
     StorageCall,

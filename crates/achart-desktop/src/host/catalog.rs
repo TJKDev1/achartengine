@@ -8,11 +8,11 @@ use achart_core::{NodeError, Timestamp};
 use achart_host::catalog::SERVICE;
 use achart_host::manifest::Permission;
 use achart_host::{
-    Grants, HostServices, Limits, NetBackend, PluginCatalog, Runtime, StorageBackend,
+    Grants, HostServices, Limits, NetBackend, PluginCatalog, Runtime, StopSlot, StorageBackend,
 };
 use achart_host_wasmtime::WasmtimePlugin;
 
-use super::{FUEL_PER_REQUEST, Host, MEMORY_BYTES, YourDefaults};
+use super::{FUEL_PER_REQUEST, Host, MEMORY_BYTES, YourDefaults, note_start};
 use crate::DesktopError;
 use crate::net::Network;
 use crate::storage::FileStorage;
@@ -163,6 +163,8 @@ impl Host {
             match open.catalog.update(now) {
                 Ok(()) => true,
                 Err(error) => {
+                    let record = open.catalog.link().stop_record();
+                    record.keep(StopSlot::Catalog);
                     failed.push(CatalogFailed {
                         plugin: plugin.clone(),
                         error,
@@ -200,15 +202,18 @@ impl Host {
             memory_bytes: MEMORY_BYTES,
             deadline_ticks: None,
         };
-        let instance = self.runtime.instantiate(&loaded.module, limits, services)?;
+        let record = link.stop_record().clone();
         let seed = self.catalog_seeds.next_u64();
-        Ok(PluginCatalog::open(
-            instance,
-            settings,
-            FUEL_PER_REQUEST,
-            seed,
-            link,
-        )?)
+        note_start(&record, StopSlot::Catalog, || {
+            let instance = self.runtime.instantiate(&loaded.module, limits, services)?;
+            Ok(PluginCatalog::open(
+                instance,
+                settings,
+                FUEL_PER_REQUEST,
+                seed,
+                link,
+            )?)
+        })
     }
 }
 

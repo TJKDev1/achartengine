@@ -9,7 +9,10 @@ use alloc::vec::Vec;
 
 use super::PluginTool;
 use crate::test_runtime::{RefuseHostCalls, TestPlugin, TestRuntime};
-use crate::{Grants, HostServices, Limits, LogLine, Logs, NodeLink, Plugin, PluginNode, Runtime};
+use crate::{
+    Grants, HostServices, Limits, LogAuthor, LogLine, Logs, NodeLink, Plugin, PluginNode, Runtime,
+    StopReason, StopRecord,
+};
 
 /// Fuel for each call. The test plugin starts with 100, and a call costs three: `alloc`, `call`
 /// and `free`.
@@ -147,13 +150,15 @@ fn the_plugins_error_comes_back_and_leaves_the_tool_working() {
 #[test]
 fn a_failed_call_breaks_the_tool_for_good() {
     // The test plugin traps once its responses run out.
-    let tool = tool_answering(&[], FUEL);
+    let record = StopRecord::default();
+    let tool = tool_answering(&[], FUEL).with_stop_record(record.clone());
     let trap = failed("plugin trapped: no response left");
     assert_eq!(
         tool.draw(&[], &frame(), Look::Plain),
         Err(trap.clone()),
         "the trap"
     );
+    assert_eq!(record.stopped().unwrap().reason, StopReason::Crashed);
     tool.plugin.borrow_mut().responses =
         [Response::Drawn(Drawn::default()).encode().unwrap()].into();
     assert_eq!(
@@ -314,6 +319,9 @@ fn tool_calls_log_without_a_step() {
             level: LogLevel::Info,
             message: message.into(),
             step: None,
+            written_at: None,
+            author: LogAuthor::Plugin,
+            trial: None,
             source: None,
         })
         .collect();

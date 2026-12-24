@@ -591,7 +591,8 @@ pub(super) struct LateViews {
 }
 
 impl LateViews {
-    /// Notes a View the watch ticked `ticks` times during, which the host stopped if `hung`.
+    /// Notes a View the watch ticked `ticks` times during, which the host stopped if `hung`. The
+    /// instance logs the stop itself, and this adds what ran too long.
     ///
     /// It logs the 1st, 2nd, 4th, 8th late View and so on, so a plugin that is late on every
     /// frame doesn't push everything else out of the log.
@@ -599,8 +600,8 @@ impl LateViews {
         if hung {
             let limit = VIEW_TICK.as_millis() * u128::from(HUNG_VIEW_TICKS);
             logs.write(
-                LogLevel::Error,
-                &format!("the host stopped the plugin: a View ran past its deadline of {limit} ms"),
+                LogLevel::Warn,
+                &format!("a View ran past its deadline of {limit} ms"),
             );
         } else if ticks > 0 {
             self.count += 1;
