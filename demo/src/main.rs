@@ -780,6 +780,7 @@ impl Demo {
                 },
                 ShellEffect::SymbolChanged(_)
                 | ShellEffect::TimeframeChanged { .. }
+                | ShellEffect::SetTimeframe { .. }
                 | ShellEffect::PanelOpened { .. }
                 | ShellEffect::PanelClosed { .. }
                 | ShellEffect::PluginManager

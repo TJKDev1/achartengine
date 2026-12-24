@@ -1335,6 +1335,7 @@ fn report_logs_the_last_views_zone_and_readouts() {
     view.charts[0].source = Some(achart_sdk::shell::ChartSource {
         name: "Kraken".into(),
         connection: Some(achart_sdk::host::source::ConnectionState::Reconnecting),
+        timeframes: vec!["1h".into()],
     });
     let _viewed = shells.both(&ShellRequest::View(view));
     let _cleared = shells.host.logs.take();

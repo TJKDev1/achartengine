@@ -21,6 +21,10 @@ use crate::host::Host;
 use crate::host::factory::{keep_links, node_error};
 use crate::host::wires::{candidates, same_kind};
 
+mod timeframe;
+
+pub use timeframe::TimeframeOutcome;
+
 /// An entry of a source's catalog to open on a chart, and what goes with it (ADR 0067).
 #[derive(Clone, Debug)]
 pub struct OpenEntry<'a> {
@@ -87,7 +91,7 @@ pub struct OpenedEntry {
 }
 
 /// Why the host couldn't open an entry. It then made no edit.
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum EntryError {
     /// The entry's values don't fit the plugin's settings schema, so the app shows the entry as
     /// one it can't open, with this.
@@ -218,7 +222,8 @@ impl Host {
     /// directly or through other nodes, the source passes to the first such chart (#958). The entry
     /// then opens on a copy of the source, which `open.chart` and `open.linked` draw from then on,
     /// and `OpenedEntry::node` is the copy, or the node that replaced it. So does an entry that
-    /// opens on a source of another chart, which keeps it.
+    /// opens on a source of another chart, which keeps it. A source that nothing owns, and that no
+    /// chart but those draws, passes to `open.chart`.
     ///
     /// The chart's viewport is view state, and stays out of it (ADR 0066). If the graph refuses
     /// an edit partway, the host abandons the group, taking back the edits it made
@@ -240,13 +245,8 @@ impl Host {
         let mut moving = vec![open.chart];
         moving.extend(open.linked);
         match open.source {
-            Some(source)
-                if self.graph.owner(source) != Some(Owner::Chart(open.chart))
-                    || self.is_drawn_elsewhere(source, &moving) =>
-            {
-                self.open_apart((open, source), &moving, values, charts)
-            }
-            Some(_) | None => self.open_on_source(open, values, charts),
+            Some(source) => self.open_apart((open, source), &moving, values, charts),
+            None => self.open_on_source(open, values, charts),
         }
     }
 
@@ -263,8 +263,9 @@ impl Host {
         Ok((values, self.chart_edits(open)?))
     }
 
-    /// Opens the entry on a copy of `source`, `open`'s source, for the charts in `moving`, since
-    /// another chart owns or draws the source too, all in one undo group.
+    /// Opens the entry on `source`, `open`'s source, for the charts in `moving`, all in one undo
+    /// group. If another chart owns or draws the source, it opens on a copy; if nothing owns it, it
+    /// passes to `open`'s chart first.
     fn open_apart(
         &mut self,
         (open, source): (&OpenEntry<'_>, NodeId),
@@ -281,7 +282,7 @@ impl Host {
         }
         self.graph.begin_group();
         let opened = self
-            .split_source(source, open.chart, moving)
+            .source_apart(source, open.chart, moving)
             .map_err(EntryError::Stack)
             .and_then(|(copy, dropped)| {
                 let open = OpenEntry {

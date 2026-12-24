@@ -189,7 +189,9 @@ opens on and the charts linked to it, and nobody asked the others to change. So 
 owns or still draws the source, the entry opens on a copy of it. The source stays with that chart,
 or passes to it. What only the opened and linked charts draw reads the copy. An indicator that the
 others draw as well gets a copy too, with its own layers, and a series placed on both sides becomes
-two. It is all in the entry's undo group.
+two. It is all in the entry's undo group. A source that nothing owns, and that only the opened and
+linked charts draw, passes to the opened chart, since a copy would leave it running for nobody
+(#1050).
 
 `Entry::node_settings` gives the values for the node's own layer: the entry's settings, with
 the chosen timeframe's over them, or the first timeframe's if the user chose none. The resolver

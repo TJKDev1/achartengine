@@ -440,6 +440,7 @@ fn a_chart_names_its_source_and_how_it_is_connected() {
         Some(ChartSource {
             name: "Test exchange".into(),
             connection: Some(connection),
+            timeframes: Vec::new(),
         })
     };
     assert_eq!(
@@ -490,6 +491,7 @@ fn a_charts_source_is_the_node_above_its_transforms() {
         Some(ChartSource {
             name: "Test exchange".into(),
             connection: Some(ConnectionState::Connecting),
+            timeframes: Vec::new(),
         }),
         "the SMA reads the exchange"
     );

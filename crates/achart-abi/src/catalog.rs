@@ -312,6 +312,29 @@ impl Timeframe {
         };
         alloc::format!("{}{unit}", self.count)
     }
+
+    /// The count and unit of `name`, a timeframe as a chart names it
+    /// ([`chart_timeframe`](Self::chart_timeframe)), or `None` if it isn't one.
+    #[must_use]
+    pub fn read_chart_timeframe(name: &str) -> Option<(u32, TimeUnit)> {
+        let (at, unit) = name.char_indices().next_back()?;
+        let unit = match unit {
+            't' => TimeUnit::Ticks,
+            's' => TimeUnit::Seconds,
+            'm' => TimeUnit::Minutes,
+            'h' => TimeUnit::Hours,
+            'd' => TimeUnit::Days,
+            'w' => TimeUnit::Weeks,
+            'M' => TimeUnit::Months,
+            _ => return None,
+        };
+        let count = name.get(..at)?;
+        // `parse` takes a `+` and leading zeros, which would give one timeframe two names.
+        if !count.starts_with(|first| matches!(first, '1'..='9')) {
+            return None;
+        }
+        Some((count.parse().ok()?, unit))
+    }
 }
 
 /// The unit of a [`Timeframe`].

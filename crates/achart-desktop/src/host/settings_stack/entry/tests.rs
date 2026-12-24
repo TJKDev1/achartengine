@@ -798,3 +798,4 @@ fn open_entry_accepts_own_plugin_tokens_and_refuses_foreign_tokens() {
 
 /// Opening an entry on, or closing, a chart whose source another chart draws too (#958).
 mod shared;
+mod timeframe;

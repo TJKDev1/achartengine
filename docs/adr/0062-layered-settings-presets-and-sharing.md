@@ -199,7 +199,7 @@ view state alone stays outside the history.
 - **Charts.** The graph keeps each chart's id, its symbol, its timeframe and the window it is in.
   Adding and removing a chart, setting its symbol or timeframe and moving it to another window
   are host edits with inverses, journaled, undone and saved, like drawings. A symbol and a
-  timeframe are strings the engine doesn't read, such as `BTCUSDT` and `1h`; a window is an id
+  timeframe are strings the graph doesn't read, such as `BTCUSDT` and `1h`; a window is an id
   the host gives. Chart ids are unique across windows and never reused: the graph hands them out
   counting up, and reserves every id its history names, as ADR 0045 does for drawings.
   `ChartId` moves from `achart-view` to `achart-core`, and the view re-exports it.

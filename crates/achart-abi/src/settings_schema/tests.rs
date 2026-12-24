@@ -1,6 +1,7 @@
 use achart_core::ColumnType;
 use achart_draw::theme::{DashToken, Layer, Theme, Token, Value};
 use alloc::boxed::Box;
+use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
@@ -8,10 +9,10 @@ use rmp::encode;
 
 use super::declare::write_static;
 use super::{
-    Choice, FieldKind, GroupRole, Importance, InvalidSetting, InvalidSettings, LineStyle,
-    MAX_FIELDS, MAX_LABEL, MAX_OPTIONS, Problem, SettingsSchema, StaticChoice, StaticField,
-    StaticGroup, StaticSettingsSchema, StyleGroups, ToSchema, check_static, colour_rgba,
-    encode_static, line_style_shown, static_len,
+    Choice, Field, FieldKind, Group, GroupRole, Importance, InvalidSetting, InvalidSettings,
+    LineStyle, MAX_FIELDS, MAX_LABEL, MAX_OPTIONS, Problem, SettingsSchema, StaticChoice,
+    StaticField, StaticGroup, StaticSettingsSchema, StyleGroups, TIMEFRAME_ALIAS, ToSchema,
+    check_static, colour_rgba, encode_static, line_style_shown, static_len,
 };
 use crate::{DecodeError, Setting, Settings};
 
@@ -1114,4 +1115,78 @@ fn a_value_without_a_pattern_shows_no_line_style() {
     for value in ["{dash.series-9}", "{plugin/acme.plug/dash}", "wavy", ""] {
         assert_eq!(line_style_shown(value, &theme), None, "{value:?}");
     }
+}
+
+/// A schema of groups of the role with their fields: each a choice of `values` with `alias`.
+fn choices(fields: &[(GroupRole, &str, &[&str])]) -> SettingsSchema {
+    let group = |(at, &(role, alias, values)): (usize, &(GroupRole, &str, &[&str]))| Group {
+        label: "Market".into(),
+        role,
+        fields: vec![Field {
+            name: format!("choice{at}"),
+            label: "Choice".into(),
+            kind: FieldKind::Choice {
+                default: values[0].into(),
+                options: values
+                    .iter()
+                    .map(|&value| Choice {
+                        value: value.into(),
+                        label: value.into(),
+                    })
+                    .collect(),
+            },
+            importance: Importance::Primary,
+            help: String::new(),
+            when: None,
+            local: false,
+            aliases: vec!["bars".into(), alias.into()],
+            keywords: Vec::new(),
+        }],
+    };
+    SettingsSchema {
+        groups: fields.iter().enumerate().map(group).collect(),
+        ..SettingsSchema::default()
+    }
+}
+
+#[test]
+fn a_source_marks_its_timeframe_with_an_alias_on_one_choice_of_timeframes() {
+    let inputs = GroupRole::Inputs;
+    let marked = choices(&[
+        (inputs, "market", &["spot", "perp"]),
+        (inputs, TIMEFRAME_ALIAS, &["1m", "4h"]),
+    ]);
+    let name = marked.timeframe_field().map(|field| field.name.as_str());
+    assert_eq!(name, Some("choice1"));
+    assert!(marked.timeframes().eq(["1m", "4h"]));
+
+    let intervals: &[&str] = &["1m", "4h"];
+    for (schema, what) in [
+        (SettingsSchema::default(), "no settings"),
+        (choices(&[(inputs, "interval", intervals)]), "another alias"),
+        (
+            choices(&[(inputs, TIMEFRAME_ALIAS, &["1m", "60"])]),
+            "a value of the source's own",
+        ),
+        (
+            choices(&[(GroupRole::Style, TIMEFRAME_ALIAS, intervals)]),
+            "a style",
+        ),
+        (
+            choices(&[
+                (inputs, TIMEFRAME_ALIAS, intervals),
+                (inputs, TIMEFRAME_ALIAS, intervals),
+            ]),
+            "two of them",
+        ),
+    ] {
+        assert_eq!(schema.timeframe_field(), None, "{what}");
+        assert_eq!(schema.timeframes().count(), 0, "{what}");
+    }
+
+    let mut text = marked;
+    text.groups[1].fields[0].kind = FieldKind::Text {
+        default: "4h".into(),
+    };
+    assert_eq!(text.timeframe_field(), None, "not a choice");
 }

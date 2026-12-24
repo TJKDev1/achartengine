@@ -3,7 +3,7 @@ use achart_core::{AxisId, Graph, LayerScope, PaneId, Placement, SavedGraph, Sett
 use super::*;
 
 /// Adds a series that reads `node` on `charts`, owned by the first.
-fn draw(host: &mut Host, node: NodeId, charts: &[ChartId]) -> SeriesId {
+pub(super) fn draw(host: &mut Host, node: NodeId, charts: &[ChartId]) -> SeriesId {
     let placements = charts.iter().map(|&chart| on(chart)).collect();
     let series = Series {
         kind: "chart.line".into(),
@@ -24,13 +24,19 @@ fn on(chart: ChartId) -> Placement {
     }
 }
 
-fn add(host: &mut Host, plugin: &str, chart: ChartId) -> NodeId {
+pub(super) fn add(host: &mut Host, plugin: &str, chart: ChartId) -> NodeId {
     host.add_resolved(plugin, Some(Owner::Chart(chart)), YourDefaults::none())
         .unwrap()
 }
 
 /// An SMA of `column` of `from`, owned by `chart`.
-fn sma(host: &mut Host, chart: ChartId, from: NodeId, column: &str, period: i64) -> NodeId {
+pub(super) fn sma(
+    host: &mut Host,
+    chart: ChartId,
+    from: NodeId,
+    column: &str,
+    period: i64,
+) -> NodeId {
     let node = add(host, SMA, chart);
     let own = LayerTarget {
         plugin: SMA.into(),
@@ -47,15 +53,15 @@ fn sma(host: &mut Host, chart: ChartId, from: NodeId, column: &str, period: i64)
 }
 
 /// The node that series `id` reads.
-fn read_by(host: &Host, id: SeriesId) -> NodeId {
+pub(super) fn read_by(host: &Host, id: SeriesId) -> NodeId {
     host.graph().series(id).unwrap().inputs[0].node
 }
 
-fn owner(host: &Host, node: NodeId) -> Option<Owner> {
+pub(super) fn owner(host: &Host, node: NodeId) -> Option<Owner> {
     host.graph().owner(node)
 }
 
-fn fed_by(host: &Host, node: NodeId) -> Vec<NodeId> {
+pub(super) fn fed_by(host: &Host, node: NodeId) -> Vec<NodeId> {
     let wires = host.graph().connections(node).into_iter();
     wires
         .filter(|wire| wire.to.node == node)
@@ -64,7 +70,7 @@ fn fed_by(host: &Host, node: NodeId) -> Vec<NodeId> {
 }
 
 /// Asserts that the host's graph holds what `before` did, apart from the history.
-fn assert_as_before(host: &Host, before: &SavedGraph) {
+pub(super) fn assert_as_before(host: &Host, before: &SavedGraph) {
     let now = SavedGraph {
         history: before.history.clone(),
         ..host.graph().save()
@@ -461,6 +467,31 @@ fn nodes_without_an_owner_follow_only_the_chart_that_draws_them() {
     let opened = host.open_entry(&open(&eth, first, Some(walk))).unwrap();
     assert_eq!(fed_by(&host, drawn), [opened.node]);
     assert_eq!(fed_by(&host, unseen), [walk]);
+}
+
+#[test]
+fn an_entry_on_a_source_that_nothing_owns_gives_it_to_the_chart() {
+    let (mut host, first, second) = charted("entry-unowned");
+    let source = host
+        .add_resolved(CATALOG, None, YourDefaults::none())
+        .unwrap();
+    let ours = draw(&mut host, source, &[first]);
+    let before = host.graph().save();
+    let eth = entry("SYM042");
+    let opened = host.open_entry(&open(&eth, first, Some(source))).unwrap();
+    assert_eq!(opened.node, source, "no copy, which would leave it running");
+    assert_eq!(read_by(&host, ours), source);
+    assert_eq!(owner(&host, source), Some(Owner::Chart(first)));
+    assert_eq!(
+        settings_of(&host, source).get("symbol"),
+        Some(&"SYM042".into())
+    );
+    undo(&mut host);
+    assert_as_before(&host, &before);
+
+    draw(&mut host, source, &[second]);
+    let opened = host.open_entry(&open(&eth, first, Some(source))).unwrap();
+    assert_ne!(opened.node, source, "the second chart draws it too");
 }
 
 #[test]
