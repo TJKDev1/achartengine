@@ -3,21 +3,25 @@
 //!
 //! When it's built it reports [`ConnectionState::Connecting`]. Each update outputs one bar at
 //! the update's time, whose close counts the updates from 100, and the first update reports
-//! [`ConnectionState::Connected`]. Its display name is `Test exchange`. It has no settings and
-//! no inputs, so it updates only when it's woken.
+//! [`ConnectionState::Connected`]. Its display name is `Test exchange`. It has no inputs, so it
+//! updates only when it's woken.
+//!
+//! With the setting `flaky` it reports nothing when it's built, and its second update reports
+//! [`ConnectionState::Reconnecting`].
 
-use achart_sdk::Settings;
 use achart_sdk::core::{
     Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Input, Node, NodeError,
     Schema, Timestamp,
 };
 use achart_sdk::host::source::{self, ConnectionState};
+use achart_sdk::{Setting, Settings};
 
 /// The feed, with the bars it made so far, which an update that starts over sends again.
 #[derive(Debug, Default)]
 struct Exchange {
     times: Vec<Timestamp>,
     closes: Vec<f64>,
+    flaky: bool,
 }
 
 impl Node for Exchange {
@@ -38,8 +42,10 @@ impl Node for Exchange {
         context: &mut Context<'_>,
         _inputs: &[Input<'_>],
     ) -> Result<Vec<Vec<Change>>, NodeError> {
-        if self.times.is_empty() {
-            report(ConnectionState::Connected)?;
+        match self.times.len() {
+            0 => report(ConnectionState::Connected)?,
+            1 if self.flaky => report(ConnectionState::Reconnecting)?,
+            _ => {}
         }
         let close = 100.0 + f64::from(u32::try_from(self.closes.len()).unwrap_or(u32::MAX));
         self.times.push(context.now());
@@ -74,10 +80,16 @@ fn report(state: ConnectionState) -> Result<(), NodeError> {
     })
 }
 
-/// Builds the feed and reports `Connecting`.
-fn exchange(_settings: &Settings) -> Result<Exchange, String> {
-    report(ConnectionState::Connecting).map_err(|error| error.message)?;
-    Ok(Exchange::default())
+/// Builds the feed and reports `Connecting`, unless it is flaky.
+fn exchange(settings: &Settings) -> Result<Exchange, String> {
+    let flaky = matches!(settings.get("flaky"), Some(Setting::Bool(true)));
+    if !flaky {
+        report(ConnectionState::Connecting).map_err(|error| error.message)?;
+    }
+    Ok(Exchange {
+        flaky,
+        ..Exchange::default()
+    })
 }
 
 achart_sdk::compute_plugin!(

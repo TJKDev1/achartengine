@@ -1,8 +1,8 @@
-//! Where a chart's data comes from, as the shell's View names it, and the timeframes it offers
-//! (ADR 0064).
+//! Where a chart's data comes from, as the shell's View names it, the timeframes it offers and how
+//! a source is connected (ADR 0064).
 
 use achart_abi::shell::ChartSource;
-use achart_abi::{Settings, SettingsCodec as _};
+use achart_abi::{ConnectionState, Settings, SettingsCodec as _};
 use achart_core::{ChartId, Edge, NodeId, PaneId};
 use achart_host::settings_schema::{Field, SettingsSchema};
 
@@ -10,6 +10,24 @@ use super::Host;
 use super::legend_title::applies;
 
 impl Host {
+    /// How `node` is connected to where its data comes from, as its plugin last reported it with
+    /// [`HostRequest::ConnectionState`](achart_abi::HostRequest::ConnectionState). It can be any
+    /// node, whether or not a chart shows it.
+    ///
+    /// `None` if the node isn't there or isn't running, or if its plugin hasn't reported since the
+    /// node was built, as one that is no source never does. So `None` says nothing about a
+    /// connection, and isn't the same as [`Offline`](ConnectionState::Offline).
+    ///
+    /// The host doesn't check the report. A source can say that it is
+    /// [`Connected`](ConnectionState::Connected) while no price comes, and one whose plugin
+    /// [stopped](achart_host::Logs::stopped) keeps its last report. An app that needs a price that
+    /// is up to date looks at the price's time too.
+    #[must_use]
+    pub fn connection_state(&self, node: NodeId) -> Option<ConnectionState> {
+        let linked = self.links.get(&node)?;
+        linked.is_alive().then(|| linked.link.connection())?
+    }
+
     /// The source node of the series in pane `pane` of `chart` that the readout reads: the first
     /// whose legend has a value, as `ChartView::readout` picks it, or the first of the pane
     /// before any has bound. The source is the node the series' main input reads, followed up
@@ -33,7 +51,7 @@ impl Host {
     /// What the View says of [`source_node`](Self::source_node).
     ///
     /// The name is its plugin's display name, or the node's kind when the plugin isn't loaded,
-    /// and the connection is the node's latest report (ADR 0064).
+    /// and the connection is its [`connection_state`](Self::connection_state).
     pub(crate) fn chart_source(&self, chart: ChartId, pane: PaneId) -> Option<ChartSource> {
         let node = self.source_node(chart, pane)?;
         let kind = &self.graph.description(node)?.kind;
@@ -41,14 +59,9 @@ impl Host {
             .plugins
             .get(kind)
             .map_or(kind.as_str(), |loaded| loaded.manifest.display_name());
-        let connection = self
-            .links
-            .get(&node)
-            .filter(|linked| linked.is_alive())
-            .and_then(|linked| linked.link.connection());
         Some(ChartSource {
             name: name.to_owned(),
-            connection,
+            connection: self.connection_state(node),
             timeframes: self
                 .timed_schema(node)
                 .into_iter()
@@ -94,3 +107,6 @@ impl Host {
         node
     }
 }
+
+#[cfg(test)]
+mod tests;
