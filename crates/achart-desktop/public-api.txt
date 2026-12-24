@@ -661,6 +661,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::FormEdit
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::FormEdit
 #[non_exhaustive] pub enum achart_desktop::HandOrder
 pub achart_desktop::HandOrder::Cancel(achart_abi::orders::OrderName)
+pub achart_desktop::HandOrder::Close
 pub achart_desktop::HandOrder::Place(achart_abi::orders::NewOrder)
 pub achart_desktop::HandOrder::Replace
 pub achart_desktop::HandOrder::Replace::order: achart_abi::orders::OrderName
@@ -694,7 +695,9 @@ pub achart_desktop::HandOrderError::NoSuchBroker
 pub achart_desktop::HandOrderError::NotANumber
 pub achart_desktop::HandOrderError::NotConnected
 pub achart_desktop::HandOrderError::NotReady
+pub achart_desktop::HandOrderError::NothingHeld
 pub achart_desktop::HandOrderError::OtherColumns
+pub achart_desktop::HandOrderError::PositionUnsure
 pub achart_desktop::HandOrderError::ReplacesStop
 pub achart_desktop::HandOrderError::StopLossOnClosing
 pub achart_desktop::HandOrderError::StrategyOrder
@@ -3212,7 +3215,9 @@ impl achart_desktop::Host
 pub fn achart_desktop::Host::broker_ports(&self, achart_core::graph::NodeId) -> core::result::Result<achart_desktop::BrokerPorts, achart_desktop::HandOrderError>
 pub fn achart_desktop::Host::connect_hand_orders(&mut self, achart_core::graph::NodeId) -> core::result::Result<achart_core::graph::NodeId, achart_desktop::HandOrderError>
 pub fn achart_desktop::Host::hand_order_state(&self, achart_desktop::HandOrderRequest) -> core::option::Option<achart_desktop::HandOrderState>
+pub fn achart_desktop::Host::has_unknown_hand_order(&self, achart_core::graph::NodeId) -> bool
 pub fn achart_desktop::Host::order_by_hand(&mut self, achart_core::graph::NodeId, achart_desktop::HandOrder) -> core::result::Result<achart_desktop::HandOrderRequest, achart_desktop::HandOrderError>
+pub fn achart_desktop::Host::remove_stop(&mut self, achart_core::graph::NodeId, achart_abi::orders::OrderName) -> core::result::Result<achart_desktop::HandOrderRequest, achart_desktop::HandOrderError>
 pub fn achart_desktop::Host::withdraw_hand_order(&mut self, achart_desktop::HandOrderRequest) -> bool
 impl achart_desktop::Host
 pub fn achart_desktop::Host::catalog_refused_permissions(&self, &str) -> alloc::vec::Vec<achart_abi::manifest::Permission>

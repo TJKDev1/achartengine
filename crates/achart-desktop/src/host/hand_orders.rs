@@ -64,6 +64,10 @@ pub enum HandOrder {
     /// closing order that rests, with the reason `flat` in its answers. Those are the orders of
     /// [`open_orders`](BrokerPorts::open_orders) with `closes` set, so an app that asks the user
     /// first can name them.
+    ///
+    /// An order whose outcome is [`Unknown`](HandOrderState::Unknown) doesn't hold it up, and the
+    /// broker never sells more than it holds. Tell the user of one, though:
+    /// [`Host::has_unknown_hand_order`] says whether there is any.
     Close,
 }
 
@@ -562,12 +566,13 @@ impl Host {
     ///   [`HandOrderError::TargetOnClosing`].
     /// - The order to replace or cancel: [`HandOrderError::UnknownOrder`] if it has ended or never
     ///   was, and [`HandOrderError::StrategyOrder`] to replace a strategy's.
-    /// - A stop: for now it can neither be cancelled by hand nor replaced by an order that isn't
-    ///   one ([`HandOrderError::CancelsStop`], [`HandOrderError::ReplacesStop`]), since the host
-    ///   has to ask the user first and can't yet (#1019). An order counts as one if it has a stop
-    ///   price and closes, or trades against the position or an order that may fill first: an
-    ///   earlier one that waits or has no answer yet, or a listed one at the market. A cancel right
-    ///   after a replacement is refused if either order is a stop.
+    /// - A close: [`HandOrderError::NothingHeld`] and [`HandOrderError::PositionUnsure`].
+    /// - A stop: this neither cancels one nor replaces it by an order that isn't one
+    ///   ([`HandOrderError::CancelsStop`], [`HandOrderError::ReplacesStop`]), since the user has to
+    ///   be asked first. After that, [`remove_stop`](Self::remove_stop) cancels it. An order counts
+    ///   as one if it has a stop price and closes, or trades against the position or an order that
+    ///   may fill first: an earlier one that waits or has no answer yet, or a listed one at the
+    ///   market. A cancel right after a replacement is refused if either order is a stop.
     pub fn order_by_hand(
         &mut self,
         broker: NodeId,
@@ -600,9 +605,9 @@ impl Host {
         self.request_by_hand(broker, HandOrder::Cancel(stop), Stops::Remove)
     }
 
-    /// Asks `broker` for `order` as [`order_by_hand`](Self::order_by_hand) says, and does with a stop
-    /// what `stops` says.
-    pub(super) fn request_by_hand(
+    /// Asks `broker` for `order` as [`order_by_hand`](Self::order_by_hand) says, and does with a
+    /// stop what `stops` says.
+    fn request_by_hand(
         &mut self,
         broker: NodeId,
         order: HandOrder,
@@ -686,6 +691,24 @@ impl Host {
     #[must_use]
     pub fn hand_order_state(&self, request: HandOrderRequest) -> Option<HandOrderState> {
         Some(self.hand_orders.requests.get(&request)?.state)
+    }
+
+    /// Whether an order by hand went out to `broker` as it is set up now, and nobody knows what
+    /// became of it ([`HandOrderState::Unknown`]). What the broker says it holds may then be about
+    /// to change, so say so where the user closes a position. A cancel changes nothing that is
+    /// held and doesn't count.
+    ///
+    /// It stays `true` until the broker mentions the order or the host forgets the request, as
+    /// [`hand_order_state`](Self::hand_order_state) says.
+    #[must_use]
+    pub fn has_unknown_hand_order(&self, broker: NodeId) -> bool {
+        let now = self.graph.description(broker);
+        self.hand_orders.requests.values().any(|request| {
+            request.broker == Some(broker)
+                && matches!(request.state, HandOrderState::Unknown(_))
+                && !matches!(request.order, HandOrder::Cancel(_))
+                && now == Some(&request.origin.broker)
+        })
     }
 
     /// The ports of `broker` for orders placed by hand, to read its answers and the orders that

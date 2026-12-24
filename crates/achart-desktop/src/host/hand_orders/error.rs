@@ -39,8 +39,8 @@ pub enum HandOrderError {
     /// The order protects the position, so the user has to be asked before it is cancelled:
     /// [`Host::remove_stop`](crate::Host::remove_stop).
     CancelsStop,
-    /// The order protects the position and the one to take its place wouldn't, so the host has to
-    /// ask the user first.
+    /// The order protects the position and the one to take its place wouldn't, so the user has to
+    /// be asked first.
     ReplacesStop,
     /// The account holds nothing, so there is nothing to close.
     NothingHeld,

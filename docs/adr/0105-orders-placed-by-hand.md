@@ -305,10 +305,12 @@ leaves the old order.
 A cancel that waits still goes out if the answer to its order was lost meanwhile. The host then
 judges by what it sent itself whether the order is a stop.
 
-**Stops, until the question exists.** The host has to ask before it removes a stop
-([below](#cancelling-changing-and-closing)). Until it can (#1019), it refuses to cancel one, and to
+**What counts as a stop.** A stop is removed only once the user has said so
+([below](#cancelling-changing-and-closing)). Until then the host refuses to cancel one, and to
 replace one with an order that isn't one. It checks when the user asks and again right before it
-writes the row. A resting order counts as a stop if it has a stop price and one of these holds:
+writes the row. The app asks the user, with a question that its own code draws, and then calls a
+function of its own for a yes. A resting order counts as a stop if it has a stop price and one of
+these holds:
 
 - it has `closes` set, whatever the account holds;
 - it trades against the position;
@@ -326,6 +328,15 @@ One case stays open. An order with a price of its own, or one a strategy sends j
 in the very step that brings the cancel, and the host learns of it only afterwards. Then an order
 with a stop price that isn't marked with `closes` can be cancelled although it has just begun to
 protect a position.
+
+**Closing.** The host takes the side and the size from what the broker holds in the step in which
+the order goes out, not from when the user asked. It refuses to close if nothing is held. It also
+refuses while it can't be sure how much there is: the broker doesn't say, or an order by hand from
+before waits or has no answer yet, or the broker lists an order at the market that hasn't filled. An
+unknown order doesn't hold it up, for the reason above, and a closing order never sells more than is
+held. The app hears that there is one, so it can tell the user. The close sells what a stop or a
+target claims too, and once nothing is held, the broker ends every closing order that rests, as
+`flat`.
 
 **What the host refuses besides.** Numbers that aren't finite, a size of 0, a price on the wrong
 side, and a stop-loss on the wrong side of the target, also for an order at the market, which has no

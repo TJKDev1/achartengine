@@ -1418,29 +1418,17 @@ fn a_close_sells_what_is_held_when_it_goes_out() {
 }
 
 #[test]
-fn a_close_takes_the_size_of_the_step_that_sends_it() {
+fn a_close_goes_by_what_is_held_when_it_goes_out_and_not_when_the_user_asked() {
     let mut desk = Desk::new("hand-close-later", "paper");
-    let description = NodeDescription {
-        kind: "strategy".into(),
-        ..bars_description()
-    };
-    let graph = desk.host.graph_mut();
-    let strategy = graph.add_node(Box::new(Strategy { limit: None }), description);
-    let orders = desk.broker.input(1);
-    graph.connect(strategy.output(0), orders).unwrap();
-    desk.step();
-    desk.step();
     desk.sent(HandOrder::Place(MARKET));
     let close = desk.ask(HandOrder::Close).unwrap();
-    // The broker is busy for a step, in which the strategy buys one more.
-    desk.host.graph_mut().wake(strategy);
-    let node = desk.host.connect_hand_orders(desk.broker).unwrap();
-    desk.host.restart(node).unwrap();
+    // A new instance of the broker, which holds nothing. The close waits while it starts.
+    desk.host.restart(desk.broker).unwrap();
     desk.step();
     assert_eq!(desk.state(close), HandOrderState::Waiting);
-    assert_eq!(desk.position().to_bits(), 2.0_f64.to_bits());
     desk.step();
-    assert!(matches!(desk.state(close), HandOrderState::Answered(_)));
+    let nothing = HandOrderError::NothingHeld;
+    assert_eq!(desk.state(close), HandOrderState::NotSent(nothing));
     assert_eq!(desk.position().to_bits(), 0.0_f64.to_bits());
 }
 
@@ -1465,6 +1453,60 @@ fn a_close_waits_for_no_order_whose_fill_isnt_known() {
     let mut desk = Desk::new("hand-close-slow", "slow");
     desk.sent(HandOrder::Place(MARKET));
     assert_eq!(desk.ask(HandOrder::Close), unsure, "one that hasn't filled");
+}
+
+#[test]
+fn a_close_beside_an_order_of_unknown_outcome_sells_what_is_held_and_no_more() {
+    // The broker takes the sale and says nothing of it, and then its bars are built anew.
+    let mut desk = Desk::new("hand-close-unknown", "mute");
+    desk.close.set(1000.0);
+    desk.sent(HandOrder::Place(NewOrder::market(2.0)));
+    desk.close.set(100.0);
+    desk.step();
+    let (sale, _) = desk.went_out(HandOrder::Place(NewOrder::market(-2.0)));
+    assert!(!desk.host.has_unknown_hand_order(desk.broker), "not yet");
+    desk.rebuild_bars(Vec::new());
+    desk.step();
+    assert!(matches!(desk.state(sale), HandOrderState::Unknown(_)));
+    assert!(desk.host.has_unknown_hand_order(desk.broker));
+    assert!(!desk.host.has_unknown_hand_order(desk.bars), "of that one");
+    let nothing = Err(HandOrderError::NothingHeld);
+    assert_eq!(desk.ask(HandOrder::Close), nothing, "it was sold");
+    desk.close.set(1000.0);
+    desk.step();
+    assert!(!desk.host.has_unknown_hand_order(desk.broker), "it spoke");
+
+    // The broker fails in the step that brings the sale, before it takes it.
+    let mut desk = Desk::new("hand-close-unknown-lost", "paper");
+    desk.sent(HandOrder::Place(NewOrder::market(2.0)));
+    desk.close.set(-1.0);
+    let sale = desk.ask(HandOrder::Place(NewOrder::market(-2.0))).unwrap();
+    desk.step();
+    desk.close.set(100.0);
+    desk.step();
+    assert!(matches!(desk.state(sale), HandOrderState::Unknown(_)));
+    assert!(desk.host.has_unknown_hand_order(desk.broker));
+    assert_eq!(desk.position().to_bits(), 2.0_f64.to_bits());
+    desk.sent(HandOrder::Close);
+    assert_eq!(desk.position().to_bits(), 0.0_f64.to_bits());
+    // Orders at the broker as it was set up before say nothing about it now.
+    let next = description("paper", "ETH");
+    desk.host.replace(desk.broker, next).unwrap();
+    assert!(!desk.host.has_unknown_hand_order(desk.broker));
+}
+
+#[test]
+fn a_cancel_of_unknown_outcome_is_no_unknown_order() {
+    let mut desk = Desk::new("hand-unknown-cancel", "mute");
+    desk.close.set(1000.0);
+    let order = desk.sent(HandOrder::Place(LIMIT));
+    desk.close.set(100.0);
+    desk.step();
+    let (cancel, _) = desk.went_out(HandOrder::Cancel(order));
+    desk.rebuild_bars(Vec::new());
+    desk.step();
+    assert_eq!(desk.state(cancel), HandOrderState::Unknown(order));
+    assert!(!desk.host.has_unknown_hand_order(desk.broker));
 }
 
 #[test]
