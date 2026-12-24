@@ -579,6 +579,10 @@ user turns it on. Nothing turns it off for a live order.
 
 ### Cancelling, changing and closing
 
+What this part says of a paper account that no open workspace uses, and of a second broker node with
+the same account, holds for plugins. The app's own is always there
+([ADR 0107](0107-one-account-for-all-markets.md)).
+
 | The user | What happens |
 |----------|--------------|
 | clicks the host's cancel control | The order is cancelled at once, a strategy's too. If it is a stop, or the broker can't tell, the host asks first. |

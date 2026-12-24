@@ -157,9 +157,10 @@ claims in every market until the outcome is clear.
 Claims are counted for each currency, whichever side of a market it is on. A stop in BTC/USD, a sale
 in BTC/EUR and a buy in ETH/BTC all count on the same BTC.
 
-**A sale at the market that waits** on paper lets every stop stand as it is. The stops give way as
-it fills, in the same write, and until then the coins that both claim count once. So if the sale
-never fills, no stop was ever smaller.
+**A sale at the market that waits** on paper lets every resting order stand as it is, stops, targets
+and others. They give way as it fills, in the same write. So if the sale never fills, no order was
+ever smaller. It takes what nothing claims first, and only then what others claim too, and `free` is
+what neither claims: with 0.10 held, a stop for 0.06 and a waiting sale of 0.06, it is 0.
 
 **If less is there than is claimed,** orders are cut in this order:
 
@@ -169,6 +170,9 @@ never fills, no stop was ever smaller.
 Within each, those of the market that sold go first, and then the newest. A strategy's sale never
 cuts an order of anybody else and takes nothing that others claim. That is the order of ADR 0105,
 for more than two origins and markets.
+
+**A strategy's closing orders are never for more than it has left to sell.** When somebody else sold
+some of that, they are cut in the same write. Otherwise its stop would sell the user's coins.
 
 ### Position, average and gain
 
@@ -186,9 +190,9 @@ there in this order:
 1. what was bought in the same market: by the user first and then by strategies, or for a strategy's
    sale only its own;
 2. what has no market;
-3. what was bought in other markets, in proportion to what each has left. What rounding leaves over
-   goes out one unit at a time, each from the market that then has the most, of equal ones from the
-   first by its id.
+3. what was bought in other markets, in proportion to what each has left, and in each the user's
+   before the strategies'. What rounding leaves over goes out one unit at a time, each from the
+   market that then has the most, of equal ones from the first by its id.
 
 - Coins that left through another market leave their own at their average. That market shows no gain
   and no loss for them, since nothing was paid back in its quote.
@@ -200,7 +204,7 @@ there in this order:
 | Output | Column | Meaning |
 |--------|--------|---------|
 | `positions` | `bought_here: f64` | How much of `position` was bought in this market |
-| `positions` | `bought_here_average: f64` | Its average cost. The open gain is `bought_here * (price - bought_here_average)` |
+| `positions` | `bought_here_average: f64` | Its average cost, over all origins. The open gain is `bought_here * (price - bought_here_average)` |
 | `positions` | `average: f64` | As in ADR 0105, and missing unless `bought_here` is the whole position. So a panel that doesn't know the two columns above shows no gain, and never a wrong one |
 | `positions` | `pnl: f64` | For this market in its quote: what was gained on coins bought and sold here, after fees, and the open gain |
 | `positions` | `cash`, `free_cash: f64` | The balance of this market's quote, as in `balances` |
@@ -234,8 +238,17 @@ step still fits.
 ADR 0049 counts an order's lifetime in bars, and those are the strategy's. The price feed has
 shorter ones. So a broker node has an optional input `bars` for the bars of its strategy, from which
 it takes nothing but their length: it turns "one bar" and `until` into the moment at which that bar
-ends. Without it, a strategy's order that isn't good until cancelled is refused as `invalid`. Orders
-by hand have a time already.
+ends.
+
+- **Only a limit or stop order that lives for bars needs it.** Without `bars` such an order is
+  refused as `invalid`. An order at the market, one that is good until cancelled, and a stop's
+  replacement that keeps the old lifetime go through. So a strategy can always sell.
+- For an order by hand, the bar is that of the chart it was placed on, and the app says how long
+  that is.
+- If the market has no bar in that time, as over a weekend, the order's last bar is the next one
+  that trades, as in ADR 0049.
+- The bars of the price feed are never longer than those of a strategy that trades there. An order
+  whose time ends inside a missed bar doesn't fill in it, since nobody knows which came first.
 
 ### Prices of a paper account
 
@@ -276,7 +289,7 @@ it are there. A source that doesn't tell of its gaps can't be traded.
 |---|---|
 | Rests | Fills at the missed bars, at their times and prices |
 | At the market, waiting, in a quiet market | Waits for the next price |
-| At the market, waiting, and its market is behind for more than ten seconds | Ends as `no-price`, a close too, before the first missed bar. It never fills at a missed bar, nor at the first price after the gap |
+| At the market, waiting, and its market is behind | Goes on waiting if that is over within ten seconds. Otherwise it ends as `no-price`, a close too, before the first missed bar, and fills neither at that nor at the first price after the gap |
 | New opening order | Waits until every market that shares a currency with it has caught up, and is refused as `late` after ten seconds |
 | New closing order, change or close | The same, but only for the markets that trade its base on either side. A stop that was reached in BTC/EUR yesterday may have sold the coins that somebody closes in BTC/USD now, and a buy in ETH/BTC may have spent them |
 | Cancel, Cancel all | Taken and saved at the press, also while the app is locked, by the rules of ADR 0106. What a missed bar filled before the press stays filled, and the answer says so: "Filled at 60,900 on Tuesday, before you cancelled". Nothing fills after it |
@@ -310,15 +323,21 @@ that bar began and not from the prices it saw itself. Otherwise a price from bef
 placed would fill it: a user starts the app at 14:00, places a sell limit, quits at 15:00 and comes
 back after 40 days, and the day's high is from 10:00. The bar of a cancel is handled as #1134 says.
 
-**Orders and presses are placed in time by the source's bars,** and never by the computer's clock,
-which may have been wrong.
+**When was an order placed, and when was a cancel pressed?** The source's bars say it, and not the
+computer's clock, which may be wrong.
+
+- An order that was accepted while its market was behind or left out counts only from the first new
+  price after the gap. No missed bar fills it.
+- A cancel pressed while the market is behind is saved with the computer's time and how far that was
+  off the source's when the two were last compared. When the bars come, that says which of them were
+  over before the press. If it isn't known, the order doesn't fill.
 
 **For what no bar reaches,** nothing fills and no price is made up. The account goes on with the
 oldest bar there is, whose open counts as a price after a gap. The user is told from when to when
 prices are missing.
 
 **The user is told once,** before the first new order, what filled meanwhile and which prices are
-missing. A fill counts as told when the app says that it was shown, so a crash in between doesn't
+missing. Either counts as told when the app says that it was shown, so a crash in between doesn't
 lose it.
 
 ### Broker nodes
@@ -330,13 +349,16 @@ every origin in `open_orders`, the answers to its own strategy in `fills`, and t
 
 - **Names.** Orders by hand get theirs from the account. A strategy's order has its origin: the
   workspace's random id and the node.
-- **A workspace that the account hasn't seen** starts with its strategies switched off (#1018). So
-  one from somebody else can't trade the user's money by being opened. The account keeps the switch
-  of each origin. After the update that brings the shared account, that concerns every workspace of
-  the user's own once, and the app says so.
+- **What the account hasn't seen starts switched off** (#1018). For each origin it keeps the
+  workspace's id and folder, and the strategy's plugin and settings. If one of these is new, the
+  strategy starts off, and the user switches it on. So a workspace from somebody else can't trade
+  the user's money by being opened, nor one of the user's own that somebody changed and sent back.
+  Share files leave out the ids of the account and of the workspace. After the update that brings
+  the shared account, every strategy of the user's own is off once, and the app says so.
 - **"Save as"** makes a new id for the copy that goes on running, and the account hands it the
-  orders and purchases of the old one. The folder that stays behind counts as not seen. So does one
-  that was copied by hand while the first is still there.
+  orders and purchases of the old one. The folder is written first, with the old id noted in it, so
+  a crash in between can be finished at the next start. The folder that stays behind counts as not
+  seen. So does one that was copied by hand while the first is still there.
 - What changes in one market shows in the others one step later. The account itself is always right.
 - What a node gives out depends on other markets and workspaces, so it is journaled, and a replay
   shows what was.
@@ -351,10 +373,12 @@ takes no orders:
 
 | Output | A row for each |
 |--------|----------------|
+| `account` | one row: whether the account is fine, catching up, in use by another copy or can't be saved, the amount and currency it starts with, and how many entries its history has |
 | `balances` | currency, as above |
-| `holdings` | market in which something was bought and is still held: `market`, `base`, `quote`, `bought_here`, `bought_here_average`, the last price and its time, `pnl`, and whether the market is behind or without prices |
+| `markets` | market in which something is held or rests, or that the app has set for a panel: `market`, `base`, `quote`, `bought_here`, `bought_here_average`, `pnl`, the last price and its time, whether it is behind or without prices, and the columns of `terms` |
 | `all_orders` | resting order of the account: the columns of `open_orders`, and `market` |
 | `all_fills` | fill of the account, the newest 500: the columns of `hand_fills`, and `market` |
+| `missing_prices` | time for which a market had no prices while something rested or was held, until the user was told: `market`, `from`, `to` |
 
 `open_orders` of a broker node goes on having only its own market's. A reader that knows no `market`
 would take the others for its own.
@@ -366,14 +390,15 @@ nothing is rewired when the user clicks another chart (#1147).
 
 - **Every request names its market.** For a new order it has to be the one the app has set, or the
   request is refused: the user may have changed the chart between looking and pressing. For a
-  change, a cancel and a close it has to be the market of that order or holding.
+  change, a cancel and a close it has to be the market of that order or holding, and an order of a
+  strategy is named with its `origin`.
 - When the app sets another market, everything the user holds down in the panel ends, as with
   another connection.
 - The rest is as in ADR 0105: one request for each press, the questions about a stop, and no word
   about what the panel can't know.
 - **Before a sale,** the host says which orders it would cut or end, in which markets, by the same
-  code that does it. A panel asks it with the request it is about to make, and gets the names from
-  `all_orders`.
+  code that does it. A panel asks it with the request it is about to make, for each size that the
+  user types, so the answer changes nothing, saves nothing and comes at once.
 
 ### Saving
 
@@ -383,13 +408,17 @@ told. The host waits until it is on the disk before anybody hears of it. So afte
 of it happened or none.
 
 - **What is saved when:** an order, a fill, a cancel and a switch at once. Prices alone are saved
-  with those, and otherwise every ten seconds. Going through the same bars once more after a crash
-  gives the same, since what filled is saved.
+  with those, and otherwise every ten seconds. After a crash the last seconds of prices are gone
+  through once more. Nothing that was saved happens twice, since every fill saves the prices with
+  it.
 - **Each entry has a number, its length and a checksum.** A last entry that a crash cut short is
   left out. One that is damaged further up stops a paper account and the user is told: the host
   doesn't guess.
 - **If a write fails,** the host cuts the file back to its last good entry before it tries again.
-  Until then a paper account takes nothing new, says so, and goes on showing what the record has.
+  Until a write succeeds, a paper account takes no order, says so, and shows what the record has. A
+  cancel works all the same, in memory, and the user hears that a restart may bring the order back.
+  The executor stops at the first thing it can't save, and all markets count as behind from there.
+
 - From time to time the host writes the whole account to a new file and renames it over the old one.
 - The history keeps the last 5,000 fills on paper, and every one that a position still counts on.
 
