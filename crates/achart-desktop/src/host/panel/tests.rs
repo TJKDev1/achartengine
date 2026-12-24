@@ -588,3 +588,22 @@ fn installed_names_a_panel_as_its_manifest_does() {
         ]
     );
 }
+
+#[test]
+fn a_panel_built_anew_starts_without_a_connection_for_orders() {
+    let (mut host, window) = panel_host("panel-orders-anew");
+    let node = host.add_panel("test.panel", no_settings(), window).unwrap();
+    // It says whether the panel had no such connection. What the user holds down is kept beside it.
+    let connects = |host: &Host| {
+        let hosted = host.links.get(&node).unwrap().panel.as_ref().unwrap();
+        hosted.panel.connect_orders(7)
+    };
+    assert!(connects(&host));
+    assert!(!connects(&host), "it has that one");
+    host.restart(node).unwrap();
+    assert!(connects(&host), "a restart");
+    assert!(host.graph_mut().remove(node));
+    host.step(Timestamp(1)).unwrap();
+    assert!(host.undo().unwrap().is_step());
+    assert!(connects(&host), "a panel that came back, under its old id");
+}

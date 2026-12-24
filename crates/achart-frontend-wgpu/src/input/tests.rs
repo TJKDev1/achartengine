@@ -310,6 +310,157 @@ fn where_repeats_are_marked_a_press_without_the_mark_is_a_new_one() {
     assert_eq!(press(true, false), KeyState::Repeated, "of the new press");
 }
 
+/// What winit says of a key, in the table of
+/// [`each_system_tells_a_new_press_from_a_held_key`].
+#[derive(Clone, Copy, Debug)]
+enum Says {
+    /// The key is down as the window gets the focus.
+    HeldOver,
+    /// A press that isn't marked as a repeat.
+    Press,
+    Repeat,
+    Release,
+    /// The window loses the focus, for which winit makes a release up.
+    Leave,
+}
+
+/// Whether a press without the mark may come of a key held over: on X11 it is one of its repeats,
+/// and on Windows a new press.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum System {
+    Windows,
+    /// And macOS, which reports no key as held over.
+    X11,
+}
+
+fn state_on(
+    system: System,
+    translator: &mut InputTranslator,
+    (key, says): (KeyCode, Says),
+) -> KeyState {
+    let (state, is_repeat, is_synthetic) = match says {
+        Says::HeldOver => (ElementState::Pressed, false, true),
+        Says::Press => (ElementState::Pressed, false, false),
+        Says::Repeat => (ElementState::Pressed, true, false),
+        Says::Release => (ElementState::Released, false, false),
+        Says::Leave => (ElementState::Released, false, true),
+    };
+    let pressing = Pressing {
+        key: PhysicalKey::Code(key),
+        state,
+        is_repeat,
+        is_synthetic,
+    };
+    let state = translator.key_state(pressing, system == System::Windows);
+    if matches!(says, Says::Leave) {
+        assert_eq!(translator.translate(&WindowEvent::Focused(false)), None);
+    }
+    state
+}
+
+/// A key, what winit says of it, and what that gives on Windows, and on X11 and macOS.
+type Told = (KeyCode, Says, KeyState, KeyState);
+
+const SEQUENCES: [(&str, &[Told]); 7] = {
+    use KeyCode::{Enter, Space};
+    use KeyState::{Pressed as New, Released as Up, Repeated as Held};
+    use Says::{HeldOver, Leave, Press, Release, Repeat};
+    [
+        (
+            "a fresh press at once",
+            &[
+                (Enter, HeldOver, Held, Held),
+                (Enter, Press, New, Held),
+                (Enter, Repeat, Held, Held),
+                (Enter, Release, Up, Up),
+                (Enter, Press, New, New),
+            ],
+        ),
+        (
+            "a fresh press after repeats",
+            &[
+                (Enter, HeldOver, Held, Held),
+                (Enter, Repeat, Held, Held),
+                (Enter, Repeat, Held, Held),
+                (Enter, Press, New, Held),
+            ],
+        ),
+        (
+            "a release before the next press",
+            &[
+                (Enter, HeldOver, Held, Held),
+                (Enter, Repeat, Held, Held),
+                (Enter, Repeat, Held, Held),
+                (Enter, Release, Up, Up),
+                (Enter, Press, New, New),
+            ],
+        ),
+        (
+            "held while the window is left and entered twice",
+            &[
+                (Enter, HeldOver, Held, Held),
+                (Enter, Repeat, Held, Held),
+                (Enter, Leave, Up, Up),
+                (Enter, HeldOver, Held, Held),
+                (Enter, Repeat, Held, Held),
+                (Enter, Leave, Up, Up),
+                (Enter, HeldOver, Held, Held),
+                (Enter, Repeat, Held, Held),
+                (Enter, Release, Up, Up),
+                (Enter, Press, New, New),
+            ],
+        ),
+        (
+            "the same, with a fresh press at the end",
+            &[
+                (Enter, HeldOver, Held, Held),
+                (Enter, Leave, Up, Up),
+                (Enter, HeldOver, Held, Held),
+                (Enter, Press, New, Held),
+            ],
+        ),
+        (
+            "a second key while the first is held over",
+            &[
+                (Enter, HeldOver, Held, Held),
+                (Space, Press, New, New),
+                (Enter, Repeat, Held, Held),
+                (Space, Release, Up, Up),
+                (Enter, Press, New, Held),
+            ],
+        ),
+        (
+            "macOS, where nothing is held over",
+            &[
+                (Enter, Press, New, New),
+                (Enter, Repeat, Held, Held),
+                (Enter, Release, Up, Up),
+                (Enter, Press, New, New),
+            ],
+        ),
+    ]
+};
+
+#[test]
+fn each_system_tells_a_new_press_from_a_held_key() {
+    for (what, steps) in SEQUENCES {
+        for system in [System::Windows, System::X11] {
+            let mut translator = translator();
+            for (at, &(key, says, windows, x11)) in steps.iter().enumerate() {
+                let expected = match system {
+                    System::Windows => windows,
+                    System::X11 => x11,
+                };
+                assert_eq!(
+                    state_on(system, &mut translator, (key, says)),
+                    expected,
+                    "{what}, on {system:?}, event {at}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn a_window_that_loses_the_focus_forgets_what_was_held_over() {
     let mut translator = translator();

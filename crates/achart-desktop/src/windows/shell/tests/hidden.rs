@@ -13,6 +13,7 @@ use achart_host::manifest::Permission;
 use achart_host::read_manifest;
 use winit::dpi::LogicalSize;
 
+use super::calls::undo;
 use super::{App, key_press, moved, pointer, press, rect, release, secondary, texts};
 use crate::YourDefaults;
 use crate::host::Estimate;
@@ -829,4 +830,31 @@ fn a_panel_hears_of_a_release_that_a_hidden_panels_mark_takes() {
     assert_eq!(app.inputs(shown), 0);
     app.input(key, &moved(on_panel.x, on_panel.y));
     assert_eq!(app.inputs(shown), 1, "a pointer that passes by");
+}
+
+#[test]
+fn a_panel_that_goes_away_takes_only_its_own_press_along() {
+    let mut app = App::new("hidden-mark-release-gone", false);
+    let (key, _) = app.chart_window();
+    let (shown, other, _hidden) = (app.panel(key), app.panel(key), app.panel(key));
+    let area = rect(0.0, 40.0, 200.0, 200.0);
+    place_panels(&mut app, key, vec![(shown, area)]);
+    app.draw(key);
+    let on_panel = Point::new(100.0, 150.0);
+    press_and_lose_the_capture(&mut app, key, shown, on_panel);
+    app.windows.close_panel(&mut app.host, key, other).unwrap();
+    app.draw(key);
+    app.inputs(shown);
+    let mark = mark_center(&app, key, 0);
+    app.input(key, &release(mark.x, mark.y));
+    assert_eq!(app.inputs(shown), 1, "that the pointer left");
+
+    press_and_lose_the_capture(&mut app, key, shown, on_panel);
+    app.windows.close_panel(&mut app.host, key, shown).unwrap();
+    undo(&mut app);
+    place_panels(&mut app, key, vec![(shown, area)]);
+    app.draw(key);
+    let mark = mark_center(&app, key, 0);
+    app.input(key, &release(mark.x, mark.y));
+    assert_eq!(app.inputs(shown), 0, "nobody pressed anything in this one");
 }
