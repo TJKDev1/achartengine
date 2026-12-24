@@ -1,8 +1,10 @@
 //! Tests of a card's height, its header and its rows: what it shows can be reached in a window of
 //! any size.
 
-use achart_draw::Command;
-use achart_draw::theme::Theme;
+use achart_draw::text::{Measure, Run};
+use achart_draw::theme::{LengthToken, Theme};
+use achart_draw::{Command, Point, Rect};
+use achart_ui::Widget;
 use achart_view::{ControlId, Shape};
 
 use super::super::tests::{Halves, block, blocks, texts};
@@ -142,4 +144,67 @@ fn a_row_fits_only_beside_the_room_for_icons() {
     panel.make_room_for_icons();
     assert!(!fits(&mut panel, widest), "{widest}");
     assert!(fits(&mut panel, widest / 2));
+}
+
+#[test]
+fn a_row_with_a_plugins_words_ends_where_other_rows_do() {
+    let theme = Theme::default();
+    let mut panel = Panel::card(&theme, &Halves, WINDOW, 0.0, None);
+    panel.make_room_for_icons();
+    let (button, ids) = button_row(&[(ControlId(1), "Remove", ButtonKind::Quiet)], true);
+    let tree = Widget::row(vec![Widget::Fill, button]);
+    panel.card_row(None, &tree, &ids);
+    panel.clipped_card_row(&tree, &ids);
+    let [other, plugins] = panel.rows.as_slice() else {
+        panic!("two rows: {:?}", panel.rows);
+    };
+    assert_eq!(plugins.laid.controls.len(), 1);
+    assert_eq!(plugins.laid.controls, other.laid.controls);
+}
+
+#[test]
+fn each_text_a_plugin_wrote_is_clipped_to_its_own_line() {
+    let theme = Theme::default();
+    let mut panel = Panel::card(&theme, &Halves, WINDOW, 0.0, None);
+    let tree = Widget::column(vec![Widget::text("Funding"), Widget::text("By Kite Labs")]);
+    let laid = panel.lay(&tree, 400.0, &[]);
+    let drawn = laid.commands.clone();
+    let clipped = panel.with_texts_clipped(laid).commands;
+    let side = theme.length(LengthToken::SmallSpace) / 2.0;
+    assert!(side > 0.0);
+    let expected: Vec<Command> = drawn
+        .into_iter()
+        .map(|text| {
+            let Command::Text {
+                origin,
+                content,
+                size,
+                font,
+                weight,
+                ..
+            } = &text
+            else {
+                panic!("only texts: {text:?}");
+            };
+            let line = Halves.measure(&Run {
+                content,
+                size: theme.pixels(*size),
+                font: font.clone(),
+                weight: *weight,
+            });
+            let rect = Rect {
+                x: origin.x - side,
+                y: origin.y - line.ascent,
+                width: line.advance + 2.0 * side,
+                height: line.height(),
+            };
+            Command::Clip {
+                offset: Point::new(0.0, 0.0),
+                rect,
+                commands: vec![text],
+            }
+        })
+        .collect();
+    assert_eq!(expected.len(), 2);
+    assert_eq!(clipped, expected);
 }
