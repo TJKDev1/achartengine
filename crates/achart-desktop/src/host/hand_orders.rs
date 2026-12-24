@@ -456,8 +456,9 @@ impl Host {
     ///                 return None;
     ///             };
     ///             match (*filled.get(row)?, *left.get(row)?) {
-    ///                 // Nothing filled and nothing left to fill.
-    ///                 (0.0, 0.0) => "Refused".into(),
+    ///                 // Refused, cancelled or expired, maybe after a part has filled. The
+    ///                 // column `reason` is to say which (#1122).
+    ///                 (0.0, 0.0) => "Ended".into(),
     ///                 (0.0, _) => "Resting".into(),
     ///                 (quantity, _) => format!("Filled {quantity}"),
     ///             }
@@ -491,11 +492,15 @@ impl Host {
     ///     Asked(HandOrderRequest),
     ///     /// Nothing rests: it never went out, or it has ended.
     ///     NothingRests,
-    ///     /// Nobody knows whether the order rests, so don't tell the user that it is cancelled.
+    ///     /// It may rest, so don't tell the user that it is cancelled. Either the broker's answer
+    ///     /// was lost, or the host has forgotten the request.
     ///     NoAnswer,
     /// }
     ///
     /// /// Cancels what `order` asked for, and the order `replaces` if it was to replace one.
+    /// ///
+    /// /// `order` has to be the latest request about the order: after a change, the request for
+    /// /// the change. An earlier one knows nothing of the order that rests now.
     /// fn cancel(
     ///     host: &mut Host,
     ///     broker: NodeId,
@@ -510,7 +515,8 @@ impl Host {
     ///             | HandOrderState::Answered(name)
     ///             | HandOrderState::Unknown(name),
     ///         ) => Some(name),
-    ///         _ => None,
+    ///         Some(_) => None,
+    ///         None => return Ok(Cancelled::NoAnswer),
     ///     };
     ///     for name in own.into_iter().chain(replaces) {
     ///         match host.order_by_hand(broker, HandOrder::Cancel(name)) {
@@ -525,6 +531,10 @@ impl Host {
     /// }
     /// # let _ = cancel;
     /// ```
+    ///
+    /// The host remembers only the latest requests, and an order can rest for longer than that. So
+    /// the app keeps the name of each order it wants to cancel later, or takes it from
+    /// [`open_orders`](BrokerPorts::open_orders), which lists all that rest.
     ///
     /// For [`HandOrderState::Unknown`] nobody knows whether the order rests. If it turns up in
     /// [`open_orders`](BrokerPorts::open_orders), it is `Answered`, and the same cancel works.

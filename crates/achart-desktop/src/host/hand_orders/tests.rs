@@ -6,8 +6,8 @@ use std::rc::Rc;
 
 use achart_abi::{Settings, SettingsCodec as _};
 use achart_core::{
-    Change, ChartId, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Input,
-    InputPort, Node, NodeDescription, NodeError, NodeId, Owner, Schema, Timestamp, Validity,
+    Change, ChartId, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, HostEdit,
+    Input, InputPort, Node, NodeDescription, NodeError, NodeId, Owner, Schema, Timestamp, Validity,
 };
 use achart_draw::theme::About;
 use achart_host::{HandOrdersNode, HandOrdersOutbox, read_manifest};
@@ -1441,6 +1441,34 @@ fn a_broker_that_failed_gets_the_next_order_all_the_same() {
         desk.state(request)
     );
     assert_eq!(desk.open().len(), 1);
+}
+
+#[test]
+fn a_broker_that_waits_is_woken_at_most_once_a_second() {
+    let mut desk = Desk::new("hand-wakes", "paper");
+    let bars = desk.broker.input(0);
+    desk.host.graph_mut().disconnect(bars).unwrap();
+    desk.ask(HandOrder::Place(LIMIT)).unwrap();
+    let start = desk.now * SECOND;
+    let steps = [
+        (SECOND, true),
+        (SECOND, false),
+        (SECOND + 1, false),
+        (2 * SECOND - 1, false),
+        (2 * SECOND, true),
+        (2 * SECOND + 1, false),
+        // The clock goes back.
+        (SECOND / 2, true),
+        (SECOND / 2 + 1, false),
+        (3 * SECOND / 2, true),
+    ];
+    for (step, (after, is_woken)) in steps.into_iter().enumerate() {
+        let _failed = desk.host.step(Timestamp(start + after));
+        let journal = desk.host.graph_mut().take_journal();
+        let node = desk.broker;
+        let edits = &journal.steps.last().unwrap().edits;
+        assert_eq!(edits.contains(&HostEdit::Wake { node }), is_woken, "{step}");
+    }
 }
 
 #[test]

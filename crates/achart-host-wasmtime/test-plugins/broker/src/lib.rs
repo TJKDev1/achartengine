@@ -1,6 +1,10 @@
 //! A broker plugin for the desktop host's tests of orders placed by hand (ADR 0105), and a hostile
 //! one that tries to place such orders itself.
 //!
+//! Only the desktop host's tests run it (`achart-desktop/src/host/hand_orders/tests.rs`), and the
+//! mutation tests leave it out for that. If it ever gets logic that others rely on, it gets tests of
+//! its own.
+//!
 //! Its setting `kind` says what it is:
 //!
 //! - `paper`, the default: a broker with the inputs `bars`, `orders` and `hand_orders` and the
