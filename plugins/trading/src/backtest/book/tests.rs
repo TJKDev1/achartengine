@@ -1,0 +1,225 @@
+//! The book's rules with orders that fill in parts, which no bar of the backtest does.
+
+use super::order::{Fill, Instruction, Lifetime, OrderName, Side, Source, WorkingOrder};
+use super::{Book, Mark, News};
+use achart_core::Timestamp;
+use alloc::vec;
+use alloc::vec::Vec;
+
+/// An order at `time` with id 0 that rests until it is cancelled.
+fn order(time: i64, quantity: f64) -> WorkingOrder {
+    WorkingOrder {
+        name: OrderName {
+            time: Timestamp(time),
+            id: 0,
+            source: Source::Strategy,
+        },
+        quantity,
+        side: Side::of(quantity).unwrap(),
+        limit: None,
+        stop: None,
+        lifetime: Lifetime::Until(Timestamp(i64::MAX)),
+        closes: false,
+        stop_reached: false,
+        answered: false,
+        filled: None,
+    }
+}
+
+fn closing(time: i64, quantity: f64) -> WorkingOrder {
+    WorkingOrder {
+        closes: true,
+        ..order(time, quantity)
+    }
+}
+
+/// A book and what it told of the strategy's orders.
+#[derive(Default)]
+struct Told {
+    book: Book,
+    news: News,
+}
+
+impl Told {
+    fn place(&mut self, order: WorkingOrder) -> usize {
+        self.follow(&Instruction::Place(order), order.name.time.0);
+        self.seq(order.name.time.0)
+    }
+
+    fn follow(&mut self, instruction: &Instruction, time: i64) {
+        self.book
+            .follow(instruction, Timestamp(time), &mut self.news);
+    }
+
+    /// Where the working order placed at `time` is.
+    fn seq(&self, time: i64) -> usize {
+        self.book
+            .in_trading_order()
+            .into_iter()
+            .find(|&seq| self.book.order(seq).unwrap().name.time == Timestamp(time))
+            .unwrap()
+    }
+
+    fn fill(&mut self, seq: usize, quantity: f64, time: i64) {
+        self.book
+            .fill(seq, (quantity, 100.0), Timestamp(time), &mut self.news);
+    }
+
+    /// The rows since the last call.
+    fn rows(&mut self) -> Vec<Row> {
+        let rows = core::mem::take(&mut self.news.strategy);
+        rows.into_iter()
+            .map(|Fill { time, body }| (time.0, body.name.time.0, body.quantity, body.remaining))
+            .collect()
+    }
+
+    /// The working orders as `(time, what is open)`.
+    fn open(&self) -> Vec<(i64, f64)> {
+        let open = self.book.open_orders().into_iter();
+        open.map(|order| (order.name.time.0, order.quantity))
+            .collect()
+    }
+}
+
+#[test]
+fn an_order_fills_in_parts_until_nothing_is_open() {
+    let mut told = Told::default();
+    let seq = told.place(order(1, 10.0));
+    told.fill(seq, 3.0, 5);
+    told.fill(seq, 7.0, 6);
+    assert_eq!(told.rows(), [(5, 1, 3.0, 7.0), (6, 1, 7.0, 0.0)]);
+    assert_eq!(told.open(), []);
+    assert_eq!(told.book.position().to_bits(), 10.0f64.to_bits());
+    assert_eq!(told.book.cash().to_bits(), (-1000.0f64).to_bits());
+}
+
+#[test]
+fn parts_that_add_up_but_for_rounding_fill_the_order() {
+    let mut told = Told::default();
+    let seq = told.place(order(1, 0.3));
+    told.fill(seq, 0.1, 5);
+    told.fill(seq, 0.2, 6);
+    assert_eq!(told.open(), [], "0.3 less 0.1 and 0.2 isn't 0");
+    assert_eq!(told.rows().last().unwrap().3.to_bits(), 0.0f64.to_bits());
+}
+
+/// A row told of an order as `(time, order, quantity, remaining)`.
+type Row = (i64, i64, f64, f64);
+
+/// What rests and what was told after 10 were ordered at 1, `fills` came as `(time, quantity)`, and
+/// a row at 6 put `quantity` in the order's place.
+fn replaced(fills: &[(i64, f64)], quantity: f64) -> (Vec<(i64, f64)>, Vec<Row>) {
+    let mut told = Told::default();
+    let seq = told.place(order(1, 10.0));
+    for &(time, part) in fills {
+        told.fill(seq, part, time);
+    }
+    told.rows();
+    let old = order(1, 1.0).name;
+    let instruction = Instruction::Replace {
+        old,
+        order: order(6, quantity),
+    };
+    told.follow(&instruction, 9);
+    (told.open(), told.rows())
+}
+
+#[test]
+fn a_replacement_takes_off_what_filled_since_its_time() {
+    let cases = [
+        ("before the row's time", vec![(5, 3.0)], 4.0),
+        ("at the row's time", vec![(6, 3.0)], 1.0),
+        ("after it, in two parts", vec![(7, 1.0), (7, 2.0)], 1.0),
+        ("before and after it", vec![(5, 5.0), (7, 3.0)], 1.0),
+    ];
+    for (case, fills, left) in cases {
+        let (open, rows) = replaced(&fills, 4.0);
+        assert_eq!(open, [(6, left)], "{case}");
+        assert_eq!(rows, [(9, 1, 0.0, 0.0)], "{case}: the old one ended");
+    }
+    for quantity in [3.0, 2.0] {
+        let (open, rows) = replaced(&[(6, 3.0)], quantity);
+        assert_eq!(open, [(1, 7.0)], "nothing is left, so the old one stays");
+        assert_eq!(rows, [(9, 6, 0.0, 0.0)], "and the row is refused");
+    }
+}
+
+#[test]
+fn a_closing_order_that_fills_in_parts_keeps_its_claim_on_the_rest() {
+    let mut told = Told::default();
+    let bought = told.place(order(1, 10.0));
+    told.fill(bought, 10.0, 2);
+    let stop = told.place(closing(3, -6.0));
+    told.place(closing(4, -4.0));
+    told.rows();
+    told.fill(stop, -2.0, 5);
+    assert_eq!(told.rows(), [(5, 3, -2.0, -4.0)], "no other claim changed");
+    assert_eq!(told.open(), [(3, -4.0), (4, -4.0)]);
+    told.fill(stop, -4.0, 6);
+    assert_eq!(told.open(), [(4, -4.0)]);
+    let last = told.seq(4);
+    told.fill(last, -4.0, 7);
+    assert_eq!(told.open(), []);
+}
+
+#[test]
+fn a_sale_in_parts_cuts_the_claims_a_part_at_a_time() {
+    let mut told = Told::default();
+    let bought = told.place(order(1, 10.0));
+    told.fill(bought, 10.0, 2);
+    let stop = told.place(closing(3, -10.0));
+    let sale = told.place(order(4, -10.0));
+    told.book.rest(stop, false, Timestamp(4), &mut told.news);
+    told.rows();
+    told.fill(sale, -3.0, 5);
+    assert_eq!(told.rows(), [(5, 4, -3.0, -7.0), (5, 3, 0.0, -7.0)]);
+    told.fill(sale, -7.0, 6);
+    assert_eq!(told.rows(), [(6, 4, -7.0, 0.0), (6, 3, 0.0, 0.0)]);
+}
+
+#[test]
+fn an_opening_order_that_fills_in_parts_ends_no_claim() {
+    let mut told = Told::default();
+    let bought = told.place(order(1, 10.0));
+    told.fill(bought, 4.0, 2);
+    told.place(closing(3, -10.0));
+    assert_eq!(told.open(), [(1, 6.0), (3, -4.0)], "cut to what is held");
+    told.fill(bought, 6.0, 4);
+    assert_eq!(told.open(), [(3, -4.0)]);
+}
+
+#[test]
+fn a_rewind_takes_back_everything_since_the_mark() {
+    let mut told = Told::default();
+    let bought = told.place(order(1, 10.0));
+    told.fill(bought, 6.0, 2);
+    let stop = told.place(closing(3, -6.0));
+    told.book.rest(stop, false, Timestamp(3), &mut told.news);
+    let (mark, open) = (told.book.mark(), told.open());
+    let steps = |told: &mut Told| {
+        told.rows();
+        told.fill(bought, 2.0, 4);
+        told.book.rest(stop, true, Timestamp(4), &mut told.news);
+        told.fill(stop, -1.0, 5);
+        let instruction = Instruction::Replace {
+            old: closing(3, -1.0).name,
+            order: closing(5, -8.0),
+        };
+        told.follow(&instruction, 6);
+        told.follow(&Instruction::Refuse(order(6, 1.0).name), 6);
+        let sale = told.place(order(7, -9.0));
+        told.fill(sale, -9.0, 8);
+        told.follow(&Instruction::Cancel(order(1, 1.0).name), 9);
+        (told.rows(), told.open(), told.book.position().to_bits())
+    };
+    let first = steps(&mut told);
+    assert_eq!(first.1, [], "the sale changed the side");
+    told.book.rewind_to(mark);
+    assert_eq!(told.open(), open);
+    assert!(!told.book.order(stop).unwrap().stop_reached);
+    assert_eq!(steps(&mut told), first, "it goes the same way again");
+    told.book.rewind_to(Mark::default());
+    assert_eq!(told.open(), []);
+    assert_eq!(told.book.position().to_bits(), 0.0f64.to_bits());
+    assert_eq!(told.place(order(1, 10.0)), bought, "as if new");
+}

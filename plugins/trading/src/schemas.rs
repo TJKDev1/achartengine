@@ -13,8 +13,11 @@ use alloc::vec::Vec;
 pub const ORDERS_TAG: &str = "orders";
 
 /// The tag of a port that carries orders placed by hand (ADR 0105). A broker's input for them needs
-/// it, so nothing but the host's own node can feed it: the host drops the tag from any plugin's
-/// output.
+/// it, and only the host's own node may have it, so no plugin can place an order in the user's name.
+///
+/// The host doesn't know the tag before #1018, which adds it to `achart_abi::tags` together with the
+/// rule that drops it from any plugin's output. Until then no output has it, and the host fails a
+/// broker plugin that declares it.
 pub const HAND_ORDERS_TAG: &str = "orders-by-hand";
 
 /// The `until` of an order that rests until it fills or is cancelled: the latest time a
@@ -45,7 +48,7 @@ pub const UNTIL_CANCELLED: Timestamp = Timestamp(i64::MAX);
 /// missing, so a broker that doesn't know cancels reads it as no order.
 ///
 /// The other columns are ADR 0105's, and a broker reads them only if they are there, so a strategy
-/// can leave them out of its dataset:
+/// can leave them out of its output's schema:
 ///
 /// - `closes` marks a closing order, which can only make a position smaller. The broker cuts it down
 ///   to what is held, and refuses it if nothing is.
@@ -96,7 +99,7 @@ fn order_columns() -> Vec<ColumnSpec> {
     ]
 }
 
-/// What a broker writes about the orders it took in: `time`, `order`, `id`, `quantity`,
+/// What a broker writes about the orders of one of its inputs: `time`, `order`, `id`, `quantity`,
 /// `price`, `remaining` and `live`, keyed by `time`.
 ///
 /// Each row is news about one order: `time` is when the broker had it, and `order` and `id`
@@ -112,6 +115,10 @@ fn order_columns() -> Vec<ColumnSpec> {
 ///
 /// `live` is `true` only when the fill was a real trade, so a fill on paper or in a backtest
 /// can never be taken for one (ADR 0020).
+///
+/// A broker that takes orders by hand has two outputs with these columns. The first answers the
+/// strategy's orders and the second those placed by hand, and a reader tells them apart by that
+/// order (ADR 0105).
 #[must_use]
 pub fn fills_schema() -> Schema {
     Schema {
@@ -129,10 +136,11 @@ pub fn fills_schema() -> Schema {
     }
 }
 
-/// What rests with a broker now (ADR 0105): a row for each order that can still fill, keyed by
-/// `time` and sorted by the orders' names. A row goes away when its order ends.
+/// What rests with a broker now (ADR 0105): a row for each order that can still fill, keyed by its
+/// `time`. It is a list and no log: a row goes away when its order ends.
 ///
-/// `strategy`, `time` and `id` are the order's name: whether it came from the strategy's orders, and
+/// The rows are sorted by `time`, then by `id`, and then a strategy's order comes before one placed by
+/// hand. `strategy`, `time` and `id` are the order's name: whether it came from the strategy's orders, and
 /// not from those placed by hand, when it was placed, and its id. `remaining` is what is still open,
 /// with the order's sign. `limit`, `stop`, `until`, `closes`, `stop_loss` and `take_profit` are the
 /// order's own.

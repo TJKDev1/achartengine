@@ -8,8 +8,9 @@ use super::{
     positions_dataset,
 };
 use crate::test_support::{
-    Bar, TestOrder, bars_from, bars_with_range, describe, no_hand_orders, older_orders_schema,
-    orders_dataset, orders_from, times,
+    Bar, TestOrder, bars_from, bars_with_range, bools, describe, full_orders_dataset,
+    hand_orders_dataset, no_hand_orders, older_orders_schema, orders_dataset, orders_from,
+    run_node, times, times_with_gaps, values,
 };
 use crate::{LimitDip, LimitDipSettings, UNTIL_CANCELLED, fills_schema, positions_schema};
 use achart_core::{
@@ -1358,13 +1359,12 @@ fn random_orders(rng: &mut Rng, timestamps: &[i64]) -> Dataset {
                 _ => Some(time - 1),
             };
             TestOrder {
-                time,
                 id,
                 quantity,
                 limit,
                 stop,
                 until,
-                cancels: None,
+                ..TestOrder::blank(time)
             }
         })
         .collect();
@@ -1886,5 +1886,199 @@ fn limit_dip_feedback_loop_settles_cleanly_and_matches_full_recompute_to_the_bit
     assert!(
         feedback_steps > 50,
         "exercised feedback settling steps: {feedback_steps}"
+    );
+}
+
+/// Random orders with every column but those this broker refuses, for either input.
+fn random_full_orders(rng: &mut Rng, timestamps: &[i64]) -> Vec<TestOrder> {
+    timestamps
+        .iter()
+        .map(|&time| {
+            let id = Some(below(rng, 3));
+            let named = time - below(rng, 5);
+            let strategy = Some(below(rng, 3) == 0);
+            if below(rng, 6) == 0 {
+                return TestOrder {
+                    strategy,
+                    ..TestOrder::cancel(time, named, below(rng, 3))
+                };
+            }
+            let size = f64::from(i32::try_from(1 + below(rng, 5)).unwrap()) * 0.1;
+            let quantity = Some(if below(rng, 2) == 0 { size } else { -size });
+            // Some prices are near, and some so far that the order rests.
+            let price = |rng: &mut Rng| {
+                let far = [-8.0, 0.0, 8.0][usize::try_from(below(rng, 3)).unwrap()];
+                let price = random_price(rng).filter(|_| below(rng, 2) == 0);
+                price
+                    .filter(|price| price.is_finite())
+                    .map(|price| price + far)
+            };
+            TestOrder {
+                id,
+                quantity,
+                limit: price(rng),
+                stop: price(rng),
+                until: (below(rng, 4) > 0).then(|| time + below(rng, 40)),
+                closes: Some(below(rng, 2) == 0),
+                replaces: (below(rng, 4) == 0).then_some(named),
+                strategy: strategy.filter(|_| below(rng, 4) == 0),
+                ..TestOrder::blank(time)
+            }
+        })
+        .collect()
+}
+
+/// What the closing orders among `open` would close, and `position`, which they mustn't exceed.
+fn assert_claims_fit(open: &Dataset, position: f64, label: &str) {
+    let closes = bools(open, "closes");
+    let resting = times_with_gaps(open, "until");
+    let remaining = values(open, "remaining").into_iter().map(Option::unwrap);
+    let claims: Vec<f64> = remaining
+        .zip(closes.iter().zip(&resting))
+        .filter(|&(_, (closes, until))| *closes == Some(true) && until.is_some())
+        .map(|(remaining, _)| remaining)
+        .collect();
+    for claim in &claims {
+        assert!(claim * position < 0.0, "{label}: {claim} of {position}");
+    }
+    let claimed: f64 = claims.iter().map(|claim| claim.abs()).sum();
+    assert!(
+        claimed <= position.abs() * (1.0 + 1e-9),
+        "{label}: {claimed} claimed of {position}"
+    );
+}
+
+#[test]
+fn random_changes_of_every_input_match_a_new_broker_on_every_output() {
+    let mut closing_seen = 0;
+    for seed in 0..60 {
+        let mut rng = Rng::new(seed + 900);
+        let mut broker = BacktestBroker::new();
+        let mut data = [
+            bars_with_range(&[]),
+            full_orders_dataset(&[]),
+            hand_orders_dataset(&[]),
+        ];
+        let mut outputs: [Option<Dataset>; 4] = [None, None, None, None];
+        for step in 0..60 {
+            let label = format!("seed {seed}, step {step}");
+            let mut changes: [Vec<Change>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+            for (port, (data, changes)) in data.iter_mut().zip(&mut changes).enumerate() {
+                if step > 0 && below(&mut rng, 2) == 0 {
+                    continue;
+                }
+                *changes = random_batch(&mut rng, data, |rng, times| match port {
+                    0 => random_bars(rng, times),
+                    1 => full_orders_dataset(&random_full_orders(rng, times)),
+                    _ => hand_orders_dataset(&random_full_orders(rng, times)),
+                });
+            }
+            let inputs: Vec<Input<'_>> = data
+                .iter()
+                .zip(&changes)
+                .map(|(data, changes)| input(data, changes))
+                .collect();
+            let mut node_rng = Rng::new(0);
+            let mut context = Context::new(Timestamp(step), &mut node_rng, step == 0);
+            let sent = broker.update(&mut context, &inputs).unwrap();
+            for (output, sent) in outputs.iter_mut().zip(&sent) {
+                apply_to_option(output, sent, &label);
+            }
+            let new = run_node(&mut BacktestBroker::new(), &data.each_ref());
+            for (port, (output, new)) in outputs.iter().zip(&new).enumerate() {
+                let label = format!("{label}, output {port}");
+                assert_dataset_bit_identical(output.as_ref().unwrap(), new, &label);
+            }
+            let position = values(&new[1], "position").pop().flatten().unwrap_or(0.0);
+            assert_claims_fit(&new[3], position, &label);
+            closing_seen += bools(&new[3], "closes")
+                .iter()
+                .filter(|&&closes| closes == Some(true))
+                .count();
+        }
+    }
+    assert!(closing_seen > 100, "closing orders rested: {closing_seen}");
+}
+
+#[test]
+fn bars_in_one_reset_and_one_by_one_give_the_same_rows() {
+    let mut rng = Rng::new(41);
+    let bar_times: Vec<i64> = (0..80).collect();
+    let bars = random_bars(&mut rng, &bar_times);
+    let order_times = random_times(&mut rng, 40, 0, 79);
+    let orders = full_orders_dataset(&random_full_orders(&mut rng, &order_times));
+    let hand_times = random_times(&mut rng, 40, 0, 79);
+    let hand = hand_orders_dataset(&random_full_orders(&mut rng, &hand_times));
+    let at_once = run_node(&mut BacktestBroker::new(), &[&bars, &orders, &hand]);
+    let mut broker = BacktestBroker::new();
+    let mut outputs: [Option<Dataset>; 4] = [None, None, None, None];
+    let mut now = Vec::new();
+    for row in 0..bars.row_count() {
+        let so_far = bars.copy_rows(0..row + 1).unwrap();
+        let change = Change::Append(bars.copy_rows(row..row + 1).unwrap());
+        let mut node_rng = Rng::new(0);
+        // The steps are far from the bars' times, which none of the rows may show.
+        let step = Timestamp(1_000_000 + i64::try_from(row).unwrap());
+        let mut context = Context::new(step, &mut node_rng, row == 0);
+        let changes = [change];
+        let inputs = [
+            input(&so_far, &changes),
+            input(&orders, &[]),
+            input(&hand, &[]),
+        ];
+        let sent = broker.update(&mut context, &inputs).unwrap();
+        for (output, sent) in outputs.iter_mut().zip(&sent) {
+            apply_to_option(output, sent, "one by one");
+        }
+        now.push(outputs[3].as_ref().unwrap().row_count());
+    }
+    for (port, (output, at_once)) in outputs.iter().zip(&at_once).enumerate() {
+        let label = format!("output {port}");
+        assert_dataset_bit_identical(output.as_ref().unwrap(), at_once, &label);
+    }
+    for port in [0, 2] {
+        assert!(at_once[port].row_count() > 20, "output {port} has rows");
+    }
+    let together = now.iter().filter(|&&open| open > 1).count();
+    assert!(together > 10, "several orders rested at once: {now:?}");
+}
+
+#[test]
+fn a_changed_list_of_open_orders_goes_out_without_a_reset() {
+    let rests = |time| TestOrder {
+        limit: Some(90.0),
+        until: Some(UNTIL_CANCELLED.0),
+        ..TestOrder::market(time, 1.0)
+    };
+    let mut bars = bars_with_range(&[quiet(10), quiet(20)]);
+    let (orders, hand) = (
+        full_orders_dataset(&[rests(10), rests(20)]),
+        no_hand_orders(),
+    );
+    let mut broker = BacktestBroker::new();
+    let mut rng = Rng::new(0);
+    let mut step = |bars: &Dataset, changes: &[Change], starting_over| {
+        let mut context = Context::new(Timestamp(0), &mut rng, starting_over);
+        let inputs = [input(bars, changes), input(&orders, &[]), input(&hand, &[])];
+        broker.update(&mut context, &inputs).unwrap().pop().unwrap()
+    };
+    step(&bars, &[], true);
+    let mut next = |bar: Bar| {
+        let append = Change::Append(bars_with_range(&[bar]));
+        append.apply(&mut bars).unwrap();
+        step(&bars, &[append], false)
+    };
+    let added = next(quiet(30));
+    assert!(
+        matches!(added.as_slice(), [Change::Append(rows)] if times(rows) == [20]),
+        "a new order is added: {added:?}"
+    );
+    let same = next(quiet(40));
+    assert!(same.is_empty(), "nothing changed: {same:?}");
+    let filled = next(bar(50, 100.0, 101.0, 85.0, 100.0));
+    assert!(
+        matches!(filled.as_slice(), [Change::Revise { rows, with }]
+            if *rows == (0..2) && with.row_count() == 0),
+        "both are gone: {filled:?}"
     );
 }

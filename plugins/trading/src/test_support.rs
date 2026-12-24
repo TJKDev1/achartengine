@@ -141,6 +141,12 @@ pub(crate) struct TestOrder {
     pub(crate) stop: Option<f64>,
     pub(crate) until: Option<i64>,
     pub(crate) cancels: Option<i64>,
+    pub(crate) closes: Option<bool>,
+    pub(crate) replaces: Option<i64>,
+    pub(crate) stop_loss: Option<f64>,
+    pub(crate) take_profit: Option<f64>,
+    /// Only of an order placed by hand.
+    pub(crate) strategy: Option<bool>,
 }
 
 impl TestOrder {
@@ -154,6 +160,11 @@ impl TestOrder {
             stop: None,
             until: None,
             cancels: None,
+            closes: None,
+            replaces: None,
+            stop_loss: None,
+            take_profit: None,
+            strategy: None,
         }
     }
 
@@ -175,17 +186,50 @@ impl TestOrder {
     }
 }
 
+/// A timestamp column, missing where the value is `None`.
+fn time_column(rows: &[Option<i64>], name: &str) -> Column {
+    let validity = Validity::from_bools(rows.iter().map(Option::is_some));
+    let values = rows
+        .iter()
+        .map(|time| Timestamp(time.unwrap_or(0)))
+        .collect();
+    Column::with_validity(name, ColumnValues::Timestamp(values), validity)
+}
+
+/// A bool column, missing where the value is `None`. A missing row holds `true`, so a node that
+/// reads it gives a result the tests notice.
+fn bool_column(rows: &[Option<bool>], name: &str) -> Column {
+    let validity = Validity::from_bools(rows.iter().map(Option::is_some));
+    let values = rows.iter().map(|value| value.unwrap_or(true)).collect();
+    Column::with_validity(name, ColumnValues::Bool(values), validity)
+}
+
 /// Orders of `orders_schema`, one per `TestOrder`.
+pub(crate) fn full_orders_dataset(rows: &[TestOrder]) -> Dataset {
+    let mut columns = orders_dataset(rows).columns().to_vec();
+    let closes: Vec<_> = rows.iter().map(|row| row.closes).collect();
+    let replaces: Vec<_> = rows.iter().map(|row| row.replaces).collect();
+    let stop_losses: Vec<_> = rows.iter().map(|row| row.stop_loss).collect();
+    let take_profits: Vec<_> = rows.iter().map(|row| row.take_profit).collect();
+    columns.push(bool_column(&closes, "closes"));
+    columns.push(time_column(&replaces, "replaces"));
+    columns.push(column_with_gaps("stop_loss", &stop_losses));
+    columns.push(column_with_gaps("take_profit", &take_profits));
+    Dataset::new(columns, Some("time")).unwrap()
+}
+
+/// Orders of `hand_orders_schema`, one per `TestOrder`.
+pub(crate) fn hand_orders_dataset(rows: &[TestOrder]) -> Dataset {
+    let mut columns = full_orders_dataset(rows).columns().to_vec();
+    let strategy: Vec<_> = rows.iter().map(|row| row.strategy).collect();
+    columns.push(bool_column(&strategy, "strategy"));
+    Dataset::new(columns, Some("time")).unwrap()
+}
+
+/// Orders of a strategy from before ADR 0105, one per `TestOrder`, without its columns.
 pub(crate) fn orders_dataset(rows: &[TestOrder]) -> Dataset {
     let column = |rows: Vec<Option<f64>>, name| column_with_gaps(name, &rows);
-    let time_column = |rows: Vec<Option<i64>>, name: &str| {
-        let validity = Validity::from_bools(rows.iter().map(Option::is_some));
-        let values = rows
-            .iter()
-            .map(|time| Timestamp(time.unwrap_or(0)))
-            .collect();
-        Column::with_validity(name, ColumnValues::Timestamp(values), validity)
-    };
+    let time_column = |rows: Vec<Option<i64>>, name| time_column(&rows, name);
     let ids: Vec<Option<i64>> = rows.iter().map(|row| row.id).collect();
     Dataset::new(
         vec![
@@ -222,6 +266,25 @@ pub(crate) fn older_orders_schema() -> Schema {
         columns: orders_dataset(&[]).schema().columns,
         ..orders_schema()
     }
+}
+
+/// The values of the bool column `name` of `dataset`, `None` where missing.
+pub(crate) fn bools(dataset: &Dataset, name: &str) -> Vec<Option<bool>> {
+    let column = dataset.column(name).unwrap();
+    let ColumnValues::Bool(values) = &column.values else {
+        panic!("expected a bool column {name}, got {column:?}");
+    };
+    let rows = values.iter().enumerate();
+    rows.map(|(row, &value)| column.is_valid(row).then_some(value))
+        .collect()
+}
+
+/// The times in the timestamp column `name` of `dataset`, `None` where missing.
+pub(crate) fn times_with_gaps(dataset: &Dataset, name: &str) -> Vec<Option<i64>> {
+    let column = dataset.column(name).unwrap();
+    let rows = timestamps(dataset, name).into_iter().enumerate();
+    rows.map(|(row, time)| column.is_valid(row).then_some(time))
+        .collect()
 }
 
 /// The values of the `i64` column `name` of `dataset`.

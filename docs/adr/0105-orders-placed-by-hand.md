@@ -88,6 +88,11 @@ is refused.
 A strategy is wired to `fills`. The host reads the other outputs from the graph and draws its lists
 and lines from them. A broker without the three new ports takes no orders by hand.
 
+`fills` and `hand_fills` have the same columns. Of a broker's outputs with those columns, the first
+answers `orders` and the second `hand_orders`, and the host tells them apart by that. So
+`BacktestBroker` has `fills`, `positions`, `hand_fills` and `open_orders`, in that order, and a saved
+wire keeps its port.
+
 These columns join the orders. A broker reads those of both inputs if they are there, so an older
 strategy still connects.
 
@@ -99,9 +104,10 @@ strategy still connects.
 | `take_profit: f64` | both inputs | A price at which it is closed again, at a gain. |
 | `strategy: bool` | `hand_orders` | The order that `cancels` names came from `orders`. The broker answers in `fills`. |
 
-`open_orders` has for each order its name (the input as `strategy: bool`, `time` and `id`), the size
-left, the limit, the stop, `until`, `closes`, `stop_loss` and `take_profit`. Two columns say more
-about a stop or a target:
+`open_orders` is a list of what rests now. It is keyed by the order's own time and sorted by `time`,
+`id` and then `strategy`, and a row goes away when its order ends. It has for each order its name
+(the input as `strategy: bool`, `time` and `id`), the size left as `remaining`, the limit, the stop,
+`until`, `closes`, `stop_loss` and `take_profit`. Two columns say more about a stop or a target:
 
 - `of: timestamp`: the time of the order it came with, which its replacements keep, so a stop and
   its target can be shown as a pair. A stop that was placed on its own gives its own time. It is
@@ -164,8 +170,10 @@ stop from then on, and grows with later fills. The same goes for a target. A row
 uses up no name.
 
 If the clock went back, a row by hand is dated just after the row before it, or after the start of
-the host's node if there is none. Rows of `fills` are dated by the bar, as before, and rows of
-`hand_fills` and `open_orders` by the step. None is dated before the last row of its output.
+the host's node if there is none. Rows of `fills` are dated by the bar, as before. A broker that
+keeps an account dates its rows of `hand_fills` by the step, and `BacktestBroker` by the bar, so the
+same bars give the same rows whichever way they arrive. None is dated before the last row of its
+output.
 
 ### The host's node and its gate
 
@@ -186,8 +194,13 @@ never cancels an order placed by hand because something about the strategy chang
 
 A broker replaces an order in one step where it can. It never leaves two opening orders resting
 where there was one. It takes off what the old order filled at or after the row's time. If that
-leaves nothing, or the old order has ended, it places nothing and answers that the row was refused,
-with the reason.
+leaves nothing, or the old order has ended, it places nothing and answers that the row was refused.
+The old order then stays as it was. The columns of `fills` have no place for the reason yet, which
+#1018 and #1019 settle.
+
+A replacement trades the same way as the old order and comes on the same input, or it is refused. One
+whose name is taken is skipped, as ADR 0049 has it for a second order of one name, since its answer
+couldn't be told from the other's.
 
 ### The stop and the target of an order
 
@@ -226,6 +239,10 @@ A closing order may need coins that resting orders claim. If it fills or ends at
 their names, for what stays unsold. A closing order that may rest, such as a limit above the market,
 is cut down to what is free, unless it names the stop in `replaces`. The screen then says that the
 position has no stop. A row of `orders` never sets aside an order placed by hand.
+
+If less is held than the resting closing orders claim, the broker cuts them down to it. It starts
+with those of the input whose order closed a part, and with the newest of them. What an order for one
+bar may close is cut only by what is held, since it sets the others aside.
 
 When a position reaches zero or changes side, the broker cancels every resting closing order. An old
 stop would otherwise sell the next position.
@@ -344,7 +361,8 @@ rules:
    arrives, and uses only closing prices until the next bar.
 
 `BacktestBroker` keeps no account and works out its fills from the bars alone, whichever way they
-arrive. There an order's stop and target act from the bar after the fill.
+arrive. There an order's stop and target act from the bar after the fill. It allows a short position,
+so it isn't a spot market, and only an order with `closes` set is a closing order there.
 
 ### After a restart
 

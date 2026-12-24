@@ -25,17 +25,38 @@ mod order_input;
 /// Takes in each order at the first bar after it, fills it there or in a later bar while it
 /// rests, and tracks the position and the profit or loss bar by bar (ADR 0049).
 ///
-/// Input 0 is bars keyed by time with `open`, `high`, `low` and `close` columns, and input 1 is
-/// orders of [`orders_schema`](crate::orders_schema), which only an output tagged
-/// [`ORDERS_TAG`](crate::ORDERS_TAG) can feed. Output 0 is fills of [`fills_schema`], every
-/// one with `live` false, and output 1 is a row of [`positions_schema`] for each bar.
+/// Input 0 is bars keyed by time with `open`, `high`, `low` and `close` columns. Input 1 is a
+/// strategy's orders of [`orders_schema`](crate::orders_schema), which only an output tagged
+/// [`ORDERS_TAG`](crate::ORDERS_TAG) can feed, and input 2 those placed by hand, of
+/// [`hand_orders_schema`], which needs [`HAND_ORDERS_TAG`](crate::HAND_ORDERS_TAG) (ADR 0105). Both
+/// orders inputs are optional.
 ///
-/// At each bar the broker first takes in the order rows dated before it, in row order, so a
-/// strategy that decided on a bar's close can't trade at a price from before it. A cancel
-/// closes the order it names if it rests, and does nothing if the order filled, closed, or was
-/// never placed. A second order of the same time and id as one taken in before is skipped.
-/// Then each order it holds trades in the bar, in the order they came. An order that fills
+/// Output 0 is fills of [`fills_schema`] that answer input 1, output 1 a row of
+/// [`positions_schema`] for each bar, and output 2 fills that answer input 2. Every fill has `live`
+/// false and the time of the bar it happened in, whichever way the bars arrive. Output 3 is the list
+/// of [`open_orders_schema`] after the last bar. When it changes, only the rows from the first
+/// change on go out, so a change that ends the list's first order replaces all of it. It is a reset
+/// only when every output is.
+///
+/// At each bar the broker first takes in the order rows dated before it, in the order of their
+/// times, so a strategy that decided on a bar's close can't trade at a price from before it. A
+/// cancel closes the order it names if it rests, and does nothing if the order filled, closed, or
+/// was never placed. A second order with the time and id of one taken in before on the same input is
+/// skipped. Then each order it holds trades in the bar, in the order they came. An order that fills
 /// fills in full: there are no partial fills, fees, slippage or limit on the position.
+///
+/// A row that replaces an order ends that one and takes its place. It is refused, and the old order
+/// stays, if the old one has ended, trades the other way or isn't the row's own input's.
+///
+/// A closing order, with `closes` set, is cut down to what is held, and refused if nothing is. One
+/// for one bar goes before the others and may close all of it, except that a strategy's leaves what
+/// orders by hand claim. One that rests gets only what no other closing order claims. After an order
+/// closes a part of the position, those claims are cut down to what is left: those of the order's
+/// own input first, the newest first. When the position reaches zero or changes side, every closing
+/// order ends. The broker allows a short position, so an order without `closes` is never a closing
+/// one, whatever is held.
+///
+/// It makes no stops or targets yet, so it refuses an order with a `stop_loss` or a `take_profit`.
 ///
 /// A market order fills at the open. A limit order fills at the open if the open is at its
 /// limit or better, else at its limit if the bar's low (for a buy) or high (for a sell) reaches
@@ -60,12 +81,12 @@ mod order_input;
 /// The broker isn't journaled, because its fills follow from its inputs, so a replay runs it
 /// again (ADR 0027).
 ///
-/// Each update reads the changes on both inputs and replays from the earliest bar that either
+/// Each update reads the changes on every input and replays from the earliest bar that any
 /// input's changes can reach, keeping the working orders, seen names, position and cash before
 /// it. A new or forming bar replays only from that bar on, and a new order replays only bars
 /// dated after it. A revise replays from the earliest bar or order it touches. A reset on bars
 /// starts over, while a reset on orders with unchanged quantity metadata replays from the
-/// earliest order time and emits only the fills and positions that changed.
+/// earliest order time and emits only the rows that changed.
 #[derive(Clone, Debug, Default)]
 pub struct BacktestBroker {
     /// The times of both orders inputs after the last update.
@@ -716,6 +737,10 @@ fn pnl_meta(inputs: &Inputs<'_>) -> ColumnMeta {
     meta
 }
 
+#[cfg(test)]
+mod closing_tests;
+#[cfg(test)]
+mod hand_tests;
 #[cfg(test)]
 mod incremental_tests;
 #[cfg(test)]
