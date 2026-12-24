@@ -327,6 +327,8 @@ fn only_the_error_of_a_closed_socket_is_left_out_of_a_timeout() {
     let closed = io::Error::from_raw_os_error(libc::EINVAL);
     platform::ignore_closed(Err(closed)).unwrap();
     let (mut client, _host) = UnixStream::pair().unwrap();
+    // A refused timeout leaves this one, so a read that ignored the refusal would end too.
+    client.set_read_timeout(Some(SHORT)).unwrap();
     let zero = Some(Duration::ZERO);
     let read = platform::read(&mut client, &mut [0], zero).unwrap_err();
     assert_eq!(read.kind(), io::ErrorKind::InvalidInput, "a read");
