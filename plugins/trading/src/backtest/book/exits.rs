@@ -126,8 +126,10 @@ impl Book {
             Exit::Target(price) => (2, None, Some(price)),
         };
         let base = with.id & i64::from(u32::MAX);
+        // One of these is free, since they are more than all the names there are.
         let mut names = (first_multiple..i64::from(i32::MAX))
             .step_by(2)
+            .take(self.names_seen.len() + 1)
             .map(|multiple| OrderName {
                 id: base + (multiple << 32),
                 ..with

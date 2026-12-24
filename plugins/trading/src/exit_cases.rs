@@ -925,6 +925,37 @@ const OTHER_KINDS: &[Case] = &[
             },
         ],
     ),
+    case(
+        "a limit order in the place of a stop is no target, even if the stop once was one",
+        &[
+            BOUGHT_WITH_TARGET,
+            Step {
+                rows: &[Row::Replace(TARGET, closing_stop(-2.0, 95.0))],
+                ended: &[(TARGET, Why::Replaced)],
+                resting: &[stop_rests(MOVED_TARGET, -2.0, 95.0, 0)],
+                ..HELD
+            },
+            Step {
+                rows: &[Row::Replace(MOVED_TARGET, closing_limit(-2.0, 103.0))],
+                ended: &[(MOVED_TARGET, Why::Replaced)],
+                resting: &[limit_rests(name(2, target_id(0, 1)), -2.0, 103.0, 0)],
+                ..HELD
+            },
+            // Without a lifetime, only what replaces a stop or a target keeps the old one's.
+            Step {
+                rows: &[Row::Replace(
+                    name(2, target_id(0, 1)),
+                    living(closing_limit(-2.0, 104.0), Lives::Unsaid),
+                )],
+                ended: &[
+                    (name(2, target_id(0, 1)), Why::Replaced),
+                    (name(3, target_id(0, 1)), Why::Expired),
+                ],
+                resting: &[],
+                ..HELD
+            },
+        ],
+    ),
 ];
 
 /// Rows that say how long an order lives, or don't.
