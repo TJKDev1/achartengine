@@ -8,7 +8,7 @@ use super::order_input::Orders;
 use super::test_rows::{bar, closed, filled, quiet, rests, run, stop, with_id};
 use crate::UNTIL_CANCELLED;
 use crate::exit_cases::{
-    Bar, CASES, Case, Dated, Lives, Market, Name, Order, Part, Resting, Row, Scope, Step, Then,
+    self, Bar, Case, Dated, Lives, Market, Name, Order, Resting, Row, Scope, Step, Then, cases,
 };
 use crate::test_support::{
     Bar as TestBar, TestOrder, bars_with_range, bools, full_orders_dataset, hand_orders_dataset,
@@ -112,11 +112,11 @@ impl Way {
         }
     }
 
-    fn part(self, part: Part) -> Part {
-        Part {
-            name: part.name,
-            size: self.size(part.size),
-            price: self.price(part.price),
+    fn fill(self, fill: exit_cases::Fill) -> exit_cases::Fill {
+        exit_cases::Fill {
+            name: fill.name,
+            size: self.size(fill.size),
+            price: self.price(fill.price),
         }
     }
 
@@ -163,7 +163,7 @@ fn run_step(
         }
     }
     if let Then::Fills(parts) = step.then {
-        for part in parts.iter().map(|&part| way.part(part)) {
+        for part in parts.iter().map(|&part| way.fill(part)) {
             let mut seqs = Vec::new();
             account.book.put_in_trading_order(|_| true, &mut seqs);
             let named = |&seq: &usize| {
@@ -182,17 +182,17 @@ fn run_step(
 }
 
 fn check_step(account: &Account, told: &[Fill], step: &Step, way: Way, label: &str) {
-    let fills: Vec<Part> = told
+    let fills: Vec<exit_cases::Fill> = told
         .iter()
         .filter_map(|fill| {
-            Some(Part {
+            Some(exit_cases::Fill {
                 name: name_in(fill),
                 size: fill.body.quantity,
                 price: fill.body.price?,
             })
         })
         .collect();
-    let expected: Vec<Part> = step.fills.iter().map(|&part| way.part(part)).collect();
+    let expected: Vec<exit_cases::Fill> = step.fills.iter().map(|&part| way.fill(part)).collect();
     assert_eq!(fills, expected, "{label}: fills");
     let has_ended = |fill: &&Fill| fill.body.price.is_none() && fill.body.remaining.abs() <= 0.0;
     let ended: Vec<(Name, &str)> = told
@@ -256,13 +256,9 @@ fn run_case(case: &Case, way: Way) {
     }
 }
 
-fn all() -> impl Iterator<Item = &'static Case> {
-    CASES.iter().copied().flatten()
-}
-
 #[test]
 fn every_case_comes_out_as_the_table_says() {
-    for case in all() {
+    for case in cases() {
         run_case(case, Way::Up);
         run_case(case, Way::Down);
     }
@@ -271,7 +267,7 @@ fn every_case_comes_out_as_the_table_says() {
 #[test]
 fn the_broker_gives_what_the_table_says_of_whole_bars() {
     let mut ran = 0;
-    for case in all().filter(|case| case.scope != Scope::Parts) {
+    for case in cases().filter(|case| case.scope != Scope::PartialFills) {
         let steps = (0..).zip(case.steps);
         let bars = steps.filter_map(|(index, step)| Way::Up.bar(index, step.then));
         let bars: Vec<TestBar> = bars.collect();
@@ -311,7 +307,7 @@ fn the_broker_gives_what_the_table_says_of_whole_bars() {
 #[test]
 fn the_tables_numbers_are_whole_steps_and_its_names_differ() {
     let mut names = Vec::new();
-    for case in all() {
+    for case in cases() {
         assert!(!names.contains(&case.name), "{}: once", case.name);
         names.push(case.name);
         let Market {

@@ -11,6 +11,9 @@
 //! deterministic, so a backtest is an ordinary graph run: running it twice gives the
 //! same [`outputs_hash`](achart_core::Graph::outputs_hash), and so does a replay of its journal.
 //!
+//! With the feature `testing`, `exit_cases` is a table of what must come of stops and targets,
+//! which another broker's tests can run.
+//!
 //! Markets stay out of the core (DESIGN §1, principle 3), so these schemas live here.
 //!
 //! The crate is `no_std` + `alloc` under the same rules as `achart-core` (ADR 0002).

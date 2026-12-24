@@ -1,15 +1,70 @@
 //! What must come of stops and targets, step by step (ADR 0105).
 //!
 //! The table is plain values, so that every broker that makes stops and targets can run it: the
-//! backtest, a paper account and a live broker. Each knows its own orders and bars, and compares
-//! what it did with what a step says. A [`Scope`] says which of them a case is for.
+//! backtest, a paper account and a live broker. A [`Scope`] says which of them a case is for.
 //!
-//! It is in the crate only with the feature `testing`, for the tests of such brokers.
+//! The module is in the crate only with the feature `testing`, for the tests of such brokers:
 //!
-//! In each [`Step`] the rows come after the last bar and before the next one, with the time that
-//! [`Dated`] says. Prices and sizes are whole steps of the market and exact in `f64`. There are no
-//! fees and no slippage, and cash never runs out. Every fill has the price the bar gives by the
-//! table of ADR 0049.
+//! ```toml
+//! [dev-dependencies]
+//! achart-trading = { version = "...", features = ["testing"] }
+//! ```
+//!
+//! # Running the cases
+//!
+//! Give each case a new broker with an empty account and the case's [`Market`]. For each [`Step`],
+//! send the `rows` and `by_hand`, let `then` happen, and compare what the broker did with the rest
+//! of the step. Here `Broker` stands for yours, with a few lines around it that turn a [`Row`]
+//! into one of the orders dataset and a [`Then`] into a bar:
+//!
+//! ```no_run
+//! use achart_trading::exit_cases::{Scope, cases};
+//! # use achart_trading::exit_cases::{Dated, Fill, Market, Name, Resting, Row, Then};
+//! # struct Broker;
+//! # struct Told {
+//! #     fills: Vec<Fill>,
+//! #     ended: Vec<(Name, &'static str)>,
+//! #     resting: Vec<Resting>,
+//! #     position: f64,
+//! # }
+//! # impl Broker {
+//! #     fn new(_: Market) -> Self { Self }
+//! #     fn send(&mut self, _: i64, _: Dated, _: &[Row]) {}
+//! #     fn send_by_hand(&mut self, _: i64, _: Dated, _: &[Row]) {}
+//! #     fn go_on(&mut self, _: i64, _: Then) -> Told { unimplemented!() }
+//! # }
+//!
+//! // This one trades by whole bars and holds no short positions.
+//! let is_ours = |scope| matches!(scope, Scope::All | Scope::WholeBars);
+//! for case in cases().filter(|case| is_ours(case.scope)) {
+//!     let mut broker = Broker::new(case.market);
+//!     for (index, step) in (0..).zip(case.steps) {
+//!         broker.send(index, case.dated, step.rows);
+//!         broker.send_by_hand(index, case.dated, step.by_hand);
+//!         let told = broker.go_on(index, step.then);
+//!         assert_eq!(told.fills, step.fills, "{}, step {index}", case.name);
+//!         assert_eq!(told.ended, step.ended, "{}, step {index}", case.name);
+//!         assert_eq!(told.resting, step.resting, "{}, step {index}", case.name);
+//!         assert_eq!(told.position, step.position, "{}, step {index}", case.name);
+//!     }
+//! }
+//! ```
+//!
+//! **Times.** The table has steps in place of times, and a test may pick any times that keep the
+//! order. The backtest's gives the bar of step `n` the time `10 * n + 5`, and its rows
+//! `10 * n` or, for [`Dated::AtTheLastBar`], the time of the bar before, `10 * n - 5`. The rows of
+//! step 0 then have the time of a bar before the first.
+//!
+//! **What to compare.** All four exactly, since prices and sizes are whole steps of the market and
+//! exact in `f64`. The table leaves out the rows that only say an order rests or was cut, and the
+//! columns it has no field for. A row that is skipped, or that cancels an order that isn't there,
+//! gets no answer, so nothing in its step shows it.
+//!
+//! There are no fees and no slippage, and cash never runs out. Every fill has the price the bar
+//! gives by the table of ADR 0049.
+//!
+//! The enums here are meant to be matched without a wildcard: a new kind of row, bar or scope then
+//! breaks the build of a broker's tests, where it would otherwise go untested.
 
 use crate::reason::{
     CANCELLED, EXPIRED, FLAT, GONE, INVALID, LATE, NOTHING_FREE, PARTNER_FILLED, REPLACED,
@@ -24,21 +79,25 @@ pub struct Market {
     pub size_step: f64,
 }
 
-/// Which brokers a case is for.
+/// Which brokers a case is for. Skip the cases of a scope that isn't yours.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scope {
-    /// Every broker.
+    /// Every broker that trades by whole bars or can be fed them, as a paper account can. Where an
+    /// exchange fills the orders, the test's exchange fills them as `fills` says, and the test
+    /// compares the rest.
     All,
     /// Brokers that trade by whole bars, as the backtest does. The case turns on what such a bar
     /// can't tell: which of two prices came first, or what the market did after a fill.
     WholeBars,
     /// Brokers that let a position go below zero, as the backtest does.
     ShortPositions,
-    /// Brokers that keep the rules apart from their market, and can be told of a fill in parts.
-    Parts,
+    /// Brokers whose tests can hand them a fill for part of an order. Only these cases have
+    /// [`Then::Fills`], and they have bars too.
+    PartialFills,
 }
 
-/// Which time the rows of a case have.
+/// Which time the rows of a case have. It decides which fills their writer had seen, and so what
+/// a changed order's size counts from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dated {
     /// One after the last bar and before the next, as a user's rows. Their writer saw what the
@@ -69,25 +128,29 @@ pub struct Case {
 pub struct Step {
     /// What the strategy asks for.
     pub rows: &'static [Row],
-    /// What the user asks for by hand, taken in after the strategy's rows. Where a case has both,
-    /// their orders have different ids.
+    /// What the user asks for by hand, taken in after the strategy's rows. They replace and cancel
+    /// only orders placed by hand. Where a case has both, their orders have different ids.
     pub by_hand: &'static [Row],
     /// What the market does after the rows.
     pub then: Then,
     /// The fills, in the order they happened. Here and in `ended`, those of the strategy's orders
     /// come before those of orders by hand.
-    pub fills: &'static [Part],
-    /// The orders that ended without filling whole, in the order they did, each with its word of
-    /// [`reason`](crate::reason).
+    pub fills: &'static [Fill],
+    /// The orders that were refused, or ended without filling whole, in the order they did, each
+    /// with its word of [`reason`](crate::reason).
     pub ended: &'static [(Name, &'static str)],
-    /// The orders that rest afterwards, sorted by name.
+    /// The orders that rest afterwards, sorted by step and then by id.
     pub resting: &'static [Resting],
     /// What is held afterwards.
     pub position: f64,
 }
 
 /// What names an order: the step whose rows placed it, or placed the order it came with, and its
-/// id.
+/// id. In the orders dataset the step is a time, that of the step's rows.
+///
+/// The broker makes the ids of the stops and targets an order comes with. The `n`th stop of the
+/// order `id` has `id + ((2 * n - 1) << 32)` and its `n`th target `id + ((2 * n) << 32)`, counted
+/// from 1. The first stop of order 0 is then 4294967296, and its first target 8589934592.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Name {
     /// Which step, counted from 0.
@@ -101,7 +164,8 @@ pub struct Name {
 pub enum Row {
     /// Place an order with this id.
     Place(i64, Order),
-    /// Put an order in the place of the one with this name.
+    /// Put an order in the place of the one with this name. The new one keeps the id, and its name
+    /// has the step of this row.
     Replace(Name, Order),
     /// Cancel the order with this name.
     Cancel(Name),
@@ -132,7 +196,7 @@ pub enum Lives {
     /// The row says nothing. The order lives one bar, or as long as the stop or the target it
     /// replaces.
     Unsaid,
-    /// To the bar of this step, and in it.
+    /// To the bar of this step, and in it: the row's `until` is that bar's time.
     Until(i64),
     /// Until it is cancelled.
     UntilCancelled,
@@ -146,7 +210,7 @@ pub enum Then {
     /// A bar comes that lacks every price, so nothing can trade in it.
     BarWithoutPrices,
     /// The broker is told of these fills.
-    Fills(&'static [Part]),
+    Fills(&'static [Fill]),
 }
 
 /// One bar of the market.
@@ -162,9 +226,9 @@ pub struct Bar {
     pub close: f64,
 }
 
-/// A fill of an order, or of a part of it.
+/// A fill of a whole order or of a part of it.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Part {
+pub struct Fill {
     /// The order that fills.
     pub name: Name,
     /// With the order's sign.
@@ -289,8 +353,8 @@ const FALLS: Then = bar(100.0, 101.0, 94.0, 96.0);
 /// A bar that rises to 106.
 const RISES: Then = bar(100.0, 106.0, 99.0, 104.0);
 
-const fn part(name: Name, size: f64, price: f64) -> Part {
-    Part { name, size, price }
+const fn fill(name: Name, size: f64, price: f64) -> Fill {
+    Fill { name, size, price }
 }
 
 const fn stop_rests(name: Name, size: f64, stop: f64, of: i64) -> Resting {
@@ -345,7 +409,7 @@ const BOUGHT: Step = Step {
         0,
         with_exits(market(2.0), Some(95.0), Some(105.0)),
     )],
-    fills: &[part(ENTRY, 2.0, 100.0)],
+    fills: &[fill(ENTRY, 2.0, 100.0)],
     resting: &[
         stop_rests(STOP, -2.0, 95.0, 0),
         target_rests(TARGET, -2.0, 105.0, 0),
@@ -374,14 +438,14 @@ const HELD: Step = Step {
 /// The stop fills whole at 95, and the target goes.
 const STOPPED: Step = Step {
     then: FALLS,
-    fills: &[part(STOP, -2.0, 95.0)],
+    fills: &[fill(STOP, -2.0, 95.0)],
     ended: &[(TARGET, PARTNER_FILLED)],
     ..NOTHING
 };
 /// The target fills whole at 105, and the stop goes.
 const SOLD_AT_TARGET: Step = Step {
     then: RISES,
-    fills: &[part(TARGET, -2.0, 105.0)],
+    fills: &[fill(TARGET, -2.0, 105.0)],
     ended: &[(STOP, PARTNER_FILLED)],
     ..NOTHING
 };
@@ -411,8 +475,13 @@ const fn case_at_close(name: &'static str, steps: &'static [Step]) -> Case {
     }
 }
 
-/// Every case.
-pub const CASES: &[&[Case]] = &[
+/// Every case, each with a name of its own.
+pub fn cases() -> impl Iterator<Item = &'static Case> {
+    CASES.iter().copied().flatten()
+}
+
+/// The cases, by what they are about.
+const CASES: &[&[Case]] = &[
     HITS,
     GAPS,
     ENTRIES,
@@ -445,7 +514,7 @@ const HITS: &[Case] = &[
             },
             Step {
                 then: FALLS,
-                fills: &[part(STOP, -2.0, 95.0)],
+                fills: &[fill(STOP, -2.0, 95.0)],
                 ..NOTHING
             },
         ],
@@ -462,7 +531,7 @@ const HITS: &[Case] = &[
             },
             Step {
                 then: RISES,
-                fills: &[part(TARGET, -2.0, 105.0)],
+                fills: &[fill(TARGET, -2.0, 105.0)],
                 ..NOTHING
             },
         ],
@@ -549,7 +618,7 @@ const HITS: &[Case] = &[
             // From here the stop is a limit order, and the target counts again.
             Step {
                 then: RISES,
-                fills: &[part(MOVED_STOP, -2.0, 100.0)],
+                fills: &[fill(MOVED_STOP, -2.0, 100.0)],
                 ended: &[(TARGET, PARTNER_FILLED)],
                 ..NOTHING
             },
@@ -579,7 +648,7 @@ const GAPS: &[Case] = &[
             BOUGHT,
             Step {
                 then: bar(90.0, 91.0, 89.0, 90.0),
-                fills: &[part(STOP, -2.0, 90.0)],
+                fills: &[fill(STOP, -2.0, 90.0)],
                 ..STOPPED
             },
         ],
@@ -591,7 +660,7 @@ const GAPS: &[Case] = &[
             BOUGHT,
             Step {
                 then: bar(110.0, 111.0, 109.0, 110.0),
-                fills: &[part(TARGET, -2.0, 110.0)],
+                fills: &[fill(TARGET, -2.0, 110.0)],
                 ..SOLD_AT_TARGET
             },
         ],
@@ -625,7 +694,7 @@ const ENTRIES: &[Case] = &[
             Step {
                 rows: &[],
                 then: bar(100.0, 101.0, 97.0, 99.0),
-                fills: &[part(ENTRY, 2.0, 98.0)],
+                fills: &[fill(ENTRY, 2.0, 98.0)],
                 ..BOUGHT
             },
             SOLD_AT_TARGET,
@@ -653,7 +722,7 @@ const ENTRIES: &[Case] = &[
             },
             Step {
                 then: bar(91.0, 92.0, 90.0, 91.0),
-                fills: &[part(STOP, -2.0, 91.0)],
+                fills: &[fill(STOP, -2.0, 91.0)],
                 ..STOPPED
             },
         ],
@@ -689,7 +758,7 @@ const CHANGES: &[Case] = &[
             },
             Step {
                 then: FALLS,
-                fills: &[part(MOVED_STOP, -2.0, 97.0)],
+                fills: &[fill(MOVED_STOP, -2.0, 97.0)],
                 ended: &[(TARGET, PARTNER_FILLED)],
                 ..NOTHING
             },
@@ -710,7 +779,7 @@ const CHANGES: &[Case] = &[
             },
             Step {
                 then: FALLS,
-                fills: &[part(STOP, -2.0, 95.0)],
+                fills: &[fill(STOP, -2.0, 95.0)],
                 ended: &[(MOVED_TARGET, PARTNER_FILLED)],
                 ..NOTHING
             },
@@ -734,7 +803,7 @@ const CHANGES: &[Case] = &[
             },
             Step {
                 then: RISES,
-                fills: &[part(TARGET, -2.0, 103.0)],
+                fills: &[fill(TARGET, -2.0, 103.0)],
                 ended: &[(MOVED_STOP, PARTNER_FILLED)],
                 ..NOTHING
             },
@@ -758,7 +827,7 @@ const CHANGES: &[Case] = &[
             },
             Step {
                 then: RISES,
-                fills: &[part(TARGET, -2.0, 105.0)],
+                fills: &[fill(TARGET, -2.0, 105.0)],
                 ended: &[(MOVED_STOP, PARTNER_FILLED)],
                 ..NOTHING
             },
@@ -783,7 +852,7 @@ const CHANGES: &[Case] = &[
             },
             Step {
                 then: FALLS,
-                fills: &[part(MOVED_TARGET, -2.0, 95.0)],
+                fills: &[fill(MOVED_TARGET, -2.0, 95.0)],
                 ended: &[(name(0, target_id(0, 2)), PARTNER_FILLED)],
                 ..NOTHING
             },
@@ -841,7 +910,7 @@ const CHANGES: &[Case] = &[
             },
             Step {
                 then: FALLS,
-                fills: &[part(name(1, 5), -2.0, 95.0)],
+                fills: &[fill(name(1, 5), -2.0, 95.0)],
                 ended: &[(name(1, target_id(5, 1)), PARTNER_FILLED)],
                 ..NOTHING
             },
@@ -869,7 +938,7 @@ const OTHER_KINDS: &[Case] = &[
             },
             Step {
                 then: RISES,
-                fills: &[part(TARGET, -2.0, 105.0)],
+                fills: &[fill(TARGET, -2.0, 105.0)],
                 ended: &[(MOVED_STOP, PARTNER_FILLED)],
                 ..NOTHING
             },
@@ -895,7 +964,7 @@ const OTHER_KINDS: &[Case] = &[
             },
             Step {
                 then: bar(100.0, 104.0, 99.0, 104.0),
-                fills: &[part(MOVED_STOP, -2.0, 103.0)],
+                fills: &[fill(MOVED_STOP, -2.0, 103.0)],
                 ended: &[(TARGET, PARTNER_FILLED)],
                 ..NOTHING
             },
@@ -945,7 +1014,7 @@ const OTHER_KINDS: &[Case] = &[
             Step {
                 rows: &[Row::Replace(TARGET, closing_market(-2.0))],
                 then: FALLS,
-                fills: &[part(MOVED_TARGET, -2.0, 100.0)],
+                fills: &[fill(MOVED_TARGET, -2.0, 100.0)],
                 ended: &[(TARGET, REPLACED), (STOP, PARTNER_FILLED)],
                 ..NOTHING
             },
@@ -958,7 +1027,7 @@ const OTHER_KINDS: &[Case] = &[
             Step {
                 rows: &[Row::Replace(STOP, closing_market(-2.0))],
                 then: RISES,
-                fills: &[part(MOVED_STOP, -2.0, 100.0)],
+                fills: &[fill(MOVED_STOP, -2.0, 100.0)],
                 ended: &[(STOP, REPLACED), (TARGET, PARTNER_FILLED)],
                 ..NOTHING
             },
@@ -1022,7 +1091,7 @@ const LIFETIMES: &[Case] = &[
             },
             Step {
                 then: FALLS,
-                fills: &[part(MOVED_STOP, -2.0, 97.0)],
+                fills: &[fill(MOVED_STOP, -2.0, 97.0)],
                 ..NOTHING
             },
         ],
@@ -1042,7 +1111,7 @@ const LIFETIMES: &[Case] = &[
             },
             Step {
                 then: RISES,
-                fills: &[part(MOVED_TARGET, -2.0, 103.0)],
+                fills: &[fill(MOVED_TARGET, -2.0, 103.0)],
                 ..NOTHING
             },
         ],
@@ -1062,7 +1131,7 @@ const LIFETIMES: &[Case] = &[
             },
             Step {
                 then: FALLS,
-                fills: &[part(MOVED_TARGET, -2.0, 95.0)],
+                fills: &[fill(MOVED_TARGET, -2.0, 95.0)],
                 ..NOTHING
             },
         ],
@@ -1198,7 +1267,7 @@ const LIFETIMES: &[Case] = &[
             },
             Step {
                 then: bar(100.0, 101.0, 97.0, 99.0),
-                fills: &[part(ENTRY, 2.0, 98.0)],
+                fills: &[fill(ENTRY, 2.0, 98.0)],
                 position: 2.0,
                 ..NOTHING
             },
@@ -1304,7 +1373,7 @@ const LIFETIMES: &[Case] = &[
             },
             Step {
                 rows: &[Row::Place(0, with_exits(market(1.0), Some(90.0), None))],
-                fills: &[part(name(2, 0), 1.0, 100.0)],
+                fills: &[fill(name(2, 0), 1.0, 100.0)],
                 resting: &[
                     stop_rests(STOP, -2.0, 95.0, 0),
                     target_rests(TARGET, -2.0, 105.0, 0),
@@ -1334,14 +1403,14 @@ const SIZES: &[Case] = &[
             },
             Step {
                 then: RISES,
-                fills: &[part(MOVED_TARGET, -0.5, 105.0)],
+                fills: &[fill(MOVED_TARGET, -0.5, 105.0)],
                 resting: &[stop_rests(STOP, -1.5, 95.0, 0)],
                 position: 1.5,
                 ..NOTHING
             },
             Step {
                 then: FALLS,
-                fills: &[part(STOP, -1.5, 95.0)],
+                fills: &[fill(STOP, -1.5, 95.0)],
                 ..NOTHING
             },
         ],
@@ -1361,14 +1430,14 @@ const SIZES: &[Case] = &[
             },
             Step {
                 then: FALLS,
-                fills: &[part(MOVED_STOP, -0.5, 95.0)],
+                fills: &[fill(MOVED_STOP, -0.5, 95.0)],
                 resting: &[target_rests(TARGET, -1.5, 105.0, 0)],
                 position: 1.5,
                 ..NOTHING
             },
             Step {
                 then: RISES,
-                fills: &[part(TARGET, -1.5, 105.0)],
+                fills: &[fill(TARGET, -1.5, 105.0)],
                 ..NOTHING
             },
         ],
@@ -1388,7 +1457,7 @@ const SIZES: &[Case] = &[
             },
             Step {
                 then: RISES,
-                fills: &[part(TARGET, -2.0, 105.0)],
+                fills: &[fill(TARGET, -2.0, 105.0)],
                 ended: &[(MOVED_STOP, PARTNER_FILLED)],
                 ..NOTHING
             },
@@ -1422,7 +1491,7 @@ const SIZES: &[Case] = &[
             },
             Step {
                 then: bar(100.0, 106.0, 94.0, 104.0),
-                fills: &[part(MOVED_STOP, -0.5, 95.0), part(TARGET, -1.5, 105.0)],
+                fills: &[fill(MOVED_STOP, -0.5, 95.0), fill(TARGET, -1.5, 105.0)],
                 ..NOTHING
             },
         ],
@@ -1444,7 +1513,7 @@ const CANCELS: &[Case] = &[
             },
             Step {
                 then: RISES,
-                fills: &[part(TARGET, -2.0, 105.0)],
+                fills: &[fill(TARGET, -2.0, 105.0)],
                 ..NOTHING
             },
         ],
@@ -1462,7 +1531,7 @@ const CANCELS: &[Case] = &[
             },
             Step {
                 then: FALLS,
-                fills: &[part(STOP, -2.0, 95.0)],
+                fills: &[fill(STOP, -2.0, 95.0)],
                 ..NOTHING
             },
         ],
@@ -1507,7 +1576,7 @@ const CANCELS: &[Case] = &[
 const EACH_BOUGHT: Step = Step {
     rows: &[Row::Place(1, market(5.0))],
     by_hand: &[Row::Place(2, market(5.0))],
-    fills: &[part(name(0, 1), 5.0, 100.0), part(name(0, 2), 5.0, 100.0)],
+    fills: &[fill(name(0, 1), 5.0, 100.0), fill(name(0, 2), 5.0, 100.0)],
     position: 10.0,
     ..NOTHING
 };
@@ -1526,7 +1595,7 @@ const CLOSES: &[Case] = &[
             BOUGHT_PLAIN,
             Step {
                 rows: TWO_SALES,
-                fills: &[part(name(1, 1), -2.0, 100.0)],
+                fills: &[fill(name(1, 1), -2.0, 100.0)],
                 ended: &[(name(1, 2), NOTHING_FREE)],
                 ..NOTHING
             },
@@ -1541,14 +1610,14 @@ const CLOSES: &[Case] = &[
                     Row::Place(1, closing_stop(-2.0, 95.0)),
                     Row::Place(2, closing_market(-2.0)),
                 ],
-                fills: &[part(name(1, 2), -2.0, 100.0)],
+                fills: &[fill(name(1, 2), -2.0, 100.0)],
                 ended: &[(name(1, 1), NOTHING_FREE)],
                 ..NOTHING
             },
         ],
     ),
     case(
-        "a stop whose time is over ends for that when everything is sold",
+        "a stop whose time is over ends as expired when everything is sold",
         &[
             BOUGHT_PLAIN,
             Step {
@@ -1561,14 +1630,14 @@ const CLOSES: &[Case] = &[
             },
             Step {
                 rows: &[Row::Place(2, closing_market(-2.0))],
-                fills: &[part(name(2, 2), -2.0, 100.0)],
+                fills: &[fill(name(2, 2), -2.0, 100.0)],
                 ended: &[(name(1, 1), EXPIRED)],
                 ..NOTHING
             },
         ],
     ),
     case(
-        "a target whose time is over ends for that when its stop fills",
+        "a target whose time is over ends as expired when its stop fills",
         &[
             BOUGHT,
             Step {
@@ -1585,14 +1654,14 @@ const CLOSES: &[Case] = &[
             },
             Step {
                 then: FALLS,
-                fills: &[part(STOP, -2.0, 95.0)],
+                fills: &[fill(STOP, -2.0, 95.0)],
                 ended: &[(MOVED_TARGET, EXPIRED)],
                 ..NOTHING
             },
         ],
     ),
     case(
-        "an order that comes after its own time ends for that",
+        "an order that comes after its own time ends as expired",
         &[
             BOUGHT_PLAIN,
             Step {
@@ -1612,7 +1681,7 @@ const CLOSES: &[Case] = &[
             BOUGHT,
             Step {
                 rows: &[Row::Place(0, closing_market(-2.0))],
-                fills: &[part(name(1, 0), -2.0, 100.0)],
+                fills: &[fill(name(1, 0), -2.0, 100.0)],
                 ended: &[(STOP, FLAT), (TARGET, FLAT)],
                 then: FALLS,
                 ..NOTHING
@@ -1625,7 +1694,7 @@ const CLOSES: &[Case] = &[
             BOUGHT_WITH_TARGET,
             Step {
                 rows: &[Row::Place(0, closing_market(-2.0))],
-                fills: &[part(name(1, 0), -2.0, 100.0)],
+                fills: &[fill(name(1, 0), -2.0, 100.0)],
                 ended: &[(TARGET, FLAT)],
                 then: RISES,
                 ..NOTHING
@@ -1641,7 +1710,7 @@ const CLOSES: &[Case] = &[
                     0,
                     with_exits(market(2.0), Some(95.0), Some(110.0)),
                 )],
-                fills: &[part(name(1, 0), 2.0, 100.0)],
+                fills: &[fill(name(1, 0), 2.0, 100.0)],
                 resting: &[
                     target_rests(TARGET, -2.0, 105.0, 0),
                     stop_rests(name(1, stop_id(0, 1)), -2.0, 95.0, 1),
@@ -1652,7 +1721,7 @@ const CLOSES: &[Case] = &[
             },
             Step {
                 rows: &[Row::Place(0, closing_market(-3.0))],
-                fills: &[part(name(2, 0), -3.0, 100.0)],
+                fills: &[fill(name(2, 0), -3.0, 100.0)],
                 ended: &[(TARGET, NOTHING_FREE)],
                 resting: &[
                     stop_rests(name(1, stop_id(0, 1)), -1.0, 95.0, 1),
@@ -1669,7 +1738,7 @@ const CLOSES: &[Case] = &[
             BOUGHT,
             Step {
                 rows: &[Row::Place(0, closing_market(-0.5))],
-                fills: &[part(name(1, 0), -0.5, 100.0)],
+                fills: &[fill(name(1, 0), -0.5, 100.0)],
                 resting: &[
                     stop_rests(STOP, -1.5, 95.0, 0),
                     target_rests(TARGET, -1.5, 105.0, 0),
@@ -1678,7 +1747,7 @@ const CLOSES: &[Case] = &[
                 ..NOTHING
             },
             Step {
-                fills: &[part(STOP, -1.5, 95.0)],
+                fills: &[fill(STOP, -1.5, 95.0)],
                 ..STOPPED
             },
         ],
@@ -1713,7 +1782,7 @@ const CLOSES: &[Case] = &[
             },
             Step {
                 rows: &[Row::Place(3, closing_market(-1.0))],
-                fills: &[part(name(3, 3), -1.0, 100.0)],
+                fills: &[fill(name(3, 3), -1.0, 100.0)],
                 ended: &[(name(1, 2), NOTHING_FREE)],
                 resting: &[plain_rests(name(2, 1), -1.0, 107.0)],
                 position: 1.0,
@@ -1742,7 +1811,7 @@ const CLOSES: &[Case] = &[
             },
             Step {
                 rows: &[Row::Place(0, closing_market(-1.0))],
-                fills: &[part(name(2, 0), -1.0, 100.0)],
+                fills: &[fill(name(2, 0), -1.0, 100.0)],
                 resting: &[
                     stop_rests(name(1, 1), -0.5, 95.0, 1),
                     plain_rests(name(1, 2), -0.5, 105.0),
@@ -1752,7 +1821,7 @@ const CLOSES: &[Case] = &[
             },
             Step {
                 then: FALLS,
-                fills: &[part(name(1, 1), -0.5, 95.0)],
+                fills: &[fill(name(1, 1), -0.5, 95.0)],
                 resting: &[plain_rests(name(1, 2), -0.5, 105.0)],
                 position: 0.5,
                 ..NOTHING
@@ -1780,7 +1849,7 @@ const CLOSES: &[Case] = &[
             },
             Step {
                 rows: &[Row::Place(0, closing_market(-1.0))],
-                fills: &[part(name(2, 0), -1.0, 100.0)],
+                fills: &[fill(name(2, 0), -1.0, 100.0)],
                 resting: &[
                     plain_rests(name(1, 1), -0.5, 105.0),
                     stop_rests(name(1, 2), -0.5, 95.0, 1),
@@ -1790,7 +1859,7 @@ const CLOSES: &[Case] = &[
             },
             Step {
                 then: FALLS,
-                fills: &[part(name(1, 2), -0.5, 95.0)],
+                fills: &[fill(name(1, 2), -0.5, 95.0)],
                 resting: &[plain_rests(name(1, 1), -0.5, 105.0)],
                 position: 0.5,
                 ..NOTHING
@@ -1806,7 +1875,7 @@ const CLOSES: &[Case] = &[
                     0,
                     living(closing_market(-2.0), Lives::UntilCancelled),
                 )],
-                fills: &[part(name(1, 0), -2.0, 100.0)],
+                fills: &[fill(name(1, 0), -2.0, 100.0)],
                 ended: &[(STOP, FLAT), (TARGET, FLAT)],
                 then: FALLS,
                 ..NOTHING
@@ -1829,7 +1898,7 @@ const CLOSES: &[Case] = &[
             },
             Step {
                 by_hand: &[Row::Place(3, closing_market(-5.0))],
-                fills: &[part(name(2, 3), -5.0, 100.0)],
+                fills: &[fill(name(2, 3), -5.0, 100.0)],
                 ended: &[(name(1, 2), NOTHING_FREE)],
                 resting: &[plain_rests(name(1, 1), -5.0, 105.0)],
                 position: 5.0,
@@ -1853,7 +1922,7 @@ const CLOSES: &[Case] = &[
             },
             Step {
                 rows: &[Row::Place(3, closing_market(-5.0))],
-                fills: &[part(name(2, 3), -5.0, 100.0)],
+                fills: &[fill(name(2, 3), -5.0, 100.0)],
                 ended: &[(name(1, 1), NOTHING_FREE)],
                 resting: &[plain_rests(name(1, 2), -5.0, 105.0)],
                 position: 5.0,
@@ -1871,7 +1940,7 @@ const fn stop_for_one_bar(size: f64, stop: f64) -> Order {
 /// 4 are bought at 100, without exits.
 const BOUGHT_FOUR: Step = Step {
     rows: &[Row::Place(0, market(4.0))],
-    fills: &[part(ENTRY, 4.0, 100.0)],
+    fills: &[fill(ENTRY, 4.0, 100.0)],
     position: 4.0,
     ..NOTHING
 };
@@ -1899,7 +1968,7 @@ const CANCEL_THEN_MOVE: &[Row] = &[
 /// 10 are bought at 100, without exits.
 const BOUGHT_TEN: Step = Step {
     rows: &[Row::Place(0, market(10.0))],
-    fills: &[part(ENTRY, 10.0, 100.0)],
+    fills: &[fill(ENTRY, 10.0, 100.0)],
     position: 10.0,
     ..NOTHING
 };
@@ -1953,7 +2022,7 @@ const AFTER_THEIR_TIME: &[Case] = &[
         ],
     ),
     case_at_close(
-        "a stop cancelled on the close of its last bar ends for its time",
+        "a stop cancelled on the close of its last bar ends as expired",
         &[
             BOUGHT_PLAIN,
             Step {
@@ -1987,7 +2056,7 @@ const AFTER_THEIR_TIME: &[Case] = &[
             Step {
                 rows: &[Row::Replace(name(3, 0), stop_for_one_bar(-2.0, 98.0))],
                 then: FALLS,
-                fills: &[part(name(4, 0), -2.0, 98.0)],
+                fills: &[fill(name(4, 0), -2.0, 98.0)],
                 position: 2.0,
                 ..NOTHING
             },
@@ -2001,7 +2070,7 @@ const AFTER_THEIR_TIME: &[Case] = &[
             Step {
                 rows: &[Row::Replace(name(1, 0), stop_for_one_bar(-2.0, 96.0))],
                 then: FALLS,
-                fills: &[part(name(2, 0), -2.0, 96.0)],
+                fills: &[fill(name(2, 0), -2.0, 96.0)],
                 position: 2.0,
                 ..NOTHING
             },
@@ -2061,7 +2130,7 @@ const AFTER_THEIR_TIME: &[Case] = &[
             },
             Step {
                 rows: &[Row::Place(0, closing_market(-1.0))],
-                fills: &[part(name(3, 0), -1.0, 100.0)],
+                fills: &[fill(name(3, 0), -1.0, 100.0)],
                 resting: &[
                     stop_rests(name(1, 1), -1.0, 90.0, 1),
                     stop_rests(name(2, 0), -2.0, 96.0, 1),
@@ -2072,7 +2141,7 @@ const AFTER_THEIR_TIME: &[Case] = &[
         ],
     ),
     case_at_close(
-        "a stop placed beside one that is over leaves it to be moved, for what is free",
+        "a stop whose time is over can still be moved after another is placed, for what is left free",
         &[
             BOUGHT_TEN,
             STOP_FOR_ALL_TEN,
@@ -2091,7 +2160,7 @@ const AFTER_THEIR_TIME: &[Case] = &[
     ),
     // Both rows would name their order the same, so the second is skipped and has no answer.
     case_at_close(
-        "a stop that took the place of one that is over is the only one to do so",
+        "a stop whose time is over can be replaced once, and a second row of that step is skipped",
         &[
             BOUGHT_TEN,
             STOP_FOR_ALL_TEN,
@@ -2126,7 +2195,7 @@ const AFTER_THEIR_TIME: &[Case] = &[
         ],
     ),
     case_at_close(
-        "a stop moved without a lifetime has the one that is over, and is refused",
+        "a stop moved without a lifetime takes the old one's, which is over, and is refused",
         &[
             BOUGHT_FOUR,
             Step {
@@ -2236,7 +2305,7 @@ const AFTER_THEIR_TIME: &[Case] = &[
                     Row::Place(1, closing_market(-4.0)),
                     Row::Place(2, market(3.0)),
                 ],
-                fills: &[part(name(1, 1), -4.0, 100.0), part(name(1, 2), 3.0, 100.0)],
+                fills: &[fill(name(1, 1), -4.0, 100.0), fill(name(1, 2), 3.0, 100.0)],
                 ended: &[(name(1, 0), EXPIRED)],
                 position: 3.0,
                 ..NOTHING
@@ -2257,7 +2326,7 @@ const TWO_OF_FOUR: Step = Step {
         Row::Place(0, with_exits(market(2.0), Some(95.0), Some(105.0))),
         Row::Place(1, market(2.0)),
     ],
-    fills: &[part(ENTRY, 2.0, 100.0), part(name(0, 1), 2.0, 100.0)],
+    fills: &[fill(ENTRY, 2.0, 100.0), fill(name(0, 1), 2.0, 100.0)],
     position: 4.0,
     ..BOUGHT
 };
@@ -2276,7 +2345,7 @@ const TARGET_CUT: Step = Step {
 const CUT_TARGET_FILLS: Step = Step {
     rows: &[],
     then: RISES,
-    fills: &[part(MOVED_TARGET, -1.0, 105.0)],
+    fills: &[fill(MOVED_TARGET, -1.0, 105.0)],
     ended: &[],
     resting: &[stop_rests(STOP, -1.0, 95.0, 0)],
     position: 3.0,
@@ -2286,7 +2355,7 @@ const CUT_TARGET_FILLS: Step = Step {
 /// Rows that move a stop or a target after the other one sold.
 const PARTNERS: &[Case] = &[
     case_at_close(
-        "a stop moved on the close of the bar in which its target sold leaves that off",
+        "a stop moved on the close of a bar is smaller by what its target sold in that bar",
         &[
             TWO_OF_FOUR,
             TARGET_CUT,
@@ -2301,7 +2370,7 @@ const PARTNERS: &[Case] = &[
         ],
     ),
     case(
-        "a stop moved by a row that knows what its target sold has the row's size",
+        "a stop moved after the bar in which its target sold has the row's size",
         &[
             TWO_OF_FOUR,
             TARGET_CUT,
@@ -2316,7 +2385,7 @@ const PARTNERS: &[Case] = &[
         ],
     ),
     case_at_close(
-        "a target moved on the close of the bar in which its stop sold leaves that off",
+        "a target moved on the close of a bar is smaller by what its stop sold in that bar",
         &[
             TWO_OF_FOUR,
             Step {
@@ -2331,7 +2400,7 @@ const PARTNERS: &[Case] = &[
             },
             Step {
                 then: FALLS,
-                fills: &[part(MOVED_STOP, -1.0, 95.0)],
+                fills: &[fill(MOVED_STOP, -1.0, 95.0)],
                 resting: &[target_rests(TARGET, -1.0, 105.0, 0)],
                 position: 3.0,
                 ..NOTHING
@@ -2346,7 +2415,7 @@ const PARTNERS: &[Case] = &[
         ],
     ),
     case_at_close(
-        "a stop moved on the close of its last bar leaves off what its target sold",
+        "a stop moved on the close of its last bar is smaller by what its target sold in that bar",
         &[
             TWO_OF_FOUR,
             TARGET_CUT,
@@ -2381,7 +2450,7 @@ const fn tick(price: f64) -> Then {
 /// The user buys 5 by hand.
 const USER_BOUGHT: Step = Step {
     by_hand: &[Row::Place(2, market(5.0))],
-    fills: &[part(name(0, 2), 5.0, 100.0)],
+    fills: &[fill(name(0, 2), 5.0, 100.0)],
     position: 5.0,
     ..NOTHING
 };
@@ -2415,7 +2484,7 @@ const SALE_WAITS_BESIDE_A_STOP: Step = Step {
 /// The user buys 10 by hand.
 const USER_BOUGHT_TEN: Step = Step {
     by_hand: &[Row::Place(2, market(10.0))],
-    fills: &[part(name(0, 2), 10.0, 100.0)],
+    fills: &[fill(name(0, 2), 10.0, 100.0)],
     position: 10.0,
     ..NOTHING
 };
@@ -2447,7 +2516,7 @@ const BY_HAND: &[Case] = &[
             },
             Step {
                 then: FALLS,
-                fills: &[part(name(1, 2), -2.0, 95.0)],
+                fills: &[fill(name(1, 2), -2.0, 95.0)],
                 ..NOTHING
             },
         ],
@@ -2474,7 +2543,7 @@ const BY_HAND: &[Case] = &[
                 ..SALE_WAITS_BESIDE_A_STOP
             },
             Step {
-                fills: &[part(name(1, 1), -1.5, 100.0)],
+                fills: &[fill(name(1, 1), -1.5, 100.0)],
                 resting: &[stop_rests(name(1, 2), -0.5, 95.0, 1)],
                 position: 0.5,
                 ..NOTHING
@@ -2488,7 +2557,7 @@ const BY_HAND: &[Case] = &[
             SALE_WAITS_BESIDE_A_STOP,
             Step {
                 by_hand: &[Row::Cancel(name(1, 2))],
-                fills: &[part(name(1, 1), -2.0, 100.0)],
+                fills: &[fill(name(1, 1), -2.0, 100.0)],
                 ended: &[(name(1, 2), CANCELLED)],
                 ..NOTHING
             },
@@ -2506,7 +2575,7 @@ const BY_HAND: &[Case] = &[
             },
             Step {
                 by_hand: &[Row::Place(2, closing_market(-2.0))],
-                fills: &[part(name(2, 2), -2.0, 100.0)],
+                fills: &[fill(name(2, 2), -2.0, 100.0)],
                 ended: &[(name(1, 1), FLAT)],
                 ..NOTHING
             },
@@ -2523,7 +2592,7 @@ const BY_HAND: &[Case] = &[
                     Row::Place(3, closing_market(-2.0)),
                 ],
                 then: tick(80.0),
-                fills: &[part(name(1, 1), 1.0, 80.0), part(name(1, 3), -2.0, 80.0)],
+                fills: &[fill(name(1, 1), 1.0, 80.0), fill(name(1, 3), -2.0, 80.0)],
                 resting: &[
                     stop_rests(name(1, 2), -3.0, 70.0, 1),
                     stop_rests(STOP_OF_LOW_ENTRY, -1.0, 90.0, 1),
@@ -2533,7 +2602,7 @@ const BY_HAND: &[Case] = &[
             },
             Step {
                 then: tick(81.0),
-                fills: &[part(STOP_OF_LOW_ENTRY, -1.0, 81.0)],
+                fills: &[fill(STOP_OF_LOW_ENTRY, -1.0, 81.0)],
                 resting: &[stop_rests(name(1, 2), -3.0, 70.0, 1)],
                 position: 3.0,
                 ..NOTHING
@@ -2548,7 +2617,7 @@ const BY_HAND: &[Case] = &[
                 rows: &[LOW_ENTRY],
                 by_hand: &[Row::Place(2, closing_stop(-5.0, 70.0))],
                 then: tick(80.0),
-                fills: &[part(name(1, 1), 1.0, 80.0)],
+                fills: &[fill(name(1, 1), 1.0, 80.0)],
                 resting: &[
                     stop_rests(name(1, 2), -5.0, 70.0, 1),
                     stop_rests(STOP_OF_LOW_ENTRY, -1.0, 90.0, 1),
@@ -2563,8 +2632,8 @@ const BY_HAND: &[Case] = &[
                 ],
                 then: tick(81.0),
                 fills: &[
-                    part(STOP_OF_LOW_ENTRY, -1.0, 81.0),
-                    part(name(2, 3), -2.0, 81.0),
+                    fill(STOP_OF_LOW_ENTRY, -1.0, 81.0),
+                    fill(name(2, 3), -2.0, 81.0),
                 ],
                 ended: &[(name(1, 2), REPLACED)],
                 resting: &[stop_rests(name(2, 2), -3.0, 75.0, 1)],
@@ -2590,7 +2659,7 @@ const BY_HAND: &[Case] = &[
                     Row::Replace(name(1, 2), closing_stop(-10.0, 90.0)),
                 ],
                 then: tick(100.0),
-                fills: &[part(name(2, 3), -1.0, 100.0)],
+                fills: &[fill(name(2, 3), -1.0, 100.0)],
                 ended: &[(name(2, 1), NOTHING_FREE), (name(1, 2), REPLACED)],
                 resting: &[stop_rests(name(2, 2), -9.0, 90.0, 1)],
                 position: 9.0,
@@ -2614,7 +2683,7 @@ const BY_HAND: &[Case] = &[
                     Row::Replace(name(1, 2), closing_market(-5.0)),
                 ],
                 then: tick(100.0),
-                fills: &[part(name(2, 1), -1.0, 100.0), part(name(2, 2), -5.0, 100.0)],
+                fills: &[fill(name(2, 1), -1.0, 100.0), fill(name(2, 2), -5.0, 100.0)],
                 ended: &[(name(1, 2), REPLACED)],
                 resting: &[stop_rests(name(2, 3), -4.0, 50.0, 2)],
                 position: 4.0,
@@ -2634,7 +2703,7 @@ const TWICE: &[Case] = &[
                     0,
                     with_exits(market(1.0), Some(90.0), Some(110.0)),
                 )],
-                fills: &[part(name(1, 0), 1.0, 100.0)],
+                fills: &[fill(name(1, 0), 1.0, 100.0)],
                 resting: &[
                     stop_rests(STOP, -2.0, 95.0, 0),
                     target_rests(TARGET, -2.0, 105.0, 0),
@@ -2654,7 +2723,7 @@ const TWICE: &[Case] = &[
             },
             Step {
                 then: bar(100.0, 112.0, 99.0, 111.0),
-                fills: &[part(name(1, target_id(0, 1)), -1.0, 110.0)],
+                fills: &[fill(name(1, target_id(0, 1)), -1.0, 110.0)],
                 ended: &[(name(1, stop_id(0, 1)), PARTNER_FILLED)],
                 ..NOTHING
             },
@@ -2670,7 +2739,7 @@ const TWICE: &[Case] = &[
                     0,
                     with_exits(market(1.0), Some(95.0), Some(105.0)),
                 )],
-                fills: &[part(name(2, 0), 1.0, 100.0)],
+                fills: &[fill(name(2, 0), 1.0, 100.0)],
                 resting: &[
                     stop_rests(name(2, stop_id(0, 1)), -1.0, 95.0, 2),
                     target_rests(name(2, target_id(0, 1)), -1.0, 105.0, 2),
@@ -2680,7 +2749,7 @@ const TWICE: &[Case] = &[
             },
             Step {
                 then: RISES,
-                fills: &[part(name(2, target_id(0, 1)), -1.0, 105.0)],
+                fills: &[fill(name(2, target_id(0, 1)), -1.0, 105.0)],
                 ended: &[(name(2, stop_id(0, 1)), PARTNER_FILLED)],
                 ..NOTHING
             },
@@ -2697,7 +2766,7 @@ const NAMES: &[Case] = &[
                 stop_id(7, 3),
                 with_exits(market(2.0), Some(95.0), Some(105.0)),
             )],
-            fills: &[part(name(0, stop_id(7, 3)), 2.0, 100.0)],
+            fills: &[fill(name(0, stop_id(7, 3)), 2.0, 100.0)],
             resting: &[
                 stop_rests(name(0, stop_id(7, 1)), -2.0, 95.0, 0),
                 target_rests(name(0, target_id(7, 1)), -2.0, 105.0, 0),
@@ -2730,7 +2799,7 @@ const NAMES: &[Case] = &[
                 stop_id(0, 1),
                 with_exits(market(2.0), Some(95.0), Some(105.0)),
             )],
-            fills: &[part(STOP, 2.0, 100.0)],
+            fills: &[fill(STOP, 2.0, 100.0)],
             resting: &[
                 target_rests(TARGET, -2.0, 105.0, 0),
                 stop_rests(name(0, stop_id(0, 2)), -2.0, 95.0, 0),
@@ -2765,7 +2834,7 @@ const SHORTS: &[Case] = &[
                     0,
                     with_exits(market(-3.0), Some(105.0), Some(95.0)),
                 )],
-                fills: &[part(name(1, 0), -3.0, 100.0)],
+                fills: &[fill(name(1, 0), -3.0, 100.0)],
                 ended: &[(STOP, FLAT), (TARGET, FLAT)],
                 resting: &[
                     stop_rests(name(1, stop_id(0, 1)), 1.0, 105.0, 1),
@@ -2776,7 +2845,7 @@ const SHORTS: &[Case] = &[
             },
             Step {
                 then: FALLS,
-                fills: &[part(name(1, target_id(0, 1)), 1.0, 95.0)],
+                fills: &[fill(name(1, target_id(0, 1)), 1.0, 95.0)],
                 ended: &[(name(1, stop_id(0, 1)), PARTNER_FILLED)],
                 ..NOTHING
             },
@@ -2789,7 +2858,7 @@ const SHORTS: &[Case] = &[
             BOUGHT_WITH_STOP,
             Step {
                 rows: &[Row::Place(0, with_exits(market(-0.5), Some(105.0), None))],
-                fills: &[part(name(1, 0), -0.5, 100.0)],
+                fills: &[fill(name(1, 0), -0.5, 100.0)],
                 resting: &[stop_rests(STOP, -1.5, 95.0, 0)],
                 position: 1.5,
                 ..NOTHING
@@ -2808,8 +2877,8 @@ const ORDERED: Step = Step {
     ..NOTHING
 };
 const FIRST_PART: Step = Step {
-    then: Then::Fills(&[part(ENTRY, 0.5, 98.0)]),
-    fills: &[part(ENTRY, 0.5, 98.0)],
+    then: Then::Fills(&[fill(ENTRY, 0.5, 98.0)]),
+    fills: &[fill(ENTRY, 0.5, 98.0)],
     resting: &[
         plain_rests(ENTRY, 1.5, 98.0),
         stop_rests(STOP, -0.5, 95.0, 0),
@@ -2819,13 +2888,13 @@ const FIRST_PART: Step = Step {
     ..NOTHING
 };
 /// The rest of the order.
-const REST: Then = Then::Fills(&[part(ENTRY, 1.5, 98.0)]);
-const REST_FILLS: &[Part] = &[part(ENTRY, 1.5, 98.0)];
+const REST: Then = Then::Fills(&[fill(ENTRY, 1.5, 98.0)]);
+const REST_FILLS: &[Fill] = &[fill(ENTRY, 1.5, 98.0)];
 
 /// Orders that fill in parts.
 const PARTS: &[Case] = &[
     case_for(
-        Scope::Parts,
+        Scope::PartialFills,
         "the same exits grow with the entry",
         &[
             ORDERED,
@@ -2839,7 +2908,7 @@ const PARTS: &[Case] = &[
         ],
     ),
     case_for(
-        Scope::Parts,
+        Scope::PartialFills,
         "an entry cancelled after a part keeps the exits of the part",
         &[
             ORDERED,
@@ -2857,14 +2926,14 @@ const PARTS: &[Case] = &[
         ],
     ),
     case_for(
-        Scope::Parts,
+        Scope::PartialFills,
         "a part that fills after the exits ended gets new ones",
         &[
             ORDERED,
             FIRST_PART,
             Step {
-                then: Then::Fills(&[part(STOP, -0.5, 95.0)]),
-                fills: &[part(STOP, -0.5, 95.0)],
+                then: Then::Fills(&[fill(STOP, -0.5, 95.0)]),
+                fills: &[fill(STOP, -0.5, 95.0)],
                 resting: &[plain_rests(ENTRY, 1.5, 98.0)],
                 ..STOPPED
             },
@@ -2881,7 +2950,7 @@ const PARTS: &[Case] = &[
         ],
     ),
     case_for(
-        Scope::Parts,
+        Scope::PartialFills,
         "a part that fills after the user cancelled the stop gets none",
         &[
             ORDERED,
@@ -2905,7 +2974,7 @@ const PARTS: &[Case] = &[
         ],
     ),
     case_for(
-        Scope::Parts,
+        Scope::PartialFills,
         "a part that fills after the user cancelled the target gets only a stop",
         &[
             ORDERED,
@@ -2929,7 +2998,7 @@ const PARTS: &[Case] = &[
         ],
     ),
     case_for(
-        Scope::Parts,
+        Scope::PartialFills,
         "a moved stop and target grow, and new ones have the last prices",
         &[
             ORDERED,
@@ -2939,8 +3008,8 @@ const PARTS: &[Case] = &[
                     STOP,
                     with_exits(closing_stop(-0.5, 96.0), None, Some(103.0)),
                 )],
-                then: Then::Fills(&[part(ENTRY, 0.5, 98.0)]),
-                fills: &[part(ENTRY, 0.5, 98.0)],
+                then: Then::Fills(&[fill(ENTRY, 0.5, 98.0)]),
+                fills: &[fill(ENTRY, 0.5, 98.0)],
                 ended: &[(STOP, REPLACED)],
                 resting: &[
                     plain_rests(ENTRY, 1.0, 98.0),
@@ -2951,15 +3020,15 @@ const PARTS: &[Case] = &[
                 ..NOTHING
             },
             Step {
-                then: Then::Fills(&[part(TARGET, -1.0, 103.0)]),
-                fills: &[part(TARGET, -1.0, 103.0)],
+                then: Then::Fills(&[fill(TARGET, -1.0, 103.0)]),
+                fills: &[fill(TARGET, -1.0, 103.0)],
                 ended: &[(name(2, stop_id(0, 1)), PARTNER_FILLED)],
                 resting: &[plain_rests(ENTRY, 1.0, 98.0)],
                 ..NOTHING
             },
             Step {
-                then: Then::Fills(&[part(ENTRY, 1.0, 98.0)]),
-                fills: &[part(ENTRY, 1.0, 98.0)],
+                then: Then::Fills(&[fill(ENTRY, 1.0, 98.0)]),
+                fills: &[fill(ENTRY, 1.0, 98.0)],
                 resting: &[
                     stop_rests(name(0, stop_id(0, 2)), -1.0, 96.0, 0),
                     target_rests(name(0, target_id(0, 2)), -1.0, 103.0, 0),
@@ -2970,7 +3039,7 @@ const PARTS: &[Case] = &[
         ],
     ),
     case_for(
-        Scope::Parts,
+        Scope::PartialFills,
         "a replaced entry sets the exits of what still fills",
         &[
             ORDERED,
@@ -2980,8 +3049,8 @@ const PARTS: &[Case] = &[
                     ENTRY,
                     with_exits(resting_limit(1.0, 97.0), Some(90.0), None),
                 )],
-                then: Then::Fills(&[part(name(2, 0), 1.0, 97.0)]),
-                fills: &[part(name(2, 0), 1.0, 97.0)],
+                then: Then::Fills(&[fill(name(2, 0), 1.0, 97.0)]),
+                fills: &[fill(name(2, 0), 1.0, 97.0)],
                 ended: &[(ENTRY, REPLACED)],
                 resting: &[
                     stop_rests(STOP, -0.5, 95.0, 0),
@@ -2994,13 +3063,13 @@ const PARTS: &[Case] = &[
         ],
     ),
     case_for(
-        Scope::Parts,
+        Scope::PartialFills,
         "a target that fills in part takes that off its stop",
         &[
             BOUGHT,
             Step {
-                then: Then::Fills(&[part(TARGET, -0.5, 105.0)]),
-                fills: &[part(TARGET, -0.5, 105.0)],
+                then: Then::Fills(&[fill(TARGET, -0.5, 105.0)]),
+                fills: &[fill(TARGET, -0.5, 105.0)],
                 resting: &[
                     stop_rests(STOP, -1.5, 95.0, 0),
                     target_rests(TARGET, -1.5, 105.0, 0),
@@ -3009,19 +3078,19 @@ const PARTS: &[Case] = &[
                 ..NOTHING
             },
             Step {
-                fills: &[part(STOP, -1.5, 95.0)],
+                fills: &[fill(STOP, -1.5, 95.0)],
                 ..STOPPED
             },
         ],
     ),
     case_for(
-        Scope::Parts,
+        Scope::PartialFills,
         "a stop that fills in part takes that off its target",
         &[
             BOUGHT,
             Step {
-                then: Then::Fills(&[part(STOP, -0.5, 95.0)]),
-                fills: &[part(STOP, -0.5, 95.0)],
+                then: Then::Fills(&[fill(STOP, -0.5, 95.0)]),
+                fills: &[fill(STOP, -0.5, 95.0)],
                 resting: &[
                     stop_rests(STOP, -1.5, 95.0, 0),
                     target_rests(TARGET, -1.5, 105.0, 0),
@@ -3030,13 +3099,13 @@ const PARTS: &[Case] = &[
                 ..NOTHING
             },
             Step {
-                fills: &[part(TARGET, -1.5, 105.0)],
+                fills: &[fill(TARGET, -1.5, 105.0)],
                 ..SOLD_AT_TARGET
             },
         ],
     ),
     case_for(
-        Scope::Parts,
+        Scope::PartialFills,
         "parts that fill after a limit order took the place of the stop get none",
         &[
             ORDERED,
@@ -3056,7 +3125,7 @@ const PARTS: &[Case] = &[
         ],
     ),
     case_for(
-        Scope::Parts,
+        Scope::PartialFills,
         "a sale at the market that fills in parts goes on beside a smaller stop",
         &[
             BOUGHT,
@@ -3071,8 +3140,8 @@ const PARTS: &[Case] = &[
             },
             Step {
                 rows: &[Row::Replace(TARGET, closing_market(-2.0))],
-                then: Then::Fills(&[part(name(2, target_id(0, 1)), -1.0, 100.0)]),
-                fills: &[part(name(2, target_id(0, 1)), -1.0, 100.0)],
+                then: Then::Fills(&[fill(name(2, target_id(0, 1)), -1.0, 100.0)]),
+                fills: &[fill(name(2, target_id(0, 1)), -1.0, 100.0)],
                 ended: &[(TARGET, REPLACED)],
                 resting: &[
                     stop_rests(MOVED_STOP, -0.5, 95.0, 0),
