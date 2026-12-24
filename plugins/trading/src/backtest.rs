@@ -46,19 +46,24 @@ mod order_input;
 /// cancel ends the order it names if it rests, and does nothing if the order filled, ended, or was
 /// never placed. A second order with the time and id of one taken in before on the same input is
 /// skipped. Then the orders it holds trade in the bar: first the closing orders for one bar or
-/// without a price, then the others in the order they came, and targets last. An order that fills
+/// without a price, those placed by hand before a strategy's, then the others in the order they
+/// came, and targets last. An order that fills
 /// fills in full: there are no partial fills, fees, slippage or limit on the position.
 ///
 /// A row that replaces an order ends that one and takes its place. It is refused, and the old order
 /// stays, if the old one trades the other way or came on the other input, or if the new order's
-/// time is over by then. What replaces a closing order is one too, whether or not its row says so.
+/// time is over by then. A closing order whose time is over can still be replaced by a row dated no
+/// later than the last time it could fill, unless the position closed since, so a stop for one bar
+/// can be moved on that bar's close. What replaces a closing order is one too, whether or not its
+/// row says so.
 /// Such a row always gets an answer, also when it gives no quantity.
 ///
 /// A closing order, with `closes` set, is cut down to what it may close, and refused if that is
 /// nothing:
 ///
 /// - One for one bar may close all that is held. If a strategy placed it, it may not close what
-///   resting closing orders placed by hand are there for.
+///   resting closing orders placed by hand are there for, whichever came first. So it is cut again
+///   when it trades, if it waited for a bar with prices.
 /// - One that rests may close only what no other resting closing order is there for. An order whose
 ///   `until` is before the bar no longer counts.
 ///

@@ -8,20 +8,28 @@ use super::order_input::Orders;
 use super::test_rows::{bar, closed, filled, quiet, rests, run, stop, with_id};
 use crate::UNTIL_CANCELLED;
 use crate::exit_cases::{
-    Bar, CASES, Case, Lives, Market, Name, Order, Part, Resting, Row, Scope, Step, Then, Why,
+    Bar, CASES, Case, Dated, Lives, Market, Name, Order, Part, Resting, Row, Scope, Step, Then, Why,
 };
 use crate::test_support::{
     Bar as TestBar, TestOrder, bars_with_range, bools, full_orders_dataset, hand_orders_dataset,
-    integers, no_hand_orders, run_node, times_with_gaps, values,
+    integers, no_hand_orders, run_node, times, times_with_gaps, values,
 };
 use achart_core::{Dataset, Timestamp};
 use alloc::string::String;
 use alloc::vec::Vec;
 use alloc::{format, vec};
 
-/// The rows of step `n` have this time, and its bar one that is 5 later.
-fn time_of(step: i64) -> i64 {
-    step * 10
+/// The bar of step `n` has this time.
+fn bar_time(step: i64) -> i64 {
+    step * 10 + 5
+}
+
+/// The rows of step `n` have this time: that of the bar before, or 5 later.
+fn time_of(step: i64, dated: Dated) -> i64 {
+    match dated {
+        Dated::BetweenBars => step * 10,
+        Dated::AtTheLastBar => bar_time(step - 1),
+    }
 }
 
 /// A case as it is, or with every buy a sale and every price as far on the other side of 100.
@@ -47,7 +55,8 @@ impl Way {
         }
     }
 
-    fn row(self, step: i64, row: Row) -> TestOrder {
+    fn row(self, step: i64, dated: Dated, row: Row) -> TestOrder {
+        let time_of = |step| time_of(step, dated);
         let time = time_of(step);
         let order = |id, order: Order| TestOrder {
             id: Some(id),
@@ -55,7 +64,7 @@ impl Way {
             stop: order.stop.map(|price| self.price(price)),
             until: match order.lives {
                 Lives::Unsaid => None,
-                Lives::Until(step) => Some(time_of(step) + 5),
+                Lives::Until(step) => Some(bar_time(step)),
                 Lives::UntilCancelled => Some(UNTIL_CANCELLED.0),
             },
             closes: Some(order.closes),
@@ -73,13 +82,29 @@ impl Way {
         }
     }
 
-    fn bar(self, step: i64, bar: Bar) -> TestBar {
+    /// The bar of step `step`, or `None` if the broker is told of fills instead.
+    fn bar(self, step: i64, then: Then) -> Option<TestBar> {
+        let time = bar_time(step);
+        match then {
+            Then::Bar(bar) => Some(self.bar_with_prices(time, bar)),
+            Then::BarWithoutPrices => Some(TestBar {
+                time,
+                open: None,
+                high: None,
+                low: None,
+                close: None,
+            }),
+            Then::Fills(_) => None,
+        }
+    }
+
+    fn bar_with_prices(self, time: i64, bar: Bar) -> TestBar {
         let (high, low) = match self {
             Self::Up => (bar.high, bar.low),
             Self::Down => (self.price(bar.low), self.price(bar.high)),
         };
         TestBar {
-            time: time_of(step) + 5,
+            time,
             open: Some(self.price(bar.open)),
             high: Some(high),
             low: Some(low),
@@ -117,7 +142,7 @@ fn why(end: End) -> Why {
 }
 
 fn step_of(time: Timestamp) -> i64 {
-    time.0 / 10
+    (time.0 + 5).div_euclid(10)
 }
 
 fn name_in(fill: &Fill) -> Name {
@@ -135,34 +160,33 @@ fn run_step(
     way: Way,
 ) -> Vec<Fill> {
     let mut news = News::default();
-    let time = Timestamp(time_of(index) + 5);
+    let time = Timestamp(bar_time(index));
     account.take_in_orders_before(time, orders, &mut news);
-    match step.then {
-        Then::Bar(bar) => {
-            let bar = way.bar(index, bar);
-            let prices = BarPrices {
-                open: bar.open,
-                high: bar.high,
-                low: bar.low,
-            };
-            account.trade_bar(time, prices, &mut news);
-            account.book.see_price(bar.close.unwrap());
+    if let Some(bar) = way.bar(index, step.then) {
+        let prices = BarPrices {
+            open: bar.open,
+            high: bar.high,
+            low: bar.low,
+        };
+        account.trade_bar(time, prices, &mut news);
+        if let Some(close) = bar.close {
+            account.book.see_price(close);
         }
-        Then::Fills(parts) => {
-            for part in parts.iter().map(|&part| way.part(part)) {
-                let mut seqs = Vec::new();
-                account.book.put_in_trading_order(|_| true, &mut seqs);
-                let named = |&seq: &usize| {
-                    let name = account.book.order(seq).unwrap().name;
-                    (step_of(name.time), name.id) == (part.name.step, part.name.id)
-                };
-                let seq = seqs.into_iter().find(named).unwrap();
-                let trade = Trade {
-                    quantity: part.size,
-                    price: part.price,
-                };
-                account.book.fill(seq, trade, time, &mut news);
-            }
+    }
+    if let Then::Fills(parts) = step.then {
+        for part in parts.iter().map(|&part| way.part(part)) {
+            let mut seqs = Vec::new();
+            account.book.put_in_trading_order(|_| true, &mut seqs);
+            let named = |&seq: &usize| {
+                let name = account.book.order(seq).unwrap().name;
+                (step_of(name.time), name.id) == (part.name.step, part.name.id)
+            };
+            let seq = seqs.into_iter().find(named).unwrap();
+            let trade = Trade {
+                quantity: part.size,
+                price: part.price,
+            };
+            account.book.fill(seq, trade, time, &mut news);
         }
     }
     news.strategy.into_iter().chain(news.hand).collect()
@@ -218,7 +242,8 @@ fn rows_of(case: &Case, way: Way) -> BySource<Dataset> {
         let steps = (0..).zip(case.steps);
         let rows =
             steps.flat_map(|(index, step)| rows_in(step).iter().map(move |&row| (index, row)));
-        rows.map(|(index, row)| way.row(index, row)).collect()
+        rows.map(|(index, row)| way.row(index, case.dated, row))
+            .collect()
     };
     BySource {
         strategy: full_orders_dataset(&all(|step| step.rows)),
@@ -256,20 +281,21 @@ fn every_case_comes_out_as_the_table_says() {
 fn the_broker_gives_what_the_table_says_of_whole_bars() {
     let mut ran = 0;
     for case in all().filter(|case| case.scope != Scope::Parts) {
-        let bars = (0..)
-            .zip(case.steps)
-            .filter_map(|(index, step)| match step.then {
-                Then::Bar(bar) => Some(Way::Up.bar(index, bar)),
-                Then::Fills(_) => None,
-            });
+        let steps = (0..).zip(case.steps);
+        let bars = steps.filter_map(|(index, step)| Way::Up.bar(index, step.then));
         let bars: Vec<TestBar> = bars.collect();
         assert_eq!(bars.len(), case.steps.len(), "{}: whole bars", case.name);
         let rows = rows_of(case, Way::Up);
         let inputs = [&bars_with_range(&bars), &rows.strategy, &rows.hand];
         let outputs = run_node(&mut BacktestBroker::new(), &inputs);
-        let of_hand = values(&outputs[2], "price");
-        let prices = values(&outputs[0], "price").into_iter().chain(of_hand);
-        let prices = prices.flatten();
+        let mut prices: Vec<(i64, f64)> = Vec::new();
+        for fills in [&outputs[0], &outputs[2]] {
+            let rows = times(fills).into_iter().zip(values(fills, "price"));
+            prices.extend(rows.filter_map(|(time, price)| Some((time, price?))));
+        }
+        // Of one step's fills, the table has the strategy's first.
+        prices.sort_by_key(|&(time, _)| time);
+        let prices = prices.into_iter().map(|(_, price)| price);
         let expected = case.steps.iter().flat_map(|step| step.fills);
         assert_eq!(
             prices.collect::<Vec<_>>(),

@@ -416,7 +416,7 @@ fn only_open(time: i64) -> Bar {
 }
 
 #[test]
-fn a_strategys_sale_goes_before_an_order_by_hand_that_came_after_it() {
+fn a_strategys_sales_that_wait_leave_what_a_later_order_by_hand_claims() {
     let no_prices = Bar {
         open: None,
         ..only_open(30)
@@ -425,8 +425,8 @@ fn a_strategys_sale_goes_before_an_order_by_hand_that_came_after_it() {
     let sale = |id| with_name(closing(TestOrder::market(20, -1.0)), id);
     let of_the_user = closing(stop(30, -2.0, 90.0));
     let answers = run(&bars, &[holding(2.0), sale(0), sale(1)], &[of_the_user]);
-    assert_eq!(answers.position, Some(0.0), "both waited longer");
-    assert_eq!(answers.open, []);
+    assert_eq!(answers.position, Some(2.0), "both were there before it");
+    assert_eq!(answers.open, [(30, 0, false, -2.0)]);
 }
 
 #[test]

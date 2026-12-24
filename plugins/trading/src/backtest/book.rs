@@ -100,6 +100,17 @@ struct Part {
     quantity: f64,
 }
 
+/// A closing order that ended only because its time was over. A row may still replace it if the
+/// order could fill at the row's time.
+#[derive(Clone, Copy, Debug)]
+struct Expired {
+    time: Timestamp,
+    seq: usize,
+    order: WorkingOrder,
+    /// Whether a row has replaced it since.
+    is_replaced: bool,
+}
+
 /// What a [`Book`] can't work out from its undo log.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Mark {
@@ -108,6 +119,8 @@ pub(super) struct Mark {
     cash: f64,
     price: Option<f64>,
     parts_len: usize,
+    expired_len: usize,
+    first_expired: usize,
     undo_len: usize,
 }
 
@@ -130,6 +143,10 @@ pub(super) struct Book {
     price: Option<f64>,
     /// What changed of the orders that still rest, for a replacement dated before some of it.
     parts: Vec<Part>,
+    /// The closing orders whose time was over, in the order they ended.
+    expired: Vec<Expired>,
+    /// Where in `expired` those of this position start.
+    first_expired: usize,
     undo: Vec<Undo>,
 }
 
@@ -157,6 +174,8 @@ impl Book {
             cash: self.cash,
             price: self.price,
             parts_len: self.parts.len(),
+            expired_len: self.expired.len(),
+            first_expired: self.first_expired,
             undo_len: self.undo.len(),
         }
     }
@@ -184,6 +203,8 @@ impl Book {
         self.cash = mark.cash;
         self.price = mark.price;
         self.parts.truncate(mark.parts_len);
+        self.expired.truncate(mark.expired_len);
+        self.first_expired = mark.first_expired;
     }
 
     /// The market trades at `price` now. The book uses it only to refuse a target that the market
@@ -259,6 +280,14 @@ impl Book {
         let order = self.working.remove(&seq)?;
         self.undo.push(Undo::PutWorking { seq, order });
         news.tell(Fill::ended(time, order.name, end));
+        if end == End::Expired && order.closes {
+            self.expired.push(Expired {
+                time,
+                seq,
+                order,
+                is_replaced: false,
+            });
+        }
         Some(order)
     }
 
@@ -296,15 +325,13 @@ impl Book {
         claims
     }
 
-    /// How much an order of `source`'s that ends at once may close at `time`, if it came as the
-    /// order on the claim `own`. It sets aside the orders that rest, except that a strategy's
-    /// leaves what the user's own orders claim that came before it.
-    fn free_at_once(&self, source: Source, own: ClaimId, time: Timestamp) -> f64 {
+    /// How much an order of `source`'s that ends at once may close at `time`. It sets aside the
+    /// orders that rest, except that a strategy's leaves what those placed by hand claim.
+    fn free_at_once(&self, source: Source, time: Timestamp) -> f64 {
         let spared: f64 = match source {
             Source::Strategy => {
-                let claims = self.claims(time);
-                let older = claims.range(..own).map(|(_, claim)| claim);
-                let of_hand = older.filter(|claim| claim.source == Source::Hand);
+                let claims = self.claims(time).into_values();
+                let of_hand = claims.filter(|claim| claim.source == Source::Hand);
                 of_hand.map(|claim| claim.size).sum()
             }
             Source::Hand => 0.0,
@@ -335,8 +362,7 @@ impl Book {
             return None;
         }
         let free = if request.ends_at_once() {
-            let own = own.unwrap_or(ClaimId(self.next_seq));
-            self.free_at_once(request.name.source, own, time)
+            self.free_at_once(request.name.source, time)
         } else {
             self.free_at_rest(own, time)
         };
@@ -348,40 +374,64 @@ impl Book {
     }
 
     /// Fills `queue` with the numbers of the working orders for which `has_news`, in the order they
-    /// trade: first the closing orders that end at once, since they set the resting ones aside,
-    /// then the others as they came, and the targets last. A broker that fills them in this order
-    /// keeps the rule that the stop fills if one bar reaches both: its fill ends the target or cuts
-    /// it.
+    /// trade: first the closing orders that end at once, since they set the resting ones aside, and
+    /// of those the ones placed by hand. Then the others as they came, and the targets last. A
+    /// broker that fills them in this order keeps the rule that the stop fills if one bar reaches
+    /// both: its fill ends the target or cuts it.
     pub(super) fn put_in_trading_order(
         &self,
         has_news: impl Fn(&WorkingOrder) -> bool,
         queue: &mut Vec<usize>,
     ) {
+        const AS_IT_CAME: u8 = 2;
         let turn = |order: &WorkingOrder| {
             if order.closes && order.ends_at_once() {
-                0
+                match order.name.source {
+                    Source::Hand => 0,
+                    Source::Strategy => 1,
+                }
             } else if order.is_target() {
-                2
+                3
             } else {
-                1
+                AS_IT_CAME
             }
         };
         let mut as_they_came = true;
         queue.clear();
         for (&seq, order) in &self.working {
             if has_news(order) {
-                as_they_came &= turn(order) == 1;
+                as_they_came &= turn(order) == AS_IT_CAME;
                 queue.push(seq);
             }
         }
         if !as_they_came {
-            queue.sort_by_key(|seq| self.working.get(seq).map_or(1, turn));
+            queue.sort_by_key(|seq| self.working.get(seq).map_or(AS_IT_CAME, turn));
         }
     }
 
     /// The working order at `seq`, or `None` once it has ended.
     pub(super) fn order(&self, seq: usize) -> Option<WorkingOrder> {
         self.working.get(&seq).copied()
+    }
+
+    /// The order at `seq` as it may trade at `time`, or `None` if it has ended. A broker asks this
+    /// before each trade.
+    ///
+    /// A closing order that ends at once claims nothing while it waits for a price. So one of the
+    /// strategy's is cut here to what the orders by hand leave it, also those that came after it.
+    pub(super) fn may_trade(
+        &mut self,
+        seq: usize,
+        time: Timestamp,
+        news: &mut News,
+    ) -> Option<WorkingOrder> {
+        let order = self.order(seq)?;
+        if order.closes && order.ends_at_once() {
+            let size = self.free_at_once(order.name.source, time);
+            let end = End::NothingLeft;
+            self.cut(seq, Cut { size, end }, time, news);
+        }
+        self.order(seq)
     }
 
     /// The order at `seq` rests at `time`, and the price has reached its stop if `stop_reached`.
@@ -468,7 +518,8 @@ impl Book {
         }
     }
 
-    /// Ends every order that only closes, since what it would close is gone.
+    /// Ends every order that only closes, since what it would close is gone. No row can replace one
+    /// that ended before either, or it would close the next position.
     fn end_closing_orders(&mut self, time: Timestamp, news: &mut News) {
         let closing: Vec<usize> = self
             .working
@@ -478,6 +529,7 @@ impl Book {
         for seq in closing {
             self.end(seq, End::NothingLeft, time, news);
         }
+        self.first_expired = self.expired.len();
     }
 
     /// Cuts the closing orders down to what is held at `time`, once an order of `trader`'s has
@@ -510,7 +562,7 @@ impl Book {
             .map(|(&seq, &order)| (seq, order))
             .collect();
         for (seq, order) in at_once {
-            let size = self.free_at_once(order.name.source, order.roots.claim, time);
+            let size = self.free_at_once(order.name.source, time);
             self.cut(seq, Cut { size, end }, time, news);
         }
     }

@@ -131,8 +131,11 @@ impl Account {
                     self.book.rest(seq, false, time, news);
                 }
                 Outcome::Filled(price) => {
-                    let quantity = order.quantity;
-                    self.book.fill(seq, Trade { quantity, price }, time, news);
+                    if let Some(WorkingOrder { quantity, .. }) =
+                        self.book.may_trade(seq, time, news)
+                    {
+                        self.book.fill(seq, Trade { quantity, price }, time, news);
+                    }
                 }
                 Outcome::Ended => {
                     self.book.end(seq, End::Expired, time, news);

@@ -32,11 +32,23 @@ pub(crate) enum Scope {
     Parts,
 }
 
+/// Which time the rows of a case have.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Dated {
+    /// One after the last bar and before the next, as a user's rows. Their writer saw what the
+    /// last bar filled.
+    BetweenBars,
+    /// That of the last bar, as the rows a strategy writes on its close. What that bar filled
+    /// counts as filled since.
+    AtTheLastBar,
+}
+
 /// Orders, what the market did, and what must come of them.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Case {
     pub(crate) name: &'static str,
     pub(crate) scope: Scope,
+    pub(crate) dated: Dated,
     pub(crate) market: Market,
     pub(crate) steps: &'static [Step],
 }
@@ -110,6 +122,8 @@ pub(crate) enum Lives {
 pub(crate) enum Then {
     /// The market trades one bar.
     Bar(Bar),
+    /// A bar comes that lacks every price, so nothing can trade in it.
+    BarWithoutPrices,
     /// The broker is told of these fills.
     Fills(&'static [Part]),
 }
@@ -363,6 +377,7 @@ const fn case(name: &'static str, steps: &'static [Step]) -> Case {
     Case {
         name,
         scope: Scope::All,
+        dated: Dated::BetweenBars,
         market: MARKET,
         steps,
     }
@@ -375,6 +390,14 @@ const fn case_for(scope: Scope, name: &'static str, steps: &'static [Step]) -> C
     }
 }
 
+/// A case for every broker whose rows have the time of the last bar.
+const fn case_at_close(name: &'static str, steps: &'static [Step]) -> Case {
+    Case {
+        dated: Dated::AtTheLastBar,
+        ..case(name, steps)
+    }
+}
+
 /// Every case.
 pub(crate) const CASES: &[&[Case]] = &[
     HITS,
@@ -383,9 +406,11 @@ pub(crate) const CASES: &[&[Case]] = &[
     CHANGES,
     OTHER_KINDS,
     LIFETIMES,
+    EXPIRED,
     SIZES,
     CANCELS,
     CLOSES,
+    BY_HAND,
     TWICE,
     NAMES,
     SHORTS,
@@ -1727,6 +1752,531 @@ const CLOSES: &[Case] = &[
                 resting: &[plain_rests(name(1, 2), -5.0, 105.0)],
                 position: 5.0,
                 ..NOTHING
+            },
+        ],
+    ),
+];
+
+/// A stop at this price that lives one bar.
+const fn stop_for_one_bar(size: f64, stop: f64) -> Order {
+    living(closing_stop(size, stop), Lives::Unsaid)
+}
+
+/// 4 are bought at 100, without exits.
+const BOUGHT_FOUR: Step = Step {
+    rows: &[Row::Place(0, market(4.0))],
+    fills: &[part(ENTRY, 4.0, 100.0)],
+    position: 4.0,
+    ..NOTHING
+};
+/// A quiet bar while 4 are held and nothing rests.
+const HELD_FOUR: Step = Step {
+    rows: &[],
+    fills: &[],
+    ..BOUGHT_FOUR
+};
+/// A stop for 2 of the 4 that lives one bar, which doesn't reach it.
+const ONE_BAR_STOP: Step = Step {
+    rows: &[Row::Place(0, stop_for_one_bar(-2.0, 95.0))],
+    ended: &[(name(1, 0), Why::Expired)],
+    ..HELD_FOUR
+};
+
+/// Rows for closing orders whose time was over by the time the row came.
+const EXPIRED: &[Case] = &[
+    case_at_close(
+        "a stop for one bar is moved at each close until it fills",
+        &[
+            BOUGHT_FOUR,
+            ONE_BAR_STOP,
+            Step {
+                rows: &[Row::Replace(name(1, 0), stop_for_one_bar(-2.0, 96.0))],
+                ended: &[(name(2, 0), Why::Expired)],
+                ..HELD_FOUR
+            },
+            Step {
+                rows: &[Row::Replace(name(2, 0), stop_for_one_bar(-2.0, 97.0))],
+                ended: &[(name(3, 0), Why::Expired)],
+                ..HELD_FOUR
+            },
+            Step {
+                rows: &[Row::Replace(name(3, 0), stop_for_one_bar(-2.0, 98.0))],
+                then: FALLS,
+                fills: &[part(name(4, 0), -2.0, 98.0)],
+                position: 2.0,
+                ..NOTHING
+            },
+        ],
+    ),
+    case_at_close(
+        "a stop for one bar that filled can't be moved",
+        &[
+            BOUGHT_FOUR,
+            ONE_BAR_STOP,
+            Step {
+                rows: &[Row::Replace(name(1, 0), stop_for_one_bar(-2.0, 96.0))],
+                then: FALLS,
+                fills: &[part(name(2, 0), -2.0, 96.0)],
+                position: 2.0,
+                ..NOTHING
+            },
+            Step {
+                rows: &[Row::Replace(name(2, 0), stop_for_one_bar(-2.0, 97.0))],
+                ended: &[(name(3, 0), Why::Refused)],
+                position: 2.0,
+                ..NOTHING
+            },
+        ],
+    ),
+    case_at_close(
+        "a row dated one bar too late can't move a stop for one bar",
+        &[
+            BOUGHT_FOUR,
+            ONE_BAR_STOP,
+            HELD_FOUR,
+            Step {
+                rows: &[Row::Replace(name(1, 0), closing_stop(-2.0, 96.0))],
+                ended: &[(name(3, 0), Why::Refused)],
+                ..HELD_FOUR
+            },
+        ],
+    ),
+    case(
+        "a row dated after the only bar of a stop can't move it",
+        &[
+            BOUGHT_FOUR,
+            ONE_BAR_STOP,
+            Step {
+                rows: &[Row::Replace(name(1, 0), closing_stop(-2.0, 96.0))],
+                ended: &[(name(2, 0), Why::Refused)],
+                ..HELD_FOUR
+            },
+        ],
+    ),
+    case_at_close(
+        "a stop for one bar can be moved to one that rests, and keeps its age",
+        &[
+            BOUGHT_FOUR,
+            Step {
+                rows: &[
+                    Row::Place(0, stop_for_one_bar(-2.0, 95.0)),
+                    Row::Place(1, closing_stop(-2.0, 90.0)),
+                ],
+                ended: &[(name(1, 0), Why::Expired)],
+                resting: &[stop_rests(name(1, 1), -2.0, 90.0, 1)],
+                ..HELD_FOUR
+            },
+            Step {
+                rows: &[Row::Replace(name(1, 0), closing_stop(-2.0, 96.0))],
+                resting: &[
+                    stop_rests(name(1, 1), -2.0, 90.0, 1),
+                    stop_rests(name(2, 0), -2.0, 96.0, 1),
+                ],
+                ..HELD_FOUR
+            },
+            Step {
+                rows: &[Row::Place(0, closing_market(-1.0))],
+                fills: &[part(name(3, 0), -1.0, 100.0)],
+                resting: &[
+                    stop_rests(name(1, 1), -1.0, 90.0, 1),
+                    stop_rests(name(2, 0), -2.0, 96.0, 1),
+                ],
+                position: 3.0,
+                ..NOTHING
+            },
+        ],
+    ),
+    case_at_close(
+        "a stop can be moved at the close of the last bar it was for",
+        &[
+            BOUGHT_FOUR,
+            Step {
+                rows: &[Row::Place(
+                    0,
+                    living(closing_stop(-2.0, 95.0), Lives::Until(1)),
+                )],
+                resting: &[stop_rests(name(1, 0), -2.0, 95.0, 1)],
+                ..HELD_FOUR
+            },
+            Step {
+                rows: &[Row::Replace(name(1, 0), closing_stop(-2.0, 96.0))],
+                ended: &[(name(1, 0), Why::Replaced)],
+                resting: &[stop_rests(name(2, 0), -2.0, 96.0, 1)],
+                ..HELD_FOUR
+            },
+        ],
+    ),
+    case_at_close(
+        "a stop moved without a lifetime has the one that is over, and is refused",
+        &[
+            BOUGHT_FOUR,
+            Step {
+                rows: &[Row::Place(
+                    0,
+                    living(closing_stop(-2.0, 95.0), Lives::Until(1)),
+                )],
+                resting: &[stop_rests(name(1, 0), -2.0, 95.0, 1)],
+                ..HELD_FOUR
+            },
+            Step {
+                rows: &[Row::Replace(name(1, 0), stop_for_one_bar(-2.0, 96.0))],
+                ended: &[(name(2, 0), Why::Refused), (name(1, 0), Why::Expired)],
+                ..HELD_FOUR
+            },
+        ],
+    ),
+    case_at_close(
+        "an entry for one bar can't be moved after it",
+        &[
+            Step {
+                rows: &[Row::Place(
+                    0,
+                    living(resting_limit(2.0, 95.0), Lives::Unsaid),
+                )],
+                ended: &[(ENTRY, Why::Expired)],
+                ..NOTHING
+            },
+            Step {
+                rows: &[Row::Replace(ENTRY, resting_limit(2.0, 98.0))],
+                ended: &[(name(1, 0), Why::Refused)],
+                ..NOTHING
+            },
+        ],
+    ),
+    case_at_close(
+        "a target whose time is over can't take the place of its successor",
+        &[
+            BOUGHT,
+            Step {
+                rows: &[Row::Replace(
+                    TARGET,
+                    living(closing_limit(-2.0, 106.0), Lives::Until(1)),
+                )],
+                ended: &[(TARGET, Why::Replaced)],
+                resting: &[
+                    stop_rests(STOP, -2.0, 95.0, 0),
+                    target_rests(MOVED_TARGET, -2.0, 106.0, 0),
+                ],
+                ..HELD
+            },
+            Step {
+                rows: &[
+                    Row::Replace(
+                        STOP,
+                        with_exits(closing_stop(-2.0, 96.0), None, Some(105.0)),
+                    ),
+                    Row::Replace(MOVED_TARGET, closing_limit(-2.0, 104.0)),
+                ],
+                ended: &[
+                    (STOP, Why::Replaced),
+                    (name(2, target_id(0, 1)), Why::Refused),
+                    (MOVED_TARGET, Why::Expired),
+                ],
+                resting: &[
+                    target_rests(name(0, target_id(0, 2)), -2.0, 105.0, 0),
+                    stop_rests(name(2, stop_id(0, 1)), -2.0, 96.0, 0),
+                ],
+                ..HELD
+            },
+        ],
+    ),
+    case_at_close(
+        "a target whose time is over can be moved beside its stop",
+        &[
+            BOUGHT,
+            Step {
+                rows: &[Row::Replace(
+                    TARGET,
+                    living(closing_limit(-2.0, 106.0), Lives::Until(1)),
+                )],
+                ended: &[(TARGET, Why::Replaced)],
+                resting: &[
+                    stop_rests(STOP, -2.0, 95.0, 0),
+                    target_rests(MOVED_TARGET, -2.0, 106.0, 0),
+                ],
+                ..HELD
+            },
+            Step {
+                rows: &[Row::Replace(MOVED_TARGET, closing_limit(-2.0, 104.0))],
+                ended: &[(MOVED_TARGET, Why::Replaced)],
+                resting: &[
+                    stop_rests(STOP, -2.0, 95.0, 0),
+                    target_rests(name(2, target_id(0, 1)), -2.0, 104.0, 0),
+                ],
+                ..HELD
+            },
+        ],
+    ),
+    case_at_close(
+        "a stop for one bar can't be moved to protect the next position",
+        &[
+            BOUGHT_FOUR,
+            Step {
+                rows: &[
+                    Row::Place(0, stop_for_one_bar(-2.0, 95.0)),
+                    Row::Place(1, closing_market(-4.0)),
+                    Row::Place(2, market(3.0)),
+                ],
+                fills: &[part(name(1, 1), -4.0, 100.0), part(name(1, 2), 3.0, 100.0)],
+                ended: &[(name(1, 0), Why::Expired)],
+                position: 3.0,
+                ..NOTHING
+            },
+            Step {
+                rows: &[Row::Replace(name(1, 0), closing_stop(-2.0, 96.0))],
+                ended: &[(name(2, 0), Why::Refused)],
+                position: 3.0,
+                ..NOTHING
+            },
+        ],
+    ),
+];
+
+/// A bar that trades at one price.
+const fn tick(price: f64) -> Then {
+    bar(price, price, price, price)
+}
+
+/// The user buys 5 by hand.
+const USER_BOUGHT: Step = Step {
+    by_hand: &[Row::Place(2, market(5.0))],
+    fills: &[part(name(0, 2), 5.0, 100.0)],
+    position: 5.0,
+    ..NOTHING
+};
+/// The strategy's entry in the cases with ticks, below its own stop.
+const LOW_ENTRY: Row = Row::Place(1, with_exits(resting_limit(1.0, 95.0), Some(90.0), None));
+const STOP_OF_LOW_ENTRY: Name = name(1, stop_id(1, 1));
+
+/// The strategy buys 2 without exits.
+const BOUGHT_PLAIN: Step = Step {
+    rows: &[Row::Place(0, market(2.0))],
+    resting: &[],
+    ..BOUGHT
+};
+/// A strategy's market sale of all of it, placed in step 1, that found no price.
+const SALE_WAITS: Resting = Resting {
+    name: name(1, 1),
+    size: -2.0,
+    limit: None,
+    stop: None,
+    of: None,
+};
+/// It waits, and a stop placed by hand after it claims the same 2.
+const SALE_WAITS_BESIDE_A_STOP: Step = Step {
+    rows: &[Row::Place(1, closing_market(-2.0))],
+    by_hand: &[Row::Place(2, closing_stop(-2.0, 95.0))],
+    then: Then::BarWithoutPrices,
+    resting: &[SALE_WAITS, stop_rests(name(1, 2), -2.0, 95.0, 1)],
+    ..HELD
+};
+
+/// The user buys 10 by hand.
+const USER_BOUGHT_TEN: Step = Step {
+    by_hand: &[Row::Place(2, market(10.0))],
+    fills: &[part(name(0, 2), 10.0, 100.0)],
+    position: 10.0,
+    ..NOTHING
+};
+
+/// A strategy's orders beside those placed by hand.
+const BY_HAND: &[Case] = &[
+    case(
+        "a strategy's exit that waits leaves what a later stop by hand claims",
+        &[
+            BOUGHT_PLAIN,
+            Step {
+                rows: &[Row::Place(
+                    1,
+                    living(closing_limit(-2.0, 105.0), Lives::Unsaid),
+                )],
+                by_hand: &[Row::Place(2, closing_stop(-2.0, 95.0))],
+                then: Then::BarWithoutPrices,
+                resting: &[
+                    plain_rests(name(1, 1), -2.0, 105.0),
+                    stop_rests(name(1, 2), -2.0, 95.0, 1),
+                ],
+                ..HELD
+            },
+            Step {
+                then: RISES,
+                ended: &[(name(1, 1), Why::NothingLeft)],
+                resting: &[stop_rests(name(1, 2), -2.0, 95.0, 1)],
+                ..HELD
+            },
+            Step {
+                then: FALLS,
+                fills: &[part(name(1, 2), -2.0, 95.0)],
+                ..NOTHING
+            },
+        ],
+    ),
+    case(
+        "a strategy's market sale that waits leaves what a later stop by hand claims",
+        &[
+            BOUGHT_PLAIN,
+            SALE_WAITS_BESIDE_A_STOP,
+            Step {
+                ended: &[(name(1, 1), Why::NothingLeft)],
+                resting: &[stop_rests(name(1, 2), -2.0, 95.0, 1)],
+                ..HELD
+            },
+        ],
+    ),
+    case(
+        "a strategy's market sale that waits sells what a later stop by hand leaves",
+        &[
+            BOUGHT_PLAIN,
+            Step {
+                by_hand: &[Row::Place(2, closing_stop(-0.5, 95.0))],
+                resting: &[SALE_WAITS, stop_rests(name(1, 2), -0.5, 95.0, 1)],
+                ..SALE_WAITS_BESIDE_A_STOP
+            },
+            Step {
+                fills: &[part(name(1, 1), -1.5, 100.0)],
+                resting: &[stop_rests(name(1, 2), -0.5, 95.0, 1)],
+                position: 0.5,
+                ..NOTHING
+            },
+        ],
+    ),
+    case(
+        "a strategy's sale that waits can sell what a cancelled stop by hand claimed",
+        &[
+            BOUGHT_PLAIN,
+            SALE_WAITS_BESIDE_A_STOP,
+            Step {
+                by_hand: &[Row::Cancel(name(1, 2))],
+                fills: &[part(name(1, 1), -2.0, 100.0)],
+                ended: &[(name(1, 2), Why::Cancelled)],
+                ..NOTHING
+            },
+        ],
+    ),
+    case(
+        "a sale by hand trades before a strategy's that waits",
+        &[
+            BOUGHT_PLAIN,
+            Step {
+                rows: &[Row::Place(1, closing_market(-2.0))],
+                then: Then::BarWithoutPrices,
+                resting: &[SALE_WAITS],
+                ..HELD
+            },
+            Step {
+                by_hand: &[Row::Place(2, closing_market(-2.0))],
+                fills: &[part(name(2, 2), -2.0, 100.0)],
+                ended: &[(name(1, 1), Why::NothingLeft)],
+                ..NOTHING
+            },
+        ],
+    ),
+    case(
+        "a sale by hand leaves a stop that was reached its coins",
+        &[
+            USER_BOUGHT,
+            Step {
+                rows: &[LOW_ENTRY],
+                by_hand: &[
+                    Row::Place(2, closing_stop(-5.0, 70.0)),
+                    Row::Place(3, closing_market(-2.0)),
+                ],
+                then: tick(80.0),
+                fills: &[part(name(1, 1), 1.0, 80.0), part(name(1, 3), -2.0, 80.0)],
+                resting: &[
+                    stop_rests(name(1, 2), -3.0, 70.0, 1),
+                    stop_rests(STOP_OF_LOW_ENTRY, -1.0, 90.0, 1),
+                ],
+                position: 4.0,
+                ..NOTHING
+            },
+            Step {
+                then: tick(81.0),
+                fills: &[part(STOP_OF_LOW_ENTRY, -1.0, 81.0)],
+                resting: &[stop_rests(name(1, 2), -3.0, 70.0, 1)],
+                position: 3.0,
+                ..NOTHING
+            },
+        ],
+    ),
+    case(
+        "a stop that is moved doesn't grow into the coins of a stop that was reached",
+        &[
+            USER_BOUGHT,
+            Step {
+                rows: &[LOW_ENTRY],
+                by_hand: &[Row::Place(2, closing_stop(-5.0, 70.0))],
+                then: tick(80.0),
+                fills: &[part(name(1, 1), 1.0, 80.0)],
+                resting: &[
+                    stop_rests(name(1, 2), -5.0, 70.0, 1),
+                    stop_rests(STOP_OF_LOW_ENTRY, -1.0, 90.0, 1),
+                ],
+                position: 6.0,
+                ..NOTHING
+            },
+            Step {
+                by_hand: &[
+                    Row::Place(3, closing_market(-2.0)),
+                    Row::Replace(name(1, 2), closing_stop(-9.0, 75.0)),
+                ],
+                then: tick(81.0),
+                fills: &[
+                    part(STOP_OF_LOW_ENTRY, -1.0, 81.0),
+                    part(name(2, 3), -2.0, 81.0),
+                ],
+                ended: &[(name(1, 2), Why::Replaced)],
+                resting: &[stop_rests(name(2, 2), -3.0, 75.0, 1)],
+                position: 3.0,
+                ..NOTHING
+            },
+        ],
+    ),
+    case(
+        "a strategy's sale leaves what a stop by hand moved after it claims",
+        &[
+            USER_BOUGHT_TEN,
+            Step {
+                by_hand: &[Row::Place(2, closing_stop(-5.0, 90.0))],
+                resting: &[stop_rests(name(1, 2), -5.0, 90.0, 1)],
+                position: 10.0,
+                ..NOTHING
+            },
+            Step {
+                rows: &[Row::Place(1, closing_market(-5.0))],
+                by_hand: &[
+                    Row::Place(3, closing_market(-1.0)),
+                    Row::Replace(name(1, 2), closing_stop(-10.0, 90.0)),
+                ],
+                then: tick(100.0),
+                fills: &[part(name(2, 3), -1.0, 100.0)],
+                ended: &[(name(2, 1), Why::NothingLeft), (name(1, 2), Why::Replaced)],
+                resting: &[stop_rests(name(2, 2), -9.0, 90.0, 1)],
+                position: 9.0,
+            },
+        ],
+    ),
+    case(
+        "a sale by hand trades before a strategy's that came first, and keeps the user's stop",
+        &[
+            USER_BOUGHT_TEN,
+            Step {
+                by_hand: &[Row::Place(2, closing_limit(-1.0, 200.0))],
+                resting: &[plain_rests(name(1, 2), -1.0, 200.0)],
+                position: 10.0,
+                ..NOTHING
+            },
+            Step {
+                rows: &[Row::Place(1, closing_market(-5.0))],
+                by_hand: &[
+                    Row::Place(3, closing_stop(-4.0, 50.0)),
+                    Row::Replace(name(1, 2), closing_market(-5.0)),
+                ],
+                then: tick(100.0),
+                fills: &[part(name(2, 1), -1.0, 100.0), part(name(2, 2), -5.0, 100.0)],
+                ended: &[(name(1, 2), Why::Replaced)],
+                resting: &[stop_rests(name(2, 3), -4.0, 50.0, 2)],
+                position: 4.0,
             },
         ],
     ),

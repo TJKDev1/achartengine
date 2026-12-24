@@ -67,6 +67,8 @@ struct Model {
     /// What each row of replacements filled, as `(chain, time, quantity)`. What it grew by has the
     /// other sign.
     filled: Vec<(usize, i64, i64)>,
+    /// The closing orders of this position whose time was over, each with when it ended.
+    expired: Vec<(Plain, i64)>,
     taken_in: usize,
 }
 
@@ -100,10 +102,8 @@ impl Model {
             if order.rests() {
                 group != order.group
             } else {
-                // One that trades now sets the others aside, but not the user's older ones.
-                order.name.source == Source::Strategy
-                    && whose == Source::Hand
-                    && group < order.group
+                // One that trades now sets the others aside, but a strategy's not the user's.
+                order.name.source == Source::Strategy && whose == Source::Hand
             }
         };
         let claims = self.claims(time).into_iter().filter(counts);
@@ -210,25 +210,65 @@ impl Model {
         if self.seen.contains(&new.name) {
             return;
         }
-        let named = |order: &Plain| order.name == name && order.is_alive(time);
-        let Some(at) = self.orders.iter().position(named) else {
+        let Some(old) = self.replaceable(name, new.name.time.0, time) else {
             self.seen.insert(new.name);
             return;
         };
-        let old = self.orders[at];
         match self.in_place_of(&old, new, time) {
             Ok(new) => {
-                self.orders.remove(at);
+                self.forget(name);
                 self.set_later_exits(&old, Some(&new), time);
                 self.add(new, time);
             }
             Err(ends_old) => {
                 self.seen.insert(new.name);
                 if ends_old {
-                    self.orders.remove(at);
+                    self.forget(name);
                 }
             }
         }
+    }
+
+    /// The order called `name`, if a row of `row_time` may replace it: one that is open, or a
+    /// closing one that is over but wasn't yet at the row's time.
+    fn replaceable(&self, name: OrderName, row_time: i64, time: i64) -> Option<Plain> {
+        let was_there = |order: &Plain| order.closes && order.is_alive(row_time);
+        let mut open = self.orders.iter();
+        if let Some(order) = open.find(|order| order.name == name) {
+            return (order.is_alive(time) || was_there(order)).then_some(*order);
+        }
+        let mut expired = self.expired.iter();
+        let (order, end) = expired.find(|(order, _)| order.name == name)?;
+        (row_time <= *end && was_there(order)).then_some(*order)
+    }
+
+    /// Takes the order called `name` out for good.
+    fn forget(&mut self, name: OrderName) {
+        self.orders.retain(|order| order.name != name);
+        self.expired.retain(|(order, _)| order.name != name);
+    }
+
+    /// Ends the orders that `is_over`.
+    fn expire(&mut self, is_over: impl Fn(&Plain) -> bool, time: i64) {
+        let over = self.orders.iter().filter(|order| is_over(order));
+        self.expired.extend(
+            over.filter(|order| order.closes)
+                .map(|&order| (order, time)),
+        );
+        self.orders.retain(|order| !is_over(order));
+    }
+
+    /// Cuts the order called `name` to what it may close now, if it trades as soon as it can, and
+    /// returns where it is unless that ended it.
+    fn before_trade(&mut self, name: OrderName, time: i64) -> Option<usize> {
+        let at = |model: &Self| model.orders.iter().position(|order| order.name == name);
+        let order = self.orders[at(self)?];
+        if order.closes && !order.rests() {
+            let free = self.free_for(&order, time);
+            self.cut(|other| (other.name == name).then_some(free));
+            self.orders.retain(|other| other.left != 0);
+        }
+        at(self)
     }
 
     /// `new` as it takes the place of `old`, or whether `old` ends although it can't.
@@ -260,13 +300,14 @@ impl Model {
             return Err(!old.closes);
         }
         new.left = left;
-        let second_stop = self.orders.iter().any(|other| {
-            other.name != old.name
-                && other.group == new.group
-                && other.is_stop()
-                && other.is_alive(time)
-        });
-        if new.is_stop() && second_stop {
+        let has_other = |is_same: fn(&Plain) -> bool| {
+            let mut others = self.orders.iter().filter(|other| other.name != old.name);
+            others.any(|other| other.group == new.group && is_same(other) && other.is_alive(time))
+        };
+        if (new.is_stop() || old.is_stop()) && has_other(Plain::is_stop) {
+            return Err(false);
+        }
+        if old.is_target_now() && has_other(Plain::is_target_now) {
             return Err(false);
         }
         self.fitted(new, time).ok_or(false)
@@ -306,6 +347,7 @@ impl Model {
         self.cut(|other| (order.closes && other.group == order.group).then_some(rest));
         if self.held * before <= 0 {
             self.orders.retain(|other| !other.closes);
+            self.expired.clear();
         } else if self.held.abs() < before.abs() {
             self.cut_to_held(order.name.source, time);
         }
@@ -454,12 +496,23 @@ enum Event {
     Price(i64),
     /// The orders whose time is over end.
     Expire,
+    /// The order with this name could trade, and ends since it didn't.
+    Miss(OrderName),
 }
 
 fn random_event(rng: &mut Rng, model: &Model, time: i64) -> Event {
     // A row is often older than the last fill.
     let age = below(rng, 6);
     let mut new = random_order(rng, time - age, model.held);
+    // Many rows are for an order that has just ended.
+    if let Some((old, _)) = model.expired.last()
+        && below(rng, 3) == 0
+    {
+        new.left = old.left.signum() * new.left.abs();
+        new.name.source = old.name.source;
+        new.name.id = old.name.id;
+        return Event::Replace(old.name, new);
+    }
     let count = u64::try_from(model.orders.len()).unwrap();
     if count == 0 {
         return Event::Place(new);
@@ -479,6 +532,7 @@ fn random_event(rng: &mut Rng, model: &Model, time: i64) -> Event {
         11 => Event::Price(90 + below(rng, 20)),
         12 => Event::Expire,
         _ if !one.is_alive(time) => Event::Expire,
+        13..18 if one.until.is_none() => Event::Miss(one.name),
         _ => {
             let size = one.left.abs();
             let part = if below(rng, 2) == 0 {
@@ -508,18 +562,25 @@ fn tell_book(book: &mut Book, event: Event, time: i64) {
         }
         Event::Cancel(name) => book.follow(&Instruction::Cancel(name), at, &mut news),
         Event::Fill(name, quantity) => {
-            let trade = Trade {
-                quantity: float(quantity),
-                price: 100.0,
-            };
             let seq = seq_of(book, |order| order.name == name).unwrap();
-            book.fill(seq, trade, at, &mut news);
+            if let Some(order) = book.may_trade(seq, at, &mut news) {
+                let size = float(quantity).abs().min(order.quantity.abs());
+                let trade = Trade {
+                    quantity: size.copysign(order.quantity),
+                    price: 100.0,
+                };
+                book.fill(seq, trade, at, &mut news);
+            }
         }
         Event::Price(price) => book.see_price(float(price)),
         Event::Expire => {
             while let Some(seq) = seq_of(book, |order| order.is_over(at)) {
                 book.end(seq, End::Expired, at, &mut news);
             }
+        }
+        Event::Miss(name) => {
+            let seq = seq_of(book, |order| order.name == name).unwrap();
+            book.end(seq, End::Expired, at, &mut news);
         }
     }
 }
@@ -530,12 +591,15 @@ fn tell_model(model: &mut Model, event: Event, time: i64) {
         Event::Replace(old, new) => model.replace(old, new, time),
         Event::Cancel(name) => model.cancel(name, time),
         Event::Fill(name, quantity) => {
-            let mut orders = model.orders.iter();
-            let at = orders.position(|order| order.name == name).unwrap();
-            model.fill(at, quantity, time);
+            if let Some(at) = model.before_trade(name, time) {
+                let left = model.orders[at].left;
+                let size = quantity.abs().min(left.abs());
+                model.fill(at, size * left.signum(), time);
+            }
         }
         Event::Price(price) => model.price = Some(price),
-        Event::Expire => model.orders.retain(|order| order.is_alive(time)),
+        Event::Expire => model.expire(|order| !order.is_alive(time), time),
+        Event::Miss(name) => model.expire(|order| order.name == name, time),
     }
 }
 
@@ -591,7 +655,7 @@ fn check_claims(before: &Book, after: &Book, event: Event, time: i64, label: &st
 
 #[test]
 fn random_rows_and_fills_do_what_a_plain_reading_of_the_rules_says() {
-    let mut stops_moved = 0;
+    let (mut stops_moved, mut came_back) = (0, 0);
     for seed in 0..400 {
         let mut rng = Rng::new(seed + 11_000);
         let (mut book, mut model) = (Book::default(), Model::default());
@@ -615,17 +679,17 @@ fn random_rows_and_fills_do_what_a_plain_reading_of_the_rules_says() {
             );
             check_claims(&before, &book, event, time, &label);
             if let Event::Replace(old, new) = event {
-                let was_stop = before
-                    .open_orders()
-                    .iter()
-                    .any(|order| order.name == old && order.is_stop());
+                let open = before.open_orders();
+                let old = open.iter().find(|order| order.name == old);
                 let is_there = book
                     .open_orders()
                     .iter()
                     .any(|order| order.name == new.name);
-                stops_moved += usize::from(was_stop && is_there);
+                stops_moved += usize::from(is_there && old.is_some_and(WorkingOrder::is_stop));
+                came_back += usize::from(is_there && old.is_none());
             }
         }
     }
     assert!(stops_moved > 300, "stops were moved: {stops_moved}");
+    assert!(came_back > 40, "orders that were over: {came_back}");
 }

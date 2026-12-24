@@ -4,7 +4,7 @@ use super::order::is_dust;
 use super::order::{
     Exits, Fill, Instruction, Lifetime, OrderName, OrderRequest, Side, Source, Trade, WorkingOrder,
 };
-use super::{Book, Mark, News};
+use super::{Book, End, Mark, News};
 use crate::UNTIL_CANCELLED;
 use achart_core::Timestamp;
 use alloc::vec;
@@ -437,6 +437,56 @@ fn a_replacement_counts_what_filled_of_every_order_it_goes_back_to() {
     };
     told.follow(&third, 9);
     assert_eq!(told.open(), [(7, 4.0)]);
+}
+
+/// Puts a stop dated 5 in the place of the order placed at 2.
+fn move_at_5(told: &mut Told, time: i64) {
+    let new = OrderRequest {
+        stop: Some(97.0),
+        ..closing(5, -1.0)
+    };
+    let old = order(2, 1.0).name;
+    told.follow(&Instruction::Replace { old, new }, time);
+}
+
+#[test]
+fn a_rewind_forgets_which_orders_were_over() {
+    let mut told = Told::default();
+    let held = told.place(order(1, 5.0));
+    told.fill(held, 5.0, 1);
+    let sale = told.place(closing(2, -1.0));
+    let mark = told.book.mark();
+    told.book
+        .end(sale, End::Expired, Timestamp(5), &mut told.news);
+    told.book.rewind_to(mark);
+    let cancel = Instruction::Cancel(order(2, 1.0).name);
+    told.follow(&cancel, 5);
+    move_at_5(&mut told, 6);
+    assert_eq!(told.open(), [], "a cancel ends it for good");
+}
+
+#[test]
+fn a_rewind_to_before_a_position_closed_lets_its_orders_be_replaced() {
+    let mut told = Told::default();
+    let held = told.place(order(1, 5.0));
+    told.fill(held, 5.0, 1);
+    let sale = told.place(closing(2, -1.0));
+    told.book
+        .end(sale, End::Expired, Timestamp(5), &mut told.news);
+    let mark = told.book.mark();
+    let all = told.place(closing(3, -5.0));
+    told.fill(all, -5.0, 5);
+    let next = told.place(order(4, 5.0));
+    told.fill(next, 5.0, 5);
+    let mut later = Told {
+        book: told.book.clone(),
+        news: News::default(),
+    };
+    move_at_5(&mut later, 6);
+    assert_eq!(later.open(), [], "its position is gone");
+    told.book.rewind_to(mark);
+    move_at_5(&mut told, 6);
+    assert_eq!(told.open(), [(5, -1.0)]);
 }
 
 /// The stop that the book made for the order placed at `time`.

@@ -3,7 +3,7 @@
 use achart_core::Timestamp;
 
 use super::order::{End, Exits, OrderName, OrderRequest, Roots, Side, WorkingOrder, is_dust};
-use super::{Book, News};
+use super::{Book, Expired, News};
 
 /// Why an order can't take the place of another.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,7 +22,7 @@ enum Misfit {
 
 impl Book {
     /// Puts the order that `new` asks for in the place of the one called `old`, for what hasn't
-    /// filled at or after its time.
+    /// filled at or after the time of `new`.
     ///
     /// If that one has ended or `new` [doesn't fit](Misfit), it refuses `new` and leaves the old
     /// one alone, so that no stop is lost. Only an opening order ends too if nothing is left to
@@ -37,15 +37,20 @@ impl Book {
         if self.names_seen.contains(&new.name) {
             return;
         }
-        let found = self.find(old).and_then(|seq| Some((seq, self.order(seq)?)));
-        let found = found.filter(|(_, old)| !old.is_over(time));
-        let Some((seq, old)) = found else {
+        let Some((seq, old)) = self.replaceable(old, new.name.time, time) else {
             self.refuse(new.name, time, news);
             return;
         };
         match self.fit_in_place_of(&old, seq, new, time) {
             Ok(new) => {
-                self.end(seq, End::Replaced, time, news);
+                if self.end(seq, End::Replaced, time, news).is_none() {
+                    self.expired.push(Expired {
+                        time,
+                        seq,
+                        order: old,
+                        is_replaced: true,
+                    });
+                }
                 self.update_later_parts(&old, Some(&new), time);
                 self.take_in(new, self.roots_after(&old), time);
             }
@@ -58,7 +63,30 @@ impl Book {
         }
     }
 
-    /// `new` as it may take the place of `old`, the working order at `seq`, or why it may not.
+    /// The order called `name` and its number, if a row dated `row_time` may replace it at `time`.
+    ///
+    /// One whose time isn't over may be replaced. A closing order whose time is over may be too if
+    /// it could fill at `row_time`: whoever wrote the row couldn't do so sooner, and couldn't know
+    /// that the order had ended.
+    fn replaceable(
+        &self,
+        name: OrderName,
+        row_time: Timestamp,
+        time: Timestamp,
+    ) -> Option<(usize, WorkingOrder)> {
+        if let Some(seq) = self.find(name) {
+            let order = self.order(seq)?;
+            let still_counts = order.closes && !order.is_over(row_time);
+            return (still_counts || !order.is_over(time)).then_some((seq, order));
+        }
+        let expired = self.expired.get(self.first_expired..)?.iter().rev();
+        let mut since = expired.take_while(|expired| expired.time >= row_time);
+        let last = since.find(|expired| expired.order.name == name)?;
+        let may = !last.is_replaced && !last.order.is_over(row_time);
+        may.then_some((last.seq, last.order))
+    }
+
+    /// `new` as it may take the place of `old`, the order at `seq`, or why it may not.
     ///
     /// What replaces a closing order is one too, whether or not its row says so. A row that moves a
     /// stop and forgets `closes` would otherwise leave an order that can open a position.
@@ -87,12 +115,15 @@ impl Book {
         new.quantity = left;
         // An opening order's claim is that of the stop and the target it made.
         let own = old.closes.then_some(old.roots.claim);
-        // Two stops on one claim would leave open which of them grows with later fills.
+        // Two stops or two targets on one claim would leave open which of them grows with later
+        // fills. An old order whose time is over may have a successor by now.
         let mut others = self.working.iter().filter(|&(&other, _)| other != seq);
-        let has_other_stop = others.any(|(_, other)| {
-            other.is_stop() && Some(other.roots.claim) == own && !other.is_over(time)
+        let has_other = others.any(|(_, other)| {
+            let is_second = (other.is_stop() && (new.is_stop() || old.is_stop()))
+                || (other.is_target() && old.is_target());
+            is_second && Some(other.roots.claim) == own && !other.is_over(time)
         });
-        if (new.is_stop() && has_other_stop) || !self.may_have_its_exits(&new) {
+        if has_other || !self.may_have_its_exits(&new) {
             return Err(Misfit::Invalid);
         }
         self.cut_to_free(new, own, time).ok_or(Misfit::NothingFree)
