@@ -45,9 +45,9 @@ fn a_part_too_long_for_a_line_breaks_after_a_hyphen_or_says_that_it_was_cut() {
     for (text, width, expected) in [
         // The part before the dots fits a line, so its hyphen isn't used.
         (
-            "us-east.example.com",
+            "us-east.futures.com",
             10,
-            vec!["us-east…", ".exampl…", "…e.com"],
+            vec!["us-east…", ".future…", "…s.com"],
         ),
         (
             "quant-research-lab.com",
