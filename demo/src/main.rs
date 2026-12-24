@@ -778,6 +778,9 @@ impl Demo {
                     }
                     Err(error) => report(&format!("couldn't open the settings: {error}")),
                 },
+                ShellEffect::TimeframeRefused {
+                    timeframe, reason, ..
+                } => report(&format!("couldn't change to {timeframe}: {reason:?}")),
                 ShellEffect::SymbolChanged(_)
                 | ShellEffect::TimeframeChanged { .. }
                 | ShellEffect::SetTimeframe { .. }
