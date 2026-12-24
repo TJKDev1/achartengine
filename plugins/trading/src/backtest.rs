@@ -623,14 +623,18 @@ impl Account {
         orders: &BySource<Orders<'_>>,
         news: &mut News,
     ) {
-        loop {
-            let due = |source| {
+        let due = |source| {
+            let times = orders.get(source).times;
+            let unread = times.get(*self.next_row.get(source)..).unwrap_or_default();
+            unread.iter().take_while(|&&order| order < time).count()
+        };
+        for _ in 0..due(Source::Strategy) + due(Source::Hand) {
+            let next = |source| {
                 let row = *self.next_row.get(source);
-                let row_time = *orders.get(source).times.get(row)?;
-                (row_time < time).then_some((row_time, source, row))
+                Some((*orders.get(source).times.get(row)?, source, row))
             };
-            let next = due(Source::Strategy).into_iter().chain(due(Source::Hand));
-            let Some((_, source, row)) = next.min() else {
+            let both = next(Source::Strategy).into_iter().chain(next(Source::Hand));
+            let Some((_, source, row)) = both.min() else {
                 return;
             };
             if let Some(instruction) = orders.get(source).instruction(row) {

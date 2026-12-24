@@ -4,8 +4,13 @@ use achart_core::Timestamp;
 use core::cmp::Ordering;
 
 /// The largest part of an order or a position that sums of binary fractions may leave of it, such as
-/// what is left of 0.1 and 0.2 once 0.3 is sold. That much is nothing.
-pub(crate) const DUST: f64 = 1e-12;
+/// what is left of 0.1 and 0.2 once 0.3 is sold.
+const DUST: f64 = 1e-12;
+
+/// Whether `size` is so small a part of `whole` that it is nothing but rounding. Both have no sign.
+pub(crate) fn is_dust(size: f64, whole: f64) -> bool {
+    size <= DUST * whole
+}
 
 /// Which of the broker's two inputs an order came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -105,7 +110,7 @@ impl WorkingOrder {
     /// that was all of it.
     pub(crate) fn after_fill(mut self, quantity: f64, time: Timestamp) -> Option<Self> {
         let left = self.quantity - quantity;
-        if left.abs() <= DUST * self.quantity.abs() {
+        if is_dust(left.abs(), self.quantity.abs()) {
             return None;
         }
         self.quantity = left;

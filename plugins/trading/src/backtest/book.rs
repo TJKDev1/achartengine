@@ -12,7 +12,7 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 use core::cmp::Reverse;
 
-use order::DUST;
+use order::is_dust;
 pub(super) use order::{
     Fill, FillBody, Instruction, Lifetime, OrderName, Side, Source, WorkingOrder,
 };
@@ -81,7 +81,7 @@ pub(super) struct Book {
     /// The orders taken in that haven't ended, in placement order.
     working: BTreeMap<usize, WorkingOrder>,
     position: f64,
-    /// Whether the last fill left no more than [`DUST`] of the position.
+    /// Whether the last fill left no more of the position than rounding does.
     is_flat: bool,
     /// What the fills brought in, less what they paid.
     cash: f64,
@@ -260,7 +260,7 @@ impl Book {
             .map(|(_, claim)| claim.quantity.abs())
             .sum();
         let free = held - claimed;
-        if free <= DUST * held {
+        if is_dust(free, held) {
             return None;
         }
         order.cut_to(free);
@@ -344,13 +344,13 @@ impl Book {
         let before = self.position;
         self.position += quantity;
         self.cash -= quantity * price;
-        self.is_flat = self.position.abs() <= DUST * before.abs().max(quantity.abs());
+        self.is_flat = is_dust(self.position.abs(), before.abs().max(quantity.abs()));
         let remaining = rest.map_or(0.0, |rest| rest.quantity);
         news.tell(Fill::filled(time, order.name, (quantity, price), remaining));
-        let changed_side = before * self.position < 0.0;
+        let changed_side = before.is_sign_positive() != self.position.is_sign_positive();
         if self.is_flat || changed_side {
             self.end_closing_orders(time, news);
-        } else if self.position.abs() < before.abs() {
+        } else {
             self.cut_claims(order.name.source, time, news);
         }
     }
@@ -367,8 +367,8 @@ impl Book {
         }
     }
 
-    /// Cuts the closing orders down to what is still held, after an order of `seller`'s closed a
-    /// part: `seller`'s own first, and the newest of them first.
+    /// Cuts the closing orders down to what is held, if an order of `seller`'s closed a part of it:
+    /// `seller`'s own first, and the newest of them first.
     fn cut_claims(&mut self, seller: Source, time: Timestamp, news: &mut News) {
         let held = self.held();
         let mut claims: Vec<(usize, WorkingOrder)> = self
@@ -386,7 +386,7 @@ impl Book {
             if !order.rests_to_close() {
                 // It sets the others aside, so it only has to fit what is held.
                 self.cut(seq, held, time, news);
-            } else if excess > DUST * held {
+            } else if !is_dust(excess, held) {
                 self.cut(seq, (size - excess).max(0.0), time, news);
                 excess -= size;
             }
@@ -398,7 +398,7 @@ impl Book {
         let Some(mut order) = self.order(seq) else {
             return;
         };
-        if size <= DUST * self.held() {
+        if is_dust(size, self.held()) {
             self.end(seq, time, news);
         } else if size < order.quantity.abs() {
             order.cut_to(size);

@@ -501,6 +501,9 @@ impl Node for Once {
 
 #[test]
 fn the_broker_runs_without_a_strategy_and_without_orders_by_hand() {
+    let broker = BacktestBroker::new();
+    let optional = [0, 1, 2].map(|port| broker.input_is_optional(port));
+    assert_eq!(optional, [false, true, true], "it can't trade without bars");
     let bars = bars_with_range(&[quiet(10), quiet(20)]);
     let order = [TestOrder::market(10, 1.0)];
     for (with_strategy, with_hand, position) in [

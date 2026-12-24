@@ -1,5 +1,6 @@
 //! The book's rules with orders that fill in parts, which no bar of the backtest does.
 
+use super::order::is_dust;
 use super::order::{Fill, Instruction, Lifetime, OrderName, Side, Source, WorkingOrder};
 use super::{Book, Mark, News};
 use achart_core::Timestamp;
@@ -103,6 +104,16 @@ fn parts_that_add_up_but_for_rounding_fill_the_order() {
     assert_eq!(told.rows().last().unwrap().3.to_bits(), 0.0f64.to_bits());
 }
 
+#[test]
+fn dust_is_a_part_of_the_whole_and_not_an_amount() {
+    for whole in [1e-6, 1.0, 1e6] {
+        assert!(is_dust(1e-13 * whole, whole), "{whole}");
+        assert!(!is_dust(1e-11 * whole, whole), "{whole}");
+    }
+    assert!(is_dust(0.0, 0.0), "nothing of nothing");
+    assert!(is_dust(-1.0, 1.0), "less than nothing");
+}
+
 /// A row told of an order as `(time, order, quantity, remaining)`.
 type Row = (i64, i64, f64, f64);
 
@@ -175,6 +186,24 @@ fn a_sale_in_parts_cuts_the_claims_a_part_at_a_time() {
     assert_eq!(told.rows(), [(5, 4, -3.0, -7.0), (5, 3, 0.0, -7.0)]);
     told.fill(sale, -7.0, 6);
     assert_eq!(told.rows(), [(6, 4, -7.0, 0.0), (6, 3, 0.0, 0.0)]);
+}
+
+#[test]
+fn a_closing_order_for_one_bar_that_still_fits_is_left_alone() {
+    let mut told = Told::default();
+    let bought = told.place(order(1, 10.0));
+    told.fill(bought, 10.0, 2);
+    let waits = told.place(WorkingOrder {
+        lifetime: Lifetime::OneBar,
+        ..closing(3, -6.0)
+    });
+    told.book.rest(waits, false, Timestamp(4), &mut told.news);
+    let sale = told.place(order(4, -5.0));
+    told.rows();
+    told.fill(sale, -4.0, 5);
+    assert_eq!(told.rows(), [(5, 4, -4.0, -1.0)], "6 are left for it");
+    told.fill(sale, -1.0, 6);
+    assert_eq!(told.rows()[1], (6, 3, 0.0, -5.0), "and now 5");
 }
 
 #[test]
