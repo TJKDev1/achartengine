@@ -1,0 +1,1 @@
+- **ui:** `TextStyle` gains `SmallBody`, so a match on it needs another arm (#1003).

@@ -505,8 +505,12 @@ impl Painter<'_, '_> {
         }
     }
 
-    /// A line across the middle of `rect`, or down it when the divider stands in a row.
+    /// A line across the middle of `rect`, or down it when the divider stands in a row. One that a
+    /// card draws is left out.
     fn divider(&mut self, rect: Rect, part: &Part) {
+        if matches!(part, Part::Lifted) {
+            return;
+        }
         let line = if matches!(part, Part::Upright) {
             let x = rect.x + rect.width / 2.0;
             [Point::new(x, rect.y), Point::new(x, rect.y + rect.height)]
@@ -2009,6 +2013,7 @@ impl Painter<'_, '_> {
             | TextStyle::Lead
             | TextStyle::Title
             | TextStyle::StrongTag
+            | TextStyle::SmallBody
             | TextStyle::Bullet(_) => self.look.roles.text,
             #[cfg(feature = "row-parts")]
             TextStyle::GroupLabel => ColorToken::TextMuted,
@@ -2057,6 +2062,7 @@ fn tag_edge(style: TextStyle) -> Option<ColorToken> {
         | TextStyle::Bullet(_)
         | TextStyle::Muted
         | TextStyle::Small
+        | TextStyle::SmallBody
         | TextStyle::SmallStrong
         | TextStyle::Code
         | TextStyle::Heading
@@ -2067,7 +2073,7 @@ fn tag_edge(style: TextStyle) -> Option<ColorToken> {
 }
 
 #[inline(never)]
-fn segments(color: ColorToken, lines: Vec<[Point; 2]>) -> Command {
+pub(crate) fn segments(color: ColorToken, lines: Vec<[Point; 2]>) -> Command {
     Command::Segments {
         stroke: stroke(color, LengthToken::ThinLineWidth),
         segments: lines,

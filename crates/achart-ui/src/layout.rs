@@ -78,6 +78,8 @@ pub(crate) enum Part {
     None,
     /// A divider standing upright between the groups of a row.
     Upright,
+    /// A divider that the card it is in draws, from edge to edge of the card.
+    Lifted,
     /// A text's or a checkbox label's lines, each with its width, and the font's ascent and
     /// line height.
     Lines {
@@ -278,6 +280,7 @@ impl<'a> Ctx<'a> {
                 | TextStyle::StrongTag
                 | TextStyle::DangerTag
                 | TextStyle::Small
+                | TextStyle::SmallBody
                 | TextStyle::SmallStrong
                 | TextStyle::Code
         ) {
@@ -528,6 +531,7 @@ impl Ctx<'_> {
             TextStyle::Strong
             | TextStyle::Label
             | TextStyle::Small
+            | TextStyle::SmallBody
             | TextStyle::SmallStrong
             | TextStyle::Code
             | TextStyle::Lead
@@ -560,7 +564,9 @@ pub(crate) fn text_look(style: TextStyle) -> (LengthToken, WeightToken) {
             (LengthToken::TextXs, WeightToken::Text)
         }
         #[cfg(feature = "decorations")]
-        TextStyle::Small | TextStyle::Code => (LengthToken::TextSm, WeightToken::Text),
+        TextStyle::Small | TextStyle::SmallBody | TextStyle::Code => {
+            (LengthToken::TextSm, WeightToken::Text)
+        }
         #[cfg(feature = "decorations")]
         TextStyle::SmallStrong => (LengthToken::TextSm, WeightToken::Strong),
         #[cfg(feature = "decorations")]
@@ -596,6 +602,26 @@ pub(crate) fn lay_out<'w, M>(
     };
     let wants = wants(ctx, root);
     Placer { ctx, state }.place(root, &wants, slot.inside(ctx.ring()))
+}
+
+impl<M> Laid<'_, M> {
+    /// Leaves the dividers directly in this column for its card to draw, and gives the middle of
+    /// each, from top to bottom. Other widgets, and the dividers of a column inside, stay as they are.
+    pub(crate) fn lift_dividers(&mut self) -> Vec<f32> {
+        if !matches!(self.widget, Widget::Stack(stack) if stack.axis == Axis::Column) {
+            return Vec::new();
+        }
+        let dividers = self
+            .children
+            .iter_mut()
+            .filter(|laid| matches!(laid.widget, Widget::Divider));
+        dividers
+            .map(|laid| {
+                laid.part = Part::Lifted;
+                laid.rect.y + laid.rect.height / 2.0
+            })
+            .collect()
+    }
 }
 
 /// How wide `widget` and each widget inside it would like to be, measuring each once.

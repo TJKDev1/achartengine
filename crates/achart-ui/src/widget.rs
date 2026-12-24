@@ -99,7 +99,8 @@ pub enum Widget<'a, M> {
     /// Space that takes the width a row has left, pushing what follows it to the right.
     Fill,
     /// A line between parts of a panel: across a column, or upright between groups of a row,
-    /// as tall as the row less `space.small` above and below.
+    /// as tall as the row less `space.small` above and below. One directly in the outer column of a
+    /// [`Card`](crate::Card) runs from edge to edge of the card.
     Divider,
 }
 
@@ -161,6 +162,9 @@ pub enum TextStyle {
     /// Muted text at `size.text-sm`, whose baseline is that of body text beside it.
     #[cfg(feature = "decorations")]
     Small,
+    /// [`Small`](Self::Small) text in `color.text`, such as a value beside its muted label.
+    #[cfg(feature = "decorations")]
+    SmallBody,
     /// [`Small`](Self::Small) text in `weight.strong`, such as a section's title.
     #[cfg(feature = "decorations")]
     SmallStrong,
