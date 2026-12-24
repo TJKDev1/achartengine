@@ -40,7 +40,7 @@ use achart_view::{
 use achart_workspace::{
     MAX_WINDOW_KEY, SavedTheme, SavedWindow, ThemeScope, WindowFrame, WindowsError, check_windows,
 };
-use panels::{ForCharts, PanelState};
+use panels::{ForCharts, PanelState, Shown};
 use shell::{PlainInputOutcome, hidden_marks_input};
 use winit::dpi::LogicalSize;
 
@@ -281,15 +281,16 @@ struct DividerDrag {
 /// One window's charts: their layout and what each draws.
 #[derive(Clone, Debug)]
 pub struct ChartWindow {
-    // Invariant: `views` has a view for each chart of `layout` and no other, `focus` and
-    // `hovered` name charts of `layout`, and `focus` is `None` only without a layout.
+    // Invariant: `views` has a view for each chart of `layout` and no other, `layout_focus` and
+    // `hovered` name charts of `layout`, and `layout_focus` is `None` only without a layout.
     /// Where the charts are, and the range, panes and link group of each, or `None` once the
     /// last chart of a window with panels moved out (ADR 0062).
     layout: Option<ChartLayout>,
     /// What each chart plots, and its pointer.
     views: BTreeMap<ChartId, ChartView>,
-    /// The chart keys go to.
-    focus: Option<ChartId>,
+    /// The chart keys go to while the window shows its whole layout. [`focus`](Self::focus) says
+    /// which one they go to now.
+    layout_focus: Option<ChartId>,
     /// The chart under the pointer, while the pointer is over the window.
     hovered: Option<ChartId>,
     /// The panels: the nodes the graph's owners put in the window, as of the last time the
@@ -333,11 +334,19 @@ impl ChartWindow {
         self.views.get(&chart)
     }
 
-    /// The chart keys go to: the one last clicked, or the first chart. `None` if the window
-    /// holds no chart.
+    /// The chart that keys and commands go to: the one last clicked, or the first chart. A chart
+    /// shown alone is always the one, and stays it once the others are back. A hidden chart is it
+    /// only from the moment the shell gives it the keyboard until the shell's next View. `None` if
+    /// the window holds no chart or shows none, as while a panel fills it.
     #[must_use]
     pub fn focus(&self) -> Option<ChartId> {
-        self.focus
+        if let Some(asked) = self.panel_state.shell.asked {
+            return Some(asked);
+        }
+        match self.shown()? {
+            Shown::Layout => self.layout_focus,
+            Shown::Alone(chart) => self.chart(chart).map(|_| chart),
+        }
     }
 
     /// The window's panels, by node id: the nodes the graph's owners put in it.
@@ -372,11 +381,11 @@ impl ChartWindow {
         views: BTreeMap<ChartId, ChartView>,
         panels: Vec<NodeId>,
     ) -> Self {
-        let focus = layout.as_ref().map(first_chart);
+        let layout_focus = layout.as_ref().map(first_chart);
         Self {
             layout,
             views,
-            focus,
+            layout_focus,
             hovered: None,
             panels,
             theme: ThemeLayer::new(WINDOW_LAYER),
@@ -451,30 +460,23 @@ impl ChartWindow {
     /// The area of each chart shown in a window of `size`: those of the layout, or the one
     /// chart shown alone. Empty if the shell's items hide the charts.
     fn chart_areas(&self, size: LogicalSize<u32>) -> Vec<(ChartId, Area)> {
-        let (Some(layout), Some((area, alone))) = (self.layout.as_ref(), self.charts_shown(size))
+        let (Some(layout), Some((area, shown))) = (self.layout.as_ref(), self.charts_shown(size))
         else {
             return Vec::new();
         };
-        match alone {
-            Some(chart) if layout.chart(chart).is_some() => vec![(chart, area)],
-            Some(_) => Vec::new(),
-            None => layout.areas(area),
+        match shown {
+            Shown::Alone(chart) if layout.chart(chart).is_some() => vec![(chart, area)],
+            Shown::Alone(_) => Vec::new(),
+            Shown::Layout => layout.areas(area),
         }
-    }
-
-    /// A shell can show one chart while the old focus still names a hidden chart.
-    fn visible_focus(&self, size: LogicalSize<u32>) -> Option<ChartId> {
-        let charts = self.chart_areas(size);
-        self.focus
-            .filter(|id| charts.iter().any(|(shown, _)| shown == id))
-            .or_else(|| charts.first().map(|(id, _)| *id))
     }
 
     /// The line on each divider between the charts in a window of `size`, as one command drawn
     /// over them, or `None` if no two charts are shown, as when one is shown alone.
     fn dividers(&self, size: LogicalSize<u32>) -> Option<Command> {
-        // A chart shown alone, the second of `charts_shown`, has no dividers.
-        let (Some(layout), Some((whole, None))) = (self.layout.as_ref(), self.charts_shown(size))
+        // A chart shown alone has no dividers.
+        let (Some(layout), Some((whole, Shown::Layout))) =
+            (self.layout.as_ref(), self.charts_shown(size))
         else {
             return None;
         };
@@ -536,8 +538,11 @@ impl ChartWindow {
                     .is_some_and(|l| l.chart(chart).is_some())
             })
         };
-        if !has(self.focus) {
-            self.focus = self.layout.as_ref().map(first_chart);
+        if !has(self.layout_focus) {
+            self.layout_focus = self.layout.as_ref().map(first_chart);
+        }
+        if !has(self.panel_state.shell.asked) {
+            self.panel_state.shell.asked = None;
         }
         if !has(self.hovered) {
             self.hovered = None;
@@ -578,16 +583,16 @@ impl ChartWindow {
     /// The chart under `point` in a window of `size`, with its area.
     fn chart_at(&self, point: Point, size: LogicalSize<u32>) -> Option<(ChartId, Area)> {
         let (x, y) = (f64::from(point.x), f64::from(point.y));
-        let (whole, alone) = self.charts_shown(size)?;
-        let id = match alone {
-            Some(chart) => {
+        let (whole, shown) = self.charts_shown(size)?;
+        let id = match shown {
+            Shown::Alone(chart) => {
                 let inside = x >= whole.x.min()
                     && x < whole.x.max()
                     && y >= whole.y.min()
                     && y < whole.y.max();
                 inside.then_some(chart)?
             }
-            None => self.layout.as_ref()?.chart_at(x, y, whole)?,
+            Shown::Layout => self.layout.as_ref()?.chart_at(x, y, whole)?,
         };
         Some((id, self.area(id, size)?))
     }
@@ -1683,7 +1688,7 @@ impl Windows {
         self.forget_gone_panes(host);
         self.sync_shell_state(host, None);
         self.reset_stale_ranges(host.graph());
-        if let Some(routed) = self.intercept_reserved_chord(host, key, input, size) {
+        if let Some(routed) = self.intercept_reserved_chord(host, key, input) {
             return Ok(routed);
         }
         if self.captured_drawing_input(host, key, input) {
@@ -1766,7 +1771,6 @@ impl Windows {
         host: &mut Host,
         key: WindowKey,
         input: &Input,
-        size: LogicalSize<u32>,
     ) -> Option<Routed> {
         let Input::Key(event) = input else {
             return None;
@@ -1775,7 +1779,7 @@ impl Windows {
         match action {
             ReservedAction::FocusNext | ReservedAction::FocusPrevious => {
                 let redraw =
-                    event.state == KeyState::Pressed && self.cycle_focus(host, key, action, size);
+                    event.state == KeyState::Pressed && self.cycle_focus(host, key, action);
                 Some(Routed { redraw, used: true })
             }
             ReservedAction::Shells => {
@@ -1803,13 +1807,7 @@ impl Windows {
         }
     }
 
-    fn cycle_focus(
-        &mut self,
-        host: &mut Host,
-        key: WindowKey,
-        action: ReservedAction,
-        size: LogicalSize<u32>,
-    ) -> bool {
+    fn cycle_focus(&mut self, host: &mut Host, key: WindowKey, action: ReservedAction) -> bool {
         let Some(window) = self.open.get_mut(&key) else {
             return false;
         };
@@ -1824,18 +1822,15 @@ impl Windows {
             .iter()
             .position(|panel| Some(panel.node) == window.panel_state.focus)
             .map_or(0, |index| index + 1);
-        let previous = window.focus;
         let target = if let Some(panel) = shown.get(next) {
             Some(panel.node)
-        } else if let Some(chart) = window.visible_focus(size) {
-            window.focus = Some(chart);
+        } else if window.focus().is_some() {
             None
         } else if let Some(first) = shown.first() {
             Some(first.node)
         } else {
             return false;
         };
-        let refocused = window.focus != previous;
         let state = &mut window.panel_state;
         let dismiss = state.plain.blocks_panel_text();
         if dismiss {
@@ -1843,7 +1838,7 @@ impl Windows {
         }
         let moved = panels::move_focus(host, WindowId(key.0), state, target);
         self.sync_shell_state(host, None);
-        moved || dismiss || refocused
+        moved || dismiss
     }
 
     /// Continues or finishes an active divider drag before panel/shell routing so moving over or
@@ -1894,7 +1889,7 @@ impl Windows {
             return Ok(());
         }
         let graph = host.graph();
-        let focused = window.focus;
+        let focused = window.focus();
         let moves = match to_charts {
             Input::Pointer(event) => pointer_input(window, graph, event, size)?,
             Input::Wheel(event) => {
@@ -1910,14 +1905,14 @@ impl Windows {
                 view_moved(window, graph, id, to_charts, size)?
             }
             Input::Key(_) => {
-                let Some(focus) = window.focus else {
+                let Some(focus) = window.focus() else {
                     return Ok(());
                 };
                 view_moved(window, graph, focus, to_charts, size)?
             }
         };
         // The shell marks the active chart, which a press or a tap changes.
-        routed.redraw |= moves.changed || window.focus != focused;
+        routed.redraw |= moves.changed || window.focus() != focused;
         for (chart, time) in moves.moved {
             self.share_crosshair(key, chart, time);
         }
@@ -2534,12 +2529,17 @@ fn drawing_input(
                 // The editor routes the gesture itself, including its release. Don't leave
                 // the panel router waiting for a release it will never see.
                 window.panel_state.captured = None;
-                window.focus = Some(id);
+                window.layout_focus = Some(id);
                 return true;
             }
             false
         }
-        Input::Key(_) => window.focus.is_some_and(|id| host.drawing_input(id, input)),
+        // A chart the shell is about to show takes no key before it does: Delete would remove a
+        // drawing that nobody sees.
+        Input::Key(_) => window
+            .focus()
+            .filter(|&id| window.area(id, size).is_some())
+            .is_some_and(|id| host.drawing_input(id, input)),
         Input::Pointer(_) | Input::Wheel(_) | Input::Touch(_) => false,
     }
 }
@@ -2580,7 +2580,7 @@ fn pointer_input(
         return Ok(moves);
     };
     if matches!(event.action, PointerAction::Pressed(_)) {
-        window.focus = Some(id);
+        window.layout_focus = Some(id);
     }
     moves.changed |= view_input(window, graph, id, &Input::Pointer(*event), area)?;
     let time = window.crosshair_time(graph, id, area)?;
@@ -2604,7 +2604,7 @@ fn touched_chart(
         return None;
     }
     let (id, _) = window.chart_at(event.point, size)?;
-    window.focus = Some(id);
+    window.layout_focus = Some(id);
     Some(id)
 }
 
@@ -2704,7 +2704,7 @@ fn hit_divider(
     ) {
         return None;
     }
-    let (whole, None) = window.charts_shown(size)? else {
+    let (whole, Shown::Layout) = window.charts_shown(size)? else {
         return None;
     };
     let layout = window.layout.as_ref()?;
@@ -2735,7 +2735,7 @@ fn drag_divider(
                 Direction::LeftToRight => f64::from(event.point.x - drag.start.x),
                 Direction::TopToBottom => f64::from(event.point.y - drag.start.y),
             };
-            let Some((whole, None)) = window.charts_shown(size) else {
+            let Some((whole, Shown::Layout)) = window.charts_shown(size) else {
                 return (false, None);
             };
             let mut next = drag.before;

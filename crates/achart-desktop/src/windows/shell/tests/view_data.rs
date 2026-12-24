@@ -23,10 +23,10 @@ use crate::{CommandRef, CommandRun, Owner, PaletteSources, WindowKey, YourDefaul
 use crate::{DesktopError, KeyOverrides, Keymap, TimeZone};
 
 /// The trendline tool plugin's id, and its name: it declares no display name.
-const TRENDLINE: &str = "achart.trendline";
+pub(super) const TRENDLINE: &str = "achart.trendline";
 
 /// An app with the test shell, the trendline tool loaded and Installed sent with no commands.
-fn app_with_trendline(test: &str) -> App {
+pub(super) fn app_with_trendline(test: &str) -> App {
     let mut app = App::new(test, true);
     let id = app
         .host
