@@ -226,10 +226,23 @@ ends at once needs some of them back. ADR 0105 sets the stop aside for that. Wit
 stop is only made smaller, by no more than the sale needs.
 
 The host works out in one place for each market what every stop **should cover**, and corrects what
-the exchange shows until the two agree. A stop should cover what it did before the sale, plus what
-its own order bought since, less what it sold itself and what it gave way to a sale that filled, or
-that may still fill within its 5 seconds. It never covers more than that, so coins that had no stop
-get none. It never covers more than is held either.
+the exchange shows until the two agree, both rounded down to the market's step. It keeps this size
+in the account's record, whatever the exchange shows. The size starts as the one the stop was placed
+with. Then:
+
+- What the stop's own order buys is added.
+- What the stop, its target or the host's close in its place sold comes off, each coin once.
+- What it gave way to a sale comes off: the part that filled, counting coins that nothing claimed
+  first. Until the sale's 5 seconds are over, the part that may still fill comes off too.
+- If the stop is replaced, the difference between the new size and the one it was listed with is
+  added or taken off. So a stop that is only moved while it is small still grows back.
+- It should cover nothing once its time is over, once the position has reached zero or changed side,
+  or once anyone but the host has cancelled it.
+- Together the closing orders never claim more than is held. If coins left in another way, such as a
+  sale on the exchange's own site, they are cut in the order ADR 0105 gives, and what is cut doesn't
+  come back.
+
+So coins that had no stop never get one by a sale. A sale then goes like this:
 
 1. **Before anything changes,** the host makes the sale's checks and saves what it is about to do.
    After that the checks 1 to 3 don't hold the sale up.
@@ -245,23 +258,28 @@ get none. It never covers more than is held either.
 5. **The stop grows back** to what it should cover once the exchange says that the sale has ended or
    was refused, or at once if the sale isn't sent after all, as after Cancel all. If the sale hasn't
    ended 5 seconds after it went out, the stop grows back all the same, and the host fits it again
-   to what the sale still sells. A target that ended with its stop comes back with it.
+   to what the sale still sells. A target that ended with its stop comes back with it, and every
+   other order that gave way is placed again for what stays unsold, as ADR 0105 says.
 
 If what stays is below the market's smallest order, it can't have a stop. The host then cancels the
-stop, says once that the rest is too small for one, and doesn't try again until the position is
-large enough. Opening orders go on.
+stop, says once that the rest is too small for one, and doesn't try again until what the stop should
+cover is large enough. Opening orders go on.
 
 While a sale by hand hasn't ended and its 5 seconds aren't over, another one waits, and no stop
-grows. After that the next one can start, and the screen says that the first may still fill. On a
-market with shorts all of this holds for a buy that closes one.
+grows. The time it waits doesn't count for check 1. After that the next one can start, and the
+screen says that the first may still fill. On a market with shorts all of this holds for a buy that
+closes one.
 
 **When an outcome is known.** Each of these requests is given up after 5 seconds, and carries that
 as its deadline where the exchange can drop a late one. For a new order the rules [below](#sending)
 hold. The outcome of a change or a cancel is known only once the exchange shows its effect, or once
-its deadline has passed and the order is as it was. A sale has ended only when the exchange says so,
-and not while it rests or fills. Until all of that is known, the host goes on comparing, whatever
-became of the sale. It takes the balance and the orders from the private feed, and while that is
-down it reads them every 10 seconds.
+its deadline has passed and the order is as it was. A request without a deadline, as a cancel is at
+Kraken, counts as over once the exchange can no longer take it, such as after it accepted a later
+nonce of the same key; the `Exchange` says whether that holds. A cancel may be sent again at any
+time, since a second one does no harm. A sale has ended only when the exchange says so, and not
+while it rests or fills. Until all of that is known, the host goes on comparing, whatever became of
+the sale. It takes the balance and the orders from the private feed, and while that is down it reads
+them every 10 seconds.
 
 **If a stop can't be placed or made larger,** the host tries again at once, after 1, 2, 5 and 10
 seconds, and then every 10 seconds, or when the exchange allows the next request. It sends another
