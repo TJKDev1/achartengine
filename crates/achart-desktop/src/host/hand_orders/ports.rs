@@ -104,8 +104,22 @@ impl BrokerPorts {
 
     /// What the account holds, or `None` if the broker doesn't say.
     pub(super) fn held(&self, graph: &Graph) -> Option<f64> {
-        let rows = graph.output(self.positions?)?;
-        number(rows, "position", rows.row_count().checked_sub(1)?)
+        self.position(graph).ok()
+    }
+
+    /// What the account holds, as the broker said last.
+    ///
+    /// # Errors
+    ///
+    /// [`HandOrderError::NotReady`] while it hasn't said, and [`HandOrderError::PositionNotTold`]
+    /// if it never does or says no number.
+    pub(super) fn position(&self, graph: &Graph) -> Result<f64, HandOrderError> {
+        let port = self.positions.ok_or(HandOrderError::PositionNotTold)?;
+        let rows = graph.output(port).ok_or(HandOrderError::NotReady)?;
+        let last = rows.row_count().checked_sub(1);
+        number(rows, "position", last.ok_or(HandOrderError::NotReady)?)
+            .filter(|held| held.is_finite())
+            .ok_or(HandOrderError::PositionNotTold)
     }
 
     /// Which `open_orders` and `hand_fills` these are now.

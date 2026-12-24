@@ -20,7 +20,8 @@ pub enum HandOrderError {
     /// The host's node feeds something besides its broker, which would get the user's orders too.
     FeedsOthers,
     /// The broker hasn't run yet, as while its bars haven't come, it hasn't read its account, or
-    /// the orders that rest at it can't be read.
+    /// the orders that rest at it can't be read. To close a position, it also has to have said once
+    /// what it holds.
     NotReady,
     /// The size or a price isn't a finite number.
     NotANumber,
@@ -39,14 +40,17 @@ pub enum HandOrderError {
     /// The order protects the position, so the user has to be asked before it is cancelled:
     /// [`Host::remove_stop`](crate::Host::remove_stop).
     CancelsStop,
-    /// The order protects the position and the one to take its place wouldn't, so the user has to
-    /// be asked first.
+    /// The order protects the position and the one to take its place wouldn't, or not as well, so
+    /// the user has to be asked first. The price of a stop moves freely, and it may grow or live
+    /// longer.
     ReplacesStop,
     /// The account holds nothing, so there is nothing to close.
     NothingHeld,
-    /// The host can't be sure how much there is to close: the broker doesn't say what it holds, or
-    /// another order may still change it, as one that waits or has no answer yet.
+    /// The host can't be sure how much there is to close, since another order may still change it:
+    /// one by hand that waits or has no answer yet, or one at the market that hasn't filled.
     PositionUnsure,
+    /// The broker doesn't say what the account holds, so the host can't close it.
+    PositionNotTold,
     /// Too many orders wait for this broker already.
     TooManyWaiting,
     /// The broker couldn't take the order in time, and one that comes late is dangerous.
@@ -80,10 +84,11 @@ impl fmt::Display for HandOrderError {
             Self::StrategyOrder => "a strategy's order can only be cancelled",
             Self::CancelsStop => "the order is a stop that protects the position",
             Self::ReplacesStop => {
-                "the order is a stop, and the new one wouldn't protect the position"
+                "the order is a stop, and the new one would protect the position less"
             }
             Self::NothingHeld => "there is no position to close",
             Self::PositionUnsure => "another order may still change the position",
+            Self::PositionNotTold => "the broker doesn't say what the account holds",
             Self::TooManyWaiting => "too many orders wait for the broker",
             Self::TooLate => "the broker couldn't take the order in time",
             Self::BrokerGone => "the broker is gone",

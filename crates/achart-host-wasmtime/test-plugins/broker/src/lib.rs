@@ -73,6 +73,7 @@ struct Resting {
     quantity: f64,
     limit: Option<f64>,
     stop: Option<f64>,
+    until: Option<Timestamp>,
     closes: bool,
 }
 
@@ -181,6 +182,7 @@ impl Broker {
                 quantity,
                 limit,
                 stop,
+                until: time_at(rows, "until", row),
                 closes: flag_at(rows, "closes", row),
             });
         }
@@ -225,6 +227,7 @@ impl Broker {
             quantity: 1.0,
             limit: Some(90.0),
             stop: None,
+            until: None,
             closes: false,
         });
     }
@@ -250,6 +253,7 @@ impl Broker {
             ),
             optional("limit", orders.iter().map(|order| order.limit)),
             optional("stop", orders.iter().map(|order| order.stop)),
+            optional_times("until", orders.iter().map(|order| order.until)),
             Column::new("closes", bools(|order| order.closes)),
         ])
     }
@@ -290,6 +294,7 @@ impl Node for Broker {
             ("remaining", ColumnType::F64),
             ("limit", ColumnType::F64),
             ("stop", ColumnType::F64),
+            ("until", ColumnType::Timestamp),
             ("closes", ColumnType::Bool),
         ];
         let position = [

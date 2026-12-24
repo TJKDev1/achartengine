@@ -3,10 +3,10 @@
 
 use std::collections::BTreeSet;
 
-use achart_core::{Dataset, Graph, NodeId};
+use achart_core::{Column, Dataset, Graph, NodeId, Timestamp};
 use achart_host::NewOrder;
 
-use super::ports::{flag, number, open_row};
+use super::ports::{flag, number, open_row, times};
 use super::{
     BrokerPorts, HandOrder, HandOrderError, HandOrderRequest, HandOrderState, HandOrders,
     OrderName, Request,
@@ -66,16 +66,20 @@ impl HandOrders {
         };
         match asked.order {
             HandOrder::Place(new) => check_new(new).map(|()| Goes::Order(new)),
-            HandOrder::Close => position.closing_order().map(Goes::Order),
+            HandOrder::Close => {
+                let held = ports.position(graph)?;
+                position.closing_order(held).map(Goes::Order)
+            }
             HandOrder::Replace { order, with } => {
                 check_new(with)?;
                 if order.strategy {
                     return Err(HandOrderError::StrategyOrder);
                 }
                 let row = open_row(open, order)?.ok_or(HandOrderError::UnknownOrder)?;
-                let stays_a_stop = with.closes && with.stop.is_some();
-                let is_stop = position.is_protected_by(Resting::in_row(open, row));
-                if is_stop && !stays_a_stop && asked.stops == Stops::Keep {
+                let old = Resting::in_row(open, row);
+                let is_stop = position.is_protected_by(old);
+                if is_stop && !position.is_as_protected_by(with, old) && asked.stops == Stops::Keep
+                {
                     return Err(HandOrderError::ReplacesStop);
                 }
                 Ok(Goes::Order(with))
@@ -104,7 +108,14 @@ impl HandOrders {
     ) -> Result<Vec<OrderName>, HandOrderError> {
         let mut names = Vec::new();
         let mut may_have_moved = false;
-        let stays = |order| asked.stops == Stops::Keep && position.is_protected_by(order);
+        let is_stop = |order| position.is_protected_by(order);
+        let stays = |order| asked.stops == Stops::Keep && is_stop(order);
+        // The user who chose Remove was asked about the order they named.
+        let asked_about = match open_row(open, order)? {
+            Some(row) => Some(Resting::in_row(open, row)),
+            None => (self.unanswered(asked.broker, order)).map(|(new, _)| new.into()),
+        };
+        let names_a_stop = asked_about.is_some_and(is_stop);
         for &name in asked.line {
             if let Some(row) = open_row(open, name)? {
                 if stays(Resting::in_row(open, row)) {
@@ -117,13 +128,13 @@ impl HandOrders {
             let Some((new, is_unknown)) = self.unanswered(asked.broker, name) else {
                 continue;
             };
-            if !stays(new.into()) {
-                names.push(name);
-            } else if is_unknown && name != order {
+            if is_unknown && name != order && !names_a_stop && is_stop(new.into()) {
                 // The user named another order of the line, so a stop that may rest stays.
                 may_have_moved = true;
-            } else {
+            } else if stays(new.into()) {
                 return Err(HandOrderError::CancelsStop);
+            } else {
+                names.push(name);
             }
         }
         if names.is_empty() && may_have_moved {
@@ -224,14 +235,19 @@ impl HandOrders {
         })
     }
 
-    /// The sizes of the orders for `broker` that may fill before `request` gets there: those by
+    /// The orders for `broker` that may fill before `request` gets there: those by
     /// hand that were asked for before it and wait, or went out and have no answer, and the market
     /// orders that `open` lists, whoever placed them. A broker that has taken one of those fills
     /// it at the next price.
     ///
     /// One whose answer was lost doesn't count. The broker has run since, so its position has
     /// whatever it took, and otherwise one lost answer would hold up every later cancel.
-    fn on_their_way(&self, broker: NodeId, request: HandOrderRequest, open: &Dataset) -> Vec<f64> {
+    fn on_their_way(
+        &self,
+        broker: NodeId,
+        request: HandOrderRequest,
+        open: &Dataset,
+    ) -> Vec<OnItsWay> {
         let earlier = self.requests.range(..request).map(|(_, earlier)| earlier);
         let by_hand = earlier
             .filter(|earlier| {
@@ -241,12 +257,19 @@ impl HandOrders {
                         HandOrderState::Waiting | HandOrderState::Sent(_)
                     )
             })
-            .filter_map(Request::size);
+            .filter_map(Request::size)
+            .map(|size| OnItsWay {
+                size,
+                only_closes: false,
+            });
         let has = |name, row| open.column(name).is_some_and(|column| column.is_valid(row));
         let at_the_market = (0..open.row_count())
             .filter(|&row| !has("limit", row) && !has("stop", row))
-            // One that can't be read counts on either side.
-            .map(|row| number(open, "remaining", row).unwrap_or(f64::NAN));
+            .map(|row| OnItsWay {
+                // One that can't be read counts on either side.
+                size: number(open, "remaining", row).unwrap_or(f64::NAN),
+                only_closes: flag(open, "closes", row) == Some(true),
+            });
         by_hand.chain(at_the_market).collect()
     }
 }
@@ -278,8 +301,16 @@ impl Request {
 pub(super) struct Position {
     /// What the broker says. `None` if it doesn't.
     pub(super) held: Option<f64>,
-    /// The sizes of the orders that may change it before the next one gets there.
-    pub(super) on_their_way: Vec<f64>,
+    /// The orders that may change it before the next one gets there.
+    pub(super) on_their_way: Vec<OnItsWay>,
+}
+
+/// An order that may fill before the next one gets to the broker.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct OnItsWay {
+    pub(super) size: f64,
+    /// Whether the broker lists it as one that can only make the position smaller.
+    pub(super) only_closes: bool,
 }
 
 /// What of a resting order says whether it protects a position.
@@ -288,17 +319,28 @@ pub(super) struct Resting {
     /// What is left of it, or `None` if that can't be read.
     pub(super) size: Option<f64>,
     pub(super) has_stop: bool,
+    pub(super) has_limit: bool,
+    /// The last bar it may fill in, `None` if it lives for one bar. The latest there is if the
+    /// broker doesn't say.
+    pub(super) until: Option<Timestamp>,
     /// `None` if that can't be read.
     pub(super) closes: Option<bool>,
 }
 
 impl Resting {
     /// The order in `row` of a broker's `open_orders`.
-    fn in_row(open: &Dataset, row: usize) -> Self {
+    pub(super) fn in_row(open: &Dataset, row: usize) -> Self {
         let stop = open.column("stop");
+        let limit = open.column("limit");
+        let until = times(open, "until").and_then(|until| until.get(row).copied());
+        let is_known = |column: &Column| column.is_valid(row);
         Self {
             size: number(open, "remaining", row),
-            has_stop: stop.is_none_or(|stop| stop.is_valid(row)),
+            has_stop: stop.is_none_or(is_known),
+            has_limit: limit.is_some_and(is_known),
+            until: until
+                .filter(|_| open.column("until").is_some_and(is_known))
+                .or(Some(NewOrder::UNTIL_CANCELLED)),
             closes: flag(open, "closes", row),
         }
     }
@@ -309,29 +351,51 @@ impl From<NewOrder> for Resting {
         Self {
             size: Some(new.quantity),
             has_stop: new.stop.is_some(),
+            has_limit: new.limit.is_some(),
+            until: new.until,
             closes: Some(new.closes),
         }
     }
 }
 
 impl Position {
-    /// The order that closes the whole position at the market. The broker sees to the closing
-    /// orders that rest, which claim the same.
+    /// The order that closes the whole position, `held`, at the market. The broker sees to the
+    /// closing orders that rest, which claim the same, and cuts this one to what is left of it.
     ///
     /// # Errors
     ///
-    /// [`HandOrderError::NothingHeld`], or [`HandOrderError::PositionUnsure`] if the broker doesn't
-    /// say what it holds or another order may change it before this one gets there.
-    fn closing_order(&self) -> Result<NewOrder, HandOrderError> {
-        let held = self.held.filter(|held| held.is_finite());
-        let held = held.filter(|_| self.on_their_way.is_empty());
-        match held.ok_or(HandOrderError::PositionUnsure)? {
-            0.0 => Err(HandOrderError::NothingHeld),
-            held => Ok(NewOrder {
-                closes: true,
-                ..NewOrder::market(-held)
-            }),
+    /// [`HandOrderError::NothingHeld`], or [`HandOrderError::PositionUnsure`] if another order may
+    /// make the position larger or turn it around before this one gets there.
+    fn closing_order(&self, held: f64) -> Result<NewOrder, HandOrderError> {
+        if !self.on_their_way.iter().all(|order| order.only_closes) {
+            return Err(HandOrderError::PositionUnsure);
         }
+        if held == 0.0 {
+            return Err(HandOrderError::NothingHeld);
+        }
+        Ok(NewOrder {
+            closes: true,
+            ..NewOrder::market(-held)
+        })
+    }
+
+    /// Whether `new` in place of the stop `old` protects the position as `old` did, wherever its
+    /// price is: it closes as much, or all that is held, on the same side. It lives as long, and it
+    /// has no limit that `old` hadn't, which might keep it from filling. One without a lifetime
+    /// keeps that of the closing order it replaces.
+    pub(super) fn is_as_protected_by(&self, new: NewOrder, old: Resting) -> bool {
+        let Some(size) = old.size else {
+            return false;
+        };
+        let is_all = |held: f64| self.on_their_way.is_empty() && held != 0.0;
+        let held = self.held.filter(|held| held.is_finite() && is_all(*held));
+        let needed = held.map_or(size.abs(), |held| size.abs().min(held.abs()));
+        new.closes
+            && new.stop.is_some()
+            && (old.has_limit || new.limit.is_none())
+            && new.quantity.is_sign_positive() == size.is_sign_positive()
+            && new.quantity.abs() >= needed
+            && (new.until >= old.until || (new.until.is_none() && old.closes == Some(true)))
     }
 
     /// Whether `order` protects the position, or may do so: it has a stop price, and it is marked
@@ -349,7 +413,7 @@ impl Position {
             let same_side = (size >= 0.0 && other >= 0.0) || (size <= 0.0 && other <= 0.0);
             !same_side || !other.is_finite()
         };
-        is_against(held) || self.on_their_way.iter().copied().any(is_against)
+        is_against(held) || self.on_their_way.iter().any(|order| is_against(order.size))
     }
 }
 

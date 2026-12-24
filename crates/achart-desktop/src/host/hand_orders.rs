@@ -59,15 +59,19 @@ pub enum HandOrder {
     /// Close the whole position at the market.
     ///
     /// The host takes the side and the size from what the broker holds when the order goes out, not
-    /// from when the user asked. So it refuses this while another order may still change that. It
-    /// sells what a stop or a target claims too, and once nothing is held the broker ends every
-    /// closing order that rests, with the reason `flat` in its answers. Those are the orders of
-    /// [`open_orders`](BrokerPorts::open_orders) with `closes` set, so an app that asks the user
-    /// first can name them.
+    /// from when the user asked. So it refuses this while another order may still make the position
+    /// larger or turn it around. It sells what a stop or a target claims too, and once nothing is
+    /// held the broker ends every closing order that rests, with the reason `flat` in its answers.
+    /// Those are the orders of [`open_orders`](BrokerPorts::open_orders) with `closes` set, so an
+    /// app that asks the user first can name them.
     ///
     /// An order whose outcome is [`Unknown`](HandOrderState::Unknown) doesn't hold it up, and the
     /// broker never sells more than it holds. Tell the user of one, though:
     /// [`Host::has_unknown_hand_order`] says whether there is any.
+    ///
+    /// The broker may still hold something after it has answered, as when a strategy bought in the
+    /// same step, or an entry that rested filled before the close did. So read its
+    /// [`positions`](BrokerPorts::positions) before you say that the position is closed.
     Close,
 }
 
@@ -566,10 +570,12 @@ impl Host {
     ///   [`HandOrderError::TargetOnClosing`].
     /// - The order to replace or cancel: [`HandOrderError::UnknownOrder`] if it has ended or never
     ///   was, and [`HandOrderError::StrategyOrder`] to replace a strategy's.
-    /// - A close: [`HandOrderError::NothingHeld`] and [`HandOrderError::PositionUnsure`].
-    /// - A stop: this neither cancels one nor replaces it by an order that isn't one
-    ///   ([`HandOrderError::CancelsStop`], [`HandOrderError::ReplacesStop`]), since the user has to
-    ///   be asked first. After that, [`remove_stop`](Self::remove_stop) cancels it. An order counts
+    /// - A close: [`HandOrderError::NothingHeld`], [`HandOrderError::PositionUnsure`] and
+    ///   [`HandOrderError::PositionNotTold`].
+    /// - A stop: this neither cancels one nor replaces it by an order that protects the position
+    ///   less, as one that is smaller or ends sooner ([`HandOrderError::CancelsStop`],
+    ///   [`HandOrderError::ReplacesStop`]), since the user has to be asked first. After that,
+    ///   [`remove_stop`](Self::remove_stop) cancels it. An order counts
     ///   as one if it has a stop price and closes, or trades against the position or an order that
     ///   may fill first: an earlier one that waits or has no answer yet, or a listed one at the
     ///   market. A cancel right after a replacement is refused if either order is a stop.
@@ -582,7 +588,8 @@ impl Host {
     }
 
     /// Cancels the order `stop` at `broker` although it is a stop, which
-    /// [`HandOrder::Cancel`] refuses. If it isn't one, this does the same as that.
+    /// [`HandOrder::Cancel`] refuses. If it isn't one, this does the same as that, and no stop that
+    /// may have taken its place goes with it.
     ///
     /// Only call this after the user chose Remove in a question that the app's own code drew, and
     /// never because a plugin says so. ADR 0105 has the rules for that question, "Cancelling,

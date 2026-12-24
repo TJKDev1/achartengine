@@ -13,7 +13,7 @@ use achart_core::{
 use achart_draw::theme::About;
 use achart_host::{HAND_ORDERS_KIND, HandOrdersNode, HandOrdersOutbox, read_manifest};
 
-use super::check::{Position, Resting, check_new};
+use super::check::{OnItsWay, Position, Resting, check_new};
 use super::origin::Origin;
 use super::ports::{feeding_node, flag, number, open_row, times};
 use super::{
@@ -22,7 +22,7 @@ use super::{
 };
 use crate::host::tests::{host, sources, wasm};
 use crate::tests::empty_folder;
-use crate::{Host, ShareExportError, YourDefaults};
+use crate::{BrokerPorts, Host, ShareExportError, YourDefaults};
 
 const SECOND: i64 = 1_000_000_000;
 
@@ -46,6 +46,7 @@ const STOP: NewOrder = NewOrder {
     quantity: -1.0,
     stop: Some(95.0),
     closes: true,
+    until: Some(NewOrder::UNTIL_CANCELLED),
     ..MARKET
 };
 
@@ -198,6 +199,22 @@ impl Desk {
         graph.connect(relay.output(0), broker).unwrap();
         self.step();
         self.step();
+    }
+
+    /// Connects a [`Strategy`] that buys at `limit`, or at the market, whenever it is woken.
+    fn strategy(&mut self, limit: Option<f64>) -> NodeId {
+        let description = NodeDescription {
+            kind: "strategy".into(),
+            ..bars_description()
+        };
+        let graph = self.host.graph_mut();
+        let strategy = graph.add_node(Box::new(Strategy { limit }), description);
+        graph
+            .connect(strategy.output(0), self.broker.input(1))
+            .unwrap();
+        self.step();
+        self.step();
+        strategy
     }
 
     /// Feeds input `to` from a new source of bars, which the desk then wakes in place of the old
@@ -536,7 +553,16 @@ fn a_stop_that_protects_the_position_is_not_cancelled_without_asking() {
             closes: false,
             ..STOP
         };
-        for with in [limit, unmarked, MARKET] {
+        // One that protects next to nothing, and one that ends with this bar.
+        let tiny = NewOrder {
+            quantity: -0.0001,
+            ..STOP
+        };
+        let short_lived = NewOrder {
+            until: Some(Timestamp(SECOND)),
+            ..STOP
+        };
+        for with in [limit, unmarked, MARKET, tiny, short_lived] {
             assert_eq!(desk.ask(replace(with)), Err(HandOrderError::ReplacesStop));
         }
     }
@@ -850,6 +876,52 @@ fn a_stop_that_may_rest_after_all_stays_when_the_old_order_is_cancelled() {
     desk.step();
     assert_eq!(desk.state(cancel), HandOrderState::Answered(order));
     assert_eq!(desk.open(), [stop]);
+}
+
+#[test]
+fn the_users_yes_removes_no_stop_they_didnt_name() {
+    let lost = |test, first| {
+        let mut desk = Desk::new(test, "mute");
+        desk.close.set(1000.0);
+        let named = desk.sent(HandOrder::Place(first));
+        desk.close.set(100.0);
+        desk.step();
+        let change = HandOrder::Replace {
+            order: named,
+            with: STOP,
+        };
+        let (_, stop) = desk.went_out(change);
+        desk.rebuild_bars(Vec::new());
+        desk.step();
+        // The old order is still listed, since the broker told nothing since.
+        assert_eq!(desk.open(), [named]);
+        desk.host.remove_stop(desk.broker, named).unwrap();
+        desk.step();
+        desk.close.set(1000.0);
+        desk.step();
+        (desk.open(), stop)
+    };
+    let (open, stop) = lost("hand-remove-other-stop", SELL);
+    assert_eq!(open, [stop], "they named a limit");
+    let (open, _) = lost("hand-remove-lost-stop", STOP);
+    assert_eq!(open, [], "they named the stop it came from");
+}
+
+#[test]
+fn the_users_yes_reaches_a_cancel_that_waits_already() {
+    let mut desk = Desk::new("hand-remove-waiting", "paper");
+    desk.sent(HandOrder::Place(MARKET));
+    let stop = desk.sent(HandOrder::Place(STOP));
+    // As if the order had become a stop after the app asked to cancel it.
+    let waits = desk.ask(HandOrder::Place(LIMIT)).unwrap();
+    let request = desk.request(waits);
+    request.order = HandOrder::Cancel(stop);
+    request.line = vec![stop];
+    let removed = desk.host.remove_stop(desk.broker, stop);
+    assert_eq!(removed, Ok(waits), "the same cancel");
+    desk.step();
+    assert_eq!(desk.state(waits), HandOrderState::Answered(stop));
+    assert_eq!(desk.open(), []);
 }
 
 #[test]
@@ -1289,16 +1361,121 @@ fn an_order_that_was_taken_back_or_lost_holds_up_no_cancel() {
     assert_eq!(desk.state(cancel), HandOrderState::Answered(second));
 }
 
+/// An order for `size` that may change the position.
+const fn on_its_way(size: f64) -> OnItsWay {
+    OnItsWay {
+        size,
+        only_closes: false,
+    }
+}
+
+/// Whether `new` may take the place of the stop `old` without a question, with `held` in the
+/// account and orders for `on_their_way` that may fill first.
+fn may_replace(
+    new: NewOrder,
+    old: impl Into<Resting>,
+    (held, on_their_way): (Option<f64>, &[f64]),
+) -> bool {
+    let position = Position {
+        held,
+        on_their_way: on_their_way.iter().map(|&size| on_its_way(size)).collect(),
+    };
+    position.is_as_protected_by(new, old.into())
+}
+
+#[test]
+fn a_stop_shrinks_only_to_what_is_held() {
+    let two = NewOrder {
+        quantity: -2.0,
+        ..STOP
+    };
+    let none: &[f64] = &[];
+    let cases = [
+        ("half of what is held", -0.5, Some(1.0), none, false),
+        ("all that is held", -1.0, Some(1.0), none, true),
+        ("more than is held", -3.0, Some(1.0), none, true),
+        ("all it had", -2.0, Some(5.0), none, true),
+        ("less than it had", -1.5, Some(5.0), none, false),
+        ("the other side", 2.0, Some(1.0), none, false),
+        ("a position not told", -1.0, None, none, false),
+        ("nothing held yet", -1.0, Some(0.0), none, false),
+        ("more on its way", -1.0, Some(1.0), &[1.0], false),
+    ];
+    for (what, quantity, held, on_their_way, may) in cases {
+        let new = NewOrder { quantity, ..STOP };
+        assert_eq!(may_replace(new, two, (held, on_their_way)), may, "{what}");
+    }
+    let unread = Resting {
+        size: None,
+        ..Resting::from(STOP)
+    };
+    assert!(!may_replace(STOP, unread, (Some(1.0), &[])));
+}
+
+#[test]
+fn what_takes_the_place_of_a_stop_is_one_and_lives_as_long() {
+    let until = |until| NewOrder { until, ..STOP };
+    let bar = |time| until(Some(Timestamp(time)));
+    let entry = NewOrder {
+        closes: false,
+        ..bar(5)
+    };
+    let limited = NewOrder {
+        limit: Some(94.0),
+        ..STOP
+    };
+    let unmarked = NewOrder {
+        closes: false,
+        ..STOP
+    };
+    let at_the_market = NewOrder { stop: None, ..STOP };
+    let one_bar = until(None);
+    let cases = [
+        ("a shorter life", bar(4), bar(5), false),
+        ("as long a life", bar(5), bar(5), true),
+        ("a longer life", bar(6), bar(5), true),
+        ("no end said", one_bar, bar(5), true),
+        ("no end said, for an entry", one_bar, entry, false),
+        ("one bar as before", one_bar, one_bar, true),
+        ("a limit too", limited, STOP, false),
+        ("a limit as before", limited, limited, true),
+        ("a limit no more", STOP, limited, true),
+        ("one without closes", unmarked, STOP, false),
+        ("one without a stop", at_the_market, STOP, false),
+    ];
+    for (what, new, old, may) in cases {
+        assert_eq!(may_replace(new, old, (Some(1.0), &[])), may, "{what}");
+    }
+}
+
+#[test]
+fn a_resting_order_of_which_the_broker_tells_no_end_may_rest_for_good() {
+    let read = |until| {
+        let mut columns = open_orders(Column::new("strategy", ColumnValues::Bool(vec![false])))
+            .columns()
+            .to_vec();
+        columns.extend(until);
+        Resting::in_row(&Dataset::new(columns, Some("time")).unwrap(), 0).until
+    };
+    let bar = ColumnValues::Timestamp(vec![Timestamp(7)]);
+    let missing = Column::with_validity("until", bar.clone(), Validity::from_bools([false]));
+    let for_good = Some(NewOrder::UNTIL_CANCELLED);
+    assert_eq!(read(Some(Column::new("until", bar))), Some(Timestamp(7)));
+    assert_eq!(read(Some(missing)), for_good);
+    assert_eq!(read(None), for_good);
+}
+
 #[test]
 fn an_order_with_a_stop_price_protects_what_it_trades_against() {
     let order = |size, closes| Resting {
         size,
         has_stop: true,
         closes,
+        ..Resting::from(STOP)
     };
     let sell = order(Some(-1.0), Some(false));
     let is_stop = |order, held, on_their_way: &[f64]| {
-        let on_their_way = on_their_way.to_vec();
+        let on_their_way = on_their_way.iter().map(|&size| on_its_way(size)).collect();
         Position { held, on_their_way }.is_protected_by(order)
     };
     assert!(is_stop(sell, Some(1.0), &[]));
@@ -1452,6 +1629,94 @@ fn a_close_waits_for_no_order_whose_fill_isnt_known() {
     let mut desk = Desk::new("hand-close-slow", "slow");
     desk.sent(HandOrder::Place(MARKET));
     assert_eq!(desk.ask(HandOrder::Close), unsure, "one that hasn't filled");
+    desk.step();
+    let closing = NewOrder {
+        closes: true,
+        ..NewOrder::market(-0.25)
+    };
+    desk.sent(HandOrder::Place(closing));
+    assert_eq!(desk.open().len(), 1, "it waits for the next price");
+    assert!(
+        desk.ask(HandOrder::Close).is_ok(),
+        "one that closes can only make the position smaller"
+    );
+}
+
+#[test]
+fn a_strategys_market_order_holds_up_a_close_until_it_fills() {
+    let mut desk = Desk::new("hand-close-strategy-slow", "slow");
+    let strategy = desk.strategy(None);
+    desk.sent(HandOrder::Place(MARKET));
+    desk.step();
+    desk.host.graph_mut().wake(strategy);
+    desk.step();
+    assert!(desk.open().iter().all(|order| order.strategy));
+    let unsure = Err(HandOrderError::PositionUnsure);
+    assert_eq!(desk.ask(HandOrder::Close), unsure);
+    desk.step();
+    assert!(desk.ask(HandOrder::Close).is_ok());
+}
+
+#[test]
+fn what_a_strategy_buys_in_the_step_of_a_close_stays() {
+    let mut desk = Desk::new("hand-close-strategy", "paper");
+    let strategy = desk.strategy(None);
+    desk.sent(HandOrder::Place(NewOrder::market(3.0)));
+    let close = desk.ask(HandOrder::Close).unwrap();
+    desk.host.graph_mut().wake(strategy);
+    desk.step();
+    assert!(matches!(desk.state(close), HandOrderState::Answered(_)));
+    assert_eq!(desk.position().to_bits(), 1.0_f64.to_bits());
+    desk.sent(HandOrder::Close);
+    assert_eq!(desk.position().to_bits(), 0.0_f64.to_bits());
+}
+
+#[test]
+fn a_close_goes_out_as_an_order_that_closes() {
+    let mut desk = Desk::new("hand-close-row", "paper");
+    desk.sent(HandOrder::Place(MARKET));
+    desk.sent(HandOrder::Close);
+    let wires = desk.host.graph().connections(desk.broker);
+    let hand = wires.iter().find(|wire| wire.to == desk.broker.input(2));
+    let rows = desk.host.graph().output(hand.unwrap().from).unwrap();
+    let closes: Vec<_> = (0..rows.row_count())
+        .map(|row| flag(rows, "closes", row).unwrap_or(false))
+        .collect();
+    assert_eq!(closes, [false, true]);
+}
+
+#[test]
+fn a_stop_price_may_protect_what_a_close_leaves() {
+    let mut desk = Desk::new("hand-close-and-stop", "paper");
+    desk.sent(HandOrder::Place(NewOrder::market(-1.0)));
+    let entry = NewOrder {
+        closes: false,
+        ..STOP
+    };
+    let entry = desk.sent(HandOrder::Place(entry));
+    let close = desk.ask(HandOrder::Close).unwrap();
+    // The close buys, and how much isn't known before it goes out.
+    let refused = Err(HandOrderError::CancelsStop);
+    assert_eq!(desk.ask(HandOrder::Cancel(entry)), refused);
+    assert!(desk.host.withdraw_hand_order(close));
+    assert!(desk.ask(HandOrder::Cancel(entry)).is_ok());
+}
+
+#[test]
+fn a_position_the_broker_doesnt_tell_isnt_closed() {
+    let mut desk = Desk::new("hand-close-untold", "paper");
+    let told = BrokerPorts::of(desk.host.graph(), desk.broker).unwrap();
+    let quiet = add(&mut desk.host, "paper");
+    let read = |positions| BrokerPorts { positions, ..told }.position(desk.host.graph());
+    assert_eq!(read(told.positions), Ok(0.0));
+    let not_told = Err(HandOrderError::PositionNotTold);
+    assert_eq!(read(None), not_told, "it has no such output");
+    assert_eq!(read(Some(told.fills)), Err(HandOrderError::NotReady));
+    let not_run = read(Some(quiet.output(3)));
+    assert_eq!(not_run, Err(HandOrderError::NotReady));
+    desk.sent(HandOrder::Place(LIMIT));
+    let read = |positions| BrokerPorts { positions, ..told }.position(desk.host.graph());
+    assert_eq!(read(Some(told.open_orders)), not_told, "no number");
 }
 
 #[test]
@@ -2022,17 +2287,7 @@ impl Node for Strategy {
 #[test]
 fn a_strategys_order_is_cancelled_by_hand_and_the_users_of_that_time_stays() {
     let mut desk = Desk::new("hand-strategy", "paper");
-    let description = NodeDescription {
-        kind: "strategy".into(),
-        ..bars_description()
-    };
-    let graph = desk.host.graph_mut();
-    let strategy = graph.add_node(Box::new(Strategy { limit: Some(90.0) }), description);
-    graph
-        .connect(strategy.output(0), desk.broker.input(1))
-        .unwrap();
-    desk.step();
-    desk.step();
+    let strategy = desk.strategy(Some(90.0));
     // Both are placed in one step, so only whose they are tells them apart.
     desk.host.graph_mut().wake(strategy);
     let own = desk.sent(HandOrder::Place(LIMIT));
@@ -2233,6 +2488,7 @@ fn every_reason_has_words_of_its_own() {
         Error::StrategyOrder,
         Error::NothingHeld,
         Error::PositionUnsure,
+        Error::PositionNotTold,
         Error::CancelsStop,
         Error::ReplacesStop,
         Error::TooManyWaiting,
