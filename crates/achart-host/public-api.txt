@@ -1634,6 +1634,8 @@ pub fn achart_host::Logs::history_after(&self, u64) -> core::option::Option<acha
 pub fn achart_host::Logs::keep_history(&self)
 pub fn achart_host::Logs::name_node(&self, achart_core::graph::NodeId)
 pub fn achart_host::Logs::new() -> Self
+pub fn achart_host::Logs::newest_plugin_line(&self, &str) -> core::option::Option<u64>
+pub fn achart_host::Logs::numbered_plugin_lines(&self, &str) -> alloc::vec::Vec<achart_host::NumberedLine>
 pub fn achart_host::Logs::on_trial(self, achart_host::Trial) -> Self
 pub fn achart_host::Logs::plugin_lines(&self, &str) -> alloc::vec::Vec<achart_host::LogLine>
 pub fn achart_host::Logs::retain_stops(&self, impl core::ops::function::Fn(&str, achart_host::StopSlot) -> bool)

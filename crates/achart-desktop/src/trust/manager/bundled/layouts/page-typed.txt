@@ -1,0 +1,37 @@
+shadow Shadow [125.00 65.00 470.00 267.00] radius Pixels(8.0) offset Token(ShadowOffset) blur Token(ShadowBlur)
+triangles Surface(2) 20 [125.00 65.00 470.00 267.00] from (360.00 198.50)
+polyline Divider (125.00 73.00) (125.61 69.94) (127.34 67.34) (129.94 65.61) (133.00 65.00) (587.00 65.00) (590.06 65.61) (592.66 67.34) (594.39 69.94) (595.00 73.00) (595.00 324.00) (594.39 327.06) (592.66 329.66) (590.06 331.39) (587.00 332.00) (133.00 332.00) (129.94 331.39) (127.34 329.66) (125.61 327.06) (125.00 324.00) (125.00 73.00)
+clip [127.00 103.00 466.00 229.00] by (0.00 0.00)
+  fill Danger [141.00 147.00 7.50 109.00]
+polyline TextMuted (150.50 83.50) (140.50 83.50)
+polyline TextMuted (144.50 79.50) (140.50 83.50) (144.50 87.50)
+text "Plugins" (163.00 87.00) Text Pixels(12.0) Ui Token(Strong)
+polyline TextMuted (569.20 79.20) (577.80 87.80)
+polyline TextMuted (577.80 79.20) (569.20 87.80)
+clip [-3.00 0.00 62.00 16.00] by (141.00 113.00)
+  text "Candles" (0.00 12.00) Text Pixels(16.0) Ui Token(Strong)
+text "Built in · 0.1.0" (141.00 138.00) TextMuted Pixels(11.0) Ui Token(Text)
+text "Remove Candles?" (161.50 166.00) Text Pixels(12.0) Ui Token(Strong)
+triangles Danger 20 [161.50 184.00 5.00 5.00] from (164.00 186.50)
+text "Bars leave all 4 charts" (178.50 190.00) Text Pixels(12.0) Ui Token(Text)
+triangles Danger 20 [161.50 202.00 5.00 5.00] from (164.00 204.50)
+text "New charts draw no bars" (178.50 208.00) Text Pixels(12.0) Ui Token(Text)
+text "Type" (161.50 236.50) TextMuted Pixels(11.0) Ui Token(Text)
+text "Candles" (193.50 236.50) Text Pixels(12.0) Ui Token(Strong)
+triangles Background 20 [245.50 221.00 214.00 25.00] from (352.50 233.50)
+polyline Border (246.50 233.50) (246.50 223.00) (246.58 222.62) (246.79 222.29) (247.12 222.08) (247.50 222.00) (457.50 222.00) (457.88 222.08) (458.21 222.29) (458.42 222.62) (458.50 223.00) (458.50 244.00) (458.42 244.38) (458.21 244.71) (457.88 244.92) (457.50 245.00) (247.50 245.00) (247.12 244.92) (246.79 244.71) (246.58 244.38) (246.50 244.00) (246.50 233.50)
+clip [92.00 3.00 203.50 25.00] by (158.50 218.00)
+  text "" (97.00 18.50) Text Pixels(12.0) Ui Token(Text)
+  fill Text [97.00 9.50 2.00 12.00]
+polyline Focus (244.00 233.50) (244.00 223.00) (244.27 221.66) (245.03 220.53) (246.16 219.77) (247.50 219.50) (457.50 219.50) (458.84 219.77) (459.97 220.53) (460.73 221.66) (461.00 223.00) (461.00 244.00) (460.73 245.34) (459.97 246.47) (458.84 247.23) (457.50 247.50) (247.50 247.50) (246.16 247.23) (245.03 246.47) (244.27 245.34) (244.00 244.00) (244.00 233.50)
+text "Cancel" (479.00 236.50) TextMuted Pixels(11.0) Ui Token(Text)
+triangles DownFill 20 [532.50 223.00 53.00 22.00] from (559.00 234.00)
+triangles DownFill 20 [532.50 223.00 53.00 22.00] from (559.00 234.00)
+text "Remove" (542.00 236.50) TextMuted Pixels(11.0) Ui Token(Strong)
+text "Permissions" (141.00 290.00) TextMuted Pixels(11.0) Ui Token(Strong)
+text "No permissions" (141.00 313.00) TextMuted Pixels(11.0) Ui Token(Text)
+fill Divider [125.00 101.00 470.00 2.00]
+field [245.50 221.00 213.50 25.00] less (158.50 218.00)
+control 10 [135.00 73.00 22.00 22.00]
+control 2 [563.00 73.00 22.00 22.00]
+control 5 [469.00 222.50 53.00 22.00]

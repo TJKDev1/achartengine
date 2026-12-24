@@ -4,15 +4,16 @@ use achart_abi::manifest::{self, Role, StaticManifest};
 use achart_abi::{Response, Settings, SettingsCodec as _};
 use achart_chart::testing::{AXIS, PANE, rows};
 use achart_core::{ChartState, NodeDescription, Placement, Series, Timestamp, WindowId};
+use achart_draw::Command;
 use achart_draw::theme::{Mode, Theme};
 use achart_host::tools::{Look, Tool as _};
 use achart_host::{LogAuthor, StopReason, Trial, with_section};
-use achart_view::{Frame, LinearScale, Span, TimeScale, XScale, YScale};
+use achart_view::{Frame, LinearScale, Span, TimeScale, XScale, YScale, ZoneOffsets};
 
 use super::{Host, YourDefaults, empty_folder, host, no_settings};
-use crate::Approval;
 use crate::host::loading::tests::{finish_after_wakes, rings};
 use crate::install::fixtures::encoded;
+use crate::{Approval, BundledRow, BundledState, ConfirmLevel, LogicalSize, PluginManager};
 
 const PLUGIN: &str = "test.traps";
 
@@ -176,6 +177,44 @@ fn a_new_node_that_traps_leaves_why_until_one_starts() {
         assert_eq!(reason(&host), None, "unloaded");
         assert!(host_lines(&host).is_empty());
     }
+}
+
+#[test]
+fn the_plugins_page_says_why_it_stopped() {
+    let mut host = host(&empty_folder("stops-page"));
+    host.load_plugin(&trapping(&encoded!(COMPUTE), LIMIT), &[])
+        .unwrap();
+    let row = BundledRow {
+        id: PLUGIN.into(),
+        name: "Traps".into(),
+        kind: "Indicator".into(),
+        version: "0.1.0".into(),
+        granted: Vec::new(),
+        required: false,
+        state: BundledState::Loaded,
+        icon: None,
+        summary: String::new(),
+        usage: String::new(),
+        effects: Vec::new(),
+        confirm: ConfirmLevel::None,
+    };
+    let mut manager = PluginManager::new(&[]).with_bundled(vec![row]);
+    assert!(manager.show_plugin(PLUGIN));
+    let utc = ZoneOffsets::UTC;
+    assert!(manager.read_log(host.logs(), &utc), "its log is empty");
+    assert!(!manager.read_log(host.logs(), &utc), "it still is");
+    let added = host.add_node(PLUGIN, settings(true), YourDefaults::none());
+    assert!(added.is_err());
+    assert!(manager.read_log(host.logs(), &utc));
+    let size = LogicalSize::new(800, 900);
+    let screen = manager.draw(&Theme::default(), size, host.measurer());
+    let says = |words: &str| {
+        screen
+            .commands
+            .iter()
+            .any(|command| matches!(command, Command::Text { content, .. } if content == words))
+    };
+    assert!(says("· Crashed"), "{:?}", screen.commands);
 }
 
 /// A host whose nodes with the settings `long` of the plugin didn't start on its new build, and

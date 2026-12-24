@@ -1,30 +1,32 @@
 shadow Shadow [125.00 65.00 470.00 244.00] radius Pixels(8.0) offset Token(ShadowOffset) blur Token(ShadowBlur)
 triangles Surface(2) 20 [125.00 65.00 470.00 244.00] from (360.00 187.00)
 polyline Divider (125.00 73.00) (125.61 69.94) (127.34 67.34) (129.94 65.61) (133.00 65.00) (587.00 65.00) (590.06 65.61) (592.66 67.34) (594.39 69.94) (595.00 73.00) (595.00 301.00) (594.39 304.06) (592.66 306.66) (590.06 308.39) (587.00 309.00) (133.00 309.00) (129.94 308.39) (127.34 306.66) (125.61 304.06) (125.00 301.00) (125.00 73.00)
-text "Plugins" (141.00 87.00) Text Pixels(12.0) Token(Strong)
-text "Install…" (499.00 87.00) TextMuted Pixels(11.0) Token(Text)
+text "Plugins" (141.00 87.00) Text Pixels(12.0) Ui Token(Strong)
+text "Install…" (499.00 87.00) TextMuted Pixels(11.0) Ui Token(Text)
 polyline TextMuted (569.20 79.20) (577.80 87.80)
 polyline TextMuted (577.80 79.20) (569.20 87.80)
-text "Built in" (141.00 122.00) TextMuted Pixels(11.0) Token(Strong)
-text "Candles" (141.00 149.50) TextMuted Pixels(12.0) Token(Text)
-text "Removed · 4 charts" (193.00 149.50) TextMuted Pixels(11.0) Token(Text)
-polyline Border (544.00 146.50) (544.00 137.50) (544.08 137.12) (544.29 136.79) (544.62 136.58) (545.00 136.50) (583.00 136.50) (583.38 136.58) (583.71 136.79) (583.92 137.12) (584.00 137.50) (584.00 155.50) (583.92 155.88) (583.71 156.21) (583.38 156.42) (583.00 156.50) (545.00 156.50) (544.62 156.42) (544.29 156.21) (544.08 155.88) (544.00 155.50) (544.00 146.50)
-text "Undo" (553.00 149.50) Text Pixels(11.0) Token(Text)
-text "Installed" (141.00 181.00) TextMuted Pixels(11.0) Token(Strong)
-text "No plugins installed" (141.00 208.50) TextMuted Pixels(11.0) Token(Text)
+text "Built in" (141.00 122.00) TextMuted Pixels(11.0) Ui Token(Strong)
+text "Candles" (141.00 149.50) TextMuted Pixels(12.0) Ui Token(Text)
+text "Removed · 4 charts" (193.00 149.50) TextMuted Pixels(11.0) Ui Token(Text)
+polyline Border (512.00 146.50) (512.00 137.50) (512.08 137.12) (512.29 136.79) (512.62 136.58) (513.00 136.50) (551.00 136.50) (551.38 136.58) (551.71 136.79) (551.92 137.12) (552.00 137.50) (552.00 155.50) (551.92 155.88) (551.71 156.21) (551.38 156.42) (551.00 156.50) (513.00 156.50) (512.62 156.42) (512.29 156.21) (512.08 155.88) (512.00 155.50) (512.00 146.50)
+text "Undo" (521.00 149.50) Text Pixels(11.0) Ui Token(Text)
+polyline TextMuted (571.50 142.00) (575.50 146.00) (571.50 150.00)
+text "Installed" (141.00 181.00) TextMuted Pixels(11.0) Ui Token(Strong)
+text "No plugins installed" (141.00 208.50) TextMuted Pixels(11.0) Ui Token(Text)
 polyline Border (522.00 205.50) (522.00 196.50) (522.08 196.12) (522.29 195.79) (522.62 195.58) (523.00 195.50) (583.00 195.50) (583.38 195.58) (583.71 195.79) (583.92 196.12) (584.00 196.50) (584.00 214.50) (583.92 214.88) (583.71 215.21) (583.38 215.42) (583.00 215.50) (523.00 215.50) (522.62 215.42) (522.29 215.21) (522.08 214.88) (522.00 214.50) (522.00 205.50)
-text "Install…" (531.00 208.50) Text Pixels(11.0) Token(Text)
+text "Install…" (531.00 208.50) Text Pixels(11.0) Ui Token(Text)
 triangles Text 20 [141.00 233.00 444.00 31.00] from (363.00 248.50)
-text "Removed Candles" (151.00 251.50) Background Pixels(11.0) Token(Text)
-text "Undo" (253.50 251.50) Background Pixels(11.0) Token(Strong)
-text "1 built in" (141.00 296.50) TextMuted Pixels(11.0) Token(Text)
-text "Restore defaults" (497.00 296.50) Text Pixels(11.0) Token(Text)
+text "Removed Candles" (151.00 251.50) Background Pixels(11.0) Ui Token(Text)
+text "Undo" (253.50 251.50) Background Pixels(11.0) Ui Token(Strong)
+text "1 built in" (141.00 296.50) TextMuted Pixels(11.0) Ui Token(Text)
+text "Restore defaults" (497.00 296.50) Text Pixels(11.0) Ui Token(Text)
 line Text (497.00 298.15)-(585.00 298.15)
 fill Divider [125.00 101.00 470.00 2.00] [125.00 276.00 470.00 2.00]
 control 8 [489.00 73.00 64.00 22.00]
 control 2 [563.00 73.00 22.00 22.00]
 control 8589934592 [141.00 135.50 42.00 22.00]
-control 4294967296 [543.00 135.50 42.00 22.00]
+control 4294967296 [511.00 135.50 42.00 22.00]
+control 8589934592 [563.00 135.50 22.00 22.00]
 control 9 [521.00 194.50 64.00 22.00]
 control 4 [243.50 237.50 42.00 22.00]
 control 3 [497.00 282.50 88.00 22.00]

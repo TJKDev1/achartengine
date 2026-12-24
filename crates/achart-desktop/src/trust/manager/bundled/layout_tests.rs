@@ -11,18 +11,22 @@
 
 use std::fmt::Write as _;
 
+use achart_abi::manifest::StaticManifest;
 use achart_draw::theme::{Layer, LengthToken, Theme, Token, Value};
 use achart_draw::{Color, Command, Paint, Point, Rect};
 use achart_host::manifest::Permission;
-use achart_view::{ControlId, Shape, Target};
+use achart_host::{LogLevel, Logs};
+use achart_view::{ControlId, Shape, Target, ZoneOffsets};
 
 use super::super::super::layout::Screen;
 use super::super::super::mark::TrustMark;
 use super::super::super::tests::{Halves, bounds};
-use super::super::tests::{bundled, dependent, four_rows, later};
+use super::super::page::ACT;
+use super::super::tests::{bundled, dependent, four_rows, later, listed};
 use super::super::{BundledRow, BundledState, ConfirmLevel, PluginManager};
 use super::{CONFIRM, details_control, row_control};
 use crate::LogicalSize;
+use crate::install::fixtures::{HOOK, encoded};
 use achart_draw::input::{
     Button, Input, Modifiers, PointerAction, PointerEvent, TextEvent, TouchEvent, TouchPhase,
 };
@@ -201,7 +205,8 @@ fn other_cards() -> Vec<(&'static str, PluginManager, LogicalSize<u32>)> {
     let narrowest = PluginManager::new(&[]).with_bundled(many);
 
     let slim = LogicalSize::new(290, 620);
-    vec![
+    let paged = pages();
+    let mut states = vec![
         ("installed", installed, window()),
         ("hovered", hovered, window()),
         ("touched", touched, window()),
@@ -211,6 +216,42 @@ fn other_cards() -> Vec<(&'static str, PluginManager, LogicalSize<u32>)> {
         ("narrow-ask", narrow_ask, slim),
         ("narrow-typed", narrow_typed, slim),
         ("narrowest", narrowest, LogicalSize::new(200, 520)),
+    ];
+    states.extend(paged);
+    states
+}
+
+/// Pages of a plugin: with a log and its claims, scrolled in a low window, with a question, and in
+/// a narrow one.
+fn pages() -> Vec<(&'static str, PluginManager, LogicalSize<u32>)> {
+    const SAID: StaticManifest = HOOK
+        .with_name("Webhook")
+        .with_author("Kite Labs")
+        .with_summary("Sends alerts to a server of yours, one for each that fires");
+    let mark = TrustMark::new("▲", Color::rgb(0x38, 0x82, 0xf6)).unwrap();
+    let listed = listed(&encoded!(SAID), None, None);
+    let logs = Logs::new();
+    logs.set_clock(std::rc::Rc::new(|| achart_core::Timestamp(0)));
+    let log = logs.written_by("test.hook");
+    for line in 0..12 {
+        log.write_plugin_text(LogLevel::Info, &format!("line {line}"));
+    }
+    log.write(LogLevel::Error, "Stopped: crashed");
+    let mut installed = PluginManager::new(&[listed]).with_trust_mark(Some(mark));
+    assert!(installed.show_plugin("test.hook"));
+    assert!(installed.read_log(&logs, &ZoneOffsets::UTC));
+    let mut asking = manager();
+    assert!(asking.show_plugin("app.kraken"));
+    press(&mut asking, ACT);
+    let mut typing = manager();
+    assert!(typing.show_plugin("app.candles"));
+    press(&mut typing, ACT);
+    vec![
+        ("page-log", installed.clone(), LogicalSize::new(720, 900)),
+        ("page-low", installed.clone(), LogicalSize::new(720, 300)),
+        ("page-narrow", installed, LogicalSize::new(290, 900)),
+        ("page-ask", asking, window()),
+        ("page-typed", typing, window()),
     ]
 }
 
@@ -221,8 +262,8 @@ fn states() -> Vec<(&'static str, PluginManager, LogicalSize<u32>)> {
     let mark = TrustMark::new("▲", Color::rgb(0x38, 0x82, 0xf6)).unwrap();
     let marked = manager().with_trust_mark(Some(mark));
 
-    let mut expanded = manager();
-    press(&mut expanded, details_control(1));
+    let mut page = manager();
+    press(&mut page, details_control(1));
 
     let mut ask = manager();
     press(&mut ask, row_control(1));
@@ -243,7 +284,7 @@ fn states() -> Vec<(&'static str, PluginManager, LogicalSize<u32>)> {
     let usual = [
         ("list", list),
         ("marked", marked),
-        ("expanded", expanded),
+        ("page", page),
         ("ask", ask),
         ("typed", typed),
         ("named", named),
@@ -348,12 +389,13 @@ fn line_of(command: &Command) -> String {
             content,
             size,
             color,
+            font,
             weight,
-            ..
         } => format!(
-            "text {content:?} {} {} {size:?} {weight:?}",
+            "text {content:?} {} {} {size:?} {:?} {weight:?}",
             point_text(*origin),
-            paint(*color)
+            paint(*color),
+            font.token()
         ),
         Command::Clip { .. } => String::from("clip"),
     }
@@ -399,7 +441,6 @@ fn expected(state: &str) -> &'static str {
     match state {
         "list" => include_str!("layouts/list.txt"),
         "marked" => include_str!("layouts/marked.txt"),
-        "expanded" => include_str!("layouts/expanded.txt"),
         "ask" => include_str!("layouts/ask.txt"),
         "typed" => include_str!("layouts/typed.txt"),
         "named" => include_str!("layouts/named.txt"),
@@ -414,6 +455,12 @@ fn expected(state: &str) -> &'static str {
         "narrow-ask" => include_str!("layouts/narrow-ask.txt"),
         "narrow-typed" => include_str!("layouts/narrow-typed.txt"),
         "narrowest" => include_str!("layouts/narrowest.txt"),
+        "page" => include_str!("layouts/page.txt"),
+        "page-log" => include_str!("layouts/page-log.txt"),
+        "page-low" => include_str!("layouts/page-low.txt"),
+        "page-narrow" => include_str!("layouts/page-narrow.txt"),
+        "page-ask" => include_str!("layouts/page-ask.txt"),
+        "page-typed" => include_str!("layouts/page-typed.txt"),
         _other => "",
     }
 }

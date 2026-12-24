@@ -3,7 +3,7 @@
 //!
 //! In a plugin every measure is a call to the host (ADR 0063), so a form of 100 widgets that
 //! measured its labels on each event made over a thousand calls per pointer move. The cache keeps
-//! a run's metrics by its text, size and weight. It is emptied when the theme's lengths change,
+//! a run's metrics by its text, size, font and weight. It is emptied when the theme's lengths change,
 //! since sizes come from them, when the measurer's [`Measure::generation`] changes, as it does
 //! when the fonts, the weights or the display's scale did, and when the panel asks with
 //! [`Ui::forget_measures`](crate::Ui::forget_measures).
@@ -24,7 +24,7 @@ use achart_draw::text::{Measure, Metrics, Run};
 use achart_draw::theme::{FontToken, Lengths, WeightToken};
 use achart_draw::{Font, Weight};
 
-/// Measured runs by their text, each with the size and weight it was measured at.
+/// Measured runs by their text, each with the size, font and weight it was measured at.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Measures {
     /// The lengths the runs were measured with; `None` before the first measure.
@@ -38,6 +38,7 @@ pub(crate) struct Measures {
 struct Entry {
     /// The size's bits, so two sizes compare exactly.
     size: u32,
+    font: FontToken,
     weight: WeightToken,
     metrics: Arc<Metrics>,
     /// Whether the current View used it.
@@ -77,21 +78,20 @@ impl Measures {
         runs.retain(|_, entries| !entries.is_empty());
     }
 
-    /// `content` at `size` pixels and `weight` in the interface font, from the cache or from
-    /// `measure`.
+    /// `content` at `size` pixels in `font` and `weight`, from the cache or from `measure`.
     pub(crate) fn get(
         &self,
         measure: &dyn Measure,
         content: &str,
         size: f32,
-        weight: WeightToken,
+        (font, weight): (FontToken, WeightToken),
     ) -> Arc<Metrics> {
         let bits = size.to_bits();
         let mut runs = self.runs.borrow_mut();
         if let Some(entry) = runs.get(content).and_then(|entries| {
             entries
                 .iter()
-                .find(|e| e.size == bits && e.weight == weight)
+                .find(|e| e.size == bits && e.font == font && e.weight == weight)
         }) {
             entry.used.set(true);
             return Arc::clone(&entry.metrics);
@@ -99,11 +99,12 @@ impl Measures {
         let metrics = Arc::new(measure.measure(&Run {
             content,
             size,
-            font: Font::Token(FontToken::Ui),
+            font: Font::Token(font),
             weight: Weight::Token(weight),
         }));
         runs.entry(String::from(content)).or_default().push(Entry {
             size: bits,
+            font,
             weight,
             metrics: Arc::clone(&metrics),
             used: Cell::new(true),
@@ -114,34 +115,35 @@ impl Measures {
 
 #[cfg(test)]
 mod tests {
-    use achart_draw::theme::{Lengths, WeightToken};
+    use achart_draw::theme::{FontToken, Lengths, WeightToken};
 
     use super::Measures;
     use crate::testing::HalfEm;
 
     #[test]
-    fn a_run_is_kept_by_its_text_size_and_weight() {
+    fn a_run_is_kept_by_its_text_size_font_and_weight() {
         let measure = HalfEm::default();
         let mut measures = Measures::default();
         measures.begin(&Lengths::base(), &measure);
         let runs = [
-            ("ab", 12.0, WeightToken::Text),
-            ("ab", 12.0, WeightToken::Strong),
-            ("ab", 14.0, WeightToken::Text),
-            ("cd", 12.0, WeightToken::Text),
+            ("ab", 12.0, (FontToken::Ui, WeightToken::Text)),
+            ("ab", 12.0, (FontToken::Ui, WeightToken::Strong)),
+            ("ab", 12.0, (FontToken::Mono, WeightToken::Text)),
+            ("ab", 14.0, (FontToken::Ui, WeightToken::Text)),
+            ("cd", 12.0, (FontToken::Ui, WeightToken::Text)),
         ];
-        for (content, size, weight) in runs {
-            measures.get(&measure, content, size, weight);
+        for (content, size, look) in runs {
+            measures.get(&measure, content, size, look);
         }
-        assert_eq!(measure.runs.get(), 4, "each a run of its own");
-        for (content, size, weight) in runs {
-            let metrics = measures.get(&measure, content, size, weight);
+        assert_eq!(measure.runs.get(), 5, "each a run of its own");
+        for (content, size, look) in runs {
+            let metrics = measures.get(&measure, content, size, look);
             assert_eq!(
                 metrics.advance.to_bits(),
                 (size).to_bits(),
                 "{content} at {size}"
             );
         }
-        assert_eq!(measure.runs.get(), 4, "all kept");
+        assert_eq!(measure.runs.get(), 5, "all kept");
     }
 }

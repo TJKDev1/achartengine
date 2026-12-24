@@ -1,6 +1,8 @@
 //! The plugin manager: the bundled and installed plugins, what each may do, removing the
 //! installed ones, and removing and restoring the bundled ones (ADR 0059).
 
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::time::Duration;
 
 use achart_draw::Point;
@@ -9,8 +11,8 @@ use achart_draw::input::{
 };
 use achart_draw::text::Measure;
 use achart_draw::theme::{Lengths, Theme};
-use achart_host::Dependent;
 use achart_host::manifest::{Orders, Permission};
+use achart_host::{Dependent, StopReason};
 use achart_ui::{Icon, Response, Ui, Widget};
 use achart_view::ControlId;
 
@@ -18,18 +20,24 @@ use bundled::{
     CANCEL, CONFIRM, Confirming, FieldMessage, INSTALL, INSTALL_FIRST, RESTORE_DEFAULTS, UNDO,
 };
 
-use super::describe::{PermissionText, describe};
+use page::{Group, Page};
+
+use super::describe::{PermissionText, describe_briefly};
 use super::layout::{ButtonKind, Panel, Screen, Span, Tone, contains, scroll_by};
 use super::mark::TrustMark;
 use crate::install::Listed;
 use crate::{DOUBLE_CLICK, LogicalSize};
 
-/// The screen that lists the installed plugins with the permissions each was granted, and lets
-/// the user review a plugin's permissions or remove it.
+/// The screen that lists the plugins, and shows what each may do, what it logged and what it says
+/// about itself on a page of its own (#921).
+///
+/// A click on a plugin's name opens its page in the list's place, and the arrow in the header goes
+/// back to the list, which is where it was. The app calls [`read_log`](Self::read_log) for the
+/// page's log and for which plugins the host stopped.
 ///
 /// An app that bundles plugins lists them too, with [`with_bundled`](Self::with_bundled). They
 /// are drawn under "Built in", above the installed ones under "Installed". The app gives them
-/// their grants, so their rows have no review button. Each has Remove, or Restore once removed,
+/// their grants, so their pages have no Review button. Each has Remove, or Restore once removed,
 /// and the footer has Restore defaults (#693). Remove first asks as the row's [`ConfirmLevel`]
 /// says, then gives the app [`ManagerRequest::RemoveBundled`] and shows "Removed X" with Undo.
 /// After the app acts on a request it hands the manager the new rows with
@@ -62,9 +70,10 @@ pub struct PluginManager {
     /// The id of the bundled plugin the user removed last, whose row shows Undo while it stays
     /// removed.
     toast: Option<String>,
-    /// The id of the bundled plugin whose permissions show under its row, after a click on its
-    /// name.
-    expanded: Option<String>,
+    /// The page of one plugin, which is open over the list after a click on its name.
+    page: Option<Page>,
+    /// Why the host stopped each plugin it stopped, by the plugin's id.
+    stops: BTreeMap<String, StopReason>,
     /// Where the pointer is, so the row and the control under it are drawn hovered.
     pointer: Option<Point>,
     /// Whether the last input was a finger's, which hovers over nothing.
@@ -102,8 +111,8 @@ pub struct BundledRow {
     pub kind: String,
     /// Its version.
     pub version: String,
-    /// What the app grants it. The row tags it Network if it may reach the network, and a
-    /// click on its name lists every grant in words from [`describe`](crate::describe) under it.
+    /// What the app grants it. The row tags it Network if it may reach the network, and its page
+    /// lists every grant in words.
     pub granted: Vec<Permission>,
     /// Whether the app marks it required, which the row says.
     pub required: bool,
@@ -165,7 +174,13 @@ pub enum RowState {
         name: String,
         /// Its version.
         version: String,
-        /// What it may do, in words: its grants.
+        /// Who its manifest says made it, if it does. It is the plugin's own claim.
+        author: Option<String>,
+        /// What its manifest says it does, if it does, in the plugin's own words.
+        summary: Option<String>,
+        /// Whether it may reach the network.
+        network: bool,
+        /// What it may do, in words: its grants, with the servers, keys and topics they cover.
         granted: Vec<PermissionText>,
         /// What it asks for that the user hasn't decided on, after an upgrade. The user
         /// reviews its permissions to decide.
@@ -184,7 +199,8 @@ pub enum RowState {
 /// What the manager is showing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ManagerStage {
-    /// The list of plugins.
+    /// The list of plugins, or the page of one of them
+    /// ([`shown_plugin`](PluginManager::shown_plugin)).
     List,
     /// Asking whether to remove a plugin that others need.
     ConfirmRemove {
@@ -224,9 +240,12 @@ impl Hovered {
 /// What the user asked the manager for, which the app carries out.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ManagerRequest {
-    /// Show the permission prompt for this plugin, to review what it may do.
+    /// Show the permission prompt for this installed plugin, to review what it may do. The manager
+    /// never asks it for an installed plugin with the id of a bundled one, which is the one that
+    /// runs under that id.
     Review(String),
-    /// Remove this plugin, with [`PluginFolder::remove`](crate::PluginFolder::remove).
+    /// Remove this installed plugin, with [`PluginFolder::remove`](crate::PluginFolder::remove),
+    /// even if a bundled plugin has the same id.
     Remove(String),
     /// Remove this plugin although others need it, with
     /// [`PluginFolder::remove_anyway`](crate::PluginFolder::remove_anyway).
@@ -240,6 +259,8 @@ pub enum ManagerRequest {
     RestoreDefaults,
     /// Start installing a plugin, from the heading's Install…
     Install,
+    /// Put this text, the log of the plugin whose page is open, on the clipboard.
+    Copy(String),
     /// Close the manager.
     Close,
 }
@@ -253,8 +274,8 @@ pub struct ManagerResponse {
     pub request: Option<ManagerRequest>,
 }
 
-// The manager's controls. Each row has a review and a remove button, whose ids follow
-// `FIRST_ROW` two by two.
+// The manager's controls. Each row has a name and a Remove, whose ids follow `FIRST_ROW` two by
+// two.
 const REMOVE_ANYWAY: ControlId = ControlId(0);
 const KEEP: ControlId = ControlId(1);
 const CLOSE: ControlId = ControlId(2);
@@ -274,7 +295,8 @@ impl PluginManager {
             trust_mark: None,
             confirming: None,
             toast: None,
-            expanded: None,
+            page: None,
+            stops: BTreeMap::new(),
             pointer: None,
             touched: false,
             press: None,
@@ -304,12 +326,8 @@ impl PluginManager {
         {
             self.toast = None;
         }
-        if let Some(id) = &self.expanded
-            && state_of(id).is_none()
-        {
-            self.expanded = None;
-        }
         self.bundled = bundled;
+        self.drop_stale_page();
     }
 
     /// Replaces the installed rows with those of `listed`, such as after an install or a
@@ -321,6 +339,7 @@ impl PluginManager {
         {
             self.cancel();
         }
+        self.drop_stale_page();
     }
 
     /// Sets the user's [`TrustMark`] on this manager, such as from
@@ -373,14 +392,17 @@ impl PluginManager {
         };
     }
 
-    /// Goes back to the list from asking about a removal.
+    /// Goes back from asking about a removal to the list or the page it was asked from.
     pub fn cancel(&mut self) {
         self.stage = ManagerStage::List;
     }
 
     /// Applies `input` to the manager drawn by [`draw`](Self::draw) with `theme` in a window of
-    /// `size` and its text measured by `measure`: a click on a button, a wheel that scrolls the
-    /// list, or Escape, which goes back from asking about a removal.
+    /// `size` and its text measured by `measure`: a click on a button or a plugin's name, a wheel
+    /// that scrolls the list, a page or its log, the copy chord on a page, or Escape, which goes
+    /// back from a question, then from a page, and then closes the manager.
+    ///
+    /// It can open a page, whose log the app then gives it with [`read_log`](Self::read_log).
     ///
     /// `now` is the time on any clock that doesn't go back. A press can put another row's button,
     /// or a question's, under the pointer. So after a press that did something, the manager
@@ -495,13 +517,13 @@ impl PluginManager {
                 | PointerAction::Moved
                 | PointerAction::Left => ManagerResponse::default(),
             },
-            // Only the list scrolls; asking about a removal doesn't.
+            // The list and a page scroll; asking about a removal doesn't.
             Input::Wheel(event) => {
                 let redraw = match self.stage {
-                    ManagerStage::List => {
+                    ManagerStage::List => self.scroll_page(event, window).unwrap_or_else(|| {
                         let max = self.draw(theme, size, measure).max_scroll;
                         scroll_by(&mut self.scroll, event.delta, max)
-                    }
+                    }),
                     ManagerStage::ConfirmRemove { .. } => false,
                 };
                 ManagerResponse {
@@ -535,6 +557,9 @@ impl PluginManager {
             return ManagerResponse::default();
         }
         let Some((id, level)) = self.confirming_row() else {
+            if self.page.is_some() {
+                return self.page_key(event);
+            }
             // With nothing open, Escape closes the manager, as its × does; the app stops drawing
             // it, so nothing needs drawing again.
             if pressed(NamedKey::Escape) {
@@ -697,11 +722,11 @@ impl PluginManager {
     /// The manager with `hovered` drawn as under the pointer.
     fn draw_hovered(&self, window: ManagerWindow<'_>, hovered: Hovered) -> Screen {
         match &self.stage {
-            ManagerStage::List => self.draw_list(window, hovered),
+            ManagerStage::List => self.draw_open(window, hovered),
             ManagerStage::ConfirmRemove { id, left_without } => {
-                let list = self.draw_list(window, Hovered::default());
+                let before = self.draw_open(window, Hovered::default());
                 let mut panel = self.card(window, 0.0, hovered.control);
-                panel.at_least_as_tall_as(list.frame.height);
+                panel.at_least_as_tall_as(before.frame.height);
                 draw_confirm_remove(panel, id, left_without)
             }
         }
@@ -723,6 +748,14 @@ impl PluginManager {
         panel
     }
 
+    /// The open page, or the list.
+    fn draw_open(&self, window: ManagerWindow<'_>, hovered: Hovered) -> Screen {
+        match &self.page {
+            Some(page) => self.draw_page(page, window, hovered),
+            None => self.draw_list(window, hovered),
+        }
+    }
+
     fn draw_list(&self, window: ManagerWindow<'_>, hovered: Hovered) -> Screen {
         let mut panel = self.card(window, self.scroll, hovered.control);
         let quiet = |row: ControlId| !self.touched && hovered.row != Some(row);
@@ -741,8 +774,8 @@ impl PluginManager {
             let shown = bundled::Shown {
                 confirming: self.confirming.as_ref(),
                 toast: self.toast.as_deref(),
-                expanded: self.expanded.as_deref(),
                 quiet: &quiet,
+                stops: &self.stops,
             };
             bundled::draw_rows(&mut panel, &self.bundled, shown);
             let count = Some(self.rows.len()).filter(|&count| count > 0);
@@ -752,16 +785,27 @@ impl PluginManager {
             installed::draw_none(&mut panel);
         }
         for (index, row) in self.rows.iter().enumerate() {
-            let (review, remove) = row_ids(index);
+            let (open, remove) = row_ids(index);
             let start = panel.row_count();
-            installed::draw_row(&mut panel, row, (review, remove), quiet(remove));
+            let listing = installed::Listing {
+                row,
+                stopped: self.stop_of(Group::Installed, &row.id),
+                open,
+                remove,
+                quiet: quiet(remove),
+            };
+            installed::draw_row(&mut panel, listing);
             panel.item(start, remove);
         }
         if self.bundled.is_empty() {
             panel.footer_label(&format!("{} installed", self.rows.len()));
             panel.finish(&[])
         } else {
-            panel.footer_label(&format!("{} built in", self.bundled.len()));
+            let mut label = format!("{} built in", self.bundled.len());
+            if !self.rows.is_empty() {
+                let _written = write!(label, " · {} installed", self.rows.len());
+            }
+            panel.footer_label(&label);
             panel.finish(&[(RESTORE_DEFAULTS, "Restore defaults", ButtonKind::Link)])
         }
     }
@@ -817,7 +861,10 @@ impl PluginManager {
                 request: Some(ManagerRequest::Close),
             };
         }
-        if let Some(response) = self.click_bundled(control) {
+        if let Some(response) = self
+            .click_page(control)
+            .or_else(|| self.click_bundled(control))
+        {
             return response;
         }
         let ControlId(id) = control;
@@ -830,14 +877,16 @@ impl PluginManager {
         let Some(row) = self.rows.get(index) else {
             return ManagerResponse::default();
         };
-        let request = if remove {
-            ManagerRequest::Remove(row.id.clone())
-        } else {
-            ManagerRequest::Review(row.id.clone())
-        };
+        let id = row.id.clone();
+        if remove {
+            return ManagerResponse {
+                redraw: false,
+                request: Some(ManagerRequest::Remove(id)),
+            };
+        }
         ManagerResponse {
-            redraw: false,
-            request: Some(request),
+            redraw: self.open_page(Group::Installed, &id),
+            request: None,
         }
     }
 
@@ -872,29 +921,42 @@ impl PluginManager {
         }
         if let Some(row) = bundled::details_of(control).and_then(|index| self.bundled.get(index)) {
             let id = row.id.clone();
-            self.expanded = (self.expanded.as_ref() != Some(&id)).then_some(id);
             return Some(ManagerResponse {
-                redraw: true,
+                redraw: self.open_page(Group::Bundled, &id),
                 request: None,
             });
         }
         let row = self.bundled.get(bundled::row_of(control)?)?;
-        let id = row.id.clone();
-        match (row.state, row.confirm) {
+        let (id, state, confirm) = (row.id.clone(), row.state, row.confirm);
+        Some(self.act_on_bundled(id, state, confirm))
+    }
+
+    /// What Remove, Restore or Undo does for the bundled plugin `id`, which is in `state` and has
+    /// its removal confirmed as `confirm` says.
+    fn act_on_bundled(
+        &mut self,
+        id: String,
+        state: BundledState,
+        confirm: ConfirmLevel,
+    ) -> ManagerResponse {
+        match (state, confirm) {
             (BundledState::Removed, _) => {
                 // The row's Undo and Restore both load it again; either ends the toast.
                 if self.toast.as_ref() == Some(&id) {
                     self.toast = None;
                 }
-                asked(ManagerRequest::RestoreBundled(id))
+                ManagerResponse {
+                    redraw: true,
+                    request: Some(ManagerRequest::RestoreBundled(id)),
+                }
             }
-            (BundledState::Loaded, ConfirmLevel::None) => Some(self.remove_bundled(id)),
+            (BundledState::Loaded, ConfirmLevel::None) => self.remove_bundled(id),
             (BundledState::Loaded, ConfirmLevel::Ask | ConfirmLevel::TypeName) => {
                 self.confirming = Some(Confirming::new(&id));
-                Some(ManagerResponse {
+                ManagerResponse {
                     redraw: true,
                     request: None,
-                })
+                }
             }
         }
     }
@@ -917,8 +979,11 @@ fn row(listed: &Listed) -> ManagerRow {
             RowState::Ready {
                 name: plugin.file.manifest().display_name().to_owned(),
                 version: plugin.file.manifest().version.clone(),
-                granted: grants.permissions().iter().map(describe).collect(),
-                newly_asked: plugin.newly_asked().iter().map(describe).collect(),
+                author: plugin.file.manifest().author.clone(),
+                summary: plugin.file.manifest().summary.clone(),
+                network: bundled::may_reach_network(grants.permissions()),
+                granted: grants.permissions().iter().map(describe_briefly).collect(),
+                newly_asked: plugin.newly_asked().iter().map(describe_briefly).collect(),
                 decided: plugin.approval.is_some(),
                 paper_only: asks_live && grants.orders() == Some(Orders::Paper),
             }
@@ -948,7 +1013,7 @@ fn draw_confirm_remove(mut panel: Panel<'_>, id: &str, left_without: &[String]) 
     ])
 }
 
-/// The ids of row `index`'s review and remove buttons.
+/// The ids of row `index`'s name, which opens its page, and its Remove.
 fn row_ids(index: usize) -> (ControlId, ControlId) {
     let first = u64::try_from(index)
         .ok()
@@ -960,6 +1025,7 @@ fn row_ids(index: usize) -> (ControlId, ControlId) {
 
 mod bundled;
 mod installed;
+mod page;
 
 #[cfg(test)]
 mod tests;

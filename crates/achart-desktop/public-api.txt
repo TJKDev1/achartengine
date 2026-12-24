@@ -799,6 +799,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Keep
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Keep
 pub enum achart_desktop::ManagerRequest
 pub achart_desktop::ManagerRequest::Close
+pub achart_desktop::ManagerRequest::Copy(alloc::string::String)
 pub achart_desktop::ManagerRequest::Install
 pub achart_desktop::ManagerRequest::Remove(alloc::string::String)
 pub achart_desktop::ManagerRequest::RemoveAnyway(alloc::string::String)
@@ -1470,11 +1471,14 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::RiskMark
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::RiskMark
 pub enum achart_desktop::RowState
 pub achart_desktop::RowState::Ready
+pub achart_desktop::RowState::Ready::author: core::option::Option<alloc::string::String>
 pub achart_desktop::RowState::Ready::decided: bool
 pub achart_desktop::RowState::Ready::granted: alloc::vec::Vec<achart_desktop::PermissionText>
 pub achart_desktop::RowState::Ready::name: alloc::string::String
+pub achart_desktop::RowState::Ready::network: bool
 pub achart_desktop::RowState::Ready::newly_asked: alloc::vec::Vec<achart_desktop::PermissionText>
 pub achart_desktop::RowState::Ready::paper_only: bool
+pub achart_desktop::RowState::Ready::summary: core::option::Option<alloc::string::String>
 pub achart_desktop::RowState::Ready::version: alloc::string::String
 pub achart_desktop::RowState::Unreadable(alloc::string::String)
 impl core::clone::Clone for achart_desktop::RowState
@@ -4521,6 +4525,10 @@ pub fn achart_desktop::PluginManager::text(&mut self, &achart_draw::input::TextE
 pub fn achart_desktop::PluginManager::trust_mark(&self) -> core::option::Option<&achart_desktop::TrustMark>
 pub fn achart_desktop::PluginManager::with_bundled(self, alloc::vec::Vec<achart_desktop::BundledRow>) -> Self
 pub fn achart_desktop::PluginManager::with_trust_mark(self, core::option::Option<achart_desktop::TrustMark>) -> Self
+impl achart_desktop::PluginManager
+pub fn achart_desktop::PluginManager::read_log(&mut self, &achart_host::services::Logs, &achart_view::zone::ZoneOffsets) -> bool
+pub fn achart_desktop::PluginManager::show_plugin(&mut self, &str) -> bool
+pub fn achart_desktop::PluginManager::shown_plugin(&self) -> core::option::Option<&str>
 impl core::clone::Clone for achart_desktop::PluginManager
 pub fn achart_desktop::PluginManager::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_desktop::PluginManager

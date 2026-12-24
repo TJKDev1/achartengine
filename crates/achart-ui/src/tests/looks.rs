@@ -14,7 +14,7 @@ use achart_draw::shadow;
 #[cfg(feature = "decorations")]
 use achart_draw::text::{Measure, Metrics, Run};
 #[cfg(feature = "decorations")]
-use achart_draw::theme::Lengths;
+use achart_draw::theme::{FontToken, Lengths};
 use achart_draw::{Command, Length, Paint, Point, Rect, Stroke, Weight};
 
 use achart_draw::input::{Input, Modifiers, NamedKey};
@@ -754,18 +754,87 @@ fn a_swatch_fills_its_square_with_its_colour() {
 
 #[cfg(feature = "decorations")]
 #[test]
-fn a_lead_and_a_label_stand_out_and_small_strong_text_is_muted() {
+fn a_title_a_lead_and_a_label_stand_out_and_small_strong_text_is_muted() {
     let texts = || {
         Widget::column(vec![
             Widget::styled("Width", TextStyle::Label),
             Widget::styled("Length", TextStyle::Lead),
+            Widget::styled("Average", TextStyle::Title),
             Widget::styled("Inputs", TextStyle::SmallStrong),
         ])
     };
     let shown = looks(texts, &[]);
     assert!(shown.contains("12px Text/Label\n"), "{shown}");
     assert!(shown.contains("14px Text/Label\n"), "{shown}");
+    assert!(shown.contains("16px Text/Strong\n"), "{shown}");
     assert!(shown.contains("11px TextMuted/Strong\n"), "{shown}");
+}
+
+#[cfg(feature = "decorations")]
+#[test]
+fn a_tags_style_picks_its_text_and_its_outline() {
+    fn tag(style: TextStyle) -> Widget<'static, Message> {
+        Widget::row(vec![Widget::styled("Tag", style)])
+    }
+    let shown = looks(|| tag(TextStyle::Tag), &[]);
+    assert!(
+        shown.contains("TextMuted/Text") && shown.contains("line Border/"),
+        "{shown}"
+    );
+    let shown = looks(|| tag(TextStyle::StrongTag), &[]);
+    assert!(
+        shown.contains(" Text/Text") && shown.contains("line TextMuted/"),
+        "{shown}"
+    );
+    let shown = looks(|| tag(TextStyle::DangerTag), &[]);
+    assert!(
+        shown.contains("DownText/Text") && shown.contains("line Danger/"),
+        "{shown}"
+    );
+}
+
+#[cfg(feature = "decorations")]
+#[test]
+fn code_is_small_muted_text_in_the_monospace_font_on_the_baseline_of_body_text() {
+    let mut panel = fixed(|| {
+        Widget::row(vec![
+            Widget::styled("A", TextStyle::Body),
+            Widget::styled("B", TextStyle::Small),
+            Widget::styled("C", TextStyle::Code),
+        ])
+    });
+    let commands = panel.view().commands;
+    let text = |wanted: &str| {
+        commands
+            .iter()
+            .find(|command| matches!(command, Command::Text { content, .. } if content == wanted))
+            .cloned()
+            .expect("drawn")
+    };
+    let (Command::Text { origin: body, .. }, Command::Text { font: small, .. }) =
+        (text("A"), text("B"))
+    else {
+        panic!("not text");
+    };
+    assert_eq!(small, FontToken::Ui.into());
+    let Command::Text {
+        origin,
+        size,
+        color,
+        font,
+        weight,
+        ..
+    } = text("C")
+    else {
+        panic!("not text");
+    };
+    assert_eq!(font, FontToken::Mono.into());
+    assert_eq!(
+        (size, weight),
+        (Length::Pixels(11.0), WeightToken::Text.into())
+    );
+    assert_eq!(color, ColorToken::TextMuted.into());
+    assert_eq!(origin.y.to_bits(), body.y.to_bits());
 }
 
 #[cfg(feature = "decorations")]

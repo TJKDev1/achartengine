@@ -1,6 +1,6 @@
 # 0059: Installing plugins and keeping the user's grants
 
-- Status: accepted, amended by [ADR 0063](0063-panel-role-and-achart-ui.md) (the screens measure their text with `achart-ui`), [ADR 0071](0071-compiled-module-cache.md) (an install compiles the plugin ahead of the next launch), [ADR 0074](0074-developer-control-channel.md) (a developer tool's install opens a labelled prompt that ignores early clicks and never offers live orders), [ADR 0079](0079-changing-a-loaded-plugins-grants.md) (a review applies to the loaded plugin at once) and [ADR 0104](0104-where-a-plugins-keys-go.md) (a plugin also asks for more when it adds a server to a key or changes the key's kind), and by its own [amendment](#amendment-removing-a-bundled-plugin-keeps-the-users-work-693) (removing a bundled plugin keeps the user's work)
+- Status: accepted, amended by [ADR 0063](0063-panel-role-and-achart-ui.md) (the screens measure their text with `achart-ui`), [ADR 0071](0071-compiled-module-cache.md) (an install compiles the plugin ahead of the next launch), [ADR 0074](0074-developer-control-channel.md) (a developer tool's install opens a labelled prompt that ignores early clicks and never offers live orders), [ADR 0079](0079-changing-a-loaded-plugins-grants.md) (a review applies to the loaded plugin at once) and [ADR 0104](0104-where-a-plugins-keys-go.md) (a plugin also asks for more when it adds a server to a key or changes the key's kind), and by its own [amendment](#amendment-removing-a-bundled-plugin-keeps-the-users-work-693) (removing a bundled plugin keeps the user's work) and [the one after it](#amendment-a-page-for-each-plugin-921) (a page for each plugin)
 - Date: 2026-12-10
 - Issue: #59
 
@@ -200,9 +200,63 @@ before deleting it; Restore and Undo take it back. The manager asks with
 `ManagerRequest::RemoveBundled`, `RestoreBundled` (Restore and Undo), `RestoreDefaults` and
 `Install`, and the app hands it the new rows with `PluginManager::set_bundled` once it acted.
 
-A bundled row tags a plugin that may reach the network "Network", and a click on its name lists
-every grant in words under it, so the user can see what a bundled plugin may do. The heading
+A bundled row tags a plugin that may reach the network "Network", and a click on its name opens
+its page, which lists every grant in words (see the amendment for #921). The heading
 carries Install… and Close, drawn as ×, and the footer the count of bundled plugins and a Restore
 defaults link; the toast sits above the footer, so it stays in view however far the list
 scrolls. Escape on the list closes it as Close does. The manager uses `achart-ui`'s `decorations` feature for the tags,
 bold text, list dots, Restore defaults link and filled Remove button (#724).
+
+## Amendment: a page for each plugin (#921)
+
+A row has room for a name, a few tags and Remove. The rest had grown under the rows, and there was
+no place for a plugin's log or for who made it.
+
+**The page takes the list's place** in the card. A click on a plugin's name or on the arrow at the
+row's end opens it, and the arrow at the start of the header goes back to the list, which is where
+it was. Escape and the left arrow key go back too. The page shows the plugin's name, where it comes
+from and its version, why the host stopped it, what it may do and what else it asks for, and its
+log. Remove, Restore and Review are on it, and the question about removing a bundled plugin opens
+there. For an installed plugin that others need, the app asks with `confirm_removal`, as from the
+list. An installed row in the list is now one line, with its tags: "Stopped", "Asks for more", "Not
+reviewed", "Paper only", "Network" or "Doesn't load". The row of a stopped one says why before its
+id. The id stays, or a plugin that calls itself "Candles" could stop on purpose to hide
+it. Rows are as tall as those of the bundled plugins, so the areas of two rows never overlap and
+the marked row is the one a click acts on.
+
+**The page explains no permission.** It names what the plugin may do and the servers, keys and
+topics that covers, with "(this computer)" beside a local server. The permission prompt keeps its
+explanations, since the user decides there.
+
+**A name breaks so that no line reads as another.** Broken anywhere, `shop.example.com` could leave
+`example.com` on a line of its own, and a plugin picks the names it asks for. A server's name or an
+id breaks before a dot, and its next line starts further in. A part between two dots that is wider
+than a line breaks after a hyphen, or anywhere. A line that a name goes on after ends with "…",
+since `api.kraken.com` could otherwise stand alone above the rest of a longer name, and a line that
+starts inside a part starts with "…" too. The prompt does the same.
+
+**An installed plugin can have a bundled one's id.** Its page is its own, and Remove there removes
+the installed one. It has no Review, since the plugin that runs under that id is the bundled one.
+Logs and stops go by id, so the manager shows neither for the installed one.
+
+**What the plugin says about itself is marked as its own.** The author and the summary come from the
+manifest ([ADR 0012](0012-plugin-manifest.md)), and nobody has checked them. They stand behind a bar
+under the label "Plugin says", and the bar has a least width, since a theme can give its selected
+rows no mark. The label and the words are one row of the panel, which draws a row
+whole or not at all, so no scroll position shows the words without the label. Their characters
+follow the rule for a display name, so a claim has no line break in it. Marks can still stack on a
+letter past its line, so each text that a plugin wrote draws nothing outside its own place and
+covers none of the app's words. A bundled plugin has no
+such block, since the app vouches for it: its page says "Built in".
+
+**The log** is a box that scrolls on its own and starts at the newest line. The host's lines are
+bold on a fill with "App" in place of a level. A plugin can write the words "Stopped: ran too long",
+but its line shows its level and has no fill. Copy, or the platform's copy chord, asks the app to
+put the log on the clipboard with `ManagerRequest::Copy`. The box lays out only the lines in view
+and shows the first 400 bytes of a line, so a plugin that logs a lot can't make its own Remove slow
+to reach; Copy has all of it. A box scrolled up keeps its lines in place while the plugin logs more,
+and one at the newest line follows. The app gives the page the log and the
+reason of a stop with `PluginManager::read_log`.
+
+**A long name can't break the list.** A plugin's name can be 64 bytes, wider than the card. The list
+cuts it with "…" where it doesn't fit, and the id under it too. The page shows both whole.

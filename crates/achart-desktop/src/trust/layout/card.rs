@@ -10,11 +10,14 @@ use achart_view::ControlId;
 
 use super::decor::{Band, Toast};
 use super::{
-    ButtonSpec, Edges, Footer, Laid, MAX_CARD_WIDTH, Panel, Span, Tree, button_row, moved, row,
-    translated,
+    ButtonSpec, CardFooter, Edges, Footer, Laid, MAX_CARD_WIDTH, Panel, Span, Tree, button_row,
+    moved, row, translated,
 };
 use crate::LogicalSize;
 use crate::trust::mark::TrustMark;
+
+#[cfg(test)]
+mod tests;
 
 /// How wide a card's text column must be, in body text sizes, to keep a field and the buttons
 /// after it on one line.
@@ -25,6 +28,9 @@ const ROW_PAD: f32 = 0.75;
 /// How much wider than a selected row's mark the bar beside a block is, so the warning stands out
 /// more than the row above it.
 const BLOCK_BAR: f32 = 1.5;
+/// The narrowest the bar beside a block gets, in thin lines. A theme may give its selected rows no
+/// mark, and the bar still has to show what is a plugin's own words.
+const LEAST_BLOCK_BAR: f32 = 3.0;
 /// What a card's footer says while there is more of the column below, short enough to fit beside
 /// the buttons of a narrow card.
 pub(super) const MORE_BELOW: &str = "More below";
@@ -117,7 +123,9 @@ impl<'t> Panel<'t> {
 
     /// The width of the bar beside an indented block.
     pub(super) fn block_bar(&self) -> f32 {
-        BLOCK_BAR * self.theme.length(LengthToken::SelectedRowMarkWidth)
+        let mark = self.theme.length(LengthToken::SelectedRowMarkWidth);
+        let least = LEAST_BLOCK_BAR * self.theme.length(LengthToken::ThinLineWidth);
+        (BLOCK_BAR * mark).max(least)
     }
 
     /// Indents the rows that follow behind a block's bar, until [`end_block`](Self::end_block).
@@ -154,14 +162,34 @@ impl<'t> Panel<'t> {
             self.push_row(laid, left);
             return;
         }
-        let missing = (self.button_height() - laid.height).max(0.0);
-        let mut laid = moved(laid, 0.0, missing / 2.0);
-        laid.height += missing;
+        let mut laid = self.as_tall_as_a_button(laid);
         if let Some(icon) = icon {
             let drawn = self.lay(&Widget::icon(icon, TextStyle::Muted), left, &[]);
             let top = self.icon_top(&laid.commands);
             laid.commands.extend(translated(drawn.commands, -left, top));
         }
+        self.push_list_row(laid, left);
+    }
+
+    /// Adds `tree` as [`card_row`](Self::card_row) does, for a row with words that a plugin wrote,
+    /// which each stay in their line as in [`clipped_row`](Self::clipped_row).
+    pub(crate) fn clipped_card_row(&mut self, tree: &Tree, ids: &[ControlId]) {
+        let left = self.row_left();
+        let laid = self.lay(tree, (self.width - left).max(0.0), ids);
+        let laid = self.as_tall_as_a_button(self.with_texts_clipped(laid));
+        self.push_list_row(laid, left);
+    }
+
+    /// `laid` at least as tall as a button, with what it draws centred.
+    fn as_tall_as_a_button(&self, laid: Laid) -> Laid {
+        let missing = (self.button_height() - laid.height).max(0.0);
+        let mut laid = moved(laid, 0.0, missing / 2.0);
+        laid.height += missing;
+        laid
+    }
+
+    /// Adds `laid` as a list's row, with the space above and below it.
+    fn push_list_row(&mut self, laid: Laid, left: f32) {
         let pad = self.row_pad();
         self.next += pad;
         self.push_row(laid, left);
@@ -197,14 +225,90 @@ impl<'t> Panel<'t> {
 
     /// A section's title, and `count` at the right if given.
     pub(crate) fn section(&mut self, title: &str, count: Option<usize>) {
+        let count = count.map(|count| Widget::styled(count.to_string(), TextStyle::SmallStrong));
+        self.section_with(title, count, &[]);
+        self.next += self.theme.length(LengthToken::SmallSpace);
+    }
+
+    /// A section's title, and `button` at the right if given. The title is as far from the rows
+    /// around it either way.
+    pub(crate) fn section_with_button(&mut self, title: &str, button: Option<ButtonSpec<'_>>) {
+        let (actions, ids) = match button {
+            Some(button) => {
+                let (tree, ids) = button_row(&[button], true);
+                (Some(tree), ids)
+            }
+            None => (None, Vec::new()),
+        };
+        self.section_with(title, actions, &ids);
+        self.make_button_tall();
+    }
+
+    fn section_with(&mut self, title: &str, right: Option<Tree>, ids: &[ControlId]) {
         let mut children = vec![Widget::styled(title.to_owned(), TextStyle::SmallStrong)];
-        if let Some(count) = count {
+        if let Some(right) = right {
             children.push(Widget::Fill);
-            children.push(Widget::styled(count.to_string(), TextStyle::SmallStrong));
+            children.push(right);
         }
         self.gap();
-        self.row_with(&row(Gap::Medium, children), 0.0, &[]);
-        self.next += self.theme.length(LengthToken::SmallSpace);
+        self.row_with(&row(Gap::Medium, children), 0.0, ids);
+    }
+
+    /// Makes the last row at least as tall as a button, with its text centred.
+    fn make_button_tall(&mut self) {
+        let Some(mut title) = self.rows.pop() else {
+            return;
+        };
+        let before = title.laid.height;
+        title.laid = self.as_tall_as_a_button(title.laid);
+        self.next += title.laid.height - before;
+        self.rows.push(title);
+    }
+
+    /// Leaves out the footer while all of the column fits the card.
+    pub(crate) fn drop_idle_footer(&mut self) {
+        self.card_footer = CardFooter::Hidden;
+    }
+
+    /// The fill and the outline of a box in the card.
+    pub(super) fn box_behind(&self, rect: Rect) -> Vec<Command> {
+        let radius = self.theme.length(LengthToken::SmallRadius);
+        let (fill, edge) = (ColorToken::Surface1.into(), ColorToken::Divider.into());
+        rounded(rect, radius, fill, edge)
+    }
+
+    /// Pins `title` and `buttons` as the card's header, as
+    /// [`heading_with_buttons`](Self::heading_with_buttons) does, with `back` before the trust
+    /// mark.
+    pub(crate) fn heading_after_back(
+        &mut self,
+        back: ButtonSpec<'_>,
+        title: &str,
+        buttons: &[ButtonSpec<'_>],
+    ) {
+        let (tree, ids) = button_row(&[back], true);
+        let arrow = self.lay(&tree, self.width, &ids);
+        // The rows' text starts this much further in than the buttons at the right end. Without
+        // it the arrow is as far from its edge as the cross is from the other.
+        let mut arrow = moved(arrow, -self.theme.length(LengthToken::SmallSpace), 0.0);
+        let indent = arrow
+            .controls
+            .iter()
+            .map(|(_, rect)| rect.x + rect.width)
+            .fold(0.0, f32::max)
+            + self.theme.length(LengthToken::SmallSpace);
+        let whole = self.width;
+        self.width = (whole - indent).max(0.0);
+        let header = self.card_header(title, buttons);
+        self.width = whole;
+        let height = header.height;
+        let header = moved(header, indent, 0.0);
+        // The badge's line and the arrow are both as tall as a button.
+        arrow.commands.extend(header.commands);
+        arrow.controls.extend(header.controls);
+        arrow.height = arrow.height.max(height);
+        arrow.overflows |= header.overflows;
+        self.header = Some(arrow);
     }
 
     /// The title and `buttons` on one line, with the trust mark before them, all centred.
@@ -296,7 +400,11 @@ impl<'t> Panel<'t> {
 
     /// The height of `footer` and the line above it.
     fn foot_height(&self, footer: &Footer) -> f32 {
-        footer.height + 2.0 * self.row_pad() + self.line_width()
+        if self.card_footer == CardFooter::Shown {
+            footer.height + 2.0 * self.row_pad() + self.line_width()
+        } else {
+            0.0
+        }
     }
 
     /// The height the toast takes, with a small space above it and the two below it that
@@ -319,11 +427,15 @@ impl<'t> Panel<'t> {
     /// the room there.
     pub(super) fn fit_card(&mut self, footer: &Footer, scrolls: bool) {
         let (highest, room) = (self.frame.y, self.frame.height);
-        let content = self.title_height()
+        let above = self.title_height()
             + self.next
             + self.theme.length(LengthToken::SmallSpace)
-            + self.toast_room()
-            + self.foot_height(footer);
+            + self.toast_room();
+        let available = self.held.map_or(room, |held| highest + room - held.top);
+        if above > available {
+            self.card_footer = CardFooter::Shown;
+        }
+        let content = above + self.foot_height(footer);
         let height = content.max(self.least_height);
         let held = self.held.and_then(|held| {
             let below = highest + room - held.top;
@@ -372,9 +484,13 @@ impl<'t> Panel<'t> {
         };
         let title = self.frame.y + self.title_height() - line;
         let foot = self.frame.y + self.frame.height - self.foot_height(footer);
+        let mut rects = vec![across(title)];
+        if self.card_footer == CardFooter::Shown {
+            rects.push(across(foot));
+        }
         vec![Command::FillRects {
             color: ColorToken::Divider.into(),
-            rects: vec![across(title), across(foot)],
+            rects,
         }]
     }
 
@@ -403,8 +519,64 @@ impl<'t> Panel<'t> {
         rounded_fill(rect, radius, Paint::Token(toast.fill))
     }
 
+    /// Adds `tree`, a row with words that a plugin wrote. Marks can stack on a letter past the
+    /// line's top and bottom, so each text draws nothing outside its own line, where it could cover
+    /// the app's words.
+    pub(crate) fn clipped_row(&mut self, tree: &Tree, ids: &[ControlId]) {
+        let left = self.row_left();
+        let width = (self.width - left).max(0.0);
+        let laid = self.lay(tree, width, ids);
+        let laid = self.with_texts_clipped(laid);
+        self.push_row(moved(laid, left, 0.0), 0.0);
+    }
+
+    /// `laid` with each text clipped to its line, as wide as the text and a small space at its
+    /// sides for a letter that leans out.
+    fn with_texts_clipped(&self, mut laid: Laid) -> Laid {
+        let side = self.theme.length(LengthToken::SmallSpace) / 2.0;
+        for command in &mut laid.commands {
+            let Command::Text {
+                origin,
+                content,
+                size,
+                font,
+                weight,
+                ..
+            } = &*command
+            else {
+                continue;
+            };
+            let metrics = self.measure.measure(&Run {
+                content,
+                size: self.theme.pixels(*size),
+                font: font.clone(),
+                weight: *weight,
+            });
+            let rect = Rect {
+                x: origin.x - side,
+                y: origin.y - metrics.ascent,
+                width: metrics.advance + 2.0 * side,
+                height: metrics.height(),
+            };
+            *command = Command::Clip {
+                offset: Point::new(0.0, 0.0),
+                rect,
+                commands: vec![command.clone()],
+            };
+        }
+        laid
+    }
+
+    /// How tall `tree`, whose controls are `ids`, is as a row, or `None` if it is too wide for the
+    /// card.
+    pub(crate) fn height_if_it_fits(&mut self, tree: &Tree, ids: &[ControlId]) -> Option<f32> {
+        let width = (self.width - self.row_left()).max(0.0);
+        let laid = self.lay(tree, width, ids);
+        (!laid.overflows).then_some(laid.height)
+    }
+
     /// How far in from the column's left edge the next row starts.
-    fn row_left(&self) -> f32 {
+    pub(super) fn row_left(&self) -> f32 {
         if self.inset > 0.0 {
             self.inset
         } else {

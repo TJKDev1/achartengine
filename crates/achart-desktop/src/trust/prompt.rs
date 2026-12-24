@@ -9,7 +9,7 @@ use achart_draw::theme::Theme;
 use achart_host::manifest::{Orders, Permission};
 use achart_view::ControlId;
 
-use super::describe::{PermissionText, describe, describe_host};
+use super::describe::{PermissionText, describe, describe_host, explanations};
 use super::layout::{ButtonKind, Panel, Screen, Tone, scroll_by};
 use super::mark::TrustMark;
 use crate::LogicalSize;
@@ -558,8 +558,13 @@ impl PermissionPrompt {
                 &label,
                 choice_words(item.choice),
             );
-            for detail in &item.text.details {
-                panel.detail(detail);
+            let explained = explanations(&item.permission);
+            for (index, detail) in item.text.details.iter().enumerate() {
+                if index < explained {
+                    panel.detail(detail);
+                } else {
+                    panel.name_detail(detail);
+                }
             }
             if item.permission == Permission::UserHosts {
                 self.draw_user_hosts(&mut panel);
@@ -614,7 +619,7 @@ impl PermissionPrompt {
             panel.detail("You haven't named any servers yet.");
         }
         for host in &self.user_hosts {
-            panel.detail(&describe_host(host));
+            panel.name_detail(&describe_host(host));
         }
     }
 

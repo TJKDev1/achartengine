@@ -273,6 +273,8 @@ impl core::panic::unwind_safe::UnwindSafe for achart_ui::RowHeight
 pub enum achart_ui::TextStyle
 pub achart_ui::TextStyle::Body
 pub achart_ui::TextStyle::Bullet(achart_draw::theme::tokens::ColorToken)
+pub achart_ui::TextStyle::Code
+pub achart_ui::TextStyle::DangerTag
 pub achart_ui::TextStyle::GroupLabel
 pub achart_ui::TextStyle::Heading
 pub achart_ui::TextStyle::Label
@@ -283,6 +285,7 @@ pub achart_ui::TextStyle::SmallStrong
 pub achart_ui::TextStyle::Strong
 pub achart_ui::TextStyle::StrongTag
 pub achart_ui::TextStyle::Tag
+pub achart_ui::TextStyle::Title
 pub achart_ui::TextStyle::Warning
 impl core::clone::Clone for achart_ui::TextStyle
 pub fn achart_ui::TextStyle::clone(&self) -> Self

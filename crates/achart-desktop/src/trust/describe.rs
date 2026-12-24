@@ -64,6 +64,56 @@ pub fn describe(permission: &Permission) -> PermissionText {
     }
 }
 
+/// `permission` as a plugin's page shows it: what the plugin may do, and the servers, keys or
+/// topics it covers, without the explanations the user decides by in a prompt.
+pub(super) fn describe_briefly(permission: &Permission) -> PermissionText {
+    let mut text = describe(permission);
+    match permission {
+        Permission::Net(hosts) => {
+            text.details = hosts.iter().map(|host| brief_host(host)).collect();
+        }
+        Permission::Storage
+        | Permission::Secrets(_)
+        | Permission::Orders(_)
+        | Permission::ReadGraph
+        | Permission::Notify
+        | Permission::Clipboard
+        | Permission::FilesPick
+        | Permission::Bus { .. }
+        | Permission::UserHosts => {
+            let explained = explanations(permission).min(text.details.len());
+            text.details.drain(..explained);
+        }
+    }
+    text
+}
+
+/// How many of the details [`describe`] gives for `permission` explain it. The ones after them
+/// have the names of servers, keys or topics.
+pub(super) const fn explanations(permission: &Permission) -> usize {
+    match permission {
+        Permission::Net(_) | Permission::Secrets(_) => 1,
+        Permission::Bus { .. } => 0,
+        Permission::Storage
+        | Permission::Orders(_)
+        | Permission::ReadGraph
+        | Permission::Notify
+        | Permission::Clipboard
+        | Permission::FilesPick
+        | Permission::UserHosts => usize::MAX,
+    }
+}
+
+/// `host` as the manifest has it, with its port if it names one, and whether it is this computer.
+fn brief_host(host: &str) -> String {
+    let (name, _) = split_port(host);
+    if is_this_computer(name) {
+        format!("{host} (this computer)")
+    } else {
+        host.to_owned()
+    }
+}
+
 /// What a `net` host means: its name, the port if it isn't the scheme's default, and whether
 /// it is this computer, where plain HTTP is allowed (ADR 0022).
 #[must_use]

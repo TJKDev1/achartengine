@@ -10,9 +10,9 @@ use achart_draw::theme::{ColorToken, Mode, Theme};
 use achart_draw::{Color, Command, Oklch, Point};
 use achart_host::manifest::{Orders, Permission};
 use achart_host::{Dependent, Needed, VersionRange};
-use achart_view::ControlId;
+use achart_view::{ControlId, Shape, Target};
 
-use super::super::describe::describe;
+use super::super::describe::describe_briefly;
 use super::super::layout::tests::{
     all_tokens, assert_draws_trust_mark, center_of, measure, on_panel, outside_the_column, texts,
 };
@@ -36,7 +36,11 @@ fn window() -> LogicalSize<u32> {
     LogicalSize::new(800, 900)
 }
 
-fn listed(manifest: &[u8], approved: Option<Vec<Permission>>, asked: Option<&[u8]>) -> Listed {
+pub(super) fn listed(
+    manifest: &[u8],
+    approved: Option<Vec<Permission>>,
+    asked: Option<&[u8]>,
+) -> Listed {
     let file = plugin(manifest);
     let asked = asked.map_or_else(
         || file.manifest().permissions.clone(),
@@ -117,6 +121,9 @@ fn each_row_shows_what_the_plugin_may_do() {
         RowState::Ready {
             name: "test.plain".into(),
             version: "1.0.0".into(),
+            author: None,
+            summary: None,
+            network: false,
             granted: Vec::new(),
             newly_asked: Vec::new(),
             decided: true,
@@ -129,13 +136,16 @@ fn each_row_shows_what_the_plugin_may_do() {
         RowState::Ready {
             name: "test.feed".into(),
             version: "1.1.0".into(),
+            author: None,
+            summary: None,
+            network: false,
             granted: vec![
-                describe(&Permission::Storage),
-                describe(&Permission::Orders(Orders::Paper)),
+                describe_briefly(&Permission::Storage),
+                describe_briefly(&Permission::Orders(Orders::Paper)),
             ],
             newly_asked: vec![
-                describe(&Permission::Net(vec!["stream.example.com:8443".into()])),
-                describe(&Permission::Orders(Orders::Live)),
+                describe_briefly(&Permission::Net(vec!["stream.example.com:8443".into()])),
+                describe_briefly(&Permission::Orders(Orders::Live)),
             ],
             decided: true,
             paper_only: true,
@@ -186,8 +196,8 @@ fn live_asked_and_live_granted_is_not_paper_only() {
 #[cfg(target_pointer_width = "64")]
 #[test]
 fn an_overflowing_row_still_has_two_ids() {
-    let (review, remove) = row_ids(usize::MAX);
-    assert_ne!(review, remove);
+    let (open, remove) = row_ids(usize::MAX);
+    assert_ne!(open, remove);
     assert_eq!(remove, ControlId(u64::MAX));
 }
 
@@ -195,26 +205,28 @@ fn an_overflowing_row_still_has_two_ids() {
 fn the_list_draws_each_row() {
     let manager = four_rows();
     let screen = manager.draw(&Theme::default(), window(), measure());
-    let shown = texts(&screen);
-    assert!(shown.contains(&"1.1.0 · paper only"), "{shown:?}");
-    assert!(shown.contains(&"test.plain"), "{shown:?}");
-    assert!(
-        shown.contains(&"Asks for more since you approved it. Review it to decide:"),
-        "{shown:?}"
-    );
-    assert!(
-        shown.contains(&"Doesn't load: no plugin `test.broken` is installed"),
-        "{shown:?}"
+    assert_eq!(
+        texts(&screen),
+        [
+            "Plugins",
+            "Install…",
+            "test.plain",
+            "Remove",
+            "test.feed",
+            "Asks for more",
+            "Paper only",
+            "Remove",
+            "test.trader",
+            "Paper only",
+            "Remove",
+            "test.broken",
+            "Doesn't load",
+            "Remove",
+            "4 installed",
+        ],
+        "a line for each, whose page says the rest"
     );
     assert!(all_tokens(&screen), "every colour is a token");
-    let (review, _) = row_ids(3);
-    assert!(
-        !screen
-            .controls
-            .iter()
-            .any(|shape| shape.target == achart_view::Target::Control(review)),
-        "an unreadable plugin can't be reviewed"
-    );
 }
 
 #[test]
@@ -229,14 +241,8 @@ fn a_plugin_never_decided_on_says_so() {
     );
     let screen = manager.draw(&Theme::default(), window(), measure());
     let shown = texts(&screen);
-    assert!(
-        shown.contains(&"You haven't decided what it may do. Review it to decide:"),
-        "{shown:?}"
-    );
-    assert!(
-        !shown.contains(&"Asks for more since you approved it. Review it to decide:"),
-        "{shown:?}"
-    );
+    assert!(shown.contains(&"Not reviewed"), "{shown:?}");
+    assert!(!shown.contains(&"Asks for more"), "{shown:?}");
 }
 
 #[test]
@@ -298,11 +304,8 @@ fn bundled_plugins_are_listed_apart_from_installed_ones() {
             "Installed",
             "1",
             "test.plain",
-            "1.0.0",
-            "Review permissions",
             "Remove",
-            "No permissions",
-            "2 built in",
+            "2 built in · 1 installed",
             "Restore defaults",
         ],
         "the screen"
@@ -343,40 +346,32 @@ fn installed_group_says_none_when_only_bundled() {
 fn bundled_rows_leave_the_installed_buttons_in_place() {
     let mut manager = PluginManager::new(&[listed(&encoded!(PLAIN), Some(Vec::new()), None)])
         .with_bundled(vec![bundled("app.candles", &[], true)]);
-    let (review, remove) = row_ids(0);
-    assert_eq!(
-        click(&mut manager, review),
-        request(ManagerRequest::Review("test.plain".into())),
-        "review"
-    );
+    let (open, remove) = row_ids(0);
     assert_eq!(
         click(&mut manager, remove),
         request(ManagerRequest::Remove("test.plain".into())),
         "remove"
     );
+    assert_eq!(click(&mut manager, open).request, None);
+    assert_eq!(manager.shown_plugin(), Some("test.plain"), "its page");
 }
 
 #[test]
-fn buttons_ask_the_app_to_review_remove_or_close() {
+fn buttons_ask_the_app_to_remove_or_close() {
     let mut manager = PluginManager::new(&[
         listed(&encoded!(PLAIN), Some(Vec::new()), None),
         listed(&encoded!(TRADER), None, None),
     ]);
-    let (review, remove) = row_ids(1);
-    assert_eq!(
-        click(&mut manager, review),
-        request(ManagerRequest::Review("test.trader".into())),
-        "review"
-    );
+    let (_, remove) = row_ids(1);
     assert_eq!(
         click(&mut manager, remove),
         request(ManagerRequest::Remove("test.trader".into())),
         "remove"
     );
-    let (review, _) = row_ids(0);
+    let (_, first) = row_ids(0);
     assert_eq!(
-        click(&mut manager, review),
-        request(ManagerRequest::Review("test.plain".into())),
+        click(&mut manager, first),
+        request(ManagerRequest::Remove("test.plain".into())),
         "the first row"
     );
     assert_eq!(
@@ -471,7 +466,7 @@ fn escape_closes_the_list_and_goes_back_from_asking() {
 #[test]
 fn a_long_list_scrolls() {
     let theme = Theme::default();
-    let small = LogicalSize::new(500, 300);
+    let small = LogicalSize::new(500, 200);
     let rows = vec![
         listed(&encoded!(PLAIN), Some(Vec::new()), None),
         listed(&encoded!(FEED_1), Some(Vec::new()), None),
@@ -605,8 +600,8 @@ fn trust_mark_draws_on_list_and_removal_confirmation_in_light_and_dark_themes() 
 fn trust_mark_on_manager_stays_pinned_while_scrolling_and_keeps_buttons_clickable() {
     let theme = Theme::new(Mode::Dark);
     let mark = TrustMark::new("▲", Color::rgb(0x38, 0x82, 0xf6)).unwrap();
-    let small = LogicalSize::new(500, 300);
-    let mut rows: Vec<Listed> = (0..5)
+    let small = LogicalSize::new(500, 200);
+    let mut rows: Vec<Listed> = (0..15)
         .map(|_| listed(&encoded!(FEED_1), Some(Vec::new()), None))
         .collect();
     rows.push(listed(&encoded!(PLAIN), Some(Vec::new()), None));
@@ -629,13 +624,7 @@ fn trust_mark_on_manager_stays_pinned_while_scrolling_and_keeps_buttons_clickabl
         [],
         "scrolled manager stays inside column"
     );
-    let (last_review, last_remove) = row_ids(5);
-    let review_point = center_of(&bottom, last_review);
-    assert_eq!(
-        manager.input(&press(review_point), later(), &theme, small, measure()),
-        request(ManagerRequest::Review("test.plain".into())),
-        "scrolled row review button hits accurately with pinned trust mark"
-    );
+    let (last_open, last_remove) = row_ids(15);
     let remove_point = center_of(&bottom, last_remove);
     assert_eq!(
         manager.input(&press(remove_point), later(), &theme, small, measure()),
@@ -653,6 +642,9 @@ fn trust_mark_on_manager_stays_pinned_while_scrolling_and_keeps_buttons_clickabl
         request(ManagerRequest::Close),
         "close clicked with mark on scrolled manager"
     );
+    let name = press(center_of(&bottom, last_open));
+    let _opened = manager.input(&name, later(), &theme, small, measure());
+    assert_eq!(manager.shown_plugin(), Some("test.plain"), "its page");
 }
 
 #[test]
@@ -661,12 +653,7 @@ fn trust_mark_on_manager_keeps_unscrolled_buttons_clickable_and_handles_tiny_win
     let mark = TrustMark::new("▲", Color::rgb(0x38, 0x82, 0xf6)).unwrap();
     let mut clickable = PluginManager::new(&[listed(&encoded!(PLAIN), Some(Vec::new()), None)])
         .with_trust_mark(Some(mark.clone()));
-    let (review, remove) = row_ids(0);
-    assert_eq!(
-        click(&mut clickable, review),
-        request(ManagerRequest::Review("test.plain".into())),
-        "review clicked with mark"
-    );
+    let (open, remove) = row_ids(0);
     assert_eq!(
         click(&mut clickable, remove),
         request(ManagerRequest::Remove("test.plain".into())),
@@ -677,6 +664,8 @@ fn trust_mark_on_manager_keeps_unscrolled_buttons_clickable_and_handles_tiny_win
         request(ManagerRequest::Close),
         "close clicked with mark"
     );
+    let _opened = click(&mut clickable, open);
+    assert_eq!(clickable.shown_plugin(), Some("test.plain"), "its page");
 
     let tiny = PluginManager::new(&[]).with_trust_mark(Some(mark)).draw(
         &theme,
@@ -764,27 +753,15 @@ fn an_installed_plugin_shows_its_display_name_and_always_its_id() {
         let manager = PluginManager::new(&[listed(manifest, Some(Vec::new()), None)]);
         let screen = manager.draw(&Theme::default(), window(), measure());
         let words = texts(&screen).into_iter().map(String::from);
-        words.skip(2).take(5).collect()
+        words.skip(2).collect()
     };
     assert_eq!(
         shown(&encoded!(NAMED)),
-        [
-            "Candles",
-            "1.0.0",
-            "Review permissions",
-            "Remove",
-            "test.plain"
-        ]
+        ["Candles", "test.plain", "Remove", "1 installed"]
     );
     assert_eq!(
         shown(&encoded!(PLAIN)),
-        [
-            "test.plain",
-            "1.0.0",
-            "Review permissions",
-            "Remove",
-            "No permissions"
-        ],
+        ["test.plain", "Remove", "1 installed"],
         "the id once when it is the name"
     );
 }
@@ -794,10 +771,11 @@ fn an_installed_rows_remove_is_quiet_until_the_pointer_is_over_the_row() {
     let theme = Theme::default();
     let mut manager = four_rows();
     let plain = manager.draw(&theme, window(), measure());
-    let (review, remove) = row_ids(1);
+    let (open, remove) = row_ids(1);
     let muted = |screen: &super::Screen| {
         let muted = on_panel(ColorToken::TextMuted);
-        let labels = screen.commands.iter().filter_map(|command| {
+        let commands = achart_chart::testing::leaves(&screen.commands).into_iter();
+        let labels = commands.filter_map(|command| {
             let Command::Text { content, color, .. } = command else {
                 return None;
             };
@@ -808,7 +786,7 @@ fn an_installed_rows_remove_is_quiet_until_the_pointer_is_over_the_row() {
     assert_eq!(muted(&plain), [true; 4]);
     let over = Input::Pointer(PointerEvent {
         action: PointerAction::Moved,
-        point: center_of(&plain, review),
+        point: center_of(&plain, open),
         modifiers: Modifiers::default(),
     });
     assert!(
@@ -819,6 +797,45 @@ fn an_installed_rows_remove_is_quiet_until_the_pointer_is_over_the_row() {
     let hovered = manager.draw(&theme, window(), measure());
     assert_eq!(muted(&hovered), [true, false, true, true]);
     assert_eq!(center_of(&hovered, remove), center_of(&plain, remove));
+}
+
+#[test]
+fn the_marked_row_is_the_one_a_click_acts_on() {
+    let rows = ["app.candles", "app.line"].map(|id| bundled(id, &[], false));
+    let manager = four_rows().with_bundled(rows.into());
+    for width in [800, 330] {
+        let size = LogicalSize::new(width, 900);
+        let screen = manager.draw(&Theme::default(), size, measure());
+        assert_eq!(screen.items.len(), 6, "{width}");
+        for pair in screen.items.windows(2) {
+            let (above, below) = (pair[0].1, pair[1].1);
+            assert!(
+                above.y + above.height <= below.y + 0.01,
+                "{width}: {above:?} {below:?}"
+            );
+        }
+        for control in &screen.controls {
+            let (Shape::Rect(rect), Target::Control(id)) = (control.shape, control.target) else {
+                panic!("{control:?}");
+            };
+            if !screen.items.iter().any(|&(item, _)| item == id) {
+                continue;
+            }
+            for y in [rect.y + 0.1, rect.y + rect.height - 0.1] {
+                let point = Point::new(rect.x + 1.0, y);
+                assert_eq!(screen.control_at(point), Some(id), "{width}");
+                assert_eq!(screen.item_at(point), Some(id), "{width}: its own row");
+            }
+        }
+        if width == 800 {
+            let height = |index: usize| screen.items[index].1.height;
+            // The first of the installed ones asks for nothing, so it is on one line.
+            assert!(
+                (height(0) - height(2)).abs() < 0.01,
+                "as tall as a built-in"
+            );
+        }
+    }
 }
 
 #[test]

@@ -1048,3 +1048,46 @@ fn a_partial_grant_doesnt_check_the_whole_list() {
         Choice::Allow
     );
 }
+
+#[test]
+fn a_long_server_name_hangs_and_its_explanation_wraps() {
+    /// The left edge of each text of `commands`.
+    fn placed(commands: &[Command], dx: f32, found: &mut Vec<(String, f32)>) {
+        for command in commands {
+            if let Command::Text {
+                content, origin, ..
+            } = command
+            {
+                found.push((content.clone(), origin.x + dx));
+            } else if let Command::Clip {
+                offset, commands, ..
+            } = command
+            {
+                placed(commands, dx + offset.x, found);
+            }
+        }
+    }
+    const LONG: StaticManifest = StaticManifest {
+        permissions: &[StaticPermission::Net(&[
+            "market-data-gateway.eu-central-region.exchange.example.com",
+        ])],
+        ..PLAIN
+    };
+    let prompt = fresh(&encoded!(LONG));
+    let screen = prompt.draw(&Theme::default(), LogicalSize::new(360, 900), measure());
+    let mut lines = Vec::new();
+    placed(&screen.commands, 0.0, &mut lines);
+    let after = |start: &str| {
+        let first = lines.iter().position(|(line, _)| line.starts_with(start));
+        let [(_, first), (next, second), ..] = &lines[first.expect(start)..] else {
+            panic!("two lines: {lines:?}");
+        };
+        (next.as_str(), second - first)
+    };
+    let (next, further_in) = after("It can send");
+    assert!(!next.starts_with("market"), "it takes two lines");
+    assert!(further_in.abs() < 0.01, "{further_in}");
+    let (next, further_in) = after("market-data-gateway");
+    assert!(next.starts_with('.'), "{next} goes on before a dot");
+    assert!(further_in > 1.0, "{further_in}");
+}

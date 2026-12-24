@@ -4,44 +4,48 @@ polyline Divider (14.00 85.00) (14.61 81.94) (16.34 79.34) (18.94 77.61) (22.00 
 clip [16.00 115.00 258.00 280.00] by (0.00 0.00)
   fill Hover [16.00 214.00 258.00 67.00]
   fill Accent [16.00 214.00 5.00 67.00]
-text "Plugins" (30.00 99.00) Text Pixels(12.0) Token(Strong)
-text "Install…" (180.00 99.00) TextMuted Pixels(11.0) Token(Text)
+text "Plugins" (30.00 99.00) Text Pixels(12.0) Ui Token(Strong)
+text "Install…" (180.00 99.00) TextMuted Pixels(11.0) Ui Token(Text)
 polyline TextMuted (250.20 91.20) (258.80 99.80)
 polyline TextMuted (258.80 91.20) (250.20 99.80)
-text "Built in" (30.00 134.00) TextMuted Pixels(11.0) Token(Strong)
-text "Candles" (56.00 161.50) Text Pixels(12.0) Token(Label)
-text "Remove" (223.00 161.50) TextMuted Pixels(11.0) Token(Text)
-text "Series · 4 charts" (56.00 186.50) TextMuted Pixels(11.0) Token(Text)
-text "Required" (221.00 186.50) Text Pixels(9.0) Token(Text)
+text "Built in" (30.00 134.00) TextMuted Pixels(11.0) Ui Token(Strong)
+text "Candles" (56.00 161.50) Text Pixels(12.0) Ui Token(Label)
+text "Remove" (191.00 161.50) TextMuted Pixels(11.0) Ui Token(Text)
+polyline TextMuted (252.50 154.00) (256.50 158.00) (252.50 162.00)
+text "Series · 4 charts" (56.00 186.50) TextMuted Pixels(11.0) Ui Token(Text)
+text "Required" (221.00 186.50) Text Pixels(9.0) Ui Token(Text)
 polyline TextMuted (213.00 183.50) (213.00 183.50) (213.53 180.82) (215.05 178.55) (217.32 177.03) (220.00 176.50) (258.00 176.50) (260.68 177.03) (262.95 178.55) (264.47 180.82) (265.00 183.50) (265.00 183.50) (264.47 186.18) (262.95 188.45) (260.68 189.97) (258.00 190.50) (220.00 190.50) (217.32 189.97) (215.05 188.45) (213.53 186.18) (213.00 183.50) (213.00 183.50)
 polyline TextMuted (31.20 161.30) (35.50 157.00) (38.50 160.00) (43.80 154.70)
-text "Draws prices as candlesticks" (56.00 205.00) TextMuted Pixels(11.0) Token(Text)
-text "Kraken" (56.00 227.50) Text Pixels(12.0) Token(Label)
-text "Series · 2 charts" (102.00 227.50) TextMuted Pixels(11.0) Token(Text)
-text "Bars leave all 4 charts" (56.00 245.50) TextMuted Pixels(11.0) Token(Text)
-text "Cancel" (160.00 268.50) TextMuted Pixels(11.0) Token(Text)
+text "Draws prices as candlesticks" (56.00 205.00) TextMuted Pixels(11.0) Ui Token(Text)
+text "Kraken" (56.00 227.50) Text Pixels(12.0) Ui Token(Label)
+text "Series · 2 charts" (102.00 227.50) TextMuted Pixels(11.0) Ui Token(Text)
+text "Bars leave all 4 charts" (56.00 245.50) TextMuted Pixels(11.0) Ui Token(Text)
+text "Cancel" (160.00 268.50) TextMuted Pixels(11.0) Ui Token(Text)
 triangles Accent 20 [213.00 254.50 53.00 22.00] from (239.50 265.50)
-text "Remove" (223.00 268.50) OnAccent Pixels(11.0) Token(Label)
-text "Line" (56.00 299.50) TextMuted Pixels(12.0) Token(Text)
-polyline Border (209.00 296.50) (209.00 287.50) (209.08 287.12) (209.29 286.79) (209.62 286.58) (210.00 286.50) (264.00 286.50) (264.38 286.58) (264.71 286.79) (264.92 287.12) (265.00 287.50) (265.00 305.50) (264.92 305.88) (264.71 306.21) (264.38 306.42) (264.00 306.50) (210.00 306.50) (209.62 306.42) (209.29 306.21) (209.08 305.88) (209.00 305.50) (209.00 296.50)
-text "Restore" (217.50 299.50) Text Pixels(11.0) Token(Text)
-text "Removed · was not used" (56.00 322.50) TextMuted Pixels(11.0) Token(Text)
-text "Installed" (30.00 349.00) TextMuted Pixels(11.0) Token(Strong)
-text "No plugins installed" (56.00 376.50) TextMuted Pixels(11.0) Token(Text)
+text "Remove" (223.00 268.50) OnAccent Pixels(11.0) Ui Token(Label)
+text "Line" (56.00 299.50) TextMuted Pixels(12.0) Ui Token(Text)
+polyline Border (177.00 296.50) (177.00 287.50) (177.08 287.12) (177.29 286.79) (177.62 286.58) (178.00 286.50) (232.00 286.50) (232.38 286.58) (232.71 286.79) (232.92 287.12) (233.00 287.50) (233.00 305.50) (232.92 305.88) (232.71 306.21) (232.38 306.42) (232.00 306.50) (178.00 306.50) (177.62 306.42) (177.29 306.21) (177.08 305.88) (177.00 305.50) (177.00 296.50)
+text "Restore" (185.50 299.50) Text Pixels(11.0) Ui Token(Text)
+polyline TextMuted (252.50 292.00) (256.50 296.00) (252.50 300.00)
+text "Removed · was not used" (56.00 322.50) TextMuted Pixels(11.0) Ui Token(Text)
+text "Installed" (30.00 349.00) TextMuted Pixels(11.0) Ui Token(Strong)
+text "No plugins installed" (56.00 376.50) TextMuted Pixels(11.0) Ui Token(Text)
 polyline Border (203.00 373.50) (203.00 364.50) (203.08 364.12) (203.29 363.79) (203.62 363.58) (204.00 363.50) (264.00 363.50) (264.38 363.58) (264.71 363.79) (264.92 364.12) (265.00 364.50) (265.00 382.50) (264.92 382.88) (264.71 383.21) (264.38 383.42) (264.00 383.50) (204.00 383.50) (203.62 383.42) (203.29 383.21) (203.08 382.88) (203.00 382.50) (203.00 373.50)
-text "Install…" (212.00 376.50) Text Pixels(11.0) Token(Text)
-text "3 built in" (30.00 415.50) TextMuted Pixels(11.0) Token(Text)
-text "Restore defaults" (178.00 415.50) Text Pixels(11.0) Token(Text)
+text "Install…" (212.00 376.50) Text Pixels(11.0) Ui Token(Text)
+text "3 built in" (30.00 415.50) TextMuted Pixels(11.0) Ui Token(Text)
+text "Restore defaults" (178.00 415.50) Text Pixels(11.0) Ui Token(Text)
 line Text (178.00 417.15)-(266.00 417.15)
 fill Divider [14.00 113.00 262.00 2.00] [14.00 395.00 262.00 2.00]
 control 8 [170.00 85.00 64.00 22.00]
 control 2 [244.00 85.00 22.00 22.00]
 control 8589934592 [56.00 147.50 42.00 22.00]
-control 4294967296 [213.00 147.50 53.00 22.00]
+control 4294967296 [181.00 147.50 53.00 22.00]
+control 8589934592 [244.00 147.50 22.00 22.00]
 control 5 [150.00 254.50 53.00 22.00]
 control 6 [213.00 254.50 53.00 22.00]
 control 8589934594 [56.00 285.50 24.00 22.00]
-control 4294967298 [207.50 285.50 58.50 22.00]
+control 4294967298 [175.50 285.50 58.50 22.00]
+control 8589934594 [244.00 285.50 22.00 22.00]
 control 9 [202.00 362.50 64.00 22.00]
 control 3 [178.00 401.50 88.00 22.00]
 item 4294967296 [14.00 143.00 262.00 69.50]
