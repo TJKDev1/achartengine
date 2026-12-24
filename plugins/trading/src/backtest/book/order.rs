@@ -127,7 +127,8 @@ impl WorkingOrder {
         // order filled, only the last can be at or after the row's.
         let since = old.filled.filter(|&(at, _)| at >= self.name.time);
         let left = self.quantity - since.map_or(0.0, |(_, filled)| filled);
-        if old.side != self.side || left * self.quantity <= 0.0 {
+        let turned = Side::of(left) != Some(self.side);
+        if old.side != self.side || turned || is_dust(left.abs(), self.quantity.abs()) {
             return None;
         }
         self.quantity = left;

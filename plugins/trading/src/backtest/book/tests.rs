@@ -148,9 +148,14 @@ fn a_replacement_takes_off_what_filled_since_its_time() {
         assert_eq!(open, [(6, left)], "{case}");
         assert_eq!(rows, [(9, 1, 0.0, 0.0)], "{case}: the old one ended");
     }
-    for quantity in [3.0, 2.0] {
-        let (open, rows) = replaced(&[(6, 3.0)], quantity);
-        assert_eq!(open, [(1, 7.0)], "nothing is left, so the old one stays");
+    // 0.1 and 0.2 leave a little of 0.3, which is nothing too.
+    for (fills, quantity, stays) in [
+        (vec![(6, 3.0)], 3.0, 7.0),
+        (vec![(6, 3.0)], 2.0, 7.0),
+        (vec![(6, 0.1), (6, 0.2)], 0.3, 10.0 - 0.1 - 0.2),
+    ] {
+        let (open, rows) = replaced(&fills, quantity);
+        assert_eq!(open, [(1, stays)], "nothing is left, so the old one stays");
         assert_eq!(rows, [(9, 6, 0.0, 0.0)], "and the row is refused");
     }
 }
