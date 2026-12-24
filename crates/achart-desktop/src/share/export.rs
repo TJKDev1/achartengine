@@ -9,7 +9,7 @@ use achart_abi::services::{Version, VersionRange};
 use achart_abi::{Settings, SettingsCodec};
 use achart_core::{ChartId, Edge, NodeId};
 use achart_draw::theme::{About, ThemeFile};
-use achart_host::{LayerValues, PresetId};
+use achart_host::{HAND_ORDERS_KIND, LayerValues, PresetId};
 use achart_workspace::share::{
     DefaultsShare, PluginDefaults, PluginNeed, PresetShare, ShareBody, ShareFile, ShareHeader,
     ShareKind, StudyInput, StudyNode, StudySetShare,
@@ -257,7 +257,9 @@ fn validate_export_nodes(
         if !names.insert(name.clone()) {
             return Err(ShareExportError::DuplicateName(name.clone()));
         }
-        if host.graph().description(*node_id).is_none() {
+        // The host's own node for orders by hand belongs to one broker here (ADR 0105).
+        let description = host.graph().description(*node_id);
+        if description.is_none_or(|description| description.kind == HAND_ORDERS_KIND) {
             return Err(ShareExportError::NoSuchNode(*node_id));
         }
         if by_id.insert(*node_id, name.clone()).is_some() {

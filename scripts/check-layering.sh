@@ -90,6 +90,7 @@ declare -A allowed=(
   # many symbols outside the graph, and a panel that lists the rows an app hands it.
   [achart-test-plugin-bar-replay]="achart-transforms achart-sdk"
   [achart-test-plugin-catalog]="achart-sdk"
+  [achart-test-plugin-broker]="achart-sdk"
   [achart-test-plugin-counter]="achart-sdk"
   [achart-test-plugin-counter-next]="achart-sdk"
   [achart-test-plugin-dock]="achart-sdk"
@@ -178,6 +179,7 @@ declare -A forbidden=(
   [achart-test-plugin-catalog]="$engine_forbidden"
   [achart-test-plugin-quote-list]="$engine_forbidden"
   [achart-test-plugin-quotes]="$engine_forbidden"
+  [achart-test-plugin-broker]="$engine_forbidden"
   [achart-test-plugin-counter]="$engine_forbidden"
   [achart-test-plugin-counter-next]="$engine_forbidden"
   [achart-test-plugin-dock]="$engine_forbidden"

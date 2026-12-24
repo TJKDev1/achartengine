@@ -86,6 +86,7 @@ pub use achart_abi::ConnectionState;
 /// What a panel asks the pointer to show, and where its focused text field is, which
 /// [`Windows::cursor`] and [`Windows::text_area`] give (ADR 0063).
 pub use achart_abi::panel::{Cursor, TextArea};
+pub use achart_host::NewOrder;
 /// The plugin runtime and its module cache, which an app sets up and passes to
 /// [`Host::with_runtime`] (ADR 0071).
 pub use achart_host_wasmtime::{CacheError, MODULE_CACHE_BYTES, ModuleCompiler, WasmtimeRuntime};
@@ -123,8 +124,9 @@ pub use grants_file::{Approval, DamagedGrants, MAX_HOST_LEN, valid_host};
 pub use host::{
     AddToChart, AddToChartError, AddedToChart, AppState, AppStateError, CHART_TYPE_COMMAND,
     CatalogFailed, CatalogRestart, ChartReset, ChartTypeError, CommandRun, DefaultsError,
-    EntryError, EntryRef, FUEL_PER_REQUEST, FormWithoutNode, Host, Kept, LayerTarget, LoadUpgrade,
-    MAX_LOADED_ROWS, MEMORY_BYTES, MissingPlugin, Narrower, NotRestarted, OpenEntry, OpenedEntry,
+    EntryError, EntryRef, FUEL_PER_REQUEST, FormWithoutNode, HandOrder, HandOrderError,
+    HandOrderState, HandRequest, Host, Kept, LayerTarget, LoadUpgrade, MAX_LOADED_ROWS,
+    MEMORY_BYTES, MissingPlugin, Narrower, NotRestarted, OpenEntry, OpenedEntry, OrderName,
     PaletteProvider, PaletteProviderFailed, PaletteReview, PaneChoice, PanelDataError, PluginForm,
     PluginLoaded, PreferencesUndoError, QuoteState, QuotesStatus, Regranted, ReloadRefused,
     Reloaded, ReviewOutcome, SERIES_COMMAND, SeriesCommandError, StackError, Subject, TargetScope,

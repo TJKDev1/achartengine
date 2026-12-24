@@ -164,6 +164,7 @@ dependencies = [
  "achart-draw",
  "achart-series",
  "achart-tools",
+ "achart-trading",
  "achart-view",
  "hmac",
  "sha2 0.11.3",
@@ -345,6 +346,13 @@ version = "0.0.0"
 dependencies = [
  "achart-sdk",
  "achart-transforms",
+]
+
+[[package]]
+name = "achart-test-plugin-broker"
+version = "0.0.0"
+dependencies = [
+ "achart-sdk",
 ]
 
 [[package]]
