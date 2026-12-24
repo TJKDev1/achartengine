@@ -904,6 +904,7 @@ fn the_charts_fill_the_room_the_dock_leaves_and_the_panels_split_it() {
                 area: rect(0.0, 50.0, 560.0, 580.0),
                 chart: None,
                 legend: None,
+                header_width: None,
             },
             Item::Panel {
                 node: 7,

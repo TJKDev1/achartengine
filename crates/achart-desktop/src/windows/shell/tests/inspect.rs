@@ -239,6 +239,7 @@ fn the_charts_lie_where_the_first_item_that_shows_them_is() {
         area: content,
         chart: None,
         legend: None,
+        header_width: None,
     };
     let over_charts = rect(100.0, 100.0, 50.0, 50.0);
     let viewed = ShellViewed {

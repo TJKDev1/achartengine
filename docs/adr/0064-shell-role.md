@@ -1,6 +1,6 @@
 # 0064: A shell arranges each window, and the host keeps the content and the trust marks
 
-- Status: accepted, amended by [ADR 0098](0098-nodes-own-nodes.md) (the app hears of panels that open and close), #306 (the layouts of the messages and calls, which events act, and what the host and app refuse), [ADR 0074](0074-developer-control-channel.md) (the title bar shows a `Dev` mark while the developer control channel is open, and no shell host call acts during a command the channel runs), [ADR 0075](0075-command-palette.md) (the host draws the command palette, and the shell opens it with call 33), #593 (a Charts item says where the charts' legends start), [ADR 0078](0078-toggle-command-state.md) (Installed says whether each toggle is on), [ADR 0065](0065-series-plugins.md)'s amendment for #688 (call 36 sets a chart's type), #684 to #689 (what the shell's chrome needs from the host: chord labels, the tool plugins and the active tool, the time zone, the readout's parts, and each chart's source with its connection state, which a source reports with host call 38) and #722 (the readout's change is since the previous session's close or a day before, and says which), #736 (call 39 selects or clears a drawing tool), [ADR 0102](0102-quotes-from-a-source.md) (a source's quotes instance reports its connection with host call 38 too), #843 (a late View is logged, and only a hung one fails the shell) and #1050 (Set timeframe loads the chart's source, and View lists the timeframes the source offers)
+- Status: accepted, amended by [ADR 0098](0098-nodes-own-nodes.md) (the app hears of panels that open and close), #306 (the layouts of the messages and calls, which events act, and what the host and app refuse), [ADR 0074](0074-developer-control-channel.md) (the title bar shows a `Dev` mark while the developer control channel is open, and no shell host call acts during a command the channel runs), [ADR 0075](0075-command-palette.md) (the host draws the command palette, and the shell opens it with call 33), #593 (a Charts item says where the charts' legends start), [ADR 0078](0078-toggle-command-state.md) (Installed says whether each toggle is on), [ADR 0065](0065-series-plugins.md)'s amendment for #688 (call 36 sets a chart's type), #684 to #689 (what the shell's chrome needs from the host: chord labels, the tool plugins and the active tool, the time zone, the readout's parts, and each chart's source with its connection state, which a source reports with host call 38) and #722 (the readout's change is since the previous session's close or a day before, and says which), #736 (call 39 selects or clears a drawing tool), [ADR 0102](0102-quotes-from-a-source.md) (a source's quotes instance reports its connection with host call 38 too), #843 (a late View is logged, and only a hung one fails the shell), #1050 (Set timeframe loads the chart's source, and View lists the timeframes the source offers) and #968 (a Charts item gives the width of the shell's header)
 - Date: 2026-12-12
 - Issue: #269
 - Depends on: #267 ([ADR 0062](0062-layered-settings-presets-and-sharing.md), PR #312)
@@ -176,7 +176,7 @@ is the window's items in the order they're drawn, later on top:
 | Item | What it is |
 |------|------------|
 | Shell drawing | draw commands on a surface step, and the regions where the shell takes input |
-| Charts | an area showing the whole chart layout, or one chart of it alone, and where their legends start (#593) |
+| Charts | an area showing the whole chart layout, or one chart of it alone, where their legends start (#593), and the width of the header above them (#968) |
 | Panel | a panel's node, its area and its surface step |
 
 The host draws the items in order, each inside a clip to its area (#290), and a panel's popover
@@ -493,182 +493,30 @@ the corner.
 - **It stays in ABI 11.** The shell role's messages may change until the ABI is published (DESIGN
   §6.5), and only shells send Charts items.
 
-## Amendment: what the shell's chrome needs from the host (#684 to #689)
+## Amendment: the width of the shell's header (#968)
 
-AChart's shell (achart-app PR #92) draws a top bar, a rail of drawing tools, a price header and
-a status bar. It needs a label for each chord, the list of tool plugins, the time zone, the
-readout's change apart from its value, and each chart's source with its connection state. The
-messages carried none of them. The host now
-sends each, formatted, so no shell formats a chord, a number or an offset, or guesses a tool
-from its id.
+The header is what a shell draws above the legend. The last-price line starts right of the legend
+where it would cross it (#966), but a header can be wider than the legend's rows, or have no legend
+under it, and then the line ran through the header.
 
-**Chord labels (#684).** Installed's command gains `chord labels: [str]` after its chords, one
-for each chord in the same order, written as the host's platform writes them: `⌘K` on macOS
-and `Ctrl+K` elsewhere, as the palette's rows show them. A command whose labels don't match its
-chords one for one doesn't decode. The other option was to send the platform in View and have
-the SDK format chords. That would put a copy of the desktop's `chord_label` into every shell,
-and a shell built against an older SDK would label new keys wrongly. A label from the host
-always matches the palette's. The SDK's `InstalledCommand::shortcut` gives the first label, which a button shows.
+A Charts item has an optional fifth field, the width of the header from the legend's left edge. The
+line starts 8 to 12 pixels right of the header or the legend, whichever is wider, on any height down
+to the end of the legend. Without a legend it clears the header alone, which ends where the legend
+would start.
 
-**Tool plugins and the active tool (#689).** Installed gains `tools: [[plugin: str, name: str,
-icon: str or nil]]` and `active tool: str or nil`, so a rail lists the drawing tools without
-guessing them from a `tool.` id prefix and marks the one that is active. The name is the
-manifest's display name or the id. An active tool that `tools` doesn't list doesn't decode. The
-desktop host lists the tool plugins the app loads with `Host::load_tool_plugin`, and the app
-sets the active tool with `Host::set_active_tool`, which refuses a tool it didn't load; a
-change sends Installed again, as a toggle's state does (ADR 0078), so a rail that is open marks
-it on its next View. The icon is the one the manifest names (ADR 0012, #738), which the shell
-looks up with `Icon::from_name`. It shows the name for a tool without an icon, or with one its
-set doesn't have. The desktop doesn't draw with tool plugins yet (#696).
+- **A width, not a rectangle.** The header starts at the legend's left edge and ends at its top,
+  which the item says already.
+- **A shell without a header leaves the field out,** and the item is the one of four fields it was.
+  So a shell built before this works as it did, a rebuilt one without a header still runs on an older
+  host, and the version stays 11.
+- **The width has to hold still.** A header that shows the price at the crosshair changes its width
+  with the pointer, and the line's start would follow. The host can't tell, so the shell sends a width
+  that is rounded up, or the widest it has been.
+- **The scale doesn't go by it.** Bars under the part of a header that is wider than the legend
+  aren't kept below it, as before.
+- **An exported picture has no header,** so its line goes by the legend alone.
 
-**The time zone (#686).** View gains `zone: [name: str, offset: str]` as its last field: the
-IANA name, such as `Europe/Berlin`, and the UTC offset at the host's last step, written
-`UTC+01:00`, with the locale's minus sign west of UTC and `UTC` alone for an offset of 0. The
-host writes the offset so a status bar needs no zone rules and no clock, and sends the name too
-because an offset alone can't tell two zones apart. A change of offset reaches the shell on the
-first View after the step it falls in. The desktop host shows UTC until the app calls
-`Windows::set_time_zone` with a name and the zone's `ZoneOffsets` (its UTC offsets over time),
-which every chart's time axis then uses too, so the status bar can't name a zone the charts
-don't show.
-
-**The readout's parts (#687).** A chart's readout becomes `[value: str, change or nil]`, and a
-change `[amount: str, percent: str or nil, direction]` (#722 adds a fourth field, `since`), so
-a price header can style the change apart from the price. #722 measures the change from the
-previous session's close or a day before; see the amendment below. The amount uses the value's
-format: the column's decimals (ADR 0076), raised to the decimals the axis shows. The
-percent has two decimals. Each has a `+` when the value rose and the locale's minus when it
-fell. The percent is nil when the
-reference is 0, and the change nil when either value is missing. The direction, 0 up, 1 down
-or 2 flat, compares the values themselves, so a rise too small for the decimals still colours
-the change up. `achart-view`'s `Readout` writes them. The shell no longer gets the readout as
-one string; nothing outside the shell role read it.
-
-**The source and its connection (#685).** A chart in View gains `source: [name: str, connection
-state or nil] or nil`, for the `BTC-PERP Kraken` header and the `Kraken · Connected` status bar.
-#1050 adds a third value, `timeframes: [str, ...]`; see its amendment below. The source is the node
-that the series the readout reads takes its main input from, followed up to a node with no forward
-input, so a chart that shows an SMA of Kraken's bars names Kraken. At a node with several inputs the
-walk takes the lowest-numbered port that has a forward connection: port 0 when it is connected, so
-an indicator that reads Kraken's bars on its first input and another symbol's on its second names
-Kraken, and otherwise the next connected port. A source that mixes several feeds has no single name,
-and the lowest port is a rule a plugin author can see and order inputs by. The walk skips feedback
-edges (ADR 0042), which lead back down the graph, so a node that reads only its own later output is
-its own source; forward edges have no cycle, and the walk takes at most one step a node in any case.
-Its name is its plugin's display name from the manifest, or the node's kind without one. The source
-is nil when the first pane shows no series.
-
-Only the source knows how its connection stands: the host sees its sockets open and close, but
-not that a closed one waits out a backoff before it reconnects, or that a refused key ends it.
-So a node reports it with a new host call, Connection state, `[38, state]`, where the state is
-0 connected, 1 connecting, 2 reconnecting, 3 offline or 4 error, and the SDK's
-`host::source::set_connection_state` makes it. It needs no permission, since it says nothing
-about the data, and the host answers Done. It refuses it as Denied from a catalog, a palette
-instance and the shell, which feed no chart. The host keeps the latest report on the node's
-link until the next. Unlike a toggle's state (ADR 0078), a failed update doesn't clear it: a
-source reports only when its connection changes, and an update that runs out of fuel leaves
-the socket as it was. A node rebuilt by a restart, a replace or a reload starts with none. A source that never reports, such as one that reads a file, shows no state, nil in View.
-The journal holds no reports, and a developer recording notes the call by its kind,
-`connection_state`, tag 21. A change of state changes the View the window would send, so the
-shell gets a View again on the next frame, as for a new readout.
-
-**It stays in ABI 11.** The shell role's messages may change until the ABI is published
-(DESIGN §6.5), and a shell built before this change no longer decodes Installed or View, so
-shells rebuild.
-
-## Amendment: the readout's change is since the previous session's close or a day before (#722)
-
-A price header shows the change since the previous session's close, or over 24 hours for a
-market that never closes, and the readout's change was a one-bar change, so on a 1-hour chart
-it said almost nothing. The host now picks the reference from what the chart knows, and the
-change says which it picked.
-
-**The reference.** The readout's row is the crosshair's or the last, as before. On a chart
-with a calendar's sessions, the change is against the last row before the open of the session
-that row is in. A row in the gap after a session's close belongs to that session. That row is
-labelled the previous session's close only when it lies in the session before or in the gap
-after it, so it may be an after-hours row. When it is older, as on weekly bars, after a session
-with no rows or in the first session of the data, the change is against the row before the
-shown one instead, labelled a bar. A row at or after the last session's close falls back the
-same way, so a calendar that lags the feed doesn't label yesterday's session as today's.
-
-Without sessions, as for a market that is always open, the change is against the last row at
-or before 24 hours before the shown row's time, labelled a day only when that row is under two
-days older than the shown row. Across a longer gap in the data, on weekly bars, or before the
-data reaches back a day, the change is against the row before, labelled a bar. The label always
-says what the change was measured from; it never names a session or a day the reference isn't
-in.
-
-**What the change says.** The change in View gains a fourth field, `since`: 0 the bar before, 1
-the previous session's close, or 2 a day before (`achart-view`'s `ChangeSince`). The shell
-labels it in its own words, such as "since prev. close" (an after-hours reference isn't the
-day's close, so "since close" would mislead) and "24h", and nothing for a bar, so no wording
-sits in the engine. On a 24-hour calendar, which still has sessions, the session-close label
-marks the calendar's session boundary, such as the start of its trading day. The host computes
-the change from the series as it builds the readout, finding the session with a binary search
-over the calendar; no host call is added, and ABI stays 11.
-
-**No setting yet.** A chart can't yet choose its reference. A per-chart setting (ADR 0062) can
-come later without changing the message, because `since` already says which reference was
-used.
-
-## Amendment: the shell selects a drawing tool (#736)
-
-The rail can select a tool from Installed without asking the app to declare a command for
-each tool. Set active tool, `[39, plugin: str or nil]`, selects that tool across windows or
-clears the selection with nil. The SDK's `host::shell::set_active_tool` makes the call. It
-stays in ABI 11 (DESIGN §6.5).
-
-The usual rules for an acting Input or a user command apply to both forms. An invalid plugin
-id is Malformed. The host denies a selection unless the last Installed lists the tool and
-the app's matching `tool.use.<plugin>` command, if present, is enabled. A shell can check
-the same rule with `Installed::tool_availability`. Clearing needs no listed tool.
-
-The desktop calls `Host::set_active_tool`, which refuses an unloaded tool without changing the
-selection. Success returns Done as a unit value. The selection is transient and has no undo
-entry. When it changes, the shell gets Installed after its current message returns, before
-the next View, so the rail can mark the active tool.
-
-## Amendment: a late View doesn't stop the shell (#843)
-
-A shell's View follows the same limits as a panel's, which [ADR
-0063](0063-panel-role-and-achart-ui.md)'s amendment for #843 sets and explains. One that takes
-longer than 16 ms runs to its end, and the host logs a warning under the shell's id. One whose
-call is still running after 2 s fails the shell, so its windows become the plain window, and
-the log says that the deadline was the cause.
-
-A shell whose every View is late, but whose calls each end within 2 s, stays the app's shell.
-The user can leave it with the chord the host reserves for the plain window, which the host
-handles between Views.
-
-## Amendment: Set timeframe loads the bars (#1050)
-
-Set timeframe only named the chart. Its source went on loading the bars it had, so every app
-showed a 1h chart called 4h until it loaded the source itself, and a redo could put the wrong
-name back.
-
-**The host loads the source.** On Set timeframe the host sets the timeframe in the own settings
-layer of the chart's source, beside the values that layer has, and names the chart, in one undo
-step. It changes no other setting of the source. The source is the one View names: the source of the
-series the readout reads. A chart that shares its source with another gets a copy, as when it opens
-an entry of a catalog ([ADR 0067](0067-sources-list-what-they-can-load.md)), and the indicators that
-only this chart draws read the copy. A source that nothing owns and no other chart draws passes to
-the chart instead. Charts of the same link group keep their timeframes, since a group shares the
-symbol. A second source on the chart, such as one it is compared with, keeps its own.
-
-**The source marks the setting.** It is the choice among its input settings that has the alias
-`timeframe` ([ADR 0077](0077-search-terms-for-settings.md)) and whose every value is a timeframe as
-a chart names it, such as `5m`, `4h` or `1M`. That is how achart-app's sources declare theirs
-already, so none has to change. A source with two such settings marks none. A field of its own in
-the schema would let the SDK refuse a value like `60` at compile time, and every source would have
-to be built again to get what the alias gives it now.
-
-**A timeframe the source lacks is refused** as Malformed, before anything changes. View lists the
-ones it has, as `timeframes`, in the order of the setting's options, so a shell can offer only
-those. If a value for the chart's symbol or timeframe overrides the setting, the host refuses the
-call too, as it does for an entry. Such a value for another setting refuses nothing, and applies.
-
-**Anything else goes to the app.** A chart with no source, or whose source marks no such setting,
-has an empty list. So does one whose source has the setting for one mode only (a `when` that its
-other settings don't meet), since it then loads its bars by another setting. The host then answers
-Done, changes nothing, and tells the app with `ShellEffect::SetTimeframe`, since only the app knows
-what the chart should load. The chart keeps the name that its bars have.
+The line also started too far from the legend itself. It went by the estimate that keeps the scale
+steady, which counts every character as wide as a digit and is rounded up to 32 pixels. The line now
+goes by the measured width of the rows with the last values, rounded up to 4 pixels. The estimate
+stays for the scale and for a legend with a backing, which the line stays clear of.

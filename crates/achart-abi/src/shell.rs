@@ -586,6 +586,16 @@ pub enum Item {
         /// and `y` the top of its first line in the top pane (`ChartView::set_legend_origin`).
         /// Each is finite and at least 0.
         legend: Option<Point>,
+        /// The width of the header, which is what the shell draws above the legend, from the
+        /// legend's left edge, or `None` without one. The last-price line starts right of the
+        /// header or the legend, whichever is wider, where it would cross them
+        /// (`ChartView::set_header_width`). It counts only with `legend`, and is finite and at least
+        /// 0.
+        ///
+        /// Send a width that holds still. A header that shows the price at the crosshair changes its
+        /// width with the pointer, and the line's start would follow. Round it up, or send the widest
+        /// it has been.
+        header_width: Option<f32>,
     },
     /// A panel in an area.
     Panel {
@@ -1142,14 +1152,20 @@ fn write_viewed(writer: &mut Writer, viewed: &ShellViewed) {
                 area,
                 chart,
                 legend,
+                header_width,
             } => {
-                writer.array(4);
+                // Without a header the item is as it was before it had a width, which a host built
+                // then reads.
+                writer.array(if header_width.is_some() { 5 } else { 4 });
                 writer.uint(CHARTS);
                 write_rect(writer, *area);
                 write_chart_or_nil(writer, *chart);
                 match legend {
                     Some(origin) => write_point(writer, *origin),
                     None => writer.nil(),
+                }
+                if let Some(width) = header_width {
+                    writer.f32(*width);
                 }
             }
             Item::Panel { node, area, step } => {
@@ -1188,7 +1204,7 @@ fn read_viewed(reader: &mut Reader<'_>) -> Result<ShellViewed, DecodeError> {
 
 fn read_item(reader: &mut Reader<'_>) -> Result<Item, DecodeError> {
     const EXPECTED: &str = "an item: [0, step, commands, regions], [1, area, chart or nil, \
-                            legend or nil] or [2, node, area, step]";
+                            legend or nil, header width or nil] or [2, node, area, step]";
     let at = reader.at();
     let fields = reader.array(EXPECTED)?;
     Ok(match (reader.uint(EXPECTED)?, fields) {
@@ -1197,10 +1213,16 @@ fn read_item(reader: &mut Reader<'_>) -> Result<Item, DecodeError> {
             commands: read_commands(reader)?,
             regions: read_list(reader, "regions: an array of rects", read_rect)?,
         },
-        (CHARTS, 4) => Item::Charts {
+        // A shell without a header leaves its width out, and so does one built before it was added.
+        (CHARTS, 4 | 5) => Item::Charts {
             area: read_rect(reader)?,
             chart: read_chart_or_nil(reader)?,
             legend: read_legend_or_nil(reader)?,
+            header_width: if fields == 5 {
+                read_header_width_or_nil(reader)?
+            } else {
+                None
+            },
         },
         (PANEL, 4) => Item::Panel {
             node: read_node(reader)?,
@@ -1227,6 +1249,21 @@ fn read_legend_or_nil(reader: &mut Reader<'_>) -> Result<Option<Point>, DecodeEr
             "a legend origin: nil or 2 finite f32s, each at least 0",
             at,
         ))
+    }
+}
+
+/// Reads the header's width: nil, or a finite f32 of at least 0.
+fn read_header_width_or_nil(reader: &mut Reader<'_>) -> Result<Option<f32>, DecodeError> {
+    const EXPECTED: &str = "a header width: nil or a finite f32 of at least 0";
+    if reader.nil() {
+        return Ok(None);
+    }
+    let at = reader.at();
+    let width = reader.f32(EXPECTED)?;
+    if width.is_finite() && width >= 0.0 {
+        Ok(Some(width))
+    } else {
+        Err(malformed(EXPECTED, at))
     }
 }
 

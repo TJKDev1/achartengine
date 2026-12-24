@@ -740,6 +740,7 @@ impl Drawn<'_> {
             },
             chart: shown,
             legend: None,
+            header_width: None,
         }];
         let each = below.height / rows(panels.len().max(1));
         for (index, panel) in panels.iter().enumerate() {

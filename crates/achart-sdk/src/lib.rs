@@ -2324,6 +2324,7 @@ macro_rules! panel_plugin {
 ///                 area: view.content,
 ///                 chart: None,
 ///                 legend: None,
+///                 header_width: None,
 ///             }],
 ///             text_area: None,
 ///         })

@@ -209,6 +209,7 @@ fn viewed() -> ShellViewed {
                 area: rect(3.0),
                 chart: None,
                 legend: Some(Point::new(16.0, 64.5)),
+                header_width: Some(210.5),
             },
             Item::Panel {
                 node: 12,
@@ -243,11 +244,13 @@ fn responses() -> Vec<ShellResponse> {
                     area: rect(0.0),
                     chart: Some(ChartId(1)),
                     legend: None,
+                    header_width: None,
                 },
                 Item::Charts {
                     area: rect(0.0),
                     chart: Some(ChartId(4)),
                     legend: None,
+                    header_width: None,
                 },
             ],
             text_area: None,
@@ -526,6 +529,7 @@ fn the_response_layouts_are_fixed() {
                 area: flat(2.0),
                 chart: Some(ChartId(5)),
                 legend: None,
+                header_width: None,
             },
             Item::Panel {
                 node: 6,
@@ -543,32 +547,44 @@ fn the_response_layouts_are_fixed() {
     expected.extend(rect_bytes(3.0));
     expected.extend([2, 0xc0]);
     assert_eq!(viewed.encode().unwrap(), expected);
+}
 
+#[test]
+fn a_charts_item_says_where_its_legends_start_and_how_wide_the_header_is() {
     let layout = ShellResponse::Viewed(ShellViewed {
         items: vec![Item::Charts {
             area: flat(0.0),
             chart: None,
             legend: None,
+            header_width: None,
         }],
         text_area: None,
     });
+    // As before the header had a width.
     let mut expected = vec![0x93, 13, 0x91, 0x94, 1];
     expected.extend(rect_bytes(0.0));
     expected.extend([0xc0, 0xc0, 0xc0]);
     assert_eq!(layout.encode().unwrap(), expected, "the whole layout");
+    let mut with_nil = vec![0x93, 13, 0x91, 0x95, 1];
+    with_nil.extend(rect_bytes(0.0));
+    with_nil.extend([0xc0, 0xc0, 0xc0, 0xc0]);
+    assert_eq!(ShellResponse::decode(&with_nil), Ok(layout), "a nil width");
 
     let moved = ShellResponse::Viewed(ShellViewed {
         items: vec![Item::Charts {
             area: flat(0.0),
             chart: None,
             legend: Some(Point::new(16.0, 0.0)),
+            header_width: Some(16.0),
         }],
         text_area: None,
     });
-    let mut expected = vec![0x93, 13, 0x91, 0x94, 1];
+    let mut expected = vec![0x93, 13, 0x91, 0x95, 1];
     expected.extend(rect_bytes(0.0));
-    expected.extend([0xc0, 0x92, 0xca, 0x41, 0x80, 0, 0, 0xca, 0, 0, 0, 0, 0xc0]);
-    assert_eq!(moved.encode().unwrap(), expected, "the legend as [x, y]");
+    expected.extend([0xc0, 0x92, 0xca, 0x41, 0x80, 0, 0, 0xca, 0, 0, 0, 0]);
+    expected.extend([0xca, 0x41, 0x80, 0, 0, 0xc0]);
+    let message = "the legend as [x, y], then the header's width";
+    assert_eq!(moved.encode().unwrap(), expected, "{message}");
 }
 
 #[test]
@@ -584,6 +600,7 @@ fn a_legend_origin_that_is_negative_or_not_finite_is_refused() {
                 area: flat(0.0),
                 chart: None,
                 legend: Some(origin),
+                header_width: None,
             }],
             text_area: None,
         })
@@ -603,6 +620,7 @@ fn a_legend_origin_that_is_negative_or_not_finite_is_refused() {
             area: flat(0.0),
             chart: None,
             legend: Some(Point::new(0.0, 0.0)),
+            header_width: None,
         }],
         text_area: None,
     });
@@ -611,6 +629,33 @@ fn a_legend_origin_that_is_negative_or_not_finite_is_refused() {
         Ok(edge),
         "0 is allowed"
     );
+}
+
+#[test]
+fn a_header_width_is_finite_and_not_negative() {
+    let shown = |width: f32| {
+        ShellResponse::Viewed(ShellViewed {
+            items: vec![Item::Charts {
+                area: flat(0.0),
+                chart: None,
+                legend: None,
+                header_width: Some(width),
+            }],
+            text_area: None,
+        })
+    };
+    for width in [-1.0, f32::NAN, f32::INFINITY] {
+        assert_eq!(
+            ShellResponse::decode(&shown(width).encode().unwrap()),
+            Err(DecodeError::Malformed {
+                expected: "a header width: nil or a finite f32 of at least 0",
+                at: 28
+            }),
+            "{width}"
+        );
+    }
+    let none = shown(0.0);
+    assert_eq!(ShellResponse::decode(&none.encode().unwrap()), Ok(none));
 }
 
 #[test]
@@ -645,6 +690,7 @@ fn charts(chart: Option<u64>) -> Item {
         area: flat(0.0),
         chart: chart.map(ChartId),
         legend: None,
+        header_width: None,
     }
 }
 
@@ -882,7 +928,7 @@ fn values_out_of_range_are_refused_where_they_are() {
         ShellResponse::decode(&[0x93, 13, 0x91, 0x91, 3, 0xc0]),
         Err(DecodeError::Malformed {
             expected: "an item: [0, step, commands, regions], [1, area, chart or nil, legend \
-                       or nil] or [2, node, area, step]",
+                       or nil, header width or nil] or [2, node, area, step]",
             at: 3
         })
     );

@@ -198,6 +198,7 @@ impl Shell for Dock {
                 area: charts,
                 chart: None,
                 legend: None,
+                header_width: None,
             },
         ];
         items.extend(split.map(|split| Item::Panel {

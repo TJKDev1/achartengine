@@ -353,6 +353,7 @@ fn split(items: &[Item]) -> Laid {
         area,
         chart: None,
         legend: None,
+        header_width: None,
     }) = items.get(1)
     else {
         panic!("the layout comes next: {items:?}");

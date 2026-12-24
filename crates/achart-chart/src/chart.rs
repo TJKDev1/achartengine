@@ -1,7 +1,9 @@
 //! A chart of the graph's series in its panes, which the user pans, zooms and reads with a
 //! crosshair (ADR 0065).
 
-use achart_core::{ChartId, Dataset, Graph, NodeId, OutputVersion, Series, SeriesId, Timestamp};
+use achart_core::{
+    ChartId, Dataset, Graph, NodeId, OutputVersion, Precision, Series, SeriesId, Timestamp,
+};
 use achart_draw::input::{
     Button, Input, Key, KeyEvent, KeyState, NamedKey, PointerAction, PointerEvent, TouchEvent,
     WheelDelta, WheelEvent,
@@ -155,6 +157,8 @@ pub struct ChartView {
     show_legend: bool,
     /// Where the legend starts, if the app moved it from [`LEGEND_INSET`].
     legend_origin: Option<Point>,
+    /// The width of the header, which is what an app draws above the legend.
+    header_width: Option<f32>,
     grid_lines: GridLines,
     /// The grid of the last draw.
     kept_grid: Option<KeptGrid>,
@@ -610,6 +614,16 @@ struct Reading<'a> {
     chart: ChartId,
 }
 
+impl<'a> Reading<'a> {
+    const fn of(graph: &'a Graph, series: &'a SeriesInstances, chart: ChartId) -> Self {
+        Self {
+            graph,
+            series,
+            chart,
+        }
+    }
+}
+
 /// The graph and the graph's chart a view shows, for the input and the plot, which need no
 /// series.
 #[derive(Clone, Copy)]
@@ -672,6 +686,7 @@ impl ChartView {
             zone: ZoneOffsets::UTC,
             show_legend: true,
             legend_origin: None,
+            header_width: None,
             grid_lines: GridLines::default(),
             kept_grid: None,
             #[cfg(test)]
@@ -768,12 +783,32 @@ impl ChartView {
     /// where the chart puts it.
     ///
     /// A shell that draws over the chart's corner, such as a large price, moves the legend
-    /// below what it draws (ADR 0064). Above the end of the top pane's legend, the last-price line
-    /// starts right of the legend's widest row, so it clears a drawing that is no wider. The next draw writes the legends again and calls no
-    /// series.
+    /// below what it draws (ADR 0064), and gives the width of that with
+    /// [`set_header_width`](Self::set_header_width). The next draw writes the legends again and
+    /// calls no series.
     pub fn set_legend_origin(&mut self, origin: Option<Point>) -> bool {
         let changed = self.legend_origin != origin;
         self.legend_origin = origin;
+        changed
+    }
+
+    /// The width of the header, or `None` if the app set none.
+    #[must_use]
+    pub const fn header_width(&self) -> Option<f32> {
+        self.header_width
+    }
+
+    /// Sets the width of the header, which is what an app draws above the legend, from the legend's
+    /// left edge, and says whether it changed. `None`, the default, is for no header. So is a width
+    /// that isn't finite and above 0.
+    ///
+    /// The last-price line starts right of the header or the legend, whichever is wider, where it
+    /// would cross them; with `None`, of the legend alone. The header ends where the legend starts,
+    /// and counts only while that has an [origin](Self::set_legend_origin).
+    pub fn set_header_width(&mut self, width: Option<f32>) -> bool {
+        let width = width.filter(|width| width.is_finite() && *width > 0.0);
+        let changed = self.header_width != width;
+        self.header_width = width;
         changed
     }
 
@@ -1126,16 +1161,7 @@ impl ChartView {
         }
         // Laying out the axes fills it again, if there is a plot.
         self.axis_decimals.clear();
-        let prepared = self.prepare_measured(
-            Reading {
-                graph,
-                series,
-                chart: id,
-            },
-            chart,
-            area,
-            labels,
-        );
+        let prepared = self.prepare_measured(Reading::of(graph, series, id), chart, area, labels);
         let pixels = self.plot_pixels(area, panes);
         #[cfg(test)]
         {
@@ -1166,11 +1192,7 @@ impl ChartView {
             return Ok(());
         }
         let legend = LegendDraw { crosshair, labels };
-        let reading = Reading {
-            graph,
-            series,
-            chart: id,
-        };
+        let reading = Reading::of(graph, series, id);
         let spans = chart.panes.pane_spans(pixels.1);
         for (index, (pane, span)) in panes.iter().zip(spans).enumerate() {
             let corner = point(pixels.0.start, span.min());
@@ -1256,11 +1278,7 @@ impl ChartView {
         let graph_chart = GraphChart { graph, chart: id };
         let panes = chart.panes.panes();
         let mut prepared = prepared.unwrap_or_else(|| {
-            let reading = Reading {
-                graph,
-                series,
-                chart: id,
-            };
+            let reading = Reading::of(graph, series, id);
             self.prepare_panes(reading, chart, (plot.y, &plot.viewport), None)
         });
         let columns = AxisColumns {
@@ -1283,7 +1301,8 @@ impl ChartView {
             kept.extend(self.draw_pane(graph_chart, series, (last, out), &shown)?);
             if let Some(line) = &pane.marks.price_line {
                 out.mark(Part::LastPriceLine(line.series));
-                let after_legend = self.right_of_legend(pane.pane.id, line.y);
+                let after_legend =
+                    labels.and_then(|labels| self.right_of_legend(pane.pane.id, line.y, labels));
                 out.commands.extend(line.command(plot, after_legend));
             }
             if let Some(draw) = overlay.as_deref_mut() {
@@ -1627,11 +1646,7 @@ impl ChartView {
         let Some((pane, span)) = pane_under(chart, py, plot.y) else {
             return Ok(None);
         };
-        let reading = Reading {
-            graph,
-            series,
-            chart: id,
-        };
+        let reading = Reading::of(graph, series, id);
         let value = pane
             .axes
             .iter()
@@ -1678,11 +1693,7 @@ impl ChartView {
     ) -> Result<Option<Readout>, ChartError> {
         let graph_chart = GraphChart { graph, chart: id };
         let panes = chart.panes.panes();
-        let reading = Reading {
-            graph,
-            series,
-            chart: id,
-        };
+        let reading = Reading::of(graph, series, id);
         let Some(main) = main_series(reading, panes) else {
             return Ok(None);
         };
@@ -1949,7 +1960,8 @@ impl ChartView {
     }
 
     /// The rows of `pane`'s legend from top to bottom, with the values at `crosshair`, or the last
-    /// ones without it, in at least `least_decimals` decimals.
+    /// ones without it. Values of a column without a precision of its own have at least
+    /// `least_decimals` decimals.
     fn legend_rows(
         &self,
         reading: Reading<'_>,
@@ -1975,8 +1987,7 @@ impl ChartView {
             else {
                 continue;
             };
-            let min_decimals = self.axis_decimals(pane, on).max(least_decimals);
-            let at = (crosshair, min_decimals);
+            let at = (crosshair, self.axis_decimals(pane, on), least_decimals);
             let mut pieces = self.legend_pieces(reading, (id, placed), &bound.legend, at);
             let Some(mut paint) = pieces.first().map(|piece| piece.paint) else {
                 continue;
@@ -2008,7 +2019,7 @@ impl ChartView {
         reading: Reading<'_>,
         (id, placed): (SeriesId, &Series),
         legend: &[LegendValue],
-        at: (Option<Crosshair>, u8),
+        at: (Option<Crosshair>, u8, u8),
     ) -> Vec<LegendPiece> {
         let title_replaces_label = match legend {
             [value] => title_names_value(reading, (id, placed), &value.label),
@@ -2035,14 +2046,14 @@ impl ChartView {
     }
 
     /// Formats `value`'s column of `placed` at the crosshair (or at the last row without one)
-    /// with at least `min_decimals` decimals, or the locale's missing-value text when the input
-    /// has no dataset yet.
+    /// with at least `min_decimals` decimals, or at least `least_decimals` too if its column has no
+    /// precision of its own. It is the locale's missing-value text when the input has no dataset yet.
     fn legend_value_text(
         &self,
         graph: &Graph,
         placed: &Series,
         value: &LegendValue,
-        (crosshair, min_decimals): (Option<Crosshair>, u8),
+        (crosshair, min_decimals, least_decimals): (Option<Crosshair>, u8, u8),
     ) -> String {
         placed
             .inputs
@@ -2050,7 +2061,14 @@ impl ChartView {
             .and_then(|&port| graph.output(port))
             .map_or_else(
                 || self.locale.number(None, &NumberFormat::default()),
-                |dataset| self.value_text(dataset, &value.column, (crosshair, min_decimals)),
+                |dataset| {
+                    let column = dataset.column(&value.column);
+                    let is_auto =
+                        column.is_none_or(|column| column.meta.precision == Precision::Auto);
+                    let least = if is_auto { least_decimals } else { 0 };
+                    let decimals = min_decimals.max(least);
+                    self.value_text(dataset, &value.column, (crosshair, decimals))
+                },
             )
     }
 
@@ -3141,6 +3159,24 @@ fn push_legend_line(
         content.push_str(&piece.content);
     }
     commands.push(chart_text(origin, content, row.paint));
+}
+
+/// How wide `row` is drawn, from its left edge to the end of its last piece, or `None` if a piece has
+/// no finite width.
+fn legend_row_width(row: &LegendRow, labels: LabelMeasure<'_>) -> Option<f32> {
+    let mut width = if row.is_titled {
+        legend_line(Some(labels)) * LEGEND_TITLE_INDENT
+    } else {
+        0.0
+    };
+    let gap = labels.measure(LEGEND_SEPARATOR).advance;
+    for (index, piece) in row.pieces.iter().enumerate() {
+        if index > 0 {
+            width += gap;
+        }
+        width += labels.measure_in(&piece.content, piece.weight).advance;
+    }
+    width.is_finite().then_some(width)
 }
 
 /// The origin of each piece in `pieces` along one legend line starting at `origin`, measured with

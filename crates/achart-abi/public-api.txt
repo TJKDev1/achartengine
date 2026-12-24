@@ -2543,6 +2543,7 @@ pub enum achart_abi::shell::Item
 pub achart_abi::shell::Item::Charts
 pub achart_abi::shell::Item::Charts::area: achart_draw::Rect
 pub achart_abi::shell::Item::Charts::chart: core::option::Option<achart_core::chart::ChartId>
+pub achart_abi::shell::Item::Charts::header_width: core::option::Option<f32>
 pub achart_abi::shell::Item::Charts::legend: core::option::Option<achart_draw::Point>
 pub achart_abi::shell::Item::Drawing
 pub achart_abi::shell::Item::Drawing::commands: alloc::vec::Vec<achart_draw::Command>

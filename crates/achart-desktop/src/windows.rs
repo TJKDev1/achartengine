@@ -710,7 +710,10 @@ impl Windows {
     ) -> Option<(ChartView, &Chart, Option<Area>)> {
         let window = self.window(key)?;
         let (mut view, area) = window.view(id)?.snapshot();
-        view.set_legend_origin(window.legend_origin());
+        // The legend stays where it is on screen, but the picture has no header above it.
+        let (origin, _) = window.legend_place();
+        view.set_legend_origin(origin);
+        view.set_header_width(None);
         let _changed = view.set_zone(self.zone.offsets.clone());
         Some((view, window.chart(id)?, area))
     }
@@ -2225,9 +2228,10 @@ impl Windows {
             return Ok(Vec::new());
         };
         // Every view gets the origin, so a chart the items hide doesn't keep an old one.
-        let legend = window.legend_origin();
+        let (origin, header_width) = window.legend_place();
         for view in window.views.values_mut() {
-            view.set_legend_origin(legend);
+            view.set_legend_origin(origin);
+            view.set_header_width(header_width);
             // It says whether the zone changed, and the chart draws below either way.
             let _changed = view.set_zone(zone.clone());
         }

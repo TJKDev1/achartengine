@@ -212,10 +212,12 @@ impl Arranged {
                     area,
                     chart,
                     legend,
+                    header_width,
                 } => Item::Charts {
                     area: frame.clamp(area),
                     chart,
                     legend,
+                    header_width,
                 },
                 Item::Panel { node, area, step } => Item::Panel {
                     node,
@@ -288,16 +290,20 @@ impl Arranged {
         })
     }
 
-    /// Where the charts' legends start, as the Charts item [`charts`](Self::charts) shows says,
-    /// or `None` where each chart puts its own.
-    pub(super) fn legend(&self) -> Option<Point> {
+    /// Where the charts' legends start, and the width of the shell's header above them, as the
+    /// Charts item [`charts`](Self::charts) shows says. `None` where each chart puts its own.
+    pub(super) fn legend(&self) -> (Option<Point>, Option<f32>) {
         self.items
             .iter()
             .find_map(|item| match *item {
-                Item::Charts { legend, .. } => Some(legend),
+                Item::Charts {
+                    legend,
+                    header_width,
+                    ..
+                } => Some((legend, header_width)),
                 Item::Drawing { .. } | Item::Panel { .. } => None,
             })
-            .flatten()
+            .unwrap_or_default()
     }
 
     /// The panels the items show, bottom first, of those among `owned`.
