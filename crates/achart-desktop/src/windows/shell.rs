@@ -16,7 +16,7 @@ use std::rc::Rc;
 use achart_abi::commands::ChartPoint;
 use achart_abi::panel::{Cursor, Event, Handled, TextArea};
 use achart_abi::shell::{
-    ChartShares, Item, KeyboardTarget, ShellCommand, ShellInput, ShellViewed, WindowChart,
+    Item, KeyboardTarget, LayoutPart, ShellCommand, ShellInput, ShellViewed, WindowChart,
     WindowPanel, WindowView,
 };
 use achart_core::{ChartId, NodeId, Timestamp, WindowId};
@@ -842,28 +842,23 @@ impl Windows {
     fn arrange(&mut self, host: &mut Host, key: WindowKey, size: LogicalSize<u32>, app: &Theme) {
         let active = |windows: &Self| windows.open.get(&key)?.visible_focus(size);
         let told = active(self);
+        self.ask_shell(host, key, size, app);
         // The items can make another chart the active one, as when they show one alone. The shell
         // hears of that now, not a frame late, but only once: it might answer with yet another.
-        if self.ask_shell(host, key, size, app) && active(self) != told {
-            let _changed = self.ask_shell(host, key, size, app);
+        if active(self) != told {
+            self.ask_shell(host, key, size, app);
         }
     }
 
-    /// Asks the shell once, as [`arrange`](Self::arrange) says, and returns whether it gave new
-    /// items. A window that nothing else has the keyboard of gives it to the shell first. Without a
-    /// running shell, or once the View fails it, the window forgets what it kept of the shell.
-    fn ask_shell(
-        &mut self,
-        host: &mut Host,
-        key: WindowKey,
-        size: LogicalSize<u32>,
-        app: &Theme,
-    ) -> bool {
+    /// Asks the shell once, as [`arrange`](Self::arrange) says. A window that nothing else has the
+    /// keyboard of gives it to the shell first. Without a running shell, or once the View fails it,
+    /// the window forgets what it kept of the shell.
+    fn ask_shell(&mut self, host: &mut Host, key: WindowKey, size: LogicalSize<u32>, app: &Theme) {
         let running = host.running_shell();
         self.sync_shell_state(host, Some(key));
         let zone = self.zone.clone();
         let Some(window) = self.open.get_mut(&key) else {
-            return false;
+            return;
         };
         window.panel_state.shell.redraw = ShellRedraw::Drawn;
         if running.is_some() && window.keyboard_target().is_none() {
@@ -883,18 +878,18 @@ impl Windows {
         // A View that failed the shell, or the FocusGained before it, fails it in every window.
         self.sync_shell_state(host, Some(key));
         let Some(window) = self.open.get_mut(&key) else {
-            return false;
+            return;
         };
         let state = &mut window.panel_state.shell;
         let Some((viewed, version, frame)) = viewed else {
-            return false;
+            return;
         };
         if state
             .arranged
             .as_ref()
             .is_some_and(|kept| kept.version == version)
         {
-            return false;
+            return;
         }
         state.arranged = Some(Arranged::new(viewed, version, frame));
         // A focused panel the items hide loses the keyboard to the charts, and panels now shown
@@ -906,7 +901,6 @@ impl Windows {
         {
             move_focus(host, WindowId(key.0), &mut window.panel_state, None);
         }
-        true
     }
 
     /// The shell's focused text field and caret in the window `key`, if the window has the
@@ -922,8 +916,9 @@ impl Windows {
 }
 
 /// The View of `window`, the window `key` of `size`, as the shell gets it: its frame, its charts
-/// in the layout's order with their symbols and readouts, its panels with their titles, what
-/// has its keyboard, and `zone`, the time zone its charts show times in.
+/// in the layout's order with their symbols, readouts and parts of the layout, its panels with their
+/// titles, which chart is active, what has the keyboard, and `zone`, the time zone its charts show
+/// times in.
 fn window_view(
     window: &ChartWindow,
     host: &mut Host,
@@ -943,14 +938,16 @@ fn window_view(
         })
         .collect::<Vec<_>>()
         .into_iter();
-    // In layout order too.
-    let mut shares = window.layout.iter().flat_map(ChartShares::of_layout);
     let (graph, series) = host.draw_parts();
     let charts = window
         .layout
         .iter()
-        .flat_map(|layout| layout.charts())
-        .map(|(id, chart)| {
+        .flat_map(|layout| {
+            // Both in the layout's order.
+            let parts = LayoutPart::of_layout(layout);
+            layout.charts().into_iter().zip(parts)
+        })
+        .map(|((id, chart), (_, part))| {
             let state = graph.chart(id);
             // A hidden chart's readout reads its last row: no crosshair is on it.
             let area = window.area(id, size).unwrap_or_else(|| window_area(size));
@@ -968,9 +965,7 @@ fn window_view(
                 link: chart.link,
                 readout,
                 source: sources.next().flatten(),
-                shares: shares
-                    .next()
-                    .map_or(ChartShares::WHOLE, |(_, shares)| shares),
+                part,
             }
         })
         .collect();

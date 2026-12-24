@@ -21,7 +21,7 @@ use achart_sdk::draw::{Command, Font, Length, Paint, Point, Rect, Weight};
 use achart_sdk::host::HostError;
 use achart_sdk::panel::{Cursor, Event, Handled, ThemeValues};
 use achart_sdk::shell::{
-    ChartShares, Installed, Item, KeyboardTarget, PanelPlugin, ShellCall, ShellCallAnswer,
+    Installed, Item, KeyboardTarget, LayoutPart, PanelPlugin, ShellCall, ShellCallAnswer,
     ShellCommand, ShellInput, ShellRequest, ShellResponse, ShellViewed, WindowChart, WindowPanel,
     WindowView, ZoneLabel,
 };
@@ -290,7 +290,7 @@ fn window_of(width: f32, watchlist: bool) -> WindowView {
             link: None,
             readout: None,
             source: None,
-            shares: ChartShares::WHOLE,
+            part: LayoutPart::WHOLE,
         }],
         panels,
         active: Some(ChartId(1)),

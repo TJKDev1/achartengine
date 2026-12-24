@@ -530,24 +530,24 @@ not: a Charts item takes the whole layout, and nothing told the shell where the 
 also lost track of the active chart as soon as a panel or the shell itself had the keyboard, since the
 keyboard target was all it got.
 
-**View gives each chart its part of the layout**, as four shares from 0 to 1 of the area a Charts item
-shows the layout in: its left, top, right and bottom edge. The shell multiplies them by the area it
-gives that item.
+**View gives each chart its part of the layout** as a `LayoutPart`: its left, top, right and bottom
+edge, each as a fraction of the layout from 0 to 1. `LayoutPart::area_in` turns that into pixels for
+the area the shell gives its Charts item.
 
-- Pixels would depend on the answer to the same View, since the shell chooses the area. The first View
-  would have none, and one after a resize would have the old ones. Shares follow from the layout
-  alone.
-- They are `f64`s, and `ChartShares::area_in` does the layout's own arithmetic, so the shell gets the
-  edges the host draws the charts with. As `f32`s they would be off by enough to round to the pixel
-  beside it in a wide window.
+- Pixels in the View would depend on the answer to the same View, since the shell chooses the area.
+  The first View would have none, and one after a resize would have the old ones. The parts follow
+  from the layout alone.
+- They are `f64`s, and `area_in` does the layout's own arithmetic, so the shell gets the edges the host
+  draws the charts with. As `f32`s they would be off by enough to round to the pixel beside it in a
+  wide window.
 - A chart shown alone keeps its part of the layout in the View, and fills the item.
-- A share that isn't a number or is outside 0 to 1, and an edge before the one opposite, don't decode.
+- An edge that isn't a number or is outside 0 to 1, and one past the edge opposite, don't decode.
 
 **View names the active chart** beside the keyboard target: the chart that has the keyboard or had it
 last, or the first one shown if that one is hidden. It is the chart F6 goes back to. `nil` stands for
 a window that shows no chart. A chart the View doesn't list doesn't decode.
 
 **When a View goes out** needs no rule of its own: a divider that moves, a split, a chart that goes and
-another active chart each change what the View says, and nothing else does. The shell's answer can
+another active chart each change what the View says, as a new symbol does. The shell's answer can
 change it too, since a chart it shows alone becomes the active one. If new items change the active
 chart, the host asks once more in the same draw.

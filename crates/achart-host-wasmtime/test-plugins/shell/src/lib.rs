@@ -32,6 +32,7 @@
 //! - `act-then-err`, which opens a window and then returns an error from Command;
 //! - `trap-save`, after which Save traps;
 //! - `fail-input`, after which every Input returns an error (without failing the shell);
+//! - `alternate`, after which every View shows another chart alone than the active one;
 //! - `cover-all`, after which every View covers the whole window and Input swallows every event;
 //! - `burn-fuel`, after which every View burns fuel until the host stops it;
 //! - `open-palette`, which opens the command palette unscoped and unanchored in the window;
@@ -113,6 +114,7 @@ const COMMANDS: Commands = Commands {
         Declared::new("act-then-err", "Open a window then return an error"),
         Declared::new("trap-save", "Trap on every Save"),
         Declared::new("fail-input", "Return an error on every Input"),
+        Declared::new("alternate", "Show another chart alone than the active one"),
         Declared::new("cover-all", "Cover the whole window and swallow input"),
         Declared::new("burn-fuel", "Burn fuel in every View"),
         Declared::new("open-palette", "Open the command palette"),
@@ -245,6 +247,8 @@ enum ViewMode {
     Spin,
     /// Every View omits panels from its items (`hide-panels`).
     HidePanels,
+    /// Every View shows another chart alone than the active one (`alternate`).
+    Alternate,
     /// Every View covers the whole window and hides charts and panels (`cover-all`).
     CoverAll,
     /// Every View burns fuel in a tight loop (`burn-fuel`).
@@ -937,6 +941,7 @@ impl Shell for Tabs {
             }
             "trap-save" => self.save = Saving::Trap,
             "fail-input" => self.input_fault = InputFault::FailInput,
+            "alternate" => self.view_mode = ViewMode::Alternate,
             "cover-all" => self.view_mode = ViewMode::CoverAll,
             "burn-fuel" => self.view_mode = ViewMode::BurnFuel,
             "open-palette" => act_open_palette(command.window, None, None),
@@ -1052,7 +1057,7 @@ impl Tabs {
         }
     }
 
-    /// Early return for fault-injection view modes (`break`, `spin`, `burn-fuel`, `cover-all`,
+    /// Early return for fault-injection view modes (`break`, `spin`, `burn-fuel`, `cover-all`, `alternate`,
     /// `open-palette-in-view`).
     fn view_override(
         &self,
@@ -1066,6 +1071,7 @@ impl Tabs {
             },
             ViewMode::BurnFuel => Some(burn_fuel()),
             ViewMode::CoverAll => Some(Ok(cover_all_view(view))),
+            ViewMode::Alternate => Some(Ok(alternate_view(view))),
             ViewMode::OpenPaletteInView => {
                 act_open_palette(view.window, None, None);
                 None
@@ -1135,6 +1141,20 @@ fn tabs(state: Option<&[u8]>) -> Result<Tabs, String> {
         alone,
         ..Tabs::default()
     })
+}
+
+/// The first chart of `view` that isn't the active one, alone in the whole content area.
+fn alternate_view(view: &WindowView) -> ShellViewed {
+    let mut charts = view.charts.iter().map(|chart| chart.id);
+    ShellViewed {
+        items: vec![Item::Charts {
+            area: view.content,
+            chart: charts.find(|&chart| Some(chart) != view.active),
+            legend: None,
+            header_width: None,
+        }],
+        text_area: None,
+    }
 }
 
 fn cover_all_view(view: &WindowView) -> ShellViewed {

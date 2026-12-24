@@ -2,7 +2,7 @@ use achart_abi::commands::{Availability, Chord, ChordKey, MenuContext};
 use achart_abi::palette::Scope;
 use achart_abi::panel::{Cursor, Event, Handled, PanelResponse, ThemeValues};
 use achart_abi::shell::{
-    ChartShares, CommandName, Installed, InstalledCommand, Item, KeyboardTarget, PanelPlugin,
+    CommandName, Installed, InstalledCommand, Item, KeyboardTarget, LayoutPart, PanelPlugin,
     ShellCall, ShellCallAnswer, ShellCommand, ShellInput, ShellRequest, ShellResponse, ShellViewed,
     ToolPlugin, WindowChart, WindowPanel, WindowView, ZoneLabel,
 };
@@ -162,7 +162,7 @@ fn window_view() -> WindowView {
                 change: None,
             }),
             source: None,
-            shares: ChartShares::WHOLE,
+            part: LayoutPart::WHOLE,
         }],
         panels: vec![WindowPanel {
             node: 3,

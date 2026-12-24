@@ -18,7 +18,7 @@ use achart_sdk::draw::{Command, Paint, Point, Rect};
 use achart_sdk::host::HostError;
 use achart_sdk::panel::{Cursor, Event, Handled, TextArea, ThemeValues};
 use achart_sdk::shell::{
-    ChartShares, Installed, InstalledCommand, Item, KeyboardTarget, MAX_SHELL_STATE_BYTES,
+    Installed, InstalledCommand, Item, KeyboardTarget, LayoutPart, MAX_SHELL_STATE_BYTES,
     PanelPlugin, ShellCall, ShellCallAnswer, ShellCommand, ShellInput, ShellRequest, ShellResponse,
     ShellViewed, WindowChart, WindowPanel, WindowView, ZoneLabel,
 };
@@ -234,7 +234,15 @@ fn installed() -> ShellRequest {
 
 /// The window, 800 by 600 under a 30-pixel title bar, with two charts and `panels` panels.
 fn window(panels: usize) -> WindowView {
-    let chart = |id, symbol: &str, timeframe: &str, readout: Option<&str>| WindowChart {
+    let left = LayoutPart {
+        right: 0.5,
+        ..LayoutPart::WHOLE
+    };
+    let right = LayoutPart {
+        left: 0.5,
+        ..LayoutPart::WHOLE
+    };
+    let chart = |id, symbol: &str, timeframe: &str, readout: Option<&str>, part| WindowChart {
         id: ChartId(id),
         symbol: symbol.into(),
         timeframe: timeframe.into(),
@@ -244,11 +252,7 @@ fn window(panels: usize) -> WindowView {
             change: None,
         }),
         source: None,
-        shares: ChartShares {
-            left: f64::from(u8::from(id == 2)) / 2.0,
-            right: if id == 2 { 1.0 } else { 0.5 },
-            ..ChartShares::WHOLE
-        },
+        part,
     };
     WindowView {
         window: WINDOW,
@@ -257,8 +261,8 @@ fn window(panels: usize) -> WindowView {
         content: rect(0.0, 30.0, 800.0, 600.0),
         title_bar: Some(rect(80.0, 0.0, 640.0, 30.0)),
         charts: vec![
-            chart(1, "BTCUSDT", "1h", Some("64,000.5")),
-            chart(2, "ETHUSDT", "15m", None),
+            chart(1, "BTCUSDT", "1h", Some("64,000.5"), left),
+            chart(2, "ETHUSDT", "15m", None, right),
         ],
         panels: (0..panels)
             .map(|index| WindowPanel {

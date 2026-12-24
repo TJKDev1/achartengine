@@ -10,7 +10,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::{
-    ChartShares, ChartSource, Installed, InstalledCommand, Item, KeyboardTarget,
+    ChartSource, Installed, InstalledCommand, Item, KeyboardTarget, LayoutPart,
     MAX_SHELL_STATE_BYTES, PanelPlugin, ShellCommand, ShellInput, ShellRequest, ShellResponse,
     ShellViewed, ToolPlugin, WindowChart, WindowPanel, WindowView, ZoneLabel,
 };
@@ -19,7 +19,7 @@ use crate::panel::tests::{events, fill, pointer, rect, theme_values};
 use crate::panel::{Cursor, Event, Handled, PanelRequest, PanelResponse, TextArea, ThemeValues};
 use crate::{ConnectionState, DecodeError};
 
-mod shares;
+mod layout_part;
 
 fn input(event: Event) -> ShellRequest {
     ShellRequest::Input(ShellInput {
@@ -134,9 +134,9 @@ fn window_view() -> WindowView {
                     connection: Some(ConnectionState::Reconnecting),
                     timeframes: vec!["1m".into(), "4h".into()],
                 }),
-                shares: ChartShares {
+                part: LayoutPart {
                     right: 0.375,
-                    ..ChartShares::WHOLE
+                    ..LayoutPart::WHOLE
                 },
             },
             WindowChart {
@@ -150,9 +150,9 @@ fn window_view() -> WindowView {
                     connection: None,
                     timeframes: Vec::new(),
                 }),
-                shares: ChartShares {
+                part: LayoutPart {
                     left: 0.375,
-                    ..ChartShares::WHOLE
+                    ..LayoutPart::WHOLE
                 },
             },
         ],
@@ -432,10 +432,10 @@ fn flat(x: f32) -> Rect {
 /// The bytes of [`ZoneLabel::utc`], the last field of a View: `["UTC", "UTC"]`.
 const UTC_BYTES: &[u8] = &[0x92, 0xa3, b'U', b'T', b'C', 0xa3, b'U', b'T', b'C'];
 
-/// The bytes of a chart's shares: left, top, right and bottom.
-fn shares_bytes(shares: [f64; 4]) -> Vec<u8> {
+/// The bytes of a chart's part of the layout: left, top, right and bottom.
+fn part_bytes(part: [f64; 4]) -> Vec<u8> {
     let mut bytes = vec![0x94];
-    for share in shares {
+    for share in part {
         bytes.push(0xcb);
         bytes.extend(share.to_be_bytes());
     }
@@ -469,7 +469,7 @@ fn the_view_layout_is_fixed() {
                 connection: Some(ConnectionState::Offline),
                 timeframes: vec!["1d".into()],
             }),
-            shares: ChartShares {
+            part: LayoutPart {
                 left: 0.25,
                 top: 0.0,
                 right: 1.0,
@@ -498,7 +498,7 @@ fn the_view_layout_is_fixed() {
     expected.extend([0x92, 0xa1, b'9', 0x94, 0xa2, b'-', b'1', 0xc0, 1, 1]);
     // The source: ["k", offline, ["1d"]].
     expected.extend([0x93, 0xa1, b'k', 3, 0x91, 0xa2, b'1', b'd']);
-    expected.extend(shares_bytes([0.25, 0.0, 1.0, 0.5]));
+    expected.extend(part_bytes([0.25, 0.0, 1.0, 0.5]));
     expected.extend([0x91, 0x93, 6, 0xa1, b'p', 0xa1, b'T']);
     // The active chart, then the keyboard target.
     expected.push(4);
@@ -518,7 +518,7 @@ fn a_view_writes_a_link_group_and_each_keyboard_target() {
             link: Some(LinkGroup(8)),
             readout: None,
             source: None,
-            shares: ChartShares::WHOLE,
+            part: LayoutPart::WHOLE,
         }],
         panels: Vec::new(),
         active: None,
@@ -528,7 +528,7 @@ fn a_view_writes_a_link_group_and_each_keyboard_target() {
     let bytes = linked.encode().unwrap();
     let mut tail = rect_bytes(5.0);
     tail.extend([0x91, 0x97, 4, 0xa0, 0xa0, 8, 0xc0, 0xc0]);
-    tail.extend(shares_bytes([0.0, 0.0, 1.0, 1.0]));
+    tail.extend(part_bytes([0.0, 0.0, 1.0, 1.0]));
     tail.extend([0x90, 0xc0, 0x91, 0]);
     tail.extend(UTC_BYTES);
     assert!(bytes.ends_with(&tail), "{bytes:x?}");
@@ -1264,56 +1264,56 @@ fn a_view_names_its_time_zone() {
     );
 }
 
-/// A View of one chart, 4, with `shares`, which is active.
-fn view_of(shares: ChartShares) -> ShellRequest {
+/// A View of one chart, 4, with `part`, which is active.
+fn view_of(part: LayoutPart) -> ShellRequest {
     let mut view = window_view();
     view.charts.remove(0);
-    view.charts[0].shares = shares;
+    view.charts[0].part = part;
     ShellRequest::View(view)
 }
 
 #[test]
-fn shares_outside_the_layout_are_refused() {
-    let whole = ChartShares::WHOLE;
+fn a_part_outside_the_layout_is_refused() {
+    let whole = LayoutPart::WHOLE;
     let bytes = view_of(whole).encode().unwrap();
-    let written = shares_bytes([0.0, 0.0, 1.0, 1.0]);
+    let written = part_bytes([0.0, 0.0, 1.0, 1.0]);
     let at = bytes
         .windows(written.len())
         .position(|window| window == written)
         .unwrap();
     for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -0.001, 1.001] {
-        for shares in [
-            ChartShares { left: bad, ..whole },
-            ChartShares { top: bad, ..whole },
-            ChartShares {
+        for part in [
+            LayoutPart { left: bad, ..whole },
+            LayoutPart { top: bad, ..whole },
+            LayoutPart {
                 right: bad,
                 ..whole
             },
-            ChartShares {
+            LayoutPart {
                 bottom: bad,
                 ..whole
             },
         ] {
-            assert_refused(shares, at);
+            assert_refused(part, at);
         }
     }
     let crossed = [
-        ChartShares {
+        LayoutPart {
             left: 0.6,
             right: 0.5,
             ..whole
         },
-        ChartShares {
+        LayoutPart {
             top: 0.6,
             bottom: 0.5,
             ..whole
         },
     ];
-    for shares in crossed {
-        assert_refused(shares, at);
+    for part in crossed {
+        assert_refused(part, at);
     }
     // A chart may be too thin for a pixel, and even for an f64.
-    let thin = view_of(ChartShares {
+    let thin = view_of(LayoutPart {
         left: 0.5,
         right: 0.5,
         ..whole
@@ -1323,26 +1323,20 @@ fn shares_outside_the_layout_are_refused() {
     short[at] = 0x93;
     assert_eq!(
         ShellRequest::decode(&short),
-        Err(DecodeError::Malformed {
-            expected: SHARES,
-            at
-        }),
-        "3 shares"
+        Err(DecodeError::Malformed { expected: PART, at }),
+        "3 edges"
     );
 }
 
-const SHARES: &str =
-    "a chart's shares: [left, top, right, bottom], f64s from 0 to 1, each edge in order";
+const PART: &str = "a part of a layout: [left, top, right, bottom], f64s from 0 to 1, \
+     left <= right and top <= bottom";
 
 #[track_caller]
-fn assert_refused(shares: ChartShares, at: usize) {
+fn assert_refused(part: LayoutPart, at: usize) {
     assert_eq!(
-        ShellRequest::decode(&view_of(shares).encode().unwrap()),
-        Err(DecodeError::Malformed {
-            expected: SHARES,
-            at
-        }),
-        "{shares:?}"
+        ShellRequest::decode(&view_of(part).encode().unwrap()),
+        Err(DecodeError::Malformed { expected: PART, at }),
+        "{part:?}"
     );
 }
 
