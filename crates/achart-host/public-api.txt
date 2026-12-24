@@ -858,6 +858,8 @@ pub fn achart_host::ShellFailure::clone(&self) -> Self
 impl core::cmp::Eq for achart_host::ShellFailure
 impl core::cmp::PartialEq for achart_host::ShellFailure
 pub fn achart_host::ShellFailure::eq(&self, &Self) -> bool
+impl core::convert::From<&achart_host::ShellFailure> for achart_host::StopReason
+pub fn achart_host::StopReason::from(&achart_host::ShellFailure) -> Self
 impl core::error::Error for achart_host::ShellFailure
 impl core::fmt::Debug for achart_host::ShellFailure
 pub fn achart_host::ShellFailure::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -928,6 +930,8 @@ impl core::cmp::PartialEq for achart_host::StopReason
 pub fn achart_host::StopReason::eq(&self, &Self) -> bool
 impl core::convert::From<&achart_host::PluginError> for achart_host::StopReason
 pub fn achart_host::StopReason::from(&achart_host::PluginError) -> Self
+impl core::convert::From<&achart_host::ShellFailure> for achart_host::StopReason
+pub fn achart_host::StopReason::from(&achart_host::ShellFailure) -> Self
 impl core::fmt::Debug for achart_host::StopReason
 pub fn achart_host::StopReason::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::fmt::Display for achart_host::StopReason
@@ -951,6 +955,7 @@ pub achart_host::StopSlot::Palette
 pub achart_host::StopSlot::Quotes
 pub achart_host::StopSlot::Series
 pub achart_host::StopSlot::Shell
+pub achart_host::StopSlot::Tool
 impl core::clone::Clone for achart_host::StopSlot
 pub fn achart_host::StopSlot::clone(&self) -> Self
 impl core::cmp::Eq for achart_host::StopSlot
@@ -1822,7 +1827,9 @@ pub fn achart_host::Logs::retain_stops(&self, impl core::ops::function::Fn(&str,
 pub fn achart_host::Logs::set_clock(&self, achart_host::LogClock)
 pub fn achart_host::Logs::stop_record(&self) -> achart_host::StopRecord
 pub fn achart_host::Logs::stopped(&self, &str) -> core::option::Option<achart_host::Stopped>
+pub fn achart_host::Logs::stops(&self) -> alloc::vec::Vec<achart_host::StoppedInstance>
 pub fn achart_host::Logs::take(&self) -> alloc::vec::Vec<achart_host::LogLine>
+pub fn achart_host::Logs::take_stops_changed(&self) -> bool
 pub fn achart_host::Logs::write(&self, achart_abi::host_call::LogLevel, &str)
 pub fn achart_host::Logs::write_plugin_text(&self, achart_abi::host_call::LogLevel, &str)
 pub fn achart_host::Logs::written_by(&self, &str) -> Self
@@ -2848,6 +2855,27 @@ impl core::marker::Unpin for achart_host::Stopped
 impl core::marker::UnsafeUnpin for achart_host::Stopped
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::Stopped
 impl core::panic::unwind_safe::UnwindSafe for achart_host::Stopped
+pub struct achart_host::StoppedInstance
+pub achart_host::StoppedInstance::plugin: alloc::string::String
+pub achart_host::StoppedInstance::slot: achart_host::StopSlot
+pub achart_host::StoppedInstance::stopped: achart_host::Stopped
+impl core::clone::Clone for achart_host::StoppedInstance
+pub fn achart_host::StoppedInstance::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::StoppedInstance
+impl core::cmp::PartialEq for achart_host::StoppedInstance
+pub fn achart_host::StoppedInstance::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::StoppedInstance
+pub fn achart_host::StoppedInstance::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_host::StoppedInstance
+impl core::marker::Forget for achart_host::StoppedInstance
+impl core::marker::Freeze for achart_host::StoppedInstance
+impl core::marker::Move for achart_host::StoppedInstance
+impl core::marker::Send for achart_host::StoppedInstance
+impl core::marker::Sync for achart_host::StoppedInstance
+impl core::marker::Unpin for achart_host::StoppedInstance
+impl core::marker::UnsafeUnpin for achart_host::StoppedInstance
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::StoppedInstance
+impl core::panic::unwind_safe::UnwindSafe for achart_host::StoppedInstance
 pub struct achart_host::StoreReadMarker
 pub achart_host::StoreReadMarker::id: u64
 pub achart_host::StoreReadMarker::key: alloc::string::String

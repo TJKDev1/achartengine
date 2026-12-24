@@ -3510,6 +3510,7 @@ pub fn achart_desktop::Host::redo(&mut self) -> core::result::Result<achart_core
 pub fn achart_desktop::Host::replace(&mut self, achart_core::graph::NodeId, achart_core::description::NodeDescription) -> core::result::Result<(), achart_desktop::StackError>
 pub fn achart_desktop::Host::replay(&mut self, &achart_core::journal::JournalStep) -> core::result::Result<(), achart_core::graph::error::ReplayError>
 pub fn achart_desktop::Host::restart(&mut self, achart_core::graph::NodeId) -> core::result::Result<(), achart_core::graph::error::RestartError>
+pub fn achart_desktop::Host::take_stops_changed(&mut self) -> bool
 pub fn achart_desktop::Host::undo(&mut self) -> core::result::Result<achart_core::graph::history::Walked, achart_core::graph::error::UndoError>
 pub fn achart_desktop::Host::with_factory<T>(&mut self, impl core::ops::function::FnOnce(&mut achart_core::graph::Graph, &mut dyn achart_core::description::NodeFactory) -> T) -> T
 impl achart_desktop::Host

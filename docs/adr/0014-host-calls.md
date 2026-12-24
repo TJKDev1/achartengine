@@ -167,6 +167,12 @@ line, such as `Stopped: ran too long`, and the next call that succeeds clears it
 with its instance, so a restart or a removal ends the stop too. A plugin counts as stopped while
 any of its instances is stopped.
 
+`Logs::stops` lists every instance that is stopped now, with its plugin, its place, the reason and
+the time, so that an app can show each one. Trials aren't in it. The app hears of a change through
+`Host::take_stops_changed`. The notices the host draws itself, for a failed panel and for a failed
+shell, say the reason in its own words, such as `shell.default ran too long`. What the plugin said
+as it stopped is only in the log, so a plugin can't put words into a notice.
+
 **A stop kept for a place.** Two kinds of stop would be lost with their instance: that of one that
 didn't start, and that of a catalog, quotes or palette provider the host closed because it failed.
 The host keeps these for the place that is empty now, a `StopSlot`, and the plugin counts as

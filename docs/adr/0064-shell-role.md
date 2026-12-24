@@ -309,7 +309,7 @@ trap or an error during Save keeps the shell's previous state in the map, and th
 When the shell fails, every window becomes the plain window: the chart layout fills the content
 area, with its dividers and chart input as today, and a bar at the top, drawn by the host with
 `achart-ui` on surface step 1. The bar has a tab for the charts and one for each of the window's
-panels, which shows that panel in the content area, and names the shell and offers:
+panels, which shows that panel in the content area, names the shell and why it stopped, and offers:
 
 - **Restart**, which starts it again with its last saved state;
 - **Reset layout**, which starts it with no state, for a shell whose saved state makes it fail;
