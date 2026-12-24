@@ -121,32 +121,52 @@ fn an_account_goes_to_the_next_node_with_all_the_last_one_wrote() {
     fs::remove_dir_all(folder).unwrap();
 }
 
-#[test]
-fn an_account_stays_with_a_node_that_is_built_anew_or_fails() {
-    let folder = empty_folder("claims-anew");
-    let mut host = host(&folder);
-    // The node that waits comes first in the graph, so it would win a race.
-    host.load_plugin(
-        &wasm(PACKAGE),
-        &[achart_host::manifest::Permission::Storage],
-    )
-    .unwrap();
-    let waits = add_account(&mut host, &account("b"));
-    let holds = add_account(&mut host, &account("a"));
-    run(&mut host, &[holds], 4);
-    let describe = |settings: &Settings| NodeDescription {
+fn describe(settings: &Settings) -> NodeDescription {
+    NodeDescription {
         kind: PLUGIN.into(),
         settings: settings.encode().unwrap(),
         settings_version: 1,
-    };
+    }
+}
+
+/// A host with two nodes that name the account `a`: one that waits for it and one that holds it
+/// with a balance of 3. The one that waits comes first in the graph, so it would win a race.
+fn one_waits(folder: &Path) -> (Host, NodeId, NodeId) {
+    let mut host = host(folder);
+    let storage = [achart_host::manifest::Permission::Storage];
+    host.load_plugin(&wasm(PACKAGE), &storage).unwrap();
+    let waits = add_account(&mut host, &account("b"));
+    let holds = add_account(&mut host, &account("a"));
+    run(&mut host, &[holds], 4);
     host.replace(waits, describe(&account("a"))).unwrap();
-    // Its settings change, and it fails in the third update after that.
-    let fails = account("a").with("fails_at", 3);
-    host.replace(holds, describe(&fails)).unwrap();
+    (host, waits, holds)
+}
+
+#[test]
+fn an_account_stays_with_a_node_whose_settings_change() {
+    let folder = empty_folder("claims-anew");
+    let (mut host, waits, holds) = one_waits(&folder);
+    let changed = account("a").with("fails_at", 100);
+    host.replace(holds, describe(&changed)).unwrap();
     run(&mut host, &[waits, holds], 2);
     assert_eq!(row(&host, waits), (false, 0));
     assert_eq!(row(&host, holds), (true, 4), "a new instance on the 3");
 
+    // Its new settings name another account, which frees this one.
+    host.replace(holds, describe(&account("b"))).unwrap();
+    run(&mut host, &[waits, holds], 4);
+    assert!(row(&host, waits).0);
+    drop(host);
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn an_account_stays_with_a_node_that_fails() {
+    let folder = empty_folder("claims-fails");
+    let (mut host, waits, holds) = one_waits(&folder);
+    let fails = account("a").with("fails_at", 3);
+    host.replace(holds, describe(&fails)).unwrap();
+    run(&mut host, &[waits, holds], 2);
     assert!(host.graph_mut().wake(holds));
     assert!(host.step(Timestamp(6)).is_err(), "it fails");
     run(&mut host, &[waits], 3);
@@ -155,11 +175,6 @@ fn an_account_stays_with_a_node_that_is_built_anew_or_fails() {
     run(&mut host, &[waits, holds], 2);
     assert_eq!(row(&host, waits), (false, 0));
     assert_eq!(row(&host, holds), (true, 5), "and is back");
-
-    // Its new settings name another account, which frees this one.
-    host.replace(holds, describe(&account("b"))).unwrap();
-    run(&mut host, &[waits, holds], 4);
-    assert!(row(&host, waits).0);
     drop(host);
     fs::remove_dir_all(folder).unwrap();
 }
@@ -333,12 +348,12 @@ fn a_name_that_a_copy_couldnt_lock_is_locked_later() {
     session.storage.borrow_mut().move_to(stores);
     assert_eq!(log(&session), [""; 0]);
     run(&mut session, &[node], 1);
-    let note = format!(
+    let expected = format!(
         "a name that one of the plugin's nodes claimed isn't locked in {}, so another process \
          may claim it too",
         copy.display()
     );
-    assert_eq!(log(&session), [note]);
+    assert_eq!(log(&session), [expected]);
     assert!(lock_claim(&mut other, PLUGIN, "main").is_none(), "locked");
     assert!(row(&session, node).0, "it went on");
     drop((session, other));

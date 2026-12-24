@@ -267,7 +267,7 @@ fn open(path: &Path) -> io::Result<File> {
     options.read(true).write(true).create(true).truncate(false);
     let file = options.open(path).or_else(|error| {
         // Where both fail, the first says why there is no lock.
-        File::open(path).map_err(|_| error)
+        File::open(path).map_err(|_second| error)
     })?;
     if file.metadata()?.is_file() {
         Ok(file)

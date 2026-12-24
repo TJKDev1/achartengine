@@ -51,7 +51,7 @@ result's `bin`:
 | Forget | `[5, id]` | none: the host answers Done |
 | Claim | `[42, name: str]` | `bool`: whether the node holds the name |
 
-New calls don't change the other layouts, so `ABI_VERSION` stays 7.
+New calls don't change the other layouts, so none of them raises `ABI_VERSION`.
 
 **In the host.** `HostServices` refuses a storage call with Denied unless the grants allow
 `storage`, with Malformed if the key is empty, and with Too large if it is longer than
@@ -81,32 +81,52 @@ can claim a name in its plugin's store, and the store itself checks nothing: wha
 is an agreement between the plugin's own nodes. No other plugin sees it.
 
 - One node holds a name at a time. A claim of a name that another holds gets `false`, and the node
-  claims it again later if it still wants it. The host doesn't say when a name is free.
+  claims it again later if it still wants it, in an update that something else caused. The host
+  doesn't say when a name is free.
 - The node holds the name until it is removed, its plugin is unloaded or the process ends. A node
-  that failed keeps it, so that no other node takes an account that is about to come back.
+  that failed keeps it, so that no other node takes an account that is about to come back. The
+  claims it made in the update that failed fail too.
 - A node that is built anew, as after a change of its settings, keeps a name that its new instance
   claims by the end of its first Update, and loses the others. So a plugin claims in Init. The host
   can't keep a name for longer: it doesn't know which setting named the account.
 - An edit that the graph refuses takes no name, since the app answers claims only for nodes in the
   graph. It does so before and after each step, with `Claims::settle` in `achart-host`.
-- A name is 1 to 64 bytes (`MAX_CLAIM_BYTES`), and a plugin's nodes hold at most 256
-  (`MAX_CLAIMS`), so that a plugin can't make the app keep any number of locks.
-- A node reads only after `true`. By then the last holder's writes are in the store, as the host
-  runs a plugin's calls in order.
+- A name is 1 to 64 bytes (`MAX_CLAIM_BYTES`). A plugin's nodes hold at most 16
+  (`MAX_CLAIMS_PER_PLUGIN`) and those of all plugins 64 (`MAX_CLAIMS`). A claim past that is Too
+  large. Each name keeps a file open, and macOS lets an app that was started from the Finder open
+  256 files in all, sockets included.
+- A node reads only after `true`. By then everything the last holder set without an error is in the
+  store, as the host runs a plugin's calls in order.
 - Without the `storage` permission the call is Denied, and so it is from a catalog, a palette or a
   quotes instance, which are no nodes of the graph. In an app that answers no claims it is Failed.
 
 Between processes the desktop host locks a file per name, which the system frees when a process
 ends ([ADR 0096](0096-one-rename-per-save.md)). If it can't be locked, as on some network shares,
-the claim fails and never says `true`.
+the claim fails and never says `true`. A save-as is the exception. Its nodes were told that they
+hold their names, so in a new folder that can't be locked they go on holding them without a lock.
+No other process gets `true` there either. If only a passing error kept the lock away, such as too
+many open files, the host tries for it again at later steps. Until it has the lock, another process
+that opens the copy could get the name, and the plugin's log says so.
 
 **Several processes, one store.** Each process keeps a store in memory and writes the file whole,
-so one with an old copy would overwrite what another wrote, the holder's account too. In the
-desktop host, a set or delete in a workspace's stores folder locks it against other writers and
-reads the file again before it changes it. Taking a name reads the file again too. A write waits at
-most 50 ms for others and then fails with Failed. It doesn't wait for a save. Where the folder
-can't be locked, it still reads the file again, but another process may write in between. A get can
-answer with what another process has since replaced.
+so one with an old copy would overwrite what another wrote, the holder's account too. So in the
+desktop host a set or delete first locks the plugin's store against other writers and reads the file
+again. Taking a name reads the file again too. A get can answer with what another process has since
+replaced.
+
+- A write that finds the store locked waits. All the writes of one step wait for at most 50 ms
+  together, since the window stands still meanwhile, and from then on such a write fails at once
+  until the next step. The plugin gets the error as Failed and has to write again. Another plugin's
+  writes don't hold it up, as each store has a lock of its own.
+- Once the stores folder is marked as in use, a write doesn't wait for a save. That happens when a
+  workspace opens. In a new workspace the first write marks the folder, and if another process saves
+  there at that moment, the frame waits until that save is done.
+- Where nothing can be locked, a write still reads the file first, but another process may write in
+  between. An error that passes, such as too many open files, fails the write instead.
+- An older build of the app neither locks nor reads again. Beside a newer one it writes its old copy
+  of the whole file back.
+- A store file that no longer reads back is replaced at the next write by a process that had read it
+  whole, with a line in the plugin's log. Any other process fails the call and leaves the file.
 
 **Journaling.** A plugin node is journaled if its grants hold any permission: each one reaches
 outside the graph, so running the node again in a replay wouldn't give the same answers, and

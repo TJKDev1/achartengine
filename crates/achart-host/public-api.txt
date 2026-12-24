@@ -1191,7 +1191,7 @@ pub struct achart_host::Claims<L>
 impl<L> achart_host::Claims<L>
 pub fn achart_host::Claims<L>::holder(&self, &str, &str) -> core::option::Option<achart_core::graph::NodeId>
 pub fn achart_host::Claims<L>::settle<'a>(&mut self, impl core::iter::traits::collect::IntoIterator<Item = (achart_core::graph::NodeId, &'a achart_host::NodeLink)>, impl core::ops::function::FnMut(&str, &str) -> core::result::Result<core::option::Option<L>, achart_abi::host_call::HostError>)
-pub fn achart_host::Claims<L>::with_locks<M>(&self, impl core::ops::function::FnMut(&str, &str) -> M) -> achart_host::Claims<M>
+pub fn achart_host::Claims<L>::with_locks<M>(&self, impl core::ops::function::FnMut(&str, &str) -> core::option::Option<M>) -> achart_host::Claims<M>
 impl<L: core::fmt::Debug> core::fmt::Debug for achart_host::Claims<L>
 pub fn achart_host::Claims<L>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<L> core::default::Default for achart_host::Claims<L>
@@ -2783,6 +2783,7 @@ pub const achart_host::DEFAULT_REPLAY_START_FUEL: u64
 pub const achart_host::DEFAULT_SERIES_MEMORY_BYTES: usize
 pub const achart_host::EVENT_STREAM_TYPE: &str
 pub const achart_host::MAX_CLAIMS: usize
+pub const achart_host::MAX_CLAIMS_PER_PLUGIN: usize
 pub const achart_host::MAX_CLAIM_BYTES: usize
 pub const achart_host::MAX_HTTP_RESPONSE_BYTES: usize
 pub const achart_host::MAX_LAYER_BYTES: usize

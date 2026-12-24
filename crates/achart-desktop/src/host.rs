@@ -603,7 +603,7 @@ impl Host {
     }
 
     /// Passes on the responses and stream events the network received since the last step,
-    /// wakes every node whose host calls have results, steps the graph at `now`, then delivers
+    /// answers the claims the nodes made on names in their stores (ADR 0021), wakes every node whose host calls have results, steps the graph at `now`, then delivers
     /// what the plugins published on the bus during the step (DESIGN §6.4). It also runs the
     /// quotes of the entries the app shows, outside the graph
     /// ([`set_quoted_entries`](Self::set_quoted_entries)).

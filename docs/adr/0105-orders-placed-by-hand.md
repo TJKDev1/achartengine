@@ -599,10 +599,10 @@ the result look better than trading would have been.
 On a spot market the position is the whole balance of the coin, including what the user bought
 elsewhere. The screen for closing shows how much that is.
 
-Opening one workspace twice gives two broker nodes with one paper account, and so do two broker
-nodes in one graph that name the same account. The broker claims its account with `storage::claim`
-before it reads it ([ADR 0021](0021-storage-host-calls.md)). Only the first gets it. Without the
-claim, a broker writes nothing and refuses each order as `in-use`. A broker that crashed keeps its
-account until it is removed or built anew.
+Two broker nodes can name one paper account: in one graph, or because the workspace is open twice.
+So a broker claims its account with `storage::claim` before it reads it
+([ADR 0021](0021-storage-host-calls.md)), and only the first gets it. Without the claim, a broker
+writes nothing and refuses each order as `in-use`. A broker that crashed keeps its account until it
+is removed or built anew.
 
 Apart from the lock, paper trading needs nothing from the keys or from ADR 0106.

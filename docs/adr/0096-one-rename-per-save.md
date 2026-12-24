@@ -90,8 +90,8 @@ save has written to. Where the save can't lock, as on some network shares, it de
 
 **Names that nodes claim** ([ADR 0021](0021-storage-host-calls.md)) have a file each in the stores
 folder, `claim <plugin id> <the name in hex>`, which the process locks alone while one of its nodes
-holds the name. Like `in use`, the file stays when nobody holds it. A process that writes a store
-locks the file `being written` for as long as the write takes. A save that deletes the folder
+holds the name. Like `in use`, the file stays when nobody holds it. A process that changes a store
+locks the file `write <plugin id>` for as long as that takes. A save that deletes the folder
 deletes these files with it. After a save-as, the session's nodes hold their names in the new
 folder and no longer in the old one. The two are separate accounts from then on, and a process can
 open each.
@@ -110,13 +110,16 @@ store doesn't replace one that comes back.
 If the sync after the rename fails, the save has succeeded, but a power cut could still bring the
 old file back, so its stores stay until the next save.
 
-A save deletes only files named `store` or `store.partial`, in a folder named after a plugin id,
-that begin as a store does. It follows no links. A folder goes only when it is empty, so a file
-someone else put there stays, and so does its folder.
+A save deletes only files named `store`, or `store.partial` with or without a word after it, in a
+folder named after a plugin id, that begin as a store does. Each process writes a partial file of
+its own name, since where nothing can be locked two may write one store at once. The next process
+that locks the store deletes the ones a crash left. A save follows no links. A folder goes only when
+it is empty, so a file someone else put there stays, and so does its folder.
 
 **Two processes on one workspace** still overwrite each other's `workspace.json`. If both use the
 same stores folder, a write to a store keeps what the other wrote to other keys (ADR 0021), and
-nodes that must not share a key claim it. A process whose workspace was replaced keeps its stores,
+nodes that must not share a key claim it. An older build of the app doesn't do this: it writes its
+old copy of a whole store back. A process whose workspace was replaced keeps its stores,
 and its next save brings its whole workspace back.
 
 **The rest of the folder.** Journals (#244) hold their own steps and will be appended to outside a
