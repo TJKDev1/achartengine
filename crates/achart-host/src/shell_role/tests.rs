@@ -2,9 +2,9 @@ use achart_abi::commands::{Availability, Chord, ChordKey, MenuContext};
 use achart_abi::palette::Scope;
 use achart_abi::panel::{Cursor, Event, Handled, PanelResponse, ThemeValues};
 use achart_abi::shell::{
-    CommandName, Installed, InstalledCommand, Item, KeyboardTarget, LayoutPart, PanelPlugin,
-    ShellCall, ShellCallAnswer, ShellCommand, ShellInput, ShellRequest, ShellResponse, ShellViewed,
-    ToolPlugin, WindowChart, WindowPanel, WindowView, ZoneLabel,
+    ChartHeader, CommandName, Installed, InstalledCommand, Item, KeyboardTarget, LayoutPart,
+    PanelPlugin, ShellCall, ShellCallAnswer, ShellCommand, ShellInput, ShellRequest, ShellResponse,
+    ShellViewed, ToolPlugin, WindowChart, WindowPanel, WindowView, ZoneLabel,
 };
 use achart_abi::{CallValue, ErrorKind, HostError, HostRequest, HostResponse, LogLevel};
 use achart_core::{ChartId, WindowId};
@@ -170,6 +170,7 @@ fn window_view() -> WindowView {
             title: "Watchlist".into(),
         }],
         active: Some(ChartId(2)),
+        hovered: None,
         keyboard: KeyboardTarget::Shell,
         zone: ZoneLabel::utc(),
     }
@@ -249,6 +250,7 @@ fn every_item() -> Vec<Item> {
             chart: Some(ChartId(2)),
             legend: None,
             header_width: None,
+            by_chart: Vec::new(),
         },
         Item::Panel {
             node: 3,
@@ -565,20 +567,35 @@ fn a_view_runs_under_its_deadline_and_other_messages_dont() {
     assert_eq!(fixture.shell.plugin.deadline, None);
 }
 
-#[test]
-fn a_view_places_only_what_it_lists() {
-    let alone = |chart| Item::Charts {
+/// The layout, or `chart` alone, with a header for each of the `named` charts.
+fn charts(chart: Option<u64>, named: &[u64]) -> Item {
+    let headers = named.iter().map(|&chart| ChartHeader {
+        chart: ChartId(chart),
+        legend: None,
+        header_width: Some(80.0),
+    });
+    Item::Charts {
         area: rect(0.0),
-        chart: Some(ChartId(chart)),
+        chart: chart.map(ChartId),
         legend: None,
         header_width: None,
-    };
+        by_chart: headers.collect(),
+    }
+}
+
+#[test]
+fn a_view_places_only_what_it_lists() {
     let panel = |node| Item::Panel {
         node,
         area: rect(0.0),
         step: 1,
     };
-    for item in [alone(9), panel(9)] {
+    for item in [
+        charts(Some(9), &[]),
+        panel(9),
+        charts(None, &[2, 9]),
+        charts(Some(2), &[9]),
+    ] {
         let mut fixture = Fixture::new(&[viewed(vec![item.clone()])]);
         let failure = ShellFailure::Answer(format!(
             "the shell placed {item:?}, which the View doesn't list"
@@ -589,19 +606,24 @@ fn a_view_places_only_what_it_lists() {
         );
         assert_eq!(fixture.shell.failed(), Some(&failure));
     }
-    let listed = vec![
-        Item::Charts {
-            area: rect(0.0),
-            chart: None,
-            legend: None,
-            header_width: None,
-        },
-        panel(3),
-    ];
+    let listed = vec![charts(None, &[]), panel(3)];
     let mut fixture = Fixture::new(&[viewed(listed)]);
     assert!(fixture.shell.view(window_view()).is_ok());
-    let mut fixture = Fixture::new(&[viewed(vec![alone(2)])]);
-    assert!(fixture.shell.view(window_view()).is_ok());
+    // A header for a chart that isn't shown is fine, as long as the View listed the chart.
+    for item in [
+        charts(Some(2), &[]),
+        charts(None, &[2, 1]),
+        charts(Some(1), &[1, 2]),
+    ] {
+        let mut view = window_view();
+        let other = view.charts.first().cloned().map(|chart| WindowChart {
+            id: ChartId(1),
+            ..chart
+        });
+        view.charts.extend(other);
+        let mut fixture = Fixture::new(&[viewed(vec![item.clone()])]);
+        assert!(fixture.shell.view(view).is_ok(), "{item:?}");
+    }
 }
 
 #[test]

@@ -10,7 +10,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::{
-    ChartSource, Installed, InstalledCommand, Item, KeyboardTarget, LayoutPart,
+    ChartHeader, ChartSource, Installed, InstalledCommand, Item, KeyboardTarget, LayoutPart,
     MAX_SHELL_STATE_BYTES, PanelPlugin, ShellCommand, ShellInput, ShellRequest, ShellResponse,
     ShellViewed, ToolPlugin, WindowChart, WindowPanel, WindowView, ZoneLabel,
 };
@@ -162,6 +162,7 @@ fn window_view() -> WindowView {
             title: "Watchlist".into(),
         }],
         active: Some(ChartId(4)),
+        hovered: Some(ChartId(4)),
         keyboard: KeyboardTarget::Panel(12),
         zone: ZoneLabel::utc(),
     }
@@ -187,6 +188,7 @@ fn requests() -> Vec<ShellRequest> {
             charts: Vec::new(),
             panels: Vec::new(),
             active: None,
+            hovered: None,
             keyboard: KeyboardTarget::Shell,
             ..window_view()
         }),
@@ -209,6 +211,14 @@ fn requests() -> Vec<ShellRequest> {
     requests
 }
 
+fn header(chart: u64, legend: Option<Point>, header_width: Option<f32>) -> ChartHeader {
+    ChartHeader {
+        chart: ChartId(chart),
+        legend,
+        header_width,
+    }
+}
+
 fn viewed() -> ShellViewed {
     ShellViewed {
         items: vec![
@@ -222,6 +232,10 @@ fn viewed() -> ShellViewed {
                 chart: None,
                 legend: Some(Point::new(16.0, 64.5)),
                 header_width: Some(210.5),
+                by_chart: vec![
+                    header(4, Some(Point::new(16.0, 40.0)), Some(90.5)),
+                    header(1, None, None),
+                ],
             },
             Item::Panel {
                 node: 12,
@@ -257,12 +271,14 @@ fn responses() -> Vec<ShellResponse> {
                     chart: Some(ChartId(1)),
                     legend: None,
                     header_width: None,
+                    by_chart: Vec::new(),
                 },
                 Item::Charts {
                     area: rect(0.0),
                     chart: Some(ChartId(4)),
                     legend: None,
                     header_width: None,
+                    by_chart: Vec::new(),
                 },
             ],
             text_area: None,
@@ -482,13 +498,14 @@ fn the_view_layout_is_fixed() {
             title: "T".into(),
         }],
         active: Some(ChartId(4)),
+        hovered: Some(ChartId(4)),
         keyboard: KeyboardTarget::Chart(ChartId(4)),
         zone: ZoneLabel {
             name: "z".into(),
             offset: "o".into(),
         },
     });
-    let mut expected = vec![0x9b, 14, 2, 0x92];
+    let mut expected = vec![0x9c, 14, 2, 0x92];
     expected.extend(f32_bytes(1.0));
     expected.extend(f32_bytes(2.0));
     expected.extend(rect_bytes(3.0));
@@ -500,8 +517,8 @@ fn the_view_layout_is_fixed() {
     expected.extend([0x93, 0xa1, b'k', 3, 0x91, 0xa2, b'1', b'd']);
     expected.extend(part_bytes([0.25, 0.0, 1.0, 0.5]));
     expected.extend([0x91, 0x93, 6, 0xa1, b'p', 0xa1, b'T']);
-    // The active chart, then the keyboard target.
-    expected.push(4);
+    // The active chart, the hovered one, then the keyboard target.
+    expected.extend([4, 4]);
     expected.extend([0x92, 1, 4]);
     expected.extend([0x92, 0xa1, b'z', 0xa1, b'o']);
     assert_eq!(view.encode().unwrap(), expected);
@@ -522,6 +539,7 @@ fn a_view_writes_a_link_group_and_each_keyboard_target() {
         }],
         panels: Vec::new(),
         active: None,
+        hovered: None,
         keyboard: KeyboardTarget::Shell,
         ..window_view()
     });
@@ -529,7 +547,7 @@ fn a_view_writes_a_link_group_and_each_keyboard_target() {
     let mut tail = rect_bytes(5.0);
     tail.extend([0x91, 0x97, 4, 0xa0, 0xa0, 8, 0xc0, 0xc0]);
     tail.extend(part_bytes([0.0, 0.0, 1.0, 1.0]));
-    tail.extend([0x90, 0xc0, 0x91, 0]);
+    tail.extend([0x90, 0xc0, 0xc0, 0x91, 0]);
     tail.extend(UTC_BYTES);
     assert!(bytes.ends_with(&tail), "{bytes:x?}");
     let panel = ShellRequest::View(WindowView {
@@ -566,6 +584,7 @@ fn the_response_layouts_are_fixed() {
                 chart: Some(ChartId(5)),
                 legend: None,
                 header_width: None,
+                by_chart: Vec::new(),
             },
             Item::Panel {
                 node: 6,
@@ -593,6 +612,7 @@ fn a_charts_item_says_where_its_legends_start_and_how_wide_the_header_is() {
             chart: None,
             legend: None,
             header_width: None,
+            by_chart: Vec::new(),
         }],
         text_area: None,
     });
@@ -612,6 +632,7 @@ fn a_charts_item_says_where_its_legends_start_and_how_wide_the_header_is() {
             chart: None,
             legend: Some(Point::new(16.0, 0.0)),
             header_width: Some(16.0),
+            by_chart: Vec::new(),
         }],
         text_area: None,
     });
@@ -621,6 +642,102 @@ fn a_charts_item_says_where_its_legends_start_and_how_wide_the_header_is() {
     expected.extend([0xca, 0x41, 0x80, 0, 0, 0xc0]);
     let message = "the legend as [x, y], then the header's width";
     assert_eq!(moved.encode().unwrap(), expected, "{message}");
+}
+
+#[test]
+fn a_charts_item_can_give_each_chart_its_own_legend_and_header() {
+    let with = |header_width, by_chart| Item::Charts {
+        area: flat(0.0),
+        chart: None,
+        legend: None,
+        header_width,
+        by_chart,
+    };
+    let own = with(
+        None,
+        vec![
+            header(5, Some(Point::new(16.0, 0.0)), Some(16.0)),
+            header(2, None, None),
+        ],
+    );
+    let bytes = ShellResponse::Viewed(ShellViewed {
+        items: vec![own.clone()],
+        text_area: None,
+    })
+    .encode()
+    .unwrap();
+    let mut expected = vec![0x93, 13, 0x91, 0x96, 1];
+    expected.extend(rect_bytes(0.0));
+    // No chart alone, no legend and no width for the others, then the entries.
+    expected.extend([0xc0, 0xc0, 0xc0, 0x92]);
+    expected.extend([0x93, 5, 0x92, 0xca, 0x41, 0x80, 0, 0, 0xca, 0, 0, 0, 0]);
+    expected.extend([0xca, 0x41, 0x80, 0, 0]);
+    expected.extend([0x93, 2, 0xc0, 0xc0, 0xc0]);
+    assert_eq!(bytes, expected, "[chart, [x, y], width] for each");
+    for items in [
+        vec![own],
+        // An entry for a chart the item doesn't show decodes. The host checks later that the View
+        // listed the chart.
+        vec![Item::Charts {
+            area: flat(0.0),
+            chart: Some(ChartId(1)),
+            legend: Some(Point::new(1.0, 2.0)),
+            header_width: Some(3.0),
+            by_chart: vec![header(2, None, Some(0.0))],
+        }],
+    ] {
+        let decoded = decode_items(items.clone()).unwrap();
+        let viewed = ShellViewed {
+            items,
+            text_area: None,
+        };
+        assert_eq!(decoded, ShellResponse::Viewed(viewed));
+    }
+
+    // An empty list says the same as none.
+    let mut empty = vec![0x93, 13, 0x91, 0x96, 1];
+    empty.extend(rect_bytes(0.0));
+    empty.extend([0xc0, 0xc0, 0xc0, 0x90, 0xc0]);
+    let none = ShellResponse::Viewed(ShellViewed {
+        items: vec![with(None, Vec::new())],
+        text_area: None,
+    });
+    assert_eq!(ShellResponse::decode(&empty), Ok(none));
+}
+
+#[test]
+fn a_chart_with_two_headers_or_a_wrong_one_is_refused() {
+    let refused = |by_chart: Vec<ChartHeader>, expected: &str| {
+        let item = Item::Charts {
+            area: flat(0.0),
+            chart: None,
+            legend: None,
+            header_width: None,
+            by_chart,
+        };
+        let Err(DecodeError::Malformed { expected: why, .. }) = decode_items(vec![item]) else {
+            panic!("decoded, and not refused with: {expected}");
+        };
+        assert_eq!(why, expected);
+    };
+    refused(
+        vec![
+            header(1, None, None),
+            header(2, None, None),
+            header(1, None, Some(4.0)),
+        ],
+        "a chart with one header at most",
+    );
+    for bad in [-1.0, f32::NAN, f32::INFINITY] {
+        refused(
+            vec![header(1, None, None), header(2, None, Some(bad))],
+            "a header width: nil or a finite f32 of at least 0",
+        );
+        refused(
+            vec![header(1, Some(Point::new(0.0, bad)), None)],
+            "a legend origin: nil or 2 finite f32s, each at least 0",
+        );
+    }
 }
 
 #[test]
@@ -637,6 +754,7 @@ fn a_legend_origin_that_is_negative_or_not_finite_is_refused() {
                 chart: None,
                 legend: Some(origin),
                 header_width: None,
+                by_chart: Vec::new(),
             }],
             text_area: None,
         })
@@ -657,6 +775,7 @@ fn a_legend_origin_that_is_negative_or_not_finite_is_refused() {
             chart: None,
             legend: Some(Point::new(0.0, 0.0)),
             header_width: None,
+            by_chart: Vec::new(),
         }],
         text_area: None,
     });
@@ -676,6 +795,7 @@ fn a_header_width_is_finite_and_not_negative() {
                 chart: None,
                 legend: None,
                 header_width: Some(width),
+                by_chart: Vec::new(),
             }],
             text_area: None,
         })
@@ -727,6 +847,7 @@ fn charts(chart: Option<u64>) -> Item {
         chart: chart.map(ChartId),
         legend: None,
         header_width: None,
+        by_chart: Vec::new(),
     }
 }
 
@@ -964,7 +1085,7 @@ fn values_out_of_range_are_refused_where_they_are() {
         ShellResponse::decode(&[0x93, 13, 0x91, 0x91, 3, 0xc0]),
         Err(DecodeError::Malformed {
             expected: "an item: [0, step, commands, regions], [1, area, chart or nil, legend \
-                       or nil, header width or nil] or [2, node, area, step]",
+                       or nil, header width or nil, headers by chart] or [2, node, area, step]",
             at: 3
         })
     );
@@ -1341,16 +1462,23 @@ fn assert_refused(part: LayoutPart, at: usize) {
 }
 
 #[test]
-fn an_active_chart_the_view_doesnt_list_is_refused() {
+fn an_active_or_hovered_chart_the_view_doesnt_list_is_refused() {
     let refused = |view: WindowView| {
         let bytes = ShellRequest::View(view).encode().unwrap();
         let Err(DecodeError::Malformed { expected, .. }) = ShellRequest::decode(&bytes) else {
             panic!("decoded");
         };
-        assert_eq!(expected, "the active chart: nil or one of the charts");
+        assert_eq!(
+            expected,
+            "the active or hovered chart: nil or one of the charts"
+        );
     };
     refused(WindowView {
         active: Some(ChartId(2)),
+        ..window_view()
+    });
+    refused(WindowView {
+        hovered: Some(ChartId(2)),
         ..window_view()
     });
     refused(WindowView {

@@ -547,6 +547,9 @@ impl ChartWindow {
         if !has(self.hovered) {
             self.hovered = None;
         }
+        if !has(self.panel_state.shell.hovered) {
+            self.panel_state.shell.hovered = None;
+        }
         if !has(self.panel_state.shell.context.map(|press| press.chart)) {
             self.panel_state.shell.context = None;
             self.panel_state.shell.context_area = None;
@@ -716,7 +719,7 @@ impl Windows {
         let window = self.window(key)?;
         let (mut view, area) = window.view(id)?.snapshot();
         // The legend stays where it is on screen, but the picture has no header above it.
-        let (origin, _) = window.legend_place();
+        let (origin, _) = window.legend_place(id);
         view.set_legend_origin(origin);
         view.set_header_width(None);
         let _changed = view.set_zone(self.zone.offsets.clone());
@@ -1674,6 +1677,9 @@ impl Windows {
     ///
     /// A panel's answer may wake its node, which runs at the next step.
     ///
+    /// When something above the window takes the pointer, call
+    /// [`leave_pointer`](Self::leave_pointer).
+    ///
     /// # Errors
     ///
     /// As [`ChartView::input`].
@@ -1684,10 +1690,14 @@ impl Windows {
         input: &Input,
         size: LogicalSize<u32>,
     ) -> Result<Routed, DesktopError> {
+        let was_dragging = self.is_dragging(host, key);
         let routed = self.route_input(host, key, input, size);
         let left = self.end_unheard_press(host, key, input);
         let mut routed = routed?;
         routed.redraw |= left;
+        if let Input::Pointer(event) = input {
+            routed.redraw |= self.follow_hovered(host, (key, size), event, was_dragging);
+        }
         Ok(routed)
     }
 
@@ -2258,9 +2268,11 @@ impl Windows {
         let (Some(layout), Some(_)) = (window.layout.as_ref(), window.charts_shown(size)) else {
             return Ok(Vec::new());
         };
-        // Every view gets the origin, so a chart the items hide doesn't keep an old one.
-        let (origin, header_width) = window.legend_place();
-        for view in window.views.values_mut() {
+        // Every view gets its origin, so a chart the items hide doesn't keep an old one.
+        let places: Vec<_> = (window.views.keys())
+            .map(|&id| window.legend_place(id))
+            .collect();
+        for (view, (origin, header_width)) in window.views.values_mut().zip(places) {
             view.set_legend_origin(origin);
             view.set_header_width(header_width);
             // It says whether the zone changed, and the chart draws below either way.

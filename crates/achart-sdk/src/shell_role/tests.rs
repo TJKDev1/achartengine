@@ -77,6 +77,7 @@ impl Shell for Notes {
                     chart: None,
                     legend: None,
                     header_width: None,
+                    by_chart: Vec::new(),
                 },
                 Item::Drawing {
                     step: 1,
@@ -169,6 +170,7 @@ fn window_view(width: f32) -> ShellRequest {
         charts: Vec::new(),
         panels: Vec::new(),
         active: None,
+        hovered: None,
         keyboard: KeyboardTarget::Shell,
         zone: ZoneLabel::utc(),
     })
@@ -382,6 +384,7 @@ fn view_lays_out_the_window_and_its_refusal_comes_back() {
             chart: None,
             legend: None,
             header_width: None,
+            by_chart: Vec::new(),
         })
     );
     assert_eq!(

@@ -851,7 +851,7 @@ impl Windows {
         );
     }
 
-    fn leave_content_hover(
+    pub(super) fn leave_content_hover(
         &mut self,
         host: &mut Host,
         (key, size): (WindowKey, LogicalSize<u32>),

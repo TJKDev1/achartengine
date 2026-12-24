@@ -44,9 +44,10 @@ const CONFIRM_BUTTON: ControlId = ControlId(2);
 /// the app hands every window's pointer, wheel, key and touch input to [`input`](Self::input)
 /// and ignores text and file-drop events, sending none to its windows, panels or shell. It also
 /// returns `None` from [`MultiWindowApp::text_area`] and [`Cursor::Arrow`] from
-/// [`MultiWindowApp::cursor`], and draws [`draw`](Self::draw) over each window. Messages in a
-/// row at the front of the queue show together, up to [`Self::MAX_SHOWN`], and OK dismisses them;
-/// a confirm shows alone and answers with an [`Answered`].
+/// [`MultiWindowApp::cursor`], and draws [`draw`](Self::draw) over each window. When the first
+/// dialog opens, it calls [`Windows::leave_pointer`](crate::Windows::leave_pointer) for each
+/// window. Messages in a row at the front of the queue show together, up to [`Self::MAX_SHOWN`],
+/// and OK dismisses them; a confirm shows alone and answers with an [`Answered`].
 ///
 /// To block closing a window until the user answers, queue a confirm in
 /// [`App::close_requested`] (returning `Ok(false)`) or [`MultiWindowApp::close_requested`]

@@ -22,7 +22,7 @@ use crate::windows::Placement;
 use crate::windows::shell::{HiddenMarks, draw_hidden_marks, hidden_marks_input};
 use crate::{HiddenPanel, PlacedPanel, Subject, WindowKey};
 
-fn mark_center(app: &App, key: WindowKey, index: usize) -> Point {
+pub(super) fn mark_center(app: &App, key: WindowKey, index: usize) -> Point {
     let (_, r) = app
         .windows
         .window(key)

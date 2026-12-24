@@ -54,6 +54,12 @@ pub(crate) struct HiddenMarks {
 }
 
 impl HiddenMarks {
+    /// Whether the marks take the pointer at `point`: on a mark, and everywhere while the list is
+    /// open.
+    pub(crate) fn covers(&self, point: Point) -> bool {
+        self.open || self.hit_mark(point)
+    }
+
     /// Clears marks and closes the list when no privileged panel is hidden.
     pub(crate) fn clear(&mut self) {
         self.marks.clear();
@@ -167,7 +173,7 @@ pub(crate) fn hidden_marks_input(
     }
     match input {
         Input::Pointer(event) => hidden_pointer_input(state, cursor, event),
-        Input::Wheel(event) => (state.open || state.hit_mark(event.point)).then(|| consumed(false)),
+        Input::Wheel(event) => state.covers(event.point).then(|| consumed(false)),
         Input::Touch(event) => hidden_touch_input(state, event),
         Input::Key(KeyEvent {
             key: Key::Named(NamedKey::Escape),

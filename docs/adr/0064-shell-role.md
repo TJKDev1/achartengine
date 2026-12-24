@@ -1,6 +1,6 @@
 # 0064: A shell arranges each window, and the host keeps the content and the trust marks
 
-- Status: accepted, amended by [ADR 0098](0098-nodes-own-nodes.md) (the app hears of panels that open and close), #306 (the layouts of the messages and calls, which events act, and what the host and app refuse), [ADR 0074](0074-developer-control-channel.md) (the title bar shows a `Dev` mark while the developer control channel is open, and no shell host call acts during a command the channel runs), [ADR 0075](0075-command-palette.md) (the host draws the command palette, and the shell opens it with call 33), #593 (a Charts item says where the charts' legends start), [ADR 0078](0078-toggle-command-state.md) (Installed says whether each toggle is on), [ADR 0065](0065-series-plugins.md)'s amendment for #688 (call 36 sets a chart's type), #684 to #689 (what the shell's chrome needs from the host: chord labels, the tool plugins and the active tool, the time zone, the readout's parts, and each chart's source with its connection state, which a source reports with host call 38) and #722 (the readout's change is since the previous session's close or a day before, and says which), #736 (call 39 selects or clears a drawing tool), [ADR 0102](0102-quotes-from-a-source.md) (a source's quotes instance reports its connection with host call 38 too), #843 (a late View is logged, and only a hung one fails the shell), #1050 (Set timeframe loads the chart's source, and View lists the timeframes the source offers), #968 (a Charts item gives the width of the shell's header) and #1055 (View gives each chart's part of the layout and names the active chart)
+- Status: accepted, amended by [ADR 0098](0098-nodes-own-nodes.md) (the app hears of panels that open and close), #306 (the layouts of the messages and calls, which events act, and what the host and app refuse), [ADR 0074](0074-developer-control-channel.md) (the title bar shows a `Dev` mark while the developer control channel is open, and no shell host call acts during a command the channel runs), [ADR 0075](0075-command-palette.md) (the host draws the command palette, and the shell opens it with call 33), #593 (a Charts item says where the charts' legends start), [ADR 0078](0078-toggle-command-state.md) (Installed says whether each toggle is on), [ADR 0065](0065-series-plugins.md)'s amendment for #688 (call 36 sets a chart's type), #684 to #689 (what the shell's chrome needs from the host: chord labels, the tool plugins and the active tool, the time zone, the readout's parts, and each chart's source with its connection state, which a source reports with host call 38) and #722 (the readout's change is since the previous session's close or a day before, and says which), #736 (call 39 selects or clears a drawing tool), [ADR 0102](0102-quotes-from-a-source.md) (a source's quotes instance reports its connection with host call 38 too), #843 (a late View is logged, and only a hung one fails the shell), #1050 (Set timeframe loads the chart's source, and View lists the timeframes the source offers), #968 (a Charts item gives the width of the shell's header), #1055 (View gives each chart's part of the layout and names the active chart) and #1128 (View names the chart under the pointer, and a Charts item can have a header for each chart)
 - Date: 2026-12-12
 - Issue: #269
 - Depends on: #267 ([ADR 0062](0062-layered-settings-presets-and-sharing.md), PR #312)
@@ -154,7 +154,7 @@ version 11 with the others (#314).
 | Input | 11 | `[11, window, event]`, as a panel's with the window set | `[12, handled, redraw, wake, cursor]`, wake always false | 12 |
 | Start | 12 | its saved state or nil | done | 10 |
 | Installed | 13 | the installed panel and tool plugins with their names, each tool's icon, the active tool, and every command with its title, chords and their labels | done | 10 |
-| View | 14 | a window: its size, the content area, the title-bar area or nil, its charts, its panels, the active chart or nil and the keyboard target | the window's items, a text area or nil | 13 |
+| View | 14 | a window: its size, the content area, the title-bar area or nil, its charts, its panels, the active chart or nil, the chart under the pointer or nil, and the keyboard target | the window's items, a text area or nil | 13 |
 | Command | 15 | one of the shell's own commands, with its window | done | 10 |
 | Save | 16 | nothing | its state as bytes | 14 |
 
@@ -165,19 +165,20 @@ amendment records (#300).
 changes, so a shell can offer "add panel" and a list of commands. The command palette is the
 host's, which a shell opens with call 33 ([ADR 0075](0075-command-palette.md)).
 
-**View** lists the window's charts in the layout's order, each with its id, symbol, timeframe,
-link group and the readout: the first series' main value, such as a candle's close
-([ADR 0065](0065-series-plugins.md#amendment-a-series-main-value-831)). It is read at the crosshair
-or at the last row, and written with the locale and the column's precision (DESIGN §4.1). That is the number the corner readout
-shows, and the host computes it the way the legend does, so the shell needs no data. Each chart
-also has its part of the layout, and the View names the active one (#1055). It lists the
-window's panels, each with its node, plugin and the title from the panel's last View. The answer
-is the window's items in the order they're drawn, later on top:
+**View** lists the window's charts in the layout's order, each with its id, symbol, timeframe, link
+group and the readout: the first series' main value, such as a candle's close ([ADR
+0065](0065-series-plugins.md#amendment-a-series-main-value-831)). It is read at the crosshair or at
+the last row, and written with the locale and the column's precision (DESIGN §4.1). That is the
+number the corner readout shows, and the host computes it the way the legend does, so the shell
+needs no data. Each chart also has its part of the layout, and the View names the active one (#1055)
+and the one under the pointer (#1128). It lists the window's panels, each with its node, plugin and
+the title from the panel's last View. The answer is the window's items in the order they're drawn,
+later on top:
 
 | Item | What it is |
 |------|------------|
 | Shell drawing | draw commands on a surface step, and the regions where the shell takes input |
-| Charts | an area showing the whole chart layout, or one chart of it alone, where their legends start (#593), and the width of the header above them (#968) |
+| Charts | an area showing the whole chart layout, or one chart of it alone, where their legends start (#593), and the width of the header above them (#968), each also for single charts (#1128) |
 | Panel | a panel's node, its area and its surface step |
 
 The host draws the items in order, each inside a clip to its area (#290), and a panel's popover
@@ -565,3 +566,44 @@ shows. A click, a panel that gets the keyboard and the plain window end the requ
 another active chart each change what the View says, as a new symbol does. The shell's answer can
 change it too, since a chart it shows alone becomes the active one. If new items change the active
 chart, the host asks once more in the same draw.
+
+## Amendment: the chart under the pointer, and a header for each chart (#1128)
+
+A shell can mark a chart of a split before the user presses it, but it gets the pointer only in its
+own regions, and a region over a chart would take the pointer from the chart. The charts of a split
+also differ: a narrow one wraps its header to two lines, and each name has its own width. With one
+legend origin and one header width for all of them, every chart paid for the tallest and the widest.
+
+**View names the chart under the pointer** after the active one, or nil.
+
+- It is nil over a divider, a panel, a region of the shell and the host's own controls, and outside
+  the window. A finger hovers over nothing.
+- While the user drags something, it stays what it was when the drag began, so a mark doesn't jump.
+  That holds for a drag from a chart, a divider, a panel or the shell, and for a drawing in
+  progress. If the drag began over no chart, it stays nil. It follows the pointer again after the
+  release.
+- It is nil at once when the pointer leaves the window, also during a drag or a drawing. It is too
+  when the window loses the keyboard during a drag, since the release may never arrive, and when the
+  chart closes.
+- While a layer of the app lies over the window, such as the command palette or a dialog, the window
+  hears nothing of the pointer. The app calls `Windows::leave_pointer` when the layer opens, which
+  makes it nil and takes the crosshair away.
+- A button that the host draws in an empty chart is part of that chart.
+- A View goes out for it only when it changes, never for a move inside a chart.
+- If the shell puts something over a pointer that rests, it changes with the next pointer event.
+  Following it at once would take another View after each answer.
+- A chart the View doesn't list doesn't decode, as with the active one.
+
+**A Charts item has an optional sixth field**, a list of `[chart, legend or nil, header width or
+nil]`. An entry replaces the item's two values for its chart, so nil in it means where the chart
+puts its legend, or no header. A chart without an entry has the item's values.
+
+- **An entry for a chart that isn't shown does nothing,** so a shell can always send those of all
+  its charts. A chart that the View didn't list fails the shell, as anywhere in the items. A chart
+  with two entries, and a value that is negative or not finite, don't decode.
+- **The values belong to the answer, not to the chart.** Nothing is saved. A chart that moves to
+  another window gets what the answer for that window says.
+- **An item without entries is written as before,** so a new host reads it from a shell that doesn't
+  know them. The other way round it doesn't work: a shell built with this ABI takes only the View
+  with 12 fields, so it needs a host built with it too, and an older shell has to be built again.
+  The version stays 11.

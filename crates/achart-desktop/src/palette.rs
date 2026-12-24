@@ -235,6 +235,9 @@ impl PaletteLayer {
     ///
     /// Opening a box that is already open moves it, and the effects abandon its preview if it
     /// has one.
+    ///
+    /// The box takes the window's pointer from now on, so call [`Windows::leave_pointer`] for the
+    /// window too.
     #[must_use = "the effects abandon the box's preview"]
     pub fn open(
         &mut self,
