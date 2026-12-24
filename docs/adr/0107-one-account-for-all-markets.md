@@ -40,9 +40,17 @@ What keeps paper apart from real money:
 1. **A flag** in the account, checked before an order goes to an exchange.
 2. **Types.** The code that sends takes only what a live account makes.
 
+What Close sells, when some of the coins were bought in another market:
+
+1. **Every coin of the kind,** as an exchange's own page does. One rule everywhere, and nothing is
+   left afterwards.
+2. **What was bought in this market.** Close undoes what the chart shows with its average and its
+   gain. Selling too little can be put right with one more press, and selling too much can't. On a
+   live account the other coins may be ones that somebody has held for years.
+
 ## Decision
 
-Option 3, then option 2 twice. The words are those of
+Option 3, then option 2 each time. The user chose the last one. The words are those of
 [ADR 0105](0105-orders-placed-by-hand.md#terms). A **currency** is anything a balance counts, coins
 included. A market trades its **base** for its **quote**.
 
@@ -166,15 +174,8 @@ An example without fees. The account starts with 10,000 USD.
 Both markets show a position of 0.03 BTC at the end. BTC/USD shows an open gain for 0.01 of it and
 BTC/EUR for 0.02.
 
-**Close sells what was bought in its market,** at most `known`, and the control names the size. The
-other way is to sell every coin of the kind, as an exchange's own page would:
-
-- For all coins: one rule everywhere, and nothing is left afterwards.
-- For those bought here: Close undoes what the chart shows with its average and its gain. Selling
-  too little can be put right with one more press, and selling too much can't. On a live account the
-  other coins may be ones that somebody has held for years.
-
-Where nothing was bought, Close isn't offered, and a sale of everything goes through the ticket.
+**Close sells what was bought in its market,** at most `known`, and the control names the size. Where
+nothing was bought, Close isn't offered. Every coin of the kind is sold with 100% in the ticket.
 
 **A strategy sells at most what it bought** through its own broker node, less what it sold, on paper
 as on live (ADR 0106). Otherwise one that sells its `position` would sell the coins of the user or
@@ -356,11 +357,11 @@ and its store go.
 
 An older version of the app can't read the new account, and goes on with its own old ones.
 
-## Open questions
+## Open question
 
-1. **Can the host run a second graph?** From reading it looks possible: the host's factory gets what
-   it needs part by part and not the whole host. Before anything else is built, a trial has to show
-   it, with a source that connects, one that stops, and one whose plugin is loaded anew. If it
-   doesn't work, the feeds are instances without a graph, as those for quotes are
-   ([ADR 0102](0102-quotes-from-a-source.md)), which then need bars and history.
-2. **What does Close sell?** This page says what was bought in the market. The user is being asked.
+**Can the host run a second graph?** From reading it looks possible: the host's factory gets what it
+needs part by part and not the whole host. Before anything else is built, a trial has to show it,
+with a source that connects, one that stops, and one whose plugin is loaded anew. If it doesn't
+work, the feeds could be instances without a graph, as those for quotes are
+([ADR 0102](0102-quotes-from-a-source.md)), which then need bars and history. That would be decided
+then.
