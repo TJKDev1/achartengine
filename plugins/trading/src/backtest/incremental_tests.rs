@@ -1,15 +1,17 @@
 //! Incremental update, differential and feedback-loop tests for [`BacktestBroker`].
 
-use super::working_order::{Instruction, OrderName, Orders, Outcome, WorkingOrder};
+use super::book::{BySource, Instruction, OrderName, Source, WorkingOrder};
+use super::in_bar::Outcome;
+use super::order_input::Orders;
 use super::{
-    BacktestBroker, Bars, Fill, FirstChanged, PositionRow, fills_dataset, positions_dataset,
+    BacktestBroker, Bars, Changes, Fill, FirstChanged, Inputs, PositionRow, fills_dataset,
+    positions_dataset,
 };
 use crate::test_support::{
-    Bar, TestOrder, bars_from, bars_with_range, describe, orders_dataset, orders_from, times,
+    Bar, TestOrder, bars_from, bars_with_range, describe, no_hand_orders, older_orders_schema,
+    orders_dataset, orders_from, times,
 };
-use crate::{
-    LimitDip, LimitDipSettings, UNTIL_CANCELLED, fills_schema, orders_schema, positions_schema,
-};
+use crate::{LimitDip, LimitDipSettings, UNTIL_CANCELLED, fills_schema, positions_schema};
 use achart_core::{
     Change, Column, ColumnMeta, ColumnValues, Context, Dataset, Graph, Input, Licence, LicenceRule,
     Node, NodeError, NodeId, Precision, Recompute, Recomputed, Rng, Schema, Timestamp, Unit,
@@ -62,6 +64,7 @@ impl ReferenceAccount {
                 Some(Instruction::Refuse(name)) if self.names_seen.insert(name) => {
                     self.fills.push(Fill::closed(time, name));
                 }
+                Some(Instruction::Replace { .. }) => panic!("it knows no replacements"),
                 Some(Instruction::Place(_) | Instruction::Refuse(_)) | None => {}
             }
         }
@@ -76,7 +79,8 @@ impl ReferenceAccount {
                 Outcome::Filled(price) => {
                     self.position += order.quantity;
                     self.cash -= order.quantity * price;
-                    self.fills.push(Fill::filled(time, &order, price));
+                    self.fills
+                        .push(Fill::filled(time, order.name, (order.quantity, price), 0.0));
                 }
                 Outcome::Closed => self.fills.push(Fill::closed(time, order.name)),
                 Outcome::Rests => {
@@ -100,33 +104,47 @@ impl ReferenceAccount {
     }
 }
 
+fn inputs_of<'a>(
+    bars: &'a Dataset,
+    orders: &'a Dataset,
+    hand: &'a Dataset,
+) -> Result<Inputs<'a>, NodeError> {
+    Ok(Inputs {
+        bars: Bars::read(bars)?,
+        orders: BySource {
+            strategy: Orders::read(orders, Source::Strategy)?,
+            hand: Orders::read(hand, Source::Hand)?,
+        },
+    })
+}
+
 /// Reference full recompute: the original stateless `BacktestBroker` algorithm over whole inputs.
 #[derive(Clone, Copy, Debug, Default)]
 struct StatelessBacktestBroker;
 
 impl StatelessBacktestBroker {
     fn run(bars_ds: &Dataset, orders_ds: &Dataset) -> Result<(Dataset, Dataset), NodeError> {
-        let bars = Bars::read(bars_ds)?;
-        let orders = Orders::read(orders_ds)?;
+        let hand = no_hand_orders();
+        let inputs = inputs_of(bars_ds, orders_ds, &hand)?;
         let mut account = ReferenceAccount::default();
-        for (row, &time) in bars.times.iter().enumerate() {
-            account.take_in(time, &orders);
-            account.trade(time, &bars, row);
+        for (row, &time) in inputs.bars.times.iter().enumerate() {
+            account.take_in(time, &inputs.orders.strategy);
+            account.trade(time, &inputs.bars, row);
         }
         Ok((
-            fills_dataset(&account.fills, &bars, &orders)?,
-            positions_dataset(bars.times, &account.positions, &bars, &orders)?,
+            fills_dataset(&account.fills, Source::Strategy, &inputs)?,
+            positions_dataset(inputs.bars.times, &account.positions, &inputs)?,
         ))
     }
 }
 
 impl Recompute for StatelessBacktestBroker {
     fn inputs(&self) -> Vec<Schema> {
-        BacktestBroker::new().inputs()
+        BacktestBroker::new().inputs()[..2].to_vec()
     }
 
     fn outputs(&self) -> Vec<Schema> {
-        BacktestBroker::new().outputs()
+        vec![fills_schema(), positions_schema()]
     }
 
     fn recompute(
@@ -223,11 +241,17 @@ fn update_direct(
     let mut rng = Rng::new(0);
     let starting_over = matches!(mode, UpdateMode::StartOver);
     let mut context = Context::new(Timestamp(0), &mut rng, starting_over);
-    let [fills, positions] = broker
-        .update(&mut context, &[bars, orders])
+    let hand = no_hand_orders();
+    let [fills, positions, hand_fills, _] = broker
+        .update(&mut context, &[bars, orders, input(&hand, &[])])
         .unwrap()
         .try_into()
         .unwrap();
+    let empty = Change::Reset(Dataset::empty(&fills_schema()).unwrap());
+    assert!(
+        hand_fills.iter().all(|change| *change == empty),
+        "nobody placed an order by hand: {hand_fills:?}"
+    );
     (fills, positions)
 }
 
@@ -467,7 +491,10 @@ impl BrokerGraph {
     ) -> Self {
         let mut graph = Graph::new();
         let bars = graph.add_node(script(bars_schema(), bar_batches), describe("bars"));
-        let orders = graph.add_node(script(orders_schema(), order_batches), describe("orders"));
+        let orders = graph.add_node(
+            script(older_orders_schema(), order_batches),
+            describe("orders"),
+        );
         let broker = graph.add_node(broker_node, describe("broker"));
         let (fills_probe, fills_seen) = Probe::new(fills_schema());
         let (pos_probe, positions_seen) = Probe::new(positions_schema());
@@ -514,13 +541,34 @@ impl BrokerGraph {
     }
 }
 
+fn changes_of<'a>(bars: &'a [Change], orders: &'a [Change]) -> Changes<'a> {
+    Changes {
+        bars,
+        orders: BySource {
+            strategy: orders,
+            hand: &[],
+        },
+    }
+}
+
+/// Replays from bar `bar`, with the strategy's orders changed from row `order` on.
+fn first_at(bar: usize, order: usize) -> FirstChanged {
+    FirstChanged {
+        bar,
+        orders: BySource {
+            strategy: order,
+            hand: 0,
+        },
+    }
+}
+
 #[test]
 fn first_changed_maps_order_changes_to_the_first_strictly_later_bar() {
     let b = bars_with_range(&[quiet(10), quiet(20), quiet(20), quiet(30)]);
     let mut o = orders_dataset(&[TestOrder::market(15, 1.0)]);
     let mut broker = BacktestBroker::new();
     reset_direct(&mut broker, input(&b, &[]), input(&o, &[]));
-    let parsed_bars = Bars::read(&b).unwrap();
+    let hand = no_hand_orders();
     let revise = |rows, with| Change::Revise {
         rows,
         with: orders_dataset(with),
@@ -529,48 +577,43 @@ fn first_changed_maps_order_changes_to_the_first_strictly_later_bar() {
         (
             "order at bar time 20 reaches row 3 (30), skipping both bars at 20",
             Change::Append(orders_dataset(&[TestOrder::market(20, 1.0)])),
-            FirstChanged { bar: 3, order: 1 },
+            first_at(3, 1),
         ),
         (
             "order at latest bar time 30 replays no bars",
             Change::Append(orders_dataset(&[TestOrder::market(30, 1.0)])),
-            FirstChanged { bar: 4, order: 2 },
+            first_at(4, 2),
         ),
         (
             "order after all bars replays no bars",
             Change::Append(orders_dataset(&[TestOrder::market(40, 1.0)])),
-            FirstChanged { bar: 4, order: 3 },
+            first_at(4, 3),
         ),
         (
             "moving order 0 earlier from 15 to 5 reaches bar 0 (10)",
             revise(0..1, &[TestOrder::market(5, 1.0)]),
-            FirstChanged { bar: 0, order: 0 },
+            first_at(0, 0),
         ),
         (
             "moving order 0 later from 5 to 12 still reaches old time 5 (bar 0)",
             revise(0..1, &[TestOrder::market(12, 1.0)]),
-            FirstChanged { bar: 0, order: 0 },
+            first_at(0, 0),
         ),
         (
             "deleting order 1 at 20 reaches bar 3 (30)",
             revise(1..2, &[]),
-            FirstChanged { bar: 3, order: 1 },
+            first_at(3, 1),
         ),
         (
             "orders reset with unchanged metadata replays from order 0 without resetting",
             Change::Reset(orders_dataset(&[TestOrder::market(12, 1.0)])),
-            FirstChanged { bar: 1, order: 0 },
+            first_at(1, 0),
         ),
     ];
     for (case, change, expected) in steps {
         change.apply(&mut o).unwrap();
-        let parsed_orders = Orders::read(&o).unwrap();
-        let got = broker.first_changed(
-            &input(&b, &[]),
-            &input(&o, core::slice::from_ref(&change)),
-            &parsed_bars,
-            &parsed_orders,
-        );
+        let changes = changes_of(&[], core::slice::from_ref(&change));
+        let got = broker.first_changed(changes, &inputs_of(&b, &o, &hand).unwrap());
         assert_eq!(got, Some(expected), "{case}");
         step_direct(&mut broker, input(&b, &[]), input(&o, &[change]));
     }
@@ -582,27 +625,17 @@ fn empty_orders_reset_replays_no_bars_and_bars_reset_returns_none() {
     let o = orders_dataset(&[]);
     let mut broker = BacktestBroker::new();
     reset_direct(&mut broker, input(&b, &[]), input(&o, &[]));
-    let parsed_bars = Bars::read(&b).unwrap();
-    let parsed_orders = Orders::read(&o).unwrap();
+    let hand = no_hand_orders();
+    let inputs = inputs_of(&b, &o, &hand).unwrap();
     let reset_empty = Change::Reset(orders_dataset(&[]));
     assert_eq!(
-        broker.first_changed(
-            &input(&b, &[]),
-            &input(&o, &[reset_empty]),
-            &parsed_bars,
-            &parsed_orders,
-        ),
-        Some(FirstChanged { bar: 3, order: 0 }),
+        broker.first_changed(changes_of(&[], &[reset_empty]), &inputs),
+        Some(first_at(3, 0)),
         "empty-to-empty orders reset replays 0 bars"
     );
     let reset_bars = Change::Reset(b.clone());
     assert_eq!(
-        broker.first_changed(
-            &input(&b, &[reset_bars]),
-            &input(&o, &[]),
-            &parsed_bars,
-            &parsed_orders,
-        ),
+        broker.first_changed(changes_of(&[reset_bars], &[]), &inputs),
         None,
         "a bars reset triggers a full reset"
     );
@@ -1103,15 +1136,13 @@ fn invalid_inputs_return_errors_and_leave_broker_state_uncorrupted() {
     let mut ctx = Context::new(Timestamp(0), &mut rng, false);
     assert!(
         broker
-            .update(
-                &mut ctx,
-                &[input(&bars, &[]), input(&orders, &[]), input(&orders, &[])]
-            )
+            .update(&mut ctx, &[input(&bars, &[]), input(&orders, &[])])
             .is_err(),
-        "3 inputs rejected"
+        "2 inputs rejected"
     );
 
     // Missing required column on bars or orders:
+    let hand = no_hand_orders();
     let keyless = Dataset::new(
         vec![Column::new("open", ColumnValues::F64(vec![1.0]))],
         None,
@@ -1120,14 +1151,20 @@ fn invalid_inputs_return_errors_and_leave_broker_state_uncorrupted() {
     let mut ctx = Context::new(Timestamp(0), &mut rng, false);
     assert!(
         broker
-            .update(&mut ctx, &[input(&keyless, &[]), input(&orders, &[])])
+            .update(
+                &mut ctx,
+                &[input(&keyless, &[]), input(&orders, &[]), input(&hand, &[])]
+            )
             .is_err(),
         "keyless bars rejected"
     );
     let mut ctx = Context::new(Timestamp(0), &mut rng, false);
     assert!(
         broker
-            .update(&mut ctx, &[input(&bars, &[]), input(&keyless, &[])])
+            .update(
+                &mut ctx,
+                &[input(&bars, &[]), input(&keyless, &[]), input(&hand, &[])]
+            )
             .is_err(),
         "keyless orders rejected"
     );

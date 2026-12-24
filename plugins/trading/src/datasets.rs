@@ -80,6 +80,27 @@ pub(crate) fn optional_timestamp_column<'a>(
     Ok(OptionalColumn { column, values })
 }
 
+/// The `bool` column called `name` of `input`, read with its missing rows, which the error calls
+/// `what`.
+///
+/// # Errors
+///
+/// When `input` lacks it or it holds something else.
+pub(crate) fn optional_bool_column<'a>(
+    input: &'a Dataset,
+    name: &str,
+    what: &str,
+) -> Result<OptionalColumn<'a, bool>, NodeError> {
+    let Some((column, ColumnValues::Bool(values))) =
+        input.column(name).map(|column| (column, &column.values))
+    else {
+        return Err(NodeError {
+            message: format!("the {what} have no bool column `{name}`"),
+        });
+    };
+    Ok(OptionalColumn { column, values })
+}
+
 /// The `i64` column called `name` of `input`, read with its missing rows, which the error calls
 /// `what`.
 ///
@@ -101,7 +122,7 @@ pub(crate) fn optional_i64_column<'a>(
     Ok(OptionalColumn { column, values })
 }
 
-/// A column of timestamps or integers that gives no value for a missing row.
+/// A column of timestamps, integers or bools that gives no value for a missing row.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct OptionalColumn<'a, T> {
     column: &'a Column,
@@ -165,6 +186,13 @@ pub(crate) fn optional_timestamp(name: &str, values: &[Option<Timestamp>]) -> Co
         .collect();
     let validity = Validity::from_bools(values.iter().map(Option::is_some));
     Column::with_validity(name, ColumnValues::Timestamp(placeholders), validity)
+}
+
+/// A `bool` column called `name`, missing where a value is `None`.
+pub(crate) fn optional_bool(name: &str, values: &[Option<bool>]) -> Column {
+    let placeholders = values.iter().map(|value| value.unwrap_or(false)).collect();
+    let validity = Validity::from_bools(values.iter().map(Option::is_some));
+    Column::with_validity(name, ColumnValues::Bool(placeholders), validity)
 }
 
 /// A dataset of `columns` keyed by `time`, the first of them, which the error calls `what`.

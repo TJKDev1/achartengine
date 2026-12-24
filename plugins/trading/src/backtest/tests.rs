@@ -1,7 +1,7 @@
 use super::BacktestBroker;
 use crate::test_support::{
-    Bar, bars_from, bars_with_range, integers, limit_orders_from, orders_from, run_node, times,
-    timestamps, values,
+    Bar, bars_from, bars_with_range, integers, limit_orders_from, no_hand_orders, orders_from,
+    run_node, times, timestamps, values,
 };
 use crate::{ORDERS_TAG, fills_schema, orders_schema, positions_schema};
 use achart_core::{
@@ -14,7 +14,8 @@ use alloc::vec::Vec;
 
 /// The fills and positions the broker makes of `bars` and `orders`.
 fn run(bars: &Dataset, orders: &Dataset) -> (Dataset, Dataset) {
-    let [fills, positions] = run_node(&mut BacktestBroker::new(), &[bars, orders])
+    let inputs = [bars, orders, &no_hand_orders()];
+    let [fills, positions, _, _] = run_node(&mut BacktestBroker::new(), &inputs)
         .try_into()
         .unwrap();
     (fills, positions)
@@ -271,8 +272,8 @@ fn the_pnl_allows_only_what_every_column_it_reads_allows() {
 #[test]
 fn only_an_output_tagged_orders_feeds_the_orders_input() {
     assert_eq!(ORDERS_TAG, achart_abi::tags::ORDERS, "the host's tag");
-    let [_, orders_input] = &BacktestBroker::new().inputs()[..] else {
-        panic!("two inputs");
+    let [_, orders_input, _] = &BacktestBroker::new().inputs()[..] else {
+        panic!("three inputs");
     };
     assert_eq!(
         orders_schema().satisfies(orders_input),

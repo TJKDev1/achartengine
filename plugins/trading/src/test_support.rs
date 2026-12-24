@@ -1,8 +1,9 @@
 //! Datasets and helpers the tests share.
 
+use crate::{hand_orders_schema, orders_schema};
 use achart_core::{
-    Change, Column, ColumnValues, Context, Dataset, Input, Node, NodeDescription, Rng, Timestamp,
-    Validity,
+    Change, Column, ColumnValues, Context, Dataset, Input, Node, NodeDescription, Rng, Schema,
+    Timestamp, Validity,
 };
 use alloc::borrow::ToOwned;
 use alloc::vec;
@@ -207,6 +208,20 @@ pub(crate) fn orders_dataset(rows: &[TestOrder]) -> Dataset {
         Some("time"),
     )
     .unwrap()
+}
+
+/// What an unconnected input for orders placed by hand reads.
+pub(crate) fn no_hand_orders() -> Dataset {
+    Dataset::empty(&hand_orders_schema()).unwrap()
+}
+
+/// The schema of a strategy from before ADR 0105, which has none of its columns, as the datasets of
+/// [`orders_dataset`] have none.
+pub(crate) fn older_orders_schema() -> Schema {
+    Schema {
+        columns: orders_dataset(&[]).schema().columns,
+        ..orders_schema()
+    }
 }
 
 /// The values of the `i64` column `name` of `dataset`.

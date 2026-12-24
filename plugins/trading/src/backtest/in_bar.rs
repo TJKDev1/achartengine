@@ -1,113 +1,8 @@
-//! The backtest broker's orders: reading them, and the rules for when and where each fills
-//! (ADR 0042, ADR 0049).
+//! Whether and where an order fills in one bar: the table of ADR 0049.
 
-use achart_core::{Dataset, NodeError, Timestamp};
-use core::cmp::Ordering;
+use achart_core::Timestamp;
 
-use crate::datasets::{
-    F64Column, OptionalColumn, f64_column, optional_i64_column, optional_timestamp_column, time_key,
-};
-
-/// The orders input, column by column.
-pub(super) struct Orders<'a> {
-    pub(super) times: &'a [Timestamp],
-    ids: OptionalColumn<'a, i64>,
-    pub(super) quantity: F64Column<'a>,
-    limit: F64Column<'a>,
-    stop: F64Column<'a>,
-    until: OptionalColumn<'a, Timestamp>,
-    cancels: OptionalColumn<'a, Timestamp>,
-}
-
-impl<'a> Orders<'a> {
-    pub(super) fn read(input: &'a Dataset) -> Result<Self, NodeError> {
-        Ok(Self {
-            times: time_key(input, "orders")?,
-            ids: optional_i64_column(input, "id", "orders")?,
-            quantity: f64_column(input, "quantity", "orders")?,
-            limit: f64_column(input, "limit", "orders")?,
-            stop: f64_column(input, "stop", "orders")?,
-            until: optional_timestamp_column(input, "until", "orders")?,
-            cancels: optional_timestamp_column(input, "cancels", "orders")?,
-        })
-    }
-
-    /// What row `row` asks of the broker, or `None` if it asks nothing: it has no id, or it
-    /// places an order with no quantity or a quantity of 0.
-    pub(super) fn instruction(&self, row: usize) -> Option<Instruction> {
-        let time = *self.times.get(row)?;
-        let id = self.ids.get(row)?;
-        if let Some(order) = self.cancels.get(row) {
-            return Some(Instruction::Cancel(OrderName { time: order, id }));
-        }
-        let quantity = self.quantity.get(row)?;
-        let side = Side::of(quantity)?;
-        let name = OrderName { time, id };
-        if has_non_finite_value(self.limit, row) || has_non_finite_value(self.stop, row) {
-            return Some(Instruction::Refuse(name));
-        }
-        let lifetime = self
-            .until
-            .get(row)
-            .map_or(Lifetime::OneBar, Lifetime::Until);
-        Some(Instruction::Place(WorkingOrder {
-            name,
-            quantity,
-            side,
-            limit: self.limit.get(row),
-            stop: self.stop.get(row),
-            lifetime,
-            stop_reached: false,
-            answered: false,
-        }))
-    }
-}
-
-/// Whether `column` has a value at `row` that isn't a finite number.
-fn has_non_finite_value(column: F64Column<'_>, row: usize) -> bool {
-    column.has_value(row) && column.get(row).is_none()
-}
-
-/// What one row of the orders asks of the broker.
-pub(super) enum Instruction {
-    /// Take the order in.
-    Place(WorkingOrder),
-    /// Cancel the order with this name, if it rests.
-    Cancel(OrderName),
-    /// Refuse the order with this name, whose limit or stop isn't a number.
-    Refuse(OrderName),
-}
-
-/// What names an order: the time it was placed, and its id among the orders of that time.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct OrderName {
-    pub(super) time: Timestamp,
-    pub(super) id: i64,
-}
-
-/// An order the broker has taken in and not yet filled or closed.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct WorkingOrder {
-    pub(super) name: OrderName,
-    pub(super) quantity: f64,
-    side: Side,
-    limit: Option<f64>,
-    stop: Option<f64>,
-    lifetime: Lifetime,
-    /// Whether the price has reached the stop, which makes a stop-limit order a limit order.
-    pub(super) stop_reached: bool,
-    /// Whether the broker has written a row about the order yet.
-    pub(super) answered: bool,
-}
-
-/// How long an order lives.
-#[derive(Clone, Copy, Debug)]
-enum Lifetime {
-    /// The first bar that has the prices the order needs.
-    OneBar,
-    /// Every bar dated at or before this time.
-    Until(Timestamp),
-}
+use super::book::{Lifetime, Side, WorkingOrder};
 
 /// What became of an order in one bar.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -219,23 +114,7 @@ struct FullBar {
     low: f64,
 }
 
-/// Which way an order trades.
-#[derive(Clone, Copy, Debug)]
-enum Side {
-    Buy,
-    Sell,
-}
-
 impl Side {
-    /// The side of an order of `quantity`, or `None` for a quantity of 0, which is no order.
-    fn of(quantity: f64) -> Option<Self> {
-        match quantity.partial_cmp(&0.0)? {
-            Ordering::Greater => Some(Self::Buy),
-            Ordering::Less => Some(Self::Sell),
-            Ordering::Equal => None,
-        }
-    }
-
     /// Where a limit order fills in `bar`: at the open if the open is at its `limit` or
     /// better, else at its limit if the bar's low (for a buy) or high (for a sell) reaches it.
     fn limit_fill(self, limit: f64, bar: FullBar) -> Attempt {

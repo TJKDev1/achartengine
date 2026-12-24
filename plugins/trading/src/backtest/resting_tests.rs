@@ -3,7 +3,8 @@
 use super::BacktestBroker;
 use crate::UNTIL_CANCELLED;
 use crate::test_support::{
-    Bar, TestOrder, bars_with_range, integers, orders_dataset, run_node, times, timestamps, values,
+    Bar, TestOrder, bars_with_range, integers, no_hand_orders, orders_dataset, run_node, times,
+    timestamps, values,
 };
 use achart_core::Dataset;
 use alloc::vec::Vec;
@@ -15,7 +16,8 @@ type Row = (i64, i64, f64, Option<f64>, f64);
 fn run(bars: &[Bar], orders: &[TestOrder]) -> (Vec<Row>, Vec<Option<f64>>) {
     let bars = bars_with_range(bars);
     let orders = orders_dataset(orders);
-    let [fills, positions] = run_node(&mut BacktestBroker::new(), &[&bars, &orders])
+    let inputs = [&bars, &orders, &no_hand_orders()];
+    let [fills, positions, _, _] = run_node(&mut BacktestBroker::new(), &inputs)
         .try_into()
         .unwrap();
     (rows(&fills), values(&positions, "position"))
@@ -376,9 +378,9 @@ fn an_order_named_like_one_before_is_skipped() {
         },
     ];
     let bars_dataset = bars_with_range(&bars);
-    let [fills, positions] = run_node(
+    let [fills, positions, _, _] = run_node(
         &mut BacktestBroker::new(),
-        &[&bars_dataset, &orders_dataset(&orders)],
+        &[&bars_dataset, &orders_dataset(&orders), &no_hand_orders()],
     )
     .try_into()
     .unwrap();
