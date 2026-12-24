@@ -2191,6 +2191,7 @@ mod tests {
             assert_eq!(notice.as_deref(), says, "{chars} characters");
         }
         assert_eq!(fit(None, 7.0).as_deref(), Some("abcd..."), "no reason");
+        assert_eq!(fit(None, 2.0), None, "no room at all");
     }
 
     #[test]
