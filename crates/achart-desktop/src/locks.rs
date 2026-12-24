@@ -84,6 +84,35 @@ pub(crate) fn where_possible<T>(lock: Result<T, NoLock>) -> io::Result<Option<T>
     }
 }
 
+/// A locked file, unlocked and closed when this is dropped.
+///
+/// Closing alone isn't enough. A process that another thread starts has a copy of each open file
+/// until it runs its own program, and on macOS and Linux the lock lasts as long as any copy is
+/// open. Whoever asked next would then find the file locked, and a save would leave a stores folder
+/// that it was to delete.
+#[derive(Debug)]
+pub(crate) struct Held(File);
+
+impl Held {
+    /// Keeps `file` locked, which the caller has locked.
+    pub(crate) const fn new(file: File) -> Self {
+        Self(file)
+    }
+
+    /// Another handle to the same open file, which is what a process that starts has of it.
+    #[cfg(test)]
+    pub(crate) fn copy(&self) -> File {
+        self.0.try_clone().unwrap()
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        // If this fails, closing the file still ends the lock, once no process has a copy.
+        let _closing_is_left = self.0.unlock();
+    }
+}
+
 /// Why a process locks a workspace's folder.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Access {
@@ -93,15 +122,15 @@ pub(crate) enum Access {
     Save,
 }
 
-/// Locks the workspace's `folder` until the file is dropped. Waits for a save in another
+/// Locks the workspace's `folder` until the lock is dropped. Waits for a save in another
 /// process, which holds the lock only while it writes.
-pub(crate) fn lock_folder(folder: &Path, access: Access) -> Result<File, NoLock> {
+pub(crate) fn lock_folder(folder: &Path, access: Access) -> Result<Held, NoLock> {
     let lock = open(&folder.join(LOCK_FILE))?;
     match access {
         Access::Stores => lock.lock_shared(),
         Access::Save => lock.lock(),
     }?;
-    Ok(lock)
+    Ok(Held::new(lock))
 }
 
 /// The lock on a stores folder, held until it is dropped.
@@ -111,7 +140,7 @@ pub(crate) fn lock_folder(folder: &Path, access: Access) -> Result<File, NoLock>
 #[derive(Debug)]
 pub(crate) struct StoresLock {
     folder: PathBuf,
-    _file: File,
+    _file: Held,
 }
 
 impl StoresLock {
@@ -121,7 +150,7 @@ impl StoresLock {
         file.lock_shared()?;
         Ok(Self {
             folder: folder.to_path_buf(),
-            _file: file,
+            _file: Held::new(file),
         })
     }
 
@@ -131,7 +160,7 @@ impl StoresLock {
         file.try_lock()?;
         Ok(Self {
             folder: folder.to_path_buf(),
-            _file: file,
+            _file: Held::new(file),
         })
     }
 }
@@ -155,7 +184,7 @@ impl Default for Patience {
 /// The lock on changing one plugin's store, held until it is dropped.
 #[derive(Debug)]
 pub(crate) struct WriteLock {
-    _file: File,
+    _file: Held,
 }
 
 impl WriteLock {
@@ -178,7 +207,11 @@ impl WriteLock {
         let file = open(&folder.join(format!("{WRITE_PREFIX}{plugin}")))?;
         for _ in 0..patience.pauses {
             match file.try_lock().map_err(NoLock::from) {
-                Ok(()) => return Ok(Self { _file: file }),
+                Ok(()) => {
+                    return Ok(Self {
+                        _file: Held::new(file),
+                    });
+                }
                 Err(NoLock::Taken) => {
                     patience.pauses -= 1;
                     pause();
@@ -187,7 +220,9 @@ impl WriteLock {
             }
         }
         file.try_lock()?;
-        Ok(Self { _file: file })
+        Ok(Self {
+            _file: Held::new(file),
+        })
     }
 }
 
@@ -202,7 +237,7 @@ fn pause() {
 /// The lock on a name that a node claimed in its plugin's store, held until it is dropped.
 #[derive(Debug)]
 pub(crate) struct ClaimLock {
-    _file: File,
+    _file: Held,
 }
 
 impl ClaimLock {
@@ -216,7 +251,9 @@ impl ClaimLock {
         }
         let file = open(&stores.folder.join(file_name))?;
         file.try_lock()?;
-        Ok(Self { _file: file })
+        Ok(Self {
+            _file: Held::new(file),
+        })
     }
 }
 
@@ -305,6 +342,43 @@ mod tests {
         let missing = folder.join("missing");
         assert!(lock_folder(&missing, Access::Stores).is_err());
         drop(other);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    #[expect(
+        clippy::used_underscore_binding,
+        reason = "the locks keep their files only to hold them"
+    )]
+    fn a_dropped_lock_ends_while_a_process_that_starts_has_a_copy_of_its_file() {
+        let folder = empty_folder("locks-copy");
+        fs::create_dir_all(&folder).unwrap();
+        let save = lock_folder(&folder, Access::Save).unwrap();
+        let _copy_of_save = save.copy();
+        drop(save);
+        let other = fs::File::open(folder.join(LOCK_FILE)).unwrap();
+        assert!(other.try_lock().is_ok(), "the workspace's folder");
+
+        let in_use = StoresLock::shared(&folder).unwrap();
+        let _copy_of_in_use = in_use._file.copy();
+        drop(in_use);
+        let alone = StoresLock::try_exclusive(&folder).unwrap();
+        let _copy_of_alone = alone._file.copy();
+        drop(alone);
+        let stores = StoresLock::try_exclusive(&folder).unwrap();
+
+        let write = || WriteLock::wait(&folder, "test.a", &mut Patience { pauses: 0 });
+        let writing = write().unwrap();
+        let _copy_of_writing = writing._file.copy();
+        drop(writing);
+        assert!(write().is_ok(), "a plugin's store");
+
+        let claim = || ClaimLock::try_new(&stores, "test.a", "main");
+        let claimed = claim().unwrap();
+        let _copy_of_claimed = claimed._file.copy();
+        drop(claimed);
+        assert!(claim().is_ok(), "a name");
+        drop((other, stores));
         fs::remove_dir_all(folder).unwrap();
     }
 
