@@ -91,7 +91,7 @@ fn a_position_of_less_than_rounding_counts_as_none() {
         closing(TestOrder::market(40, -1.0)),
     ];
     let answers = run(&bars, &orders, &[closing(stop(20, -1.0, 90.0))]);
-    assert_ne!(answers.position, Some(0.0), "0.1 and 0.2 less 0.3 isn't 0");
+    assert_eq!(answers.position, Some(0.0), "though 0.1 + 0.2 - 0.3 isn't");
     assert_eq!(answers.hand_fills.last(), Some(&closed(40, 20)));
     assert_eq!(
         answers.fills.last(),

@@ -241,7 +241,8 @@
 //! # What to compare
 //!
 //! Compare `fills`, `ended`, `resting` and `position` exactly: prices and sizes are whole steps of
-//! the market and exact in `f64`. The order within `fills` and within `ended` doesn't count, so
+//! the market and exact in `f64`. One case is about sizes that aren't, 0.1 and 0.2, and there the
+//! position has to be 0 all the same. The order within `fills` and within `ended` doesn't count, so
 //! sort both sides by [`Name`] first.
 //!
 //! The table leaves out the rows that only say that an order rests or was cut, and the columns it
@@ -685,6 +686,7 @@ const CASES: &[&[Case]] = &[
     SIZES,
     CANCELS,
     CLOSES,
+    ROUNDING,
     BY_HAND,
     TWICE,
     NAMES,
@@ -2684,6 +2686,40 @@ const USER_BOUGHT_TEN: Step = Step {
     position: 10.0,
     ..NOTHING
 };
+
+/// What sums of binary fractions leave of a position is none (ADR 0105). An account that kept it
+/// would show a position, and a close of it would send an order that no market takes.
+const ROUNDING: &[Case] = &[Case {
+    market: Market {
+        size_step: 0.1,
+        ..MARKET
+    },
+    ..case(
+        "what rounding leaves of a position is no position",
+        &[
+            Step {
+                rows: &[
+                    Row::Place(0, market(0.1)),
+                    Row::Place(1, market(0.2)),
+                    Row::Place(2, market(-0.3)),
+                ],
+                fills: &[
+                    fill(name(0, 0), 0.1, 100.0),
+                    fill(name(0, 1), 0.2, 100.0),
+                    fill(name(0, 2), -0.3, 100.0),
+                ],
+                ..NOTHING
+            },
+            // The next position starts from none.
+            Step {
+                rows: &[Row::Place(3, market(0.5))],
+                fills: &[fill(name(1, 3), 0.5, 100.0)],
+                position: 0.5,
+                ..NOTHING
+            },
+        ],
+    )
+}];
 
 /// A strategy's orders beside those placed by hand.
 const BY_HAND: &[Case] = &[

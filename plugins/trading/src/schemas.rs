@@ -295,3 +295,46 @@ pub fn terms_schema() -> Schema {
         tags: vec![],
     }
 }
+
+/// What a source says of the market whose bars it has (ADR 0107): `time`, `market`, `base`,
+/// `quote`, `size_step`, `price_step`, `min_size`, `min_value`, `exits` and `complete_to`, keyed by
+/// `time`.
+///
+/// A source has this output beside its bars, with one row, which it replaces when something
+/// changes. `time` is when it last learned them. Its market can be traded only with this output, and
+/// only once `market`, `base` and `quote` are there. Without it, it can still be charted.
+///
+/// `market` is the market's id at the source. Two sources can both call one `BTC/USD`, so a market is
+/// named by its source and this id. `base` and `quote` are the codes of its two currencies: what is
+/// traded, and what it is paid in. Nobody reads them out of a name such as `BTC/USD`, so say them
+/// here. What an account holds is counted by them, so a source must not change them for a market.
+///
+/// The rest may be missing:
+///
+/// - `size_step`, `price_step`, `min_size` and `min_value` are as in [`terms_schema`]: the steps of
+///   sizes and prices, and the smallest order, in units and in the quote currency. They are missing
+///   until the source knows them. A broker repeats them in its terms.
+/// - `exits` is how many of a stop and a target an order may carry, as there: 0, 1 for either of
+///   them but not both, or 2. A missing one counts as 2.
+/// - `complete_to` is there only while bars are missing in between, as after a lost connection: the
+///   time up to which they are complete. No price after it counts for an order before the source has
+///   filled the gap.
+#[must_use]
+pub fn market_schema() -> Schema {
+    Schema {
+        columns: vec![
+            ColumnSpec::new("time", ColumnType::Timestamp),
+            ColumnSpec::new("market", ColumnType::Str),
+            ColumnSpec::new("base", ColumnType::Str),
+            ColumnSpec::new("quote", ColumnType::Str),
+            ColumnSpec::new("size_step", ColumnType::F64),
+            ColumnSpec::new("price_step", ColumnType::F64),
+            ColumnSpec::new("min_size", ColumnType::F64),
+            ColumnSpec::new("min_value", ColumnType::F64),
+            ColumnSpec::new("exits", ColumnType::I64),
+            ColumnSpec::new("complete_to", ColumnType::Timestamp),
+        ],
+        key: Some(ColumnType::Timestamp),
+        tags: vec![],
+    }
+}

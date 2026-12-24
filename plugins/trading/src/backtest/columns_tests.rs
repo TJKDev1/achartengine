@@ -7,9 +7,9 @@ use crate::test_support::{
     Bar, TestOrder, bars_with_range, bools, full_orders_dataset, hand_orders_dataset, integers,
     no_hand_orders, run_node, strings, timestamps, values,
 };
-use crate::{UNTIL_CANCELLED, reason, terms_schema};
+use crate::{UNTIL_CANCELLED, market_schema, reason, terms_schema};
 use achart_core::{
-    ColumnMeta, ColumnType, ColumnValues, Dataset, Licence, LicenceRule, Precision, Unit,
+    ColumnMeta, ColumnType, ColumnValues, Dataset, Licence, LicenceRule, Precision, Schema, Unit,
 };
 use alloc::string::String;
 use alloc::vec;
@@ -705,17 +705,21 @@ fn the_new_columns_keep_the_metadata_of_what_they_come_from() {
     );
 }
 
+/// The columns of `schema`, which is keyed by its time and has no tag.
+fn untagged_columns(schema: &Schema) -> Vec<(&str, ColumnType)> {
+    assert_eq!(schema.key, Some(ColumnType::Timestamp));
+    assert!(schema.tags.is_empty());
+    let columns = schema.columns.iter();
+    columns
+        .map(|column| (column.name.as_str(), column.column_type))
+        .collect()
+}
+
 #[test]
 fn the_terms_have_a_column_for_each_cost_and_limit_of_a_market() {
-    let schema = terms_schema();
-    assert_eq!(schema.key, Some(ColumnType::Timestamp));
-    let columns = schema.columns.iter();
-    let columns: Vec<(&str, ColumnType)> = columns
-        .map(|column| (column.name.as_str(), column.column_type))
-        .collect();
     let number = |name| (name, ColumnType::F64);
     assert_eq!(
-        columns,
+        untagged_columns(&terms_schema()),
         [
             ("time", ColumnType::Timestamp),
             number("taker_fee"),
@@ -728,4 +732,51 @@ fn the_terms_have_a_column_for_each_cost_and_limit_of_a_market() {
             ("exits", ColumnType::I64),
         ]
     );
+}
+
+#[test]
+fn a_market_says_its_name_its_currencies_and_what_an_order_may_be() {
+    let schema = market_schema();
+    let number = |name| (name, ColumnType::F64);
+    let columns = untagged_columns(&schema);
+    assert_eq!(
+        columns,
+        [
+            ("time", ColumnType::Timestamp),
+            ("market", ColumnType::Str),
+            ("base", ColumnType::Str),
+            ("quote", ColumnType::Str),
+            number("size_step"),
+            number("price_step"),
+            number("min_size"),
+            number("min_value"),
+            ("exits", ColumnType::I64),
+            ("complete_to", ColumnType::Timestamp),
+        ]
+    );
+    // A broker repeats these in its terms, so they are the same there.
+    let terms = terms_schema();
+    let terms = untagged_columns(&terms);
+    for column in columns.iter().filter(|(name, _)| {
+        ["size_step", "price_step", "min_size", "min_value", "exits"].contains(name)
+    }) {
+        assert!(terms.contains(column), "{column:?}");
+    }
+}
+
+#[test]
+fn what_rounding_leaves_of_a_position_shows_nowhere() {
+    let orders = [
+        TestOrder::market(10, 0.1),
+        with_name(TestOrder::market(10, 0.2), 1),
+        TestOrder::market(20, -0.3),
+    ];
+    let positions = &run(4, &orders)[1];
+    let held = Some(0.1 + 0.2);
+    let none = Some(0.0);
+    for name in ["position", "free"] {
+        assert_eq!(values(positions, name), [none, held, none, none], "{name}");
+    }
+    let average = values(positions, "average");
+    assert_eq!(average, [None, Some(100.0), None, None]);
 }

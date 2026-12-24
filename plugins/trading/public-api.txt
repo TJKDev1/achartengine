@@ -112,6 +112,7 @@ pub const achart_trading::ORDERS_TAG: &str
 pub const achart_trading::UNTIL_CANCELLED: achart_core::column::Timestamp
 pub fn achart_trading::fills_schema() -> achart_core::schema::Schema
 pub fn achart_trading::hand_orders_schema() -> achart_core::schema::Schema
+pub fn achart_trading::market_schema() -> achart_core::schema::Schema
 pub fn achart_trading::open_orders_schema() -> achart_core::schema::Schema
 pub fn achart_trading::orders_schema() -> achart_core::schema::Schema
 pub fn achart_trading::positions_schema() -> achart_core::schema::Schema
