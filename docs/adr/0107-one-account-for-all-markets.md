@@ -3,8 +3,8 @@
 - Status: proposed
 - Date: 2026-12-24
 - Issue: TJKDev1/achart-app#227, with #1092, #1134, #1141 and #1147
-- Amends: [ADR 0105](0105-orders-placed-by-hand.md) (what `position`, `free` and `cash` count, who
-  fills an order on paper, and what happens after a restart) and
+- Amends: [ADR 0105](0105-orders-placed-by-hand.md) (what `position`, `free`, `pnl` and `cash`
+  count, who fills an order on paper, and what happens after a restart) and
   [ADR 0106](0106-live-orders-are-the-hosts.md) (an account has several markets, and the app's own
   paper broker is no plugin)
 
@@ -112,9 +112,11 @@ can't know, and takes no order.
 the code that the market's source gives, such as `BTC`, and two codes are the same currency only if
 they are equal. `USD` and `USDT` aren't.
 
-**The source says what a market trades:** its base, its quote and the steps, as ADR 0106 asks it of
-an `Exchange`. Nothing reads them out of a name such as `BTC/USD`. A source that doesn't say them
-can be charted and not traded.
+**The source says what a market trades,** as ADR 0106 asks it of an `Exchange`: an output `market`
+with one row, beside its bars, has the base, the quote, the steps of sizes and prices, and the
+smallest order. That is a dataset like `terms`, so plugins need no new call. Nothing reads the
+currencies out of a name such as `BTC/USD`. A source without that output can be charted and not
+traded.
 
 **What an order claims.** An opening order claims its quote with fees and slippage, and a closing
 one its base. The account takes the claim in the same call that accepts the order, before anything
@@ -201,16 +203,68 @@ market is open.
   that would lose their prices.
 - At most 20 markets have a feed. One in which nothing rests and nothing is held gives way to one
   that needs it, also while a node of it is open, and gets it back with its next order. Only if all
-  20 are needed does the account take no order in one more, with the reason `too-many`.
+  20 are needed does the account refuse an order in one more, with the reason `too-many`.
+- **That never keeps the user from getting out.** Every coin that is held was bought in some market,
+  which keeps its feed for as long as it has one of them. So a close and a stop there are never
+  refused for want of a feed. If somebody wants to sell in another market that has none, the refusal
+  names the one where it works. A test fills all 20, and closes and protects a position in each.
 - A strategy goes on reading the bars of its chart. Its orders fill at the account's prices, so the
   two can differ a little, as at an exchange. `BacktestBroker` stays as it is.
 
-**After a start** the account goes through the bars it missed (#1134), in all markets together and
-in the order of their times, since a fill in one can take the money of an order in another. It takes
-new orders once every market has had its turn. A market whose source gives nothing within ten
-seconds is left out, the user hears that its prices are missing, and it holds up no other. If its
-bars come later, it goes through them then, with the money that is there at that moment. What the
-others did meanwhile stays.
+### Catching up
+
+The account misses prices when the app wasn't running, when the computer slept, and when a source
+lost its connection. It is the same thing each time, and it is handled the same way (#1134). A
+market is **behind** from the moment its last price is older than what its source has by now, until
+the account has gone through everything in between.
+
+**In the order of time.** The missed bars of all markets that are behind are gone through together,
+by their times, since a fill in one can take the money of an order in another. Only then does a live
+price count. A market whose source gives nothing within ten seconds is left out, the user hears that
+its prices are missing, and it holds up no other. If its bars come later, it goes through them then,
+with the money that is there at that moment. What the others did meanwhile stays.
+
+**No order fills at an old price.** Orders that rest fill by the table, at the times and prices of
+the bars. An order at the market is different: it is meant for the price the user saw. If it hasn't
+filled ten seconds after it was placed, because no price came, it ends as `no-price` and the user is
+told, also a close. It never fills at a missed bar, nor at the first price after the gap.
+
+**A gap longer than the source's history.** A source gives only so much. Kraken has the newest 720
+bars of each length:
+
+| Bars of | reach back |
+|---|---|
+| 15 minutes | 7 and a half days |
+| 1 hour | 30 days |
+| 4 hours | 120 days |
+| 1 day | almost 2 years |
+
+So the account asks for longer bars for the part that the shorter ones don't reach, and always uses
+the shortest that do. A longer bar says as surely that a price was reached, since it has the high
+and the low. What it can't say is what came first within it. There the table has its rules already:
+of a stop and a target in one bar the stop fills, and a stop that came with an order acts in the bar
+of the fill only at its close. With longer bars that happens more often, and the user is told that a
+fill was found in a bar of a day.
+
+A bar in which the last price was seen counts only as far as its high or low goes beyond what was
+seen, since the rest may be from before.
+
+For what no bar reaches, nothing fills, and no price is made up. The account goes on with the oldest
+bar there is, whose open counts as a price after a gap. The user is told from when to when prices
+are missing, if something rested or was held then.
+
+**What the user sees and can do meanwhile.** The account says that it is catching up and which
+markets are left. It takes no new order, change or close until every market has had its turn.
+
+- **Cancel and Cancel all work at once,** also while the app is locked, by the rules of ADR 0106. A
+  cancel has the time of the press. What the missed bars filled before that stays filled, since an
+  exchange would have filled it too, and the answer says so: "Filled at 60,900 on Tuesday, before
+  you cancelled". Nothing fills at a bar after the press.
+- **A cancel that was confirmed is final.** It is confirmed once the market is no longer behind. If
+  its prices don't come within ten seconds, the order is cancelled all the same, the user hears that
+  it may have filled at an exchange, and bars that come later don't fill it any more.
+- **Before the first new order,** the user is told once what filled meanwhile and which prices are
+  missing. The rows have `unseen`, and what the user has closed is saved with the account (#1134).
 
 ### Broker nodes
 
@@ -273,7 +327,7 @@ Now paper and live share one, so a mistake in it would be in both. Against that:
 - **Sums that always hold,** checked after every step in tests and in a debug build: no currency is
   below zero, claims are never more than what is there, and what left one currency arrived in
   another, but for the fees.
-- **A crash after every write,** and between two.
+- **A crash after every write,** and between two, also while the account catches up.
 
 ### The first accounts
 
@@ -285,9 +339,10 @@ read and aren't deleted: the shared account starts fresh, and the app says so on
 Paper behaves as an account at an exchange does: one balance, stops that work without a chart, and
 orders in one market that can be refused because of another.
 
+The app has one paper account to start with. The record and the types allow several.
+
 A strategy and an order by hand share the money, so a strategy can find none left, and its results
-depend on what else the user does. Somebody who wants to try a strategy by itself uses the backtest,
-or a second paper account.
+depend on what else the user does. Somebody who wants to try a strategy by itself uses the backtest.
 
 A position is all coins of a kind, and Close sells only those bought in its market. So a position
 can be left after a close, and the app has to show whose coins they are.
@@ -307,7 +362,3 @@ An older version of the app can't read the new account, and goes on with its own
    doesn't work, the feeds are instances without a graph, as those for quotes are
    ([ADR 0102](0102-quotes-from-a-source.md)), which then need bars and history.
 2. **What does Close sell?** This page says what was bought in the market. The user is being asked.
-3. **One paper account or several?** The record and the types allow several. The app starts with
-   one.
-4. **How the source gives base, quote and steps:** in its catalog entry, in the metadata of its
-   bars, or both.
