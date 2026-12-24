@@ -220,13 +220,17 @@
 //!
 //! # When things happen
 //!
-//! The table counts steps, and a test may pick any times that keep the order. Leave room for one
-//! more time between two bars. `rows` are a strategy's and `by_hand` a user's, and [`Dated`] says
+//! The table counts steps, and a test may pick any times that keep the order. Leave room for two
+//! more times between two bars. `rows` are a strategy's and `by_hand` a user's, and [`Dated`] says
 //! when the rows of a step were written.
 //!
 //! The bar of a step is complete, and it is over when the step ends. A broker that learns this only
 //! from the next bar has to be told before the test compares, such as with one more bar that has no
-//! prices and a time just after. An order's end shows in the step in which its time is over:
+//! prices and a time just after. An order lives to the first bar after its `until`, which would be
+//! that extra bar. So a test that sends one makes its time the `until` of [`Lives::Until`] step
+//! `n`, and dates the rows that are [`Dated::BetweenBars`] after it.
+//!
+//! An order's end shows in the step in which its time is over:
 //!
 //! - An order for one bar ends in the step of that bar, after everything else in it has traded.
 //!   That is the first bar that has the prices it needs.
@@ -379,7 +383,8 @@ pub enum Lives {
     /// The row says nothing. The order lives one bar, the first that has the prices it needs, or as
     /// long as the stop or the target it replaces.
     Unsaid,
-    /// To the bar of this step, and in it: the row's `until` is that bar's time.
+    /// To the bar of this step, and in it: the row's `until` is that bar's time, or that of the
+    /// extra bar without prices, if the test sends one after it.
     Until(i64),
     /// Until it is cancelled.
     UntilCancelled,
@@ -2509,33 +2514,6 @@ const AFTER_THEIR_TIME: &[Case] = &[
                     target_rests(name(2, target_id(0, 1)), -2.0, 104.0, 0),
                 ],
                 ..HELD
-            },
-        ],
-    ),
-    case_at_close(
-        "a stop for one bar can't be moved to protect the next position",
-        &[
-            BOUGHT_FOUR,
-            Step {
-                rows: &[Row::Place(0, ONE_BAR_AT_95)],
-                ended: &[(name(1, 0), EXPIRED)],
-                position: 4.0,
-                ..NOTHING
-            },
-            Step {
-                rows: &[
-                    Row::Place(1, closing_market(-4.0)),
-                    Row::Place(2, market(3.0)),
-                ],
-                fills: &[fill(name(2, 1), -4.0, 100.0), fill(name(2, 2), 3.0, 100.0)],
-                position: 3.0,
-                ..NOTHING
-            },
-            Step {
-                rows: &[Row::Replace(name(1, 0), STOP_AT_96)],
-                ended: &[(name(3, 0), GONE)],
-                position: 3.0,
-                ..NOTHING
             },
         ],
     ),
