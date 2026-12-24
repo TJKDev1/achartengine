@@ -237,7 +237,10 @@ stop is never taken away further than the sale needs:
    so the stop covers what is held and no other order claims.
 
 Each of these requests is given up after 5 seconds, and its outcome is then unknown, as
-[below](#sending). On a market with shorts the same holds for a buy that closes one.
+[below](#sending). A sale whose answer is missing can still fill after its stop is back, which then
+covers more than is held. So the host reads the balance again every 5 seconds until the outcome is
+known, and once more then, and each time fits the stop to it. On a market with shorts the same holds
+for a buy that closes one.
 
 **If the stop can't be placed,** the host goes on trying for as long as it runs and something is
 held: at once, after 1, 2, 5 and 10 seconds, and then every 10 seconds, or when the exchange allows
@@ -246,7 +249,10 @@ by its client id, so there are never two stops. Until the exchange has confirmed
 
 - the broker sends no opening orders;
 - the host watches the price itself, and closes at the market once the price reaches the stop, as it
-  does when the price is already past it;
+  does when the price is already past it. A request for the stop may still arrive then, and both
+  would sell. So the host first cancels every stop whose outcome is unknown, by its client id, waits
+  at most 5 seconds for that, and sizes the close by a balance it reads after it. It goes on
+  cancelling until each outcome is known;
 - the position doesn't look protected. `open_orders` doesn't list the stop, not even as `kept`, and
   the host says in every window how much of the position has no stop, until it has one.
 
