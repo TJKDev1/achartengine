@@ -1,5 +1,7 @@
 use achart_host_wasmtime::testing::{NodeLink, TestHost, plugin_node_in};
-use achart_sdk::core::{ColumnValues, Graph, NodeDescription, NodeId, Timestamp};
+use achart_sdk::core::{
+    ColumnSpec, ColumnType, ColumnValues, Graph, NodeDescription, NodeId, Schema, Timestamp,
+};
 use achart_sdk::{Settings, SettingsCodec};
 
 /// Nodes of the plugin in `host`, stepped as an app steps them.
@@ -20,15 +22,25 @@ impl App {
             now: 0,
         };
         for name in names {
-            app.add(name);
+            app.add(&Settings::new().with("name", *name));
         }
         app
     }
 
-    fn add(&mut self, name: &str) {
+    fn add(&mut self, settings: &Settings) {
         let wasm = achart_host_wasmtime::build_plugin!().unwrap();
-        let settings = Settings::new().with("name", name).encode().unwrap();
+        let settings = settings.encode().unwrap();
         let (node, link) = plugin_node_in(&self.host, &wasm, &settings, 10_000_000).unwrap();
+        let columns = vec![
+            ColumnSpec::new("holds", ColumnType::Bool),
+            ColumnSpec::new("balance", ColumnType::I64),
+        ];
+        let expected = Schema {
+            columns,
+            key: Some(ColumnType::Timestamp),
+            tags: Vec::new(),
+        };
+        assert_eq!(node.outputs(), [expected]);
         let description = NodeDescription {
             kind: "test.account".into(),
             settings,
@@ -87,6 +99,17 @@ fn the_second_node_of_an_account_opens_it_after_the_first_is_gone() {
     // It claims the name in one update, and has the answer and then the balance in the next two.
     let steps: Vec<_> = (0..4).flat_map(|_| app.step()).collect();
     assert_eq!(steps, [(false, 0), (true, 0), (true, 3), (true, 4)]);
+}
+
+#[test]
+fn a_node_fails_in_the_update_its_settings_name() {
+    let mut app = App::new(&[]);
+    app.add(&Settings::new().with("fails_at", 3));
+    app.step();
+    assert_eq!(app.step(), [(true, 1)]);
+    app.graph.wake(app.nodes[0].0);
+    let failed = app.graph.step(Timestamp(app.now)).unwrap_err();
+    assert!(failed[0].to_string().contains("the update that fails"));
 }
 
 #[test]

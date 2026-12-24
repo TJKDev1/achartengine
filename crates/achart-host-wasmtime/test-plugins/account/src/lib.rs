@@ -27,7 +27,7 @@ enum Account {
 }
 
 #[derive(Debug)]
-struct Broker {
+struct AccountNode {
     /// The account's name, which is also the key of its balance: 8 little-endian bytes.
     name: String,
     account: Account,
@@ -35,7 +35,7 @@ struct Broker {
     fails_at: Option<i64>,
 }
 
-impl Broker {
+impl AccountNode {
     /// Goes on with what the arrived results allow.
     fn open(&mut self) -> Result<(), HostError> {
         if let Account::Taken = self.account {
@@ -74,7 +74,7 @@ fn balance_of(stored: Option<Vec<u8>>) -> i64 {
     bytes.map_or(0, i64::from_le_bytes)
 }
 
-impl Node for Broker {
+impl Node for AccountNode {
     fn inputs(&self) -> Vec<Schema> {
         Vec::new()
     }
@@ -124,7 +124,7 @@ impl Node for Broker {
     }
 }
 
-fn broker(settings: &Settings) -> Result<Broker, String> {
+fn account(settings: &Settings) -> Result<AccountNode, String> {
     let name = match settings.get("name") {
         Some(_) => settings.str("name").map_err(|error| error.to_string())?,
         None => "main",
@@ -138,7 +138,7 @@ fn broker(settings: &Settings) -> Result<Broker, String> {
         None => None,
     };
     let claiming = storage::claim(name).map_err(|error| error.message)?;
-    Ok(Broker {
+    Ok(AccountNode {
         name: name.to_owned(),
         account: Account::Claiming(claiming),
         updates: 0,
@@ -147,7 +147,7 @@ fn broker(settings: &Settings) -> Result<Broker, String> {
 }
 
 achart_sdk::compute_plugin!(
-    broker,
+    account,
     id = "test.account",
     permissions = [achart_sdk::Permission::Storage]
 );
