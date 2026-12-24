@@ -1896,6 +1896,26 @@ const CANCEL_THEN_MOVE: &[Row] = &[
     Row::Replace(name(1, 1), closing_stop(-2.0, 97.0)),
 ];
 
+/// 10 are bought at 100, without exits.
+const BOUGHT_TEN: Step = Step {
+    rows: &[Row::Place(0, market(10.0))],
+    fills: &[part(ENTRY, 10.0, 100.0)],
+    position: 10.0,
+    ..NOTHING
+};
+/// A quiet bar while 10 are held and nothing rests.
+const HELD_TEN: Step = Step {
+    rows: &[],
+    fills: &[],
+    ..BOUGHT_TEN
+};
+/// A stop for all 10 that lives one bar, which doesn't reach it.
+const STOP_FOR_ALL_TEN: Step = Step {
+    rows: &[Row::Place(0, stop_for_one_bar(-10.0, 95.0))],
+    ended: &[(name(1, 0), EXPIRED)],
+    ..HELD_TEN
+};
+
 /// Rows for closing orders whose time was over by the time the row came.
 const AFTER_THEIR_TIME: &[Case] = &[
     case_at_close(
@@ -2048,6 +2068,40 @@ const AFTER_THEIR_TIME: &[Case] = &[
                 ],
                 position: 3.0,
                 ..NOTHING
+            },
+        ],
+    ),
+    case_at_close(
+        "a stop placed beside one that is over leaves it to be moved, for what is free",
+        &[
+            BOUGHT_TEN,
+            STOP_FOR_ALL_TEN,
+            Step {
+                rows: &[
+                    Row::Place(1, closing_stop(-4.0, 96.0)),
+                    Row::Replace(name(1, 0), closing_stop(-10.0, 97.0)),
+                ],
+                resting: &[
+                    stop_rests(name(2, 0), -6.0, 97.0, 1),
+                    stop_rests(name(2, 1), -4.0, 96.0, 2),
+                ],
+                ..HELD_TEN
+            },
+        ],
+    ),
+    // Both rows would name their order the same, so the second is skipped and has no answer.
+    case_at_close(
+        "a stop that took the place of one that is over is the only one to do so",
+        &[
+            BOUGHT_TEN,
+            STOP_FOR_ALL_TEN,
+            Step {
+                rows: &[
+                    Row::Replace(name(1, 0), closing_stop(-4.0, 96.0)),
+                    Row::Replace(name(1, 0), closing_stop(-10.0, 97.0)),
+                ],
+                resting: &[stop_rests(name(2, 0), -4.0, 96.0, 1)],
+                ..HELD_TEN
             },
         ],
     ),
