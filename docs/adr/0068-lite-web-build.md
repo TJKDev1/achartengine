@@ -520,7 +520,7 @@ names by URL. The repo is public, so the tarball is too; nothing points people t
 
 `scripts/check-web-size.sh` builds the package and fails CI when either is over its budget:
 
-- the lite `.wasm`, gzipped at level 9: 168,000 bytes (#527 amended #228's initial 120,000-byte
+- the lite `.wasm`, gzipped at level 9: 170,500 bytes (#527 amended #228's initial 120,000-byte
   guess to the measured 149,279 bytes plus 5 % on macOS with `wasm-opt` 134, 342,335 bytes raw).
   Each later raise says why in its commit, as `check-wasm-size.sh` asks. #597 raised it to
   158,000 bytes: readouts that match their axis's decimals and a significant-digit cap on
@@ -543,7 +543,9 @@ names by URL. The repo is public, so the tarball is too; nothing points people t
   the first kernels (#854, #856) were both on `main`, CI measured 165,021 bytes, 21 over, so the
   budget went to 165,500 bytes. #874 raised it to 168,000
   bytes: the room for the legend and the changes to the line between panes (#875) add 2,909 bytes to
-  the 165,021 that `main` measured on CI.
+  the 165,021 that `main` measured on CI. #1036 raised it to 170,500 bytes: a tag with the value
+  and one with the time at the crosshair belong in the lite chart. They add 2,065 bytes, which took
+  the build from 167,908 bytes to 169,973 on CI.
 - the lite JS, the wrapper and the glue bundled and minified with esbuild, leaving out the full
   chunk, then gzipped: 12,000 bytes, which leaves the website 48 KB of its 60 KB.
 
