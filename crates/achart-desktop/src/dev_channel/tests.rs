@@ -292,6 +292,20 @@ fn a_second_host_gets_already_open_until_the_first_closes() {
 }
 
 #[test]
+fn a_closed_channel_is_free_while_a_process_that_starts_has_a_copy_of_its_lock() {
+    let folder = scratch("lock-copy");
+    let lock = take_lock(&folder).unwrap();
+    assert!(matches!(
+        take_lock(&folder),
+        Err(DevChannelError::AlreadyOpen)
+    ));
+    let _copy = lock.copy();
+    drop(lock);
+    assert!(take_lock(&folder).is_ok());
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
 fn closing_joins_every_thread_and_removes_its_files() {
     let scratch = scratch("close");
     let folder = scratch.join("dev");

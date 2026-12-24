@@ -20,8 +20,7 @@
 //! [`build_plugin!`]: crate::build_plugin
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -50,9 +49,9 @@ pub use achart_host::with_section;
 pub use achart_host::{Binding, NoHostCalls, PluginSeries, SeriesCallError};
 /// What a [`TestHost`] holds, and the link [`plugin_node_in`] returns.
 pub use achart_host::{
-    Bus, CannedNet, CannedSecrets, CannedSocket, Delivered, HttpResponse, Listener, LogAuthor,
-    LogLine, Logs, MemoryClipboard, MemoryStorage, NodeLink, Secret, SecretKind, SentMessage,
-    SocketEvents, SocketMessage,
+    Bus, CannedNet, CannedSecrets, CannedSocket, Claims, Delivered, HttpResponse, Listener,
+    LogAuthor, LogLine, Logs, MemoryClipboard, MemoryStorage, NodeLink, Secret, SecretKind,
+    SentMessage, SocketEvents, SocketMessage,
 };
 /// Reads the commands a plugin offers, what the app sends when it runs one and who started it,
 /// and the messages of the engine's topics (ADR 0052).
@@ -308,6 +307,24 @@ pub struct TestHost {
     pub approved: Option<Vec<Permission>>,
     /// The clipboard a panel's copies go to, so a test never touches the machine's (ADR 0009).
     pub clipboard: Rc<RefCell<MemoryClipboard>>,
+    /// The names the nodes claimed, which [`settle_claims`](Self::settle_claims) answers.
+    pub claims: Rc<RefCell<Claims<()>>>,
+    /// The names that another process holds, each with the id of its plugin. A node that claims
+    /// one gets `false` until the test removes it.
+    pub claimed_elsewhere: Rc<RefCell<BTreeSet<(String, String)>>>,
+}
+
+impl TestHost {
+    /// Answers the names that `nodes` claimed, as an app does before and after each step. `nodes`
+    /// are those in the graph, each with its link. A test that runs one node without a graph
+    /// passes it as `NodeId::from_index(0)`.
+    pub fn settle_claims<'a>(&self, nodes: impl IntoIterator<Item = (NodeId, &'a NodeLink)>) {
+        let elsewhere = self.claimed_elsewhere.borrow();
+        self.claims.borrow_mut().settle(nodes, |plugin, name, _| {
+            let key = (plugin.to_owned(), name.to_owned());
+            Ok((!elsewhere.contains(&key)).then_some(()))
+        });
+    }
 }
 
 impl Default for TestHost {
@@ -324,6 +341,8 @@ impl Default for TestHost {
             bus: Bus::new(),
             approved: None,
             clipboard: Rc::default(),
+            claims: Rc::default(),
+            claimed_elsewhere: Rc::default(),
         }
     }
 }
@@ -331,7 +350,8 @@ impl Default for TestHost {
 /// [`plugin_node`], run in `host`, and the node's link, which says when the results of its
 /// storage and HTTP calls wait for it. The host's store and network finish each call at once, so
 /// a test that runs the node in a graph wakes it after each step where
-/// [`link.has_results()`](NodeLink::has_results), as an app does.
+/// [`link.has_results()`](NodeLink::has_results), as an app does. The names the node claims wait
+/// for [`TestHost::settle_claims`].
 ///
 /// # Errors
 ///
@@ -386,6 +406,7 @@ pub fn plugin_node_in(
             &manifest.id,
             Rc::<RefCell<MemoryStorage>>::clone(&host.storage),
         )
+        .with_claims()
         .with_net(&manifest.id, Rc::<RefCell<CannedNet>>::clone(&host.net))
         .with_secrets(Rc::<CannedSecrets>::clone(&host.secrets))
         .with_bus(host.bus.clone())
@@ -444,6 +465,7 @@ pub fn plugin_panel_in(
             &manifest.id,
             Rc::<RefCell<MemoryStorage>>::clone(&host.storage),
         )
+        .with_claims()
         .with_net(&manifest.id, Rc::<RefCell<CannedNet>>::clone(&host.net))
         .with_secrets(Rc::<CannedSecrets>::clone(&host.secrets))
         .with_bus(host.bus.clone())

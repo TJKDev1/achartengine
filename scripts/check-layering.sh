@@ -87,7 +87,9 @@ declare -A allowed=(
   # settings form as a panel built with achart-ui, a watchlist built with achart-ui and a
   # sparkline drawn on its canvas, a contained plugin whose toggle may be a plan step, and the
   # minimal shell of T10, which docks the watchlist beside the charts, a source that quotes
-  # many symbols outside the graph, and a panel that lists the rows an app hands it.
+  # many symbols outside the graph, a panel that lists the rows an app hands it, and an
+  # account under a name its node claims.
+  [achart-test-plugin-account]="achart-sdk"
   [achart-test-plugin-bar-replay]="achart-transforms achart-sdk"
   [achart-test-plugin-catalog]="achart-sdk"
   [achart-test-plugin-broker]="achart-sdk"
@@ -175,6 +177,7 @@ declare -A forbidden=(
   [achart-plugin-trendline]="$engine_forbidden"
   [achart-plugin-candles]="$engine_forbidden"
   [achart-plugin-line]="$engine_forbidden"
+  [achart-test-plugin-account]="$engine_forbidden"
   [achart-test-plugin-bar-replay]="$engine_forbidden"
   [achart-test-plugin-catalog]="$engine_forbidden"
   [achart-test-plugin-quote-list]="$engine_forbidden"

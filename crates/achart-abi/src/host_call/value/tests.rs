@@ -17,6 +17,8 @@ fn round_trip<T: CallValue + PartialEq + Debug>(value: &T) {
 #[test]
 fn values_round_trip() {
     round_trip(&());
+    round_trip(&true);
+    round_trip(&false);
     round_trip(&None::<Vec<u8>>);
     round_trip(&Some(Vec::<u8>::new()));
     round_trip(&Some(vec![1_u8, 2, 3]));
@@ -38,6 +40,7 @@ fn values_round_trip() {
 fn the_layout_is_fixed() {
     assert_eq!(().encode().unwrap(), [0xc0], "nothing is nil");
     assert_eq!(None::<Vec<u8>>.encode().unwrap(), [0xc0], "no value is nil");
+    assert_eq!(true.encode().unwrap(), [0xc3], "a bool is a bool");
     assert_eq!(
         Some(vec![7_u8]).encode().unwrap(),
         [0xc4, 1, 7],
@@ -112,6 +115,14 @@ fn a_value_of_another_type_is_refused() {
         "a str for a stored value"
     );
     assert_eq!(
+        bool::decode(&[1]),
+        Err(DecodeError::Malformed {
+            expected: "yes or no: a bool",
+            at: 0
+        }),
+        "a number for a claim"
+    );
+    assert_eq!(
         Vec::<String>::decode(&[0xc0]),
         Err(DecodeError::Malformed {
             expected: "a list of strings: an array",
@@ -131,6 +142,10 @@ fn a_value_of_another_type_is_refused() {
 
 #[test]
 fn bytes_after_a_value_are_refused() {
+    assert_eq!(
+        bool::decode(&[0xc3, 0]),
+        Err(DecodeError::TrailingBytes { at: 1 })
+    );
     assert_eq!(
         <()>::decode(&[0xc0, 0]),
         Err(DecodeError::TrailingBytes { at: 1 })

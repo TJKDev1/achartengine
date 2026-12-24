@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 use achart_abi::manifest::{Role, StaticManifest};
-use achart_abi::{Response, Settings, SettingsCodec};
+use achart_abi::{CallValue as _, Response, Settings, SettingsCodec};
 use achart_core::{
     Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Graph, Input, Licence,
     LicenceRule, Node, NodeDescription, NodeError, Rng, Schema, Timestamp,
@@ -496,6 +496,53 @@ fn storage_plugin_redacts_store_bytes_stops_without_store_and_replays_with_store
             ..
         })
     ));
+}
+
+/// The account plugin claims its name in Init, reads its balance once it holds the name, and then
+/// writes in each update. The replay has no other node and no app that settles claims, so each
+/// answer has to come from the recording.
+#[test]
+fn a_claim_and_its_answer_replay_from_the_recording() {
+    let wasm = crate::build_plugin!("achart-test-plugin-account").unwrap();
+    let settings = Settings::new().with("name", "a").encode().unwrap();
+    let theirs = ("test.account".to_owned(), "a".to_owned());
+    let host = TestHost::default();
+    host.claimed_elsewhere.borrow_mut().insert(theirs.clone());
+    let (node, link) = plugin_node_in(&host, &wasm, &settings, FUEL).unwrap();
+    let mut graph = Graph::with_seed(2);
+    let id = graph.add_node(node, desc("test.account", &settings));
+    link.start_recording(RecordConfig::new(desc("test.account", &settings)))
+        .unwrap();
+    for now in 0..6 {
+        if now == 2 {
+            host.claimed_elsewhere.borrow_mut().remove(&theirs);
+        }
+        host.settle_claims([(id, &link)]);
+        graph.wake(id);
+        graph.step(Timestamp(now)).unwrap();
+    }
+    let recording = link.stop_recording().unwrap();
+    let results = recording.steps.iter().flat_map(|step| &step.results);
+    let answers: Vec<bool> = results
+        .filter_map(|result| match result {
+            RecordedCallResult::Call(result) => bool::decode(result.outcome.as_ref().ok()?).ok(),
+            RecordedCallResult::StoreRead(_) => None,
+        })
+        .collect();
+    assert_eq!(answers, [false, true]);
+    let report = replay_bytes(
+        &recording.encode().unwrap(),
+        &wasm,
+        &ReplayOptions::with_store(BTreeMap::new()),
+    )
+    .unwrap();
+    assert_eq!(report.steps, 6);
+    let live = graph.output(id.output(0)).unwrap();
+    assert_eq!(
+        live.column("holds").unwrap().values,
+        ColumnValues::Bool(vec![true])
+    );
+    assert_eq!(report.outputs_hash, outputs_hash(&[Some(live)]));
 }
 
 #[test]

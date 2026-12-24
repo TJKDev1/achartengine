@@ -168,7 +168,8 @@ pub(crate) fn set_granted_orders(orders: Option<Orders>) {
 ///
 /// Dropping the token gives up on the result: the call still runs, but the host throws its
 /// result away, so it doesn't wake the node. A node that only wants a call done, such as a set
-/// it doesn't check, can drop the token at once.
+/// it doesn't check, can drop the token at once. A claim is the exception: one whose token is
+/// dropped before its result takes no name ([`storage::claim`]).
 #[must_use = "the call's result arrives through the token"]
 pub struct Token<T> {
     id: u64,

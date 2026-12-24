@@ -25,7 +25,7 @@ use super::{PLUGINS_FOLDER, WORKSPACE_FILE, WorkspaceError, read_error};
 use crate::Host;
 use crate::YourDefaults;
 use crate::host::tests::{add, cached_host, f64s, host, i64s, wasm};
-use crate::storage::FileStorage;
+use crate::storage::{FileStorage, partial_files};
 use crate::tests::empty_folder;
 
 /// The plugins of [`Session`], in the order a host loads them.
@@ -470,7 +470,9 @@ fn a_save_that_fails_leaves_the_workspace_it_would_replace() {
         );
     }
     assert!(
-        !plugins.join("test.counter").join("store.partial").exists(),
+        partial_files(&plugins.join("test.counter"))
+            .unwrap()
+            .is_empty(),
         "the copied store's partial file was removed"
     );
     assert_eq!(
@@ -1229,9 +1231,11 @@ fn an_open_reads_a_bad_viewport_as_none_and_reports_a_warning() {
     fs::remove_dir_all(&folder).unwrap();
 }
 
+mod claims;
 mod late;
 mod legacy;
 mod migration;
+mod processes;
 mod summary;
 
 mod atomic;

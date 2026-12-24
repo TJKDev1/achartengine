@@ -611,10 +611,10 @@ impl Host {
     }
 
     /// Passes on the responses and stream events the network received since the last step,
-    /// wakes every node whose host calls have results, steps the graph at `now`, then delivers
-    /// what the plugins published on the bus during the step (DESIGN §6.4). It also runs the
-    /// quotes of the entries the app shows, outside the graph
-    /// ([`set_quoted_entries`](Self::set_quoted_entries)).
+    /// answers the claims the nodes made on names in their stores (ADR 0021), wakes every node
+    /// whose host calls have results, steps the graph at `now`, then delivers what the plugins
+    /// published on the bus during the step (DESIGN §6.4). It also runs the quotes of the entries
+    /// the app shows, outside the graph ([`set_quoted_entries`](Self::set_quoted_entries)).
     ///
     /// Orders placed by hand go out here, and nowhere else
     /// ([`order_by_hand`](Self::order_by_hand)).
@@ -628,6 +628,7 @@ impl Host {
     /// and the graph steps again the next time.
     pub fn step(&mut self, now: Timestamp) -> Result<(), DesktopError> {
         self.network.borrow_mut().deliver();
+        self.start_storage_step();
         let graph = &mut self.graph;
         // A node the app removed through `graph_mut` is gone, and its link goes.
         self.links.retain(|&node, linked| {
@@ -635,6 +636,7 @@ impl Host {
         });
         self.send_hand_orders(now);
         let stepped = self.graph.step(now);
+        self.settle_claims();
         self.note_hand_answers();
         let failed = older::failed_nodes(stepped.as_ref().err().map_or(&[], Vec::as_slice));
         self.note_answers(now, &failed);
@@ -980,6 +982,7 @@ mod approval;
 mod catalog;
 mod chart_source;
 mod chart_type;
+mod claims;
 mod dev_channel;
 pub(crate) use dev_channel::AppView;
 pub(crate) mod factory;

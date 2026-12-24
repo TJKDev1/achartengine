@@ -88,6 +88,14 @@ between. The system drops the locks of a process that ends. A process that may o
 file still locks it, but it can't make one, so its stores can go from a folder that no version 9
 save has written to. Where the save can't lock, as on some network shares, it deletes nothing.
 
+**Names that nodes claim** ([ADR 0021](0021-storage-host-calls.md)) have a file each in the stores
+folder, `claim <plugin id> <the name in hex>`, which the process locks alone while one of its nodes
+holds the name. Like `in use`, the file stays when nobody holds it. A process that changes a store
+locks the file `write <plugin id>` for as long as that takes. A save that deletes the folder
+deletes these files with it. After a save-as, the session's nodes hold their names in the new
+folder and no longer in the old one. The two are separate accounts from then on, and a process can
+open each.
+
 **Stores that go anyway.** Someone can still delete or move a folder in use, by hand or where it
 can't be locked. The host remembers which plugins had a store, and on macOS and Linux the
 folder's device and inode. Windows moves no folder that holds an open file. If a store is gone or
@@ -102,13 +110,19 @@ store doesn't replace one that comes back.
 If the sync after the rename fails, the save has succeeded, but a power cut could still bring the
 old file back, so its stores stay until the next save.
 
-A save deletes only files named `store` or `store.partial`, in a folder named after a plugin id,
-that begin as a store does. It follows no links. A folder goes only when it is empty, so a file
-someone else put there stays, and so does its folder.
+A save deletes only files named `store`, or `store.partial` with or without a word after it, in a
+folder named after a plugin id, that begin as a store does. Each process writes a partial file of
+its own name, since where nothing can be locked two may write one store at once. The next process
+that locks the store deletes the ones a crash left. A save follows no links. A folder goes only when
+it is empty, so a file someone else put there stays, and so does its folder. An app that has to know
+whether a folder holds only stores, as before it takes a `plugins` folder for its own, asks
+`holds_only_stores`, which goes by the same rule.
 
-**Two processes on one workspace** still overwrite each other's `workspace.json`, and each other's
-stores if both use the same stores folder. A process whose workspace was replaced keeps its stores, and its next
-save brings its whole workspace back.
+**Two processes on one workspace** still overwrite each other's `workspace.json`. If both use the
+same stores folder, a write to a store keeps what the other wrote to other keys (ADR 0021), and
+nodes that must not share a key claim it. An older build of the app doesn't do this: it writes its
+old copy of a whole store back. A process whose workspace was replaced keeps its stores,
+and its next save brings its whole workspace back.
 
 **The rest of the folder.** Journals (#244) hold their own steps and will be appended to outside a
 save, so a save doesn't touch `journals/`. A migration backup

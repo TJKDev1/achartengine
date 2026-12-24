@@ -3390,6 +3390,8 @@ pub achart_abi::HostRequest::Send::secrets: alloc::vec::Vec<achart_abi::SecretUs
 pub achart_abi::HostRequest::Serve
 pub achart_abi::HostRequest::Serve::service: &'a str
 pub achart_abi::HostRequest::Shell(achart_abi::shell::ShellCall<'a>)
+pub achart_abi::HostRequest::StorageClaim
+pub achart_abi::HostRequest::StorageClaim::name: &'a str
 pub achart_abi::HostRequest::StorageDelete
 pub achart_abi::HostRequest::StorageDelete::key: &'a str
 pub achart_abi::HostRequest::StorageGet

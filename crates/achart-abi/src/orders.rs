@@ -426,21 +426,5 @@ impl CallValue for OrderNews {
     }
 }
 
-/// Yes or no, such as whether the user has connected the panel to a broker.
-impl CallValue for bool {
-    fn encode(&self) -> Result<Vec<u8>, TooLarge> {
-        let mut writer = Writer::new();
-        writer.bool(*self);
-        writer.finish()
-    }
-
-    fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
-        let mut reader = Reader::new(bytes);
-        let value = reader.bool("yes or no: a bool")?;
-        reader.end()?;
-        Ok(value)
-    }
-}
-
 #[cfg(test)]
 mod tests;
