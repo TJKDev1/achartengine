@@ -3263,6 +3263,8 @@ pub fn achart_desktop::Host::stop_shell(&mut self)
 pub fn achart_desktop::Host::swap_shell(&mut self, &achart_desktop::ShellChoice, &achart_desktop::ShellContext<'_>) -> core::result::Result<(), achart_desktop::DesktopError>
 pub const fn achart_desktop::Host::uses_shells(&self) -> bool
 impl achart_desktop::Host
+pub fn achart_desktop::Host::connection_state(&self, achart_core::graph::NodeId) -> core::option::Option<achart_abi::host_call::ConnectionState>
+impl achart_desktop::Host
 pub fn achart_desktop::Host::dev_channel_open(&self) -> bool
 pub fn achart_desktop::Host::open_dev_channel(&mut self, &std::path::Path, core::option::Option<&std::path::Path>, &str) -> core::result::Result<achart_desktop::DevChannel, achart_desktop::DevChannelError>
 impl achart_desktop::Host
