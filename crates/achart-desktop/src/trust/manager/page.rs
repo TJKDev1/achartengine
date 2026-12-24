@@ -266,9 +266,9 @@ impl PluginManager {
 
     /// Goes back to the list, which is where it was, with the keyboard on the plugin's row.
     pub(super) fn leave_page(&mut self) -> ManagerResponse {
+        self.confirming = None;
         self.focus_shown_plugin();
         self.page = None;
-        self.confirming = None;
         redrawn()
     }
 

@@ -2,7 +2,8 @@
 //! what Enter does (#921).
 //!
 //! In the list the arrows go from plugin to plugin and mark the row, and Tab goes through every
-//! button. Nothing has the keyboard until one of these keys is used, and a click takes it away.
+//! button, or through a question's answers while one is open. Nothing has the keyboard until one of
+//! these keys is used, and a click takes it away.
 
 use std::time::Duration;
 
@@ -10,10 +11,11 @@ use achart_draw::input::{Key, KeyEvent, KeyState, Modifiers, NamedKey, WheelDelt
 use achart_view::{ControlId, Target};
 
 use super::super::layout::scroll_by;
-use super::bundled::{self, details_control};
-use super::page::Group;
+use super::bundled::{self, CANCEL, CONFIRM, details_control};
+use super::page::{ACT, Group};
 use super::{
-    FIRST_ROW, Hovered, ManagerResponse, ManagerStage, ManagerWindow, PluginManager, row_ids,
+    ConfirmLevel, FIRST_ROW, Hovered, ManagerResponse, ManagerStage, ManagerWindow, PluginManager,
+    row_ids,
 };
 use crate::DOUBLE_CLICK;
 
@@ -30,7 +32,7 @@ pub(super) struct FocusedRow {
 }
 
 impl PluginManager {
-    /// What key `event` does while no question in a row is open: it moves the keyboard, scrolls a
+    /// What key `event` does unless a typed confirmation is open: it moves the keyboard, scrolls a
     /// page, or presses the button that has the keyboard. Returns `None` for any other key.
     pub(super) fn focus_key(
         &mut self,
@@ -48,7 +50,7 @@ impl PluginManager {
             let next = step(&order, self.focus, !shift).or_else(|| step(&order, None, !shift));
             return Some(self.focus_on(next, window));
         }
-        if is(NamedKey::Enter) || is(NamedKey::Space) {
+        if is(NamedKey::Enter) || (is(NamedKey::Space) && self.focus.is_some()) {
             return (event.state == KeyState::Pressed).then(|| self.press_focused(now, window))?;
         }
         if self.stage != ManagerStage::List {
@@ -67,7 +69,7 @@ impl PluginManager {
                 }
             });
         }
-        if self.page.is_some() {
+        if self.page.is_some() || self.confirming.is_some() {
             return None;
         }
         if is(NamedKey::Home) || is(NamedKey::End) {
@@ -103,7 +105,7 @@ impl PluginManager {
         if self.just_entered(now) {
             return Some(ManagerResponse::default());
         }
-        let control = self.focus?;
+        let control = self.pressed_by_enter()?;
         let screen = self.draw_hovered(window, Hovered::default());
         if !screen.stops.iter().any(|stop| stop.control == control) {
             return None;
@@ -114,7 +116,48 @@ impl PluginManager {
             // The user can't see what it would do, so this press only shows it.
             return Some(self.focus_on(Some(control), window));
         }
-        Some(self.activate(control))
+        let was_asking = self.confirming.is_some();
+        let response = self.activate(control);
+        if self.confirming.is_some() && !was_asking {
+            self.start_question(window);
+        }
+        Some(response)
+    }
+
+    /// Gives a question that a key opened the keyboard: its Remove, or its field for the name,
+    /// which has it from the start.
+    fn start_question(&mut self, window: ManagerWindow<'_>) {
+        if self.has_answers() {
+            let _redrawn = self.focus_on(Some(CONFIRM), window);
+        }
+    }
+
+    /// Whether a question about a bundled plugin's removal is open that two buttons answer.
+    fn has_answers(&self) -> bool {
+        let row = self.confirming_row();
+        row.is_some_and(|(_, level)| level == ConfirmLevel::Ask)
+    }
+
+    /// Closes the question about a bundled plugin's removal, if one is open. If one of its answers
+    /// has the keyboard, the button that asked gets it back.
+    pub(super) fn close_question(&mut self) {
+        let Some(confirming) = self.confirming.take() else {
+            return;
+        };
+        if self.focus.is_some_and(is_answer) {
+            self.focus = if self.page.is_some() {
+                Some(ACT)
+            } else {
+                let row = self.index_of(Group::Bundled, &confirming.id);
+                row.map(|index| button_of(Group::Bundled, index))
+            };
+        }
+    }
+
+    /// The control Enter presses: the one with the keyboard, or a question's Remove, which is
+    /// filled, while neither answer has it.
+    fn pressed_by_enter(&self) -> Option<ControlId> {
+        self.focus.or(self.has_answers().then_some(CONFIRM))
     }
 
     /// Gives `control` the keyboard and scrolls it into view.
@@ -157,10 +200,15 @@ impl PluginManager {
         }
     }
 
-    /// Every control of the screen, in the order Tab goes through them.
+    /// The controls Tab goes through, in order: a question's answers while one is open, or else
+    /// every control of the screen.
     fn order(&self, window: ManagerWindow<'_>) -> Vec<ControlId> {
         let screen = self.draw_hovered(window, Hovered::default());
-        screen.stops.iter().map(|stop| stop.control).collect()
+        let has_answers = self.has_answers();
+        let stops = screen.stops.iter().map(|stop| stop.control);
+        stops
+            .filter(|&control| !has_answers || is_answer(control))
+            .collect()
     }
 
     /// The names of the list's plugins, from the top.
@@ -279,6 +327,11 @@ fn name_beside(control: ControlId) -> Option<ControlId> {
 /// The Remove or Restore in the row that `control` is in, which names the row.
 pub(super) fn button_beside(control: ControlId) -> Option<ControlId> {
     row_with(control).map(|(group, index)| button_of(group, index))
+}
+
+/// Whether `control` answers a question about a bundled plugin's removal.
+fn is_answer(control: ControlId) -> bool {
+    control == CANCEL || control == CONFIRM
 }
 
 /// Whether `control` is a plugin's name in the list.

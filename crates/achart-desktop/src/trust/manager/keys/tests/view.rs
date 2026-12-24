@@ -1,7 +1,9 @@
-//! Tests that Enter does only what the screen shows it will: the control it presses is in view.
+//! Tests that Enter does only what the screen shows it will: the control it presses is in view,
+//! and a question's answers have a ring.
 
 use achart_draw::input::WheelEvent;
 
+use super::super::super::bundled::{CANCEL, CONFIRM};
 use super::*;
 
 /// A manager's keys in one window, each pressed long after the one before.
@@ -66,6 +68,19 @@ impl Keys {
     }
 }
 
+/// The bundled plugin whose removal asks as `confirm` says, with `effects` lines of effects.
+fn candles(confirm: ConfirmLevel, effects: usize) -> BundledRow {
+    BundledRow {
+        confirm,
+        effects: (0..effects).map(|n| format!("Effect {n}")).collect(),
+        ..bundled("app.candles", &[], false)
+    }
+}
+
+fn removal() -> Option<ManagerRequest> {
+    Some(ManagerRequest::RemoveBundled("app.candles".into()))
+}
+
 #[test]
 fn enter_shows_a_pages_button_that_is_out_of_view_before_it_presses_it() {
     let mut keys = Keys::new(manager(), LOW);
@@ -118,4 +133,50 @@ fn enter_shows_a_row_that_the_wheel_scrolled_away_before_it_presses_it() {
     assert_eq!(keys.manager.shown_plugin(), None, "its row comes first");
     assert!(keys.press(NamedKey::Enter).redraw);
     assert_eq!(keys.manager.shown_plugin(), Some("app.a"));
+}
+
+#[test]
+fn tab_goes_between_a_questions_answers_and_enter_presses_the_ringed_one() {
+    for on_page in [false, true] {
+        let asking = || {
+            let asks = candles(ConfirmLevel::Ask, 2);
+            let manager = PluginManager::new(&installed()).with_bundled(vec![asks]);
+            let mut keys = Keys::new(manager, TALL);
+            if on_page {
+                assert!(keys.manager.show_plugin("app.candles"));
+                keys.manager.focus = Some(ACT);
+            } else {
+                keys.manager.focus = Some(row_control(0));
+            }
+            assert!(keys.press(NamedKey::Enter).redraw);
+            keys.assert_ring_around(CONFIRM);
+            keys
+        };
+        let button = if on_page { ACT } else { row_control(0) };
+
+        let mut keys = asking();
+        assert_eq!(keys.press(NamedKey::Enter).request, removal());
+        assert_eq!(keys.manager.focus, Some(button));
+
+        for shift in [Modifiers::NONE, Modifiers::SHIFT] {
+            let mut keys = asking();
+            let tab = Input::Key(KeyEvent {
+                modifiers: shift,
+                ..event(NamedKey::Tab)
+            });
+            assert!(keys.send(&tab).redraw);
+            keys.assert_ring_around(CANCEL);
+            assert!(keys.send(&tab).redraw);
+            keys.assert_ring_around(CONFIRM);
+            assert!(keys.send(&tab).redraw);
+            let cancelled = keys.press(NamedKey::Enter);
+            assert_eq!(cancelled.request, None);
+            assert_eq!(keys.manager.confirming, None);
+            keys.assert_ring_around(button);
+        }
+
+        let mut keys = asking();
+        assert!(keys.press(NamedKey::Escape).redraw);
+        keys.assert_ring_around(button);
+    }
 }

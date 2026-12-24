@@ -328,7 +328,7 @@ impl PluginManager {
         if let Some(confirming) = &self.confirming
             && state_of(&confirming.id) != Some(BundledState::Loaded)
         {
-            self.confirming = None;
+            self.close_question();
         }
         if let Some(id) = &self.toast
             && state_of(id) != Some(BundledState::Removed)
@@ -395,7 +395,7 @@ impl PluginManager {
     /// Asks the user whether to remove `id` although `dependents` need it, after
     /// [`PluginFolder::remove`](crate::PluginFolder::remove) refused with them.
     pub fn confirm_removal(&mut self, id: &str, dependents: &[Dependent]) {
-        self.confirming = None;
+        self.close_question();
         if self.stage == ManagerStage::List {
             self.asked_from = self.focus.take();
         }
@@ -557,8 +557,9 @@ impl PluginManager {
         }
     }
 
-    /// What key `event`, the whole of `input`, does: Escape goes back from a confirmation, Enter
-    /// confirms one in the row, and a typed confirmation's field takes the rest.
+    /// What key `event`, the whole of `input`, does: Escape goes back from a question, a typed
+    /// confirmation's field takes every other key while it is open, and the rest is for
+    /// [`focus_key`](Self::focus_key) and the page.
     fn key(
         &mut self,
         event: &KeyEvent,
@@ -578,7 +579,7 @@ impl PluginManager {
             }
             return self.focus_key(event, now, window).unwrap_or_default();
         }
-        let Some((id, level)) = self.confirming_row() else {
+        let Some((_, level)) = self.confirming_row() else {
             if let Some(response) = self.focus_key(event, now, window) {
                 return response;
             }
@@ -596,18 +597,15 @@ impl PluginManager {
             return ManagerResponse::default();
         };
         if pressed(NamedKey::Escape) {
-            self.confirming = None;
+            self.close_question();
             return redrawn;
         }
         let response = match level {
             ConfirmLevel::TypeName => self.field_input(window, |ui, tree, lengths| {
                 ui.input(tree, input, lengths, window.measure)
             }),
-            ConfirmLevel::Ask if pressed(NamedKey::Enter) && !self.just_entered(now) => {
-                self.confirming = None;
-                self.remove_bundled(id)
-            }
-            ConfirmLevel::Ask | ConfirmLevel::None => ManagerResponse::default(),
+            ConfirmLevel::Ask => self.focus_key(event, now, window).unwrap_or_default(),
+            ConfirmLevel::None => ManagerResponse::default(),
         };
         if response.request.is_some() {
             // The keyboard is still on the row's button, which a second Enter would press.
@@ -948,14 +946,15 @@ impl PluginManager {
                 return asked(ManagerRequest::RestoreBundled(id));
             }
             CANCEL => {
-                self.confirming = None;
+                self.close_question();
                 return Some(ManagerResponse {
                     redraw: true,
                     request: None,
                 });
             }
             CONFIRM => {
-                let id = self.confirming.take()?.id;
+                let id = self.confirming.as_ref()?.id.clone();
+                self.close_question();
                 return Some(self.remove_bundled(id));
             }
             _ => {}
