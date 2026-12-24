@@ -76,6 +76,7 @@ impl Shell for Notes {
                     area: view.content,
                     chart: None,
                     legend: None,
+                    header_width: None,
                 },
                 Item::Drawing {
                     step: 1,
@@ -379,6 +380,7 @@ fn view_lays_out_the_window_and_its_refusal_comes_back() {
             area: rect(0.0, 10.0, 100.0, 40.0),
             chart: None,
             legend: None,
+            header_width: None,
         })
     );
     assert_eq!(

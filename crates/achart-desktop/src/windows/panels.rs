@@ -296,13 +296,13 @@ impl ChartWindow {
         })
     }
 
-    /// Where the shell puts the legends of the charts it shows, or `None` where each chart puts
-    /// its own, as in the plain window and without a shell.
-    pub(super) fn legend_origin(&self) -> Option<Point> {
+    /// Where the shell puts the legends of the charts it shows, and the width of its header above
+    /// them. `None` where each chart puts its own, as in the plain window and without a shell.
+    pub(super) fn legend_place(&self) -> (Option<Point>, Option<f32>) {
         if self.panel_state.plain.is_active() {
-            return None;
+            return (None, None);
         }
-        self.arranged()?.legend()
+        self.arranged().map_or((None, None), Arranged::legend)
     }
 
     /// The panels the window shows, bottom first: the active panel tab in plain-window mode, or

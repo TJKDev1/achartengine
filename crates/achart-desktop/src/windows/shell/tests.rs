@@ -842,6 +842,7 @@ fn arranged(regions: Vec<Rect>, charts: Option<Rect>, title_bar: Option<Rect>) -
             area,
             chart: None,
             legend: None,
+            header_width: None,
         })
         .into_iter()
         .collect();
@@ -906,6 +907,7 @@ fn the_topmost_item_holding_a_point_takes_it() {
         area: rect(0.0, 0.0, 10.0, 10.0),
         chart: Some(ChartId(3)),
         legend: None,
+        header_width: None,
     };
     let mut shown_alone = arranged(Vec::new(), None, None);
     shown_alone.items.push(alone);
@@ -1327,6 +1329,7 @@ fn a_chart_shown_alone_is_the_only_one_with_an_area() {
             area: rect(100.0, 50.0, 400.0, 300.0),
             chart: Some(chart),
             legend: None,
+            header_width: None,
         });
         window.panel_state.shell.arranged = Some(items);
     };
@@ -1351,48 +1354,60 @@ fn a_chart_shown_alone_is_the_only_one_with_an_area() {
 fn the_charts_item_moves_each_shown_chart_s_legend() {
     let mut app = App::new("shell-legend-origin", false);
     let (key, left, right) = app.two_charts();
-    let place = |app: &mut App, legend| {
+    let place = |app: &mut App, (legend, header_width)| {
         let window = app.windows.open.get_mut(&key).unwrap();
         let mut items = arranged(Vec::new(), None, None);
         items.items.push(Item::Charts {
             area: rect(0.0, 0.0, 800.0, 400.0),
             chart: None,
             legend,
+            header_width,
         });
         window.panel_state.shell.arranged = Some(items);
     };
     let origins = |app: &App| {
         let window = app.windows.open.get(&key).unwrap();
-        [left, right].map(|chart| window.views.get(&chart).unwrap().legend_origin())
+        [left, right].map(|chart| {
+            let view = window.views.get(&chart).unwrap();
+            (view.legend_origin(), view.header_width())
+        })
     };
-    let moved = Some(Point::new(16.0, 64.0));
+    let moved = (Some(Point::new(16.0, 64.0)), Some(210.0));
+    let own = (None, None);
     place(&mut app, moved);
     let _drawn = app.draw(key);
     assert_eq!(origins(&app), [moved, moved], "every chart the item shows");
+    let (exported, ..) = app.windows.export_view(key, left).unwrap();
+    assert_eq!(
+        (exported.legend_origin(), exported.header_width()),
+        (moved.0, None),
+        "a picture has no header"
+    );
     let window = app.windows.open.get_mut(&key).unwrap();
     assert!(window.panel_state.plain.follow(true));
     assert_eq!(
-        window.legend_origin(),
-        None,
+        window.legend_place(),
+        own,
         "the plain window shows no shell drawing over the corner"
     );
     assert!(window.panel_state.plain.follow(false));
-    place(&mut app, None);
+    place(&mut app, own);
     let _drawn = app.draw(key);
-    assert_eq!(origins(&app), [None, None], "back where each chart puts it");
+    assert_eq!(origins(&app), [own, own], "back where each chart puts it");
 
     // The host shows the first Charts item, so a later item's legend doesn't count.
     let window = app.windows.open.get_mut(&key).unwrap();
     let mut items = arranged(Vec::new(), None, None);
-    for (chart, legend) in [(left, None), (right, moved)] {
+    for (chart, (legend, header_width)) in [(left, own), (right, moved)] {
         items.items.push(Item::Charts {
             area: rect(0.0, 0.0, 800.0, 400.0),
             chart: Some(chart),
             legend,
+            header_width,
         });
     }
     window.panel_state.shell.arranged = Some(items);
-    assert_eq!(window.legend_origin(), None, "the shown item's legend");
+    assert_eq!(window.legend_place(), own, "the shown item's legend");
 }
 
 #[test]
@@ -1763,12 +1778,21 @@ fn a_panel_and_the_charts_stay_in_the_content_and_title_bar_areas() {
         100.0
     ))));
     assert!(!super::has_area(clamped(rect(10.0, 40.0, -50.0, 100.0))));
+}
+
+#[test]
+fn the_items_areas_are_cut_to_the_frame() {
+    let frame = Frame {
+        content: rect(0.0, 30.0, 800.0, 370.0),
+        title_bar: Some(rect(0.0, 0.0, 600.0, 30.0)),
+    };
     let viewed = ShellViewed {
         items: vec![
             Item::Charts {
                 area: rect(0.0, 0.0, 800.0, 400.0),
                 chart: None,
                 legend: None,
+                header_width: None,
             },
             Item::Panel {
                 node: 1,

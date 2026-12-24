@@ -246,6 +246,7 @@ fn every_item() -> Vec<Item> {
             area: rect(1.0),
             chart: Some(ChartId(2)),
             legend: None,
+            header_width: None,
         },
         Item::Panel {
             node: 3,
@@ -568,6 +569,7 @@ fn a_view_places_only_what_it_lists() {
         area: rect(0.0),
         chart: Some(ChartId(chart)),
         legend: None,
+        header_width: None,
     };
     let panel = |node| Item::Panel {
         node,
@@ -590,6 +592,7 @@ fn a_view_places_only_what_it_lists() {
             area: rect(0.0),
             chart: None,
             legend: None,
+            header_width: None,
         },
         panel(3),
     ];

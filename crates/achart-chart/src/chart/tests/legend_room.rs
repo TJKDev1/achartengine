@@ -7,6 +7,7 @@ use achart_draw::Color;
 
 use super::last_values::price_lines;
 use super::*;
+use crate::chart::legend_room::legend_size;
 use crate::chart::{LabelMeasure, Reading};
 
 /// The plot spans pixels 24 down to 376.
@@ -321,11 +322,7 @@ fn a_titled_row_is_as_wide_as_its_pieces_and_mark() {
         char_width: 12.0,
         ..TEN_PIXELS
     };
-    let reading = Reading {
-        graph: &graph,
-        series: &chart.series,
-        chart: chart.id,
-    };
+    let reading = Reading::of(&graph, &chart.series, chart.id);
     let labels = LabelMeasure {
         theme: &Theme::default(),
         measure: &measure,
@@ -333,7 +330,8 @@ fn a_titled_row_is_as_wide_as_its_pieces_and_mark() {
     };
     let pane = chart.chart.panes.panes()[0].id;
     // "EMA 20 10.00" is 144 pixels and the mark takes more than 16, which rounds up to 192.
-    let (width, height) = chart.view.legend_size(reading, pane, labels);
+    let rows = chart.view.legend_rows(reading, pane, (None, 2));
+    let (width, height) = legend_size(&rows, labels);
     assert_eq!((width, height), (192.0, 14.0));
 }
 
@@ -560,41 +558,251 @@ fn priced(closes: &[f64]) -> (Graph, ShownChart) {
     (graph, chart)
 }
 
+/// The pixel the last-price line starts at, or `None` if it isn't drawn.
+fn line_start(graph: &mut Graph, chart: &mut ShownChart) -> Option<f32> {
+    price_line(&measured(graph, chart)).map(|[from, _]| from)
+}
+
 /// Rising closes, so the last price is at the top of the plot, beside the legend.
 const RISING: [f64; 3] = [10.0, 15.0, 20.0];
 
 #[test]
 fn the_last_price_line_starts_right_of_a_legend_it_would_cross() {
     let (mut graph, mut chart) = priced(&RISING);
-    let start = |graph: &mut Graph, chart: &mut ShownChart| {
-        price_line(&measured(graph, chart)).map(|[from, _]| from)
-    };
-    // The legend is 128 pixels from pixel 28, with a gap of 8.
-    let beside = Some(28.0 + 128.0 + 8.0);
+    let commands = measured(&mut graph, &mut chart);
+    let mut drawn = texts(&commands).map(|(content, ..)| content);
+    assert!(drawn.any(|text| text == "close 20"), "a value of 20");
+    // It counts as "close 20.00", 110 pixels wide from pixel 28, which rounds up to 112, and there
+    // is a gap of 8.
+    let beside = Some(28.0 + 112.0 + 8.0);
     assert_eq!(
-        start(&mut graph, &mut chart),
+        line_start(&mut graph, &mut chart),
         beside,
-        "the legend's own row"
+        "beside the legend's own row"
     );
     chart.view.set_legend_origin(Some(Point::new(30.0, 60.0)));
     assert_eq!(
-        start(&mut graph, &mut chart),
-        Some(30.0 + 128.0 + 8.0),
+        line_start(&mut graph, &mut chart),
+        Some(30.0 + 112.0 + 8.0),
         "above a moved legend, where an app draws"
     );
     chart.view.set_legend_origin(None);
     chart.view.set_show_legend(false);
-    let across = start(&mut graph, &mut chart);
+    let across = line_start(&mut graph, &mut chart);
     assert_eq!(across, Some(24.0), "no legend to cross");
 
     let (mut graph, mut chart) = priced(&FALLING);
-    assert_eq!(start(&mut graph, &mut chart), across, "below the legend");
-    let room = f64::from(ONE_ROW);
-    assert_eq!(chart.view.right_of_legend(PANE, room), None, "at its end");
-    assert!(
-        chart.view.right_of_legend(PANE, room - 0.1).is_some(),
-        "just above its end"
+    assert_eq!(
+        line_start(&mut graph, &mut chart),
+        across,
+        "below the legend"
     );
+}
+
+#[test]
+fn the_last_price_line_starts_right_of_the_header_or_the_legend_whichever_is_wider() {
+    let (mut graph, mut chart) = priced(&RISING);
+    let origin = Some(Point::new(30.0, 60.0));
+    assert!(chart.view.set_header_width(Some(150.0)), "changed");
+    assert_eq!(
+        line_start(&mut graph, &mut chart),
+        Some(28.0 + 112.0 + 8.0),
+        "a width counts only with an origin"
+    );
+    chart.view.set_legend_origin(origin);
+    for (width, start) in [
+        // The legend is wider.
+        (80.0, 150.0),
+        (112.0, 150.0),
+        // Rounded up to a multiple of 4, with a gap of 8.
+        (112.5, 154.0),
+        (150.0, 190.0),
+        (152.0, 190.0),
+        (152.5, 194.0),
+    ] {
+        chart.view.set_header_width(Some(width));
+        assert_eq!(chart.view.header_width(), Some(width));
+        let from = line_start(&mut graph, &mut chart);
+        assert_eq!(from, Some(start), "beside a header {width} wide");
+    }
+    assert!(!chart.view.set_header_width(Some(152.5)), "the same");
+
+    // Without the legend it clears the header alone, which ends where the legend would start.
+    chart.view.set_show_legend(false);
+    assert_eq!(line_start(&mut graph, &mut chart), Some(194.0));
+    chart.view.set_header_width(None);
+    assert_eq!(line_start(&mut graph, &mut chart), Some(24.0), "across");
+}
+
+#[test]
+fn a_header_width_that_isnt_finite_and_above_0_is_none() {
+    let mut view = ChartView::new();
+    for width in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+        assert!(!view.set_header_width(Some(width)), "{width}: as before");
+        assert_eq!(view.header_width(), None, "{width}");
+    }
+    assert!(view.set_header_width(Some(1.0)));
+    assert!(view.set_header_width(Some(f32::NAN)), "gone again");
+    assert_eq!(view.header_width(), None);
+}
+
+#[test]
+fn a_value_that_ends_in_zeros_doesnt_move_the_last_price_line() {
+    // Without a precision, 20 and 20.25 are written with as many decimals as they need.
+    let start = |last: f64| {
+        let (mut graph, mut chart) = priced(&[10.0, 19.75, last]);
+        line_start(&mut graph, &mut chart)
+    };
+    assert_eq!(start(20.0), Some(148.0));
+    assert_eq!(start(20.25), Some(148.0));
+
+    let (mut graph, mut chart) = priced(&[10.0, 19.75, 20.0]);
+    measured(&mut graph, &mut chart);
+    let on_the_second = pointer(PointerAction::Moved, 300.0, 200.0);
+    chart.input(&graph, &on_the_second, TALL).unwrap();
+    let commands = measured(&mut graph, &mut chart);
+    assert_eq!(
+        legend_text(&commands),
+        ("close 19.75", 28.0),
+        "110 pixels wide"
+    );
+    let from = price_line(&commands).map(|[from, _]| from);
+    assert_eq!(from, Some(148.0), "right of the text, which ends at 138");
+}
+
+/// The text of the first legend row that starts with "close", and the pixel it starts at.
+fn legend_text(commands: &[Command]) -> (&str, f32) {
+    let mut rows = texts(commands).filter(|(content, ..)| content.starts_with("close"));
+    let (text, _, origin) = rows.next().expect("a legend");
+    (text, origin.x)
+}
+
+/// A source of rising closes of one decimal.
+#[derive(Debug)]
+struct OneDecimal;
+
+impl OneDecimal {
+    fn dataset() -> Dataset {
+        let one_decimal = ColumnMeta {
+            precision: Precision::Decimals(1),
+            ..ColumnMeta::default()
+        };
+        let closes = ColumnValues::F64(vec![10.0, 20.0]);
+        Dataset::new(
+            vec![
+                Column::new(
+                    "time",
+                    ColumnValues::Timestamp(vec![Timestamp(0), Timestamp(10)]),
+                ),
+                Column::new("close", closes).with_meta(one_decimal),
+            ],
+            Some("time"),
+        )
+        .unwrap()
+    }
+}
+
+impl Node for OneDecimal {
+    fn inputs(&self) -> Vec<Schema> {
+        Vec::new()
+    }
+
+    fn outputs(&self) -> Vec<Schema> {
+        vec![Self::dataset().schema()]
+    }
+
+    fn update(
+        &mut self,
+        _context: &mut Context<'_>,
+        _inputs: &[NodeInput<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        Ok(vec![vec![Change::Reset(Self::dataset())]])
+    }
+}
+
+#[test]
+fn a_column_with_a_precision_counts_as_it_is_written() {
+    let mut graph = Graph::new();
+    let description = NodeDescription {
+        kind: "one decimal".into(),
+        settings: Vec::new(),
+        settings_version: 1,
+    };
+    let source = graph.add_node(Box::new(OneDecimal), description);
+    graph.step(Timestamp(0)).unwrap();
+    let (id, _) = chart(&mut graph, source, &["close"]).unwrap();
+    let mut chart = ShownChart::new(id);
+    chart.view.set_last_values(LastValues::default());
+    let commands = measured(&mut graph, &mut chart);
+    assert_eq!(legend_text(&commands).0, "close 20.0", "100 pixels wide");
+    let from = price_line(&commands).map(|[from, _]| from);
+    assert_eq!(from, Some(28.0 + 100.0 + 8.0));
+}
+
+#[test]
+fn a_line_below_the_header_runs_across() {
+    let (mut graph, mut chart) = priced(&RISING);
+    chart.view.set_show_legend(false);
+    chart.view.set_header_width(Some(100.0));
+    // The last price is at 24, the top of the plot, and a header clears 8 pixels below its end.
+    for (end, start) in [(20.0, 138.0), (16.5, 138.0), (16.0, 24.0), (0.0, 24.0)] {
+        chart.view.set_legend_origin(Some(Point::new(30.0, end)));
+        let from = line_start(&mut graph, &mut chart);
+        assert_eq!(from, Some(start), "a header that ends at {end}");
+    }
+}
+
+#[test]
+fn a_header_is_placed_from_the_charts_own_area() {
+    let (mut graph, mut chart) = priced(&RISING);
+    chart.view.set_legend_origin(Some(Point::new(30.0, 60.0)));
+    chart.view.set_header_width(Some(150.0));
+    chart.view.set_show_legend(false);
+    let area = Area {
+        x: Span::new(500.0, 1100.0),
+        y: Span::new(200.0, 600.0),
+    };
+    let charts = [chart.id];
+    chart
+        .series
+        .before_frame(&mut graph, &mut chart.kinds, &charts);
+    let commands = chart
+        .view
+        .draw_in_measured(
+            (&graph, &mut chart.series),
+            (chart.id, &chart.chart),
+            area,
+            (&Theme::default(), &TEN_PIXELS),
+        )
+        .unwrap();
+    assert_eq!(
+        price_line(&commands).map(|[from, _]| from),
+        Some(500.0 + 30.0 + 152.0 + 8.0)
+    );
+}
+
+#[test]
+fn a_titled_rows_mark_counts_in_the_lines_start() {
+    let (mut graph, mut chart) = priced(&RISING);
+    let (id, _) = graph.series_in_order().next().unwrap();
+    let title = LegendTitle {
+        name: "EMA".into(),
+        detail: "20".into(),
+    };
+    chart.series.set_legend_titles(vec![(id, title)]);
+    // The mark and its space are 1.4 lines of 14 wide, and "EMA 20 20.00" is 120: 139.6, rounded up.
+    assert_eq!(line_start(&mut graph, &mut chart), Some(28.0 + 140.0 + 8.0));
+}
+
+#[test]
+fn the_last_price_line_starts_right_of_a_backing() {
+    let (mut graph, mut chart) = priced(&RISING);
+    fix_axis(&mut chart.chart, 10.0, 20.0);
+    let commands = measured(&mut graph, &mut chart);
+    let backing = backings(&commands)[0];
+    let from = price_line(&commands).map(|[from, _]| from);
+    assert_eq!(from, Some(28.0 + 128.0 + 8.0));
+    assert!(from > Some(backing.x + backing.width), "{backing:?}");
 }
 
 #[test]

@@ -92,6 +92,7 @@ pub fn achart_chart::ChartView::draw_measured(&mut self, (&achart_core::graph::G
 pub fn achart_chart::ChartView::draw_with_overlays(&mut self, (&achart_core::graph::Graph, &mut achart_chart::SeriesInstances), (achart_core::chart::ChartId, &achart_view::layout::Chart, achart_view::layout::Area), (&achart_draw::theme::Theme, &dyn achart_draw::text::Measure), &mut dyn core::ops::function::FnMut(achart_chart::DrawingPane) -> alloc::vec::Vec<achart_draw::Command>) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_chart::ChartError>
 pub fn achart_chart::ChartView::follow(&mut self, core::option::Option<achart_core::column::Timestamp>) -> bool
 pub fn achart_chart::ChartView::forget_pointer(&mut self)
+pub const fn achart_chart::ChartView::header_width(&self) -> core::option::Option<f32>
 pub fn achart_chart::ChartView::hit(&self, achart_draw::Point) -> core::option::Option<achart_view::hit::Hit>
 pub const fn achart_chart::ChartView::hovered(&self) -> core::option::Option<achart_view::hit::Hit>
 pub fn achart_chart::ChartView::input(&mut self, &achart_core::graph::Graph, (achart_core::chart::ChartId, &mut achart_view::layout::Chart), &achart_draw::input::Input, achart_chart::Size) -> core::result::Result<bool, achart_chart::ChartError>
@@ -102,6 +103,7 @@ pub fn achart_chart::ChartView::new() -> Self
 pub fn achart_chart::ChartView::point_at(&self, (&achart_core::graph::Graph, &achart_chart::SeriesInstances), (achart_core::chart::ChartId, &achart_view::layout::Chart), achart_view::layout::Area, achart_draw::Point) -> core::result::Result<core::option::Option<achart_chart::PlotPoint>, achart_chart::ChartError>
 pub fn achart_chart::ChartView::readout(&self, (&achart_core::graph::Graph, &achart_chart::SeriesInstances), (achart_core::chart::ChartId, &achart_view::layout::Chart), achart_view::layout::Area) -> core::result::Result<core::option::Option<achart_view::readout::Readout>, achart_chart::ChartError>
 pub fn achart_chart::ChartView::sessions(&self) -> core::option::Option<&achart_view::session::Sessions>
+pub fn achart_chart::ChartView::set_header_width(&mut self, core::option::Option<f32>) -> bool
 pub fn achart_chart::ChartView::set_legend_origin(&mut self, core::option::Option<achart_draw::Point>) -> bool
 pub fn achart_chart::ChartView::set_locale(&mut self, achart_view::format::Locale) -> bool
 pub fn achart_chart::ChartView::set_sessions(&mut self, alloc::vec::Vec<achart_view::session::Session>) -> core::result::Result<(), achart_view::session::SessionError>

@@ -1,0 +1,1 @@
+- **chart:** the last-price line starts 8 to 12 px right of the legend instead of well past it (#968).

@@ -648,6 +648,7 @@ fn responses() -> Result<Seeds, Box<dyn std::error::Error>> {
                         area: area(0.0, 40.0),
                         chart: None,
                         legend: Some(Point::new(16.0, 64.0)),
+                        header_width: Some(210.0),
                     },
                     Item::Panel {
                         node: 3,

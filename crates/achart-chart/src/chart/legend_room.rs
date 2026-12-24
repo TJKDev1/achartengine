@@ -8,15 +8,20 @@ use achart_view::{Area, AxisId, PaneId, Span, Viewport, XScale, YAxis, YRange};
 use alloc::vec;
 
 use super::{
-    ChartView, LEGEND_TITLE_INDENT, LabelMeasure, MARGIN, PreparedPane, Reading, SideMeasure,
-    legend_line, main_times, point, positive_finite, round_up_step, scale_for_span, side_measures,
+    ChartView, LEGEND_TITLE_INDENT, LabelMeasure, LegendRow, MARGIN, PreparedPane, Reading,
+    SideMeasure, legend_line, legend_row_width, main_times, point, positive_finite, round_up_step,
+    scale_for_span, side_measures,
 };
 
 /// Pixels the legend's width is rounded up to, so that a digit more in a value doesn't move the
 /// scale.
 const WIDTH_STEP: f64 = 32.0;
-/// The decimals the legend's values have at least when its width is worked out, so that a last value
-/// that ends in a zero doesn't move the scale.
+/// Pixels the width of what the last-price line starts beside is rounded up to, so that a small
+/// change in a price doesn't move the line's start.
+const LINE_STEP: f64 = 4.0;
+/// The decimals a legend's values without a precision of their own have at least when its width is
+/// worked out, so that a last value that ends in a zero moves neither the scale nor the last-price
+/// line's start.
 const LEAST_DECIMALS: u8 = 2;
 /// The most of an axis's height that the legend may cover for the axis to keep its bars below it.
 /// A legend that covers more gets a backing.
@@ -34,12 +39,25 @@ pub(super) struct LegendRoom {
     until: Timestamp,
     /// The pixel the bars under the legend stay below: the end of its last row, plus a gap.
     bottom: f64,
-    /// The pixel the last-price line starts at beside the legend: the end of its widest row, plus a
-    /// gap.
-    right: f64,
+    /// The pixel the legend's rows start at.
+    left: f64,
+    /// The legend's estimated width ([`legend_size`]), usually wider than its rows are drawn.
+    width: f64,
+    /// The width of its widest row as drawn with the last values, measured only if the last-price
+    /// line is beside the legend.
+    drawn: Option<f64>,
     /// The width of the legend's backing, if an axis of the pane can't keep its bars from under the
     /// legend.
     backing_width: Option<f32>,
+}
+
+/// The header: what an app draws above the top pane's legend.
+#[derive(Clone, Copy)]
+struct Header {
+    left: f64,
+    width: f64,
+    /// The pixel a line below it stays under: its end, plus a gap.
+    bottom: f64,
 }
 
 impl ChartView {
@@ -99,7 +117,8 @@ impl ChartView {
         labels: LabelMeasure<'_>,
     ) -> Option<LegendRoom> {
         let pane = shown.pane;
-        let (width, height) = self.legend_size(reading, pane.id, labels);
+        let rows = self.legend_rows(reading, pane.id, (None, LEAST_DECIMALS));
+        let (width, height) = legend_size(&rows, labels);
         if height == 0.0 {
             return None;
         }
@@ -112,11 +131,16 @@ impl ChartView {
                 covered > MOST_COVERED || (covered > 0.0 && matches!(axis.y, YRange::Fixed(_)));
             is_covered && has_series(reading, pane.id, axis.id)
         });
+        // Making room for the legend moves the line down, if at all.
+        let line = shown.marks.price_line.as_ref();
+        let is_beside = line.is_some_and(|line| is_above(line.y, bottom));
         Some(LegendRoom {
             pane: pane.id,
             until: scale.time_at(end + half_bar(reading, pane.id, scale, end)),
             bottom,
-            right: end,
+            left: f64::from(first.x),
+            width,
+            drawn: is_beside.then(|| drawn_width(&rows, labels)).flatten(),
             backing_width: needs_backing.then_some(width as f32),
         })
     }
@@ -164,44 +188,6 @@ impl ChartView {
         }
     }
 
-    /// The width of the widest legend row of `pane` with the last values, rounded up to
-    /// [`WIDTH_STEP`], and the height of the rows.
-    ///
-    /// The width counts an ASCII character as wide as a digit and any other as two, such as a
-    /// Chinese one. Text is mostly a little narrower, and measuring every row would add a tenth to
-    /// the work of a draw.
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "a legend row has far fewer characters than an f64 counts exactly"
-    )]
-    pub(super) fn legend_size(
-        &self,
-        reading: Reading<'_>,
-        pane: PaneId,
-        labels: LabelMeasure<'_>,
-    ) -> (f64, f64) {
-        let line = f64::from(legend_line(Some(labels)));
-        let digit = f64::from(positive_finite(labels.measure("0").advance).unwrap_or(0.0));
-        let (mut widest, mut height) = (0.0_f64, 0.0);
-        for row in self.legend_rows(reading, pane, (None, LEAST_DECIMALS)) {
-            // One more for each separator, and one the last piece doesn't need.
-            let digits: usize = row
-                .pieces
-                .iter()
-                .flat_map(|piece| piece.content.chars().chain([' ']))
-                .map(|character| if character.is_ascii() { 1 } else { 2 })
-                .sum();
-            let indent = if row.is_titled {
-                line * f64::from(LEGEND_TITLE_INDENT)
-            } else {
-                0.0
-            };
-            widest = widest.max(indent + digit * digits.saturating_sub(1) as f64);
-            height += line;
-        }
-        (round_up_step(widest, WIDTH_STEP), height)
-    }
-
     /// The part of `viewport` under `pane`'s legend, or `None` if the legend covers no bars.
     pub(super) fn under_legend(&self, pane: PaneId, viewport: &Viewport) -> Option<Viewport> {
         let room = self.legend_rooms.iter().find(|room| room.pane == pane)?;
@@ -243,12 +229,47 @@ impl ChartView {
         )
     }
 
-    /// Where a line across `pane` at the pixel `y` starts to run clear of the legend, and of what an
-    /// app draws above it if that is no wider: right of the legend for a line above the end of its
-    /// last row, or `None` for any other.
-    pub(super) fn right_of_legend(&self, pane: PaneId, y: f64) -> Option<f64> {
-        let room = self.legend_rooms.iter().find(|room| room.pane == pane)?;
-        (y < room.bottom).then_some(room.right)
+    /// Where a line across `pane`, the top one, at the pixel `y` starts to run clear of the legend and
+    /// of the header an app draws above it: right of the wider of the two for a line above the end of
+    /// the legend's last row, or `None` for any other.
+    ///
+    /// The legend's width is that of its last values, so the crosshair doesn't move the line as long
+    /// as the header's width holds still.
+    pub(super) fn right_of_legend(
+        &self,
+        pane: PaneId,
+        y: f64,
+        labels: LabelMeasure<'_>,
+    ) -> Option<f64> {
+        let gap = f64::from(labels.theme.length(LengthToken::MediumSpace));
+        let room = self.legend_rooms.iter().find(|room| room.pane == pane);
+        let header = self.header(gap);
+        // The legend starts where the header ends, so it always ends below it.
+        let (left, bottom) = room
+            .map(|room| (room.left, room.bottom))
+            .or(header.map(|header| (header.left, header.bottom)))?;
+        if !is_above(y, bottom) {
+            return None;
+        }
+        let legend = room.map_or(0.0, |room| match (room.backing_width, room.drawn) {
+            (None, Some(drawn)) => drawn,
+            // The line would show through a backing, which is as wide as the estimate.
+            (Some(_), _) | (None, None) => room.width,
+        });
+        let width = header.map_or(legend, |header| legend.max(header.width));
+        Some(left + round_up_step(width, LINE_STEP) + gap)
+    }
+
+    /// The header, if the app gave its width. It ends where the legend starts, with a gap of `gap`
+    /// below it.
+    fn header(&self, gap: f64) -> Option<Header> {
+        let (origin, width) = self.legend_origin.zip(self.header_width)?;
+        let area = self.last_area?;
+        Some(Header {
+            left: area.x.min() + f64::from(origin.x),
+            width: width.into(),
+            bottom: area.y.min() + f64::from(origin.y) + gap,
+        })
     }
 
     /// The width of the backing of `pane`'s legend, or `None` if it needs none.
@@ -256,6 +277,52 @@ impl ChartView {
         let room = self.legend_rooms.iter().find(|room| room.pane == pane)?;
         room.backing_width
     }
+}
+
+/// The width of the widest of a legend's `rows`, rounded up to [`WIDTH_STEP`], and the height of them
+/// all.
+///
+/// The width counts an ASCII character as wide as a digit and any other as two, such as a Chinese one.
+/// Text is mostly a little narrower, and measuring every row would add a tenth to the work of a draw.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "a legend row has far fewer characters than an f64 counts exactly"
+)]
+pub(super) fn legend_size(rows: &[LegendRow], labels: LabelMeasure<'_>) -> (f64, f64) {
+    let line = f64::from(legend_line(Some(labels)));
+    let digit = f64::from(positive_finite(labels.measure("0").advance).unwrap_or(0.0));
+    let (mut widest, mut height) = (0.0_f64, 0.0);
+    for row in rows {
+        // One more for each separator, and one the last piece doesn't need.
+        let digits: usize = row
+            .pieces
+            .iter()
+            .flat_map(|piece| piece.content.chars().chain([' ']))
+            .map(|character| if character.is_ascii() { 1 } else { 2 })
+            .sum();
+        let indent = if row.is_titled {
+            line * f64::from(LEGEND_TITLE_INDENT)
+        } else {
+            0.0
+        };
+        widest = widest.max(indent + digit * digits.saturating_sub(1) as f64);
+        height += line;
+    }
+    (round_up_step(widest, WIDTH_STEP), height)
+}
+
+/// The width of the widest of a legend's `rows` as drawn, or `None` if one has no finite width.
+fn drawn_width(rows: &[LegendRow], labels: LabelMeasure<'_>) -> Option<f64> {
+    let mut widest = 0.0_f32;
+    for row in rows {
+        widest = widest.max(legend_row_width(row, labels)?);
+    }
+    Some(widest.into())
+}
+
+/// Whether a line at the pixel `y` is above the end of a legend at `bottom`, and so beside it.
+fn is_above(y: f64, bottom: f64) -> bool {
+    y < bottom
 }
 
 /// The share of an axis's `pixels`, from its lower end to its upper one, that a legend down to the
