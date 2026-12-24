@@ -551,7 +551,8 @@ impl Book {
         self.cash -= trade.quantity * trade.price;
         let largest = if was_none { 0.0 } else { self.largest };
         self.largest = largest.max(before.abs()).max(self.position.abs());
-        if self.is_nothing(self.position.abs()) {
+        if self.is_nothing(self.held()) {
+            // Exactly 0, or the outputs would show a position that nobody can close.
             self.position = 0.0;
         }
         let remaining = rest.map_or(0.0, |rest| rest.quantity);

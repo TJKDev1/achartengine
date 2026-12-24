@@ -735,7 +735,7 @@ fn the_terms_have_a_column_for_each_cost_and_limit_of_a_market() {
 }
 
 #[test]
-fn a_market_says_its_name_its_currencies_and_what_an_order_may_be() {
+fn a_market_says_its_id_its_currencies_and_what_an_order_may_be() {
     let schema = market_schema();
     let number = |name| (name, ColumnType::F64);
     let columns = untagged_columns(&schema);
@@ -757,10 +757,10 @@ fn a_market_says_its_name_its_currencies_and_what_an_order_may_be() {
     // A broker repeats these in its terms, so they are the same there.
     let terms = terms_schema();
     let terms = untagged_columns(&terms);
-    for column in columns.iter().filter(|(name, _)| {
-        ["size_step", "price_step", "min_size", "min_value", "exits"].contains(name)
-    }) {
-        assert!(terms.contains(column), "{column:?}");
+    for name in ["size_step", "price_step", "min_size", "min_value", "exits"] {
+        let own = columns.iter().find(|column| column.0 == name);
+        let repeated = terms.iter().find(|column| column.0 == name);
+        assert_eq!(own, repeated, "{name}");
     }
 }
 
@@ -773,9 +773,9 @@ fn what_rounding_leaves_of_a_position_shows_nowhere() {
     ];
     let positions = &run(4, &orders)[1];
     let held = Some(0.1 + 0.2);
-    let none = Some(0.0);
+    let zero = Some(0.0);
     for name in ["position", "free"] {
-        assert_eq!(values(positions, name), [none, held, none, none], "{name}");
+        assert_eq!(values(positions, name), [zero, held, zero, zero], "{name}");
     }
     let average = values(positions, "average");
     assert_eq!(average, [None, Some(100.0), None, None]);
