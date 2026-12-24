@@ -3,7 +3,7 @@
 use achart_draw::theme::{DashToken, Layer, Theme, Value};
 use achart_draw::{Color, Command, Dash, DashPattern, Length, Point, Stroke};
 
-use super::{DOT, Surface, Vertex, triangles};
+use super::{DOT, Line, Surface, Vertex, triangles};
 use crate::text::{MAX_ATLAS_SIZE, Text};
 
 /// The surface's size: 256 pixels a side, so every position below is exact in f32.
@@ -73,6 +73,63 @@ fn spans_y(vertices: &[Vertex]) -> Vec<(f32, f32)> {
         .chunks(6)
         .map(|quad| (pixels(&quad[0]).1, pixels(&quad[1]).1))
         .collect()
+}
+
+#[test]
+fn only_level_lines_whose_dashes_are_apart_take_the_direct_way() {
+    let takes_it = |lengths: &[f32], to: (f64, f64)| {
+        let line = Line {
+            color: Color::rgb(255, 0, 0),
+            width: 1.0,
+            dash: DashPattern::new(lengths).unwrap(),
+        };
+        line.has_level_dashes((10.0, 20.0), to)
+    };
+    assert!(takes_it(&[4.0, 4.0], (90.0, 20.0)), "across");
+    assert!(takes_it(&[4.0, 4.0], (10.0, 90.0)), "down");
+    assert!(!takes_it(&[4.0, 4.0], (90.0, 90.0)), "sloped");
+    assert!(!takes_it(&[0.0, 2.0], (90.0, 20.0)), "dots");
+    assert!(
+        !takes_it(&[4.0, 0.0, 2.0, 3.0], (90.0, 20.0)),
+        "dashes that meet"
+    );
+}
+
+#[test]
+fn a_level_segment_draws_what_a_polyline_through_its_ends_does() {
+    // A polyline of two points takes the way of lines that slope or turn.
+    for lengths in [
+        &[4.0, 4.0][..],
+        // The shortest dash that is drawn, and one that is shorter.
+        &[0.0625, 4.0],
+        &[2.0, 3.0],
+        &[8.0, 3.0, 2.0, 3.0],
+        &[0.03, 4.0],
+    ] {
+        for width in [1.0, 3.0] {
+            for ends in [
+                [(10.0, 20.0), (201.0, 20.0)],
+                [(201.0, 20.0), (10.0, 20.0)],
+                [(30.5, 5.0), (30.5, 250.25)],
+                [(30.5, 250.25), (30.5, 5.0)],
+                // Off the surface on both sides.
+                [(-1000.0, 40.0), (1000.0, 40.0)],
+                [(40.0, 600.0), (40.0, -600.0)],
+                // Shorter than a dash, no length, and out of sight.
+                [(10.0, 20.0), (11.5, 20.0)],
+                [(10.0, 20.0), (10.0, 20.0)],
+                [(10.0, 400.0), (200.0, 400.0)],
+            ] {
+                let line = stroke(width, lengths);
+                let fast = draw(&[segments(line, &[ends])]);
+                let general = draw(&[polyline(line, &ends)]);
+                assert_eq!(fast, general, "{lengths:?} {width} wide at {ends:?}");
+            }
+        }
+    }
+    let line = stroke(1.0, &[4.0, 4.0]);
+    let drawn = draw(&[segments(line, &[[(10.0, 20.0), (201.0, 20.0)]])]);
+    assert_eq!(drawn.len(), 24 * 6, "a quad for each of 24 dashes");
 }
 
 #[test]

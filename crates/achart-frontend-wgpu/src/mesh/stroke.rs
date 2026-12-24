@@ -22,7 +22,7 @@ const WEDGE_OVERLAP: f64 = 1.0 / 64.0;
 
 /// The shortest piece drawn, in device pixels. A shorter one has too little room to fade the end
 /// of a line in, so the next piece starts where it would have.
-const SHORTEST_PIECE: f64 = 1.0 / 16.0;
+pub(super) const SHORTEST_PIECE: f64 = 1.0 / 16.0;
 
 /// What a line does at its first and last point.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
