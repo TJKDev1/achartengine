@@ -9,9 +9,11 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
+use achart_abi::commands::Availability;
 use achart_abi::services::{SECTION, StaticNeeded, StaticServices};
 use achart_abi::settings_schema::{
-    self, StaticField, StaticGroup, StaticSettingsSchema, StaticStep, encode_static, static_len,
+    self, StaticField, StaticGroup, StaticRename, StaticSettingsSchema, StaticStep, encode_static,
+    static_len,
 };
 use achart_abi::{ConnectionState, Settings, SettingsCodec as _};
 use achart_core::{ColumnValues, Dataset, Graph, NodeId, Timestamp};
@@ -21,6 +23,7 @@ use tungstenite::Message;
 
 use super::{ANSWER_WAIT, Feed, FeedId, FeedState, FeedUnfit, market};
 use crate::host::loading::tests::{finish_after_wakes, rings};
+use crate::host::restarts::SECOND;
 use crate::host::tests::{host, wasm};
 use crate::install::fixtures::encoded;
 use crate::storage::FileStorage;
@@ -29,11 +32,13 @@ use crate::{Approval, Host, YourDefaults};
 
 const FEED: &str = "test.feed";
 const PACKAGE: &str = "achart-test-plugin-feed";
-const SECOND: i64 = 1_000_000_000;
 const CONNECTED: Option<ConnectionState> = Some(ConnectionState::Connected);
 
 /// The open connections by number, each with what sends it a message.
 type Connections = Arc<Mutex<Vec<(usize, Sender<String>)>>>;
+
+/// What a test gives the server to send so that it closes its connections instead.
+const HANG_UP: &str = "hang up";
 
 /// A server that sends each message to every open connection.
 struct Server {
@@ -51,6 +56,9 @@ fn serve(stream: TcpStream, messages: &Receiver<String>, on_open: impl FnOnce())
     on_open();
     loop {
         for message in messages.try_iter() {
+            if message == HANG_UP {
+                return;
+            }
             let _gone = socket.send(Message::text(message));
         }
         match socket.read() {
@@ -159,7 +167,7 @@ impl Desk {
     }
 
     fn start(&mut self, settings: &Settings) -> FeedId {
-        self.host.start_feed(FEED, bytes(settings)).unwrap()
+        self.host.start_feed(FEED, bytes(settings), 1).unwrap()
     }
 
     fn node(&mut self, settings: &Settings) -> NodeId {
@@ -252,10 +260,40 @@ fn holds(graph: &Graph, node: NodeId) -> bool {
     holds == &[true]
 }
 
-fn feed_holds(host: &Host, id: FeedId) -> bool {
+/// The feeds' graph, and the node in it where an instance of the feed `id` runs.
+fn runs_at(host: &Host, id: FeedId) -> (&Graph, NodeId) {
     let feeds = host.feeds.as_ref().unwrap();
-    let node = feeds.by_id[&id].instance.as_ref().unwrap().node;
-    holds(&feeds.graph, node)
+    let (node, _) = feeds.by_id[&id].running().unwrap();
+    (&feeds.graph, node)
+}
+
+fn feed_holds(host: &Host, id: FeedId) -> bool {
+    let (graph, node) = runs_at(host, id);
+    holds(graph, node)
+}
+
+/// How often the feed's instance has updated.
+fn updates(host: &Host, id: FeedId) -> i64 {
+    let (graph, node) = runs_at(host, id);
+    let rows = graph.output(node.output(0)).unwrap();
+    let ColumnValues::I64(updates) = &rows.column("updates").unwrap().values else {
+        panic!("the updates are a count");
+    };
+    updates[0]
+}
+
+/// How many places the feeds' graph has. It never removes one, so each has a node.
+fn places(host: &Host) -> usize {
+    host.feeds.as_ref().unwrap().graph.descriptions().count()
+}
+
+/// Why the plugin can't run the feed, if it is about the settings.
+#[track_caller]
+fn misfit(state: &FeedState) -> &str {
+    let FeedState::Unfit(FeedUnfit::Settings(why)) = state else {
+        panic!("{state:?}");
+    };
+    why
 }
 
 /// The plugin's settings, as its schema has them.
@@ -268,6 +306,7 @@ const SETTINGS: StaticSettingsSchema = StaticSettingsSchema::new(&[StaticGroup::
         StaticField::text("fails", "Fails", "").not_local(),
         StaticField::bool("tradable", "Tradable", false),
         StaticField::bool("reads", "Reads", false),
+        StaticField::bool("reports", "Reports", false),
     ],
 )]);
 
@@ -283,6 +322,22 @@ macro_rules! version {
     }};
 }
 
+/// The plugin `module` as if it had no settings section.
+fn undeclared(module: &[u8]) -> Vec<u8> {
+    let name = settings_schema::SECTION.as_bytes();
+    let at = module.windows(name.len()).position(|bytes| bytes == name);
+    let at = at.unwrap();
+    let mut module = module.to_vec();
+    module[at] = b'x';
+    module
+}
+
+#[test]
+fn the_tests_have_the_plugins_own_settings() {
+    let own = read_settings_schema(&wasm(PACKAGE)).unwrap();
+    assert_eq!(read_settings_schema(&version!(1, &[])).unwrap(), own);
+}
+
 #[test]
 fn a_feed_runs_beside_a_node_of_the_same_id() {
     let (ours, theirs) = (Server::new(), Server::new());
@@ -292,10 +347,11 @@ fn a_feed_runs_beside_a_node_of_the_same_id() {
     desk.until("both connect", |host| {
         is_connected(host, feed) && host.connection_state(node) == CONNECTED
     });
-    let own = desk.host.feeds.as_ref().unwrap().by_id[&feed]
-        .instance
-        .as_ref();
-    assert_eq!(own.unwrap().node, node, "each graph counts from 0");
+    assert_eq!(
+        runs_at(&desk.host, feed).1,
+        node,
+        "each graph counts from 0"
+    );
     ours.send("1");
     theirs.send("7");
     ours.send("2");
@@ -446,27 +502,27 @@ fn only_a_source_that_can_run_alone_becomes_a_feed() {
     let folder = empty_folder("feeds-not-open");
     let mut closed = host(&folder);
     closed.load_plugin(&wasm(PACKAGE), &approved(&[])).unwrap();
-    let refused = closed.start_feed(FEED, bytes(&settings()));
+    let refused = closed.start_feed(FEED, bytes(&settings()), 1);
     assert_eq!(refused, Err(FeedUnfit::NotOpen));
     closed.step(Timestamp(1)).unwrap();
     assert_eq!(closed.until_feeds(), None);
     assert!(!closed.remove_feed(FeedId(0)) && closed.feed_bars(FeedId(0)).is_none());
 
     let mut desk = Desk::without_the_plugin("feeds-refused");
-    let refused = desk.host.start_feed(FEED, bytes(&settings()));
+    let refused = desk.host.start_feed(FEED, bytes(&settings()), 1);
     assert_eq!(refused, Err(FeedUnfit::NoPlugin));
     let needy = with_section(&wasm(PACKAGE), SECTION, &encoded!(NEEDS)).unwrap();
     desk.load(&needy, &[]);
-    let refused = desk.host.start_feed(FEED, bytes(&settings()));
+    let refused = desk.host.start_feed(FEED, bytes(&settings()), 1);
     let why = FeedUnfit::NeedsService("calendar".into());
     assert_eq!(refused, Err(why));
     // A panel, and settings that don't fit.
     let panel = wasm("achart-test-plugin-panel");
     let panel = desk.host.load_plugin(&panel, &[]).unwrap();
-    let refused = desk.host.start_feed(&panel, bytes(&Settings::new()));
+    let refused = desk.host.start_feed(&panel, bytes(&Settings::new()), 1);
     assert_eq!(refused, Err(FeedUnfit::NoSource));
     desk.reload(wasm(PACKAGE), &[]);
-    let refused = desk.host.start_feed(FEED, bytes(&Settings::new()));
+    let refused = desk.host.start_feed(FEED, bytes(&Settings::new()), 1);
     assert!(
         matches!(refused, Err(FeedUnfit::Settings(_))),
         "{refused:?}"
@@ -482,8 +538,8 @@ fn only_a_source_that_can_run_alone_becomes_a_feed() {
         None,
         "it doesn't try again by itself"
     );
-    let nodes = desk.host.feeds.as_ref().unwrap().graph.descriptions();
-    assert_eq!(nodes.count(), 0, "it is gone");
+    let mut nodes = desk.host.feeds.as_ref().unwrap().graph.descriptions();
+    assert!(nodes.all(|(_, node)| node.kind != FEED), "it is gone");
 }
 
 #[test]
@@ -529,7 +585,7 @@ fn a_new_version_takes_the_settings_over_or_the_feed_stops_until_one_does() {
     let server = Server::new();
     let mut desk = Desk::new("feeds-upgrade", &[&server]);
     let first = bytes(&server.settings().with("market", "BTC/USD"));
-    let feed = desk.host.start_feed(FEED, first.clone()).unwrap();
+    let feed = desk.host.start_feed(FEED, first.clone(), 1).unwrap();
     assert_eq!(desk.feed(feed).settings(), (first.as_slice(), 1));
     desk.until("it connects", |host| is_connected(host, feed));
     // No node of the workspace is of this plugin, and the feed is brought along all the same.
@@ -548,9 +604,7 @@ fn a_new_version_takes_the_settings_over_or_the_feed_stops_until_one_does() {
         ),
         &[&server],
     );
-    let FeedState::Unfit(FeedUnfit::Settings(why)) = desk.state(feed) else {
-        panic!("{:?}", desk.state(feed));
-    };
+    let why = misfit(desk.state(feed));
     assert_eq!(why, "settings version 3 can't take over `market`");
     assert_eq!(server.next(1), ["closed"], "the old module doesn't go on");
     desk.step_after(100 * SECOND);
@@ -570,6 +624,164 @@ fn a_new_version_takes_the_settings_over_or_the_feed_stops_until_one_does() {
     );
     assert_eq!(desk.feed(feed).settings(), (first.as_slice(), 4));
     desk.until("it is back", |host| is_connected(host, feed));
+}
+
+#[test]
+fn a_saved_feed_starts_with_the_version_its_settings_are_for() {
+    let mut desk = Desk::without_the_plugin("feeds-saved");
+    let saved = bytes(
+        &settings()
+            .with("market", "BTC/USD")
+            .with("claim", "ETH/USD"),
+    );
+    // While the app was closed, the two settings changed places.
+    let remapped = version!(
+        2,
+        &[StaticStep::to(2).with_renames(&[
+            StaticRename::new("market", "claim"),
+            StaticRename::new("claim", "market"),
+        ])]
+    );
+    desk.load(&remapped, &[]);
+    let feed = desk.host.start_feed(FEED, saved.clone(), 1).unwrap();
+    let swapped = bytes(
+        &settings()
+            .with("market", "ETH/USD")
+            .with("claim", "BTC/USD"),
+    );
+    assert_eq!(desk.feed(feed).settings(), (swapped.as_slice(), 2));
+    // With the version they have now they stay as they are.
+    let feed = desk.host.start_feed(FEED, saved.clone(), 2).unwrap();
+    assert_eq!(desk.feed(feed).settings(), (saved.as_slice(), 2));
+    // A version that only adds a setting gives it its default.
+    let all = settings();
+    let older = all.iter().filter(|(name, _)| *name != "reports");
+    let before = older.fold(Settings::new(), |before, (name, value)| {
+        before.with(name, value.clone())
+    });
+    let feed = desk.host.start_feed(FEED, bytes(&before), 1);
+    assert_eq!(feed.map(|feed| desk.feed(feed).settings().1), Ok(2));
+    let refused = |version, settings: &[u8]| {
+        let refused = desk
+            .host
+            .settings_for_feed(FEED, settings.to_vec(), version);
+        refused.unwrap_err().to_string()
+    };
+    assert!(refused(3, &saved).contains("settings version 3, and it has 2"));
+    assert!(refused(1, &[0xc1]).contains("can't be read"));
+    let stranger = bytes(&settings().with("depth", 5_i64));
+    let why = refused(1, &stranger);
+    assert!(why.contains("can't take over `depth`"), "{why}");
+    let other_kind = bytes(&settings().with("reads", "yes"));
+    let why = refused(1, &other_kind);
+    assert!(why.contains("can't take over `reads`"), "{why}");
+}
+
+#[test]
+fn a_module_that_declares_no_settings_takes_none_over() {
+    let server = Server::new();
+    let mut desk = Desk::new("feeds-no-schema", &[&server]);
+    let feed = desk.start(&server.settings().with("market", "BTC/USD"));
+    desk.until("it connects", |host| is_connected(host, feed));
+    // It would run at version 1 with whatever market it has built in.
+    desk.reload(undeclared(&wasm(PACKAGE)), &[&server]);
+    let why = "the plugin declares none";
+    assert_eq!(misfit(desk.state(feed)), why);
+    assert_eq!(server.next(2), ["opened", "closed"]);
+    let told = "the price feed stopped, since the plugin can't run it";
+    let lines = desk.host.logs().plugin_lines(FEED);
+    let told = lines.iter().filter(|line| line.message == told);
+    assert_eq!(told.count(), 1, "a reload tries each feed once");
+    let refused = desk.host.start_feed(FEED, bytes(&settings()), 1);
+    assert_eq!(refused, Err(FeedUnfit::Settings(why.into())));
+    let without = desk.host.start_feed(FEED, bytes(&Settings::new()), 1);
+    assert!(without.is_ok(), "there is nothing to take over");
+    desk.reload(wasm(PACKAGE), &[&server]);
+    desk.until("it is back", |host| is_connected(host, feed));
+}
+
+#[test]
+fn a_source_that_reports_on_its_commands_runs_as_a_feed() {
+    let mut desk = Desk::new("feeds-commands", &[]);
+    let feed = desk.start(&settings().with("reports", true));
+    let known = |host: &Host| host.feeds.as_ref().unwrap().bus.commands().len();
+    desk.step();
+    assert_eq!(desk.state(feed), &FeedState::Running { connection: None });
+    let bus = &desk.host.feeds.as_ref().unwrap().bus;
+    assert_eq!(bus.command_state(FEED, "pause"), Some(true));
+    assert_eq!(
+        bus.command_availability(FEED, "pause"),
+        Availability::Hidden
+    );
+    assert_eq!(desk.host.bus().command_state(FEED, "pause"), None);
+    let next = with_section(&wasm(PACKAGE), "test.build", &[2]).unwrap();
+    desk.reload(next, &[]);
+    desk.step();
+    assert_eq!(desk.state(feed), &FeedState::Running { connection: None });
+    assert_eq!(known(&desk.host), 1);
+    desk.host.unload_plugin(FEED).unwrap();
+    assert_eq!(known(&desk.host), 0, "they go with the plugin");
+    desk.load(&wasm(PACKAGE), &[]);
+    desk.step();
+    assert_eq!(desk.state(feed), &FeedState::Running { connection: None });
+    assert_eq!(desk.feed(feed).starts(), 3);
+}
+
+#[test]
+fn the_feeds_graph_has_no_more_places_than_there_were_feeds() {
+    let mut desk = Desk::new("feeds-places", &[]);
+    let feeds = ["init", "first", "trap", ""];
+    let feeds = feeds.map(|fails| desk.start(&settings().with("fails", fails)));
+    for _ in 0..20 {
+        desk.step_after(60 * SECOND);
+    }
+    assert_eq!(desk.feed(feeds[1]).starts(), 20);
+    // The one that fails in Init has never had a node.
+    assert_eq!(places(&desk.host), 3);
+    desk.reload(wasm(PACKAGE), &[]);
+    desk.step();
+    assert_eq!(places(&desk.host), 3);
+    for (removed, feed) in feeds.into_iter().enumerate() {
+        assert!(desk.host.remove_feed(feed));
+        let _next = desk.start(&settings());
+        desk.step();
+        // The first one removed had none to leave.
+        assert_eq!(places(&desk.host), 4, "{removed}");
+    }
+}
+
+#[test]
+fn a_removed_feed_frees_the_name_that_another_waits_for() {
+    let mut desk = Desk::new("feeds-claims", &[]);
+    let claims = settings().with("claim", "main");
+    let first = desk.start(&claims);
+    desk.step();
+    let second = desk.start(&claims);
+    desk.step();
+    desk.step();
+    assert!(feed_holds(&desk.host, first) && !feed_holds(&desk.host, second));
+    assert!(desk.host.remove_feed(first));
+    // One that takes the first one's place in the graph doesn't get the name with it.
+    let unrelated = desk.start(&settings());
+    let third = desk.start(&claims);
+    desk.step();
+    desk.step();
+    assert!(feed_holds(&desk.host, third) && !feed_holds(&desk.host, unrelated));
+}
+
+#[test]
+fn nothing_of_an_unloaded_plugins_feeds_stays_in_the_log() {
+    let mut desk = Desk::new("feeds-log", &[]);
+    let feed = desk.start(&settings());
+    let trapped = desk.start(&settings().with("fails", "trap"));
+    desk.step();
+    assert_eq!(desk.host.logs().stops().len(), 1);
+    desk.host.unload_plugin(FEED).unwrap();
+    for feed in [feed, trapped] {
+        assert_eq!(desk.state(feed), &FeedState::Unfit(FeedUnfit::NoPlugin));
+    }
+    assert_eq!(desk.host.logs().plugin_lines(FEED), []);
+    assert_eq!(desk.host.logs().stops(), []);
 }
 
 #[test]
@@ -617,10 +829,13 @@ fn a_feed_goes_on_while_another_workspace_opens() {
     }
     desk.until("all ten", |host| closes(host.feed_bars(feed)).len() == 10);
     let all: Vec<f64> = (1..=10).map(f64::from).collect();
+    let bars = desk.host.feed_bars(feed).unwrap();
+    assert_eq!(closes(Some(bars)), all, "none lost, none twice");
+    let times = ColumnValues::Timestamp((0..10).map(Timestamp).collect());
     assert_eq!(
-        closes(desk.host.feed_bars(feed)),
-        all,
-        "none lost, none twice"
+        bars.column("time").unwrap().values,
+        times,
+        "as the source sent them"
     );
     assert!(feed_holds(&desk.host, feed));
     assert_eq!(desk.feed(feed).starts(), 1);
@@ -664,21 +879,16 @@ fn the_host_says_when_the_feeds_need_a_step() {
         Some(second),
         "nothing waits for it"
     );
-    let rows = |desk: &Desk| {
-        let feeds = desk.host.feeds.as_ref().unwrap();
-        let node = feeds.by_id[&quiet].instance.as_ref().unwrap().node;
-        let rows = feeds.graph.output(node.output(0)).unwrap();
-        let ColumnValues::I64(updates) = &rows.column("updates").unwrap().values else {
-            panic!("the updates are a count");
-        };
-        updates.clone()
-    };
-    assert_eq!(rows(&desk), [2]);
+    assert_eq!(updates(&desk.host, quiet), 2);
     desk.step_after(SECOND / 4);
-    assert_eq!(rows(&desk), [2], "it isn't due");
+    assert_eq!(updates(&desk.host, quiet), 2, "it isn't due");
     assert_eq!(desk.host.until_feeds(), Some(second * 3 / 4));
     desk.step_after(SECOND * 3 / 4);
-    assert_eq!(rows(&desk), [3], "it may have a wait of its own");
+    assert_eq!(
+        updates(&desk.host, quiet),
+        3,
+        "it may have a wait of its own"
+    );
     assert_eq!(desk.host.until_feeds(), Some(second));
     // The one that is due first counts.
     assert!(desk.host.remove_feed(quiet));
@@ -708,6 +918,35 @@ fn a_feed_says_since_when_its_source_is_connected() {
     server.send("1");
     desk.until("a bar", |host| !closes(host.feed_bars(feed)).is_empty());
     assert_eq!(desk.state(feed), &connected, "since then");
+}
+
+#[test]
+fn a_lost_connection_is_no_failure() {
+    let server = Server::new();
+    let mut desk = Desk::new("feeds-lost", &[&server]);
+    let feed = desk.start(&server.settings());
+    desk.until("it connects", |host| is_connected(host, feed));
+    server.send("1");
+    server.send("2");
+    desk.until("the bars", |host| {
+        closes(host.feed_bars(feed)) == [1.0, 2.0]
+    });
+    let before = desk.now;
+    server.send(HANG_UP);
+    desk.until("it connects again", |host| {
+        let FeedState::Running { connection } = host.feed(feed).unwrap().state() else {
+            panic!("the feed goes on");
+        };
+        connection
+            .is_some_and(|(state, since)| Some(state) == CONNECTED && since > Timestamp(before))
+    });
+    assert_eq!(server.next(3), ["opened", "closed", "opened"]);
+    assert_eq!(desk.feed(feed).starts(), 1);
+    for _ in 0..3 {
+        desk.step_after(SECOND);
+    }
+    let bars = closes(desk.host.feed_bars(feed));
+    assert_eq!(bars, [1.0, 2.0], "they stay, and none comes twice");
 }
 
 #[test]

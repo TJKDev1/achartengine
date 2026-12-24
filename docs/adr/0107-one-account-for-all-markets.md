@@ -519,31 +519,39 @@ built it (`achart-desktop/src/host/feeds.rs`).
 with the workspace. They have links, a store, claims and a bus of their own: a node's id is its place
 in one graph, so with one store a feed and a node of the same id could hold the same claim at once.
 The store is a folder beside those of the workspaces, with a store for each plugin. The graph keeps
-no undo history and no journal, which would grow for as long as the app runs.
+no undo history and no journal, which would grow for as long as the app runs. A feed has one place in
+it, which the next feed gets once it is removed, so failures and restarts don't make it grow either.
 
 **A feed has a number of its own,** which its log lines and its stops name. It isn't a node's id,
 which would name a node of the workspace.
 
-**What can be a feed.** A source, with resolved settings from the account, which keeps them. No
-layer of a workspace reaches a feed. A source that needs another plugin's service is refused, since
-no plugin answers on the feeds' bus. One without the output `market` runs, and its market can't be
-traded.
+**What can be a feed.** A source, with resolved settings from the account, which keeps them with the
+settings version they are for. No layer of a workspace reaches a feed. A source that needs another
+plugin's service is refused, since no plugin answers on the feeds' bus. It may offer commands and
+report on them there, and nobody sends it any. One without the output `market` runs, and its market
+can't be traded.
 
 **In a step** the feeds go first, then the account, then the workspace's graph. Otherwise a panel
 would show a fill one step late. A feed updates when the network or its store has something for it,
 and otherwise once a second, so a source can time its own reconnect. The event loop wakes for that
-and for a feed that is due to start again, also with no window open.
+and for a feed that is due to start, as after a failure or once its plugin is loaded again. So feeds
+run as long as the app does, also while its windows are minimised or covered.
 
 **A feed that fails** starts again after the waits that a source of quotes has
 ([ADR 0102](0102-quotes-from-a-source.md)). It is a new instance, whose bars begin anew, and a number
 that goes up with each start says so. A lost connection is no failure: the source connects again by
 itself, and the feed says how it is connected and since when.
 
+**The bars** reach the account as the source sent them. The host can't tell a quiet market from a
+source that is stuck, leaves out a bar or sends an old one again. What the account makes of that is
+#1166.
+
 **A new version of the plugin** starts each of its feeds again, also one that waits or has stopped,
 and upgrades its settings. A setting it can't take over stops the feed with a reason, and so does one
 that is gone: it may be the market, and the feed would then have the prices of another one. No feed
-goes on with the old module. A feed whose plugin is removed stops too, and comes back with the
-plugin. Only the account ends a feed for good.
+goes on with the old module, nor with one that declares no settings, which may show the market it has
+built in. A feed whose plugin is removed stops too, and comes back with the plugin. Only the account
+ends a feed for good.
 
 **Requests.** The network's limits are for each plugin, so a chart that loads a lot of history can
 delay a feed of the same source. The feeds' requests are to go first (#1161).

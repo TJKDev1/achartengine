@@ -705,7 +705,7 @@ pub fn run_windows(
         failed: BTreeMap::new(),
         started: false,
         next_step: None,
-        next_feeds: None,
+        stepped: None,
         step_clock: StepClock::default(),
         failure: None,
         system_mode: None,
@@ -826,6 +826,13 @@ fn due_step(now: Instant, tick: Option<Instant>, feeds: Option<Instant>) -> Opti
     } else {
         None
     }
+}
+
+/// When the price feeds need a step, if they need one by themselves, after one that ended at
+/// `stepped` (ADR 0107). It changes outside a step too, such as when a plugin is loaded, so ask each
+/// time.
+fn feeds_due(host: &Host, stepped: Option<Instant>) -> Option<Instant> {
+    Some(stepped? + host.until_feeds()?)
 }
 
 /// When the loop wakes next: for the timer's step at `tick` or for the price feeds at `feeds`.
@@ -1327,8 +1334,8 @@ struct Runner<A> {
     started: bool,
     /// When the next step is due, once the loop has started.
     next_step: Option<Instant>,
-    /// When the price feeds need a step, if they need one by themselves (ADR 0107).
-    next_feeds: Option<Instant>,
+    /// When the latest step ended, from which the price feeds count (ADR 0107).
+    stepped: Option<Instant>,
     /// What gives each step its time.
     step_clock: StepClock,
     /// What stopped the app. winit's handlers can't return errors, so the first is kept here,
@@ -1593,7 +1600,7 @@ impl<A: MultiWindowApp> Runner<A> {
     /// Runs one step if it's due, and sets when the loop wakes for the next.
     fn step_if_due(&mut self, event_loop: &ActiveEventLoop) -> Result<(), DesktopError> {
         let now = monotonic_now();
-        if let Some(sources) = due_step(now, self.next_step, self.next_feeds) {
+        if let Some(sources) = due_step(now, self.next_step, feeds_due(&self.host, self.stepped)) {
             self.step(sources)?;
             self.delivered()?;
             self.redraw_all();
@@ -1611,7 +1618,7 @@ impl<A: MultiWindowApp> Runner<A> {
 
     /// Sets when the loop wakes if nothing else happens.
     fn wait_for_next(&self, event_loop: &ActiveEventLoop) {
-        if let Some(next) = next_wake(self.next_step, self.next_feeds) {
+        if let Some(next) = next_wake(self.next_step, feeds_due(&self.host, self.stepped)) {
             event_loop.set_control_flow(ControlFlow::WaitUntil(next));
         }
     }
@@ -1625,8 +1632,7 @@ impl<A: MultiWindowApp> Runner<A> {
             self.app.before_step(&mut self.host, now)?;
         }
         let stepped = self.host.step(now);
-        let until_feeds = self.host.until_feeds();
-        self.next_feeds = until_feeds.map(|wait| monotonic_now() + wait);
+        self.stepped = Some(monotonic_now());
         match stepped {
             Ok(()) => Ok(()),
             Err(error) => self.app.step_failed(error),
@@ -1964,8 +1970,6 @@ impl<A: MultiWindowApp> Runner<A> {
         if self.host.graph().feedback_waiting() {
             self.next_step = Some(monotonic_now());
         }
-        // A feed that failed in this step may be due before the next tick.
-        self.wait_for_next(event_loop);
         if let Err(failure) = stepped.and_then(|()| self.sync_windows(event_loop)) {
             self.fail(event_loop, failure);
         }
@@ -2115,6 +2119,8 @@ impl<A: MultiWindowApp> ApplicationHandler<Woke> for Runner<A> {
         }
         // The app asks for a dialog from its calls, so it shows once they and window sync ran.
         self.show_file_dialog(event_loop);
+        // An event, such as a load that finished, may have made a price feed due.
+        self.wait_for_next(event_loop);
         self.host.presses.turn(Loop::Waits);
     }
 

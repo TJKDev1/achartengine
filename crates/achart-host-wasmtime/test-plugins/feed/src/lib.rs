@@ -3,7 +3,7 @@
 //! Only `achart-desktop/src/host/feeds/tests.rs` runs it.
 //!
 //! With the setting `url` it connects there when it's built, reports how the connection stands, and
-//! makes a bar of each price the server sends. After the connection closes it connects again. Some
+//! makes a bar of each price the server sends, at the times 0, 1, 2 and so on. After the connection closes it connects again. Some
 //! messages do something else: `trap` and `spin` do what they say, and `fail` fails the update.
 //! Without `url` it makes no bars and has no connection.
 //!
@@ -12,15 +12,19 @@
 //! - `claim` is a name that it claims in its store. The output `state` says whether it holds it.
 //! - With `tradable` it has the output `market` of ADR 0107, for the market in the setting `market`.
 //! - With `reads` it takes an input, so it is no source.
+//! - With `reports` it reports when it's built that its command `pause` is off, and in its first
+//!   update that it is on, each time with the command hidden. It fails if the host refuses either.
 //!
+//! The output `state` counts the updates too, and has one row, for the latest.
 //! In its first update it stores something, whose answer wakes it once more.
 
+use achart_sdk::commands::{Command, CommandFlags, Commands};
 use achart_sdk::core::{
     Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Input, Node, NodeError,
     Schema, StrValues, Timestamp, Validity,
 };
 use achart_sdk::host::source::{ConnectionState, set_connection_state};
-use achart_sdk::host::{HostError, SocketEvent, Token, net, storage};
+use achart_sdk::host::{HostError, SocketEvent, Token, command, net, storage};
 use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
 use achart_sdk::{Permission, Settings};
 
@@ -33,8 +37,15 @@ const SETTINGS: SettingsSchema = SettingsSchema::new(&[Group::inputs(
         Field::text("fails", "Fails", "").not_local(),
         Field::bool("tradable", "Tradable", false),
         Field::bool("reads", "Reads", false),
+        Field::bool("reports", "Reports", false),
     ],
 )]);
+
+const COMMANDS: Commands = Commands {
+    commands: &[Command::new("pause", "Pause the feed").with_flags(CommandFlags::TOGGLE)],
+    keybindings: &[],
+    menu: &[],
+};
 
 #[derive(Debug)]
 struct Feed {
@@ -42,6 +53,7 @@ struct Feed {
     market: Option<String>,
     fails: String,
     reads: bool,
+    reports: bool,
     socket: Option<net::Connection>,
     claim: Option<Token<bool>>,
     holds: bool,
@@ -86,6 +98,15 @@ fn schema(columns: &[(&str, ColumnType)]) -> Schema {
 }
 
 impl Feed {
+    /// Reports that its command is `on`, with the setting `reports`.
+    fn report(&self, on: bool) -> Result<(), HostError> {
+        if self.reports {
+            command::set_state("pause", on)?;
+            command::set_availability("pause", command::Availability::Hidden)?;
+        }
+        Ok(())
+    }
+
     fn connect(&mut self) -> Result<(), HostError> {
         set_connection_state(ConnectionState::Connecting)?;
         self.socket = Some(net::connect(&self.url, &[])?);
@@ -94,7 +115,7 @@ impl Feed {
 
     /// Reads what the server sent, and opens a closed connection again.
     #[expect(clippy::empty_loop, reason = "a test tells the source to spin")]
-    fn listen(&mut self, now: Timestamp) -> Result<(), NodeError> {
+    fn listen(&mut self) -> Result<(), NodeError> {
         let mut is_closed = false;
         while let Some(event) = self.socket.as_mut().and_then(net::Connection::next_event) {
             match event {
@@ -107,8 +128,8 @@ impl Feed {
                     "fail" => return Err(said("the server said so")),
                     price => {
                         // Several can come in one step, and each bar needs a time of its own.
-                        let after = self.times.last().map_or(i64::MIN, |last| last.0 + 1);
-                        self.times.push(Timestamp(now.0.max(after)));
+                        let count = i64::try_from(self.times.len()).unwrap_or(i64::MAX);
+                        self.times.push(Timestamp(count));
                         self.prices.push(price.parse().unwrap_or(f64::NAN));
                     }
                 },
@@ -227,6 +248,7 @@ impl Node for Feed {
         let now = context.now();
         self.updates += 1;
         if self.updates == 1 {
+            self.report(true).map_err(failed)?;
             self.stored = Some(storage::set("started", &now.0.to_le_bytes()).map_err(failed)?);
         }
         if let Some(stored) = self.stored.as_mut().and_then(Token::take) {
@@ -236,7 +258,7 @@ impl Node for Feed {
             self.holds = answer.map_err(failed)?;
         }
         let from = self.times.len();
-        self.listen(now)?;
+        self.listen()?;
         let bars = if context.starting_over() {
             vec![Change::Reset(self.bars(0)?)]
         } else if self.times.len() == from {
@@ -267,6 +289,7 @@ fn feed(settings: &Settings) -> Result<Feed, String> {
         market: settings.bool("tradable")?.then_some(market),
         fails,
         reads: settings.bool("reads")?,
+        reports: settings.bool("reports")?,
         socket: None,
         claim,
         holds: false,
@@ -275,6 +298,7 @@ fn feed(settings: &Settings) -> Result<Feed, String> {
         times: Vec::new(),
         prices: Vec::new(),
     };
+    feed.report(false).map_err(|error| error.message)?;
     if !feed.url.is_empty() {
         feed.connect().map_err(|error| error.message)?;
     }
@@ -285,6 +309,7 @@ achart_sdk::compute_plugin!(
     feed,
     id = "test.feed",
     settings = SETTINGS,
+    commands = COMMANDS,
     permissions = [
         Permission::Storage,
         Permission::Net(&["feed.example.com"]),

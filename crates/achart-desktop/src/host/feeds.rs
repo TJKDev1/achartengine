@@ -12,13 +12,15 @@
 //! |------|----|------|
 //! | | Starting | [`Host::start_feed`] |
 //! | Starting | Running | Its first update ended well |
+//! | Starting | Unfit | It has started, and turns out to take inputs |
 //! | Starting, Running | Waiting | It failed to start, or an update failed |
 //! | Waiting | Starting | The wait is over ([`Failures`]) |
-//! | any | Starting | Its plugin got a module or other grants, and still fits |
+//! | any | Starting | Its plugin got a module or other grants, and can run it |
 //! | any | Unfit | Its plugin is gone, or got a module that can't run it |
 //!
-//! Only [`Host::remove_feed`] ends a feed for good. Each start makes a new instance in a new node,
-//! so a source that fails as it starts doesn't leave a stopped one behind.
+//! Only [`Host::remove_feed`] ends a feed for good. Each start makes a new instance. While a feed
+//! has none, a [`Vacant`] node keeps its place in the graph, so no stopped source stays behind and
+//! the graph doesn't grow with each start.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -28,11 +30,11 @@ use std::time::Duration;
 
 use achart_abi::{ConnectionState, LogLevel, SettingsCodec as _};
 use achart_core::{
-    ColumnSpec, ColumnType, Dataset, Graph, NodeDescription, NodeError, NodeId, RunError, Schema,
-    Timestamp,
+    Change, ColumnSpec, ColumnType, Context, Dataset, Graph, Input, Node, NodeDescription,
+    NodeError, NodeId, RunError, Schema, Settings, Timestamp,
 };
 use achart_host::manifest::Role;
-use achart_host::{Bus, Layer, StopSlot, WarningKind, check_settings_for, resolve_for};
+use achart_host::{Bus, Dropped, Layer, StopSlot, WarningKind, check_settings_for, resolve_for};
 
 use super::factory::Linked;
 use super::quotes::cut_error;
@@ -60,6 +62,9 @@ pub(super) struct Feeds {
     pub(super) bus: Bus,
     by_id: BTreeMap<FeedId, Feed>,
     next: u64,
+    /// The places in the graph that removed feeds left, for the next ones. A place of a removed
+    /// node would stay empty for good.
+    spare: Vec<NodeId>,
 }
 
 /// A price feed.
@@ -70,7 +75,9 @@ pub(crate) struct Feed {
     /// The settings version they are for.
     settings_version: u32,
     state: FeedState,
-    /// Its node while an instance runs, which is in the states Starting and Running only.
+    /// Its place in the graph, once it has started. It keeps it as long as the feed exists.
+    node: Option<NodeId>,
+    /// What runs there, in the states Starting and Running only.
     instance: Option<Instance>,
     failures: Failures,
     starts: u64,
@@ -78,7 +85,6 @@ pub(crate) struct Feed {
 
 #[derive(Debug)]
 struct Instance {
-    node: NodeId,
     linked: Linked,
     started_at: Timestamp,
     /// The step in which the host last had it update.
@@ -86,8 +92,8 @@ struct Instance {
 }
 
 impl Instance {
-    /// When it updates next if nothing else happens. A source has no other way to notice that a wait
-    /// of its own is over, such as the one before it connects again.
+    /// When it updates next if nothing else happens. A source has no other way to notice that a
+    /// wait of its own is over, such as the one before it connects again.
     const fn next_update(&self) -> Timestamp {
         Timestamp(self.updated_at.0.saturating_add(UPDATE_EVERY))
     }
@@ -96,7 +102,7 @@ impl Instance {
 /// How a feed stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum FeedState {
-    /// The next step starts it, or has started it and it hasn't updated yet.
+    /// The next step starts it.
     Starting,
     /// It runs. A source that stands still because its connection is gone runs too.
     Running {
@@ -158,6 +164,11 @@ impl Feed {
         (&self.settings, self.settings_version)
     }
 
+    /// Its node and what runs there, if an instance does.
+    fn running(&self) -> Option<(NodeId, &Instance)> {
+        self.node.zip(self.instance.as_ref())
+    }
+
     /// How many instances of it have started. When this goes up, a new instance runs, whose rows
     /// have nothing to do with those of the one before.
     pub(crate) const fn starts(&self) -> u64 {
@@ -176,29 +187,33 @@ impl Feeds {
             bus: Bus::new(),
             by_id: BTreeMap::new(),
             next: 0,
+            spare: Vec::new(),
         }
     }
 
     /// Frees the names in the store whose feeds are gone, and answers the claims the others made.
     fn settle_claims(&mut self) {
-        let running = self
-            .by_id
-            .values()
-            .filter_map(|feed| feed.instance.as_ref());
-        let nodes = running.map(|instance| (instance.node, &instance.linked.link));
+        let running = self.by_id.values().filter_map(Feed::running);
+        let nodes = running.map(|(node, instance)| (node, &instance.linked.link));
         self.storage.borrow_mut().settle_claims(nodes);
     }
 
     /// Takes the feed's instance out of the graph, if it has one, which closes its connections.
     fn close(&mut self, id: FeedId) -> Option<Instance> {
-        let instance = self.by_id.get_mut(&id)?.instance.take()?;
-        self.graph.remove(instance.node);
+        let feed = self.by_id.get_mut(&id)?;
+        let (node, instance) = feed.node.zip(feed.instance.take())?;
+        // The node is there and a vacant one always builds, so this can't fail.
+        let mut build = |_: &NodeDescription| {
+            let vacant: Box<dyn Node> = Box::new(Vacant);
+            Ok(vacant)
+        };
+        let _always = self.graph.replace(node, vacant(), &mut build);
         Some(instance)
     }
 
     /// The output of the feed's node that `is_it`, once its first update has sent it.
     fn output(&self, id: FeedId, is_it: impl Fn(&Schema) -> bool) -> Option<&Dataset> {
-        let node = self.by_id.get(&id)?.instance.as_ref()?.node;
+        let (node, _) = self.by_id.get(&id)?.running()?;
         let port = self.graph.outputs(node)?.iter().position(is_it)?;
         self.graph.output(node.output(port))
     }
@@ -213,23 +228,24 @@ impl Host {
 
     /// Starts a feed of the source `plugin`, in the next step.
     ///
-    /// `settings` are for the plugin's settings version now, and resolved: every setting has its
-    /// value. No layer of a workspace and none of your defaults reaches a feed, so the caller
-    /// resolves them once and keeps them. After a new version of the plugin,
-    /// [`Feed::settings`] has them as they are then.
+    /// `settings` are resolved, so every setting has its value, and are for the settings version
+    /// `version`. No layer of a workspace and none of your defaults reaches a feed, so the caller
+    /// resolves them once and keeps them with their version. If the plugin has a newer version by
+    /// now, it upgrades them. [`Feed::settings`] has them as they are then.
     ///
     /// # Errors
     ///
-    /// Why the plugin can't run it. That a source takes inputs shows only once it has started, so
-    /// such a feed is [`FeedState::Unfit`] after the next step.
+    /// Why the plugin can't run it. No feed is made then, so the caller tries again once the plugin
+    /// is loaded or has another module. That a source takes inputs shows only once it has started,
+    /// so such a feed is [`FeedState::Unfit`] after the next step.
     pub(crate) fn start_feed(
         &mut self,
         plugin: &str,
         settings: Vec<u8>,
+        version: u32,
     ) -> Result<FeedId, FeedUnfit> {
-        let loaded = self.plugins.get(plugin).ok_or(FeedUnfit::NoPlugin)?;
-        let version = settings_version(loaded.schema.as_ref());
-        let (settings, settings_version) = self.fit_feed(plugin, settings, version)?;
+        let (settings, settings_version) = self.settings_for_feed(plugin, settings, version)?;
+        self.offer_commands(plugin);
         let feeds = self.feeds.as_mut().ok_or(FeedUnfit::NotOpen)?;
         let id = FeedId(feeds.next);
         feeds.next += 1;
@@ -238,6 +254,7 @@ impl Host {
             settings,
             settings_version,
             state: FeedState::Starting,
+            node: None,
             instance: None,
             failures: Failures::default(),
             starts: 0,
@@ -254,7 +271,14 @@ impl Host {
         drop(feeds.close(id));
         self.logs
             .retain_stops(|_, slot| slot != StopSlot::Feed(id.0));
-        feeds.by_id.remove(&id).is_some()
+        let Some(feed) = feeds.by_id.remove(&id) else {
+            return false;
+        };
+        // What it claimed must be free before another feed gets its place, or that one would have
+        // it.
+        feeds.settle_claims();
+        feeds.spare.extend(feed.node);
+        true
     }
 
     /// The feed `id`, until it is removed.
@@ -262,8 +286,14 @@ impl Host {
         self.feeds.as_ref()?.by_id.get(&id)
     }
 
-    /// The bars of the feed `id`: its source's first output with `open`, `high`, `low` and
-    /// `close`, keyed by time. `None` until it has sent them, and while no instance runs.
+    /// The bars of the feed `id`, as its source sent them: the first output with `open`, `high`,
+    /// `low` and `close`, keyed by time. `None` while no instance runs, until the source has sent
+    /// it, or if the source has no such output.
+    ///
+    /// They stay while the source is disconnected, so they may be old. They are current only while
+    /// the state is [`FeedState::Running`] with [`ConnectionState::Connected`], and then only up to
+    /// `complete_to` if [`feed_market`](Self::feed_market) has one. Without a connection the source
+    /// doesn't say. The host can't tell a quiet market from a source that sends nothing.
     ///
     /// Each start makes a new instance, whose bars begin anew. So after a failure or a new version
     /// of the plugin there are few bars or none for a while, which says nothing about the market.
@@ -274,8 +304,9 @@ impl Host {
             .output(id, |schema| schema.satisfies(&bars()).is_ok())
     }
 
-    /// What the source of the feed `id` says of its market, in its output `market`. `None` for a
-    /// source without one, whose market can't be traded, and as for [`feed_bars`](Self::feed_bars).
+    /// What the source of the feed `id` says of its market, in its output `market`. `None` while no
+    /// instance runs, until the source has sent it, or if the source has no such output. A market
+    /// without it can't be traded.
     ///
     /// It is the first output with every column of that schema, also those whose values may be
     /// missing. A list of a source's markets has `market`, `base` and `quote` too, but no
@@ -333,19 +364,18 @@ impl Host {
         for (plugin, note) in feeds.storage.borrow_mut().start_step() {
             self.logs.written_by(&plugin).write(LogLevel::Warn, &note);
         }
-        for instance in feeds
-            .by_id
-            .values_mut()
-            .filter_map(|feed| feed.instance.as_mut())
-        {
+        for feed in feeds.by_id.values_mut() {
+            let Some((node, instance)) = feed.node.zip(feed.instance.as_mut()) else {
+                continue;
+            };
             if instance.linked.link.has_results() || now >= instance.next_update() {
                 instance.updated_at = now;
-                feeds.graph.wake(instance.node);
+                feeds.graph.wake(node);
             }
         }
         let errors = feeds.graph.step(now).err().unwrap_or_default();
         feeds.settle_claims();
-        // Nothing here takes commands, so none can reach no node.
+        // Nobody sends commands on the feeds' bus, so none can be unreached.
         let _unreached = feeds.bus.deliver();
         for error in errors {
             self.note_failed_update(error, now);
@@ -360,14 +390,16 @@ impl Host {
     }
 
     /// Tries each feed of `plugin` again, whatever its state, since the plugin got a module or
-    /// other grants. One that the plugin can't run now stops, so none goes on with the old module.
+    /// other grants, or is gone. One that the plugin can't run now stops, so none goes on with the
+    /// old module.
     pub(super) fn refit_feeds_of(&mut self, plugin: &str) {
+        self.offer_commands(plugin);
         for id in self.feeds_of(plugin) {
             let Some(feed) = self.feed(id) else {
                 continue;
             };
             let (settings, version) = (feed.settings.clone(), feed.settings_version);
-            let fitted = self.fit_feed(plugin, settings, version);
+            let fitted = self.settings_for_feed(plugin, settings, version);
             let Some(feeds) = &mut self.feeds else {
                 return;
             };
@@ -384,8 +416,21 @@ impl Host {
                     feed.failures = Failures::default();
                     feed.state = FeedState::Starting;
                 }
-                Err(unfit) => self.stop_as_unfit(id, unfit),
+                Err(unfit) => self.mark_unfit(id, unfit),
             }
+        }
+    }
+
+    /// Puts the commands of `plugin` on the feeds' bus, or takes them off if it isn't loaded.
+    /// Nobody can send one there, but the bus refuses what a source reports of a command it doesn't
+    /// know.
+    fn offer_commands(&self, plugin: &str) {
+        let Some(feeds) = &self.feeds else {
+            return;
+        };
+        match self.plugins.get(plugin) {
+            Some(loaded) => feeds.bus.install_commands(plugin, loaded.commands.clone()),
+            None => feeds.bus.remove_commands(plugin),
         }
     }
 
@@ -397,13 +442,16 @@ impl Host {
             .collect()
     }
 
-    /// The settings that `plugin` as it is loaded now takes for `settings` of settings version
-    /// `version`, with the version they are for.
+    /// Checks that `plugin` as it is loaded now can run a feed with `settings` of settings version
+    /// `version`, and returns the settings it takes for them, with the version they are for.
+    ///
+    /// A plugin without a schema takes no settings: it can't say what it does with them, such as
+    /// which market it shows.
     ///
     /// A newer version of the plugin upgrades them by the steps of its schema (ADR 0062). A setting
     /// it adds gets its default. If it can't take over a value, that is an error, also if it has no
     /// such setting any more: the value may be the market, which would then be the default one.
-    fn fit_feed(
+    fn settings_for_feed(
         &self,
         plugin: &str,
         settings: Vec<u8>,
@@ -421,11 +469,13 @@ impl Host {
             let why = format!("they are for settings version {version}, and it has {wants}");
             FeedUnfit::Settings(why)
         };
+        let unreadable = || FeedUnfit::Settings("they can't be read, or are too large".into());
         let Some(schema) = &loaded.schema else {
-            return if version == wants {
-                Ok((settings, version))
+            let has_none = Settings::decode(&settings).is_ok_and(|settings| settings.is_empty());
+            return if has_none {
+                Ok((settings, wants))
             } else {
-                Err(other_version())
+                Err(FeedUnfit::Settings("the plugin declares none".into()))
             };
         };
         let settings = if version == wants {
@@ -439,15 +489,13 @@ impl Host {
             let upgraded = resolve_for(schema, &[layer], Some(plugin));
             if let Some(lost) = upgraded.warnings.first() {
                 return Err(match &lost.kind {
-                    WarningKind::Dropped(dropped) => FeedUnfit::Settings(format!(
-                        "settings version {wants} can't take over `{}`",
-                        dropped.field
+                    WarningKind::TooLarge { .. } | WarningKind::Malformed(_) => unreadable(),
+                    WarningKind::Newer(_) => other_version(),
+                    WarningKind::Dropped(Dropped { field, .. })
+                    | WarningKind::DoesNotFit { field, .. }
+                    | WarningKind::Unknown { name: field } => FeedUnfit::Settings(format!(
+                        "settings version {wants} can't take over `{field}`"
                     )),
-                    WarningKind::TooLarge { .. }
-                    | WarningKind::Malformed(_)
-                    | WarningKind::Newer(_)
-                    | WarningKind::DoesNotFit { .. }
-                    | WarningKind::Unknown { .. } => other_version(),
                 });
             }
             let encoded = upgraded.settings.encode();
@@ -460,20 +508,21 @@ impl Host {
 
     /// Starts an instance of the feed `id` at `now`.
     fn start_instance(&mut self, id: FeedId, now: Timestamp) {
-        let Some(feed) = self
-            .feeds
-            .as_mut()
-            .and_then(|feeds| feeds.by_id.get_mut(&id))
-        else {
+        let Some(feeds) = &mut self.feeds else {
+            return;
+        };
+        let Some(feed) = feeds.by_id.get_mut(&id) else {
             return;
         };
         feed.state = FeedState::Starting;
+        feed.node = feed.node.or_else(|| feeds.spare.pop());
+        let node = feed.node;
         let description = NodeDescription {
             kind: feed.plugin.clone(),
             settings: feed.settings.clone(),
             settings_version: feed.settings_version,
         };
-        let built = self.build_feed(id, description);
+        let built = self.build_feed(id, node, description);
         let Some(feeds) = &mut self.feeds else {
             return;
         };
@@ -484,8 +533,8 @@ impl Host {
         let is_source = feeds.graph.inputs(node).is_some_and(<[Schema]>::is_empty);
         if let Some(feed) = feeds.by_id.get_mut(&id) {
             feed.starts += 1;
+            feed.node = Some(node);
             feed.instance = Some(Instance {
-                node,
                 linked,
                 started_at: now,
                 updated_at: now,
@@ -493,7 +542,7 @@ impl Host {
         }
         if !is_source {
             drop(feeds.close(id));
-            self.stop_as_unfit(id, FeedUnfit::NoSource);
+            self.mark_unfit(id, FeedUnfit::NoSource);
         }
     }
 
@@ -504,7 +553,7 @@ impl Host {
         };
         let failed = error.node();
         let mut running = feeds.by_id.iter();
-        let has_node = |feed: &Feed| feed.instance.as_ref().is_some_and(|own| own.node == failed);
+        let has_node = |feed: &Feed| feed.running().is_some_and(|(node, _)| node == failed);
         let Some(id) = running.find_map(|(&id, feed)| has_node(feed).then_some(id)) else {
             return;
         };
@@ -558,8 +607,9 @@ impl Host {
         };
     }
 
-    /// Stops the feed `id`, whose instance is gone, until its plugin can run it.
-    fn stop_as_unfit(&mut self, id: FeedId, unfit: FeedUnfit) {
+    /// Notes that the plugin of the feed `id`, whose instance is gone, can't run it. It doesn't
+    /// start until the plugin can.
+    fn mark_unfit(&mut self, id: FeedId, unfit: FeedUnfit) {
         let Some(feed) = self
             .feeds
             .as_mut()
@@ -606,6 +656,37 @@ impl Feed {
             says.map(|state| (state, now))
         };
         self.state = FeedState::Running { connection };
+    }
+}
+
+/// The node in the place of a feed that has no instance. It does nothing.
+#[derive(Debug)]
+struct Vacant;
+
+/// What the feeds' graph has as the description of a [`Vacant`] node.
+fn vacant() -> NodeDescription {
+    NodeDescription {
+        kind: "vacant".into(),
+        settings: Vec::new(),
+        settings_version: 1,
+    }
+}
+
+impl Node for Vacant {
+    fn inputs(&self) -> Vec<Schema> {
+        Vec::new()
+    }
+
+    fn outputs(&self) -> Vec<Schema> {
+        Vec::new()
+    }
+
+    fn update(
+        &mut self,
+        _context: &mut Context<'_>,
+        _inputs: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        Ok(Vec::new())
     }
 }
 

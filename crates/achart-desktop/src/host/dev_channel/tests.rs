@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use achart_core::NodeId;
+use achart_core::{NodeId, Timestamp};
 use achart_dev_channel::{ErrorAnswer, ErrorKind, Json, Request};
 use achart_host::read_manifest;
 
@@ -14,6 +14,7 @@ use super::AppView;
 use crate::YourDefaults;
 use crate::dev_channel::{DevChannel, Options};
 use crate::host::Host;
+use crate::storage::FileStorage;
 use crate::tests::empty_folder;
 use crate::windows::WindowKey;
 
@@ -528,6 +529,25 @@ fn logs_read_by_plugin_keeps_that_plugins_lines_and_refuses_a_large_limit() {
     );
     let too_many = ask(&mut host, "logs.read", Some(args(r#"{"limit":1001}"#))).unwrap_err();
     assert_eq!(too_many.kind, ErrorKind::BadRequest, "{too_many}");
+}
+
+#[test]
+fn logs_read_names_the_price_feed_that_wrote_a_line() {
+    let (mut host, _channel) = opened("dev-logs-feed");
+    let store = empty_folder("dev-logs-feed-stores");
+    host.open_feeds(FileStorage::new(store, 1_000));
+    let wasm = wasm("achart-test-plugin-feed");
+    let id = host.load_plugin(&wasm, &[]).unwrap();
+    let schema = achart_host::read_settings_schema(&wasm).unwrap().unwrap();
+    let settings = schema.defaults().with("fails", "init").encode().unwrap();
+    let _first = host.start_feed(&id, settings.clone(), 1).unwrap();
+    host.step(Timestamp(1)).unwrap();
+    let feed = host.start_feed(&id, settings, 1).unwrap();
+    host.step(Timestamp(2)).unwrap();
+    let read = ask(&mut host, "logs.read", None).unwrap();
+    let line = items(get(&read, "lines")).last().unwrap();
+    assert_eq!(u64::try_from(number(get(line, "feed"))), Ok(feed.0));
+    assert_eq!(get(line, "node"), &Json::Null);
 }
 
 #[test]

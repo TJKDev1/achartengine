@@ -9,8 +9,8 @@ use super::TextMeasurer;
 use achart_core::Change;
 use achart_core::{
     Context, DroppedDrawing, Graph, HistoryDropped, Input, JournalStep, LoadError, Node,
-    NodeDescription, NodeError, NodeFactory, NodeId, ReplayError, RestartError, SavedGraph, Schema,
-    Unbuilt, Unconnected, UndoError, Unplaced, Walked,
+    NodeDescription, NodeError, NodeFactory, NodeId, ReplaceError, ReplayError, RestartError,
+    SavedGraph, Schema, Unbuilt, Unconnected, UndoError, Unplaced, Walked,
 };
 use achart_host::manifest::Role;
 use achart_host::{
@@ -104,8 +104,8 @@ impl Host {
         })
     }
 
-    /// Keeps the module and the links of the nodes the graph accepted. The plugin's quotes start
-    /// again on the module in the next step.
+    /// Keeps the module and the links of the nodes the graph accepted. The plugin's quotes and its
+    /// price feeds start again on the module in the next step.
     pub(super) fn publish_plugin(&mut self, staged: StagedPlugin) -> String {
         let id = staged.candidate.manifest.id.clone();
         self.stop_quotes(&id);
@@ -117,11 +117,13 @@ impl Host {
         id
     }
 
-    /// Adds a node from `description` to the feeds' graph for the feed `id`, with the feeds' store
-    /// and bus, and returns it with its link.
+    /// Builds a node from `description` for the feed `id`, with the feeds' store and bus, and
+    /// returns it with its link. It goes into the feeds' graph in place of `node`, or as a new one
+    /// if the feed has no place there yet. On an error the graph is left unchanged.
     pub(super) fn build_feed(
         &mut self,
         id: FeedId,
+        node: Option<NodeId>,
         description: NodeDescription,
     ) -> Result<(NodeId, Linked), NodeError> {
         let nothing = || NodeError {
@@ -146,13 +148,22 @@ impl Host {
             hand_orders: &hand_orders,
             built: Vec::new(),
         };
-        let added = feeds.graph.add_described(description, &mut factory);
+        let built = match node {
+            Some(node) => {
+                let replaced = feeds.graph.replace(node, description, &mut factory);
+                replaced.map(|()| node).map_err(|error| match error {
+                    ReplaceError::Build { error } => error,
+                    ReplaceError::NoSuchNode { .. } => nothing(),
+                })
+            }
+            None => feeds.graph.add_described(description, &mut factory),
+        };
         let slot = StopSlot::Feed(id.0);
         for (_, record) in factory.failed {
             record.end_trial();
             record.keep(slot);
         }
-        let node = added?;
+        let node = built?;
         let (_, linked) = factory.built.pop().ok_or_else(nothing)?;
         let record = linked.link.stop_record();
         record.end_trial();
