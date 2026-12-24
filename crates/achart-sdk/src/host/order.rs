@@ -93,10 +93,7 @@ pub mod not_sent {
 /// finite, and [`ErrorKind::Failed`](super::ErrorKind::Failed) if the app takes no orders from
 /// panels.
 pub fn request_order(request: OrderRequest, anchor: Option<Rect>) -> Result<OrderCall, HostError> {
-    let id = start_pending(
-        &HostRequest::RequestOrder { request, anchor },
-        results::Kind::Order,
-    )?;
+    let id = start_pending(&HostRequest::RequestOrder { request, anchor }, NEWS)?;
     Ok(OrderCall { id, ended: false })
 }
 
@@ -113,6 +110,13 @@ pub fn request_order(request: OrderRequest, anchor: Option<Rect>) -> Result<Orde
 pub fn can_order() -> Result<bool, HostError> {
     value(&HostRequest::CanOrder)
 }
+
+/// The news of an order, which a failure or the last of them ends.
+const NEWS: results::Kind = results::Kind::Stream(|outcome| {
+    outcome.as_ref().map_or(true, |bytes| {
+        OrderNews::decode(bytes).is_ok_and(|news| news.is_last())
+    })
+});
 
 /// Something the panel requested with [`request_order`], and the news about it. Dropping it stops
 /// the news, and the order goes on.
@@ -138,7 +142,7 @@ impl OrderCall {
         if news.as_ref().map_or(true, OrderNews::is_last) {
             self.ended = true;
             // For news that didn't decode, so the host sends no more. Otherwise it has ended.
-            abandon(self.id, results::Kind::Order);
+            abandon(self.id, NEWS);
         }
         Some(news)
     }
@@ -152,6 +156,6 @@ impl OrderCall {
 
 impl Drop for OrderCall {
     fn drop(&mut self) {
-        abandon(self.id, results::Kind::Order);
+        abandon(self.id, NEWS);
     }
 }

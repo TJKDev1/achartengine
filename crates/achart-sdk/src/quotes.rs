@@ -113,7 +113,7 @@ use crate::host::{HostError, abandon, finish, malformed, results, start_pending}
 /// anything but a quotes instance, or
 /// [`ErrorKind::Malformed`](crate::host::ErrorKind::Malformed) if the instance takes them already.
 pub fn entries() -> Result<QuotedEntries, HostError> {
-    let id = start_pending(&HostRequest::QuotedEntries, results::Kind::Subscription)?;
+    let id = start_pending(&HostRequest::QuotedEntries, results::SUBSCRIPTION)?;
     Ok(QuotedEntries { id })
 }
 
@@ -161,7 +161,7 @@ impl QuotedEntries {
 
 impl Drop for QuotedEntries {
     fn drop(&mut self) {
-        abandon(self.id, results::Kind::Subscription);
+        abandon(self.id, results::SUBSCRIPTION);
     }
 }
 

@@ -340,6 +340,38 @@ fn the_news_arrive_until_the_last() {
 }
 
 #[test]
+fn the_host_holds_a_call_until_the_panel_has_the_last_news() {
+    let mut fixture = ticket(1);
+    assert_eq!(fixture.panel.input(down()), Ok(handled()));
+    let order = fixture.panel.take_orders().remove(0);
+    order.reply.tell(OrderNews::Sent(NAME));
+    assert_eq!(results(&fixture), [told(0, &OrderNews::Sent(NAME))]);
+    let inbox = fixture.panel.link.inbox().clone();
+    assert!(inbox.is_serving(0), "more news can come");
+    order.reply.tell(OrderNews::Unknown(NAME));
+    assert!(inbox.is_serving(0));
+    order.reply.tell(OrderNews::Answered(NAME));
+    assert!(!inbox.is_serving(0));
+    assert!(inbox.knows_stream(0), "the panel hasn't read it yet");
+    let last = [
+        told(0, &OrderNews::Unknown(NAME)),
+        told(0, &OrderNews::Answered(NAME)),
+    ];
+    assert_eq!(results(&fixture), last);
+    assert!(!inbox.knows_stream(0), "or every order would stay for good");
+}
+
+#[test]
+fn a_refusal_says_why() {
+    let permission = "the plugin wasn't granted the orders permission";
+    assert_eq!(OrderRefusal::NoPermission.to_string(), permission);
+    let press = "a panel requests an order only while it handles a press or a key, once for each";
+    assert_eq!(OrderRefusal::NoPress.to_string(), press);
+    let broker = "the user has connected the panel to no broker";
+    assert_eq!(OrderRefusal::NotConnected.to_string(), broker);
+}
+
+#[test]
 fn forgetting_the_call_stops_the_news_and_not_the_order() {
     let services = services(&[Permission::Orders(Orders::Paper)]).with_orders_from_panels();
     let answers = vec![p(&PanelResponse::Handled(handled())); 2];
@@ -485,6 +517,17 @@ fn an_input_that_fails_drops_what_was_requested_in_it() {
         1,
         "only the first is left"
     );
+}
+
+#[test]
+fn an_input_that_fails_drops_its_request_also_if_no_other_waits() {
+    let services = services(&[Permission::Orders(Orders::Paper)]).with_orders_from_panels();
+    let mut fixture = Fixture::with_services(services, &[p(&PanelResponse::Done)], 40);
+    assert!(fixture.panel.connect_orders(1));
+    fixture.calls(vec![vec![call(BUY)]]);
+    assert!(fixture.panel.input(down()).is_err());
+    assert_eq!(fixture.host_answers(), [pending(0)]);
+    assert!(fixture.panel.take_orders().is_empty());
 }
 
 #[test]

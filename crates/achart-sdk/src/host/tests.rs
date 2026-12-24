@@ -151,7 +151,7 @@ fn natively_net_calls_fail() {
 
 /// A connection for connect call `id`, as `connect` makes when the host answers Pending.
 fn connection(id: u64) -> net::Connection {
-    results::wait_for(id, results::Kind::Stream);
+    results::wait_for(id, net::EVENTS);
     net::Connection::waiting_for(id)
 }
 
@@ -268,7 +268,7 @@ fn a_connection_shows_its_call() {
 /// An event stream for event stream call `id`, as `event_stream` makes when the host answers
 /// Pending.
 fn event_stream(id: u64) -> net::EventStream {
-    results::wait_for(id, results::Kind::Stream);
+    results::wait_for(id, net::EVENTS);
     net::EventStream::waiting_for(id)
 }
 
@@ -349,7 +349,7 @@ fn a_token_shows_its_call() {
 
 /// A subscription for subscribe call `id`, as `subscribe` makes when the host answers Pending.
 fn subscription(id: u64) -> bus::Subscription {
-    results::wait_for(id, results::Kind::Subscription);
+    results::wait_for(id, results::SUBSCRIPTION);
     bus::Subscription::waiting_for(id)
 }
 
@@ -429,7 +429,7 @@ fn natively_bus_calls_fail() {
 
 /// The decoded messages of subscribe call `id`.
 fn messages<M: bus::TopicMessage>(id: u64) -> bus::Messages<M> {
-    results::wait_for(id, results::Kind::Subscription);
+    results::wait_for(id, results::SUBSCRIPTION);
     bus::Messages::of(bus::Subscription::waiting_for(id))
 }
 
@@ -471,7 +471,7 @@ fn messages_decode_each_and_skip_one_that_doesnt() {
 }
 
 fn handling(id: u64) -> command::Handling {
-    results::wait_for(id, results::Kind::Subscription);
+    results::wait_for(id, results::SUBSCRIPTION);
     command::Handling::waiting_for(id)
 }
 
@@ -524,7 +524,7 @@ fn a_dropped_handling_throws_its_invocations_away() {
 }
 
 fn serving(id: u64) -> service::Serving {
-    results::wait_for(id, results::Kind::Subscription);
+    results::wait_for(id, results::SUBSCRIPTION);
     service::Serving::waiting_for(id)
 }
 

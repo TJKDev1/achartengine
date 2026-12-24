@@ -66,7 +66,7 @@ use super::{HostError, abandon, finish, malformed, results, start_pending};
 /// the plugin declares no command, or [`ErrorKind::Malformed`](super::ErrorKind::Malformed) if
 /// the node already handles them.
 pub fn handle() -> Result<Handling, HostError> {
-    let id = start_pending(&HostRequest::HandleCommands, results::Kind::Subscription)?;
+    let id = start_pending(&HostRequest::HandleCommands, results::SUBSCRIPTION)?;
     Ok(Handling::waiting_for(id))
 }
 
@@ -145,7 +145,7 @@ impl Handling {
             self.ended = true;
             // An invocation that doesn't decode ends the handling here, so stop the host
             // sending more. After the host's own failure this does nothing.
-            abandon(self.id, results::Kind::Subscription);
+            abandon(self.id, results::SUBSCRIPTION);
         }
         Some(invocation)
     }
@@ -159,6 +159,6 @@ impl Handling {
 
 impl Drop for Handling {
     fn drop(&mut self) {
-        abandon(self.id, results::Kind::Subscription);
+        abandon(self.id, results::SUBSCRIPTION);
     }
 }

@@ -333,7 +333,7 @@ pub fn connect_with_secrets(
         protocols: protocols.to_vec(),
         secrets: secrets.to_vec(),
     };
-    let id = start_pending(&request, results::Kind::Stream)?;
+    let id = start_pending(&request, EVENTS)?;
     Ok(Connection::waiting_for(id))
 }
 
@@ -363,9 +363,17 @@ pub fn event_stream_with_secrets(
         headers: headers.to_vec(),
         secrets: secrets.to_vec(),
     };
-    let id = start_pending(&request, results::Kind::Stream)?;
+    let id = start_pending(&request, EVENTS)?;
     Ok(EventStream::waiting_for(id))
 }
+
+/// A connection's or event stream's events, which a failure or a Closed event ends. Each is decoded
+/// here as it arrives, and again when the plugin reads it.
+pub(super) const EVENTS: results::Kind = results::Kind::Stream(|outcome| {
+    outcome.as_ref().map_or(true, |bytes| {
+        SocketEvent::decode(bytes).is_ok_and(|event| event.ends_stream())
+    })
+});
 
 /// A WebSocket the plugin opened with [`connect`]. Keep it in the node and read its events with
 /// [`next_event`](Self::next_event) in each update. The host wakes the node when events arrive.
@@ -412,7 +420,7 @@ impl Events {
 
 impl Drop for Events {
     fn drop(&mut self) {
-        abandon(self.id, results::Kind::Stream);
+        abandon(self.id, EVENTS);
     }
 }
 
