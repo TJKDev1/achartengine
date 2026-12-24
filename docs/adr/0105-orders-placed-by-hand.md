@@ -297,6 +297,8 @@ A closing order may need coins that resting orders claim. If it fills or ends at
 their names, for what stays unsold. A closing order that may rest, such as a limit above the market,
 is cut down to what is free, unless it names the stop in `replaces`. The screen then says that the
 position has no stop. A row of `orders` never sets aside an order placed by hand.
+With real money the broker makes a stop smaller instead of setting it aside
+([ADR 0106](0106-live-orders-are-the-hosts.md#stops)).
 
 An order by hand goes before a strategy's, also before one that is already waiting. A strategy's
 closing order that ends at once may still wait for a price when the user places a closing order by
