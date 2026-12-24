@@ -60,8 +60,8 @@ pub(crate) struct OrderRequest {
 
 impl OrderRequest {
     /// Whether the order trades or ends the first time it can: its row gives it no lifetime, or it
-    /// has neither a limit nor a stop to wait for. A lifetime still ends such an order that finds no
-    /// price before it is over.
+    /// has neither a limit nor a stop to wait for. A lifetime still ends such an order that finds
+    /// no price before it is over.
     pub(crate) fn ends_at_once(&self) -> bool {
         self.is_market() || matches!(self.lifetime, Lifetime::AtOnce)
     }
@@ -75,8 +75,9 @@ impl OrderRequest {
         self.closes && self.stop.is_some()
     }
 
-    /// Whether an order of its kind may have the exits it asks for. What a closing order sells isn't
-    /// bought again, so it has no stop loss, and only a stop that rests may have a target beside it.
+    /// Whether an order of its kind may have the exits it asks for. What a closing order sells
+    /// isn't bought again, so it has no stop loss, and only a stop that rests may have a target
+    /// beside it.
     pub(crate) fn may_have_its_exits(&self) -> bool {
         let Exits {
             stop_loss,
@@ -244,8 +245,8 @@ impl WorkingOrder {
         self.closes && self.stop.is_some()
     }
 
-    /// Whether it is a target: a closing limit order that the book made for a `take_profit`, or that
-    /// took the place of one.
+    /// Whether it is a target: a closing limit order that the book made for a `take_profit`, or
+    /// that took the place of one.
     pub(crate) fn is_target(&self) -> bool {
         self.closes && self.stop.is_none() && self.limit.is_some() && self.roots.is_target
     }
@@ -299,6 +300,7 @@ impl Side {
             Self::Sell => price >= limit,
         }
     }
+
     /// The side of an order of `quantity`, or `None` for a quantity of 0, which is no order.
     pub(crate) fn of(quantity: f64) -> Option<Self> {
         match quantity.partial_cmp(&0.0)? {

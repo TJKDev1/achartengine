@@ -24,9 +24,9 @@ impl Book {
     /// Puts the order that `new` asks for in the place of the one called `old`, for what hasn't
     /// filled at or after its time.
     ///
-    /// If that one has ended or `new` [doesn't fit](Misfit), it refuses `new` and leaves the old one
-    /// alone, so that no stop is lost. Only an opening order ends too if nothing is left to fill,
-    /// since the user wants less than has filled.
+    /// If that one has ended or `new` [doesn't fit](Misfit), it refuses `new` and leaves the old
+    /// one alone, so that no stop is lost. Only an opening order ends too if nothing is left to
+    /// fill, since the user wants less than has filled.
     pub(super) fn replace(
         &mut self,
         old: OrderName,
@@ -108,8 +108,8 @@ impl Book {
             .sum()
     }
 
-    /// What an order takes over from `old`, whose place it takes. A closing order takes the claim. An
-    /// opening one has its own, since what `old` opened keeps the exits it has.
+    /// What an order takes over from `old`, whose place it takes. A closing order takes the claim.
+    /// An opening one has its own, since what `old` opened keeps the exits it has.
     fn roots_after(&self, old: &WorkingOrder) -> Roots {
         let first = old.roots.first;
         if old.closes {

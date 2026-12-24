@@ -42,7 +42,9 @@ pub const UNTIL_CANCELLED: Timestamp = Timestamp(i64::MAX);
 /// `until` is how long the order lives. A missing `until` makes an order for one bar, the first
 /// after it that has the prices it needs, where it fills or ends unfilled. An order with an
 /// `until` rests in every bar dated at or before it, and ends unfilled at the first bar dated
-/// after it. [`UNTIL_CANCELLED`] makes an order that rests until it fills or is cancelled.
+/// after it. [`UNTIL_CANCELLED`] makes an order that rests until it fills or is cancelled. A market
+/// order never rests, whatever its `until`: it fills at the first open it gets, if that isn't after
+/// its `until`.
 ///
 /// A row with a value in `cancels` places nothing: it cancels the order placed at that time
 /// with the row's `id`, and its other columns are ignored. A strategy leaves its quantity
@@ -54,10 +56,14 @@ pub const UNTIL_CANCELLED: Timestamp = Timestamp(i64::MAX);
 /// - `closes` marks a closing order, which can only make a position smaller. The broker cuts it
 ///   down to what is held, and refuses it if nothing is.
 /// - `replaces` names an order as `cancels` does. The row's order takes the place of that one, and
-///   its `quantity` is what may still fill at the row's time. Without an `until`, an order that
-///   replaces a stop or a target lives as long as that one.
+///   its `quantity` is what may still fill at the row's time. Without an `until`, a limit or stop
+///   order that replaces a stop or a target lives as long as that one. What replaces a closing
+///   order is one too, whatever `closes` says.
 /// - `stop_loss` and `take_profit` are the prices at which what the order buys or sells is closed
-///   again, at a loss and at a gain.
+///   again, at a loss and at a gain. The orders the broker makes for them have ids that follow from
+///   the lower 32 bits of this order's id. So a strategy with several open orders has to give them
+///   different ids if it wants to move their stops and targets: two rows of one time that move
+///   stops with the same id would have one name, and a broker skips the second.
 #[must_use]
 pub fn orders_schema() -> Schema {
     Schema {
@@ -148,10 +154,10 @@ pub fn fills_schema() -> Schema {
 /// `take_profit` are the order's own.
 ///
 /// `of` is the time of the order that a stop or a target came with, so the two can be shown as a
-/// pair. A stop placed on its own gives its own time, and any other order has none. `kept` says of
-/// a stop or a target whether the broker holds it itself, so that it does nothing while the app
-/// isn't running. A [`BacktestBroker`](crate::BacktestBroker) says `false`, since no app has to run
-/// for it.
+/// pair. What replaces one of them keeps it, a limit order in the place of a stop too. A stop
+/// placed on its own gives its own time, and any other order has none. `kept` says of a stop or a
+/// target whether the broker holds it itself, so that it does nothing while the app isn't running.
+/// A [`BacktestBroker`](crate::BacktestBroker) says `false`, since no app has to run for it.
 #[must_use]
 pub fn open_orders_schema() -> Schema {
     Schema {

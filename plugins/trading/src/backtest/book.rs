@@ -4,7 +4,11 @@
 //! The book knows orders, trades, prices and times, and nothing of bars or an exchange. A broker
 //! finds out when an order trades, and tells the book with [`Book::fill`], for a part of the order
 //! or for all of it. Every rule on what follows from that is here, so that no broker needs a second
-//! copy. The broker gives the book a row of the orders before any trade dated after it.
+//! copy.
+//!
+//! Times never go back from one call to the next. But a row of the orders may be older than trades
+//! that came before it, since a user can move an order while it fills. So a replacement counts what
+//! changed of the old order since the row's own time.
 //!
 //! The undo log is for the backtest, which goes back to a bar when a row before it changes. Only
 //! [`Book::rewind_to`] reads it, so a broker that never goes back can drop it after each step.
@@ -293,20 +297,23 @@ impl Book {
     }
 
     /// How much an order of `source`'s that ends at once may close at `time`, if it came as the
-    /// order on the claim `own`. It sets aside the orders that rest, except that a strategy's leaves
-    /// what the user's own orders claim that came before it.
+    /// order on the claim `own`. It sets aside the orders that rest, except that a strategy's
+    /// leaves what the user's own orders claim that came before it.
     fn free_at_once(&self, source: Source, own: ClaimId, time: Timestamp) -> f64 {
-        let is_spared = |id: ClaimId, claim: &Claim| match source {
-            Source::Strategy => claim.source == Source::Hand && id < own,
-            Source::Hand => false,
+        let spared: f64 = match source {
+            Source::Strategy => {
+                let claims = self.claims(time);
+                let older = claims.range(..own).map(|(_, claim)| claim);
+                let of_hand = older.filter(|claim| claim.source == Source::Hand);
+                of_hand.map(|claim| claim.size).sum()
+            }
+            Source::Hand => 0.0,
         };
-        let claims = self.claims(time).into_iter();
-        let spared = claims.filter(|(id, claim)| is_spared(*id, claim));
-        self.held() - spared.map(|(_, claim)| claim.size).sum::<f64>()
+        self.held() - spared
     }
 
-    /// How much an order that rests may close at `time`: what no other claims. It takes the place of
-    /// an order on the claim `own`, if it has one.
+    /// How much an order that rests may close at `time`: what no other claims. It takes the place
+    /// of an order on the claim `own`, if it has one.
     fn free_at_rest(&self, own: Option<ClaimId>, time: Timestamp) -> f64 {
         let claims = self.claims(time).into_iter();
         let others = claims.filter(|&(id, _)| Some(id) != own);
@@ -341,9 +348,10 @@ impl Book {
     }
 
     /// Fills `queue` with the numbers of the working orders for which `has_news`, in the order they
-    /// trade: first the closing orders that end at once, since they set the resting ones aside, then
-    /// the others as they came, and the targets last. So if the price reaches a stop and its target, the
-    /// stop fills, and that ends the target or cuts it.
+    /// trade: first the closing orders that end at once, since they set the resting ones aside,
+    /// then the others as they came, and the targets last. A broker that fills them in this order
+    /// keeps the rule that the stop fills if one bar reaches both: its fill ends the target or cuts
+    /// it.
     pub(super) fn put_in_trading_order(
         &self,
         has_news: impl Fn(&WorkingOrder) -> bool,
@@ -413,12 +421,14 @@ impl Book {
             return;
         };
         let claim = order.roots.claim;
-        let resting = self
-            .claims(time)
-            .get(&claim)
-            .map_or(0.0, |claim| claim.size);
-        // An order that ends at once claims nothing, but what is left of it stays too.
-        let claimed = resting.max(order.quantity.abs());
+        let claimed = order.closes.then(|| {
+            let resting = self
+                .claims(time)
+                .get(&claim)
+                .map_or(0.0, |claim| claim.size);
+            // An order that ends at once claims nothing, but what is left of it stays too.
+            resting.max(order.quantity.abs())
+        });
         let rest = order.after_fill(trade.quantity);
         if let Some(rest) = rest {
             self.put(seq, rest);
@@ -439,14 +449,14 @@ impl Book {
         self.largest = largest.max(before.abs()).max(self.position.abs());
         let remaining = rest.map_or(0.0, |rest| rest.quantity);
         news.tell(Fill::filled(time, order.name, trade, remaining));
-        if order.closes {
+        if let Some(claimed) = claimed {
             let size = claimed - trade.quantity.abs();
             let end = End::PartnerFilled;
             let shares = |other: &WorkingOrder| other.roots.claim == claim;
             self.cut_each(shares, Cut { size, end }, time, news);
         }
         let changed_side = before.is_sign_positive() != self.position.is_sign_positive();
-        let is_smaller = self.position.abs() < before.abs();
+        let is_smaller = trade.quantity.is_sign_positive() != before.is_sign_positive();
         if self.is_nothing(self.position.abs()) || changed_side {
             self.end_closing_orders(time, news);
         } else if is_smaller {
@@ -523,8 +533,8 @@ impl Book {
         }
     }
 
-    /// Cuts the order at `seq`, and ends it if nothing is left of it. It leaves one alone that is too
-    /// large by no more than rounding.
+    /// Cuts the order at `seq`, and ends it if nothing is left of it. It leaves one alone that is
+    /// too large by no more than rounding.
     fn cut(&mut self, seq: usize, Cut { size, end }: Cut, time: Timestamp, news: &mut News) {
         let Some(mut order) = self.order(seq) else {
             return;

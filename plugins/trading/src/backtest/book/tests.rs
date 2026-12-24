@@ -396,8 +396,8 @@ fn rounding_in_a_stop_that_grew_is_judged_by_all_it_had() {
     let other = told.place(order(1, 10.0));
     told.fill(other, 10.0, 3);
     let entry = told.place(with_stop(order(2, 3001.0)));
-    told.fill(entry, 3000.0, 5);
-    told.fill(entry, 0.0001, 6);
+    told.fill(entry, 0.0001, 5);
+    told.fill(entry, 3000.0, 6);
     let mut seqs = Vec::new();
     told.book
         .put_in_trading_order(WorkingOrder::is_stop, &mut seqs);
