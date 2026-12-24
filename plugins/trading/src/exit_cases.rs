@@ -13,52 +13,236 @@
 //! # Running the cases
 //!
 //! Give each case a new broker with an empty account and the case's [`Market`]. For each [`Step`],
-//! send the `rows` and `by_hand`, let `then` happen, and compare what the broker did with the rest
-//! of the step. Here `Broker` stands for yours, with a few lines around it that turn a [`Row`]
-//! into one of the orders dataset and a [`Then`] into a bar:
+//! send it the `rows` and `by_hand`, let `then` happen, and compare what it did with the rest of
+//! the step. This runs the table on the [`BacktestBroker`](crate::BacktestBroker), which reads a
+//! whole history at once. So for each step it gets every row, and the bars up to that step. A
+//! broker that goes on from bar to bar gets each step's rows and bar in turn.
 //!
-//! ```no_run
-//! use achart_trading::exit_cases::{Scope, cases};
-//! # use achart_trading::exit_cases::{Dated, Fill, Market, Name, Resting, Row, Then};
-//! # struct Broker;
-//! # struct Told {
-//! #     fills: Vec<Fill>,
-//! #     ended: Vec<(Name, &'static str)>,
-//! #     resting: Vec<Resting>,
-//! #     position: f64,
-//! # }
-//! # impl Broker {
-//! #     fn new(_: Market) -> Self { Self }
-//! #     fn send(&mut self, _: i64, _: Dated, _: &[Row]) {}
-//! #     fn send_by_hand(&mut self, _: i64, _: Dated, _: &[Row]) {}
-//! #     fn go_on(&mut self, _: i64, _: Then) -> Told { unimplemented!() }
-//! # }
+//! ```
+//! use achart_core::{
+//!     Change, Column, ColumnValues, Context, Dataset, Input, Node, Rng, Timestamp, Validity,
+//! };
+//! use achart_trading::exit_cases::{
+//!     Bar, Case, Dated, Fill, Lives, Name, Order, Resting, Row, Scope, Step, Then, cases,
+//! };
+//! use achart_trading::{BacktestBroker, UNTIL_CANCELLED};
 //!
-//! // This one trades by whole bars and holds no short positions.
-//! let is_ours = |scope| matches!(scope, Scope::All | Scope::WholeBars);
-//! for case in cases().filter(|case| is_ours(case.scope)) {
-//!     let mut broker = Broker::new(case.market);
-//!     for (index, step) in (0..).zip(case.steps) {
-//!         broker.send(index, case.dated, step.rows);
-//!         broker.send_by_hand(index, case.dated, step.by_hand);
-//!         let told = broker.go_on(index, step.then);
-//!         assert_eq!(told.fills, step.fills, "{}, step {index}", case.name);
-//!         assert_eq!(told.ended, step.ended, "{}, step {index}", case.name);
-//!         assert_eq!(told.resting, step.resting, "{}, step {index}", case.name);
-//!         assert_eq!(told.position, step.position, "{}, step {index}", case.name);
+//! // The table counts steps, and the test picks the times.
+//! fn bar_time(step: i64) -> i64 {
+//!     10 * step
+//! }
+//! fn row_time(step: i64, dated: Dated) -> i64 {
+//!     match dated {
+//!         Dated::BetweenBars => bar_time(step) - 5,
+//!         Dated::AtTheLastBar => bar_time(step - 1),
+//!     }
+//! }
+//! fn step_of(row_time: i64) -> i64 {
+//!     (row_time + 10).div_euclid(10)
+//! }
+//!
+//! // Columns of a dataset, with gaps where a value is missing.
+//! fn floats(name: &str, rows: Vec<Option<f64>>) -> Column {
+//!     let there = Validity::from_bools(rows.iter().map(Option::is_some));
+//!     let values = rows.into_iter().map(Option::unwrap_or_default).collect();
+//!     Column::with_validity(name, ColumnValues::F64(values), there)
+//! }
+//! fn times(name: &str, rows: Vec<Option<i64>>) -> Column {
+//!     let there = Validity::from_bools(rows.iter().map(Option::is_some));
+//!     let values = rows.into_iter().map(|time| Timestamp(time.unwrap_or_default())).collect();
+//!     Column::with_validity(name, ColumnValues::Timestamp(values), there)
+//! }
+//! fn bools(name: &str, rows: Vec<Option<bool>>) -> Column {
+//!     let there = Validity::from_bools(rows.iter().map(Option::is_some));
+//!     let values = rows.into_iter().map(Option::unwrap_or_default).collect();
+//!     Column::with_validity(name, ColumnValues::Bool(values), there)
+//! }
+//! fn dataset(times: Vec<i64>, mut columns: Vec<Column>) -> Dataset {
+//!     let times = times.into_iter().map(Timestamp).collect();
+//!     columns.insert(0, Column::new("time", ColumnValues::Timestamp(times)));
+//!     Dataset::new(columns, Some("time")).unwrap()
+//! }
+//!
+//! // The rows of all steps, as the orders dataset has them.
+//! fn orders(case: &Case, rows_in: fn(&Step) -> &'static [Row]) -> Dataset {
+//!     let steps = (0..).zip(case.steps);
+//!     let rows: Vec<(i64, Row)> = steps
+//!         .flat_map(|(index, step)| rows_in(step).iter().map(move |&row| (index, row)))
+//!         .collect();
+//!     let time = |step| row_time(step, case.dated);
+//!     let order = |row| match row {
+//!         Row::Place(_, order) | Row::Replace(_, order) => Some(order),
+//!         Row::Cancel(_) => None,
+//!     };
+//!     let number = |name, value: fn(Order) -> Option<f64>| {
+//!         floats(name, rows.iter().map(|&(_, row)| order(row).and_then(value)).collect())
+//!     };
+//!     let ids = rows.iter().map(|&(_, row)| match row {
+//!         Row::Place(id, _) => id,
+//!         Row::Replace(name, _) | Row::Cancel(name) => name.id,
+//!     });
+//!     let until = rows.iter().map(|&(_, row)| match order(row)?.lives {
+//!         Lives::Unsaid => None,
+//!         Lives::Until(step) => Some(bar_time(step)),
+//!         Lives::UntilCancelled => Some(UNTIL_CANCELLED.0),
+//!     });
+//!     let cancels = rows.iter().map(|&(_, row)| match row {
+//!         Row::Cancel(name) => Some(time(name.step)),
+//!         Row::Place(..) | Row::Replace(..) => None,
+//!     });
+//!     let replaces = rows.iter().map(|&(_, row)| match row {
+//!         Row::Replace(name, _) => Some(time(name.step)),
+//!         Row::Place(..) | Row::Cancel(_) => None,
+//!     });
+//!     let closes = rows.iter().map(|&(_, row)| Some(order(row)?.closes));
+//!     let columns = vec![
+//!         Column::new("id", ColumnValues::I64(ids.collect())),
+//!         number("quantity", |order| Some(order.size)),
+//!         number("limit", |order| order.limit),
+//!         number("stop", |order| order.stop),
+//!         times("until", until.collect()),
+//!         times("cancels", cancels.collect()),
+//!         bools("closes", closes.collect()),
+//!         times("replaces", replaces.collect()),
+//!         number("stop_loss", |order| order.stop_loss),
+//!         number("take_profit", |order| order.take_profit),
+//!         // Only the orders by hand need this one. No case cancels a strategy's order by hand.
+//!         bools("strategy", vec![None; rows.len()]),
+//!     ];
+//!     dataset(rows.iter().map(|&(step, _)| time(step)).collect(), columns)
+//! }
+//!
+//! fn bars(steps: &[Step]) -> Dataset {
+//!     let bars: Vec<Option<Bar>> = steps
+//!         .iter()
+//!         .map(|step| match step.then {
+//!             Then::Bar(bar) => Some(bar),
+//!             Then::BarWithoutPrices => None,
+//!             Then::Fills(_) => unreachable!("only for `Scope::PartialFills`"),
+//!         })
+//!         .collect();
+//!     let price = |name, of: fn(Bar) -> f64| {
+//!         floats(name, bars.iter().map(|&bar| bar.map(of)).collect())
+//!     };
+//!     let columns = vec![
+//!         price("open", |bar| bar.open),
+//!         price("high", |bar| bar.high),
+//!         price("low", |bar| bar.low),
+//!         price("close", |bar| bar.close),
+//!     ];
+//!     dataset((0..).map(bar_time).take(bars.len()).collect(), columns)
+//! }
+//!
+//! // Reads row `row` of a column.
+//! fn float(data: &Dataset, name: &str, row: usize) -> Option<f64> {
+//!     let column = data.column(name)?;
+//!     let ColumnValues::F64(values) = &column.values else { return None };
+//!     column.is_valid(row).then(|| values[row])
+//! }
+//! fn time(data: &Dataset, name: &str, row: usize) -> Option<i64> {
+//!     let column = data.column(name)?;
+//!     let ColumnValues::Timestamp(values) = &column.values else { return None };
+//!     column.is_valid(row).then(|| values[row].0)
+//! }
+//! fn name(data: &Dataset, order: &str, row: usize) -> Name {
+//!     let ColumnValues::I64(ids) = &data.column("id").unwrap().values else { unreachable!() };
+//!     Name { step: step_of(time(data, order, row).unwrap()), id: ids[row] }
+//! }
+//!
+//! fn run(case: &Case) {
+//!     for (index, step) in case.steps.iter().enumerate() {
+//!         let inputs = [
+//!             bars(&case.steps[..=index]),
+//!             orders(case, |step| step.rows),
+//!             orders(case, |step| step.by_hand),
+//!         ];
+//!         let inputs = inputs.each_ref().map(|dataset| Input { dataset, changes: &[] });
+//!         let mut rng = Rng::new(0);
+//!         let mut context = Context::new(Timestamp(0), &mut rng, true);
+//!         let outputs = BacktestBroker::new().update(&mut context, &inputs).unwrap();
+//!         let outputs: Vec<&Dataset> = outputs
+//!             .iter()
+//!             .map(|changes| match &changes[..] {
+//!                 [Change::Reset(dataset)] => dataset,
+//!                 _ => unreachable!("a new broker gives whole datasets"),
+//!             })
+//!             .collect();
+//!         let &[fills, positions, hand_fills, open] = &outputs[..] else { unreachable!() };
+//!
+//!         let mut filled = Vec::new();
+//!         let mut ended = Vec::new();
+//!         for told in [fills, hand_fills] {
+//!             let ColumnValues::Str(reasons) = &told.column("reason").unwrap().values else {
+//!                 unreachable!()
+//!             };
+//!             let now = Some(bar_time(index as i64));
+//!             for row in (0..told.row_count()).filter(|&row| time(told, "time", row) == now) {
+//!                 let name = name(told, "order", row);
+//!                 if let Some(price) = float(told, "price", row) {
+//!                     let size = float(told, "quantity", row).unwrap();
+//!                     filled.push(Fill { name, size, price });
+//!                 } else if float(told, "remaining", row) == Some(0.0) {
+//!                     ended.push((name, reasons.get(row).unwrap()));
+//!                 } // Otherwise it says that an order rests.
+//!             }
+//!         }
+//!         let resting = (0..open.row_count()).map(|row| Resting {
+//!             name: name(open, "time", row),
+//!             size: float(open, "remaining", row).unwrap(),
+//!             limit: float(open, "limit", row),
+//!             stop: float(open, "stop", row),
+//!             of: time(open, "of", row).map(step_of),
+//!         });
+//!
+//!         let (mut fills, mut ends) = (step.fills.to_vec(), step.ended.to_vec());
+//!         for fills in [&mut fills, &mut filled] {
+//!             fills.sort_by_key(|fill| fill.name);
+//!         }
+//!         for ends in [&mut ends, &mut ended] {
+//!             ends.sort_by_key(|&(name, _)| name);
+//!         }
+//!         let at = format!("{}, step {index}", case.name);
+//!         assert_eq!(filled, fills, "{at}");
+//!         assert_eq!(ended, ends, "{at}");
+//!         assert_eq!(resting.collect::<Vec<_>>(), step.resting, "{at}");
+//!         assert_eq!(float(positions, "position", index), Some(step.position), "{at}");
+//!     }
+//! }
+//!
+//! for case in cases() {
+//!     match case.scope {
+//!         Scope::All | Scope::WholeBars | Scope::ShortPositions => run(case),
+//!         // A graph can't tell the backtest of a fill.
+//!         Scope::PartialFills => {}
 //!     }
 //! }
 //! ```
 //!
-//! **Times.** The table has steps in place of times, and a test may pick any times that keep the
-//! order. The backtest's gives the bar of step `n` the time `10 * n + 5`, and its rows
-//! `10 * n` or, for [`Dated::AtTheLastBar`], the time of the bar before, `10 * n - 5`. The rows of
-//! step 0 then have the time of a bar before the first.
+//! # When things happen
 //!
-//! **What to compare.** All four exactly, since prices and sizes are whole steps of the market and
-//! exact in `f64`. The table leaves out the rows that only say an order rests or was cut, and the
-//! columns it has no field for. A row that is skipped, or that cancels an order that isn't there,
-//! gets no answer, so nothing in its step shows it.
+//! The table counts steps, and a test may pick any times that keep the order. Leave room for one
+//! more time between two bars. `rows` are a strategy's and `by_hand` a user's, and [`Dated`] says
+//! when the rows of a step were written.
+//!
+//! The bar of a step is complete, and it is over when the step ends. A broker that learns this only
+//! from the next bar has to be told before the test compares, such as with one more bar that has no
+//! prices and a time just after. An order's end shows in the step in which its time is over:
+//!
+//! - An order for one bar ends in the step of that bar, after everything else in it has traded.
+//!   That is the first bar that has the prices it needs.
+//! - One with [`Lives::Until`] step `n` still rests at the end of step `n`, and ends in step
+//!   `n + 1`.
+//! - One with [`Lives::UntilCancelled`] ends only by a row or a fill.
+//!
+//! # What to compare
+//!
+//! Compare `fills`, `ended`, `resting` and `position` exactly: prices and sizes are whole steps of
+//! the market and exact in `f64`. The order within `fills` and within `ended` doesn't count, so
+//! sort both sides by [`Name`] first.
+//!
+//! The table leaves out the rows that only say that an order rests or was cut, and the columns it
+//! has no field for. A row that is skipped, or that cancels an order that isn't there, gets no
+//! answer, so nothing in its step shows it.
 //!
 //! There are no fees and no slippage, and cash never runs out. Every fill has the price the bar
 //! gives by the table of ADR 0049.
@@ -96,15 +280,15 @@ pub enum Scope {
     PartialFills,
 }
 
-/// Which time the rows of a case have. It decides which fills their writer had seen, and so what
-/// a changed order's size counts from.
+/// When the rows of a case were written, which decides the fills their writer had seen. The size of
+/// an order that takes another's place is what may still fill from then on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dated {
-    /// One after the last bar and before the next, as a user's rows. Their writer saw what the
-    /// last bar filled.
+    /// After the bar of the step before is over, and before the next one begins, as a user's rows.
+    /// Their writer saw what that bar filled.
     BetweenBars,
-    /// That of the last bar, as the rows a strategy writes on its close. What that bar filled
-    /// counts as filled since.
+    /// At the time of the bar of the step before, as the rows a strategy writes on its close. What
+    /// that bar filled counts as filled since. In step 0 this is a time before the first bar.
     AtTheLastBar,
 }
 
@@ -126,18 +310,17 @@ pub struct Case {
 /// Rows, then one bar, and what the broker says after it.
 #[derive(Clone, Copy, Debug)]
 pub struct Step {
-    /// What the strategy asks for.
+    /// What a strategy asks for.
     pub rows: &'static [Row],
     /// What the user asks for by hand, taken in after the strategy's rows. They replace and cancel
     /// only orders placed by hand. Where a case has both, their orders have different ids.
     pub by_hand: &'static [Row],
     /// What the market does after the rows.
     pub then: Then,
-    /// The fills, in the order they happened. Here and in `ended`, those of the strategy's orders
-    /// come before those of orders by hand.
+    /// The fills. Their order doesn't count.
     pub fills: &'static [Fill],
-    /// The orders that were refused, or ended without filling whole, in the order they did, each
-    /// with its word of [`reason`](crate::reason).
+    /// The orders that were refused, or ended without filling whole, each with its word of
+    /// [`reason`](crate::reason). Their order doesn't count.
     pub ended: &'static [(Name, &'static str)],
     /// The orders that rest afterwards, sorted by step and then by id.
     pub resting: &'static [Resting],
@@ -151,7 +334,7 @@ pub struct Step {
 /// The broker makes the ids of the stops and targets an order comes with. The `n`th stop of the
 /// order `id` has `id + ((2 * n - 1) << 32)` and its `n`th target `id + ((2 * n) << 32)`, counted
 /// from 1. The first stop of order 0 is then 4294967296, and its first target 8589934592.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Name {
     /// Which step, counted from 0.
     pub step: i64,
@@ -193,8 +376,8 @@ pub struct Order {
 /// How long an order lives, as its row says.
 #[derive(Clone, Copy, Debug)]
 pub enum Lives {
-    /// The row says nothing. The order lives one bar, or as long as the stop or the target it
-    /// replaces.
+    /// The row says nothing. The order lives one bar, the first that has the prices it needs, or as
+    /// long as the stop or the target it replaces.
     Unsaid,
     /// To the bar of this step, and in it: the row's `until` is that bar's time.
     Until(i64),
@@ -1602,12 +1785,61 @@ const CLOSES: &[Case] = &[
         ],
     ),
     case(
-        "a stop placed with a sale of everything is refused",
+        "a stop placed after a sale of everything is refused",
+        &[
+            BOUGHT_PLAIN,
+            Step {
+                rows: &[
+                    Row::Place(2, closing_market(-2.0)),
+                    Row::Place(1, closing_stop(-2.0, 95.0)),
+                ],
+                fills: &[fill(name(1, 2), -2.0, 100.0)],
+                ended: &[(name(1, 1), NOTHING_FREE)],
+                ..NOTHING
+            },
+        ],
+    ),
+    case(
+        "a stop for one bar placed after a sale of everything is refused",
+        &[
+            BOUGHT_PLAIN,
+            Step {
+                rows: &[
+                    Row::Place(2, closing_market(-2.0)),
+                    Row::Place(1, stop_for_one_bar(-2.0, 95.0)),
+                ],
+                fills: &[fill(name(1, 2), -2.0, 100.0)],
+                ended: &[(name(1, 1), NOTHING_FREE)],
+                ..NOTHING
+            },
+        ],
+    ),
+    // A broker that answers each row in turn has said that the stop rests, so there it ends as
+    // `flat`. The backtest says nothing of an order before it trades a bar.
+    case_for(
+        Scope::WholeBars,
+        "a stop placed before a sale of everything in the same bar is refused",
         &[
             BOUGHT_PLAIN,
             Step {
                 rows: &[
                     Row::Place(1, closing_stop(-2.0, 95.0)),
+                    Row::Place(2, closing_market(-2.0)),
+                ],
+                fills: &[fill(name(1, 2), -2.0, 100.0)],
+                ended: &[(name(1, 1), NOTHING_FREE)],
+                ..NOTHING
+            },
+        ],
+    ),
+    case_for(
+        Scope::WholeBars,
+        "a stop for one bar placed before a sale of everything in that bar is refused",
+        &[
+            BOUGHT_PLAIN,
+            Step {
+                rows: &[
+                    Row::Place(1, stop_for_one_bar(-2.0, 95.0)),
                     Row::Place(2, closing_market(-2.0)),
                 ],
                 fills: &[fill(name(1, 2), -2.0, 100.0)],
@@ -1974,9 +2206,8 @@ const BOUGHT_TEN: Step = Step {
 };
 /// A quiet bar while 10 are held and nothing rests.
 const HELD_TEN: Step = Step {
-    rows: &[],
-    fills: &[],
-    ..BOUGHT_TEN
+    position: 10.0,
+    ..NOTHING
 };
 /// A stop for all 10 that lives one bar, which doesn't reach it.
 const STOP_FOR_ALL_TEN: Step = Step {
@@ -1984,6 +2215,8 @@ const STOP_FOR_ALL_TEN: Step = Step {
     ended: &[(name(1, 0), EXPIRED)],
     ..HELD_TEN
 };
+/// Puts another stop for all 10 in its place, once its time is over.
+const MOVE_STOP_FOR_ALL_TEN: Row = Row::Replace(name(1, 0), closing_stop(-10.0, 97.0));
 
 /// Rows for closing orders whose time was over by the time the row came.
 const AFTER_THEIR_TIME: &[Case] = &[
@@ -2141,14 +2374,14 @@ const AFTER_THEIR_TIME: &[Case] = &[
         ],
     ),
     case_at_close(
-        "a stop whose time is over can still be moved after another is placed, for what is left free",
+        "a stop whose time is over can still be moved after another is placed, for what is free",
         &[
             BOUGHT_TEN,
             STOP_FOR_ALL_TEN,
             Step {
                 rows: &[
                     Row::Place(1, closing_stop(-4.0, 96.0)),
-                    Row::Replace(name(1, 0), closing_stop(-10.0, 97.0)),
+                    MOVE_STOP_FOR_ALL_TEN,
                 ],
                 resting: &[
                     stop_rests(name(2, 0), -6.0, 97.0, 1),
@@ -2158,16 +2391,15 @@ const AFTER_THEIR_TIME: &[Case] = &[
             },
         ],
     ),
-    // Both rows would name their order the same, so the second is skipped and has no answer.
     case_at_close(
-        "a stop whose time is over can be replaced once, and a second row of that step is skipped",
+        "of two rows that would name their order the same, the second is skipped",
         &[
             BOUGHT_TEN,
             STOP_FOR_ALL_TEN,
             Step {
                 rows: &[
                     Row::Replace(name(1, 0), closing_stop(-4.0, 96.0)),
-                    Row::Replace(name(1, 0), closing_stop(-10.0, 97.0)),
+                    MOVE_STOP_FOR_ALL_TEN,
                 ],
                 resting: &[stop_rests(name(2, 0), -4.0, 96.0, 1)],
                 ..HELD_TEN
@@ -2300,19 +2532,23 @@ const AFTER_THEIR_TIME: &[Case] = &[
         &[
             BOUGHT_FOUR,
             Step {
+                rows: &[Row::Place(0, stop_for_one_bar(-2.0, 95.0))],
+                ended: &[(name(1, 0), EXPIRED)],
+                position: 4.0,
+                ..NOTHING
+            },
+            Step {
                 rows: &[
-                    Row::Place(0, stop_for_one_bar(-2.0, 95.0)),
                     Row::Place(1, closing_market(-4.0)),
                     Row::Place(2, market(3.0)),
                 ],
-                fills: &[fill(name(1, 1), -4.0, 100.0), fill(name(1, 2), 3.0, 100.0)],
-                ended: &[(name(1, 0), EXPIRED)],
+                fills: &[fill(name(2, 1), -4.0, 100.0), fill(name(2, 2), 3.0, 100.0)],
                 position: 3.0,
                 ..NOTHING
             },
             Step {
                 rows: &[Row::Replace(name(1, 0), closing_stop(-2.0, 96.0))],
-                ended: &[(name(2, 0), GONE)],
+                ended: &[(name(3, 0), GONE)],
                 position: 3.0,
                 ..NOTHING
             },
@@ -2581,7 +2817,8 @@ const BY_HAND: &[Case] = &[
             },
         ],
     ),
-    case(
+    case_for(
+        Scope::WholeBars,
         "a sale by hand leaves a stop that was reached its coins",
         &[
             USER_BOUGHT,
@@ -2609,7 +2846,8 @@ const BY_HAND: &[Case] = &[
             },
         ],
     ),
-    case(
+    case_for(
+        Scope::WholeBars,
         "a stop that is moved doesn't grow into the coins of a stop that was reached",
         &[
             USER_BOUGHT,
@@ -2760,52 +2998,29 @@ const TWICE: &[Case] = &[
 /// The ids of stops and targets.
 const NAMES: &[Case] = &[
     case(
-        "exits have the lower half of their order's id",
-        &[Step {
-            rows: &[Row::Place(
-                stop_id(7, 3),
-                with_exits(market(2.0), Some(95.0), Some(105.0)),
-            )],
-            fills: &[fill(name(0, stop_id(7, 3)), 2.0, 100.0)],
-            resting: &[
-                stop_rests(name(0, stop_id(7, 1)), -2.0, 95.0, 0),
-                target_rests(name(0, target_id(7, 1)), -2.0, 105.0, 0),
-            ],
-            ..BOUGHT
-        }],
-    ),
-    case(
         "an exit whose id is taken gets the next of its kind",
-        &[Step {
-            rows: &[
-                // Orders of the strategy's own, which are no stop and no target.
-                Row::Place(stop_id(0, 1), resting_limit(1.0, 80.0)),
-                Row::Place(target_id(0, 1), resting_limit(1.0, 80.0)),
-                Row::Place(0, with_exits(market(2.0), Some(95.0), Some(105.0))),
-            ],
-            resting: &[
-                plain_rests(STOP, 1.0, 80.0),
-                plain_rests(TARGET, 1.0, 80.0),
-                stop_rests(name(0, stop_id(0, 2)), -2.0, 95.0, 0),
-                target_rests(name(0, target_id(0, 2)), -2.0, 105.0, 0),
-            ],
-            ..BOUGHT
-        }],
-    ),
-    case(
-        "an order with the id of a stop has a stop with another",
-        &[Step {
-            rows: &[Row::Place(
-                stop_id(0, 1),
-                with_exits(market(2.0), Some(95.0), Some(105.0)),
-            )],
-            fills: &[fill(STOP, 2.0, 100.0)],
-            resting: &[
-                target_rests(TARGET, -2.0, 105.0, 0),
-                stop_rests(name(0, stop_id(0, 2)), -2.0, 95.0, 0),
-            ],
-            ..BOUGHT
-        }],
+        &[
+            BOUGHT,
+            // What replaces a stop or a target keeps its id and has the time of its own row, so the
+            // names of the first exits of an order with id 0 are taken in this step.
+            Step {
+                rows: &[
+                    Row::Replace(STOP, closing_stop(-2.0, 96.0)),
+                    Row::Replace(TARGET, closing_limit(-2.0, 106.0)),
+                    Row::Place(0, with_exits(market(1.0), Some(90.0), Some(110.0))),
+                ],
+                fills: &[fill(name(1, 0), 1.0, 100.0)],
+                ended: &[(STOP, REPLACED), (TARGET, REPLACED)],
+                resting: &[
+                    stop_rests(MOVED_STOP, -2.0, 96.0, 0),
+                    target_rests(MOVED_TARGET, -2.0, 106.0, 0),
+                    stop_rests(name(1, stop_id(0, 2)), -1.0, 90.0, 1),
+                    target_rests(name(1, target_id(0, 2)), -1.0, 110.0, 1),
+                ],
+                position: 3.0,
+                ..NOTHING
+            },
+        ],
     ),
     case(
         "a cancel names an exit by its own id",

@@ -161,10 +161,12 @@ These rules say which word an order gets if more than one is true:
 - An order whose time is over ends as `expired`, whatever else happens in that bar, unless a row
   replaces it. A new one says so in its first row. Only a replacement whose time is over is refused,
   as `late`, since the old order stays.
+- The time of an order for one bar is over once everything in that bar has traded. What ends it
+  before that counts, whichever row came first.
 - Of the others, the first of `partner-filled`, `flat` and `nothing-free` counts.
-- `flat` is only for an order that rested. If one bar sells everything and another closing order has
-  no row yet, that one is refused as `nothing-free`. A stop or a target that the broker makes rests
-  from the start, since no row asks for it.
+- `flat` is only for an order that rested, as far as the broker has said. If one bar sells
+  everything and another closing order has no row yet, that one is refused as `nothing-free`. A stop
+  or a target that the broker makes rests from the start, since no row asks for it.
 
 `terms` has one row, which is replaced when something changes. The broker is the one that knows: a
 paper broker from its settings and its market, a live one from the exchange. A ticket shows the fee

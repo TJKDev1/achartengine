@@ -127,6 +127,9 @@ impl Account {
 
     /// Trades the working orders in the bar at `time`, which traded at `bar`, and writes a row for
     /// each that fills, ends, or rests with no row about it yet.
+    ///
+    /// A closing order for one bar that didn't fill there ends once everything else has traded,
+    /// since another order's fill can end it before the bar is over.
     pub(super) fn trade_bar(&mut self, time: Timestamp, bar: BarPrices, news: &mut News) {
         // Most orders rest on as they were. No other order's fill changes that, since what becomes
         // of an order doesn't depend on its size.
@@ -139,6 +142,7 @@ impl Account {
         // bar can't tell whether the price was at the target before that, so the target doesn't
         // fill.
         let mut reached = Vec::new();
+        let mut unfilled = Vec::new();
         for &seq in &self.trading {
             // Another order's fill may have ended or cut it.
             let Some(order) = self.book.order(seq) else {
@@ -155,6 +159,7 @@ impl Account {
                         self.book.fill(seq, Trade { quantity, price }, time, news);
                     }
                 }
+                Outcome::Ended if order.closes && !order.is_over(time) => unfilled.push(seq),
                 Outcome::Ended => {
                     self.book.end(seq, Reason::Expired, time, news);
                 }
@@ -165,6 +170,9 @@ impl Account {
                     self.book.rest(seq, stop_reached, time, news);
                 }
             }
+        }
+        for seq in unfilled {
+            self.book.end(seq, Reason::Expired, time, news);
         }
     }
 
