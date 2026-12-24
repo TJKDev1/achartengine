@@ -1028,6 +1028,31 @@ fn the_dock_takes_a_third_of_a_narrow_window() {
 }
 
 #[test]
+fn alternate_shows_a_chart_alone_that_isnt_active() {
+    /// The chart shown alone while `active` is the active one, or `None` for the whole layout.
+    fn alone(shells: &mut Shells, active: u64) -> Option<ChartId> {
+        let view = WindowView {
+            active: Some(ChartId(active)),
+            ..window(0)
+        };
+        let ShellResponse::Viewed(viewed) = shells.both(&ShellRequest::View(view)) else {
+            panic!("a View is answered with the items");
+        };
+        let charts = viewed.items.iter().find_map(|item| match item {
+            Item::Charts { chart, .. } => Some(*chart),
+            Item::Drawing { .. } | Item::Panel { .. } => None,
+        });
+        charts.expect("the charts")
+    }
+    let mut shells = shells();
+    shells.start(None);
+    assert_eq!(alone(&mut shells, 1), None);
+    assert_eq!(shells.command("alternate"), ShellResponse::Done);
+    assert_eq!(alone(&mut shells, 1), Some(ChartId(2)));
+    assert_eq!(alone(&mut shells, 2), Some(ChartId(1)));
+}
+
+#[test]
 fn hide_panels_and_call_on_wheel_faults() {
     let mut shells = shells();
     shells.start(None);
