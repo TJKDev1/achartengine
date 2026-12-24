@@ -5,6 +5,7 @@ use achart_core::NodeId;
 use alloc::collections::BTreeMap;
 use alloc::rc::Rc;
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
@@ -26,25 +27,34 @@ pub(crate) struct Waiting {
     pub(crate) done: Completion<bool>,
 }
 
-/// The claims one instance of a plugin made and waits for. Its clones share them, so it also tells
-/// the instance from the one it took the place of.
+/// The claims one instance of a plugin made and waits for. Its clones share them.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct ClaimQueue(Rc<RefCell<Vec<Waiting>>>);
+pub(crate) struct ClaimQueue {
+    waiting: Rc<RefCell<Vec<Waiting>>>,
+    instance: Instance,
+}
+
+/// Tells an instance from the one it took the place of. An [`Arc`], so that an app can move its
+/// claims to another thread.
+#[derive(Clone, Debug, Default)]
+struct Instance(Arc<()>);
+
+impl PartialEq for Instance {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
 
 impl ClaimQueue {
     pub(crate) fn push(&self, claim: Waiting) {
-        self.0.borrow_mut().push(claim);
+        self.waiting.borrow_mut().push(claim);
     }
 
     /// Removes and returns the claims whose answers the node still wants.
     fn take(&self) -> Vec<Waiting> {
-        let mut waiting = self.0.take();
+        let mut waiting = self.waiting.take();
         waiting.retain(|claim| claim.done.is_wanted());
         waiting
-    }
-
-    fn is_of_same_instance(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
     }
 }
 
@@ -65,7 +75,7 @@ struct Held<L> {
     node: NodeId,
     /// The instance that claimed the name last. A node that was built anew has another one until
     /// it claims the name again.
-    by: ClaimQueue,
+    by: Instance,
     #[expect(dead_code, reason = "kept to be dropped with the claim")]
     lock: L,
 }
@@ -105,19 +115,20 @@ impl<L> Claims<L> {
         let mut waiting = Vec::new();
         for (node, link) in nodes {
             let queue = link.claims();
+            let by = &queue.instance;
             for claim in queue.take() {
                 let key = (claim.plugin, claim.name);
                 if let Some(held) = self.held.get_mut(&key).filter(|held| held.node == node) {
-                    held.by = queue.clone();
+                    held.by = by.clone();
                 }
-                waiting.push((node, queue.clone(), key, claim.done));
+                waiting.push((node, by.clone(), key, claim.done));
             }
-            running.insert(node, (queue.clone(), link.has_updated()));
+            running.insert(node, (by.clone(), link.has_updated()));
         }
         self.held.retain(|_, held| {
-            running.get(&held.node).is_some_and(|(queue, has_updated)| {
-                held.by.is_of_same_instance(queue) || !has_updated
-            })
+            running
+                .get(&held.node)
+                .is_some_and(|(by, has_updated)| held.by == *by || !has_updated)
         });
         for (node, by, key, done) in waiting {
             done.finish(self.claim(node, by, key, &mut lock));
@@ -128,7 +139,7 @@ impl<L> Claims<L> {
     fn claim(
         &mut self,
         node: NodeId,
-        by: ClaimQueue,
+        by: Instance,
         key: (String, String),
         lock: &mut impl FnMut(&str, &str) -> Result<Option<L>, HostError>,
     ) -> Result<bool, HostError> {

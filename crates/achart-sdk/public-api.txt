@@ -264,6 +264,7 @@ impl core::marker::Unpin for achart_sdk::host::storage::RangeCache
 impl core::marker::UnsafeUnpin for achart_sdk::host::storage::RangeCache
 impl core::panic::unwind_safe::RefUnwindSafe for achart_sdk::host::storage::RangeCache
 impl core::panic::unwind_safe::UnwindSafe for achart_sdk::host::storage::RangeCache
+pub fn achart_sdk::host::storage::claim(&str) -> core::result::Result<achart_sdk::host::Token<bool>, achart_abi::host_call::HostError>
 pub fn achart_sdk::host::storage::delete(&str) -> core::result::Result<achart_sdk::host::Token<()>, achart_abi::host_call::HostError>
 pub fn achart_sdk::host::storage::get(&str) -> core::result::Result<achart_sdk::host::Token<core::option::Option<alloc::vec::Vec<u8>>>, achart_abi::host_call::HostError>
 pub fn achart_sdk::host::storage::join_ranges(alloc::vec::Vec<(core::ops::range::Range<achart_core::column::Timestamp>, achart_core::dataset::Dataset)>) -> core::result::Result<achart_core::dataset::Dataset, achart_sdk::host::storage::CacheError>
