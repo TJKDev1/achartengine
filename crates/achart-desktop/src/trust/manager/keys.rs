@@ -143,9 +143,9 @@ impl PluginManager {
             // The user can't see what it would do, so this press only shows it.
             return Some(self.focus_on(Some(control), window));
         }
-        let was_asking = self.confirming.is_some();
         let response = self.activate(control);
-        if self.confirming.is_some() && !was_asking {
+        // An answer closes the question, so one that is open now is new.
+        if self.confirming.is_some() {
             self.start_question(window);
         }
         Some(response)

@@ -120,3 +120,36 @@ fn a_row_is_shown_whole_where_nothing_else_fits_with_it() {
         "no further than the column scrolls"
     );
 }
+
+#[test]
+fn a_column_scrolls_no_further_than_its_question_needs() {
+    let theme = Theme::default();
+    let mut panel = Panel::card(&theme, &Halves, WINDOW, 0.0, None);
+    let (tree, ids) = button_row(&[(ControlId(1), "Remove", ButtonKind::Quiet)], true);
+    for index in 0..10 {
+        panel.card_row(None, &tree, &ids);
+        if index == 6 {
+            panel.question(4);
+        }
+    }
+    let (first, last, pad) = (&panel.rows[4], &panel.rows[6], panel.row_pad());
+    let (top, end) = (first.top - pad, last.top + last.laid.height + pad);
+    let room = end - top + 20.0;
+    // From above it, from below it, and in a column that is lower than the question.
+    for (from, height, expected) in [
+        (0.0, room, end - room),
+        (1_000.0, room, top),
+        (0.0, 20.0, top),
+    ] {
+        panel.scroll = from;
+        let scroll = panel.question_scroll(height, 1_000.0).unwrap();
+        assert!((scroll - expected).abs() < 0.01, "{from}: {scroll}");
+    }
+    let far = panel.question_scroll(room, 5.0).unwrap();
+    assert!(
+        (far - 5.0).abs() < 0.01,
+        "no further than the column scrolls"
+    );
+    panel.question = None;
+    assert_eq!(panel.question_scroll(room, 5.0), None);
+}

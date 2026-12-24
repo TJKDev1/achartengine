@@ -56,6 +56,13 @@ fn the_space_that_opened_a_typed_question_isnt_typed_into_it() {
 }
 
 #[test]
+fn enter_does_nothing_with_the_keyboard_on_a_button_that_is_gone() {
+    let mut keys = Keys::new(manager(), TALL);
+    keys.manager.focus = Some(UNDO);
+    assert_eq!(keys.press(NamedKey::Enter), ManagerResponse::default());
+}
+
+#[test]
 fn a_quick_enter_after_cancel_doesnt_ask_for_the_name_again() {
     let mut keys = asking_for_the_name(NamedKey::Enter);
     let _cancel = keys.press(NamedKey::Tab);
