@@ -4,8 +4,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use achart_draw::input::{Input, KeyState, Modifiers, NamedKey};
-use achart_draw::theme::{ColorToken, WeightToken};
-use achart_draw::{Command, Weight};
+use achart_draw::theme::{ColorToken, LengthToken, WeightToken};
+use achart_draw::{Command, Rect, Weight};
 
 use super::{SOURCE, TIMEFRAME, filled, flat, form_panel, outlined, rect, strings};
 use crate::testing::{Message, Panel, fixed, key, key_with, moved, press, release, wheel};
@@ -140,10 +140,9 @@ fn options_stay_in_place_when_the_choice_is_wider() {
 fn an_underline_marks_the_chosen_option_when_the_theme_asks() {
     let mut panel = form_panel();
     assert!(filled(&panel.view().commands, ColorToken::SelectedOptionUnderline).is_empty());
-    panel.lengths.set_length(
-        achart_draw::theme::LengthToken::SelectedOptionUnderlineWidth,
-        2.0,
-    );
+    panel
+        .lengths
+        .set_length(LengthToken::SelectedOptionUnderlineWidth, 2.0);
     // Under the label "1m", from 8 to 20, just below its line.
     let underline = filled(&panel.view().commands, ColorToken::SelectedOptionUnderline);
     assert_eq!(underline, [rect(8.0, 76.0 + 16.0, 12.0, 2.0)]);
@@ -156,9 +155,10 @@ fn a_dropdown_opens_its_options_as_the_popover_and_a_press_picks_one() {
     let opened = panel.input(&press(5.0, 110.0));
     assert!(opened.used && opened.redraw, "opened");
     let popover = panel.view().popover.map(|popover| popover.rect);
-    // Under the dropdown, as wide as it, four options of 20 with 4 around them.
-    assert_eq!(popover, Some(rect(0.0, 124.0, 58.0, 88.0)));
-    panel.input(&moved(5.0, 150.0));
+    // 6 under the dropdown: four options of 20 with 4 around them. The widest is 30, with 8 on
+    // either side of it and a tick's 16 and 8 before it.
+    assert_eq!(popover, Some(rect(0.0, 130.0, 78.0, 88.0)));
+    panel.input(&moved(5.0, 156.0));
     let frame = panel.view();
     let commands = frame
         .popover
@@ -166,16 +166,16 @@ fn a_dropdown_opens_its_options_as_the_popover_and_a_press_picks_one() {
         .unwrap_or_default();
     assert_eq!(
         filled(&commands, ColorToken::Hover),
-        [rect(4.0, 148.0, 50.0, 20.0)],
+        [rect(4.0, 154.0, 70.0, 20.0)],
         "highlighted"
     );
     assert_eq!(
         filled(&commands, ColorToken::SelectedRow),
-        [rect(4.0, 128.0, 50.0, 20.0)],
+        [rect(4.0, 134.0, 70.0, 20.0)],
         "chosen"
     );
     assert_eq!(
-        panel.inputs(&[press(5.0, 170.0)]),
+        panel.inputs(&[press(5.0, 176.0)]),
         [Message::Selected(2)],
         "the third"
     );
@@ -188,15 +188,15 @@ fn the_space_around_a_dropdowns_options_is_on_the_list_but_on_no_option() {
     let mut panel = form_panel();
     panel.area.height = 260.0;
     panel.input(&press(5.0, 110.0));
-    // The list is 58 by 88 from (0, 124), and the options lie 4 inside it.
-    panel.input(&moved(30.0, 170.0));
+    // The list is 78 by 88 from (0, 130), and the options lie 4 inside it.
+    panel.input(&moved(30.0, 176.0));
     let highlighted = |panel: &mut Panel<super::Form>| {
         let popover = panel.view().popover.expect("still open");
         filled(&popover.commands, ColorToken::Hover)
     };
-    let third = [rect(4.0, 168.0, 50.0, 20.0)];
+    let third = [rect(4.0, 174.0, 70.0, 20.0)];
     assert_eq!(highlighted(&mut panel), third);
-    for (x, y) in [(30.0, 126.0), (30.0, 210.0), (2.0, 170.0), (56.0, 170.0)] {
+    for (x, y) in [(30.0, 132.0), (30.0, 216.0), (2.0, 176.0), (76.0, 176.0)] {
         let over = panel.input(&moved(x, y));
         assert!(over.used && !over.redraw, "({x}, {y})");
         assert_eq!(over.cursor, Cursor::Arrow, "({x}, {y})");
@@ -204,15 +204,127 @@ fn the_space_around_a_dropdowns_options_is_on_the_list_but_on_no_option() {
         assert!(pressed.used && pressed.messages.is_empty(), "({x}, {y})");
         assert_eq!(highlighted(&mut panel), third, "({x}, {y})");
     }
-    assert_eq!(panel.input(&moved(30.0, 129.0)).cursor, Cursor::Hand);
+    assert_eq!(panel.input(&moved(30.0, 135.0)).cursor, Cursor::Hand);
     assert_eq!(
-        panel.inputs(&[press(30.0, 207.0)]),
+        panel.inputs(&[press(30.0, 213.0)]),
         [Message::Selected(3)],
         "the last pixel row of the last option"
     );
     panel.input(&press(5.0, 110.0));
-    panel.input(&press(30.0, 213.0));
+    panel.input(&press(30.0, 219.0));
     assert_eq!(panel.view().popover, None, "below the list");
+}
+
+#[test]
+fn the_gap_between_a_control_and_its_list_is_on_neither() {
+    let mut panel = form_panel();
+    panel.area.height = 260.0;
+    panel.input(&press(5.0, 110.0));
+    // The dropdown ends at 124 and its list starts at 130.
+    for y in [125.0, 127.0, 129.0] {
+        panel.input(&moved(5.0, y));
+        assert!(panel.view().popover.is_some(), "crossed at {y}");
+    }
+    assert_eq!(panel.input(&moved(5.0, 156.0)).cursor, Cursor::Hand);
+    let pressed = panel.input(&press(5.0, 127.0));
+    assert!(pressed.messages.is_empty(), "it picks nothing");
+    assert_eq!(panel.view().popover, None, "a press there closes the list");
+}
+
+#[test]
+fn a_list_wider_than_its_field_stays_in_the_room() {
+    let mut panel = fixed(|| {
+        Widget::row(vec![
+            Widget::Fill,
+            Widget::dropdown(Key(1), "Source", strings(&["close"]), 0, Message::Chose),
+        ])
+    });
+    // The field is 58 wide and its list 78, so the list goes from the field's right edge.
+    panel.area.width = 200.0;
+    panel.input(&press(190.0, 5.0));
+    let list = |panel: &mut Panel<()>| panel.view().popover.map(|popover| popover.rect);
+    assert_eq!(list(&mut panel), Some(rect(122.0, 26.0, 78.0, 28.0)));
+    panel.area.width = 70.0;
+    assert_eq!(list(&mut panel), Some(rect(0.0, 26.0, 70.0, 28.0)));
+}
+
+/// Where the pieces of an open list's shadow are drawn.
+fn shadow_pieces(commands: &[Command]) -> Vec<Rect> {
+    commands
+        .iter()
+        .map_while(|command| match command {
+            Command::Clip { rect, commands, .. }
+                if matches!(commands[..], [Command::Shadow { .. }]) =>
+            {
+                Some(*rect)
+            }
+            Command::Clip { .. }
+            | Command::FillRects { .. }
+            | Command::FillTriangles { .. }
+            | Command::Segments { .. }
+            | Command::Polyline { .. }
+            | Command::StrokeRects { .. }
+            | Command::Shadow { .. }
+            | Command::Text { .. } => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_lists_shadow_leaves_out_its_control_and_the_ring_round_it() {
+    let mut panel = fixed(|| {
+        Widget::column(vec![
+            Widget::text("Source"),
+            Widget::dropdown(Key(1), "Source", strings(&["a", "b"]), 0, Message::Chose),
+        ])
+    });
+    panel.lengths.set_length(LengthToken::FocusWidth, 2.0);
+    panel.lengths.set_length(LengthToken::SmallRadius, 4.0);
+    // The dropdown is 34 by 20 at (2, 22), inside the room for the ring.
+    panel.input(&press(5.0, 30.0));
+    for above in [false, true] {
+        let room = if above {
+            rect(0.0, -100.0, 300.0, 150.0)
+        } else {
+            rect(0.0, 0.0, 300.0, 200.0)
+        };
+        panel.ui.set_popover_bounds(Some(room));
+        let popover = panel.view().popover.expect("open");
+        let y = if above { -32.0 } else { 48.0 };
+        assert_eq!(popover.rect, rect(2.0, y, 54.0, 48.0));
+        let pieces = shadow_pieces(&popover.commands);
+        // The shadow lies up to its offset and blur, 44, from the list.
+        let far = popover.rect;
+        for x in -60_i16..160 {
+            for y in -100_i16..160 {
+                let (x, y) = (f32::from(x) + 0.5, f32::from(y) + 0.5);
+                let within =
+                    |x0: f32, y0: f32, x1: f32, y1: f32| x > x0 && x < x1 && y > y0 && y < y1;
+                let reached = within(
+                    far.x - 44.0,
+                    far.y - 44.0,
+                    far.x + far.width + 44.0,
+                    far.y + far.height + 44.0,
+                );
+                // The control and its ring, less two pixels at each corner.
+                let left_out = within(2.0, 20.0, 36.0, 44.0) || within(0.0, 22.0, 38.0, 42.0);
+                let drawn = pieces
+                    .iter()
+                    .filter(|r| within(r.x, r.y, r.x + r.width, r.y + r.height))
+                    .count();
+                assert_eq!(drawn, usize::from(reached && !left_out), "({x}, {y})");
+            }
+        }
+    }
+    panel.ui.set_popover_bounds(None);
+    panel.lengths.set_length(LengthToken::SmallRadius, 0.0);
+    let popover = panel.view().popover.expect("open");
+    let square = shadow_pieces(&popover.commands);
+    assert_eq!(
+        square[1],
+        rect(-42.0, 20.0, 42.0, 24.0),
+        "one row beside it"
+    );
 }
 
 #[test]
@@ -225,13 +337,18 @@ fn a_dropdowns_options_are_cut_at_the_padding_of_their_rows() {
     panel.area.width = 60.0;
     panel.input(&press(5.0, 5.0));
     let popover = panel.view().popover.expect("open");
-    assert_eq!(popover.rect, rect(0.0, 20.0, 60.0, 48.0));
+    assert_eq!(popover.rect, rect(0.0, 26.0, 60.0, 48.0));
     let clips: Vec<_> = popover
         .commands
         .iter()
         .filter_map(|command| match command {
-            Command::Clip { rect, .. } => Some(*rect),
-            Command::FillRects { .. }
+            Command::Clip { rect, commands, .. }
+                if matches!(commands[..], [Command::Text { .. }]) =>
+            {
+                Some(*rect)
+            }
+            Command::Clip { .. }
+            | Command::FillRects { .. }
             | Command::FillTriangles { .. }
             | Command::Segments { .. }
             | Command::Polyline { .. }
@@ -242,7 +359,7 @@ fn a_dropdowns_options_are_cut_at_the_padding_of_their_rows() {
         .collect();
     assert_eq!(
         clips,
-        [rect(12.0, 24.0, 36.0, 20.0), rect(12.0, 44.0, 36.0, 20.0)]
+        [rect(36.0, 30.0, 12.0, 20.0), rect(36.0, 50.0, 12.0, 20.0)]
     );
 }
 
@@ -304,7 +421,7 @@ fn a_dropdown_with_no_room_above_or_below_opens_below() {
     let popover = panel.view().popover.map(|popover| popover.rect);
     assert_eq!(
         popover.map(|r| r.y),
-        Some(40.0),
+        Some(46.0),
         "below, past the panel's bottom"
     );
 }
@@ -335,25 +452,32 @@ fn the_popover_shows_only_while_the_panel_has_focus_and_flips_above_near_the_bot
     assert_eq!(panel.view().popover, None, "hidden without focus");
     panel.area.focused = true;
     panel.area.height = 150.0;
-    // 124 + 88 is past 150, and 104 - 88 is still inside the panel.
+    // 130 + 88 is past 150, and 98 - 88 is still inside the panel.
     assert_eq!(
         panel.view().popover.map(|popover| popover.rect),
-        Some(rect(0.0, 16.0, 58.0, 88.0))
+        Some(rect(0.0, 10.0, 78.0, 88.0))
     );
+    for (top, y) in [(10.0, 10.0), (11.0, 130.0)] {
+        let room = rect(0.0, top, 300.0, 150.0 - top);
+        panel.ui.set_popover_bounds(Some(room));
+        let list = panel.view().popover.map(|popover| popover.rect);
+        assert_eq!(list, Some(rect(0.0, y, 78.0, 88.0)), "a room from {top}");
+    }
+    panel.ui.set_popover_bounds(None);
     let picked = panel.inputs(&[press(5.0, 50.0)]);
     assert_eq!(picked, [Message::Selected(1)], "picked from above");
     panel.input(&press(5.0, 110.0));
-    panel.area.height = 212.0;
+    panel.area.height = 218.0;
     let rect_at = |panel: &mut Panel<super::Form>| panel.view().popover.map(|popover| popover.rect);
     assert_eq!(
         rect_at(&mut panel),
-        Some(rect(0.0, 124.0, 58.0, 88.0)),
+        Some(rect(0.0, 130.0, 78.0, 88.0)),
         "fits exactly below"
     );
-    panel.area.height = 211.0;
+    panel.area.height = 217.0;
     assert_eq!(
         rect_at(&mut panel).map(|r| r.y),
-        Some(16.0),
+        Some(10.0),
         "a pixel short: above"
     );
 }
@@ -522,9 +646,7 @@ fn focus_scrolls_a_scroll_area_to_show_the_focused_widget() {
 #[test]
 fn a_scroll_area_keeps_room_for_the_focus_ring() {
     let mut panel = fixed(buttons_in_a_scroll_area);
-    panel
-        .lengths
-        .set_length(achart_draw::theme::LengthToken::FocusWidth, 2.0);
+    panel.lengths.set_length(LengthToken::FocusWidth, 2.0);
     let first = outlined(&panel.view().commands, ColorToken::Border)
         .first()
         .copied();

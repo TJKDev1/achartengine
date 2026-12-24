@@ -235,21 +235,83 @@ pub(crate) fn whole(value: f32) -> f32 {
 }
 
 /// What lies under a panel that floats in `rect`, such as a card or a menu: its shadow, its surface
-/// and its edge (ADR 0103).
-pub(crate) fn raised_ground(ctx: Ctx<'_>, rect: Rect) -> Vec<Command> {
+/// and its edge (ADR 0103). The shadow leaves out `opener`, the control the panel opened from, with
+/// the width of the focus ring round it. In a shadow it would look disabled.
+pub(crate) fn raised_ground(ctx: Ctx<'_>, rect: Rect, opener: Option<(Rect, f32)>) -> Vec<Command> {
     let round = (LengthToken::LargeRadius, Corners::All);
     let edge = (ColorToken::Divider, LengthToken::ThinLineWidth);
-    vec![
-        Command::Shadow {
-            rect,
-            radius: Length::Token(LengthToken::LargeRadius),
-            color: ColorToken::Shadow.into(),
-            offset: Length::Token(LengthToken::ShadowOffset),
-            blur: Length::Token(LengthToken::ShadowBlur),
-        },
-        rounded_fill(ctx, Paint::Surface(0), rect, round),
-        rounded_outline(ctx, edge, rect, round),
-    ]
+    let mut out = match opener {
+        Some(opener) => shadow_around(ctx, rect, opener),
+        None => vec![raised_shadow(rect)],
+    };
+    out.push(rounded_fill(ctx, Paint::Surface(0), rect, round));
+    out.push(rounded_outline(ctx, edge, rect, round));
+    out
+}
+
+/// The shadow of a panel that floats in `rect`.
+#[inline(never)]
+fn raised_shadow(rect: Rect) -> Command {
+    Command::Shadow {
+        rect,
+        radius: Length::Token(LengthToken::LargeRadius),
+        color: ColorToken::Shadow.into(),
+        offset: Length::Token(LengthToken::ShadowOffset),
+        blur: Length::Token(LengthToken::ShadowBlur),
+    }
+}
+
+/// How far a panel's shadow reaches past it at most: by its offset and its blur.
+pub(crate) fn shadow_reach(ctx: Ctx<'_>) -> f32 {
+    ctx.length(LengthToken::ShadowOffset) + ctx.length(LengthToken::ShadowBlur)
+}
+
+/// The shadow of a panel that floats in `rect`, but not on `control` and the `ring` round it.
+///
+/// Clips are rectangles, so the shadow is drawn once in each of the pieces around the control. A
+/// step in each corner follows the control's round ones to within about a pixel.
+fn shadow_around(ctx: Ctx<'_>, rect: Rect, (control, ring): (Rect, f32)) -> Vec<Command> {
+    let far = inset(rect, -shadow_reach(ctx));
+    let hole = inset(on_whole_pixels(control, Corners::All), -ring);
+    let step = if ctx.length(LengthToken::SmallRadius) > 0.0 {
+        1.0 + whole(ring / 2.0)
+    } else {
+        0.0
+    };
+    let (right, bottom) = (hole.x + hole.width, hole.y + hole.height);
+    let (far_right, far_bottom) = (far.x + far.width, far.y + far.height);
+    let mut out = Vec::new();
+    let mut top = far.y;
+    // Each row's bottom, and the left and right ends of what it leaves out.
+    for (row_bottom, from, to) in [
+        (hole.y, far_right, far_right),
+        (hole.y + step, hole.x + step, right - step),
+        (bottom - step, hole.x, right),
+        (bottom, hole.x + step, right - step),
+        (far_bottom, far_right, far_right),
+    ] {
+        let height = row_bottom.min(far_bottom) - top;
+        if height <= 0.0 {
+            continue;
+        }
+        for (x, end) in [(far.x, from), (to, far_right)] {
+            if end <= x {
+                continue;
+            }
+            out.push(Command::Clip {
+                offset: Point::new(0.0, 0.0),
+                rect: Rect {
+                    x,
+                    y: top,
+                    width: end - x,
+                    height,
+                },
+                commands: vec![raised_shadow(rect)],
+            });
+        }
+        top = row_bottom;
+    }
+    out
 }
 
 /// `rect` with each edge moved in by `by`, or out when it's negative.

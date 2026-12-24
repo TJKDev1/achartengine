@@ -427,6 +427,7 @@ pub struct achart_ui::Card
 impl achart_ui::Card
 pub fn achart_ui::Card::input<M: core::clone::Clone>(&mut self, &achart_ui::Widget<'_, M>, &achart_draw::input::Input, &achart_draw::theme::lengths::Lengths, &dyn achart_draw::text::Measure) -> achart_ui::CardResponse<M>
 pub fn achart_ui::Card::new() -> Self
+pub const fn achart_ui::Card::set_view_step(&mut self, u8)
 pub fn achart_ui::Card::text<M: core::clone::Clone>(&mut self, &achart_ui::Widget<'_, M>, &achart_draw::input::TextEvent, &achart_draw::theme::lengths::Lengths, &dyn achart_draw::text::Measure) -> achart_ui::Response<M>
 pub const fn achart_ui::Card::ui(&self) -> &achart_ui::Ui
 pub const fn achart_ui::Card::ui_mut(&mut self) -> &mut achart_ui::Ui
@@ -639,7 +640,8 @@ impl<'a, T, M> !core::panic::unwind_safe::RefUnwindSafe for achart_ui::Handler<'
 impl<'a, T, M> !core::panic::unwind_safe::UnwindSafe for achart_ui::Handler<'a, T, M>
 pub struct achart_ui::Icon(_)
 impl achart_ui::Icon
-pub const achart_ui::Icon::ALL: [Self; 31]
+pub const achart_ui::Icon::ALL: [Self; 34]
+pub const achart_ui::Icon::BACK: Self
 pub const achart_ui::Icon::BRUSH: Self
 pub const achart_ui::Icon::CANDLES: Self
 pub const achart_ui::Icon::CHAT: Self
@@ -660,6 +662,7 @@ pub const achart_ui::Icon::PANE: Self
 pub const achart_ui::Icon::PIN: Self
 pub const achart_ui::Icon::PLUS: Self
 pub const achart_ui::Icon::RECTANGLE: Self
+pub const achart_ui::Icon::RESET: Self
 pub const achart_ui::Icon::RULER: Self
 pub const achart_ui::Icon::RUN: Self
 pub const achart_ui::Icon::SEARCH: Self
@@ -669,6 +672,7 @@ pub const achart_ui::Icon::STAR: Self
 pub const achart_ui::Icon::SUN: Self
 pub const achart_ui::Icon::SYMBOL: Self
 pub const achart_ui::Icon::TEXT: Self
+pub const achart_ui::Icon::TICK: Self
 pub const achart_ui::Icon::TREND_LINE: Self
 pub const achart_ui::Icon::WARNING: Self
 pub fn achart_ui::Icon::from_name(&str) -> core::option::Option<Self>

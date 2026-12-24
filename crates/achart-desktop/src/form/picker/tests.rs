@@ -512,14 +512,7 @@ fn a_picker_in_a_page_opens_inside_the_form() {
         let frame = screen.draw_in(&context, &app.theme, area, measure());
         let tree = semantic_in(&screen, &context, &app.theme, drawn(area));
         let field = find(&tree, control("colour").0).expect("drawn").rect;
-        let card = frame.commands.iter().find_map(|command| {
-            if let Command::Shadow { rect, .. } = command {
-                Some(*rect)
-            } else {
-                None
-            }
-        });
-        (field, card.expect("an open picker"))
+        (field, card_rect(&frame.commands))
     };
     let (field, card) = open_at(area);
     assert!(card.y + card.height < field.y, "above {field:?}: {card:?}");
@@ -529,6 +522,17 @@ fn a_picker_in_a_page_opens_inside_the_form() {
         ..PAGE
     });
     assert!(card.y > field.y + field.height, "below {field:?}: {card:?}");
+}
+
+/// Where the picker that `commands` draw is, which its shadow says.
+fn card_rect(commands: &[Command]) -> Rect {
+    let shadow = leaves(commands).into_iter().find_map(|command| {
+        let Command::Shadow { rect, .. } = command else {
+            return None;
+        };
+        Some(*rect)
+    });
+    shadow.expect("an open picker")
 }
 
 #[test]
@@ -568,9 +572,7 @@ fn an_app_opens_a_picker_beside_a_colour_of_its_own() {
     let mut picker = ColourPicker::new(COLOURS);
     let frame = picker.view(COLOURS, &theme, place, measure());
     assert_eq!(frame.text_area, None, "a colour has focus first");
-    let Some(Command::Shadow { rect, .. }) = frame.commands.first() else {
-        panic!("the card: {:?}", frame.commands);
-    };
+    let rect = card_rect(&frame.commands);
     assert!((rect.x - 500.0).abs() < 0.01 && rect.y > 68.0, "{rect:?}");
     let press = |named| {
         Input::Key(KeyEvent {

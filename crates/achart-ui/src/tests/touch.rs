@@ -640,13 +640,13 @@ fn dropdown_popover_picks_on_touch_and_closes_when_scroll_drags() {
     assert_eq!(panel.ui.focus(), Some(SOURCE));
     assert_eq!(
         panel.view().popover.map(|p| p.rect),
-        Some(rect(0.0, 52.0, 58.0, 88.0))
+        Some(rect(0.0, 58.0, 78.0, 88.0))
     );
 
     // Touching an option inside the popover (which overlaps the scroll area) picks it directly.
     let picked = panel.inputs(&[
-        touch(TouchPhase::Started, 3, 10.0, 80.0),
-        touch(TouchPhase::Ended, 3, 10.0, 80.0),
+        touch(TouchPhase::Started, 3, 10.0, 86.0),
+        touch(TouchPhase::Ended, 3, 10.0, 86.0),
     ]);
     assert_eq!(picked, [Message::Selected(1)]);
     assert_eq!(panel.view().popover, None);

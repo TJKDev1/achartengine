@@ -87,8 +87,7 @@ impl Walk<'_, '_> {
         let Widget::Dropdown(choices) = laid.widget else {
             return None;
         };
-        let count = choices.options.len();
-        let rect = popover_rect(self.ctx, laid.rect, count, self.bounds);
+        let rect = popover_rect(self.ctx, laid.rect, choices, self.bounds);
         let menu_id = id.child(u64::MAX);
         let mut menu = Node::new(menu_id.0, Role::Menu, choices.label.as_ref(), rect);
         let row = self.ctx.line_box();

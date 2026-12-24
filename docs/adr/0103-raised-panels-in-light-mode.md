@@ -105,7 +105,9 @@ replaces `Theme::raised_step`, and `color.palette-surface` is `{color.surface-2}
 table under Decision describes light mode only.
 
 A list opened from a floating panel has the panel's own fill, in dark mode as in light mode. Its
-shadow and its edge set it apart.
+shadow and its edge set it apart. The same goes for a `Card`, such as the colour picker over the
+settings panel. A card raises itself to step 2 from the step its view is drawn on, which
+`Card::set_view_step` says, so one that opens from a docked panel isn't a step higher.
 
 ## Amendment: the lists of dropdowns and menus (#989)
 
@@ -113,6 +115,17 @@ The open list of a `Dropdown` or a `Menu` has the same look: corners of `radius.
 and an edge in `color.divider`. `space.small` separates its edge from its rows, so no row reaches a
 round corner, and the hover and the selected row are filled with corners of `radius.small`. A press on
 that space does nothing: it neither picks a row nor closes the list.
+
+A list or a card opens `space.small` and a half, 6 px, from its control, so it doesn't cover the
+control's focus ring. That gap belongs to neither: the pointer crosses it without closing the list,
+and a press in it is a press outside. The shadow reaches further than the gap, 20 px above a panel
+and 44 below it, and would make the control look disabled. So it leaves out the control and its
+focus ring. A draw list can only clip to rectangles, so the shadow is drawn in the pieces around the
+control.
+
+The chosen option of a `Dropdown` has a tick, in a column that every row keeps, since the selected
+fill and the hover are close in many themes. The list is wider than its field when an option needs
+it. The rows of a `Menu` are commands, none of which is chosen, so they have no such column.
 
 `Popover::rect` is the list without its shadow. A host that clips a popover has to leave room for
 the shadow, and it still decides by `rect` whether a press is on the list.

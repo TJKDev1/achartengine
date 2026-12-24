@@ -97,6 +97,13 @@ impl Look {
         self.focus == Some(key)
     }
 
+    /// What the shadow of the popover open from the control with `key` in `rect` leaves out: the
+    /// control and, while it has focus, the ring round it.
+    fn opener(&self, ctx: Ctx<'_>, key: Key, rect: Rect) -> (Rect, f32) {
+        let ring = if self.focused(key) { ctx.ring() } else { 0.0 };
+        (rect, ring)
+    }
+
     fn hovered(&self, key: Key) -> Option<Spot> {
         self.hover
             .filter(|hover| hover.key == key)
@@ -147,10 +154,11 @@ fn dropdown_popover<M>(
     if choices.options.is_empty() {
         return None;
     }
-    let rect = popover_rect(ctx, dropdown.rect, choices.options.len(), room);
+    let rect = popover_rect(ctx, dropdown.rect, choices, room);
     let rows = popover_rows(ctx, rect);
     let row = ctx.line_box();
-    let mut out = raised_ground(ctx, rect);
+    let opener = look.opener(ctx, choices.key, dropdown.rect);
+    let mut out = raised_ground(ctx, rect, Some(opener));
     let mut painter = Painter {
         ctx,
         look,
@@ -174,8 +182,12 @@ fn dropdown_popover<M>(
             (look.roles.text, WeightToken::Text)
         };
         let pad = ctx.pad_x();
-        let room = (option_rect.width - 2.0 * pad).max(0.0);
-        painter.clipped_label(option, option_rect, (pad, room), (color, weight));
+        if selected {
+            painter.icon(Icon::TICK, option_rect, pad, color);
+        }
+        let left = pad + tick_column(ctx);
+        let room = (option_rect.width - left - pad).max(0.0);
+        painter.clipped_label(option, option_rect, (left, room), (color, weight));
     }
     Some(Popover {
         rect,
@@ -196,7 +208,11 @@ fn menu_popover<M>(
     };
     let rect = menu_popover_rect(ctx, menu, laid.rect, anchor, room)?;
     let rows = popover_rows(ctx, rect);
-    let mut out = raised_ground(ctx, rect);
+    let opener = match anchor {
+        MenuAnchor::Widget => Some(look.opener(ctx, menu.key, laid.rect)),
+        MenuAnchor::Point(_) => None,
+    };
+    let mut out = raised_ground(ctx, rect, opener);
     let mut painter = Painter {
         ctx,
         look,
@@ -225,6 +241,18 @@ fn menu_popover<M>(
         rect,
         commands: out,
     })
+}
+
+/// The space between a control and what opens from it, a popover's list or a card. The control's
+/// focus ring lies in it.
+pub(crate) fn popover_gap(ctx: Ctx<'_>) -> f32 {
+    1.5 * ctx.space(Gap::Small).max(0.0)
+}
+
+/// The width of the column before a dropdown's options, which holds the chosen one's tick, with the
+/// space after it.
+fn tick_column(ctx: Ctx<'_>) -> f32 {
+    ctx.icon_side() + ctx.space(Gap::Medium)
 }
 
 /// The space between the edge of a popover's list and its rows.
@@ -278,7 +306,8 @@ pub(crate) fn menu_popover_rect<M>(
         }
     }
     let width = natural_width.min(finite_non_neg(room.width));
-    let (x, y) = menu_popover_origin(anchor, anchor_rect, (width, height), room);
+    let origin = (anchor, anchor_rect);
+    let (x, y) = menu_popover_origin(origin, (width, height), room, popover_gap(ctx));
     Some(Rect {
         x,
         y,
@@ -288,10 +317,10 @@ pub(crate) fn menu_popover_rect<M>(
 }
 
 fn menu_popover_origin(
-    anchor: MenuAnchor,
-    anchor_rect: Rect,
+    (anchor, anchor_rect): (MenuAnchor, Rect),
     (width, height): (f32, f32),
     room: Rect,
+    gap: f32,
 ) -> (f32, f32) {
     let across = (room.x, room.x + finite_non_neg(room.width));
     let down = (room.y, room.y + finite_non_neg(room.height));
@@ -303,7 +332,10 @@ fn menu_popover_origin(
                 across,
             ),
             place_axis(
-                (anchor_rect.y + anchor_rect.height, anchor_rect.y - height),
+                (
+                    anchor_rect.y + anchor_rect.height + gap,
+                    anchor_rect.y - gap - height,
+                ),
                 height,
                 down,
             ),
@@ -343,22 +375,43 @@ fn finite_non_neg(value: f32) -> f32 {
     }
 }
 
-/// Where a dropdown at `field` shows `count` options: below it, or above it when they don't
-/// fit below in `room` and do fit above.
-pub(crate) fn popover_rect(ctx: Ctx<'_>, field: Rect, count: usize, room: Rect) -> Rect {
-    let total = ctx.line_box() * float(count) + 2.0 * popover_pad(ctx);
-    let below = field.y + field.height;
-    let fits_above = field.y - total >= room.y;
-    let y = if below + total > room.y + room.height && fits_above {
-        field.y - total
+/// Where a dropdown at `field` shows its options: a gap below it, or above it when they don't fit
+/// below in `room` and do fit above. The list is as wide as the field, or wider if an option with
+/// its tick needs more.
+pub(crate) fn popover_rect<M>(
+    ctx: Ctx<'_>,
+    field: Rect,
+    choices: &Choices<'_, M>,
+    room: Rect,
+) -> Rect {
+    let around = 2.0 * popover_pad(ctx);
+    let height = ctx.line_box() * float(choices.options.len()) + around;
+    let gap = popover_gap(ctx);
+    let below = field.y + field.height + gap;
+    let above = field.y - gap - height;
+    let y = if below + height > room.y + room.height && above >= room.y {
+        above
     } else {
         below
     };
+    // In the chosen option's weight, so the list keeps its width whichever is chosen.
+    let widest = choices
+        .options
+        .iter()
+        .map(|option| {
+            ctx.measure_run(option, LengthToken::TextMd, WeightToken::Selected)
+                .advance
+        })
+        .fold(0.0, f32::max);
+    let asked = widest + tick_column(ctx) + 2.0 * ctx.pad_x() + around;
+    let width = asked.min(finite_non_neg(room.width)).max(field.width);
+    let across = (room.x, room.x + finite_non_neg(room.width));
+    let x = place_axis((field.x, field.x + field.width - width), width, across);
     Rect {
-        x: field.x,
+        x,
         y,
-        width: field.width,
-        height: total,
+        width,
+        height,
     }
 }
 

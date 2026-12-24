@@ -8,18 +8,14 @@ use achart_draw::input::{
     TextEvent, TouchEvent, TouchPhase, WheelEvent,
 };
 use achart_draw::text::Measure;
-use achart_draw::theme::{LengthToken, Lengths};
+use achart_draw::theme::{Lengths, Theme};
 use achart_draw::{Command, Point, Rect, raise};
 
-use crate::draw::place_axis;
-use crate::draw::shapes::{inset, raised_ground};
+use crate::draw::shapes::{inset, raised_ground, shadow_reach};
+use crate::draw::{place_axis, popover_gap};
 use crate::layout::{Ctx, wants};
 use crate::ui::{Area, Response, Roles, TextArea, Ui};
 use crate::widget::{Gap, Widget};
-
-/// How many steps of the ladder of surfaces a card lies above its view: from a window's background,
-/// it is on the surface of menus and popovers.
-const STEPS_ABOVE_VIEW: u8 = 2;
 
 /// A card of widgets beside something the user pressed. It takes every event while it is open, so
 /// focus stays inside it, and says when to close it: on Escape or a press outside.
@@ -33,6 +29,8 @@ pub struct Card {
     rect: Option<Rect>,
     /// Where its widgets' top left corner is, in the view's pixels, as x and y.
     origin: (f32, f32),
+    /// The step of the ladder of surfaces its view is drawn on.
+    view_step: u8,
 }
 
 /// Where a [`Card`] opens, in the view's pixels.
@@ -49,7 +47,9 @@ pub struct CardPlace {
 pub struct CardFrame {
     /// Where the card is.
     pub rect: Rect,
-    /// The card with its shadow, on the surface two steps above the view's.
+    /// The card with its shadow, on [`Theme::RAISED_STEP`] once the view's step is added.
+    ///
+    /// [`Theme::RAISED_STEP`]: achart_draw::theme::Theme::RAISED_STEP
     pub commands: Vec<Command>,
     /// The focused text field and its caret.
     pub text_area: Option<TextArea>,
@@ -78,6 +78,13 @@ impl Card {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Sets the step of the ladder of surfaces the view that draws the card is on: 0 for a window's
+    /// background, which a new card starts with, 1 for a docked panel. The card is on the surface
+    /// of everything that floats, whichever view it opens from.
+    pub const fn set_view_step(&mut self, step: u8) {
+        self.view_step = step;
     }
 
     /// The state of the card's widgets, such as which has focus.
@@ -127,7 +134,7 @@ impl Card {
         }
         let measures = crate::measures::Measures::default();
         let ctx = Ctx::with_roles(lengths, measure, &measures, Roles::default());
-        let mut commands = raised_ground(ctx, rect);
+        let mut commands = raised_ground(ctx, rect, Some((anchor, 0.0)));
         commands.push(Command::Clip {
             offset,
             rect: Rect {
@@ -138,15 +145,16 @@ impl Card {
             },
             commands: frame.commands,
         });
-        // Its shadow reaches past the list, by its offset and its blur at most.
-        let reach =
-            lengths.length(LengthToken::ShadowOffset) + lengths.length(LengthToken::ShadowBlur);
+        let reach = shadow_reach(ctx);
         commands.extend(frame.popover.map(|popover| Command::Clip {
             offset,
             rect: inset(popover.rect, -reach),
             commands: popover.commands,
         }));
-        raise(&mut commands, STEPS_ABOVE_VIEW);
+        raise(
+            &mut commands,
+            Theme::RAISED_STEP.saturating_sub(self.view_step),
+        );
         let placed = |rect: Rect| Rect {
             x: rect.x + offset.x,
             y: rect.y + offset.y,
@@ -177,7 +185,7 @@ impl Card {
         let ring = ctx.ring();
         let asked = wants(ctx, content).width + 2.0 * ring;
         let edge = 1.5 * ctx.space(Gap::Medium) - ring;
-        let gap = ctx.space(Gap::Small);
+        let gap = popover_gap(ctx);
         self.ui.measures = measures;
         (asked, gap, edge)
     }

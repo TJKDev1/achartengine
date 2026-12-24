@@ -1587,7 +1587,7 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
             return OnList::Outside;
         };
         let count = choices.options.len();
-        let rect = popover_rect(self.ctx, laid.rect, count, self.ui.popover_room());
+        let rect = popover_rect(self.ctx, laid.rect, choices, self.ui.popover_room());
         let rows = popover_rows(self.ctx, rect);
         if !contains(rect, point) {
             OnList::Outside
