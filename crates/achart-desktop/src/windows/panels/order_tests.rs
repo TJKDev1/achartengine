@@ -974,6 +974,38 @@ fn reload(trade: &mut Trade, plugin: &str, package: &str) {
 }
 
 #[test]
+fn nothing_a_panel_requested_goes_on_in_another_workspace() {
+    let mut trade = Trade::with_a_stop("order-workspace");
+    let (_, panel) = trade.ticket;
+    let saved = trade.desk.app.host.graph().save();
+    // One the broker hasn't got, eight for one panel in all, a question, and one for the app.
+    let request = trade.requests("b");
+    for _ in 1..8 {
+        trade.requests("b");
+    }
+    let question = trade.questions("x");
+    trade.key("b");
+    trade.desk.app.host.run_loaded(&saved).unwrap();
+    let host = &mut trade.desk.app.host;
+    assert!(!host.is_stop_question_open(question));
+    let over = Err(HandOrderError::QuestionOver);
+    assert_eq!(host.remove_asked_stop(question), over);
+    let gone = HandOrderState::NotSent(HandOrderError::BrokerGone);
+    assert_eq!(trade.state(request), Some(gone));
+    assert_eq!(trade.take(), []);
+    trade.step();
+    assert_eq!(trade.heard(), "", "nothing of the old panel's orders");
+    // The eight that waited take no places of the panel that has the id now. Its broker has no
+    // bars here, so it isn't ready.
+    assert_eq!(trade.connect(), Ok(true));
+    assert_eq!(trade.desk.app.host.panel_broker(panel), Some(trade.broker));
+    trade.focus();
+    trade.key("b");
+    let not_ready = PanelOrderOutcome::NotSent(HandOrderError::NotReady);
+    assert_eq!(trade.take_one().outcome, not_ready);
+}
+
+#[test]
 fn another_build_of_the_brokers_plugin_leaves_the_connection() {
     let mut trade = Trade::new("order-broker-reloaded", "paper");
     let (_, panel) = trade.ticket;

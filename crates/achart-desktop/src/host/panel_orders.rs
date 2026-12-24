@@ -183,15 +183,6 @@ impl Asked {
 }
 
 impl PanelRequests {
-    /// Goes on with another graph, whose nodes may have the ids of the old one's.
-    pub(super) fn start_graph(&mut self) {
-        self.arrived.clear();
-        self.followed.clear();
-        self.questions.clear();
-        self.late_questions.clear();
-        self.logged.clear();
-    }
-
     /// The number for another connection.
     fn number_connection(&mut self) -> u64 {
         let number = self.next_connection;
