@@ -100,7 +100,7 @@ impl App {
         if let Walked::Step { app_edits, .. } = &walked {
             let others = self
                 .windows
-                .walked(self.host.graph(), app_edits, |_, _, _| ChartView::new());
+                .walked(&self.host, app_edits, |_, _, _| ChartView::new());
             assert!(others.is_empty(), "every app edit is the windows'");
         }
         walked

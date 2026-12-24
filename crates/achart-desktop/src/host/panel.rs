@@ -17,7 +17,7 @@ use achart_host::{HostServices, LogLevel, Logs, Meter, PanelCallError, PluginErr
 use achart_host_wasmtime::WasmtimePlugin;
 
 use super::{Host, settings_version};
-use crate::DesktopError;
+use crate::{DesktopError, WindowKey};
 use achart_host::manifest::Role;
 
 /// How often the watch ticks while a View runs: a frame at 60 Hz. A View that is still running
@@ -74,6 +74,17 @@ pub(crate) struct HostedPanel {
 }
 
 impl HostedPanel {
+    /// The panel's side of the plugin, for what it requests in the user's name.
+    #[cfg(test)]
+    pub(super) fn plugin_panel(&self) -> &PluginPanel<WasmtimePlugin<HostServices>> {
+        &self.panel
+    }
+
+    /// Ends what the user holds down in the panel.
+    pub(super) fn end_presses(&self) {
+        self.panel.end_presses();
+    }
+
     /// The panel `panel` of a node of the plugin `plugin`, whose link's meter is `meter`.
     pub(super) fn new(
         panel: PluginPanel<WasmtimePlugin<HostServices>>,
@@ -508,7 +519,14 @@ impl Host {
     /// redraw makes the next frame ask for a View, and one with wake wakes the node for the
     /// next step. An error answer, or a failure, counts as an event the panel didn't use, and a
     /// failure asks for a redraw, so the notice shows. `None` if `node` isn't a panel.
+    ///
+    /// The panel can request an order only if the user meant the press of the input handled now for
+    /// the panel's window.
     pub(crate) fn panel_input(&mut self, node: NodeId, event: Event) -> Option<Handled> {
+        let counts = matches!(
+            self.graph.owner(node),
+            Some(Owner::Window(window)) if self.presses.counts_in(WindowKey(window.0))
+        );
         let hosted = self
             .links
             .get_mut(&node)
@@ -524,6 +542,9 @@ impl Host {
             .zip(hosted.themed.as_ref())
             .map(|(m, t)| m.enter(&t.fonts));
         send_data(hosted, self.panel_data.get(&node));
+        if counts {
+            hosted.panel.let_next_input_order();
+        }
         let handled = match hosted.panel.input(event) {
             Ok(handled) => handled,
             Err(error) => Handled {

@@ -1047,15 +1047,13 @@ fn windows_opened_through_the_graph_reopen_and_undo_after_a_save() {
     assert_eq!(opened.history_dropped, None, "the history came back");
     let mut restored = Windows::new(reopened.bus());
     restored
-        .restore(reopened.graph(), &opened.windows, |_, _, _| {
-            ChartView::new()
-        })
+        .restore(&reopened, &opened.windows, |_, _, _| ChartView::new())
         .unwrap();
     assert_eq!(restored.saved(), windows.saved(), "the same windows");
     let Walked::Step { app_edits, .. } = reopened.undo().unwrap() else {
         panic!("the move to undo");
     };
-    let others = restored.walked(reopened.graph(), &app_edits, |_, _, _| ChartView::new());
+    let others = restored.walked(&reopened, &app_edits, |_, _, _| ChartView::new());
     assert!(others.is_empty(), "every app edit was the windows'");
     assert_eq!(restored.keys(), [a, b], "the undo opened b again");
     assert_eq!(restored.shown_charts(b), [in_b], "with its chart");

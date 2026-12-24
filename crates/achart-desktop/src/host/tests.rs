@@ -6,7 +6,7 @@ use achart_abi::Settings;
 use achart_core::{ColumnValues, Dataset, NodeDescription, NodeId, Timestamp};
 use achart_draw::Color;
 use achart_host::settings_schema::SettingsSchema;
-use achart_host::{Invocation, InvokedBy, LogLevel, Unreached};
+use achart_host::{Invocation, InvokedBy, LogLevel, OrderRefusal, Unreached};
 use achart_host::{read_manifest, read_settings_schema};
 use achart_host_wasmtime::testing::cached_runtime;
 use achart_host_wasmtime::{WasmtimeRuntime, build_plugin};
@@ -29,6 +29,44 @@ pub(crate) fn wasm(package: &str) -> Vec<u8> {
 /// A host using the shared test module cache so repeated tests don't recompile plugins.
 pub(crate) fn cached_host(seed: u64, storage: FileStorage, catalog_storage: FileStorage) -> Host {
     Host::with_runtime(seed, storage, catalog_storage, cached_runtime().unwrap())
+}
+
+/// Each Rust file of this crate's sources, by its path with `/` between folders, for a test that
+/// says who may call something.
+pub(super) fn sources() -> Vec<(String, String)> {
+    fn add(folder: &Path, found: &mut Vec<(String, String)>) {
+        for entry in fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                add(&path, found);
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                let text = fs::read_to_string(&path).unwrap();
+                found.push((path.to_string_lossy().replace('\\', "/"), text));
+            }
+        }
+    }
+    let mut found = Vec::new();
+    add(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut found,
+    );
+    assert!(found.len() > 100, "it reads the crate's sources");
+    found
+}
+
+/// Connects the panel `node` for orders, as if to a broker, under `connection`.
+pub(crate) fn connect_orders(host: &Host, node: NodeId, connection: u64) -> bool {
+    let panel = host.links.get(&node).unwrap().panel.as_ref().unwrap();
+    panel.plugin_panel().connect_orders(connection)
+}
+
+/// How many orders the panel `node` requested since the last call, and why the host refused the
+/// latest it didn't take.
+pub(crate) fn taken_orders(host: &Host, node: NodeId) -> (usize, Option<OrderRefusal>) {
+    let panel = host.links.get(&node).unwrap().panel.as_ref().unwrap();
+    let panel = panel.plugin_panel();
+    let refused = panel.take_refused_orders().map(|refused| refused.latest);
+    (panel.take_orders().len(), refused)
 }
 
 /// A cached host keeping stores under `folder`.

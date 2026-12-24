@@ -523,6 +523,47 @@ question beside it. That decides nothing else.
 - A request uses up its press, also if it is refused because no broker is connected. Otherwise the
   panel could try again until one is, and order with a press from before.
 
+**The window has to be in front.** A click on a window behind another brings it to the front, and
+the system gives the window that click too. It may land on a Buy button that the user hardly saw. So
+a press gives no request if its window isn't active, or became active less than 0.3 seconds before
+it began. It doesn't matter what brought the window forward, or whether the press is a button, a
+finger or a key.
+
+- It goes by the panel's own window. Two windows of the app are no nearer to each other than to
+  another app's.
+- It holds for the whole press, a drag and its release included. The next press is judged anew.
+- A window that goes away and comes back starts the 0.3 seconds again, and what was held down in it
+  counts for nothing.
+- The time is the one the user had. The systems give no usable time with a press, so one that waited
+  behind a slow redraw would look late. The host counts the time its loop waits in full, and each
+  stretch of work as 50 milliseconds at most.
+- The panel gets every event as before, and the refusal reads like that of a press it has used, so
+  it learns nothing about the window. The app hears the reason.
+
+The time is needed because the focus and the press come as two events with nothing that ties them
+together. On macOS the window became active 0 to 3 milliseconds before the click that brought it
+forward, tried by hand with the example `press_log`. That Windows, X11 and Wayland behave alike is
+only read in winit's source. Live orders wait until it was tried on each (#1140).
+
+If a system never says which window is active, no press counts. That is so on X11 without a window
+manager and on Wayland without a keyboard, on paper too. The app can ask whether presses count in a
+window, and say so. The panel's button stays enabled there for now.
+
+**A panel's presses end** when it leaves its window, also by an undo, and when it loses the
+keyboard. The host does this itself and not only through the events, since the panel may never get
+the release. The app can end every press too, for when it opens a dialog.
+
+**The app asks by the same record** whether the press it handles was meant for what is on the
+screen. For a dialog it gets the stricter answer: the press also has to begin a second after the
+dialog opened, or after a number in it changed, and a second after any other press. The other answer
+goes by the window alone, for what needs no reading, such as unlocking.
+
+Only the event loop notes a press. A command, a palette's plan and the developer channel can't make
+one. The actions that a screen reader sends through the semantic tree are meant to count like a
+key's press, with the same waits, once the host passes them on. Before that, a security review has
+to settle what it means for live orders that other programs can send such actions. Until then they
+don't count.
+
 Each request belongs to the connection it was made with, so one for the old broker never goes to the
 new one. If the plugin fails in the event in which it requested an order, the request is dropped
 with the event.

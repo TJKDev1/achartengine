@@ -124,7 +124,7 @@ impl App {
             panic!("nothing to undo");
         };
         self.windows
-            .walked(self.host.graph(), &app_edits, |_, _, _| ChartView::new())
+            .walked(&self.host, &app_edits, |_, _, _| ChartView::new())
     }
 
     /// Adds an SMA outside the plan and undoes it, so there is a step to redo.

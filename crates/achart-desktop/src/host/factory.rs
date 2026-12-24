@@ -576,7 +576,8 @@ impl Factory<'_> {
             .with_bus(self.bus.clone())
             .with_services(id, loaded.services.clone())
             .with_commands(id, loaded.commands.clone())
-            .with_clipboard(Rc::clone(self.clipboard));
+            .with_clipboard(Rc::clone(self.clipboard))
+            .with_orders_from_panels();
         match self.measurer {
             Some(measurer) => {
                 let measure: Rc<dyn Measure> = Rc::<TextMeasurer>::clone(measurer);

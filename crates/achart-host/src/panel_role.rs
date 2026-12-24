@@ -306,6 +306,22 @@ impl<P: Plugin> PluginPanel<P> {
         orders.connect(connection, self.link.inbox())
     }
 
+    /// Says that the user meant the press of the next [`input`](Self::input) for the panel's
+    /// window, so the panel may request an order in it (ADR 0105). It holds for that one event.
+    /// Without it the host refuses with [`OrderRefusal::WindowNotInFront`](crate::OrderRefusal),
+    /// since a press that only brought the window to the front reaches the panel like any other.
+    pub fn let_next_input_order(&self) {
+        let mut orders = self.link.panel_orders().borrow_mut();
+        orders.let_next_event_order();
+    }
+
+    /// Ends every press the user holds in the panel: a button, a finger or a key gives it no
+    /// request for an order until it goes down again. Call it when the panel leaves its window or
+    /// loses the keyboard. The panel hears nothing of it.
+    pub fn end_presses(&self) {
+        self.link.panel_orders().borrow_mut().end_presses();
+    }
+
     /// Takes what the panel has requested in the user's name since the last call (ADR 0105), at
     /// most one for each press or key. Take it after each Input: what the panel requests goes
     /// nowhere else.

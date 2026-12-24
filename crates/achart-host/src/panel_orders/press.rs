@@ -1,9 +1,7 @@
 //! Which presses and keys still give a panel a request for an order (ADR 0105).
 
 use achart_abi::panel::Event;
-use achart_draw::input::{
-    Button, Input, Key, KeyState, NamedKey, PointerAction, TextEvent, TouchPhase,
-};
+use achart_draw::input::{Button, Input, Key, KeyState, PointerAction, TextEvent, TouchPhase};
 use alloc::vec::Vec;
 
 /// What the user holds down in a panel. Each gives the panel one request, whatever else is down,
@@ -144,7 +142,7 @@ fn step(event: &Event) -> Option<Step> {
                 TouchPhase::Cancelled => Step::Gone(finger),
             })
         }
-        Event::Input(Input::Key(event)) if is_part_of_a_chord(&event.unmodified) => None,
+        Event::Input(Input::Key(event)) if event.unmodified.may_be_modifier() => None,
         Event::Input(Input::Key(event)) => {
             let key = Source::Key(event.unmodified.clone());
             match event.state {
@@ -161,16 +159,6 @@ fn step(event: &Event) -> Option<Step> {
             None
         }
     }
-}
-
-/// Whether `key` is one the user holds to change what another does, so that ⌘ with Enter is one
-/// press and not two. A key the engine has no name for may be one too, such as `AltGr`.
-fn is_part_of_a_chord(key: &Key) -> bool {
-    matches!(
-        key,
-        Key::Named(NamedKey::Shift | NamedKey::Control | NamedKey::Alt | NamedKey::Meta)
-            | Key::Other
-    )
 }
 
 #[cfg(test)]

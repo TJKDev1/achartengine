@@ -529,6 +529,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "achart-test-plugin-ticket"
+version = "0.0.0"
+dependencies = [
+ "achart-sdk",
+]
+
+[[package]]
 name = "achart-test-plugin-visitor"
 version = "0.0.0"
 dependencies = [

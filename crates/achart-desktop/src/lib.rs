@@ -128,10 +128,10 @@ pub use host::{
     HandOrderError, HandOrderRequest, HandOrderState, Host, Kept, LayerTarget, LoadUpgrade,
     MAX_LOADED_ROWS, MEMORY_BYTES, MissingPlugin, Narrower, NotRestarted, OpenEntry, OpenedEntry,
     OrderName, PaletteProvider, PaletteProviderFailed, PaletteReview, PaneChoice, PanelDataError,
-    PluginForm, PluginLoaded, PreferencesUndoError, QuoteState, QuotesStatus, Regranted,
+    PluginForm, PluginLoaded, PreferencesUndoError, PressMark, QuoteState, QuotesStatus, Regranted,
     ReloadRefused, Reloaded, ReviewOutcome, SERIES_COMMAND, SeriesCommandError, StackError,
     Subject, TargetScope, TimeframeOutcome, UnloadError, Unloaded, Variant, WATCH_INTERVAL,
-    YourDefaults, decode_settings,
+    WindowPresses, YourDefaults, decode_settings,
 };
 pub use install::{
     InstallError, InstalledPlugin, Listed, MAX_PLUGIN_BYTES, MAX_VERSION_LEN, PluginFile,

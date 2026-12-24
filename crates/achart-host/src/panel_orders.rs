@@ -104,8 +104,23 @@ pub enum OrderRefusal {
     NoPermission,
     /// The panel was handling no press or key, or had already used its request.
     NoPress,
+    /// The panel's window wasn't in front for long enough when the user pressed, so the press may
+    /// have been meant for the window alone. It is also the reason if the system never says which
+    /// window is in front. The plugin hears the words of [`NoPress`](Self::NoPress), and so nothing
+    /// about the window.
+    WindowNotInFront,
     /// The user has connected the panel to no broker.
     NotConnected,
+}
+
+impl OrderRefusal {
+    /// What the plugin hears of it.
+    fn for_plugin(self) -> Self {
+        match self {
+            Self::WindowNotInFront => Self::NoPress,
+            Self::NoPermission | Self::NoPress | Self::NotConnected => self,
+        }
+    }
 }
 
 impl fmt::Display for OrderRefusal {
@@ -114,6 +129,9 @@ impl fmt::Display for OrderRefusal {
             Self::NoPermission => "the plugin wasn't granted the orders permission",
             Self::NoPress => {
                 "a panel requests an order only while it handles a press or a key, once for each"
+            }
+            Self::WindowNotInFront => {
+                "the panel's window wasn't in front for long enough when the user pressed"
             }
             Self::NotConnected => "the user has connected the panel to no broker",
         })
@@ -144,6 +162,9 @@ pub(crate) struct PanelOrders {
     /// The number of the panel's connection to a broker, while it has one.
     connection: Option<u64>,
     presses: Presses,
+    /// Whether the press of the event that comes next, or is handled now, was meant for the panel's
+    /// window.
+    press_counts: bool,
     waiting: Vec<Waiting>,
     refused: Option<RefusedOrders>,
 }
@@ -175,6 +196,16 @@ impl PanelOrders {
         true
     }
 
+    /// Says that the press of the next event was meant for the panel's window.
+    pub(crate) fn let_next_event_order(&mut self) {
+        self.press_counts = true;
+    }
+
+    /// Ends every press, so what the user holds down now gives no request until it goes down again.
+    pub(crate) fn end_presses(&mut self) {
+        self.presses.clear();
+    }
+
     /// Takes in `event`, which the panel handles next, and returns what to give to
     /// [`end_event`](Self::end_event) after it.
     pub(crate) fn begin_event(&mut self, event: &Event) -> usize {
@@ -186,6 +217,7 @@ impl PanelOrders {
     /// event counts as not used, so what it requested goes nowhere.
     pub(crate) fn end_event(&mut self, waited: usize, failed: bool, inbox: &Inbox) {
         self.presses.end();
+        self.press_counts = false;
         if failed {
             for dropped in self.waiting.split_off(waited.min(self.waiting.len())) {
                 drop(reply(dropped.call, inbox));
@@ -214,6 +246,8 @@ impl PanelOrders {
             OrderRefusal::NoPermission
         } else if !self.presses.spend() {
             OrderRefusal::NoPress
+        } else if !self.press_counts {
+            OrderRefusal::WindowNotInFront
         } else if self.connection.is_none() {
             OrderRefusal::NotConnected
         } else {
@@ -231,7 +265,7 @@ impl PanelOrders {
         });
         Err(HostError {
             kind: ErrorKind::Denied,
-            message: refusal.to_string(),
+            message: refusal.for_plugin().to_string(),
         })
     }
 

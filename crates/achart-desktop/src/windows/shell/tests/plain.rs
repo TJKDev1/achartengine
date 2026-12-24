@@ -1798,7 +1798,7 @@ fn host_chrome_preserves_pointer_captures_and_commits_divider_drags() {
     let achart_core::Walked::Step { app_edits, .. } = app.host.undo().unwrap() else {
         panic!("expected committed divider edit step");
     };
-    app.windows.walked(app.host.graph(), &app_edits, |_, _, _| {
+    app.windows.walked(&app.host, &app_edits, |_, _, _| {
         achart_chart::ChartView::new()
     });
     assert_eq!(app.windows.window(key).unwrap().layout(), before.as_ref());
@@ -1845,7 +1845,7 @@ fn open_dropdown_bar_button_click_and_sync_shell_divider_commit() {
     let achart_core::Walked::Step { app_edits, .. } = app.host.undo().unwrap() else {
         panic!("expected sync_shell_state to commit divider drag");
     };
-    app.windows.walked(app.host.graph(), &app_edits, |_, _, _| {
+    app.windows.walked(&app.host, &app_edits, |_, _, _| {
         achart_chart::ChartView::new()
     });
     assert_eq!(app.windows.window(key).unwrap().layout(), before.as_ref());

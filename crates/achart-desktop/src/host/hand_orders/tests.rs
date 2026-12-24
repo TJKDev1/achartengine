@@ -2,7 +2,6 @@
 
 use std::cell::Cell;
 use std::collections::BTreeSet;
-use std::path::Path;
 use std::rc::Rc;
 
 use achart_abi::{Settings, SettingsCodec as _};
@@ -21,7 +20,7 @@ use super::{
     HandOrder, HandOrderError, HandOrderRequest, HandOrderState, MAX_REMEMBERED, MAX_WAITING,
     NewOrder, OrderName, Request, node_description,
 };
-use crate::host::tests::{host, wasm};
+use crate::host::tests::{host, sources, wasm};
 use crate::tests::empty_folder;
 use crate::{Host, ShareExportError, YourDefaults};
 
@@ -2282,23 +2281,7 @@ fn orders_that_cant_be_read_are_not_taken_for_ended() {
 /// not a command, the palette, a plan, the developer channel or what a plugin asks.
 #[test]
 fn nothing_in_the_crate_places_an_order_by_hand() {
-    fn sources(folder: &Path, found: &mut Vec<(String, String)>) {
-        for entry in std::fs::read_dir(folder).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                sources(&path, found);
-            } else if path.extension().is_some_and(|extension| extension == "rs") {
-                let text = std::fs::read_to_string(&path).unwrap();
-                found.push((path.to_string_lossy().replace('\\', "/"), text));
-            }
-        }
-    }
-    let mut found = Vec::new();
-    sources(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
-        &mut found,
-    );
-    assert!(found.len() > 100, "it reads the crate's sources");
+    let found = sources();
     let callers: Vec<&str> = found
         .iter()
         .filter(|(_, text)| {

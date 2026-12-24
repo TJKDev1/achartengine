@@ -417,7 +417,7 @@ fn open_panel_call(
             | DesktopError::Settings(_)
             | DesktopError::Series(_) => failed(error.to_string()),
         })?;
-    windows.follow_graph(host.graph());
+    windows.follow_graph(host);
     windows.effects.push(ShellEffect::PanelOpened {
         window: key,
         node,

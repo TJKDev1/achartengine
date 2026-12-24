@@ -99,7 +99,7 @@ pub(super) fn undo(app: &mut App) {
     };
     let rest = app
         .windows
-        .walked(app.host.graph(), &app_edits, |_, _, _| ChartView::new());
+        .walked(&app.host, &app_edits, |_, _, _| ChartView::new());
     assert!(rest.is_empty(), "windows handled its own layout edits");
 }
 
@@ -109,7 +109,7 @@ pub(super) fn redo(app: &mut App) {
     };
     let rest = app
         .windows
-        .walked(app.host.graph(), &app_edits, |_, _, _| ChartView::new());
+        .walked(&app.host, &app_edits, |_, _, _| ChartView::new());
     assert!(rest.is_empty(), "windows handled its own layout edits");
 }
 
@@ -1359,7 +1359,7 @@ fn host_is_panel_and_node_link_distinguish_live_panels_from_compute_nodes() {
     assert!(!app.host.is_panel(marker), "compute node is not a panel");
     let owner = Some(GraphOwner::Window(WindowId(key.0)));
     app.host.set_owner(Subject::Node(marker), owner).unwrap();
-    app.windows.follow_graph(app.host.graph());
+    app.windows.follow_graph(&app.host);
     assert_eq!(
         act_err(
             &mut app,

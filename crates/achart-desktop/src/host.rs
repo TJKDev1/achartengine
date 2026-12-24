@@ -31,6 +31,7 @@ pub use hand_orders::{
 pub(crate) use loading::Loads;
 pub use loading::PluginLoaded;
 pub use palette::{PaletteProvider, PaletteProviderFailed};
+pub use presses::{PressMark, WindowPresses};
 pub(crate) use quotes::cut_error;
 pub use quotes::{EntryRef, QuoteState, QuotesStatus};
 pub use reload::{ReloadRefused, Reloaded};
@@ -43,13 +44,14 @@ pub use unload::{Kept, MissingPlugin, UnloadError, Unloaded};
 pub use watch::WATCH_INTERVAL;
 
 use self::hand_orders::HandOrders;
+pub(crate) use self::presses::{Loop, Presses};
 use crate::clipboard::SystemClipboard;
 use crate::disk::Disk;
 use crate::folder_dialog::FileDialogs;
 use crate::net::{Network, Tuning, Wake};
 use crate::storage::FileStorage;
 use crate::trust::TrustMark;
-use crate::window::wall_clock_nanos;
+use crate::window::{monotonic_clock, wall_clock_nanos};
 use crate::workspace::{LeftOut, WorkspaceFile};
 use crate::{DesktopError, Preferences, PreferencesError};
 use factory::Linked;
@@ -204,6 +206,8 @@ pub struct Host {
     clipboard: Rc<RefCell<dyn Clipboard>>,
     /// The orders the user places by hand, and what became of them (ADR 0105).
     hand_orders: HandOrders,
+    /// Which presses the user meant for the window they went to (ADR 0105).
+    pub(crate) presses: Presses,
 }
 
 /// An empty log that stamps its lines with the wall clock's time.
@@ -336,12 +340,11 @@ impl Host {
     #[must_use]
     pub fn with_runtime(
         seed: u64,
-        storage: FileStorage,
+        mut storage: FileStorage,
         catalog_storage: FileStorage,
         runtime: WasmtimeRuntime,
     ) -> Self {
         let measurer = TextMeasurer::new().map(Rc::new);
-        let mut storage = storage;
         storage.track();
         Self {
             graph: Graph::with_seed(seed),
@@ -382,6 +385,7 @@ impl Host {
             active_tool: None,
             stepped_at: None,
             hand_orders: HandOrders::new(Rc::new(wall_clock_nanos)),
+            presses: Presses::new(monotonic_clock()),
             // The font is built into the renderer, so it doesn't fail to load in practice.
             fonts: Registries::new(measurer.as_deref()),
             measurer,
@@ -847,6 +851,7 @@ impl Host {
             active_tool: None,
             stepped_at: None,
             hand_orders: HandOrders::new(Rc::new(wall_clock_nanos)),
+            presses: Presses::new(monotonic_clock()),
             measurer: None,
             fonts: Registries::default(),
             view_watch: None,
@@ -990,6 +995,7 @@ pub(crate) mod loading;
 mod older;
 mod palette;
 mod panel;
+mod presses;
 mod quotes;
 mod reload;
 mod review;

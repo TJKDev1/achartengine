@@ -19,7 +19,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{CursorIcon, Icon, Theme as SystemTheme, Window, WindowAttributes, WindowId};
 
 use crate::folder_dialog::{DialogAnswer, DialogId, FolderAnswer, NativePicker};
-use crate::host::{AppView, Host, PluginLoaded};
+use crate::host::{AppView, Host, Loop, PluginLoaded};
 use crate::share_dialog::ShareAnswer;
 use crate::windows::WindowKey;
 use crate::{Decision, DesktopError, PermissionPrompt};
@@ -1368,6 +1368,7 @@ impl<A: MultiWindowApp> Runner<A> {
         let (open, close) = windows_to_change(&shown_keys, &wanted_keys, &failed_keys);
         for key in close {
             self.shown.remove(&key);
+            self.host.presses.forget(key);
         }
         let dev = self.host.dev_channel_open();
         self.titled_dev = dev;
@@ -1492,6 +1493,7 @@ impl<A: MultiWindowApp> Runner<A> {
     /// closed while the app lists it.
     fn window_failed(&mut self, key: WindowKey, error: DesktopError) -> Result<(), DesktopError> {
         self.shown.remove(&key);
+        self.host.presses.forget(key);
         self.app.window_failed(&mut self.host, key, &error)?;
         self.failed.insert(key, error);
         Ok(())
@@ -1613,7 +1615,9 @@ impl<A: MultiWindowApp> Runner<A> {
         let size = logical_size(shown.window.inner_size(), scale_factor);
         self.host.use_scale_factor(scale_factor);
         let _fonts = self.host.enter_theme(self.window_theme(key));
-        if self.app.input(&mut self.host, key, input, size)? {
+        let app = &mut self.app;
+        let handle = |host: &mut Host| app.input(host, key, input, size);
+        if self.host.with_input(key, input, handle)? {
             self.redraw_all();
         }
         let on_title_bar = self.app.take_title_bar_press(key);
@@ -1868,6 +1872,7 @@ impl<A: MultiWindowApp> Runner<A> {
                 self.redraw_all();
             }
             WindowEvent::Focused(focused) => {
+                self.host.note_window_active(key, focused);
                 if self.app.focused(&mut self.host, key, focused) {
                     self.redraw_all();
                 }
@@ -1968,6 +1973,7 @@ impl<A: MultiWindowApp> Runner<A> {
 
 impl<A: MultiWindowApp> ApplicationHandler<Woke> for Runner<A> {
     fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
+        self.host.presses.turn(Loop::Works);
         // A step is due on the first wake and when the timer ran out. Input wakes the loop too,
         // and doesn't step it.
         let timer = matches!(
@@ -2061,6 +2067,7 @@ impl<A: MultiWindowApp> ApplicationHandler<Woke> for Runner<A> {
         }
         // The app asks for a dialog from its calls, so it shows once they and window sync ran.
         self.show_file_dialog(event_loop);
+        self.host.presses.turn(Loop::Waits);
     }
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {

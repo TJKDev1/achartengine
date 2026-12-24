@@ -25,17 +25,17 @@ use crate::host::tests::{form_settings, host, no_settings, wasm};
 use crate::tests::empty_folder;
 use crate::{Host, NewChart, WindowError, WindowKey, Windows};
 
-const SIZE: LogicalSize<u32> = LogicalSize::new(496, 148);
+pub(super) const SIZE: LogicalSize<u32> = LogicalSize::new(496, 148);
 
 /// Where the tests put a panel: right of a chart 190 pixels wide.
-const AREA: Rect = Rect {
+pub(super) const AREA: Rect = Rect {
     x: 200.0,
     y: 10.0,
     width: 260.0,
     height: 120.0,
 };
 
-fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
+pub(super) fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
     Rect {
         x,
         y,
@@ -375,11 +375,11 @@ impl App {
         };
         let others = self
             .windows
-            .walked(self.host.graph(), &app_edits, |_, _, _| ChartView::new());
+            .walked(&self.host, &app_edits, |_, _, _| ChartView::new());
         assert!(others.is_empty());
     }
 
-    fn undo(&mut self) {
+    pub(super) fn undo(&mut self) {
         let walked = self.host.undo().unwrap();
         self.walked(walked);
     }
@@ -409,15 +409,15 @@ impl App {
     }
 }
 
-fn press(x: f32, y: f32) -> Input {
+pub(super) fn press(x: f32, y: f32) -> Input {
     pointer(PointerAction::Pressed(Button::Primary), x, y)
 }
 
-fn release(x: f32, y: f32) -> Input {
+pub(super) fn release(x: f32, y: f32) -> Input {
     pointer(PointerAction::Released(Button::Primary), x, y)
 }
 
-fn moved(x: f32, y: f32) -> Input {
+pub(super) fn moved(x: f32, y: f32) -> Input {
     pointer(PointerAction::Moved, x, y)
 }
 

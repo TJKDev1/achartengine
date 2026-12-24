@@ -205,7 +205,7 @@ impl App {
             panic!("nothing to walk");
         };
         self.windows
-            .walked(self.host.graph(), &app_edits, |_, _, _| ChartView::new())
+            .walked(&self.host, &app_edits, |_, _, _| ChartView::new())
     }
 
     /// The symbol the graph keeps for the chart `chart`.
@@ -896,11 +896,11 @@ fn walked_hands_the_app_its_own_edits() {
     assert_eq!(app.windows.keys(), [key], "the windows as they were");
     let this = super::edit::encode(&[]);
     let later = b"24:achart-desktop.layouts.2,1:0,4:null,".to_vec();
-    let walked = app.windows.walked(
-        app.host.graph(),
-        &[vec![3], this.clone(), later],
-        |_, _, _| ChartView::new(),
-    );
+    let walked = app
+        .windows
+        .walked(&app.host, &[vec![3], this.clone(), later], |_, _, _| {
+            ChartView::new()
+        });
     assert_eq!(
         walked,
         [vec![3]],
@@ -911,7 +911,7 @@ fn walked_hands_the_app_its_own_edits() {
     let broken = [later, b"2:{,".to_vec()].concat();
     assert!(
         app.windows
-            .walked(app.host.graph(), &[broken], |_, _, _| ChartView::new())
+            .walked(&app.host, &[broken], |_, _, _| ChartView::new())
             .is_empty(),
         "an edit of the windows that doesn't read is skipped"
     );
@@ -1831,7 +1831,7 @@ fn the_windows_save_and_open_again_with_their_keys_and_charts() {
     restored.set_focused(&mut app.host, replaced, true);
     let mut asked = Vec::new();
     restored
-        .restore(app.host.graph(), &saved, |key, id, state| {
+        .restore(&app.host, &saved, |key, id, state| {
             asked.push((key, id, state.link));
             ChartView::new()
         })
@@ -1898,9 +1898,8 @@ fn a_windows_frame_saves_and_restores() {
     );
 
     app.windows.set_frame(open, WindowFrame::NONE);
-    let graph = app.host.graph();
     app.windows
-        .restore(graph, &saved, |_, _, _| ChartView::new())
+        .restore(&app.host, &saved, |_, _, _| ChartView::new())
         .unwrap();
     assert_eq!(app.windows.frame(open), frame, "restored with the window");
 }
@@ -1911,10 +1910,10 @@ fn a_refused_restore_leaves_the_windows_as_they_were() {
     let open = app.open(None);
     let layout = app.windows.window(open).unwrap().layout().cloned();
     let saved = |key| SavedWindow::new(key, layout.clone(), Vec::new());
-    let graph = app.host.graph();
+    let host = &app.host;
     let mut restore = |windows: &[SavedWindow]| {
         app.windows
-            .restore(graph, windows, |_, _, _| ChartView::new())
+            .restore(host, windows, |_, _, _| ChartView::new())
     };
     assert_eq!(
         restore(&[saved(open.0), saved(open.0)]),
@@ -1983,7 +1982,7 @@ fn past_the_highest_key_open_takes_the_lowest_free_one() {
         Vec::new(),
     )];
     app.windows
-        .restore(app.host.graph(), &saved, |_, _, _| ChartView::new())
+        .restore(&app.host, &saved, |_, _, _| ChartView::new())
         .unwrap();
     assert_eq!(app.windows.keys(), [WindowKey(top.0)], "the highest key");
     let next = [app.open(None), app.open(None)];
@@ -2033,7 +2032,7 @@ fn a_restored_window_takes_its_panels_from_the_graph() {
     let panel = panel_in(&mut app, open);
     saved[0].panels = vec![NodeId::from_index(40)];
     app.windows
-        .restore(app.host.graph(), &saved, |_, _, _| ChartView::new())
+        .restore(&app.host, &saved, |_, _, _| ChartView::new())
         .unwrap();
     assert_eq!(
         app.windows.window(open).unwrap().panels(),
@@ -2055,7 +2054,7 @@ fn a_graph_window_with_panels_and_no_layout_opens() {
         "a window of nothing"
     );
     app.windows
-        .restore(app.host.graph(), &saved, |_, _, _| ChartView::new())
+        .restore(&app.host, &saved, |_, _, _| ChartView::new())
         .unwrap();
     assert_eq!(
         app.windows.keys(),
@@ -2068,7 +2067,7 @@ fn a_graph_window_with_panels_and_no_layout_opens() {
 
     app.host.graph_mut().set_owner(panel, None).unwrap();
     app.windows
-        .walked(app.host.graph(), &[], |_, _, _| ChartView::new());
+        .walked(&app.host, &[], |_, _, _| ChartView::new());
     assert_eq!(
         app.windows.keys(),
         [open, WindowKey(9)],
@@ -2095,7 +2094,7 @@ fn a_window_with_panels_stays_open_without_charts() {
     let panel = panel_in(&mut app, b);
     let saved = app.windows.saved();
     app.windows
-        .restore(app.host.graph(), &saved, |_, _, _| ChartView::new())
+        .restore(&app.host, &saved, |_, _, _| ChartView::new())
         .unwrap();
 
     let moved = app.first(b);
@@ -2210,7 +2209,7 @@ fn the_windows_follow_the_graph_without_their_app_edits() {
         let _withheld = app.host.undo().unwrap();
     }
     app.windows
-        .walked(app.host.graph(), &[], |_, _, _| ChartView::new());
+        .walked(&app.host, &[], |_, _, _| ChartView::new());
     assert_eq!(
         app.windows.shown_charts(key),
         [left],
