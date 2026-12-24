@@ -14,13 +14,13 @@ pub enum HandOrderError {
     InputTaken,
     /// The broker's input for orders by hand asks for a column the host doesn't write.
     OtherColumns,
-    /// The broker has no node of the host's yet: [`Host::connect_hand_orders`](crate::Host::connect_hand_orders)
-    /// adds it.
+    /// The broker has no node of the host's yet:
+    /// [`Host::connect_hand_orders`](crate::Host::connect_hand_orders) adds it.
     NotConnected,
     /// The host's node feeds something besides its broker, which would get the user's orders too.
     FeedsOthers,
-    /// The broker hasn't run yet, as while its bars haven't come, it hasn't read its account, or the
-    /// orders that rest at it can't be read.
+    /// The broker hasn't run yet, as while its bars haven't come, it hasn't read its account, or
+    /// the orders that rest at it can't be read.
     NotReady,
     /// The size or a price isn't a finite number.
     NotANumber,
@@ -38,8 +38,8 @@ pub enum HandOrderError {
     StrategyOrder,
     /// The order protects the position, so the host has to ask the user before it cancels it.
     CancelsStop,
-    /// The order protects the position and the one to take its place wouldn't, so the host has to ask
-    /// the user first.
+    /// The order protects the position and the one to take its place wouldn't, so the host has to
+    /// ask the user first.
     ReplacesStop,
     /// Too many orders wait for this broker already.
     TooManyWaiting,

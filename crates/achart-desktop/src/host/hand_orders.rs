@@ -50,9 +50,9 @@ pub enum HandOrder {
         /// The order that takes its place. Its quantity is what may still fill.
         with: NewOrder,
     },
-    /// Cancel a resting order. If a replacement of it has gone out and the broker hasn't answered yet,
-    /// this cancels both, and one that still waits is withdrawn. A replacement that is a stop stays if
-    /// its answer was lost, since it may rest after all.
+    /// Cancel a resting order. If a replacement of it has gone out and the broker hasn't answered
+    /// yet, this cancels both, and one that still waits is withdrawn. A replacement that is a stop
+    /// stays if its answer was lost, since it may rest after all.
     Cancel(OrderName),
 }
 
@@ -75,15 +75,15 @@ pub struct HandOrderRequest(u64);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum HandOrderState {
-    /// It waits for the next step, or for a broker that starts over or hasn't read its account. The broker hasn't seen it, and
-    /// [`Host::withdraw_hand_order`] can take it back.
+    /// It waits for the next step, or for a broker that starts over or hasn't read its account. The
+    /// broker hasn't seen it, and [`Host::withdraw_hand_order`] can take it back.
     Waiting,
     /// It went out under this name, and the broker hasn't said anything about it yet. For a cancel,
     /// the name is that of the order to cancel.
     Sent(OrderName),
     /// The broker has said something about it, which may be a refusal: its
-    /// [`hand_fills`](BrokerPorts::hand_fills) say what. A cancel is answered once its order no longer
-    /// rests, and neither does a replacement of it that the cancel went to as well.
+    /// [`hand_fills`](BrokerPorts::hand_fills) say what. A cancel is answered once its order no
+    /// longer rests, and neither does a replacement of it that the cancel went to as well.
     Answered(OrderName),
     /// It went out, and the broker started over before it said anything. Nobody knows whether the
     /// broker took it, so say that there is no answer, and never that it is cancelled. The host
@@ -112,8 +112,8 @@ pub(super) struct HandOrders {
     clock: Rc<dyn Fn() -> i64>,
 }
 
-/// The outbox of each of the host's nodes, by the node. An edit that builds a node again gives the new
-/// instance the same one.
+/// The outbox of each of the host's nodes, by the node. An edit that builds a node again gives the
+/// new instance the same one.
 #[derive(Clone, Default)]
 pub(super) struct Outboxes(Rc<RefCell<BTreeMap<NodeId, HandOrdersOutbox>>>);
 
@@ -150,8 +150,8 @@ impl HandOrders {
         &self.outboxes
     }
 
-    /// Goes on with another graph, whose nodes were built with `outboxes`. They may have the ids of the
-    /// old graph's nodes, so nothing that waited is sent.
+    /// Goes on with another graph, whose nodes were built with `outboxes`. They may have the ids of
+    /// the old graph's nodes, so nothing that waited is sent.
     pub(super) fn start_graph(&mut self, outboxes: Outboxes) {
         self.outboxes = outboxes;
         self.woken.clear();
@@ -200,8 +200,8 @@ impl HandOrders {
         Ok((node, outbox))
     }
 
-    /// Reads what `broker` says about the requests that have no answer yet, if it has said something
-    /// since the last time.
+    /// Reads what `broker` says about the requests that have no answer yet, if it has said
+    /// something since the last time.
     fn hear(&mut self, graph: &Graph, broker: NodeId) {
         let Ok(ports) = BrokerPorts::of(graph, broker) else {
             return;
@@ -278,9 +278,9 @@ impl Request {
         self.broker == Some(broker) && self.state == HandOrderState::Waiting
     }
 
-    /// Whether `now` is another broker than the one the user meant. For a new order the broker has to
-    /// be as it was, with everything its required inputs come from. A cancel names an order of an
-    /// account, which only the broker's own settings can change.
+    /// Whether `now` is another broker than the one the user meant. For a new order the broker has
+    /// to be as it was, with everything its required inputs come from. A cancel names an order of
+    /// an account, which only the broker's own settings can change.
     fn is_for_another(&self, now: Option<&Origin>) -> bool {
         match self.order {
             HandOrder::Place(_) | HandOrder::Replace { .. } => now != Some(&self.origin),
@@ -288,9 +288,9 @@ impl Request {
         }
     }
 
-    /// Whether it waited too long at step time `now` and wall-clock time `wall`. A cancel never does:
-    /// one that is lost is as bad as an order that comes late (ADR 0105, "Waiting for a broker that
-    /// starts over").
+    /// Whether it waited too long at step time `now` and wall-clock time `wall`. A cancel never
+    /// does: one that is lost is as bad as an order that comes late (ADR 0105, "Waiting for a
+    /// broker that starts over").
     fn is_late(&self, now: Timestamp, wall: i64) -> bool {
         let steps = self
             .first_step
@@ -332,34 +332,35 @@ fn node_description() -> NodeDescription {
 }
 
 impl Host {
-    /// Adds the host's node through which `broker`, on paper, gets the orders the user places by hand,
-    /// and connects it. Returns the node, or the one the broker has already.
+    /// Adds the host's node through which `broker`, on paper, gets the orders the user places by
+    /// hand, and connects it. Returns the node, or the one the broker has already.
     /// [`order_by_hand`](Self::order_by_hand) shows it in use.
     ///
     /// Call it in the undo group in which the app adds the broker, so one undo takes back both, and
     /// once for a broker of a workspace saved before this existed. The broker owns the node, so
-    /// removing or restoring one takes the other along. If another node owns the broker, that one owns
-    /// this node too.
+    /// removing or restoring one takes the other along. If another node owns the broker, that one
+    /// owns this node too.
     ///
-    /// Connecting the node makes the broker start over, as every edit of its wires does. No order by
-    /// hand from before that reaches it again, since a broker never gets a reset's rows. A broker that
-    /// keeps its account in the store goes on from there. One that keeps none, such as a backtest's,
-    /// then no longer knows of them.
+    /// Connecting the node makes the broker start over, as every edit of its wires does. No order
+    /// by hand from before that reaches it again, since a broker never gets a reset's rows. A
+    /// broker that keeps its account in the store goes on from there. One that keeps none, such as
+    /// a backtest's, then no longer knows of them.
     ///
     /// # Errors
     ///
-    /// [`HandOrderError::NoSuchBroker`], [`HandOrderError::TakesNone`] and [`HandOrderError::Live`] if
-    /// the node takes no orders by hand on paper, [`HandOrderError::InputTaken`] if something else
-    /// feeds its input, [`HandOrderError::OtherColumns`] if the input asks for a column the host
-    /// doesn't write, and [`HandOrderError::FeedsOthers`] if the broker's node feeds more than it.
-    /// The graph is then as it was.
+    /// [`HandOrderError::NoSuchBroker`], [`HandOrderError::TakesNone`] and [`HandOrderError::Live`]
+    /// if the node takes no orders by hand on paper, [`HandOrderError::InputTaken`] if something
+    /// else feeds its input, [`HandOrderError::OtherColumns`] if the input asks for a column the
+    /// host doesn't write, and [`HandOrderError::FeedsOthers`] if the broker's node feeds more than
+    /// it. The graph is then as it was.
     pub fn connect_hand_orders(&mut self, broker: NodeId) -> Result<NodeId, HandOrderError> {
         let input = hand_input(&self.graph, broker)?;
         match self.hand_orders.node_of(&self.graph, broker) {
             Err(HandOrderError::NotConnected) => {}
             connected => return connected.map(|(node, _)| node),
         }
-        // Checked before anything is added, since nothing can be taken back with an undo limit of 0.
+        // Checked before anything is added, since nothing can be taken back with an undo limit of
+        // 0.
         let inputs = self.graph.inputs(broker).unwrap_or_default();
         let needed = inputs.get(input.port);
         if needed.is_none_or(|needed| hand_orders_schema().satisfies(needed).is_err()) {
@@ -385,18 +386,18 @@ impl Host {
         })
     }
 
-    /// Asks `broker` for what `order` says, in the user's name, and returns the request, whose state
-    /// [`hand_order_state`](Self::hand_order_state) gives.
+    /// Asks `broker` for what `order` says, in the user's name, and returns the request, whose
+    /// state [`hand_order_state`](Self::hand_order_state) gives.
     ///
-    /// The next [`step`](Self::step) sends it. It waits if an edit makes the broker start over in that
-    /// step, since the order would be lost. A new order or a replacement waits at most 10 seconds, and
-    /// then isn't sent at all, nor if the broker or its prices were changed meanwhile. A cancel waits
-    /// until it can go. The app has to step for that, as it does anyway.
+    /// The next [`step`](Self::step) sends it. It waits if an edit makes the broker start over in
+    /// that step, since the order would be lost. A new order or a replacement waits at most 10
+    /// seconds, and then isn't sent at all, nor if the broker or its prices were changed meanwhile.
+    /// A cancel waits until it can go. The app has to step for that, as it does anyway.
     ///
-    /// Only the app may call this, for something the user just did. On paper the host shows no screen,
-    /// so the app shows what was done. The host doesn't know the market or the broker's bars: the broker
-    /// still refuses what doesn't fit, such as a size below the smallest order or an order past its last
-    /// bar, and says so in its [`hand_fills`](BrokerPorts::hand_fills).
+    /// Only the app may call this, for something the user just did. On paper the host shows no
+    /// screen, so the app shows what was done. The host doesn't know the market or the broker's
+    /// bars: the broker still refuses what doesn't fit, such as a size below the smallest order or
+    /// an order past its last bar, and says so in its [`hand_fills`](BrokerPorts::hand_fills).
     ///
     /// # From the broker to the answer
     ///
@@ -421,7 +422,10 @@ impl Host {
     /// }
     ///
     /// /// Buys one unit at the market. The broker has to have run, which takes a step or two.
-    /// fn buy(host: &mut Host, broker: NodeId) -> Result<HandOrderRequest, Box<dyn std::error::Error>> {
+    /// fn buy(
+    ///     host: &mut Host,
+    ///     broker: NodeId,
+    /// ) -> Result<HandOrderRequest, Box<dyn std::error::Error>> {
     ///     Ok(host.order_by_hand(broker, HandOrder::Place(NewOrder::market(1.0)))?)
     /// }
     ///
@@ -435,12 +439,24 @@ impl Host {
     ///             let ColumnValues::Timestamp(orders) = &answers.column("order")?.values else {
     ///                 return None;
     ///             };
-    ///             let row = orders.iter().rposition(|&time| time == name.time)?;
+    ///             let ColumnValues::I64(ids) = &answers.column("id")?.values else {
+    ///                 return None;
+    ///             };
+    ///             // The order's stop and target have its time too, and ids of their own.
+    ///             let is_it = |(&time, &id)| (time, id) == (name.time, name.id);
+    ///             let row = orders.iter().zip(ids).rposition(is_it)?;
     ///             let ColumnValues::F64(filled) = &answers.column("quantity")?.values else {
     ///                 return None;
     ///             };
-    ///             // Nothing filled and nothing left to fill: the broker refused it.
-    ///             format!("Filled {}", filled.get(row)?)
+    ///             let ColumnValues::F64(left) = &answers.column("remaining")?.values else {
+    ///                 return None;
+    ///             };
+    ///             match (*filled.get(row)?, *left.get(row)?) {
+    ///                 // Nothing filled and nothing left to fill.
+    ///                 (0.0, 0.0) => "Refused".into(),
+    ///                 (0.0, _) => "Resting".into(),
+    ///                 (quantity, _) => format!("Filled {quantity}"),
+    ///             }
     ///         }
     ///         HandOrderState::Unknown(_) => "No answer from the broker".into(),
     ///         HandOrderState::NotSent(reason) => format!("Not sent: {reason}"),
@@ -453,8 +469,9 @@ impl Host {
     /// # To cancel an order whose request the app holds
     ///
     /// Rows go out only inside `step`, so nothing changes between two calls of the app's. While the
-    /// request waits, the order has no name yet, and [`withdraw_hand_order`](Self::withdraw_hand_order)
-    /// takes it back. Once it went out, [`HandOrder::Cancel`] reaches it by its name:
+    /// request waits, the order has no name yet, and
+    /// [`withdraw_hand_order`](Self::withdraw_hand_order) takes it back. Once it went out,
+    /// [`HandOrder::Cancel`] reaches it by its name:
     ///
     /// ```no_run
     /// use achart_core::NodeId;
@@ -488,18 +505,19 @@ impl Host {
     /// - The broker: [`HandOrderError::NoSuchBroker`], [`HandOrderError::TakesNone`],
     ///   [`HandOrderError::Live`], [`HandOrderError::NotConnected`] before
     ///   [`connect_hand_orders`](Self::connect_hand_orders), [`HandOrderError::InputTaken`],
-    ///   [`HandOrderError::FeedsOthers`], [`HandOrderError::NotReady`] until the broker has run, and
-    ///   [`HandOrderError::TooManyWaiting`].
+    ///   [`HandOrderError::FeedsOthers`], [`HandOrderError::NotReady`] until the broker has run,
+    ///   and [`HandOrderError::TooManyWaiting`].
     /// - The numbers: [`HandOrderError::NotANumber`], [`HandOrderError::NoSize`],
     ///   [`HandOrderError::WrongSide`], [`HandOrderError::StopLossOnClosing`] and
     ///   [`HandOrderError::TargetOnClosing`].
-    /// - The order to replace or cancel: [`HandOrderError::UnknownOrder`] if it has ended or never was,
-    ///   and [`HandOrderError::StrategyOrder`] to replace a strategy's.
-    /// - A stop: for now it can neither be cancelled by hand nor replaced by an order that isn't one
-    ///   ([`HandOrderError::CancelsStop`], [`HandOrderError::ReplacesStop`]), since the host has to ask
-    ///   the user first and can't yet (#1019). An order counts as one if it has a stop price and closes,
-    ///   or trades against the position or against an earlier order that waits or has no answer yet.
-    ///   After a replacement that has no answer yet, a cancel is refused if either order is a stop.
+    /// - The order to replace or cancel: [`HandOrderError::UnknownOrder`] if it has ended or never
+    ///   was, and [`HandOrderError::StrategyOrder`] to replace a strategy's.
+    /// - A stop: for now it can neither be cancelled by hand nor replaced by an order that isn't
+    ///   one ([`HandOrderError::CancelsStop`], [`HandOrderError::ReplacesStop`]), since the host
+    ///   has to ask the user first and can't yet (#1019). An order counts as one if it has a stop
+    ///   price and closes, or trades against the position or against an earlier order that waits or
+    ///   has no answer yet. After a replacement that has no answer yet, a cancel is refused if
+    ///   either order is a stop.
     pub fn order_by_hand(
         &mut self,
         broker: NodeId,
@@ -555,8 +573,8 @@ impl Host {
         Ok(next)
     }
 
-    /// Takes back `request` if it still [waits](HandOrderState::Waiting), and returns whether it did.
-    /// One that went out has a name, so [`HandOrder::Cancel`] reaches it, as
+    /// Takes back `request` if it still [waits](HandOrderState::Waiting), and returns whether it
+    /// did. One that went out has a name, so [`HandOrder::Cancel`] reaches it, as
     /// [`order_by_hand`](Self::order_by_hand) shows.
     pub fn withdraw_hand_order(&mut self, request: HandOrderRequest) -> bool {
         let Some(request) = self.hand_orders.requests.get_mut(&request) else {
@@ -569,20 +587,20 @@ impl Host {
         waits
     }
 
-    /// What became of `request`. `None` if the host has forgotten it: it remembers every request that
-    /// waits, and the latest 256 others. Those a broker may still answer are forgotten last.
+    /// What became of `request`. `None` if the host has forgotten it: it remembers every request
+    /// that waits, and the latest 256 others. Those a broker may still answer are forgotten last.
     #[must_use]
     pub fn hand_order_state(&self, request: HandOrderRequest) -> Option<HandOrderState> {
         Some(self.hand_orders.requests.get(&request)?.state)
     }
 
-    /// The ports of `broker` for orders placed by hand, to read its answers and the orders that rest.
-    /// The broker needs no node of the host's for this.
+    /// The ports of `broker` for orders placed by hand, to read its answers and the orders that
+    /// rest. The broker needs no node of the host's for this.
     ///
     /// # Errors
     ///
-    /// [`HandOrderError::NoSuchBroker`], [`HandOrderError::TakesNone`] and [`HandOrderError::Live`] if
-    /// the node takes no orders by hand on paper.
+    /// [`HandOrderError::NoSuchBroker`], [`HandOrderError::TakesNone`] and [`HandOrderError::Live`]
+    /// if the node takes no orders by hand on paper.
     pub fn broker_ports(&self, broker: NodeId) -> Result<BrokerPorts, HandOrderError> {
         BrokerPorts::of(&self.graph, broker)
     }
@@ -606,8 +624,8 @@ impl Host {
         self.hand_orders.forget_oldest();
     }
 
-    /// Marks what went out to `broker` as unknown if it starts over before it has said anything. The
-    /// rows come with a reset then, which its gate never passes.
+    /// Marks what went out to `broker` as unknown if it starts over before it has said anything.
+    /// The rows come with a reset then, which its gate never passes.
     fn note_unanswered(&mut self, broker: NodeId) {
         if self.graph.will_start_over(broker) == Some(false) {
             return;
@@ -662,9 +680,9 @@ impl Host {
     }
 
     /// Checks the waiting request `id` once more, since the broker may have changed since the app
-    /// asked, and returns what [`HandOrders::check`] does if it goes out now. One that never will gets
-    /// its last state. While the broker's orders can't be read, nothing is known, so it goes on
-    /// waiting.
+    /// asked, and returns what [`HandOrders::check`] does if it goes out now. One that never will
+    /// gets its last state. While the broker's orders can't be read, nothing is known, so it goes
+    /// on waiting.
     fn may_still_go(
         &mut self,
         broker: NodeId,
@@ -696,9 +714,9 @@ impl Host {
         None
     }
 
-    /// The requests that still wait for `broker` in the step at `now`, oldest first. Ends the others:
-    /// all of them if `problem` keeps the broker from getting orders at all, those that were meant for
-    /// the broker as it was before an edit, and those that waited too long.
+    /// The requests that still wait for `broker` in the step at `now`, oldest first. Ends the
+    /// others: all of them if `problem` keeps the broker from getting orders at all, those that
+    /// were meant for the broker as it was before an edit, and those that waited too long.
     fn still_waiting(
         &mut self,
         broker: NodeId,
@@ -730,8 +748,8 @@ impl Host {
     }
 
     /// Wakes `broker` and the host's `node`, so that they start over and can take what waits in the
-    /// step after that. A broker whose last update failed does nothing until something wakes it. One
-    /// that can't run, as while it has no bars, is woken again only now and then.
+    /// step after that. A broker whose last update failed does nothing until something wakes it.
+    /// One that can't run, as while it has no bars, is woken again only now and then.
     fn wake_waited_for(&mut self, broker: NodeId, node: NodeId, now: Timestamp) {
         let woken = self.hand_orders.woken.get(&broker);
         if woken.is_some_and(|at| now.0.saturating_sub(at.0) < WAKE_AGAIN_AFTER && now >= *at) {
@@ -743,11 +761,12 @@ impl Host {
     }
 }
 
-/// The rows that do what `request` asks, dated after `last`, and the name of the order it is about. A
-/// cancel has a row for each order in `names`.
+/// The rows that do what `request` asks, dated after `last`, and the name of the order it is about.
+/// A cancel has a row for each order in `names`.
 ///
-/// An order has the time of the first step after the user asked for it. If the clock went back, it is
-/// dated just after the row before it. A cancel uses up no name, so its row has the time of the step.
+/// An order has the time of the first step after the user asked for it. If the clock went back, it
+/// is dated just after the row before it. A cancel uses up no name, so its row has the time of the
+/// step.
 fn rows_of(
     request: &Request,
     names: &[OrderName],

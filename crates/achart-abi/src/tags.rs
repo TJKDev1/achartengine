@@ -12,12 +12,13 @@ pub const ORDERS: &str = "orders";
 /// orders input needs it, and the host gates that input until the user arms the broker.
 pub const LIVE_ORDERS: &str = "orders-live";
 
-/// Orders the user places by hand, for a broker on paper (ADR 0105). A broker's input for them needs
-/// it. Only the host's own node has it: the host drops it from every plugin's output, whatever the
-/// plugin was granted, so no plugin can place an order in the user's name.
+/// Orders the user places by hand, for a broker on paper (ADR 0105). A broker's input for them
+/// needs it. Only the host's own node has it: the host drops it from every plugin's output,
+/// whatever the plugin was granted, so no plugin can place an order in the user's name.
 pub const ORDERS_BY_HAND: &str = "orders-by-hand";
 
 /// Orders the user places by hand, for a broker that trades for real, as [`ORDERS_BY_HAND`] is for
 /// one on paper. The host's node for a paper broker doesn't have it, so it can't feed a live one.
-/// The input of a plugin that can reach the network needs this one, whichever of the two it declares.
+/// The input of a plugin that can reach the network needs this one, whichever of the two it
+/// declares.
 pub const LIVE_ORDERS_BY_HAND: &str = "orders-by-hand-live";

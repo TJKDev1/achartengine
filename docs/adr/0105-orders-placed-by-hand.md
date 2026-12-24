@@ -265,64 +265,65 @@ declares a live window, so its rows count as live ([ADR
 0047](0047-history-a-source-fetches-and-untimed-feedback.md)).
 
 The app has the host add the node in the undo group in which it adds the broker, so one undo takes
-back both (#1018). If the host added it by itself, the user could never undo past that. The broker owns
-the node, so removing or restoring one takes the other along
+back both (#1018). If the host added it by itself, the user could never undo past that. The broker
+owns the node, so removing or restoring one takes the other along
 ([ADR 0098](0098-nodes-own-nodes.md)).
 
-**Waiting for a broker that starts over.** That can take more than a step. A new order or a replacement
-waits at most 10 seconds and is then dropped, since one that comes late is dangerous. Time the machine
-slept counts. This holds on paper too, before the broker's gate. Check 1 of
+**Waiting for a broker that starts over.** That can take more than a step. A new order or a
+replacement waits at most 10 seconds and is then dropped, since one that comes late is dangerous.
+Time the machine slept counts. This holds on paper too, before the broker's gate. Check 1 of
 [ADR 0106](0106-live-orders-are-the-hosts.md) has the same number for a live order, counted from the
 gate on. A cancel waits as long as it takes, since a lost cancel is dangerous too, and ends if its
-order does. While something waits, the host wakes a broker whose last update failed, and the user can
-take the request back.
+order does. While something waits, the host wakes a broker whose last update failed, and the user
+can take the request back.
 
-**A request is for the broker the user saw.** After an edit, an undo included, the same node may trade
-another market or hold another account:
+**A request is for the broker the user saw.** After an edit, an undo included, the same node may
+trade another market or hold another account:
 
 - A new order or a replacement that waits is dropped as soon as a step finds a difference in the
-  broker's description, or in the nodes, wires and descriptions its required inputs come from, all the
-  way up. A wire that was taken off and put back between two steps is no difference. The optional
-  inputs don't count, so connecting a strategy changes nothing here.
-- A cancel is dropped only if the broker's own description differs, since only that names the account.
+  broker's description, or in the nodes, wires and descriptions its required inputs come from, all
+  the way up. A wire that was taken off and put back between two steps is no difference. The
+  optional inputs don't count, so connecting a strategy changes nothing here.
+- A cancel is dropped only if the broker's own description differs, since only that names the
+  account.
 - What another account's broker says is no answer to a request that went out before.
 
 If another workspace is opened, nothing that waited is sent.
 
 **Without an answer.** If a broker starts over before it has said anything about an order that went
-out, nobody knows whether it took it. The host calls the order unknown and never sends it again. If the
-order shows up at the broker later, the broker has answered after all. A cancel is answered once its
-order no longer rests.
+out, nobody knows whether it took it. The host calls the order unknown and never sends it again. If
+the order shows up at the broker later, the broker has answered after all. A cancel is answered once
+its order no longer rests.
 
-**A cancel right after a change.** The user cancels an order whose replacement has no answer yet, so the
-host can't tell which of the two rests. A replacement that still waits is taken back, and the old order
-is cancelled. If it went out, the host writes a cancel for both.
+**A cancel right after a change.** The user cancels an order whose replacement has no answer yet, so
+the host can't tell which of the two rests. A replacement that still waits is taken back, and the
+old order is cancelled. If it went out, the host writes a cancel for both.
 
 **Stops, until the question exists.** The host has to ask before it removes a stop
 ([below](#cancelling-changing-and-closing)). Until it can (#1019), it refuses to cancel one, and to
-replace one with an order that isn't one. It checks when the user asks and again right before it writes
-the row. A resting order counts as a stop if it has a stop price and one of these holds:
+replace one with an order that isn't one. It checks when the user asks and again right before it
+writes the row. A resting order counts as a stop if it has a stop price and one of these holds:
 
 - it has `closes` set, whatever the account holds;
 - it trades against the position;
-- it trades against an order by hand that was asked for before and waits, or went out and has no answer
-  yet, a replacement included. That one may fill first;
+- it trades against an order by hand that was asked for before and waits, or went out and has no
+  answer yet, a replacement included. That one may fill first;
 - the broker doesn't say what it holds, or the host can't read the order.
 
 An unknown order doesn't count for the third: the broker has run since, so its position has what it
-took, and one lost answer would otherwise hold up every later cancel. For a cancel right after a change,
-these rules hold for both orders. If the replacement is a stop and unknown, only the old order is
-cancelled, so a stop that may rest stays.
+took, and one lost answer would otherwise hold up every later cancel. For a cancel right after a
+change, these rules hold for both orders. If the replacement is a stop and unknown, only the old
+order is cancelled, so a stop that may rest stays.
 
 One case stays open. An order that rests, or a strategy's, can fill in the very step that brings the
-cancel, and the host learns of it only afterwards. Then an order with a stop price that isn't marked with
-`closes` can be cancelled although it has just begun to protect a position.
+cancel, and the host learns of it only afterwards. Then an order with a stop price that isn't marked
+with `closes` can be cancelled although it has just begun to protect a position.
 
-**What the host refuses besides.** Numbers that aren't finite, a size of 0, a price on the wrong side,
-and a stop-loss on the wrong side of the target, also for an order at the market, which has no price to
-compare them with. It doesn't compare `until` with the time: an order may be placed or replaced during
-its last bar, which opened before now, and only the broker knows its bars. So the broker refuses one that
-comes too late. For one broker at most 64 new orders wait.
+**What the host refuses besides.** Numbers that aren't finite, a size of 0, a price on the wrong
+side, and a stop-loss on the wrong side of the target, also for an order at the market, which has no
+price to compare them with. It doesn't compare `until` with the time: an order may be placed or
+replaced during its last bar, which opened before now, and only the broker knows its bars. So the
+broker refuses one that comes too late. For one broker at most 64 new orders wait.
 
 `hand_orders` has a gate of its own, so its times don't touch the strategy's. The gate passes an
 append's rows and never a reset's. It doesn't wait for the broker to be armed: arming is how the
@@ -632,12 +633,12 @@ paper broker the account has a name in the node's settings, and the store holds 
 name. Such a broker takes from `orders` only rows that are appended, as the gate does for a live
 one. Otherwise a strategy's whole history, which arrives as a reset, would trade again.
 
-A broker that keeps an account sends nothing on `hand_fills`, `open_orders` and `positions` until it has
-read the account. An empty list would say that every order has ended. Until the first list the host takes
-no order for that broker, a request waits, and an unknown order stays unknown. A node that is built again
-has no outputs until it sends some, so the broker only has to leave out their changes, which a node may
-do when it starts over. A broker that starts over without being built again still has the account in
-memory, and its outputs stay as they were until it sends a reset.
+A broker that keeps an account sends nothing on `hand_fills`, `open_orders` and `positions` until it
+has read the account. An empty list would say that every order has ended. Until the first list the
+host takes no order for that broker, a request waits, and an unknown order stays unknown. A node
+that is built again has no outputs until it sends some, so the broker only has to leave out their
+changes, which a node may do when it starts over. A broker that starts over without being built
+again still has the account in memory, and its outputs stay as they were until it sends a reset.
 
 The host's node is journaled, and so is every broker that trades for real, so a replay shows the
 orders and sends none. Placing an order isn't an edit, and undo doesn't touch it.

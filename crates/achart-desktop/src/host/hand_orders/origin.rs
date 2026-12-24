@@ -4,8 +4,9 @@ use std::collections::BTreeMap;
 
 use achart_core::{Connection, Graph, NodeDescription, NodeId};
 
-/// A broker as it was when the user asked for something: its settings, which name its account and its
-/// market, and where its prices come from. After an edit the same node may trade something else.
+/// A broker as it was when the user asked for something: its settings, which name its account and
+/// its market, and where its prices come from. After an edit the same node may trade something
+/// else.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Origin {
     pub(super) broker: NodeDescription,

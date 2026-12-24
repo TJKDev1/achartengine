@@ -1,5 +1,6 @@
-//! Tests that [`Graph::will_start_over`] says what the next step does. The host writes an order placed
-//! by hand only if its broker won't start over, since a reset's rows never reach a broker (ADR 0105).
+//! Tests that [`Graph::will_start_over`] says what the next step does. The host writes an order
+//! placed by hand only if its broker won't start over, since a reset's rows never reach a broker
+//! (ADR 0105).
 
 use super::replay_tests::{bar, bars_schema, describe};
 use super::{Context, Graph, Input, Node, NodeError, NodeId};

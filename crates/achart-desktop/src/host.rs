@@ -615,7 +615,8 @@ impl Host {
     /// quotes of the entries the app shows, outside the graph
     /// ([`set_quoted_entries`](Self::set_quoted_entries)).
     ///
-    /// Orders placed by hand go out here, and nowhere else ([`order_by_hand`](Self::order_by_hand)).
+    /// Orders placed by hand go out here, and nowhere else
+    /// ([`order_by_hand`](Self::order_by_hand)).
     ///
     /// `now` must not go back; [`step_time`](crate::step_time) makes one from the wall clock
     /// that doesn't. The app wakes its sources with [`Graph::wake`] before calling this.

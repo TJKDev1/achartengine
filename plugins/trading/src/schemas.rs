@@ -16,8 +16,8 @@ pub const ORDERS_TAG: &str = "orders";
 /// it, and only the host's own node may have it, so no plugin can place an order in the user's
 /// name.
 ///
-/// It's `achart_abi::tags::ORDERS_BY_HAND` again, for the reason [`ORDERS_TAG`] is. The host drops it from
-/// every plugin's output.
+/// It's `achart_abi::tags::ORDERS_BY_HAND` again, for the reason [`ORDERS_TAG`] is. The host drops
+/// it from every plugin's output.
 pub const HAND_ORDERS_TAG: &str = "orders-by-hand";
 
 /// The `until` of an order that rests until it fills or is cancelled: the latest time a

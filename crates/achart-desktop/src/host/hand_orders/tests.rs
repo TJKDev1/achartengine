@@ -41,8 +41,8 @@ const STOP: NewOrder = NewOrder {
     ..MARKET
 };
 
-/// A source of bars, one for each step it is woken in, with the close the test sets. If the clock goes
-/// back, a bar has the time of the last one.
+/// A source of bars, one for each step it is woken in, with the close the test sets. If the clock
+/// goes back, a bar has the time of the last one.
 #[derive(Debug)]
 struct Bars {
     close: Rc<Cell<f64>>,
@@ -192,7 +192,8 @@ impl Desk {
         self.step();
     }
 
-    /// Feeds input `to` from a new source of bars, which the desk then wakes in place of the old one.
+    /// Feeds input `to` from a new source of bars, which the desk then wakes in place of the old
+    /// one.
     fn feed_anew(&mut self, to: InputPort) {
         let bars = Box::new(Bars::new(&self.close));
         let graph = self.host.graph_mut();
@@ -244,8 +245,8 @@ impl Desk {
         name
     }
 
-    /// Places [`SELL`] or [`LIMIT`], on the side of `with`, and replaces it by `with`, about which the
-    /// broker, a mute one, says nothing. Returns the first order and the request to replace it.
+    /// Places [`SELL`] or [`LIMIT`], on the side of `with`, and replaces it by `with`, about which
+    /// the broker, a mute one, says nothing. Returns the first order and the request to replace it.
     fn moved_without_an_answer(&mut self, with: NewOrder) -> (OrderName, HandOrderRequest) {
         self.close.set(1000.0);
         let first = if with.quantity > 0.0 { LIMIT } else { SELL };
@@ -1480,8 +1481,8 @@ fn orders_that_cant_be_read_are_not_taken_for_ended() {
     }
 }
 
-/// Only the app may place an order in the user's name. Nothing in this crate calls the host for it: not
-/// a command, the palette, a plan, the developer channel or what a plugin asks.
+/// Only the app may place an order in the user's name. Nothing in this crate calls the host for it:
+/// not a command, the palette, a plan, the developer channel or what a plugin asks.
 #[test]
 fn nothing_in_the_crate_places_an_order_by_hand() {
     fn sources(folder: &Path, found: &mut Vec<(String, String)>) {

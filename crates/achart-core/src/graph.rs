@@ -803,10 +803,11 @@ impl Graph {
         true
     }
 
-    /// Whether a change that reaches `node` in the next [`step`](Self::step) would be lost, since the
-    /// node starts over: it gets a reset on every input in place of the changes ([`Node::update`]
-    /// lists when), or it can't update in that step and starts over later, as while a required
-    /// input is unconnected or its source has no dataset. `None` if there is no such node.
+    /// Whether a change that reaches `node` in the next [`step`](Self::step) would be lost, since
+    /// the node starts over: it gets a reset on every input in place of the changes
+    /// ([`Node::update`] lists when), or it can't update in that step and starts over later, as
+    /// while a required input is unconnected or its source has no dataset. `None` if there is no
+    /// such node.
     ///
     /// The answer holds whatever the other nodes do in the step, until an edit changes it. A host
     /// asks this right before a step when a change must reach `node` as what it is: an order placed

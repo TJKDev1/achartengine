@@ -3,19 +3,22 @@
 //!
 //! Its setting `kind` says what it is:
 //!
-//! - `paper`, the default: a broker with the inputs `bars`, `orders` and `hand_orders` and the outputs
-//!   `fills`, `hand_fills`, `open_orders` and `positions`. A market order fills at the last close, and
-//!   any other rests until it's cancelled or replaced. It keeps its orders and its position while it
-//!   lives, also when it starts over. It fails when a new bar has a close below 0.
-//! - `mute`: the same, but while the last close is below 1000 it says nothing new about any order: its
-//!   `open_orders` stays as it was, and the news waits.
-//! - `keeper`: the same as `paper`, but it keeps an account, as a broker with a store does. It reads it
-//!   at the first close of 1000 or more, and sends nothing on `hand_fills`, `open_orders` and
-//!   `positions` until then. In the account rests a buy by hand for 1 at 90, placed at 1 s with id 0.
+//! - `paper`, the default: a broker with the inputs `bars`, `orders` and `hand_orders` and the
+//!   outputs `fills`, `hand_fills`, `open_orders` and `positions`. A market order fills at the last
+//!   close, and any other rests until it's cancelled or replaced. It keeps its orders and its
+//!   position while it lives, also when it starts over. It fails when a new bar has a close below
+//!   0.
+//! - `mute`: the same, but while the last close is below 1000 it says nothing new about any order:
+//!   its `open_orders` stays as it was, and the news waits.
+//! - `keeper`: the same as `paper`, but it keeps an account, as a broker with a store does. It
+//!   reads it at the first close of 1000 or more, and sends nothing on `hand_fills`, `open_orders`
+//!   and `positions` until then. In the account rests a buy by hand for 1 at 90, placed at 1 s with
+//!   id 0.
 //! - `live`: the same as `paper`, but its input for orders by hand asks for those of a live broker.
-//! - `greedy`: the same as `paper`, but its input for orders by hand asks for a column `margin` too.
-//! - `forger`: it has an output for orders by hand with both of their tags, and an optional input that
-//!   needs one, whose columns and tags it passes on. It sends an order each time it updates.
+//! - `greedy`: the same as `paper`, but its input for orders by hand asks for a column `margin`
+//!   too.
+//! - `forger`: it has an output for orders by hand with both of their tags, and an optional input
+//!   that needs one, whose columns and tags it passes on. It sends an order each time it updates.
 
 use achart_sdk::core::{
     Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Input, Node, NodeError,

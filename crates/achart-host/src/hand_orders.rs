@@ -16,14 +16,14 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::mem;
 
-/// The kind of the host's node in its [`NodeDescription`](achart_core::NodeDescription). A plugin's id
-/// can't have a colon, so no plugin can take it.
+/// The kind of the host's node in its [`NodeDescription`](achart_core::NodeDescription). A plugin's
+/// id can't have a colon, so no plugin can take it.
 pub const HAND_ORDERS_KIND: &str = "achart:orders-by-hand";
 
-/// How long a new order or a replacement may wait for its broker, in nanoseconds: 10 seconds. A host
-/// drops one that has waited longer, since the user no longer expects it (ADR 0105, "Waiting for a
-/// broker that starts over"). It is also how far a row
-/// may be dated before the step that brings it and still count as live.
+/// How long a new order or a replacement may wait for its broker, in nanoseconds: 10 seconds. A
+/// host drops one that has waited longer, since the user no longer expects it (ADR 0105, "Waiting
+/// for a broker that starts over"). It is also how far a row may be dated before the step that
+/// brings it and still count as live.
 pub const HAND_ORDER_WAIT: u64 = 10_000_000_000;
 
 /// What the host's node writes and a broker on paper reads: the columns of a strategy's orders and
@@ -147,8 +147,8 @@ impl HandOrdersOutbox {
     /// after [`started`](Self::started) and the node's last row.
     ///
     /// Only call it right before a step in which neither the node nor its broker
-    /// [starts over](achart_core::Graph::will_start_over). A node that does drops its rows, since the
-    /// broker's gate would never pass them.
+    /// [starts over](achart_core::Graph::will_start_over). A node that does drops its rows, since
+    /// the broker's gate would never pass them.
     pub fn push(&self, row: HandOrderRow) {
         self.0.borrow_mut().rows.push(row);
     }

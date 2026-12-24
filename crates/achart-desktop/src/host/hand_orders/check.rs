@@ -86,8 +86,8 @@ impl HandOrders {
                 continue;
             };
             let is_stop = position.is_protected_by(new.into());
-            // Of an unknown order that isn't listed nobody can say that it was cancelled, and a stop
-            // that may rest after all has to stay.
+            // Of an unknown order that isn't listed nobody can say that it was cancelled, and a
+            // stop that may rest after all has to stay.
             let stays = is_unknown && (is_stop || name == order);
             if is_stop && !is_unknown {
                 return Err(HandOrderError::CancelsStop);
@@ -163,8 +163,8 @@ impl HandOrders {
     /// The sizes of the orders for `broker` that were asked for before `request` and may still fill
     /// before it gets there: those that wait, and those that went out and have no answer.
     ///
-    /// One whose answer was lost doesn't count. The broker has run since, so its position has whatever
-    /// it took, and otherwise one lost answer would hold up every later cancel.
+    /// One whose answer was lost doesn't count. The broker has run since, so its position has
+    /// whatever it took, and otherwise one lost answer would hold up every later cancel.
     fn on_their_way(&self, broker: NodeId, request: HandOrderRequest) -> Vec<f64> {
         let earlier = self.requests.range(..request).map(|(_, earlier)| earlier);
         earlier
@@ -231,9 +231,9 @@ impl From<NewOrder> for Resting {
 }
 
 impl Position {
-    /// Whether `order` protects the position, or may do so: it has a stop price, and it is marked as
-    /// closing or trades against what is held or on its way. So does an order the host can't read, and
-    /// every one with a stop price if the broker doesn't say what it holds.
+    /// Whether `order` protects the position, or may do so: it has a stop price, and it is marked
+    /// as closing or trades against what is held or on its way. So does an order the host can't
+    /// read, and every one with a stop price if the broker doesn't say what it holds.
     pub(super) fn is_protected_by(&self, order: Resting) -> bool {
         if !order.has_stop {
             return false;
@@ -250,8 +250,8 @@ impl Position {
     }
 }
 
-/// Checks the numbers of `order`: each is finite, it has a size, and its stop-loss and target are on
-/// the right side of its own prices and of each other.
+/// Checks the numbers of `order`: each is finite, it has a size, and its stop-loss and target are
+/// on the right side of its own prices and of each other.
 pub(super) fn check_new(order: NewOrder) -> Result<(), HandOrderError> {
     let NewOrder {
         quantity,

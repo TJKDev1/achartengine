@@ -54,8 +54,8 @@ pub struct BrokerPorts {
     /// Its answers to the strategy's orders, also to a cancel by hand of one of them.
     pub fills: OutputPort,
     /// Its answers to the orders by hand: a row for each piece of news, with the order's time in
-    /// `order` and its id. `quantity` is what filled and `remaining` what is left, so a row with 0 in
-    /// both says that the order ended without filling more, as one that was refused.
+    /// `order` and its id. `quantity` is what filled and `remaining` what is left, so a row with 0
+    /// in both says that the order ended without filling more, as one that was refused.
     pub hand_fills: OutputPort,
     /// The orders that rest, each with the columns of an [`OrderName`].
     pub open_orders: OutputPort,
@@ -154,7 +154,8 @@ impl News {
 ///
 /// # Errors
 ///
-/// [`HandOrderError::NotReady`] if the rows can't be read, so that nobody takes the order for ended.
+/// [`HandOrderError::NotReady`] if the rows can't be read, so that nobody takes the order for
+/// ended.
 pub(super) fn open_row(open: &Dataset, name: OrderName) -> Result<Option<usize>, HandOrderError> {
     Ok(rows_of(open, &BTreeSet::from([name]))?.remove(&name))
 }

@@ -46,9 +46,9 @@ use crate::{NodeLink, Plugin, PluginError, Region, StopReason, StopRecord, copy_
 /// plugin hasn't read any rows yet, so a source can send a request when it's built (ADR 0022).
 ///
 /// Init tells the plugin the orders it was granted, and the node keeps only the port tags its
-/// grants allow (ADR 0031). An input that needs [`LIVE_ORDERS`] passes through a gate, which
-/// drops orders until the app arms the node through its link, and makes the node journaled. An input
-/// for orders placed by hand has a gate too, which needs no arming (ADR 0105).
+/// grants allow (ADR 0031). An input that needs [`LIVE_ORDERS`] passes through a gate, which drops
+/// orders until the app arms the node through its link, and makes the node journaled. An input for
+/// orders placed by hand has a gate too, which needs no arming (ADR 0105).
 ///
 /// The node derives its output schemas by asking the plugin (ADR 0043). If the plugin fails
 /// that request, the node fails its next update with why.
@@ -285,9 +285,9 @@ impl<P: Plugin + fmt::Debug> Node for PluginNode<P> {
     }
 
     fn journaled(&self) -> bool {
-        // What a broker does that trades for real depends on the exchange and on when the user armed
-        // it, and what a panel returns on what the user did in it. A replay can know none of that.
-        // The gate for orders by hand passes the same rows each time, so it needs no journal.
+        // What a broker does that trades for real depends on the exchange and on when the user
+        // armed it, and what a panel returns on what the user did in it. A replay can know none of
+        // that. The gate for orders by hand passes the same rows each time, so it needs no journal.
         let trades_for_real =
             |input| has_tag(input, LIVE_ORDERS) || has_tag(input, LIVE_ORDERS_BY_HAND);
         self.panel || self.link.journaled() || self.inputs.iter().any(trades_for_real)
@@ -601,11 +601,11 @@ impl<P> PluginNode<P> {
 /// Checks the tags of `inputs`, and returns a gate for each that needs [`LIVE_ORDERS`] or takes
 /// orders placed by hand.
 ///
-/// On a `networked` plugin, an input that needs [`ORDERS`] needs [`LIVE_ORDERS`] too, whatever
-/// it declares: a broker that can reach the network may trade for real, so it takes only live
-/// orders and passes them only while armed (ADR 0031). For the same reason its input for orders
-/// placed by hand needs [`LIVE_ORDERS_BY_HAND`]. An input has only one of the two tags for orders by
-/// hand, so the host's node for a paper broker never fits a live one, nor the other way round.
+/// On a `networked` plugin, an input that needs [`ORDERS`] needs [`LIVE_ORDERS`] too, whatever it
+/// declares: a broker that can reach the network may trade for real, so it takes only live orders
+/// and passes them only while armed (ADR 0031). For the same reason its input for orders placed by
+/// hand needs [`LIVE_ORDERS_BY_HAND`]. An input has only one of the two tags for orders by hand, so
+/// the host's node for a paper broker never fits a live one, nor the other way round.
 ///
 /// # Errors
 ///
@@ -714,8 +714,8 @@ fn has_tag(schema: &Schema, tag: &str) -> bool {
     schema.tags.iter().any(|own| own == tag)
 }
 
-/// `outputs` with only the tags that `orders`, the plugin's grant, allows. No grant allows the tags of
-/// orders placed by hand, which only the host's own node writes (ADR 0105).
+/// `outputs` with only the tags that `orders`, the plugin's grant, allows. No grant allows the tags
+/// of orders placed by hand, which only the host's own node writes (ADR 0105).
 ///
 /// # Errors
 ///
