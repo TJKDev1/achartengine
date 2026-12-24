@@ -111,6 +111,16 @@ fn wheel(
     send(manager, &event, size)
 }
 
+/// Scrolls the page to its end in a low window, and returns how many notches of the wheel that took.
+fn scroll_to_the_end(manager: &mut PluginManager) -> usize {
+    let outside_the_log = Point::new(400.0, 1.0);
+    let notches = (0..100)
+        .take_while(|_| wheel(manager, outside_the_log, -1.0, LOW).redraw)
+        .count();
+    assert!(notches < 100, "it ends");
+    notches
+}
+
 fn approved(manifest: &[u8]) -> Listed {
     let permissions = crate::install::fixtures::plugin(manifest)
         .manifest()
@@ -788,11 +798,7 @@ fn a_long_log_and_its_long_lines_cost_a_draw_no_more_than_a_short_one() {
 fn a_wheel_the_log_has_no_use_for_scrolls_the_page() {
     let mut manager = funding();
     assert!(manager.read_log(&log_of("kite.funding", 40), &ZoneOffsets::UTC));
-    let outside = Point::new(400.0, 1.0);
-    let mut scrolled = 0;
-    while wheel(&mut manager, outside, -1.0, LOW).redraw {
-        scrolled += 1;
-    }
+    let scrolled = scroll_to_the_end(&mut manager);
     assert!(scrolled > 2, "{scrolled}");
     let place = draw_in(&manager, LOW).log.unwrap();
     let inside = Point::new(place.rect.x + 9.0, place.rect.y + 9.0);
@@ -1229,6 +1235,6 @@ fn a_page_that_fits_has_no_footer_and_a_longer_one_says_there_is_more() {
     let low = draw_in(&manager, LOW);
     assert!(texts(&low).contains(&"More below"), "{:?}", texts(&low));
     assert!(low.max_scroll > 0.0);
-    while wheel(&mut manager, Point::new(400.0, 1.0), -1.0, LOW).redraw {}
+    assert!(scroll_to_the_end(&mut manager) > 0);
     assert!(texts(&draw_in(&manager, LOW)).contains(&"Nothing logged"));
 }
