@@ -2325,6 +2325,7 @@ macro_rules! panel_plugin {
 ///                 chart: None,
 ///                 legend: None,
 ///                 header_width: None,
+///                 by_chart: Vec::new(),
 ///             }],
 ///             text_area: None,
 ///         })

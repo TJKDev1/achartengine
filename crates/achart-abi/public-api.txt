@@ -2687,6 +2687,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_abi::shell::FormView
 pub enum achart_abi::shell::Item
 pub achart_abi::shell::Item::Charts
 pub achart_abi::shell::Item::Charts::area: achart_draw::Rect
+pub achart_abi::shell::Item::Charts::by_chart: alloc::vec::Vec<achart_abi::shell::ChartHeader>
 pub achart_abi::shell::Item::Charts::chart: core::option::Option<achart_core::chart::ChartId>
 pub achart_abi::shell::Item::Charts::header_width: core::option::Option<f32>
 pub achart_abi::shell::Item::Charts::legend: core::option::Option<achart_draw::Point>
@@ -2928,6 +2929,27 @@ impl core::marker::Unpin for achart_abi::shell::ShellResponse
 impl core::marker::UnsafeUnpin for achart_abi::shell::ShellResponse
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::shell::ShellResponse
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::shell::ShellResponse
+pub struct achart_abi::shell::ChartHeader
+pub achart_abi::shell::ChartHeader::chart: achart_core::chart::ChartId
+pub achart_abi::shell::ChartHeader::header_width: core::option::Option<f32>
+pub achart_abi::shell::ChartHeader::legend: core::option::Option<achart_draw::Point>
+impl core::clone::Clone for achart_abi::shell::ChartHeader
+pub fn achart_abi::shell::ChartHeader::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::shell::ChartHeader
+pub fn achart_abi::shell::ChartHeader::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::shell::ChartHeader
+pub fn achart_abi::shell::ChartHeader::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::shell::ChartHeader
+impl core::marker::StructuralPartialEq for achart_abi::shell::ChartHeader
+impl core::marker::Forget for achart_abi::shell::ChartHeader
+impl core::marker::Freeze for achart_abi::shell::ChartHeader
+impl core::marker::Move for achart_abi::shell::ChartHeader
+impl core::marker::Send for achart_abi::shell::ChartHeader
+impl core::marker::Sync for achart_abi::shell::ChartHeader
+impl core::marker::Unpin for achart_abi::shell::ChartHeader
+impl core::marker::UnsafeUnpin for achart_abi::shell::ChartHeader
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::shell::ChartHeader
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::shell::ChartHeader
 pub struct achart_abi::shell::ChartSource
 pub achart_abi::shell::ChartSource::connection: core::option::Option<achart_abi::ConnectionState>
 pub achart_abi::shell::ChartSource::name: alloc::string::String
@@ -3206,6 +3228,7 @@ pub achart_abi::shell::WindowView::active: core::option::Option<achart_core::cha
 pub achart_abi::shell::WindowView::charts: alloc::vec::Vec<achart_abi::shell::WindowChart>
 pub achart_abi::shell::WindowView::content: achart_draw::Rect
 pub achart_abi::shell::WindowView::height: f32
+pub achart_abi::shell::WindowView::hovered: core::option::Option<achart_core::chart::ChartId>
 pub achart_abi::shell::WindowView::keyboard: achart_abi::shell::KeyboardTarget
 pub achart_abi::shell::WindowView::panels: alloc::vec::Vec<achart_abi::shell::WindowPanel>
 pub achart_abi::shell::WindowView::title_bar: core::option::Option<achart_draw::Rect>

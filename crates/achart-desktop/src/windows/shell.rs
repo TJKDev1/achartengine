@@ -8,6 +8,7 @@
 
 mod actions;
 mod hidden;
+mod hovered;
 mod plain;
 
 use std::cell::RefCell;
@@ -74,6 +75,10 @@ pub(super) struct ShellState {
     /// The hidden chart the shell gave the keyboard to, as for a tab it is about to show, until
     /// its next View says which charts show or something else takes the keyboard.
     pub(super) asked: Option<ChartId>,
+    /// The chart the pointer is over, as the View names it. While the user drags something, it is
+    /// the one from before, where [`ChartWindow::hovered`], which has the crosshair, goes with the
+    /// pointer.
+    pub(super) hovered: Option<ChartId>,
     /// Whether the pointer is over the shell, so it gets [`PointerAction::Left`] when the
     /// pointer goes to an item.
     ///
@@ -235,11 +240,13 @@ impl Arranged {
                     chart,
                     legend,
                     header_width,
+                    by_chart,
                 } => Item::Charts {
                     area: frame.clamp(area),
                     chart,
                     legend,
                     header_width,
+                    by_chart,
                 },
                 Item::Panel { node, area, step } => Item::Panel {
                     node,
@@ -312,17 +319,24 @@ impl Arranged {
         })
     }
 
-    /// Where the charts' legends start, and the width of the shell's header above them, as the
-    /// Charts item [`charts`](Self::charts) shows says. `None` where each chart puts its own.
-    pub(super) fn legend(&self) -> (Option<Point>, Option<f32>) {
+    /// Where the legend of the chart `chart` starts, and the width of the shell's header above it,
+    /// as the Charts item [`charts`](Self::charts) shows says: by the chart's entry, or for all.
+    /// `None` where the chart puts its own.
+    pub(super) fn legend(&self, chart: ChartId) -> (Option<Point>, Option<f32>) {
         self.items
             .iter()
-            .find_map(|item| match *item {
+            .find_map(|item| match item {
                 Item::Charts {
                     legend,
                     header_width,
+                    by_chart,
                     ..
-                } => Some((legend, header_width)),
+                } => {
+                    let own = by_chart.iter().find(|header| header.chart == chart);
+                    Some(own.map_or((*legend, *header_width), |own| {
+                        (own.legend, own.header_width)
+                    }))
+                }
                 Item::Drawing { .. } | Item::Panel { .. } => None,
             })
             .unwrap_or_default()
@@ -1031,6 +1045,7 @@ fn window_view(
         charts,
         panels: window_panels(window, host),
         active: window.focus().or(next),
+        hovered: window.panel_state.shell.hovered,
         // `ask_shell` gave the shell the keyboard of a window without charts.
         keyboard: keyboard
             .or(next.map(KeyboardTarget::Chart))

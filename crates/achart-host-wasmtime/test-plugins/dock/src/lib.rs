@@ -199,6 +199,7 @@ impl Shell for Dock {
                 chart: None,
                 legend: None,
                 header_width: None,
+                by_chart: Vec::new(),
             },
         ];
         items.extend(split.map(|split| Item::Panel {

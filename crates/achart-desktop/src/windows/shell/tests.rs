@@ -5,7 +5,7 @@ use achart_abi::panel::{Cursor, Event};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use achart_abi::shell::{Item, KeyboardTarget, ShellViewed};
+use achart_abi::shell::{ChartHeader, Item, KeyboardTarget, ShellViewed};
 use achart_chart::ChartView;
 use achart_chart::testing::{key, pointer};
 use achart_core::{ChartId, NodeId, WindowId};
@@ -848,6 +848,7 @@ fn arranged(regions: Vec<Rect>, charts: Option<Rect>, title_bar: Option<Rect>) -
             chart: None,
             legend: None,
             header_width: None,
+            by_chart: Vec::new(),
         })
         .into_iter()
         .collect();
@@ -913,6 +914,7 @@ fn the_topmost_item_holding_a_point_takes_it() {
         chart: Some(ChartId(3)),
         legend: None,
         header_width: None,
+        by_chart: Vec::new(),
     };
     let mut shown_alone = arranged(Vec::new(), None, None);
     shown_alone.items.push(alone);
@@ -1331,6 +1333,7 @@ fn a_chart_shown_alone_is_the_only_one_with_an_area() {
             chart: Some(chart),
             legend: None,
             header_width: None,
+            by_chart: Vec::new(),
         });
         window.panel_state.shell.arranged = Some(items);
     };
@@ -1363,6 +1366,7 @@ fn the_charts_item_moves_each_shown_chart_s_legend() {
             chart: None,
             legend,
             header_width,
+            by_chart: Vec::new(),
         });
         window.panel_state.shell.arranged = Some(items);
     };
@@ -1387,7 +1391,7 @@ fn the_charts_item_moves_each_shown_chart_s_legend() {
     let window = app.windows.open.get_mut(&key).unwrap();
     assert!(window.panel_state.plain.follow(true));
     assert_eq!(
-        window.legend_place(),
+        window.legend_place(left),
         own,
         "the plain window shows no shell drawing over the corner"
     );
@@ -1405,10 +1409,11 @@ fn the_charts_item_moves_each_shown_chart_s_legend() {
             chart: Some(chart),
             legend,
             header_width,
+            by_chart: Vec::new(),
         });
     }
     window.panel_state.shell.arranged = Some(items);
-    assert_eq!(window.legend_place(), own, "the shown item's legend");
+    assert_eq!(window.legend_place(left), own, "the shown item's legend");
 }
 
 #[test]
@@ -1822,6 +1827,11 @@ fn the_items_areas_are_cut_to_the_frame() {
                 chart: None,
                 legend: None,
                 header_width: None,
+                by_chart: vec![ChartHeader {
+                    chart: ChartId(4),
+                    legend: Some(Point::new(16.0, 40.0)),
+                    header_width: None,
+                }],
             },
             Item::Panel {
                 node: 1,
@@ -1833,6 +1843,9 @@ fn the_items_areas_are_cut_to_the_frame() {
     };
     let items = Arranged::new(viewed, 1, frame);
     assert_eq!(items.charts(), Some((rect(0.0, 30.0, 800.0, 370.0), None)));
+    let by_entry = (Some(Point::new(16.0, 40.0)), None);
+    assert_eq!(items.legend(ChartId(4)), by_entry);
+    assert_eq!(items.legend(ChartId(5)), (None, None));
     let panels = items.panels(&[NodeId::from_index(1)]);
     assert_eq!(panels[0].area, rect(700.0, 30.0, 100.0, 370.0));
 }
@@ -1843,6 +1856,7 @@ mod dividers;
 mod dock;
 mod hidden;
 mod hidden_charts;
+mod hovered;
 mod inspect;
 mod palette;
 mod plain;

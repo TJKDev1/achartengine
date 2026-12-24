@@ -240,6 +240,7 @@ fn the_charts_lie_where_the_first_item_that_shows_them_is() {
         chart: None,
         legend: None,
         header_width: None,
+        by_chart: Vec::new(),
     };
     let over_charts = rect(100.0, 100.0, 50.0, 50.0);
     let viewed = ShellViewed {

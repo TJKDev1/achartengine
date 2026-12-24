@@ -40,7 +40,7 @@ impl App {
     }
 
     /// Draws the window, and returns how many Views that took.
-    fn draw_counting_views(&mut self, key: WindowKey) -> u64 {
+    pub(super) fn draw_counting_views(&mut self, key: WindowKey) -> u64 {
         let before = self.host.shell_views();
         self.draw(key);
         self.host.shell_views() - before

@@ -5874,6 +5874,8 @@ impl achart_desktop::Windows
 pub fn achart_desktop::Windows::inspect(&mut self, &mut achart_desktop::Host, (achart_desktop::WindowKey, dpi::LogicalSize<u32>), achart_draw::Point, &achart_draw::theme::Theme) -> core::result::Result<core::option::Option<achart_desktop::Inspection>, achart_desktop::DesktopError>
 pub fn achart_desktop::Windows::inspect_focused(&mut self, &mut achart_desktop::Host, (achart_desktop::WindowKey, dpi::LogicalSize<u32>), &achart_draw::theme::Theme) -> core::result::Result<core::option::Option<(achart_draw::Point, achart_desktop::Inspection)>, achart_desktop::DesktopError>
 impl achart_desktop::Windows
+pub fn achart_desktop::Windows::leave_pointer(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, dpi::LogicalSize<u32>) -> core::result::Result<bool, achart_desktop::DesktopError>
+impl achart_desktop::Windows
 pub fn achart_desktop::Windows::load_older_rows(&mut self, &mut achart_desktop::Host) -> bool
 impl achart_desktop::Windows
 pub fn achart_desktop::Windows::open_shells_menu(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey) -> bool

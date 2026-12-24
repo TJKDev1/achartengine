@@ -245,6 +245,7 @@ impl PanelState {
         self.touches.clear();
         self.pointer = None;
         self.shell.asked = None;
+        self.shell.hovered = None;
         self.shell.pointer = false;
         self.shell.title_bar_press = false;
         self.cursor = Cursor::Arrow;
@@ -324,13 +325,22 @@ impl ChartWindow {
         Some((area, shown))
     }
 
-    /// Where the shell puts the legends of the charts it shows, and the width of its header above
-    /// them. `None` where each chart puts its own, as in the plain window and without a shell.
-    pub(super) fn legend_place(&self) -> (Option<Point>, Option<f32>) {
+    /// Where the shell puts the legend of the chart `chart`, and the width of its header above it.
+    /// `None` where the chart puts its own, as in the plain window and without a shell.
+    pub(super) fn legend_place(&self, chart: ChartId) -> (Option<Point>, Option<f32>) {
         if self.panel_state.plain.is_active() {
             return (None, None);
         }
-        self.arranged().map_or((None, None), Arranged::legend)
+        self.arranged()
+            .map_or((None, None), |arranged| arranged.legend(chart))
+    }
+
+    /// Whether the charts are the topmost thing at `point`, with no region of the shell, panel or
+    /// popover over them.
+    pub(super) fn is_over_charts(&self, host: &Host, point: Point) -> bool {
+        let shown = self.shown_panels();
+        let popover = self.popover(host, &shown);
+        Pointing::at(self, &shown, popover, point).target == Target::Charts
     }
 
     /// The panels the window shows, bottom first: the active panel tab in plain-window mode, or
@@ -404,6 +414,7 @@ impl Windows {
             self.focused = None;
         }
         self.sync_shell_state(host, None);
+        let was_dragging = self.is_dragging(host, key);
         let Some(window) = self.open.get_mut(&key) else {
             return false;
         };
@@ -416,6 +427,10 @@ impl Windows {
             window.panel_state.captured = None;
             window.panel_state.cursor = Cursor::Arrow;
             window.panel_state.plain.close_dropdown();
+            if was_dragging {
+                // It names the chart the drag began on, and the pointer may be anywhere by now.
+                ended_drag |= window.panel_state.shell.hovered.take().is_some();
+            }
         }
         let state = &mut window.panel_state;
         if state.inactive != focused {

@@ -294,6 +294,7 @@ fn window_of(width: f32, watchlist: bool) -> WindowView {
         }],
         panels,
         active: Some(ChartId(1)),
+        hovered: None,
         keyboard: KeyboardTarget::Chart(ChartId(1)),
         zone: ZoneLabel::utc(),
     }
@@ -356,6 +357,7 @@ fn split(items: &[Item]) -> Laid {
         chart: None,
         legend: None,
         header_width: None,
+        ..
     }) = items.get(1)
     else {
         panic!("the layout comes next: {items:?}");

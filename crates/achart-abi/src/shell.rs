@@ -147,7 +147,7 @@ impl ShellRequest {
                 write_installed(&mut writer, installed);
             }
             Self::View(view) => {
-                writer.array(11);
+                writer.array(12);
                 writer.uint(VIEW);
                 write_window_view(&mut writer, view);
             }
@@ -183,7 +183,7 @@ impl ShellRequest {
                 Some(reader.bin("a saved state: a bin or nil")?.to_vec())
             }),
             (INSTALLED, 5) => Self::Installed(read_installed(&mut reader)?),
-            (VIEW, 11) => Self::View(read_window_view(&mut reader)?),
+            (VIEW, 12) => Self::View(read_window_view(&mut reader)?),
             (COMMAND, 3) => Self::Command(ShellCommand {
                 command: read_id(&mut reader, EXPECTED_COMMAND_ID)?.into(),
                 window: read_window(&mut reader)?,
@@ -458,6 +458,20 @@ pub struct WindowView {
     /// shell just gave the keyboard to a hidden chart: that one stays active if the answer to this
     /// View shows it. `None` while the window shows no chart.
     pub active: Option<ChartId>,
+    /// The chart the pointer is over, one of [`charts`](Self::charts), such as to outline it before
+    /// the user presses it. `None` while the pointer is over none of them: over a divider, a panel,
+    /// a region of the shell or one of the host's own controls, or outside the window. A finger
+    /// never counts.
+    ///
+    /// While the user drags something, it stays what it was when the drag began, also `None`: from
+    /// a chart, a divider, a panel or the shell, or with a drawing in progress. It follows the
+    /// pointer again after the release. It is `None` at once if the pointer leaves the window, also
+    /// in a drag, or the chart closes. A button that the host draws in an empty chart counts as the
+    /// chart.
+    ///
+    /// A change sends a View, and a move inside a chart doesn't. If something opens or closes over
+    /// a chart while the pointer rests there, it may change only once the pointer moves.
+    pub hovered: Option<ChartId>,
     /// What has the window's keyboard.
     pub keyboard: KeyboardTarget,
     /// The time zone the window's charts show times in, which a status bar names.
@@ -531,6 +545,7 @@ pub struct WindowChart {
 ///         chart: None,
 ///         legend: None,
 ///         header_width: None,
+///         by_chart: Vec::new(),
 ///     };
 ///     (item, labels.collect())
 /// }
@@ -723,6 +738,13 @@ pub enum Item {
         /// width with the pointer, and the line's start would follow. Round it up, or send the widest
         /// it has been.
         header_width: Option<f32>,
+        /// The legend and the header of single charts, such as in a split, where a narrow chart's
+        /// header takes two lines and another's one. A chart without an entry has the item's
+        /// `legend` and `header_width`.
+        ///
+        /// Each chart has at most one entry, and is one the View listed. An entry for a chart that
+        /// the item doesn't show does nothing, so a shell can always send those of all its charts.
+        by_chart: Vec<ChartHeader>,
     },
     /// A panel in an area.
     Panel {
@@ -733,6 +755,20 @@ pub enum Item {
         /// The step of the ladder of surfaces the panel sits on.
         step: u8,
     },
+}
+
+/// Where the legend of one chart of a [`Charts`](Item::Charts) item starts, and how wide the header
+/// above it is. It replaces both values of the item for this chart, also where it says `None`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ChartHeader {
+    /// The chart.
+    pub chart: ChartId,
+    /// Where its legend starts, as in the item's `legend`. `None` leaves it where the chart puts
+    /// it, even if the item has an origin. To change only the width, repeat the item's.
+    pub legend: Option<Point>,
+    /// The width of its header, as in the item's `header_width`, or `None` without a header. It
+    /// counts only with a `legend` in this entry, never with the item's.
+    pub header_width: Option<f32>,
 }
 
 // The tags of an item.
@@ -1030,6 +1066,7 @@ fn write_window_view(writer: &mut Writer, view: &WindowView) {
         writer.str(&panel.title);
     }
     write_chart_or_nil(writer, view.active);
+    write_chart_or_nil(writer, view.hovered);
     write_keyboard_target(writer, view.keyboard);
     writer.array(2);
     writer.str(&view.zone.name);
@@ -1057,7 +1094,8 @@ fn read_window_view(reader: &mut Reader<'_>) -> Result<WindowView, DecodeError> 
             title: reader.str("a panel's title: a str")?.into(),
         })
     })?;
-    let active = read_active_chart(reader, &charts)?;
+    let active = read_listed_chart(reader, &charts)?;
+    let hovered = read_listed_chart(reader, &charts)?;
     Ok(WindowView {
         window,
         width,
@@ -1067,23 +1105,25 @@ fn read_window_view(reader: &mut Reader<'_>) -> Result<WindowView, DecodeError> 
         charts,
         panels,
         active,
+        hovered,
         keyboard: read_keyboard_target(reader)?,
         zone: read_zone(reader)?,
     })
 }
 
-/// Reads the active chart of a window with `charts`: nil, or one of them.
-fn read_active_chart(
+/// Reads the active or the hovered chart of a window with `charts`: nil, or one of them.
+fn read_listed_chart(
     reader: &mut Reader<'_>,
     charts: &[WindowChart],
 ) -> Result<Option<ChartId>, DecodeError> {
     let at = reader.at();
-    let active = read_chart_or_nil(reader)?;
-    match active {
-        Some(active) if !charts.iter().any(|chart| chart.id == active) => {
-            Err(malformed("the active chart: nil or one of the charts", at))
-        }
-        active => Ok(active),
+    let listed = read_chart_or_nil(reader)?;
+    match listed {
+        Some(id) if !charts.iter().any(|chart| chart.id == id) => Err(malformed(
+            "the active or hovered chart: nil or one of the charts",
+            at,
+        )),
+        listed => Ok(listed),
     }
 }
 
@@ -1330,19 +1370,31 @@ fn write_viewed(writer: &mut Writer, viewed: &ShellViewed) {
                 chart,
                 legend,
                 header_width,
+                by_chart,
             } => {
-                // Without a header the item is as it was before it had a width, which a host built
-                // then reads.
-                writer.array(if header_width.is_some() { 5 } else { 4 });
+                // What isn't used is left out, so the item is as it was before it had the field,
+                // which a host built then reads.
+                let fields = match (header_width, by_chart.as_slice()) {
+                    (None, []) => 4,
+                    (Some(_), []) => 5,
+                    (_, [_, ..]) => 6,
+                };
+                writer.array(fields);
                 writer.uint(CHARTS);
                 write_rect(writer, *area);
                 write_chart_or_nil(writer, *chart);
-                match legend {
-                    Some(origin) => write_point(writer, *origin),
-                    None => writer.nil(),
+                write_legend_or_nil(writer, *legend);
+                if fields > 4 {
+                    write_header_width_or_nil(writer, *header_width);
                 }
-                if let Some(width) = header_width {
-                    writer.f32(*width);
+                if fields > 5 {
+                    writer.array(by_chart.len());
+                    for header in by_chart {
+                        writer.array(3);
+                        writer.uint(header.chart.0);
+                        write_legend_or_nil(writer, header.legend);
+                        write_header_width_or_nil(writer, header.header_width);
+                    }
                 }
             }
             Item::Panel { node, area, step } => {
@@ -1355,6 +1407,20 @@ fn write_viewed(writer: &mut Writer, viewed: &ShellViewed) {
         }
     }
     write_text_area(writer, viewed.text_area);
+}
+
+fn write_legend_or_nil(writer: &mut Writer, legend: Option<Point>) {
+    match legend {
+        Some(origin) => write_point(writer, origin),
+        None => writer.nil(),
+    }
+}
+
+fn write_header_width_or_nil(writer: &mut Writer, width: Option<f32>) {
+    match width {
+        Some(width) => writer.f32(width),
+        None => writer.nil(),
+    }
 }
 
 /// Reads what [`write_viewed`] wrote, refusing items that break [`ShellViewed`]'s rules.
@@ -1381,7 +1447,8 @@ fn read_viewed(reader: &mut Reader<'_>) -> Result<ShellViewed, DecodeError> {
 
 fn read_item(reader: &mut Reader<'_>) -> Result<Item, DecodeError> {
     const EXPECTED: &str = "an item: [0, step, commands, regions], [1, area, chart or nil, \
-                            legend or nil, header width or nil] or [2, node, area, step]";
+                            legend or nil, header width or nil, headers by chart] or \
+                            [2, node, area, step]";
     let at = reader.at();
     let fields = reader.array(EXPECTED)?;
     Ok(match (reader.uint(EXPECTED)?, fields) {
@@ -1390,15 +1457,21 @@ fn read_item(reader: &mut Reader<'_>) -> Result<Item, DecodeError> {
             commands: read_commands(reader)?,
             regions: read_list(reader, "regions: an array of rects", read_rect)?,
         },
-        // A shell without a header leaves its width out, and so does one built before it was added.
-        (CHARTS, 4 | 5) => Item::Charts {
+        // A shell leaves out the last fields if it doesn't use them, and so does one built before
+        // they were added.
+        (CHARTS, 4..=6) => Item::Charts {
             area: read_rect(reader)?,
             chart: read_chart_or_nil(reader)?,
             legend: read_legend_or_nil(reader)?,
-            header_width: if fields == 5 {
+            header_width: if fields > 4 {
                 read_header_width_or_nil(reader)?
             } else {
                 None
+            },
+            by_chart: if fields > 5 {
+                read_chart_headers(reader)?
+            } else {
+                Vec::new()
             },
         },
         (PANEL, 4) => Item::Panel {
@@ -1442,6 +1515,27 @@ fn read_header_width_or_nil(reader: &mut Reader<'_>) -> Result<Option<f32>, Deco
     } else {
         Err(malformed(EXPECTED, at))
     }
+}
+
+/// Reads the headers by chart of a Charts item, refusing a chart named twice.
+fn read_chart_headers(reader: &mut Reader<'_>) -> Result<Vec<ChartHeader>, DecodeError> {
+    let mut named = BTreeSet::new();
+    read_list(reader, "headers by chart: an array", |reader| {
+        reader.fields(
+            3,
+            "a chart's header: [chart, legend or nil, header width or nil]",
+        )?;
+        let at = reader.at();
+        let chart = read_chart(reader)?;
+        if !named.insert(chart) {
+            return Err(malformed("a chart with one header at most", at));
+        }
+        Ok(ChartHeader {
+            chart,
+            legend: read_legend_or_nil(reader)?,
+            header_width: read_header_width_or_nil(reader)?,
+        })
+    })
 }
 
 /// What a View's items have shown so far, to refuse one shown twice. Sets, so a long list of

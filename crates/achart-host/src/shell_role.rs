@@ -433,14 +433,17 @@ struct Listed {
 }
 
 impl Listed {
-    /// Whether the chart or panel `item` places is listed.
+    /// Whether the panel or each chart that `item` names is listed.
     fn holds(&self, item: &Item) -> bool {
-        match *item {
-            Item::Drawing { .. } | Item::Charts { chart: None, .. } => true,
+        match item {
+            Item::Drawing { .. } => true,
             Item::Charts {
-                chart: Some(chart), ..
-            } => self.charts.contains(&chart),
-            Item::Panel { node, .. } => self.panels.contains(&node),
+                chart, by_chart, ..
+            } => {
+                let named = by_chart.iter().map(|header| &header.chart);
+                chart.iter().chain(named).all(|id| self.charts.contains(id))
+            }
+            Item::Panel { node, .. } => self.panels.contains(node),
         }
     }
 }

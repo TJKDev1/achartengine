@@ -272,6 +272,7 @@ fn window(panels: usize) -> WindowView {
             })
             .collect(),
         active: Some(ChartId(1)),
+        hovered: None,
         keyboard: KeyboardTarget::Chart(ChartId(1)),
         zone: ZoneLabel::utc(),
     }
@@ -915,6 +916,7 @@ fn the_charts_fill_the_room_the_dock_leaves_and_the_panels_split_it() {
                 chart: None,
                 legend: None,
                 header_width: None,
+                by_chart: Vec::new(),
             },
             Item::Panel {
                 node: 7,

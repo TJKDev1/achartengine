@@ -19,10 +19,10 @@ use achart_abi::settings_schema::{
     static_len,
 };
 use achart_abi::shell::{
-    ChartSource, CommandName, FormView, Installed, InstalledCommand, Item, KeyboardTarget,
-    LayoutPart, PanelPlugin, SettingsTarget, SettingsVariant, ShellCall, ShellCommand, ShellInput,
-    ShellRequest, ShellResponse, ShellViewed, ToolPlugin, WindowChart, WindowPanel, WindowView,
-    ZoneLabel,
+    ChartHeader, ChartSource, CommandName, FormView, Installed, InstalledCommand, Item,
+    KeyboardTarget, LayoutPart, PanelPlugin, SettingsTarget, SettingsVariant, ShellCall,
+    ShellCommand, ShellInput, ShellRequest, ShellResponse, ShellViewed, ToolPlugin, WindowChart,
+    WindowPanel, WindowView, ZoneLabel,
 };
 use achart_abi::{
     CallResult, ConnectionState, ErrorKind, HostError, HostRequest, HttpMethod, KeyForm, LogLevel,
@@ -430,6 +430,7 @@ fn window_view() -> WindowView {
             title: "Watchlist".into(),
         }],
         active: Some(ChartId(2)),
+        hovered: Some(ChartId(2)),
         keyboard: KeyboardTarget::Shell,
         zone: ZoneLabel {
             name: "Europe/Berlin".into(),
@@ -662,6 +663,11 @@ fn responses() -> Result<Seeds, Box<dyn std::error::Error>> {
                         chart: None,
                         legend: Some(Point::new(16.0, 64.0)),
                         header_width: Some(210.0),
+                        by_chart: vec![ChartHeader {
+                            chart: ChartId(1),
+                            legend: None,
+                            header_width: Some(90.0),
+                        }],
                     },
                     Item::Panel {
                         node: 3,
