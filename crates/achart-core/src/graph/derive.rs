@@ -53,13 +53,13 @@ impl Graph {
     /// The order puts a node after everything feeding it, so each node is derived once, from
     /// its sources' final schemas. Dropping a connection only removes an edge, so the order
     /// computed at the start stays valid.
-    pub(super) fn rederive(&mut self, starts: impl IntoIterator<Item = NodeId>) -> Vec<Connection> {
+    pub(super) fn rederive(&mut self, starts: &[NodeId]) -> Vec<Connection> {
         let mut pending = vec![false; self.nodes.len()];
         // Most edits change no schema, because most nodes keep `outputs_for`'s default. Checking
         // the starts first skips sorting the whole graph for them, which would make loading a
         // workspace of n nodes cost O(n²).
         let mut any_changed = false;
-        for node in starts {
+        for &node in starts {
             if let Some(slot) = pending.get_mut(node.0)
                 && !*slot
             {

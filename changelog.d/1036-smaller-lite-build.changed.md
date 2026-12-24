@@ -1,0 +1,1 @@
+- **web:** the lite build's `.wasm` is 890 bytes smaller gzipped (#1036, ADR 0068).

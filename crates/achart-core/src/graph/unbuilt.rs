@@ -500,7 +500,7 @@ impl Graph {
                 .filter(|connection| connection.from.node == node)
                 .map(|connection| connection.to.node)
                 .collect();
-            let derived_dropped = graph.rederive(fed);
+            let derived_dropped = graph.rederive(&fed);
             graph.record(HostEdit::Remove { node }, Vec::new());
             DemotedLive {
                 owner,
@@ -592,7 +592,7 @@ impl Graph {
         for wire in into {
             self.reconnect_or_keep(wire.connection, wires);
         }
-        let _dropped = self.rederive([node]);
+        let _dropped = self.rederive(&[node]);
         for wire in out_of {
             self.reconnect_or_keep(wire.connection, wires);
         }

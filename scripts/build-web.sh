@@ -100,9 +100,11 @@ build_module() {
     "$target_dir/$target/web/achart_web_package.wasm"
   # Unrestricted one-caller inlining shrinks the raw module but compresses much worse gzipped.
   # Capping it at 20 instructions, converging, and stripping custom metadata sections keeps the
-  # gzipped module smallest while staying on the explicit feature list above (#527).
+  # gzipped module smallest while staying on the explicit feature list above (#527). Building the
+  # control flow anew from flat code afterwards, and optimizing that twice, saves 680 bytes more.
   # Write to a separate file first so Windows never holds input and output open together.
   wasm-opt -Oz --one-caller-inline-max-function-size 20 --converge \
+    --flatten --rereloop -Oz -Oz \
     --strip-debug --strip-producers --strip-target-features \
     "${wasm_features[@]}" \
     "$dist/${name}_bg.wasm" -o "$dist/${name}_bg.opt.wasm"
