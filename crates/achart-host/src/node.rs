@@ -1,11 +1,12 @@
 //! Runs a compute, sink or panel plugin as a node of the graph.
 
 use achart_abi::manifest::{Orders, Role};
-use achart_abi::tags::{LIVE_ORDERS, ORDERS};
+use achart_abi::tags::{LIVE_ORDERS, LIVE_ORDERS_BY_HAND, ORDERS, ORDERS_BY_HAND};
 use achart_abi::{Response, encode_init, encode_outputs_for, encode_update};
 use achart_core::{Change, ColumnType, Context, Dataset, Input, Licence, Node, NodeError, Schema};
 use alloc::format;
 use alloc::string::ToString;
+use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::fmt;
@@ -46,7 +47,8 @@ use crate::{NodeLink, Plugin, PluginError, Region, StopReason, StopRecord, copy_
 ///
 /// Init tells the plugin the orders it was granted, and the node keeps only the port tags its
 /// grants allow (ADR 0031). An input that needs [`LIVE_ORDERS`] passes through a gate, which
-/// drops orders until the app arms the node through its link, and makes the node journaled.
+/// drops orders until the app arms the node through its link, and makes the node journaled. An input
+/// for orders placed by hand has a gate too, which needs no arming (ADR 0105).
 ///
 /// The node derives its output schemas by asking the plugin (ADR 0043). If the plugin fails
 /// that request, the node fails its next update with why.
@@ -67,7 +69,7 @@ pub struct PluginNode<P> {
     outputs: Vec<Schema>,
     /// The inputs that may stay unconnected, by port number.
     optional_inputs: Vec<usize>,
-    /// A gate for each input that needs [`LIVE_ORDERS`].
+    /// A gate for each input that needs [`LIVE_ORDERS`] or takes orders placed by hand.
     gates: Vec<Option<OrderGate>>,
     /// Why an `OutputsFor` request failed, if one did. The plugin may be left half changed, so
     /// the node stops asking it for schemas and fails each update with this.
@@ -130,7 +132,8 @@ impl<P: Plugin> PluginNode<P> {
         let outputs = granted_outputs(outputs, link.granted_orders())?;
         // Only once the ports are valid, so a failed node leaves the link as it was.
         // A new node starts disarmed, and has read nothing.
-        link.arming().install(gates.iter().any(Option::is_some));
+        link.arming()
+            .install(gates.iter().flatten().any(OrderGate::needs_arming));
         link.set_last_read(Some(Licence::default()));
         link.recorder().finish_init(InitSnapshot {
             role,
@@ -284,7 +287,9 @@ impl<P: Plugin + fmt::Debug> Node for PluginNode<P> {
     fn journaled(&self) -> bool {
         // What passes a gate depends on when the user armed it, and what a panel returns on
         // what the user did in it, neither of which a replay can know.
-        self.panel || self.link.journaled() || self.gates.iter().any(Option::is_some)
+        let trades_for_real =
+            |input| has_tag(input, LIVE_ORDERS) || has_tag(input, LIVE_ORDERS_BY_HAND);
+        self.panel || self.link.journaled() || self.inputs.iter().any(trades_for_real)
     }
 }
 
@@ -592,47 +597,124 @@ impl<P> PluginNode<P> {
     }
 }
 
-/// Checks the tags of `inputs`, and returns a gate for each that needs [`LIVE_ORDERS`].
+/// Checks the tags of `inputs`, and returns a gate for each that needs [`LIVE_ORDERS`] or takes
+/// orders placed by hand.
 ///
 /// On a `networked` plugin, an input that needs [`ORDERS`] needs [`LIVE_ORDERS`] too, whatever
 /// it declares: a broker that can reach the network may trade for real, so it takes only live
-/// orders and passes them only while armed (ADR 0031).
+/// orders and passes them only while armed (ADR 0031). For the same reason its input for orders
+/// placed by hand needs [`LIVE_ORDERS_BY_HAND`]. An input has only one of the two tags for orders by
+/// hand, so the host's node for a paper broker never fits a live one, nor the other way round.
 ///
 /// # Errors
 ///
-/// If an input has a tag the host doesn't know, or needs [`LIVE_ORDERS`] without a time key,
-/// which the gate needs to tell new orders from those it has seen.
+/// If an input has a tag the host doesn't know, or takes orders through a gate without a time key,
+/// which the gate needs to tell new orders from those it has seen. If an input takes a strategy's
+/// orders and those placed by hand, which the gate couldn't tell apart, or two inputs take orders
+/// placed by hand.
 fn gates_for(inputs: &mut [Schema], networked: bool) -> Result<Vec<Option<OrderGate>>, NodeError> {
+    let mut hand_input = None;
     inputs
         .iter_mut()
         .enumerate()
         .map(|(port, input)| {
-            let mut takes_orders = false;
-            let mut gated = false;
-            for tag in &input.tags {
-                match tag.as_str() {
-                    ORDERS => takes_orders = true,
-                    LIVE_ORDERS => gated = true,
-                    unknown => return Err(unknown_tag("input", port, unknown)),
-                }
-            }
-            if takes_orders && networked && !gated {
-                input.tags.push(LIVE_ORDERS.into());
-                gated = true;
-            }
-            if gated && input.key != Some(ColumnType::Timestamp) {
+            let taken = taken_orders(input, port, networked)?;
+            if let Some(orders) = taken.gated()
+                && input.key != Some(ColumnType::Timestamp)
+            {
                 return Err(NodeError {
                     message: format!(
-                        "input {port} takes live orders, so it needs a time key, but it doesn't"
+                        "input {port} takes {orders}, so it needs a time key, but it doesn't"
                     ),
                 });
             }
-            Ok(gated.then(OrderGate::default))
+            match taken {
+                TakenOrders::None | TakenOrders::Paper => return Ok(None),
+                TakenOrders::Live => {
+                    if !has_tag(input, LIVE_ORDERS) {
+                        input.tags.push(LIVE_ORDERS.into());
+                    }
+                    return Ok(Some(OrderGate::default()));
+                }
+                TakenOrders::ByHand { live } => {
+                    let tag = if live {
+                        LIVE_ORDERS_BY_HAND
+                    } else {
+                        ORDERS_BY_HAND
+                    };
+                    input.tags = vec![tag.into()];
+                }
+            }
+            if let Some(first) = hand_input.replace(port) {
+                return Err(NodeError {
+                    message: format!("inputs {first} and {port} both take orders placed by hand"),
+                });
+            }
+            Ok(Some(OrderGate::by_hand()))
         })
         .collect()
 }
 
-/// `outputs` with only the tags that `orders`, the plugin's grant, allows.
+/// The orders an input takes.
+#[derive(Clone, Copy)]
+enum TakenOrders {
+    None,
+    /// A strategy's, on paper.
+    Paper,
+    /// A strategy's, which may trade for real.
+    Live,
+    /// Those the user places by hand.
+    ByHand {
+        live: bool,
+    },
+}
+
+impl TakenOrders {
+    /// What the orders are called in an error, if they pass through a gate.
+    const fn gated(self) -> Option<&'static str> {
+        match self {
+            Self::None | Self::Paper => None,
+            Self::Live => Some("live orders"),
+            Self::ByHand { .. } => Some("orders placed by hand"),
+        }
+    }
+}
+
+/// The orders that `input`, at `port`, takes by its tags on a plugin that is `networked` or not.
+fn taken_orders(input: &Schema, port: usize, networked: bool) -> Result<TakenOrders, NodeError> {
+    let known = [ORDERS, LIVE_ORDERS, ORDERS_BY_HAND, LIVE_ORDERS_BY_HAND];
+    if let Some(unknown) = input.tags.iter().find(|tag| !known.contains(&tag.as_str())) {
+        return Err(unknown_tag("input", port, unknown));
+    }
+    let live_strategy = has_tag(input, LIVE_ORDERS);
+    let from_strategy = has_tag(input, ORDERS) || live_strategy;
+    let live_hand = has_tag(input, LIVE_ORDERS_BY_HAND);
+    if !has_tag(input, ORDERS_BY_HAND) && !live_hand {
+        return Ok(match (from_strategy, live_strategy || networked) {
+            (false, _) => TakenOrders::None,
+            (true, false) => TakenOrders::Paper,
+            (true, true) => TakenOrders::Live,
+        });
+    }
+    if from_strategy {
+        return Err(NodeError {
+            message: format!(
+                "input {port} takes a strategy's orders and those placed by hand, which need an \
+                 input each"
+            ),
+        });
+    }
+    Ok(TakenOrders::ByHand {
+        live: live_hand || networked,
+    })
+}
+
+fn has_tag(schema: &Schema, tag: &str) -> bool {
+    schema.tags.iter().any(|own| own == tag)
+}
+
+/// `outputs` with only the tags that `orders`, the plugin's grant, allows. No grant allows the tags of
+/// orders placed by hand, which only the host's own node writes (ADR 0105).
 ///
 /// # Errors
 ///
@@ -647,6 +729,7 @@ fn granted_outputs(
             let granted = match tag.as_str() {
                 ORDERS => orders.is_some(),
                 LIVE_ORDERS => orders == Some(Orders::Live),
+                ORDERS_BY_HAND | LIVE_ORDERS_BY_HAND => false,
                 unknown => return Err(unknown_tag("output", port, unknown)),
             };
             if granted {

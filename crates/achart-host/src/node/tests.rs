@@ -1,5 +1,5 @@
 use achart_abi::manifest::{Orders, Role};
-use achart_abi::tags::{LIVE_ORDERS, ORDERS};
+use achart_abi::tags::{LIVE_ORDERS, LIVE_ORDERS_BY_HAND, ORDERS, ORDERS_BY_HAND};
 use achart_abi::{
     ABI_VERSION, CallResult, ErrorKind, HostError, HostRequest, LogLevel, Request, Response,
 };
@@ -8,6 +8,7 @@ use achart_core::{
     LicenceRule, Node, NodeDescription, NodeError, Recompute, Recomputed, Rng, Schema, Timestamp,
 };
 use alloc::boxed::Box;
+use alloc::format;
 use alloc::rc::Rc;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -604,6 +605,102 @@ fn output_tags_need_the_grant() {
             [tagged(schema("quantity"), kept)],
             "granted {orders:?}"
         );
+    }
+}
+
+#[test]
+fn no_grant_lets_a_plugin_write_orders_by_hand() {
+    let all = [ORDERS_BY_HAND, ORDERS, LIVE_ORDERS_BY_HAND, LIVE_ORDERS];
+    let cases: [(Option<Orders>, &[&str]); 3] = [
+        (None, &[]),
+        (Some(Orders::Paper), &[ORDERS]),
+        (Some(Orders::Live), &[ORDERS, LIVE_ORDERS]),
+    ];
+    for (orders, kept) in cases {
+        for networked in [false, true] {
+            let declared = Response::Ports {
+                inputs: vec![orders_input(&[ORDERS_BY_HAND])],
+                outputs: vec![tagged(schema("quantity"), &all)],
+                optional_inputs: Vec::new(),
+            };
+            // It answers a request for its schemas with the tags too, as if it passed its input on.
+            let derived = Response::Outputs(vec![tagged(schema("quantity"), &all)]);
+            let link = NodeLink::new(false, orders, networked);
+            let node = node_linked(&[declared, derived], FUEL, link).unwrap();
+            let expected = [tagged(schema("quantity"), kept)];
+            assert_eq!(node.outputs(), expected, "granted {orders:?}");
+            let passed_on = node.outputs_for(&[orders_input(&all)]);
+            assert_eq!(passed_on, expected, "derived, granted {orders:?}");
+        }
+    }
+}
+
+#[test]
+fn an_input_for_orders_by_hand_is_paper_or_live_and_never_both() {
+    let cases: [(&[&str], bool, &str); 5] = [
+        (&[ORDERS_BY_HAND], false, ORDERS_BY_HAND),
+        (&[ORDERS_BY_HAND], true, LIVE_ORDERS_BY_HAND),
+        (&[LIVE_ORDERS_BY_HAND], false, LIVE_ORDERS_BY_HAND),
+        (
+            &[ORDERS_BY_HAND, LIVE_ORDERS_BY_HAND],
+            false,
+            LIVE_ORDERS_BY_HAND,
+        ),
+        (
+            &[LIVE_ORDERS_BY_HAND, ORDERS_BY_HAND],
+            true,
+            LIVE_ORDERS_BY_HAND,
+        ),
+    ];
+    for (declared, networked, needed) in cases {
+        let link = NodeLink::new(false, None, networked);
+        let ports = Response::Ports {
+            inputs: vec![orders_input(declared)],
+            outputs: Vec::new(),
+            optional_inputs: Vec::new(),
+        };
+        let node = node_linked(&[ports], FUEL, link.clone()).unwrap();
+        let about = format!("{declared:?}, networked {networked}");
+        assert_eq!(node.inputs(), [orders_input(&[needed])], "{about}");
+        assert_eq!(link.arm_state(), None, "{about}: nothing to arm");
+        assert_eq!(node.journaled(), needed == LIVE_ORDERS_BY_HAND, "{about}");
+    }
+}
+
+#[test]
+fn an_input_for_orders_by_hand_stands_alone_and_has_a_time_key() {
+    let mut keyless = orders_input(&[ORDERS_BY_HAND]);
+    keyless.key = None;
+    let mixed = "takes a strategy's orders and those placed by hand, which need an input each";
+    let cases: [(Vec<Schema>, alloc::string::String); 4] = [
+        (
+            vec![orders_input(&[ORDERS, ORDERS_BY_HAND])],
+            format!("input 0 {mixed}"),
+        ),
+        (
+            vec![orders_input(&[LIVE_ORDERS_BY_HAND, LIVE_ORDERS])],
+            format!("input 0 {mixed}"),
+        ),
+        (
+            vec![
+                orders_input(&[ORDERS_BY_HAND]),
+                orders_input(&[ORDERS]),
+                orders_input(&[LIVE_ORDERS_BY_HAND]),
+            ],
+            "inputs 0 and 2 both take orders placed by hand".into(),
+        ),
+        (
+            vec![keyless],
+            "input 0 takes orders placed by hand, so it needs a time key, but it doesn't".into(),
+        ),
+    ];
+    for (inputs, message) in cases {
+        let declared = Response::Ports {
+            inputs,
+            outputs: Vec::new(),
+            optional_inputs: Vec::new(),
+        };
+        assert_eq!(node_answering(&[declared]).unwrap_err(), error(&message));
     }
 }
 

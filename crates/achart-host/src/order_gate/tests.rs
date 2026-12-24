@@ -284,3 +284,52 @@ fn a_cancel_is_gated_by_the_same_rules_as_an_order() {
         "a live cancel passes as an append"
     );
 }
+
+#[test]
+fn orders_by_hand_pass_without_arming_and_once() {
+    let arming = gated(false);
+    let mut gate = OrderGate::by_hand();
+    let mut pass = |change| gate.pass(&[change], &arming).unwrap();
+    assert_eq!(
+        pass(Change::Reset(orders(&[1, 2]))),
+        [Change::Reset(orders(&[]))],
+        "a reset's rows never pass"
+    );
+    assert_eq!(
+        pass(Change::Append(orders(&[3]))),
+        [Change::Append(orders(&[3]))]
+    );
+    let again = Change::Revise {
+        rows: 0..1,
+        with: orders(&[3, 4]),
+    };
+    for change in [Change::UpdateLast(orders(&[3])), again] {
+        assert_eq!(pass(change), []);
+    }
+    assert_eq!(
+        pass(Change::Append(orders(&[2, 5]))),
+        [Change::Append(orders(&[5]))],
+        "a row dated before the last one stays back"
+    );
+}
+
+#[test]
+fn a_reset_of_the_orders_by_hand_doesnt_disarm_the_broker() {
+    let arming = gated(true);
+    let mut gate = OrderGate::by_hand();
+    for _ in 0..3 {
+        gate.pass(&[Change::Reset(orders(&[1]))], &arming).unwrap();
+    }
+    assert!(arming.armed());
+}
+
+#[test]
+fn an_order_by_hand_doesnt_hold_back_the_strategys_earlier_row() {
+    let arming = gated(true);
+    let mut strategy = started(&[11], &arming);
+    let mut hand = OrderGate::by_hand();
+    let passed = hand.pass(&[Change::Append(orders(&[13]))], &arming);
+    assert_eq!(passed.unwrap(), [Change::Append(orders(&[13]))]);
+    let passed = strategy.pass(&[Change::Append(orders(&[12]))], &arming);
+    assert_eq!(passed.unwrap(), [Change::Append(orders(&[12]))]);
+}
