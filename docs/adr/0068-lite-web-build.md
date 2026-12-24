@@ -481,14 +481,16 @@ without features and the full one with `full`:
 
 1. `cargo build -p achart-web-package --profile web --target wasm32-unknown-unknown`;
 2. `wasm-bindgen --target web --out-name achart_lite` (or `achart_full`);
-3. `wasm-opt -Oz --one-caller-inline-max-function-size 20 --converge --strip-debug
-   --strip-producers --strip-target-features`, with the features `rustc`'s target enables named
+3. `wasm-opt -Oz --one-caller-inline-max-function-size 20 --converge --flatten --rereloop -Oz -Oz
+   --strip-debug --strip-producers --strip-target-features`, with the features `rustc`'s target enables named
    one by one (`--enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext
    --enable-mutable-globals --enable-reference-types --enable-multivalue`), never `--all-features`,
    which would let it use features some browsers lack. Unrestricted one-caller inlining shrinks
    the raw module but compresses worse: on the first lite build turning it off saved 19,500 bytes
    gzipped; after #527's size cuts, capping it at 20 instructions with `--converge` and stripping
-   custom metadata sections saves another 798 bytes gzipped.
+   custom metadata sections saves another 798 bytes gzipped. `--flatten --rereloop` builds the
+   control flow anew from flat code, and with the two passes of `-Oz` after it that saves 681 more
+   (#1036).
 
 Then `tsc` compiles the wrapper.
 

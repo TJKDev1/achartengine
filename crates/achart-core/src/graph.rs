@@ -642,7 +642,7 @@ impl Graph {
             .filter(|connection| connection.from.node == node)
             .map(|connection| connection.to.node)
             .collect();
-        wires.extend(self.rederive(fed));
+        wires.extend(self.rederive(&fed));
         let restore = InverseEdit::Restore {
             node,
             description,
@@ -709,7 +709,7 @@ impl Graph {
     pub fn disconnect(&mut self, port: InputPort) -> Option<OutputPort> {
         let connection = wiring::disconnect(&mut self.ports, port)?;
         self.drop_next_step(port);
-        let dropped = self.rederive([port.node]);
+        let dropped = self.rederive(&[port.node]);
         self.record(
             HostEdit::Disconnect { input: port },
             then_connect(InverseEdit::Connect(connection), dropped),
@@ -751,7 +751,7 @@ impl Graph {
     /// connection's edge.
     fn connect_with(&mut self, connection: Connection) -> Result<(), ConnectError> {
         self.wire(connection)?;
-        let dropped = self.rederive([connection.to.node]);
+        let dropped = self.rederive(&[connection.to.node]);
         self.record(
             connect_edit(connection),
             then_connect(
@@ -800,7 +800,7 @@ impl Graph {
     fn add_built(&mut self, node: Built) -> NodeId {
         let description = node.description.clone();
         let id = self.insert_slot(Some(node));
-        self.rederive([id]);
+        self.rederive(&[id]);
         self.record(
             HostEdit::Add {
                 node: id,
@@ -827,7 +827,7 @@ impl Graph {
         for &connection in &into {
             let _refused = self.wire(connection);
         }
-        self.rederive([node]);
+        self.rederive(&[node]);
         for &connection in &out_of {
             let _refused = self.wire(connection);
         }
@@ -840,7 +840,8 @@ impl Graph {
             .filter(|&connection| !wiring::is_wired(&self.ports, connection))
             .collect();
         self.dropped.extend(refused.iter().copied());
-        let dropped_downstream = self.rederive(out_of.iter().map(|connection| connection.to.node));
+        let fed: Vec<NodeId> = out_of.iter().map(|connection| connection.to.node).collect();
+        let dropped_downstream = self.rederive(&fed);
         let dropped = refused.into_iter().chain(dropped_downstream);
         let (old, signature) = old;
         let put_back = InverseEdit::Replace {
@@ -856,7 +857,7 @@ impl Graph {
     fn restore_with(&mut self, node: NodeId, new: Built) {
         let description = new.description.clone();
         self.reset_slot(node, Some(new));
-        self.rederive([node]);
+        self.rederive(&[node]);
         self.record(
             HostEdit::Restore { node, description },
             vec![InverseEdit::Remove { node }],
