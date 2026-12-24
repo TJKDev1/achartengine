@@ -2,7 +2,7 @@
 
 use super::order::is_dust;
 use super::order::{
-    Exits, Fill, Instruction, Lifetime, OrderName, OrderRequest, Reason, Side, Source, Trade,
+    Exits, Fill, Instruction, Lifetime, OrderName, OrderRequest, Reason, Source, Trade,
     WorkingOrder,
 };
 use super::{Book, Mark, News};
@@ -15,21 +15,15 @@ use alloc::vec::Vec;
 
 /// An order at `time` with id 0 that rests until it is cancelled.
 fn order(time: i64, quantity: f64) -> OrderRequest {
+    let name = OrderName {
+        time: Timestamp(time),
+        id: 0,
+        source: Source::Strategy,
+    };
     OrderRequest {
-        name: OrderName {
-            time: Timestamp(time),
-            id: 0,
-            source: Source::Strategy,
-        },
-        size: quantity,
-        quantity,
-        is_cut: false,
-        side: Side::of(quantity).unwrap(),
         limit: Some(100.0),
-        stop: None,
         lifetime: Lifetime::Until(UNTIL_CANCELLED),
-        closes: false,
-        exits: Exits::default(),
+        ..OrderRequest::market(name, quantity).unwrap()
     }
 }
 
@@ -358,7 +352,11 @@ fn a_rewind_takes_back_everything_since_the_mark() {
             new: closing(5, -8.0),
         };
         told.follow(&instruction, 6);
-        told.follow(&Instruction::Refuse(order(6, 1.0).asked()), 6);
+        let refuse = Instruction::Refuse {
+            order: order(6, 1.0).asked(),
+            replaces: None,
+        };
+        told.follow(&refuse, 6);
         let sale = told.place(order(7, -9.0));
         told.fill(sale, -9.0, 8);
         told.follow(&Instruction::Cancel(order(1, 1.0).name), 9);

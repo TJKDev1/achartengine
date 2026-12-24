@@ -85,21 +85,22 @@ impl<'a> Orders<'a> {
         let source = self.source;
         let asked = self.asked(row, OrderName { time, id, source });
         let replaces = self.replaces.and_then(|replaces| replaces.get(row));
-        if asked.size.is_none() {
-            return replaces.map(|_| Instruction::Refuse(asked));
-        }
-        let Some(new) = self.request(row, asked) else {
-            return Some(Instruction::Refuse(asked));
-        };
-        let Some(time) = replaces else {
-            return Some(Instruction::Place(new));
-        };
-        let old = OrderName {
+        let replaces = replaces.map(|time| OrderName {
             time,
             id,
             source: named_source,
-        };
-        Some(Instruction::Replace { old, new })
+        });
+        if asked.size.is_none() && replaces.is_none() {
+            return None;
+        }
+        Some(match (self.request(row, asked), replaces) {
+            (Some(new), Some(old)) => Instruction::Replace { old, new },
+            (Some(new), None) => Instruction::Place(new),
+            (None, replaces) => Instruction::Refuse {
+                order: asked,
+                replaces,
+            },
+        })
     }
 
     /// What the broker's answers repeat of the order called `name`, which row `row` asks for.
@@ -126,11 +127,6 @@ impl<'a> Orders<'a> {
         let [stop_loss, take_profit] = exits.map(|price| price.and_then(|price| price.get(row)));
         let until = self.until.get(row);
         Some(OrderRequest {
-            name: asked.name,
-            size,
-            quantity: size,
-            is_cut: false,
-            side: Side::of(size)?,
             limit: asked.limit,
             stop: asked.stop,
             lifetime: until.map_or(Lifetime::AtOnce, Lifetime::Until),
@@ -139,6 +135,7 @@ impl<'a> Orders<'a> {
                 stop_loss,
                 take_profit,
             },
+            ..OrderRequest::market(asked.name, size)?
         })
     }
 }

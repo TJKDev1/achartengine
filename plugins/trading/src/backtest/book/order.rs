@@ -41,8 +41,12 @@ pub(crate) enum Instruction {
     Replace { old: OrderName, new: OrderRequest },
     /// Cancel the order with this name, if it rests.
     Cancel(OrderName),
-    /// Refuse the order: a number of it is missing, none or not finite.
-    Refuse(Asked),
+    /// Refuse `order`, since a number of it is missing, none or not finite. Its row was to put it in
+    /// the place of the one called `replaces`, if it names one.
+    Refuse {
+        order: Asked,
+        replaces: Option<OrderName>,
+    },
 }
 
 /// An order as a row asks for it, or as the book makes one.
@@ -66,6 +70,22 @@ pub(crate) struct OrderRequest {
 }
 
 impl OrderRequest {
+    /// An order for `size` at the market, or `None` if that is no size.
+    pub(crate) fn market(name: OrderName, size: f64) -> Option<Self> {
+        Some(Self {
+            name,
+            size,
+            quantity: size,
+            is_cut: false,
+            side: Side::of(size)?,
+            limit: None,
+            stop: None,
+            lifetime: Lifetime::AtOnce,
+            closes: false,
+            exits: Exits::default(),
+        })
+    }
+
     /// Whether the order trades or ends the first time it can: its row gives it no lifetime, or it
     /// has neither a limit nor a stop to wait for. A lifetime still ends such an order that finds
     /// no price before it is over.
@@ -109,17 +129,10 @@ impl OrderRequest {
             closes: self.closes,
         }
     }
-
-    /// Makes the order no larger than `size`.
-    pub(crate) fn cut_to(&mut self, size: f64) {
-        let quantity = self.quantity.abs();
-        self.is_cut |= !is_dust(quantity - size, quantity);
-        self.quantity = cut(self.quantity, size);
-    }
 }
 
 /// `quantity`, made no larger than `size`, which has no sign.
-fn cut(quantity: f64, size: f64) -> f64 {
+pub(crate) fn cut_down(quantity: f64, size: f64) -> f64 {
     quantity.abs().min(size).copysign(quantity)
 }
 
@@ -181,6 +194,9 @@ pub(crate) struct WorkingOrder {
     pub(crate) roots: Roots,
     /// Whether the price has reached the stop, which makes a stop-limit order a limit order.
     pub(crate) stop_reached: bool,
+    /// Whether the book made it, as the stop or the target of another order. No row asked for it, so
+    /// none refuses it.
+    pub(crate) is_made: bool,
     pub(crate) told: Told,
 }
 
@@ -246,6 +262,7 @@ impl WorkingOrder {
             exits: if closes { Exits::default() } else { exits },
             roots,
             stop_reached: false,
+            is_made: false,
             told: if is_cut {
                 Told::NothingOfTheCut
             } else {
@@ -314,7 +331,7 @@ impl WorkingOrder {
 
     /// Makes the order no larger than `size`.
     pub(crate) fn cut_to(&mut self, size: f64) {
-        self.quantity = cut(self.quantity, size);
+        self.quantity = cut_down(self.quantity, size);
         self.told = Told::NothingOfTheCut;
     }
 
@@ -331,30 +348,31 @@ impl WorkingOrder {
     }
 }
 
-/// Why an order was refused, cut down or ended without filling whole.
+/// Why an order was refused, cut down or ended without filling whole: those of the words in
+/// [`reason`] that the book uses. Each means what the word's constant says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Reason {
-    /// It was refused, since its time was over when its row came.
+    /// [`reason::LATE`]
     Late,
-    /// It was refused, since its row is wrong by itself or asks for what the broker can't do.
+    /// [`reason::INVALID`]
     Invalid,
-    /// Nothing is there for it to close that no other order claims.
+    /// [`reason::NOTHING_FREE`]
     NothingFree,
-    /// It was refused, since the order it names no longer rests.
+    /// [`reason::GONE`]
     Gone,
-    /// It was refused, since the order it names has filled all that it asks for.
+    /// [`reason::ALREADY_FILLED`]
     AlreadyFilled,
-    /// It was cut down to what is there for it to close.
+    /// [`reason::CUT_TO_FREE`]
     CutToFree,
-    /// A row cancelled it.
+    /// [`reason::CANCELLED`]
     Cancelled,
-    /// Another order took its place, or its row asked for less than had filled.
+    /// [`reason::REPLACED`]
     Replaced,
-    /// Its time was over.
+    /// [`reason::EXPIRED`]
     Expired,
-    /// The stop it was the target of sold what both claimed, or the other way round.
+    /// [`reason::PARTNER_FILLED`]
     PartnerFilled,
-    /// The position it would have closed reached zero or changed side.
+    /// [`reason::FLAT`]
     Flat,
 }
 
@@ -424,13 +442,21 @@ pub(crate) struct Asked {
 }
 
 impl Asked {
-    /// Whether both have the same name and prices, with the same IEEE-754 float bits.
+    /// Whether both are the same, with the same IEEE-754 float bits.
     fn same_bits(self, other: Self) -> bool {
-        self.name == other.name
-            && same_bits(self.size, other.size)
-            && same_bits(self.limit, other.limit)
-            && same_bits(self.stop, other.stop)
-            && self.closes == other.closes
+        let Self {
+            name,
+            size,
+            limit,
+            stop,
+            closes,
+        } = self;
+
+        name == other.name
+            && same_bits(size, other.size)
+            && same_bits(limit, other.limit)
+            && same_bits(stop, other.stop)
+            && closes == other.closes
     }
 }
 
@@ -455,11 +481,19 @@ pub(crate) struct FillBody {
 impl FillBody {
     /// Whether both rows say the same, with the same IEEE-754 float bits.
     pub(crate) fn same_bits(self, other: Self) -> bool {
-        self.order.same_bits(other.order)
-            && self.quantity.to_bits() == other.quantity.to_bits()
-            && same_bits(self.price, other.price)
-            && self.remaining.to_bits() == other.remaining.to_bits()
-            && self.reason == other.reason
+        let Self {
+            order,
+            quantity,
+            price,
+            remaining,
+            reason,
+        } = self;
+
+        order.same_bits(other.order)
+            && quantity.to_bits() == other.quantity.to_bits()
+            && same_bits(price, other.price)
+            && remaining.to_bits() == other.remaining.to_bits()
+            && reason == other.reason
     }
 }
 

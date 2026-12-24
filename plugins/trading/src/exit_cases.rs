@@ -395,6 +395,7 @@ pub(crate) const CASES: &[&[Case]] = &[
     OTHER_KINDS,
     LIFETIMES,
     OVER,
+    PARTNERS,
     SIZES,
     CANCELS,
     CLOSES,
@@ -2013,6 +2014,128 @@ const OVER: &[Case] = &[
             Step {
                 rows: &[Row::Replace(name(1, 0), closing_stop(-2.0, 96.0))],
                 ended: &[(name(2, 0), GONE)],
+                position: 3.0,
+                ..NOTHING
+            },
+        ],
+    ),
+];
+
+/// 4 are bought at 100, 2 of them with a stop at 95 and a target at 105.
+const TWO_OF_FOUR: Step = Step {
+    rows: &[
+        Row::Place(0, with_exits(market(2.0), Some(95.0), Some(105.0))),
+        Row::Place(1, market(2.0)),
+    ],
+    fills: &[part(ENTRY, 2.0, 100.0), part(name(0, 1), 2.0, 100.0)],
+    position: 4.0,
+    ..BOUGHT
+};
+/// The target is made half as large.
+const TARGET_CUT: Step = Step {
+    rows: &[Row::Replace(TARGET, closing_limit(-1.0, 105.0))],
+    fills: &[],
+    ended: &[(TARGET, REPLACED)],
+    resting: &[
+        stop_rests(STOP, -2.0, 95.0, 0),
+        target_rests(MOVED_TARGET, -1.0, 105.0, 0),
+    ],
+    ..TWO_OF_FOUR
+};
+/// Then it fills, which leaves 1 to the stop.
+const CUT_TARGET_FILLS: Step = Step {
+    rows: &[],
+    then: RISES,
+    fills: &[part(MOVED_TARGET, -1.0, 105.0)],
+    ended: &[],
+    resting: &[stop_rests(STOP, -1.0, 95.0, 0)],
+    position: 3.0,
+    ..TWO_OF_FOUR
+};
+
+/// Rows that move a stop or a target after the other one sold.
+const PARTNERS: &[Case] = &[
+    case_at_close(
+        "a stop moved on the close of the bar in which its target sold leaves that off",
+        &[
+            TWO_OF_FOUR,
+            TARGET_CUT,
+            CUT_TARGET_FILLS,
+            Step {
+                rows: &[Row::Replace(STOP, closing_stop(-2.0, 97.0))],
+                ended: &[(STOP, REPLACED)],
+                resting: &[stop_rests(name(3, stop_id(0, 1)), -1.0, 97.0, 0)],
+                position: 3.0,
+                ..NOTHING
+            },
+        ],
+    ),
+    case(
+        "a stop moved by a row that knows what its target sold has the row's size",
+        &[
+            TWO_OF_FOUR,
+            TARGET_CUT,
+            CUT_TARGET_FILLS,
+            Step {
+                rows: &[Row::Replace(STOP, closing_stop(-2.0, 97.0))],
+                ended: &[(STOP, REPLACED)],
+                resting: &[stop_rests(name(3, stop_id(0, 1)), -2.0, 97.0, 0)],
+                position: 3.0,
+                ..NOTHING
+            },
+        ],
+    ),
+    case_at_close(
+        "a target moved on the close of the bar in which its stop sold leaves that off",
+        &[
+            TWO_OF_FOUR,
+            Step {
+                rows: &[Row::Replace(STOP, closing_stop(-1.0, 95.0))],
+                ended: &[(STOP, REPLACED)],
+                resting: &[
+                    target_rests(TARGET, -2.0, 105.0, 0),
+                    stop_rests(MOVED_STOP, -1.0, 95.0, 0),
+                ],
+                fills: &[],
+                ..TWO_OF_FOUR
+            },
+            Step {
+                then: FALLS,
+                fills: &[part(MOVED_STOP, -1.0, 95.0)],
+                resting: &[target_rests(TARGET, -1.0, 105.0, 0)],
+                position: 3.0,
+                ..NOTHING
+            },
+            Step {
+                rows: &[Row::Replace(TARGET, closing_limit(-2.0, 103.0))],
+                ended: &[(TARGET, REPLACED)],
+                resting: &[target_rests(name(3, target_id(0, 1)), -1.0, 103.0, 0)],
+                position: 3.0,
+                ..NOTHING
+            },
+        ],
+    ),
+    case_at_close(
+        "a stop moved on the close of its last bar leaves off what its target sold",
+        &[
+            TWO_OF_FOUR,
+            TARGET_CUT,
+            Step {
+                rows: &[Row::Replace(
+                    STOP,
+                    living(closing_stop(-2.0, 96.0), Lives::Until(2)),
+                )],
+                ended: &[(STOP, REPLACED)],
+                resting: &[stop_rests(name(2, stop_id(0, 1)), -1.0, 96.0, 0)],
+                ..CUT_TARGET_FILLS
+            },
+            Step {
+                rows: &[Row::Replace(
+                    name(2, stop_id(0, 1)),
+                    closing_stop(-2.0, 97.0),
+                )],
+                ended: &[(name(2, stop_id(0, 1)), REPLACED)],
+                resting: &[stop_rests(name(3, stop_id(0, 1)), -1.0, 97.0, 0)],
                 position: 3.0,
                 ..NOTHING
             },

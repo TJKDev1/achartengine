@@ -15,7 +15,7 @@ pub(super) struct PositionRow {
     pub(super) pnl: Option<f64>,
     /// What each unit held cost on average.
     pub(super) average: Option<f64>,
-    /// The part of the position that no resting order claims, with its sign.
+    /// The part of the position that none of the open orders is there to close, with its sign.
     pub(super) free: f64,
 }
 
@@ -108,7 +108,7 @@ impl Account {
                 position,
                 pnl,
                 average: self.book.average(),
-                free: self.book.free(time),
+                free: self.book.free(),
             });
             if let Some(close) = bars.close.get(row) {
                 self.book.see_price(close);

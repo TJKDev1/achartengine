@@ -4,7 +4,7 @@
 //! rounding nor the undo log of the book. After each step both must have the same orders open.
 
 use super::order::{
-    Exits, Instruction, Lifetime, OrderName, OrderRequest, Side, Source, Trade, WorkingOrder,
+    Exits, Instruction, Lifetime, OrderName, OrderRequest, Source, Trade, WorkingOrder,
 };
 use super::{Book, News, Reason};
 use crate::UNTIL_CANCELLED;
@@ -57,6 +57,18 @@ impl Plain {
     }
 }
 
+/// What an order filled, or grew by with the other sign.
+#[derive(Clone, Copy, Debug)]
+struct Filled {
+    /// Those of the order.
+    chain: usize,
+    group: usize,
+    time: i64,
+    quantity: i64,
+    /// What the orders of its group would have closed before, if it was a closing order that filled.
+    claimed: Option<i64>,
+}
+
 /// What the model knows: the rules of the ADR, one after the other.
 #[derive(Clone, Debug, Default)]
 struct Model {
@@ -64,11 +76,11 @@ struct Model {
     price: Option<i64>,
     orders: Vec<Plain>,
     seen: BTreeSet<OrderName>,
-    /// What each row of replacements filled, as `(chain, time, quantity)`. What it grew by has the
-    /// other sign.
-    filled: Vec<(usize, i64, i64)>,
+    filled: Vec<Filled>,
     /// The closing orders of this position whose time was over, each with when it ended.
     expired: Vec<(Plain, i64)>,
+    /// The last closing order whose time was over, also once its position is gone.
+    last_expired: Option<Plain>,
     taken_in: usize,
 }
 
@@ -251,10 +263,10 @@ impl Model {
     /// Ends the orders that `is_over`.
     fn expire(&mut self, is_over: impl Fn(&Plain) -> bool, time: i64) {
         let over = self.orders.iter().filter(|order| is_over(order));
-        self.expired.extend(
-            over.filter(|order| order.closes)
-                .map(|&order| (order, time)),
-        );
+        for &order in over.filter(|order| order.closes) {
+            self.expired.push((order, time));
+            self.last_expired = Some(order);
+        }
         self.orders.retain(|order| !is_over(order));
     }
 
@@ -265,7 +277,7 @@ impl Model {
         let order = self.orders[at(self)?];
         if order.closes && !order.rests() {
             let free = self.free_for(&order, time);
-            self.cut(|other| (other.name == name).then_some(free));
+            self.cut(|other| (other.name == name).then_some(free), time);
             self.orders.retain(|other| other.left != 0);
         }
         at(self)
@@ -290,16 +302,25 @@ impl Model {
         if !new.is_alive(time) {
             return Err(false);
         }
-        let since = self.filled.iter();
-        let filled: i64 = since
-            .filter(|&&(chain, at, _)| chain == old.chain && at >= new.name.time.0)
-            .map(|&(.., quantity)| quantity)
-            .sum();
-        let left = new.left - filled;
-        if left * new.left <= 0 {
+        let sign = new.left.signum();
+        let mut left = new.left.abs();
+        for fill in &self.filled {
+            if fill.time < new.name.time.0 {
+                continue;
+            }
+            if fill.chain == old.chain {
+                left -= fill.quantity * sign;
+            } else if old.closes && fill.group == old.group {
+                // Its stop or its target sold a part of what both were there for.
+                if let Some(claimed) = fill.claimed {
+                    left = left.min(claimed.max(left) - fill.quantity.abs());
+                }
+            }
+        }
+        if left <= 0 {
             return Err(!old.closes);
         }
-        new.left = left;
+        new.left = left * sign;
         let has_other = |is_same: fn(&Plain) -> bool| {
             let mut others = self.orders.iter().filter(|other| other.name != old.name);
             others.any(|other| other.group == new.group && is_same(other) && other.is_alive(time))
@@ -342,9 +363,18 @@ impl Model {
         let before = self.held;
         self.held += quantity;
         self.orders[at].left -= quantity;
-        self.filled.push((order.chain, time, quantity));
+        self.filled.push(Filled {
+            chain: order.chain,
+            group: order.group,
+            time,
+            quantity,
+            claimed: order.closes.then_some(claimed),
+        });
         let rest = claimed - quantity.abs();
-        self.cut(|other| (order.closes && other.group == order.group).then_some(rest));
+        self.cut(
+            |other| (order.closes && other.group == order.group).then_some(rest),
+            time,
+        );
         if self.held * before <= 0 {
             self.orders.retain(|other| !other.closes);
             self.expired.clear();
@@ -352,6 +382,11 @@ impl Model {
             self.cut_to_held(order.name.source, time);
         }
         self.orders.retain(|other| other.left != 0);
+        self.give_exits(&order, quantity, time);
+    }
+
+    /// Gives what `order` opened with `quantity` its stop and its target.
+    fn give_exits(&mut self, order: &Plain, quantity: i64, time: i64) {
         // Only what the fill opened gets exits, and a sale of a part opens nothing.
         if order.closes || quantity * self.held <= 0 {
             return;
@@ -372,7 +407,13 @@ impl Model {
             });
             if let Some(its) = its {
                 its.left += opened;
-                self.filled.push((its.chain, time, -opened));
+                self.filled.push(Filled {
+                    chain: its.chain,
+                    group: its.group,
+                    time,
+                    quantity: -opened,
+                    claimed: None,
+                });
             } else {
                 self.make(Plain {
                     left: opened,
@@ -383,15 +424,17 @@ impl Model {
                     stop_loss: None,
                     take_profit: None,
                     of: Some(order.name.time.0),
-                    ..order
+                    ..*order
                 });
             }
         }
     }
 
-    /// Cuts each closing order to the size that `limit_of` gives, if it gives one.
-    fn cut(&mut self, limit_of: impl Fn(&Plain) -> Option<i64>) {
-        for order in self.orders.iter_mut().filter(|order| order.closes) {
+    /// Cuts each closing order to the size that `limit_of` gives, if it gives one. One whose time
+    /// is over ends for that alone.
+    fn cut(&mut self, limit_of: impl Fn(&Plain) -> Option<i64>, time: i64) {
+        let orders = self.orders.iter_mut();
+        for order in orders.filter(|order| order.closes && order.is_alive(time)) {
             if let Some(limit) = limit_of(order) {
                 order.left = order.left.abs().min(limit.max(0)) * order.left.signum();
             }
@@ -407,13 +450,16 @@ impl Model {
         for (group, _, size, _) in claims {
             let size = size.min(left);
             left -= size;
-            self.cut(|order| {
-                let is_on_it = order.group == group && order.rests() && order.is_alive(time);
-                is_on_it.then_some(size)
-            });
+            self.cut(
+                |order| (order.group == group && order.rests()).then_some(size),
+                time,
+            );
         }
         let model = self.clone();
-        self.cut(|order| (!order.rests()).then(|| model.free_for(order, time)));
+        self.cut(
+            |order| (!order.rests()).then(|| model.free_for(order, time)),
+            time,
+        );
     }
 }
 
@@ -467,13 +513,7 @@ fn random_order(rng: &mut Rng, time: i64, held: i64) -> Plain {
 }
 
 fn request(order: &Plain) -> OrderRequest {
-    let quantity = float(order.left);
     OrderRequest {
-        name: order.name,
-        size: quantity,
-        quantity,
-        is_cut: false,
-        side: Side::of(quantity).unwrap(),
         limit: order.limit.map(float),
         stop: order.stop.map(float),
         lifetime: order
@@ -484,6 +524,7 @@ fn request(order: &Plain) -> OrderRequest {
             stop_loss: order.stop_loss.map(float),
             take_profit: order.take_profit.map(float),
         },
+        ..OrderRequest::market(order.name, float(order.left)).unwrap()
     }
 }
 
@@ -507,7 +548,7 @@ fn random_event(rng: &mut Rng, model: &Model, time: i64) -> Event {
     let age = below(rng, 6);
     let mut new = random_order(rng, time - age, model.held);
     // Many rows are for an order that has just ended.
-    if let Some((old, _)) = model.expired.last()
+    if let Some(old) = model.last_expired
         && below(rng, 3) == 0
     {
         new.left = old.left.signum() * new.left.abs();

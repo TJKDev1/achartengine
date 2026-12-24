@@ -66,11 +66,11 @@ impl ReferenceAccount {
                         self.fills.push(Fill::ended(time, order, Reason::Cancelled));
                     }
                 }
-                Some(Instruction::Refuse(order)) if self.names_seen.insert(order.name) => {
+                Some(Instruction::Refuse { order, .. }) if self.names_seen.insert(order.name) => {
                     self.fills.push(Fill::ended(time, order, Reason::Invalid));
                 }
                 Some(Instruction::Replace { .. }) => panic!("it knows no replacements"),
-                Some(Instruction::Place(_) | Instruction::Refuse(_)) | None => {}
+                Some(Instruction::Place(_) | Instruction::Refuse { .. }) | None => {}
             }
         }
         self.next_row = end;
