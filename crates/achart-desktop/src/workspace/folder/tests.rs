@@ -120,6 +120,20 @@ fn only_what_a_save_deletes_counts_as_stores() {
         }
         assert!(holds_only_stores(&stores).unwrap(), "without {other}");
     }
+    // An empty file or one with a store's bytes can be a store that a crash cut short, so only
+    // its name tells that it is somebody else's.
+    let store = fs::read(stores.join("test.a").join("store")).unwrap();
+    for name in ["notes.txt", "store.bak", "store.part", "my store"] {
+        let path = stores.join("test.a").join(name);
+        for bytes in [&b""[..], &store] {
+            fs::write(&path, bytes).unwrap();
+            let only_stores = holds_only_stores(&stores).unwrap();
+            assert!(!only_stores, "{name} with {} bytes", bytes.len());
+        }
+        fs::remove_file(path).unwrap();
+    }
+    assert!(holds_only_stores(&stores).unwrap(), "all of them are gone");
+
     let in_use = stores.join(IN_USE_FILE);
     fs::remove_file(&in_use).unwrap();
     fs::create_dir(&in_use).unwrap();

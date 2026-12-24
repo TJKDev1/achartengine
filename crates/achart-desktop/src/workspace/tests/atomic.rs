@@ -464,6 +464,39 @@ fn a_save_removes_only_what_it_wrote() {
     }
 }
 
+/// An empty file can be a store that a crash cut short, and a copy of a store has its bytes. So
+/// only the name says whose a file in a plugin's folder is.
+#[test]
+fn a_save_keeps_files_of_other_names_beside_a_store() {
+    let folder = empty_folder("atomic-other-names");
+    let stores = empty_folder("atomic-other-names-stores");
+    make_old(Before::Plugins, &folder);
+    let plugin = folder.join(PLUGINS_FOLDER).join("test.own1");
+    let bytes = fs::read(plugin.join("store")).unwrap();
+    let theirs = [
+        ("notes.txt", &b""[..]),
+        ("store.bak", &bytes),
+        ("store.part", b""),
+        ("my store", &bytes),
+    ];
+    for (name, bytes) in theirs {
+        fs::write(plugin.join(name), bytes).unwrap();
+    }
+
+    let mut host = host_at(&stores);
+    fill(&mut host, 2);
+    host.save_workspace(&folder, &[]).unwrap();
+    assert!(!plugin.join("store").exists(), "the old store goes");
+    for (name, bytes) in theirs {
+        assert_eq!(fs::read(plugin.join(name)).unwrap(), bytes, "{name}");
+    }
+    assert_eq!(opened(&folder), Some(whole(2)));
+    drop(host);
+    for folder in [folder, stores] {
+        fs::remove_dir_all(folder).unwrap();
+    }
+}
+
 /// The bytes of a store aren't enough to delete a file: it has to be in a plugin's own folder.
 #[test]
 fn a_save_deletes_stores_only_in_folders_of_plugins() {
