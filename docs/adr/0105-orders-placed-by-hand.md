@@ -1,6 +1,7 @@
 # 0105: Orders placed by hand reach a broker through the host
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0107](0107-one-account-for-all-markets.md) (an account the host holds has
+  several markets: what its columns count, how a stop gives way on paper, and what happens after a gap)
 - Date: 2026-12-24
 - Issue: #1012
 - Work: #1016, #1017, #1116, #1018 and #1019, in that order
@@ -132,6 +133,9 @@ value leaves it missing, and a reader connects to a broker without the columns t
 | `fills`, `hand_fills` | `of: timestamp` | The time of the order that a stop or a target came with, as in `open_orders`. A refused replacement has that of the order it names, and none if the broker doesn't know it. |
 | `fills`, `hand_fills` | `reason: str` | Why the order was refused, ended or cut down. Missing for an ordinary fill. |
 | `fills`, `hand_fills` | `message: str` | The exchange's own words, if it gave any. They come from outside, so a panel shows them as plain text, and the host limits their length. |
+
+For an account that the host holds, [ADR 0107](0107-one-account-for-all-markets.md) says what `position`,
+`average`, `pnl`, `cash` and `fee` count, since it has several markets and currencies.
 
 `pnl` in `positions` stays the profit or loss of the whole account since its start, after fees where
 there are any.
@@ -434,6 +438,9 @@ target with a stop that has a `take_profit`. The user can move either, or cancel
 
 ### Closing while a stop rests
 
+[ADR 0107](0107-one-account-for-all-markets.md) has two rules of its own for an account the host holds: on paper
+a stop gives way only as the sale fills, and an order at the market ends if its market falls behind.
+
 An order with neither a limit nor a stop price always ends at once, whatever its row says of its
 lifetime and whatever it replaces. It trades at the first price it gets. An `until` still ends it if
 that price comes later.
@@ -655,6 +662,9 @@ again. If that strategy is armed, the host says that it may.
 
 ### Paper brokers and bars
 
+This is for a plugin that keeps an account. For the app's own paper broker, [ADR 0107](0107-one-account-for-all-markets.md)
+says how it goes through the bars it missed, in place of rule 4.
+
 [ADR 0049](0049-resting-orders-stops-and-cancels.md)'s table fills an order from the first bar after
 it. An order placed during a bar can't wait for that, and the bar's high and low may come from
 before it. So a broker that keeps an account between runs, as a paper broker does, follows these
@@ -675,6 +685,8 @@ so it isn't a spot market, and only an order with `closes` set is a closing orde
 fees, no cash and no `terms`.
 
 ### After a restart
+
+Where an account that the host holds is kept is in [ADR 0107](0107-one-account-for-all-markets.md).
 
 The host's node starts with no rows, so an order that was confirmed but didn't reach the broker
 isn't sent then. The broker keeps its resting orders, its position and the names it has seen. For a

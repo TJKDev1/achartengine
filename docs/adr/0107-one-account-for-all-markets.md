@@ -1,12 +1,16 @@
 # 0107: The host holds an account for all its markets, on paper as for real
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-24
 - Issue: TJKDev1/achart-app#227, with #1092, #1134, #1141 and #1147
-- Amends: [ADR 0105](0105-orders-placed-by-hand.md) (what `position`, `free`, `pnl` and `cash`
-  count, who fills an order on paper, and what happens after a restart) and
+- Work: a trial of a second graph first, then the account, the paper broker, and the live broker
+  with #1092
+- Amends: [ADR 0105](0105-orders-placed-by-hand.md) (what `position`, `average`, `pnl`, `cash` and
+  `fee` count, how a stop gives way on paper, orders at the market after a gap, rule 4 of "Paper
+  brokers and bars", and where a paper account is kept),
   [ADR 0106](0106-live-orders-are-the-hosts.md) (an account has several markets, and the app's own
-  paper broker is no plugin)
+  paper broker is no plugin) and [ADR 0049](0049-resting-orders-stops-and-cancels.md) (how long an
+  order for one bar lives)
 
 ## Context
 
@@ -26,19 +30,22 @@ Who holds the account:
 1. **Each broker node, in a store they share.** `storage::claim` keeps all but one of them out, and
    a store answers in a later update. Two nodes would see the same free cash in between.
 2. **One node for all markets.** A node lives in the graph of one workspace, and goes with it.
-3. **The host,** beside the graph. The nodes are windows into it.
+3. **The host,** beside the graph. The nodes are windows into it. The host gets more code, and the
+   app's paper broker stops being a plugin.
 
 Who fills an order on paper:
 
 1. **The broker node,** from the bars of its own source, as today. One market open twice fills an
    order twice, or somebody has to choose the node that counts. A market that is open nowhere has no
    prices.
-2. **The account,** from one feed for each market that it opens itself.
+2. **The account,** from a price feed for each market that it opens itself. Each costs a connection,
+   also when nobody looks at it.
 
 What keeps paper apart from real money:
 
 1. **A flag** in the account, checked before an order goes to an exchange.
-2. **Types.** The code that sends takes only what a live account makes.
+2. **Types.** The code that sends takes only what a live account makes. Some code has to be generic
+   for it.
 
 What Close sells, when some of the coins were bought in another market:
 
@@ -50,190 +57,239 @@ What Close sells, when some of the coins were bought in another market:
 
 ## Decision
 
-Option 3, then option 2 each time. The user chose the last one. The words are those of
-[ADR 0105](0105-orders-placed-by-hand.md#terms). A **currency** is anything a balance counts, coins
-included. A market trades its **base** for its **quote**.
+The host holds the account. A paper account fills orders from price feeds of its own. Types keep
+paper apart from real money. Close sells what was bought in its market, which the user chose.
 
-### What is shared and what isn't
+The words are those of [ADR 0105](0105-orders-placed-by-hand.md#terms), and these:
 
-| Part | Paper | Live |
-|------|-------|------|
-| Balances, and what orders claim of them | shared | shared |
-| Names of orders, their states and the news of them | shared | shared |
-| The record on disk, and the start after a crash | shared | shared |
-| Orders by hand, a panel's connection, the questions, Cancel all, the lock | shared | shared |
-| The outputs of a broker node | shared | shared |
-| Whether, when and at what price an order fills | bars of the account's own feed | the exchange |
-| Which orders give way when a sale needs their coins | shared | shared |
-| The checks 6 to 9 of ADR 0106, the confirm screen, arming | no | yes |
+- A **currency** is anything a balance counts, coins included. A market trades its **base** for its
+  **quote**.
+- An **executor** takes, changes and cancels orders for an account, and says what filled or ended.
+  The paper executor matches them against bars. For a live account it is the `Exchange` of ADR 0106.
+- A **price feed** is the source of one market's prices for a paper account.
+- An **origin** is who placed an order: the user, or one strategy in one workspace.
+
+### What differs between paper and live
+
+Balances, claims, the names and states of orders, the record on disk, orders by hand, a panel's
+connection, the questions, Cancel all, the lock and the outputs of a broker node are the same code
+for both. These differ:
+
+| | Paper | Live |
+|---|---|---|
+| Whether, when and at what price an order fills | bars of the price feed | the exchange |
+| When a stop gives way to a sale | as the sale fills | before the sale is sent (ADR 0106) |
+| Checks 1 and 3 to 6 of ADR 0106 | yes | yes |
+| Checks 2 and 7 to 9, the confirm screen, arming | no | yes |
+| After a gap | goes through the missed bars | asks the exchange (ADR 0106) |
+| If the record can't be read or written | takes nothing new | cancels and closing orders still go out (ADR 0106) |
 
 So the user practises on the code that keeps the books and carries out what they press. How orders
 fill stays a model on paper, and the paper account says nothing about how well the code for an
 exchange works.
 
-The account asks a **venue** to take, change and cancel an order, and hears from it what filled or
-ended. There are two kinds: the paper venue, which matches orders against bars, and one for each
-`Exchange`. The paper venue knows bars, when a price reaches an order, slippage, from which bar an
-order counts and how long it lives. Everything else is the account's.
+**Rules of ADR 0106 that speak of one market** hold like this for an account with several:
 
-- **One event at a time.** The venue says that one order may fill, the account does its part, and
-  only then does the venue go on, also within one bar. Otherwise a stop would sell coins that a sale
-  in the same bar has taken.
-- **The account says how much may fill.** A buy at the market fills at the next price, which can be
-  above the one its claim was made with. The venue names the price, and the account answers with the
-  size that the money pays for.
-- **What the venue has to remember** goes into the account's record with the same write: the newest
-  bar, which stops were reached, from when an order counts. Otherwise an order could fill after a
-  crash at a bar from before it was placed.
-
-ADR 0105 has a paper broker set a stop aside while a sale needs its coins, and ADR 0106 makes it
-smaller. The account does it the second way for both, so that the user practises on the rule that
-holds with real money. The table of cases has to allow it. If it doesn't, this comes back here.
+| Rule | Now |
+|---|---|
+| Check 5, the market of the account | The order's market is one the user set up for this account, with the same id, base and quote as then |
+| No opening orders while an outcome is unknown or a stop is missing | In every market that shares a currency with that order |
+| The maximums | For each market, in its quote |
+| What stops should cover | For each base, over all its markets |
+| Cancel all takes every order in the account's market | In every market that is set up. It says how many rest in others |
 
 ### Paper can't reach an exchange
 
-- An account has its venue in its type, `Account<Paper>` or `Account<Live>`, and so have its orders.
-  Neither turns into the other. There is no conversion, no common type that holds either, and
-  nothing that reads the kind from a file and goes on with it.
+- An account has its kind in its type, `Account<Paper>` or `Account<Live>`, and so have its orders.
+  There is no conversion, no common type that holds either, and nothing that reads the kind from a
+  file and goes on with it.
 - What goes to an exchange is made in one place, from an order that passed the checks of a live
   account. Only that place can make the type that the sending code takes.
-- The paper venue is in a crate that depends neither on the network nor on the keys, and
-  `scripts/check-layering.sh` sees to it.
+- The paper executor is in a crate that depends neither on the network nor on the keys.
 - The records are in different folders with different marks at the start of the file. Each kind
   refuses the other's.
-- A panel's connection and a strategy's wire lead to one broker node, whose kind the host knows.
-
-A test tries to compile each way from paper to an exchange and has to fail.
+- **Which account is meant is decided while the app runs,** where a type can't help. So a broker
+  node, a panel's connection, an order by hand and Cancel all name an account by its id and its
+  kind, and the account checks both before it does anything.
 
 ### The account
 
-**It belongs to the app's data folder.** The app names the folder, and the host keeps the account
-there and in no workspace, preset or share file. Opening another workspace leaves it as it is. A
-workspace holds broker nodes, which name an account and a market. If that account isn't there, as in
-a workspace from somebody else, the node says so and takes no orders. It never makes one.
+**It belongs to the app's data folder,** which the app names, and to no workspace, preset or share
+file. Opening another workspace leaves it as it is. It has a random id that was made on this
+computer. A broker node keeps that id and the kind. If the account isn't there, as in a workspace
+from somebody else, the node says so and takes no orders. It never makes one.
 
-**One running app has it.** The record has a lock, as a claimed name has
-([ADR 0021](0021-storage-host-calls.md)). A second copy of the app gets `in-use`, shows nothing it
-can't know, and takes no order.
+**What a new paper account has:** one amount in one currency, a fee and a slippage, which the user
+chooses in the app and can change later for what comes after. The app has one paper account to start
+with, and the record allows several. A reset ends every order, empties the history and starts with
+the amount again, in one write. The app asks before it.
 
-**Balances.** The account has one amount for each currency, and what is free of it. A currency is
-the code that the market's source gives, such as `BTC`, and two codes are the same currency only if
-they are equal. `USD` and `USDT` aren't.
+**The balance** has one amount for each currency, and what is free of it. Amounts are whole numbers
+of 10^-12 of any currency, so markets with different steps never disagree about what is there.
 
-**The source says what a market trades,** as ADR 0106 asks it of an `Exchange`: an output `market`
-with one row, beside its bars, has the base, the quote, the steps of sizes and prices, and the
-smallest order. That is a dataset like `terms`, so plugins need no new call. Nothing reads the
-currencies out of a name such as `BTC/USD`. A source without that output can be charted and not
-traded.
+**When are two currencies the same?** If their codes are equal and both come from sources that the
+app names as sharing currencies, such as those of the exchanges it knows. The currencies of any
+other source are its own. Otherwise a source with made-up prices could sell the user's `BTC`, and a
+share called `T` would be a coin of that name. `USD` and `USDT` differ.
 
-**What an order claims.** An opening order claims its quote with fees and slippage, and a closing
-one its base. The account takes the claim in the same call that accepts the order, before anything
-else runs. The host steps on one thread, so the second of two orders sees what the first has left.
-An order whose outcome is unknown claims in every market until it is known.
+**The source says what a market trades** in an output `market` with one row, beside its bars.
+Plugins need no new call for it. A source without it can be charted and not traded.
 
-The order in which claims are cut (ADR 0105, "Closing while a stop rests") goes over all markets
-with the same base. So a stop in BTC/USD never counts on coins that a sale in BTC/EUR has taken: it
-is cut or ends in the same step, and the app can work out beforehand what a sale would do to it.
+| Column | Meaning |
+|--------|---------|
+| `time: timestamp` | When the source last learned these |
+| `market: str` | The market's id at the source |
+| `base: str`, `quote: str` | The codes of its two currencies. Nothing reads them out of a name such as `BTC/USD` |
+| `size_step`, `price_step`, `min_size`, `min_value: f64` | As in `terms`, missing until the source knows them. The broker's `terms` repeats them for panels |
+| `exits: i64` | As in `terms`: how many of a stop and a target an order may carry. Missing counts as 2 |
+| `complete_to: timestamp` | While bars are missing in between: up to when they are complete. Otherwise missing |
 
-### Position, average and gain with several markets
+The account keeps the row of a market in which something rests or is held. If the base or the quote
+changes later, nothing fills there and the user is told.
 
-At an exchange a position on a spot market is the whole balance of the coin (ADR 0106). That holds
-here too: a stop or a sale in one market can sell coins that were bought in another, and `free`
-counts them all.
+### What an order claims
 
-What was paid is known only in the market where it was paid. So the account keeps, for each market,
-how many of the coins still held were bought there and at what average.
+An opening order claims its quote with fees and slippage, and a closing one its base. The account
+takes the claim in the call that accepts the order, before anything else runs. The host steps on one
+thread, so the second of two orders sees what the first has left. An order whose outcome is unknown
+claims in every market until the outcome is clear.
 
-- A sale takes the coins that were bought in its own market first, and then those of the others, in
-  proportion to what each has left. Each part is rounded down to the currency's unit, and what is
-  left over comes from the market that has the most, of equal ones from the one that comes first by
-  its id.
-- Coins that another market sold leave their market at their average. That market shows no gain and
-  no loss for them, since nothing was paid back in its currency.
+Claims are counted for each currency, whichever side of a market it is on. A stop in BTC/USD, a sale
+in BTC/EUR and a buy in ETH/BTC all count on the same BTC.
+
+**A sale at the market that waits** on paper lets every stop stand as it is. The stops give way as
+it fills, in the same write, and until then the coins that both claim count once. So if the sale
+never fills, no stop was ever smaller.
+
+**If less is there than is claimed,** orders are cut in this order:
+
+1. those of the origin that sold, first the ones without a stop price, then its stops;
+2. those of other origins in the same way, if the user sold.
+
+Within each, those of the market that sold go first, and then the newest. A strategy's sale never
+cuts an order of anybody else and takes nothing that others claim. That is the order of ADR 0105,
+for more than two origins and markets.
+
+### Position, average and gain
+
+On a spot market a position is the whole balance of the base (ADR 0106). A stop or a sale in one
+market can sell coins that were bought in another, and `free` counts them all.
+
+What was paid is known only in the market where it was paid. So the account keeps what of a currency
+was **bought here:** how much in each market, by which origin, and at what average. Coins that came
+in another way have no market, such as BTC from selling ETH in ETH/BTC, or what a live account held
+before.
+
+**Whenever a currency leaves,** through a sale, a buy that spends it or a fee, it is taken from
+there in this order:
+
+1. what was bought in the same market: by the user first and then by strategies, or for a strategy's
+   sale only its own;
+2. what has no market;
+3. what was bought in other markets, in proportion to what each has left. What rounding leaves over
+   goes out one unit at a time, each from the market that then has the most, of equal ones from the
+   first by its id.
+
+- Coins that left through another market leave their own at their average. That market shows no gain
+  and no loss for them, since nothing was paid back in its quote.
+- A strategy can sell what is left of what it bought. If the user sold some of that, it is less.
+- A fee counts whole and at once in the market of its fill.
 - Nothing is converted. There is no total over several currencies, unless the app works one out and
   says at which price.
 
 | Output | Column | Meaning |
 |--------|--------|---------|
-| `positions` | `known: f64` | How many of the coins in `position` were bought in this market |
-| `positions` | `known_average: f64` | Their average cost. The open gain is `known * (price - known_average)` |
-| `positions` | `average: f64` | As in ADR 0105, and missing unless `known` is the whole position. So a panel that doesn't know the two columns above shows no gain, and never a wrong one |
-| `positions` | `pnl: f64` | For this market in its quote: what was gained on coins bought and sold here, after fees, and the open gain. No longer that of the whole account, for which there is no number with several currencies |
-| `balances` | `currency`, `amount`, `free` | A new output with a row for each currency. A list of what is held reads this one, since both markets of a coin list the same coins in `positions` |
+| `positions` | `bought_here: f64` | How much of `position` was bought in this market |
+| `positions` | `bought_here_average: f64` | Its average cost. The open gain is `bought_here * (price - bought_here_average)` |
+| `positions` | `average: f64` | As in ADR 0105, and missing unless `bought_here` is the whole position. So a panel that doesn't know the two columns above shows no gain, and never a wrong one |
+| `positions` | `pnl: f64` | For this market in its quote: what was gained on coins bought and sold here, after fees, and the open gain |
+| `positions` | `cash`, `free_cash: f64` | The balance of this market's quote, as in `balances` |
+| `balances` | `currency: str`, `amount`, `free: f64` | A new output, keyed by `currency`, with a row for each. A list of what is held reads this one, since both markets of a coin have the same coins in `positions` |
+| `fills`, `hand_fills` | `fee_currency: str` | Missing if the fee is in the quote. An exchange may take it in the base: then a buy brings fewer coins than its size, and its stop covers fewer |
+| `fills`, `hand_fills` | `filled_at: timestamp`, `unseen: bool` | For a fill that was found afterwards: when it was, and that it was so. The row's own time is that of the step, since times in a dataset don't go back |
+| `open_orders`, `hand_orders`, `hand_fills` | `origin: str` | Which strategy an order with `strategy` set belongs to. Two strategies can both have an order of 13:00 with the id 0. A cancel without it that fits two orders is refused |
 
-An example without fees. The account starts with 10,000 USD.
+An example without fees. The account starts with 10,000 USD. "–" means that nothing was bought
+there.
 
-| What happens | USD | EUR | BTC | BTC/USD | BTC/EUR |
-|---|---:|---:|---:|---|---|
-| Start | 10,000 | 0 | 0 | | |
-| Buys 0.10 BTC at 60,000 USD | 4,000 | 0 | 0.10 | 0.10 known at 60,000 | none known |
-| Sells 0.04 BTC at 56,000 EUR | 4,000 | 2,240 | 0.06 | 0.06 known at 60,000, no gain | none known |
-| Buys 0.02 BTC at 55,000 EUR | 4,000 | 1,140 | 0.08 | 0.06 known at 60,000 | 0.02 known at 55,000 |
-| Sells 0.05 BTC at 62,000 USD | 7,100 | 1,140 | 0.03 | 0.01 known at 60,000, gain 100 USD | 0.02 known at 55,000 |
+| What happens | USD | EUR | BTC | ETH | Bought in BTC/USD | in BTC/EUR |
+|---|---:|---:|---:|---:|---|---|
+| Start | 10,000 | 0 | 0 | 0 | – | – |
+| Buys 0.10 BTC at 60,000 USD | 4,000 | 0 | 0.10 | 0 | 0.10 at 60,000 | – |
+| Sells 0.04 BTC at 56,000 EUR | 4,000 | 2,240 | 0.06 | 0 | 0.06 at 60,000, no gain | – |
+| Buys 0.02 BTC at 55,000 EUR | 4,000 | 1,140 | 0.08 | 0 | 0.06 at 60,000 | 0.02 at 55,000 |
+| Buys 1 ETH at 0.04 BTC | 4,000 | 1,140 | 0.04 | 1 | 0.03 at 60,000 | 0.01 at 55,000 |
+| Sells 0.02 BTC at 62,000 USD | 5,240 | 1,140 | 0.02 | 1 | 0.01 at 60,000, gain 40 USD | 0.01 at 55,000 |
 
-Both markets show a position of 0.03 BTC at the end. BTC/USD shows an open gain for 0.01 of it and
-BTC/EUR for 0.02.
+**Close** sells what was bought in its market, by whichever origin, and the control names the size.
+Where nothing was bought, or less than the smallest order, Close isn't offered. Every coin of the
+kind is sold with 100% in the ticket.
 
-**Close sells what was bought in its market,** at most `known`, and the control names the size. Where
-nothing was bought, Close isn't offered. Every coin of the kind is sold with 100% in the ticket.
+**A market's position is zero** once the whole balance of the base is below that market's size step.
+Then its closing orders end as `flat`. Those of another market of the coin stay, as long as its own
+step still fits.
 
-**A strategy sells at most what it bought** through its own broker node, less what it sold, on paper
-as on live (ADR 0106). Otherwise one that sells its `position` would sell the coins of the user or
-of another strategy.
+### How long an order lives
 
-**Different steps.** Amounts are whole numbers of a unit that is fixed for each currency, so markets
-with different steps never disagree about what is there. A market's position counts as zero once the
-whole balance of the coin is below that market's size step. Then the closing orders of that market
-end as `flat`. Those of another market of the coin stay, as long as its own step still fits.
+ADR 0049 counts an order's lifetime in bars, and those are the strategy's. The price feed has
+shorter ones. So a broker node has an optional input `bars` for the bars of its strategy, from which
+it takes nothing but their length: it turns "one bar" and `until` into the moment at which that bar
+ends. Without it, a strategy's order that isn't good until cancelled is refused as `invalid`. Orders
+by hand have a time already.
 
-**The fee** has a currency of its own in each fill. On paper it is the quote. An exchange may take
-it in the base: then a buy brings fewer coins than its size, and its stop covers fewer.
+### Prices of a paper account
 
-### Prices
+This part and the next are about paper only.
 
-**The account has one feed for each market** in which something rests or is held, or a broker node
-is open. The feed is the market's source as an ordinary node, with bars of 15 minutes at most, in a
-small graph of the account's own. It is outside every workspace, has no undo history, and nobody can
-wire anything to it. It alone fills orders. What a chart shows doesn't matter, nor how often a
-market is open.
+**One price feed for each market** in which something rests, something is held or a broker node is
+open. It is the market's source as an ordinary node, with bars of 15 minutes at most, in a small
+graph of the account's own, outside every workspace, without undo history, and nobody can wire
+anything to it. It alone fills orders, whatever a chart shows and however often a market is open. So
+a stop works as long as the app runs.
 
-- **A stop works as long as the app runs,** also after the user closed every chart of its market.
-- The source has the permissions it was approved with, and its store beside the account's. If its
-  plugin stops or is removed, nothing fills in that market. The panels say so, and what its orders
-  claim stays claimed. Before the user removes a plugin, the question names the orders and positions
-  that would lose their prices.
-- At most 20 markets have a feed. One in which nothing rests and nothing is held gives way to one
-  that needs it, also while a node of it is open, and gets it back with its next order. Only if all
-  20 are needed does the account refuse an order in one more, with the reason `too-many`.
-- **That never keeps the user from getting out.** Every coin that is held was bought in some market,
-  which keeps its feed for as long as it has one of them. So a close and a stop there are never
-  refused for want of a feed. If somebody wants to sell in another market that has none, the refusal
-  names the one where it works. A test fills all 20, and closes and protects a position in each.
-- A strategy goes on reading the bars of its chart. Its orders fill at the account's prices, so the
-  two can differ a little, as at an exchange. `BacktestBroker` stays as it is.
+**The executor knows** bars, when a price reaches an order, slippage, and from which bar an order
+counts. Everything else is the account's.
 
-### Catching up
+- It says one event at a time: this order may fill at this price. The account answers how much, does
+  its part, and only then does the executor go on, also within one bar. Otherwise a stop would sell
+  coins that a sale in the same bar has taken, and a buy would spend more than there is when the
+  price has risen since its claim.
+- What it has to remember is saved with the account.
+
+**At most 20 markets** have a price feed for opening orders. One in which nothing rests and nothing
+is held gives way to one that needs it, also while a node of it is open. If all 20 are needed, an
+opening order in one more is refused as `too-many`. A closing order never is: it gets a feed in any
+case. What is left of a coin below the market's smallest order holds none.
+
+A strategy goes on reading the bars of its chart, so its orders can fill at slightly other prices,
+as at an exchange. `BacktestBroker` stays as it is, apart from #1141.
+
+### Catching up on paper
 
 The account misses prices when the app wasn't running, when the computer slept, and when a source
-lost its connection. It is the same thing each time, and it is handled the same way (#1134). A
-market is **behind** from the moment its last price is older than what its source has by now, until
-the account has gone through everything in between.
+lost its connection. A market is **behind** from then on until the account has gone through
+everything in between (#1134). The account learns of it from its own start and clock, from the
+source's connection, and from `complete_to`: no price after that time counts before the bars up to
+it are there. A source that doesn't tell of its gaps can't be traded.
+
+| Order | What happens |
+|---|---|
+| Rests | Fills at the missed bars, at their times and prices |
+| At the market, waiting, in a quiet market | Waits for the next price |
+| At the market, waiting, and its market is behind for more than ten seconds | Ends as `no-price`, a close too, before the first missed bar. It never fills at a missed bar, nor at the first price after the gap |
+| New opening order | Waits until every market that shares a currency with it has caught up, and is refused as `late` after ten seconds |
+| New closing order, change or close | The same, but only for the markets of its base. A stop that was reached in BTC/EUR yesterday may have sold the coins that somebody closes in BTC/USD now |
+| Cancel, Cancel all | Taken and saved at the press, also while the app is locked, by the rules of ADR 0106. What a missed bar filled before the press stays filled, and the answer says so: "Filled at 60,900 on Tuesday, before you cancelled". Nothing fills after it |
 
 **In the order of time.** The missed bars of all markets that are behind are gone through together,
-by their times, since a fill in one can take the money of an order in another. Only then does a live
-price count. A market whose source gives nothing within ten seconds is left out, the user hears that
-its prices are missing, and it holds up no other. If its bars come later, it goes through them then,
-with the money that is there at that moment. What the others did meanwhile stays.
+by the times at which they end, since a fill in one can take the money of an order in another.
 
-**No order fills at an old price.** Orders that rest fill by the table, at the times and prices of
-the bars. An order at the market is different: it is meant for the price the user saw. In a quiet
-market it waits for the next price, as today. But if its market falls behind while it waits, or the
-source says that it has no connection for longer than ten seconds, it ends as `no-price` and the
-user is told, also a close. It never fills at a missed bar, nor at the first price after the gap.
-That changes ADR 0105, where such an order trades at the first price it gets.
+**A market without prices for ten seconds is left out.** The user hears it, and it holds nothing up
+any more, also when it comes and goes. A cancel there is carried out, and bars that come later don't
+fill that order. When its bars come, the account goes through them with the money that is there
+then. What the others did meanwhile stays.
 
-**A gap longer than the source's history.** A source gives only so much. Kraken has the newest 720
-bars of each length:
+**A gap longer than the source's history.** Kraken has the newest 720 bars of each length:
 
 | Bars of | reach back |
 |---|---|
@@ -242,126 +298,144 @@ bars of each length:
 | 4 hours | 120 days |
 | 1 day | almost 2 years |
 
-So the account asks for longer bars for the part that the shorter ones don't reach, and always uses
-the shortest that do. A longer bar says as surely that a price was reached, since it has the high
-and the low. What it can't say is what came first within it. There the table has its rules already:
-of a stop and a target in one bar the stop fills, and a stop that came with an order acts in the bar
-of the fill only at its close. With longer bars that happens more often, and the user is told that a
-fill was found in a bar of a day.
+So the account asks for longer bars for the part that the shorter ones don't reach, only when it
+needs them and one market after another. A shorter kind takes over where the last longer bar ends,
+so no time counts twice. A longer bar says as surely that a price was reached. What it can't say is
+what came first within it. There ADR 0049's table has its rules: of a stop and a target in one bar
+the stop fills. The user is told that a fill was found in a bar of a day.
 
-A bar in which the last price was seen counts only as far as its high or low goes beyond what was
-seen, since the rest may be from before.
+**The bar in which the account stopped** counts only as far as its high or low goes beyond what it
+had by then. The account keeps that for the bar of each length, taken from the source's bars since
+that bar began and not from the prices it saw itself. Otherwise a price from before an order was
+placed would fill it: a user starts the app at 14:00, places a sell limit, quits at 15:00 and comes
+back after 40 days, and the day's high is from 10:00. The bar of a cancel is handled as #1134 says.
 
-For what no bar reaches, nothing fills, and no price is made up. The account goes on with the oldest
-bar there is, whose open counts as a price after a gap. The user is told from when to when prices
-are missing, if something rested or was held then.
+**Orders and presses are placed in time by the source's bars,** and never by the computer's clock,
+which may have been wrong.
 
-**What the user sees and can do meanwhile.** The account says that it is catching up and which
-markets are left. It takes no new order, change or close until every market has had its turn.
+**For what no bar reaches,** nothing fills and no price is made up. The account goes on with the
+oldest bar there is, whose open counts as a price after a gap. The user is told from when to when
+prices are missing.
 
-- **Cancel and Cancel all work at once,** also while the app is locked, by the rules of ADR 0106. A
-  cancel has the time of the press. What the missed bars filled before that stays filled, since an
-  exchange would have filled it too, and the answer says so: "Filled at 60,900 on Tuesday, before
-  you cancelled". Nothing fills at a bar after the press.
-- **A cancel that was confirmed is final.** It is confirmed once the market is no longer behind. If
-  its prices don't come within ten seconds, the order is cancelled all the same, the user hears that
-  it may have filled at an exchange, and bars that come later don't fill it any more.
-- **Before the first new order,** the user is told once what filled meanwhile and which prices are
-  missing. The rows have `unseen`, and what the user has closed is saved with the account (#1134).
+**The user is told once,** before the first new order, what filled meanwhile and which prices are
+missing. A fill counts as told when the app says that it was shown, so a crash in between doesn't
+lose it.
 
 ### Broker nodes
 
-A broker node in a workspace is native and has the ports of ADR 0105. It hands the rows of its
-inputs to the account, and gives out what the account says of its market: the orders of every
-workspace and window in `open_orders`, the answers to its own rows in `fills`, and to those by hand
-in `hand_fills`.
+A broker node in a workspace is native and has the ports of ADR 0105, with `balances` and `bars`. It
+hands its rows to the account, and gives out what the account says of its market: the orders of
+every origin in `open_orders`, the answers to its own strategy in `fills`, and to orders by hand in
+`hand_fills`.
 
-- Orders by hand get their names from the account, so no two in one account have the same. A
-  strategy's order is named with the workspace and the node it came through. A workspace has a
-  random id for that. "Save as" gives the copy a new one, and so does opening a folder that was
-  copied by hand while the first is still there, or two strategies would share their orders.
+- **Names.** Orders by hand get theirs from the account. A strategy's order has its origin: the
+  workspace's random id and the node.
+- **A workspace that the account hasn't seen** starts with its strategies switched off (#1018). So
+  one from somebody else can't trade the user's money by being opened. The account keeps the switch
+  of each origin.
+- **"Save as"** makes a new id for the copy that goes on running, and the account hands it the
+  orders and purchases of the old one. The folder that stays behind counts as not seen. So does one
+  that was copied by hand while the first is still there.
 - What changes in one market shows in the others one step later. The account itself is always right.
-- **When a workspace closes,** its strategies stop, and it goes as when the app quits (ADR 0106):
-  their opening orders are cancelled, and their stops and other closing orders stay.
-- What a node gives out depends on other markets and other workspaces, so it is journaled, and a
-  replay shows what was.
-- The host may have a panel that is connected to an account read that account's rows without wires
-  (#1147). That is decided when the panels need it.
+- What a node gives out depends on other markets and workspaces, so it is journaled, and a replay
+  shows what was.
 
 ### Saving
 
-Each account has one record, a file that is only added to. One write has everything that a step
-changed: balances, orders, fills and names. The host waits until it is on the disk before anybody
-hears of it. So after a crash either all of a step happened or none of it, and never the coins
-without the money.
+Each account has one record, a file that is only added to. One write has everything that an event
+changed: balances, claims, orders, fills, names, what the executor remembers, and what the user was
+told. The host waits until it is on the disk before anybody hears of it. So after a crash either all
+of it happened or none.
 
-- Each entry has its length and a checksum. A last entry that a crash cut short is left out. One
-  that is damaged further up stops the account, and the user is told: the host then doesn't guess.
+- **What is saved when:** an order, a fill, a cancel and a switch at once. Prices alone are saved
+  with those, and otherwise every ten seconds. Going through the same bars once more after a crash
+  gives the same, since what filled is saved.
+- **Each entry has a number, its length and a checksum.** A last entry that a crash cut short is
+  left out. One that is damaged further up stops a paper account and the user is told: the host
+  doesn't guess.
+- **If a write fails,** the host cuts the file back to its last good entry before it tries again.
+  Until then a paper account takes nothing new, says so, and goes on showing what the record has.
 - From time to time the host writes the whole account to a new file and renames it over the old one.
-- If a write fails, the account takes nothing back and nothing new in: it says that it can't save,
-  goes on showing what the record has, and tries again.
 - The history keeps the last 5,000 fills on paper, and every one that a position still counts on.
+
+### What happens when
+
+| | |
+|---|---|
+| A second copy of the app starts | The record is locked. It gets `in-use`, shows nothing it can't know and takes no order |
+| A workspace closes | Its strategies' opening orders are cancelled, their closing orders stay, as when the app quits (ADR 0106) |
+| A source's plugin stops | Nothing fills in its markets, the panels say so, and claims stay |
+| The user removes a source's plugin | The question names the orders and positions that would lose their prices |
+| The app is locked | As in ADR 0106. Stops work |
 
 ### Other paper brokers
 
 A plugin can still be a paper broker, with the ports of ADR 0105 and an account of its own in its
-store. It has no call that reads or changes an account of the host's, and can't take the name of
-one. The host's list of accounts shows which plugin an account belongs to.
-
-### Where the code lives
-
-- `achart-accounts`, a new crate of the engine: balances, claims, names, the record and the venue's
-  trait. It is `no_std` with `alloc` but for the file, and knows no plugin.
-- The paper venue is the app's crate for matching, which knows no plugin already
-  (TJKDev1/achart-app#199). Whether it moves into the engine is open.
-- The exchanges are where ADR 0106 has them.
-- The feeds and the native broker node are in `achart-desktop`.
-
-### What checks it
-
-Until now the engine's backtest and the paper account were two implementations that had to agree.
-Now paper and live share one, so a mistake in it would be in both. Against that:
-
-- **The shared table of cases** stays, and `BacktestBroker` with it, which shares no code with the
-  account. Every case also runs with a second market beside it.
-- **A model of its own** for the random runs, written from this page and never calling the account's
-  code: several markets with common currencies, orders by hand and a strategy's, restarts and
-  crashes. It compares balances, claims and orders after every step.
-- **Sums that always hold,** checked after every step in tests and in a debug build: no currency is
-  below zero, claims are never more than what is there, and what left one currency arrived in
-  another, but for the fees.
-- **A crash after every write,** and between two, also while the account catches up.
+store. It has no call that reads or changes an account of the host's. The host's list of accounts
+shows which plugin an account belongs to.
 
 ### The first accounts
 
 The first version of the app gives each market an account of its own, in the workspace. They aren't
 read and aren't deleted: the shared account starts fresh, and the app says so once.
 
+### Where the code lives
+
+- `achart-accounts`, a new crate of the engine: balances, claims, names, the record and the trait of
+  an executor. It is `no_std` with `alloc` but for the file, and knows no plugin. It starts with the
+  account of TJKDev1/achart-app#199.
+- The paper executor is a crate that knows no plugin. `scripts/check-layering.sh` sees to it that it
+  reaches neither the network nor the keys.
+- The exchanges are where ADR 0106 has them.
+- The price feeds and the native broker node are in `achart-desktop`.
+
+### What checks it
+
+Until now the engine's backtest and the paper account were two implementations that had to agree.
+Now paper and live share one, so a mistake in it would be in both. Against that:
+
+- **The shared test cases** of `achart-trading` stay, and `BacktestBroker` with them, which shares
+  no code with the account. Every case also runs with a second market beside it.
+- **A model of its own** for the random runs, written from this page and never calling the account's
+  code: several markets with common currencies on either side, several origins, restarts, gaps and
+  crashes. It compares balances, claims and orders after every event.
+- **Sums that always hold,** checked after every event in tests and in a debug build: no currency is
+  below zero, claims are never more than what is there, and what was bought somewhere and has no
+  market makes up the balance.
+- **A crash after every write,** and between two, also while the account catches up.
+- **Paper and live:** each way from one to the other is a test that must fail to compile, with the
+  error that is expected.
+- **Getting out:** 20 markets with a position each, and a close and a stop in every one. A sale in a
+  market that has no feed yet.
+
 ## Consequences
 
 Paper behaves as an account at an exchange does: one balance, stops that work without a chart, and
 orders in one market that can be refused because of another.
 
-The app has one paper account to start with. The record and the types allow several.
-
 A strategy and an order by hand share the money, so a strategy can find none left, and its results
 depend on what else the user does. Somebody who wants to try a strategy by itself uses the backtest.
 
-A position is all coins of a kind, and Close sells only those bought in its market. So a position
+A position is every coin of a kind, and Close sells only those bought in its market. So a position
 can be left after a close, and the app has to show whose coins they are.
 
 Each market with an order or a position keeps a connection open, also when nobody looks at it.
 
-The first paper broker is a plugin and becomes a part of the app. Its matching stays, its account
-and its store go.
+The first paper broker is a plugin and becomes a part of the app. Its matching and its account stay
+as code, and its store goes.
 
 An older version of the app can't read the new account, and goes on with its own old ones.
 
-## Open question
+A source has to say when bars are missing before it can be traded, which those of today don't.
 
-**Can the host run a second graph?** From reading it looks possible: the host's factory gets what it
-needs part by part and not the whole host. Before anything else is built, a trial has to show it,
-with a source that connects, one that stops, and one whose plugin is loaded anew. If it doesn't
-work, the feeds could be instances without a graph, as those for quotes are
-([ADR 0102](0102-quotes-from-a-source.md)), which then need bars and history. That would be decided
-then.
+## Open questions
+
+1. **Can the host run a second graph?** From reading it looks possible: the host's factory gets what
+   it needs part by part and not the whole host. But the host keeps links by node for one graph, and
+   steps only that one. Before anything else is built, a trial has to show it: a source that
+   connects, one that stops, and one whose plugin is loaded anew, with links, results and claims. If
+   it doesn't work, the feeds could be instances without a graph, as those for quotes are
+   ([ADR 0102](0102-quotes-from-a-source.md)), which then need bars and history. That would be
+   decided then.
+2. **May a panel that is connected to an account read its rows without wires** (#1147)? That is
+   decided when the panels need it.

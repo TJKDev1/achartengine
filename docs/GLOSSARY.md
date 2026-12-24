@@ -35,7 +35,8 @@ host edits that undo takes back
 ([§4.1](DESIGN.md#41-engine-core-achart-core-and-view-achart-view), [ADR 0038](adr/0038-drawings-and-tools.md)).
 
 **Feed**: a native source node of the web host that emits the rows a page gives it, as `reset`,
-`append`, `update_last` or older rows ([§4.8](DESIGN.md#48-web-host-achart-web), [ADR 0068](adr/0068-lite-web-build.md)).
+`append`, `update_last` or older rows ([§4.8](DESIGN.md#48-web-host-achart-web), [ADR 0068](adr/0068-lite-web-build.md)). Not the price feed
+of a paper account ([ADR 0107](adr/0107-one-account-for-all-markets.md)).
 
 **Feedback edge**: a connection that hands the changes its source makes in one step to its
 target at the start of the next, so a strategy can read its broker's fills. The wires then form

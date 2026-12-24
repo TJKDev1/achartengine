@@ -1,6 +1,7 @@
 # 0106: The host itself trades for real
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0107](0107-one-account-for-all-markets.md) (an account has several markets, and
+  the app's own paper broker is no plugin)
 - Date: 2026-12-24
 - Issue: #1011
 - Changed on 2026-12-24, before it was built: Cancel all is the panic button and concerns every
@@ -115,6 +116,9 @@ secrets calls. The Insert use stays for servers that belong to no exchange. Ther
 check what a plugin does with a token, and the entry screen says so.
 
 ### The live broker and its account
+
+[ADR 0107](0107-one-account-for-all-markets.md) lets an account have several markets. Its table under "What
+differs between paper and live" says how the rules below that speak of one market hold then.
 
 A live broker is a native node with the ports of ADR 0105, one for each account and market.
 Strategies, tickets and paper brokers stay plugins. What the live broker writes to its outputs comes

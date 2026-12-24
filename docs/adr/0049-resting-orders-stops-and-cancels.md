@@ -3,7 +3,7 @@
 - Status: accepted, amended by [ADR 0105](0105-orders-placed-by-hand.md) (three columns of the
   orders, the open orders as an output, and orders placed during a bar) and by
   [ADR 0106](0106-live-orders-are-the-hosts.md) (a live broker's names, lifetimes, and which orders a
-  reset cancels)
+  reset cancels) and by [ADR 0107](0107-one-account-for-all-markets.md) (whose bars an order's lifetime counts)
 - Date: 2026-12-10
 - Issue: #201
 - Amends: [ADR 0027](0027-orders-as-datasets.md), [ADR 0042](0042-feedback-edges.md)
