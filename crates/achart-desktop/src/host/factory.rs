@@ -21,6 +21,7 @@ use achart_host::{
 use achart_host_wasmtime::{WasmtimePlugin, WasmtimeRuntime};
 
 use super::hand_orders::Outboxes;
+use super::links::Links;
 use super::older::OlderRows;
 use super::panel::HostedPanel;
 use super::{
@@ -74,6 +75,7 @@ impl Host {
         let mut factory = Factory {
             runtime: &self.runtime,
             plugins: &self.plugins,
+            links: &self.links,
             candidate: Some(&candidate),
             storage: &self.storage,
             network: &self.network,
@@ -106,7 +108,7 @@ impl Host {
         let id = staged.candidate.manifest.id.clone();
         self.stop_quotes(&id);
         self.plugins.insert(id.clone(), staged.candidate);
-        keep_links(&mut self.links, staged.built);
+        self.links.keep(staged.built);
         keep_unbuilt_stops(self.left_out.unbuilt(), staged.failed);
         self.forget_removal_if_back(&id);
         id
@@ -118,6 +120,7 @@ impl Host {
         let mut factory = Factory {
             runtime: &self.runtime,
             plugins: &self.plugins,
+            links: &self.links,
             candidate: None,
             storage: &self.storage,
             network: &self.network,
@@ -142,7 +145,7 @@ impl Host {
             }
         };
         let (built, failed) = (factory.built, factory.failed);
-        keep_links(&mut self.links, built);
+        self.links.keep(built);
         keep_unbuilt_stops(self.left_out.unbuilt(), failed);
         self.forget_gone_stops();
         // An undo or a redo is the app's walk of the history, whoever pressed the chord, and an
@@ -204,6 +207,7 @@ impl Host {
         let mut factory = Factory {
             runtime: &self.runtime,
             plugins: &self.plugins,
+            links: &self.links,
             candidate: None,
             storage: &self.storage,
             network: &self.network,
@@ -218,7 +222,7 @@ impl Host {
         };
         let result = edit(&mut self.graph, &mut factory);
         let (built, failed) = (factory.built, factory.failed);
-        keep_links(&mut self.links, built);
+        self.links.keep(built);
         keep_unbuilt_stops(self.left_out.unbuilt(), failed);
         self.forget_gone_stops();
         result
@@ -230,9 +234,11 @@ impl Host {
     pub(crate) fn run_loaded(&mut self, saved: &SavedGraph) -> Result<LoadReport, LoadError> {
         // A node of the new graph may have the id of one that still runs in the old one.
         let hand_orders = Outboxes::default();
+        let links = Links::default();
         let mut factory = Factory {
             runtime: &self.runtime,
             plugins: &self.plugins,
+            links: &links,
             candidate: None,
             storage: &self.storage,
             network: &self.network,
@@ -259,10 +265,10 @@ impl Host {
         self.older = OlderRows::default();
         self.drawings.charts.clear();
         // The old graph's nodes are gone, and a new node may have an old one's id.
-        self.links.clear();
+        self.links = Links::for_graph(&self.graph);
         self.panel_data.clear();
         self.hand_orders.start_graph(hand_orders);
-        keep_links(&mut self.links, built);
+        self.links.keep(built);
         keep_unbuilt_stops(&loaded.unbuilt, failed);
         Ok(LoadReport {
             unbuilt: loaded.unbuilt,
@@ -274,14 +280,17 @@ impl Host {
     }
 
     /// Starts a node from `description` with the host's factory and returns it, with the link
-    /// the host keeps for it while the graph holds it.
+    /// the host keeps for it while the graph holds it. If it `replaces` a node of the graph, it
+    /// starts as the user left that one's strategy.
     pub(super) fn start(
         &self,
         description: &NodeDescription,
+        replaces: Option<NodeId>,
     ) -> Result<(Box<dyn Node>, Linked), DesktopError> {
         let mut factory = Factory {
             runtime: &self.runtime,
             plugins: &self.plugins,
+            links: &self.links,
             candidate: None,
             storage: &self.storage,
             network: &self.network,
@@ -294,7 +303,7 @@ impl Host {
             hand_orders: self.hand_orders.outboxes(),
             built: Vec::new(),
         };
-        let started = factory.start(description, None);
+        let started = factory.start(description, replaces);
         // An instance that a running node was to get leaves that node running, and one for a
         // new node leaves the plugin's others. With none, the plugin does nothing at all.
         let plugin = &description.kind;
@@ -356,22 +365,16 @@ impl Linked {
     pub(super) fn is_alive(&self) -> bool {
         self.alive.strong_count() > 0
     }
-}
 
-/// Puts the links of the nodes in `built` that are alive into `links`, replacing those of the
-/// nodes they took the place of, and drops every link whose node is gone.
-pub(super) fn keep_links(links: &mut BTreeMap<NodeId, Linked>, built: Vec<(NodeId, Linked)>) {
-    for (node, linked) in built {
-        if linked.is_alive() {
-            linked.logs.name_node(node);
-            let record = linked.link.stop_record();
-            record.end_trial();
-            record.end_kept(StopSlot::Node(node));
-            record.end_kept(StopSlot::NewNode);
-            links.insert(node, linked);
-        }
+    /// Notes that the graph has the node as `node`: its log lines name it, and it ends what was
+    /// kept of the instance before it.
+    pub(super) fn note_kept(&self, node: NodeId) {
+        self.logs.name_node(node);
+        let record = self.link.stop_record();
+        record.end_trial();
+        record.end_kept(StopSlot::Node(node));
+        record.end_kept(StopSlot::NewNode);
     }
-    links.retain(|_, linked| linked.is_alive());
 }
 
 /// Keeps why the nodes in `failed` didn't start, for those that ended up in `unbuilt`. The edit of
@@ -441,6 +444,8 @@ pub(super) struct StagedPlugin {
 struct Factory<'a> {
     runtime: &'a WasmtimeRuntime,
     plugins: &'a BTreeMap<String, Loaded>,
+    /// How the user left the strategies of the brokers it builds.
+    links: &'a Links,
     candidate: Option<&'a Loaded>,
     storage: &'a Rc<RefCell<FileStorage>>,
     network: &'a Rc<RefCell<Network>>,
@@ -528,7 +533,11 @@ impl Factory<'_> {
             check_settings_for(schema, &description.settings, Some(&loaded.manifest.id))?;
         }
         let logs = node_logs(self.logs, &loaded.manifest.id, node).on_trial(self.trial);
-        let services = self.services(loaded, logs.clone());
+        // One that is new to the graph has no id yet, and starts with its strategy on.
+        let switch = node.and_then(|node| self.links.switch_of(node));
+        let services = self
+            .services(loaded, logs.clone())
+            .with_strategy_switch(switch.unwrap_or_default());
         let link = services.link();
         let limits = Limits {
             // What starting the module may spend. The node then gives each request its own.

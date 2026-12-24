@@ -91,8 +91,6 @@ use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
 use core::fmt;
 
-use crate::order_gate::OrderGate;
-
 pub use codec::{
     MAX_RECORDING_BYTES, RECORDING_FORMAT_VERSION, RecordingDecodeError, RecordingEncodeError,
 };
@@ -897,7 +895,7 @@ pub(crate) struct PendingStep<'a> {
     pub(crate) rng_before: Rng,
     pub(crate) inputs: &'a [Input<'a>],
     pub(crate) changes: &'a [&'a [Change]],
-    pub(crate) gates: &'a [Option<OrderGate>],
+    pub(crate) gated: &'a [bool],
     pub(crate) results: Vec<RecordedCallResult>,
     pub(crate) host_calls: Vec<RecordedHostCall>,
     pub(crate) received_licence: Licence,
@@ -1111,7 +1109,7 @@ fn normalize_step_inputs(
             .iter()
             .enumerate()
             .map(|(port, input)| {
-                let is_gated = step.gates.get(port).is_some_and(Option::is_some);
+                let is_gated = step.gated.get(port).copied().unwrap_or(false);
                 let passed = step.changes.get(port).copied().unwrap_or_default();
                 if is_gated {
                     gated_mid_session_input(input.dataset, passed)

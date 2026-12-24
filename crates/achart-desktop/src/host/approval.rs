@@ -8,7 +8,7 @@ use achart_host::Grants;
 use achart_host::manifest::Permission;
 
 use super::Host;
-use super::factory::{keep_links, node_error};
+use super::factory::node_error;
 use crate::DesktopError;
 
 /// The result of applying a plugin's new grants with [`Host::set_approval`], or of starting its
@@ -146,7 +146,7 @@ impl Host {
                 covered.extend(downstream(&self.graph, node));
             }
         }
-        keep_links(&mut self.links, Vec::new());
+        self.links.keep(Vec::new());
         self.graph.end_group();
         let restarted = nodes
             .into_iter()

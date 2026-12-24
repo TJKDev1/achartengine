@@ -148,7 +148,7 @@ its own.
 |---------------|-------|
 | refused | `late` (it came too late to act on, such as one by hand older than 10 seconds, or it is a replacement whose own time is over), `invalid`, `too-small`, `too-large`, `no-cash`, `nothing-free` (nothing is there for it to close that no other order claims), `no-price`, `too-many`, `gone` (the order it was to replace has ended, which may be because it filled whole), `already-filled` (that order still rests, and has filled as much as this one asks for), `no-account` (the saved account can't be read, or is newer than the broker), `in-use` (another node has the account), `exchange` (the exchange refused it, see `message`) |
 | cut down | `cut-to-cash`, `cut-to-free` |
-| ended | `cancelled`, `replaced`, `expired` (its time was over), `flat` (it rested, and the position reached zero or changed side), `partner-filled` (its stop or its target sold all that both would close), `nothing-free` (another order sold what it was there for), `reset` (the strategy or the account started over) |
+| ended | `cancelled`, `replaced`, `expired` (its time was over), `flat` (it rested, and the position reached zero or changed side), `partner-filled` (its stop or its target sold all that both would close), `nothing-free` (another order sold what it was there for), `reset` (the strategy started over, and this order could have opened a position) |
 
 What a row with a reason says follows from its other columns. If its `quantity` or its `remaining`
 isn't 0, it tells of a cut. If both are 0, the order is over: it was refused if this is its first
@@ -384,6 +384,63 @@ append's rows and never a reset's. It doesn't wait for the broker to be armed: a
 user approves a strategy's orders, and the user has confirmed each of these rows, or asked for it on
 paper. A reset or a disarm of `orders` concerns only the orders that came from `orders`. A broker
 never cancels an order placed by hand because something about the strategy changed.
+
+**When something starts over.** If the strategy's rows arrive as a reset and the broker isn't
+starting over itself, the strategy has started over and may not know the orders it had. Its opening
+orders end with the reason `reset`. Its stops, its targets and every other closing order stay, since
+they protect a position. If the broker starts over itself (`Context::starting_over`), each input
+arrives as a reset and that says nothing about the strategy. Then no order ends, opening ones
+included.
+
+**The switch on a paper broker's strategy.** Every plugin with an `orders` input for paper has a
+gate there, which the user switches. It is there from the start, whether the plugin also takes
+orders by hand or not, so that nothing about the node depends on whether the switch was used. As
+long as the strategy was never off, the gate passes every change as it is, history included, and the
+strategy trades as before. A node of the app's own, such as `BacktestBroker`, has no gate and no
+switch.
+
+- While it is off, no row passes. A reset passes at once as an empty one with the strategy's
+  columns, so the broker ends the strategy's opening orders by the rule above. Every other order
+  stays, and so does the position.
+- Once it is on again, only rows that are appended after that pass. Rows that came meanwhile never
+  do. A reset still passes empty, and an update or a revise not at all, since each could bring one
+  of those rows.
+- A reset also sets the gate's time back to that of its last row, which a live broker's gate never
+  does. After a change from minutes to hours, the strategy's next order can be dated 13:00 although
+  the gate has seen one at 13:05, and it may be a stop. So a row passes once for each instance of
+  the broker and each reset, and a broker skips an order whose name it has seen. A row from the time
+  the strategy was off can still pass if the reset leaves it out and an append brings it later: from
+  a strategy that starts over by itself, from bars that start over with fewer rows and append the
+  rest, or from a strategy that is built again and waits for its store or the network before it
+  sends. That does less harm than a lost stop.
+- Building the broker again keeps the switch, with other settings and with another version of its
+  plugin. A live broker that was switched off is off too if it is built again as a paper one. A new
+  broker, a copy and another graph start with the strategy on.
+- An undo that brings a removed broker back brings its switch back. If the broker was removed before
+  the workspace was opened, the host can't tell how the user left it, so it starts off. So does a
+  node of the graph that wasn't a paper broker when the workspace was opened and that the history
+  names, whether an undo, a redo or a new setting makes it one. A node that the history doesn't name
+  starts on if a new setting makes it a paper broker after a restart, also if the user pressed
+  Cancel all before.
+- Cancel all switches every strategy off, and holds for every node that was ever in the graph. One
+  that becomes a paper broker later, by an undo or another setting, starts off, whatever it was
+  before. A node added after Cancel all starts with its strategy on.
+- Every plugin that takes a strategy's orders has a switch of its own, also one between the strategy
+  and the broker that passes them on. Orders arrive only if all of them are on.
+
+The wire into `orders` is an ordinary one, not a feedback edge. The rules above hold for what an
+ordinary wire brings.
+
+The host doesn't save the switch, so the app does. After it opened a workspace it switches the
+strategies off again before the first step, or their history would reach the broker. If the user
+switched a strategy on again before the app ended, the next start doesn't know that it was ever off.
+Its whole history then arrives as a reset, which a broker that keeps an account doesn't trade
+([After a restart](#after-a-restart)).
+
+An edit to the wire makes the broker start over itself: taking it off, putting another strategy on
+it, or building the strategy again, as for another setting. So the opening orders of the old
+strategy stay, although no strategy knows them any more. Until the broker learns why it starts over
+(#217), the user cancels them.
 
 ### Replacing
 
@@ -754,9 +811,8 @@ is a request of its own, also beside a plain cancel of the same order.
 whichever is selected:
 
 - It switches every strategy off first, so none places its orders again. A strategy on a live broker
-  is disarmed. A broker that keeps a paper account has a switch on its `orders` input too: while it
-  is off, the host passes the broker no row from there, and rows that came meanwhile never pass. It
-  stays off, also after a restart, until the user turns it on, on the host's own control and with
+  is disarmed. A paper broker's `orders` input has [a switch](#the-hosts-node-and-its-gate) instead.
+  It stays off, also after a restart, until the user turns it on, on the host's own control and with
   the app unlocked. Neither is an edit to the graph.
 - It asks nothing. The user holds the button for 0.6 seconds, or presses ⌘ ⇧ ⌫ on macOS and Ctrl
   Shift Backspace elsewhere. The keys work in every window of the app, whatever has the focus and
@@ -857,7 +913,9 @@ changes, which a node may do when it starts over. A broker that starts over with
 again still has the account in memory, and its outputs stay as they were until it sends a reset.
 
 The host's node is journaled, and so is every broker that trades for real, so a replay shows the
-orders and sends none. Placing an order isn't an edit, and undo doesn't touch it.
+orders and sends none. A plugin that takes a strategy's orders on paper is journaled too, since what
+reaches it depends on when the user switched the strategy, which a replay can't know. Placing an
+order isn't an edit, and undo doesn't touch it.
 
 ## Consequences
 

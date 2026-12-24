@@ -48,7 +48,9 @@ use crate::{NodeLink, Plugin, PluginError, Region, StopReason, StopRecord, copy_
 /// Init tells the plugin the orders it was granted, and the node keeps only the port tags its
 /// grants allow (ADR 0031). An input that needs [`LIVE_ORDERS`] passes through a gate, which drops
 /// orders until the app arms the node through its link, and makes the node journaled. An input for
-/// orders placed by hand has a gate too, which needs no arming (ADR 0105).
+/// orders placed by hand has a gate too, which needs no arming. One for a strategy's orders on
+/// paper has a gate that the app can switch off through the link, which makes the node journaled
+/// too (ADR 0105).
 ///
 /// The node derives its output schemas by asking the plugin (ADR 0043). If the plugin fails
 /// that request, the node fails its next update with why.
@@ -69,7 +71,7 @@ pub struct PluginNode<P> {
     outputs: Vec<Schema>,
     /// The inputs that may stay unconnected, by port number.
     optional_inputs: Vec<usize>,
-    /// A gate for each input that needs [`LIVE_ORDERS`] or takes orders placed by hand.
+    /// A gate for each input that takes orders the host may hold back.
     gates: Vec<Option<OrderGate>>,
     /// Why an `OutputsFor` request failed, if one did. The plugin may be left half changed, so
     /// the node stops asking it for schemas and fails each update with this.
@@ -102,8 +104,10 @@ impl<P: Plugin> PluginNode<P> {
     /// catalog's or a palette instance's, the plugin's own error if it refuses the settings, why
     /// the request failed (a trap, a limit, or a response that breaks the ABI), that a sink
     /// declared outputs, that a port has a tag the host doesn't know, that an optional input's
-    /// schema doesn't list its key column, or that an input needing [`LIVE_ORDERS`] has no time
-    /// key.
+    /// schema doesn't list its key column, or what is wrong with an input that takes orders. Each
+    /// of those needs a time key. No input takes both a strategy's orders and those placed by hand,
+    /// only one takes orders by hand, and no node takes one strategy's orders on paper and
+    /// another's live.
     pub fn new(
         mut plugin: P,
         role: Role,
@@ -131,9 +135,11 @@ impl<P: Plugin> PluginNode<P> {
         let gates = gates_for(&mut inputs, link.networked())?;
         let outputs = granted_outputs(outputs, link.granted_orders())?;
         // Only once the ports are valid, so a failed node leaves the link as it was.
-        // A new node starts disarmed, and has read nothing.
-        link.arming()
-            .install(gates.iter().flatten().any(OrderGate::needs_arming));
+        // A new node starts disarmed, and has read nothing. Its strategy is off or on again if the
+        // user switched that of the node this one takes over from. Every gate that gives the user
+        // a say gives the same one.
+        let left = link.strategy_switch();
+        link.set_strategy_control(gates.iter().flatten().find_map(|gate| gate.control(left)));
         link.set_last_read(Some(Licence::default()));
         link.recorder().finish_init(InitSnapshot {
             role,
@@ -288,11 +294,15 @@ impl<P: Plugin + fmt::Debug> Node for PluginNode<P> {
 
     fn journaled(&self) -> bool {
         // What a broker does that trades for real depends on the exchange and on when the user
-        // armed it, and what a panel returns on what the user did in it. A replay can know none of
-        // that. The gate for orders by hand passes the same rows each time, so it needs no journal.
+        // armed it, what a broker with a switch does on when the user switched its strategy, and
+        // what a panel returns on what the user did in it. A replay can know none of that. The gate
+        // for orders by hand passes the same rows each time, so it needs no journal.
         let trades_for_real =
             |input| has_tag(input, LIVE_ORDERS) || has_tag(input, LIVE_ORDERS_BY_HAND);
-        self.panel || self.link.journaled() || self.inputs.iter().any(trades_for_real)
+        self.panel
+            || self.link.journaled()
+            || self.link.strategy_switch().is_some()
+            || self.inputs.iter().any(trades_for_real)
     }
 }
 
@@ -399,7 +409,7 @@ impl<P: Plugin> PluginNode<P> {
                 rng_before,
                 inputs,
                 changes: &changes,
-                gates: &self.gates,
+                gated: &self.gated(),
                 results: recorded_results,
                 host_calls,
                 received_licence: self.link.received_licence(),
@@ -472,7 +482,7 @@ impl<P: Plugin> PluginNode<P> {
             rng_before: context.rng().clone(),
             inputs,
             changes,
-            gates: &self.gates,
+            gated: &self.gated(),
             results: Vec::new(),
             host_calls: Vec::new(),
             received_licence: self.link.received_licence(),
@@ -585,23 +595,31 @@ fn decode_update_response(
 }
 
 impl<P> PluginNode<P> {
-    /// The changes each gate lets through, or `None` for an input without one.
+    /// The changes each gate lets through, or `None` for an input that gets all of its own.
     fn pass_orders(&mut self, inputs: &[Input<'_>]) -> Result<Vec<Option<Vec<Change>>>, NodeError> {
-        let arming = self.link.arming();
+        let link = &self.link;
         self.gates
             .iter_mut()
             .zip(inputs)
-            .map(|(gate, input)| {
-                gate.as_mut()
-                    .map(|gate| gate.pass(input.changes, arming))
-                    .transpose()
+            .map(|(gate, input)| match gate {
+                Some(gate) => gate.pass(input.changes, link),
+                None => Ok(None),
             })
+            .collect()
+    }
+
+    /// For each input, whether the plugin's copy of it may differ from the input's dataset.
+    fn gated(&self) -> Vec<bool> {
+        let holds_back = |gate: &OrderGate| gate.holds_back(&self.link);
+        self.gates
+            .iter()
+            .map(|gate| gate.as_ref().is_some_and(holds_back))
             .collect()
     }
 }
 
-/// Checks the tags of `inputs`, and returns a gate for each that needs [`LIVE_ORDERS`] or takes
-/// orders placed by hand.
+/// Checks the tags of `inputs`, and returns a gate for each that takes orders. It depends on
+/// nothing that changes while the graph is open, so that a node built again has the same signature.
 ///
 /// On a `networked` plugin, an input that needs [`ORDERS`] needs [`LIVE_ORDERS`] too, whatever it
 /// declares: a broker that can reach the network may trade for real, so it takes only live orders
@@ -614,52 +632,75 @@ impl<P> PluginNode<P> {
 /// If an input has a tag the host doesn't know, or takes orders through a gate without a time key,
 /// which the gate needs to tell new orders from those it has seen. If an input takes a strategy's
 /// orders and those placed by hand, which the gate couldn't tell apart, or two inputs take orders
-/// placed by hand.
+/// placed by hand. If one input takes a strategy's orders on paper and another a strategy's live
+/// orders, since the user switches the one and arms the other.
 fn gates_for(inputs: &mut [Schema], networked: bool) -> Result<Vec<Option<OrderGate>>, NodeError> {
-    let mut hand_input = None;
+    let taken = inputs
+        .iter()
+        .enumerate()
+        .map(|(port, input)| taken_orders(input, port, networked))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut by_hand = (taken.iter().enumerate())
+        .filter(|(_, taken)| matches!(taken, TakenOrders::ByHand { .. }))
+        .map(|(port, _)| port);
+    if let (Some(first), Some(second)) = (by_hand.next(), by_hand.next()) {
+        return Err(NodeError {
+            message: format!("inputs {first} and {second} both take orders placed by hand"),
+        });
+    }
+    let port_of = |wanted: TakenOrders| taken.iter().position(|&taken| taken == wanted);
+    if let (Some(paper), Some(live)) = (port_of(TakenOrders::Paper), port_of(TakenOrders::Live)) {
+        return Err(NodeError {
+            message: format!(
+                "input {paper} takes a strategy's orders on paper and input {live} live ones, and a \
+                 broker trades either on paper or for real"
+            ),
+        });
+    }
     inputs
         .iter_mut()
+        .zip(taken)
         .enumerate()
-        .map(|(port, input)| {
-            let taken = taken_orders(input, port, networked)?;
-            if let Some(orders) = taken.gated()
-                && input.key != Some(ColumnType::Timestamp)
-            {
-                return Err(NodeError {
+        .map(|(port, (input, taken))| {
+            let gate = gate_for(input, taken);
+            match &gate {
+                Some(gate) if input.key != Some(ColumnType::Timestamp) => Err(NodeError {
                     message: format!(
-                        "input {port} takes {orders}, so it needs a time key, but it doesn't"
+                        "input {port} takes {}, so it needs a time key, but it doesn't",
+                        gate.takes()
                     ),
-                });
+                }),
+                Some(_) | None => Ok(gate),
             }
-            match taken {
-                TakenOrders::None | TakenOrders::Paper => return Ok(None),
-                TakenOrders::Live => {
-                    if !has_tag(input, LIVE_ORDERS) {
-                        input.tags.push(LIVE_ORDERS.into());
-                    }
-                    return Ok(Some(OrderGate::default()));
-                }
-                TakenOrders::ByHand { live } => {
-                    let tag = if live {
-                        LIVE_ORDERS_BY_HAND
-                    } else {
-                        ORDERS_BY_HAND
-                    };
-                    input.tags = vec![tag.into()];
-                }
-            }
-            if let Some(first) = hand_input.replace(port) {
-                return Err(NodeError {
-                    message: format!("inputs {first} and {port} both take orders placed by hand"),
-                });
-            }
-            Ok(Some(OrderGate::by_hand()))
         })
         .collect()
 }
 
+/// The gate of `input`, which takes `taken`. Gives the input the tags that such an input needs.
+fn gate_for(input: &mut Schema, taken: TakenOrders) -> Option<OrderGate> {
+    match taken {
+        TakenOrders::None => None,
+        TakenOrders::Paper => Some(OrderGate::paper()),
+        TakenOrders::Live => {
+            if !has_tag(input, LIVE_ORDERS) {
+                input.tags.push(LIVE_ORDERS.into());
+            }
+            Some(OrderGate::live())
+        }
+        TakenOrders::ByHand { live } => {
+            let tag = if live {
+                LIVE_ORDERS_BY_HAND
+            } else {
+                ORDERS_BY_HAND
+            };
+            input.tags = vec![tag.into()];
+            Some(OrderGate::by_hand())
+        }
+    }
+}
+
 /// The orders an input takes.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum TakenOrders {
     None,
     /// A strategy's, on paper.
@@ -670,17 +711,6 @@ enum TakenOrders {
     ByHand {
         live: bool,
     },
-}
-
-impl TakenOrders {
-    /// What the orders are called in an error, if they pass through a gate.
-    const fn gated(self) -> Option<&'static str> {
-        match self {
-            Self::None | Self::Paper => None,
-            Self::Live => Some("live orders"),
-            Self::ByHand { .. } => Some("orders placed by hand"),
-        }
-    }
 }
 
 /// The orders that `input`, at `port`, takes by its tags on a plugin that is `networked` or not.

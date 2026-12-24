@@ -7,7 +7,6 @@ use achart_core::{ChartId, NodeError, NodeId, Series, SeriesId, Unbuilt, Unconne
 use achart_host::Dependent;
 
 use super::Host;
-use super::factory::keep_links;
 use super::series::SeriesKind;
 
 /// What [`Host::unload_plugin`] took down with the plugin.
@@ -371,7 +370,7 @@ impl Host {
     /// kind out of the host, for the roles `(has_plugin, has_series_plugin)` it was loaded with.
     fn drop_plugin(&mut self, id: &str, (has_plugin, has_series_plugin): (bool, bool)) {
         self.remember_workspace_losses(id);
-        keep_links(&mut self.links, Vec::new());
+        self.links.keep(Vec::new());
         self.logs.forget_plugin(id);
         if has_plugin {
             self.catalogs.remove(id);

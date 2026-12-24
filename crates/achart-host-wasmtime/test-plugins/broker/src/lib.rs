@@ -10,8 +10,9 @@
 //! - `paper`, the default: a broker with the inputs `bars`, `orders` and `hand_orders` and the
 //!   outputs `fills`, `hand_fills`, `open_orders` and `positions`. A market order fills at the last
 //!   close, and any other rests until it's cancelled or replaced. It keeps its orders and its
-//!   position while it lives, also when it starts over. It fails when a new bar has a close below
-//!   0, and it refuses an order for 13.
+//!   position while it lives, also when it starts over. If only the strategy starts over, its
+//!   opening orders end and its closing ones stay (ADR 0105). It fails when a new bar has a close
+//!   below 0, and it refuses an order for 13.
 //! - `mute`: the same, but while the last close is below 1000 it says nothing new about any order:
 //!   its `open_orders` stays as it was, and the news waits.
 //! - `keeper`: the same as `paper`, but it keeps an account, as a broker with a store does. It
@@ -23,6 +24,9 @@
 //!   for the first time, it holds one more, and what rests with a stop price closes all of it.
 //! - `open`: the same as `paper`, but it runs without bars too.
 //! - `live`: the same as `paper`, but its input for orders by hand asks for those of a live broker.
+//! - `armed`: the same as `paper`, but its input for the strategy's orders asks for those of a live
+//!   broker, so the user arms it.
+//! - `plain`: the same as `paper`, but it has no input for orders by hand.
 //! - `greedy`: the same as `paper`, but its input for orders by hand asks for a column `margin`
 //!   too.
 //! - `forger`: it has an output for orders by hand with both of their tags, and an optional input
@@ -99,6 +103,8 @@ enum BrokerKind {
     Shared,
     Open,
     Live,
+    Armed,
+    Plain,
     Greedy,
 }
 
@@ -212,6 +218,14 @@ impl Broker {
             .retain(|order| order.limit.is_some() || order.stop.is_some());
     }
 
+    /// Ends the strategy's orders that could open a position or make it larger, as after a reset of
+    /// its input.
+    fn end_opening_orders(&mut self) {
+        let position = self.position;
+        self.resting
+            .retain(|order| !order.strategy || order.closes || order.quantity * position < 0.0);
+    }
+
     fn is_silent(&self) -> bool {
         self.kind == BrokerKind::Mute && self.close < 1000.0
     }
@@ -289,7 +303,16 @@ impl Node for Broker {
             hand.columns
                 .push(ColumnSpec::new("margin", ColumnType::F64));
         }
-        vec![bars, schema(strategy, &["orders"]), hand]
+        let strategy_tags: &[&str] = if self.kind == BrokerKind::Armed {
+            &["orders", "orders-live"]
+        } else {
+            &["orders"]
+        };
+        let mut inputs = vec![bars, schema(strategy, strategy_tags)];
+        if self.kind != BrokerKind::Plain {
+            inputs.push(hand);
+        }
+        inputs
     }
 
     fn input_is_optional(&self, port: usize) -> bool {
@@ -332,8 +355,8 @@ impl Node for Broker {
         context: &mut Context<'_>,
         inputs: &[Input<'_>],
     ) -> Result<Vec<Vec<Change>>, NodeError> {
-        let [bars, strategy, hand] = inputs else {
-            return Err(node_error("three inputs"));
+        let [bars, strategy, hand @ ..] = inputs else {
+            return Err(node_error("two inputs or more"));
         };
         if let Some(last) = bars.dataset.row_count().checked_sub(1) {
             self.close = number_at(bars.dataset, "close", last).unwrap_or_default();
@@ -348,9 +371,15 @@ impl Node for Broker {
         if has_new {
             self.fill_market_orders();
         }
+        let is_reset = |change: &Change| matches!(change, Change::Reset(_));
+        if !context.starting_over() && strategy.changes.iter().any(is_reset) {
+            self.end_opening_orders();
+        }
         let mut fills = self.take(strategy, true);
-        let news = self.take(hand, false);
-        self.untold.extend(news);
+        for hand in hand {
+            let news = self.take(hand, false);
+            self.untold.extend(news);
+        }
         if self.is_silent() {
             fills.clear();
         }
@@ -579,6 +608,8 @@ fn broker(settings: &Settings) -> Result<Kind, String> {
         "shared" => BrokerKind::Shared,
         "open" => BrokerKind::Open,
         "live" => BrokerKind::Live,
+        "armed" => BrokerKind::Armed,
+        "plain" => BrokerKind::Plain,
         "greedy" => BrokerKind::Greedy,
         "forger" => return Ok(Kind::Forger(Forger)),
         other => return Err(format!("no kind {other}")),

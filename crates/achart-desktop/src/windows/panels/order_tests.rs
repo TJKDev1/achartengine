@@ -17,11 +17,11 @@ use super::Placement;
 use super::press_tests::{Desk, ON, enter};
 use super::tests::{AREA, press, release};
 use crate::host::loading::tests::{finish_after_wakes, rings};
-use crate::host::tests::{Market, add_broker, change_market, rebuild_bars, wasm};
+use crate::host::tests::{Market, Strategy, add_broker, change_market, native, rebuild_bars, wasm};
 use crate::{
     Approval, BrokerChoice, HandOrder, HandOrderError, HandOrderRequest, HandOrderState, OrderName,
     PanelAnchor, PanelConnectError, PanelOrder, PanelOrderOutcome, StopKept, StopQuestion,
-    WindowKey,
+    SwitchedOff, WindowKey,
 };
 
 const SECOND: i64 = 1_000_000_000;
@@ -1891,4 +1891,59 @@ fn the_app_learns_where_the_control_is_in_the_window() {
     let nowhere = Placement::default();
     app.windows.place(&mut app.host, window, nowhere).unwrap();
     assert_eq!(app.windows.panel_anchor(&order), None);
+}
+
+/// Switches the strategy of the broker off with `switch`, and checks that the ticket still orders
+/// there, and that the strategy does only once it is on again.
+#[track_caller]
+fn orders_while_the_strategy_is_off(test: &str, switch: impl Fn(&mut Trade)) {
+    let mut trade = Trade::unconnected(test, "paper", &Settings::new().with("tries", 1));
+    let graph = trade.desk.app.host.graph_mut();
+    let strategy = graph.add_node(Box::new(Strategy { limit: None }), native("strategy"));
+    let orders = trade.broker.input(1);
+    graph.connect(strategy.output(0), orders).unwrap();
+    trade.step();
+    assert_eq!(trade.connect(), Ok(true));
+    let strategy_buys = |trade: &mut Trade| {
+        trade.desk.app.host.graph_mut().wake(strategy);
+        trade.step();
+    };
+    strategy_buys(&mut trade);
+    assert!(trade.holds(1.0), "the strategy trades");
+
+    switch(&mut trade);
+    let host = &trade.desk.app.host;
+    assert_eq!(host.strategy_is_on(trade.broker), Ok(false));
+    strategy_buys(&mut trade);
+    assert!(trade.holds(1.0), "the strategy is off");
+    let request = trade.requests("b");
+    strategy_buys(&mut trade);
+    assert!(trade.holds(2.0), "only the ticket's order");
+    let state = trade.state(request);
+    assert!(
+        matches!(state, Some(HandOrderState::Answered(_))),
+        "{state:?}"
+    );
+
+    let host = &mut trade.desk.app.host;
+    host.switch_strategy_on(trade.broker).unwrap();
+    strategy_buys(&mut trade);
+    assert!(trade.holds(3.0), "the strategy trades again");
+}
+
+#[test]
+fn a_panel_orders_while_the_strategy_is_switched_off() {
+    orders_while_the_strategy_is_off("order-switched-off", |trade| {
+        let host = &mut trade.desk.app.host;
+        let done = host.switch_strategy_off(trade.broker);
+        assert_eq!(done, Ok(SwitchedOff::Now));
+    });
+}
+
+#[test]
+fn a_panel_orders_after_every_strategy_was_switched_off() {
+    orders_while_the_strategy_is_off("order-all-switched-off", |trade| {
+        let done = trade.desk.app.host.switch_all_strategies_off();
+        assert_eq!(done, [(trade.broker, Ok(SwitchedOff::Now))]);
+    });
 }

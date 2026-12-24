@@ -130,9 +130,9 @@ pub use host::{
     OrderName, PaletteProvider, PaletteProviderFailed, PaletteReview, PaneChoice,
     PanelConnectError, PanelDataError, PanelOrder, PanelOrderOutcome, PluginForm, PluginLoaded,
     PreferencesUndoError, PressMark, QuoteState, QuotesStatus, Regranted, ReloadRefused, Reloaded,
-    ReviewOutcome, SERIES_COMMAND, SeriesCommandError, StackError, StopKept, StopQuestion, Subject,
-    TargetScope, TimeframeOutcome, UnloadError, Unloaded, Variant, WATCH_INTERVAL, WindowPresses,
-    YourDefaults, decode_settings,
+    ReviewOutcome, SERIES_COMMAND, SeriesCommandError, StackError, StopKept, StopQuestion,
+    StrategySwitchError, Subject, SwitchedOff, TargetScope, TimeframeOutcome, UnloadError,
+    Unloaded, Variant, WATCH_INTERVAL, WindowPresses, YourDefaults, decode_settings,
 };
 pub use install::{
     InstallError, InstalledPlugin, Listed, MAX_PLUGIN_BYTES, MAX_VERSION_LEN, PluginFile,

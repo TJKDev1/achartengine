@@ -12,6 +12,7 @@ use crate::description::NodeDescription;
 use crate::drawing::{Drawing, DrawingId};
 use crate::journal::HostEdit;
 use alloc::borrow::ToOwned;
+use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -467,6 +468,24 @@ fn a_load_error_names_the_node() {
 fn node_ids_convert_to_and_from_their_index() {
     assert_eq!(NodeId::from_index(7).index(), 7);
     assert_eq!(alloc::format!("{}", NodeId::from_index(7)), "node 7");
+}
+
+#[test]
+fn the_next_node_id_is_the_one_the_next_node_gets() {
+    let mut graph = Graph::new();
+    assert_eq!(graph.next_node_id(), NodeId::from_index(0));
+    for removed in [true, false] {
+        let next = graph.next_node_id();
+        let node = graph.add_node(Box::new(RandomWalk::new(1.0)), describe("walk"));
+        assert_eq!(node, next);
+        assert!(!removed || graph.remove(node));
+        assert_eq!(graph.next_node_id().index(), node.index() + 1);
+    }
+    let next = graph.next_node_id();
+    let mut nodes = factory(RandomWalk::new(1.0));
+    graph.add_described(describe("walk"), &mut nodes).unwrap();
+    assert!(graph.undo(&mut nodes).unwrap().is_step(), "the add");
+    assert_eq!(graph.next_node_id().index(), next.index() + 1);
 }
 
 #[test]

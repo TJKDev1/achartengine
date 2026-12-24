@@ -20,6 +20,7 @@ use crate::tests::empty_folder;
 use crate::trust::TrustMark;
 
 mod stops;
+pub(in crate::host) mod test_broker;
 
 /// The test plugin or plugin `package`, built for wasm32.
 pub(crate) fn wasm(package: &str) -> Vec<u8> {
@@ -54,9 +55,8 @@ pub(super) fn sources() -> Vec<(String, String)> {
     found
 }
 
-pub(crate) use super::hand_orders::tests::{
-    Market, add as add_broker, change_market, rebuild_bars,
-};
+pub(crate) use super::hand_orders::tests::{Market, Strategy, change_market, rebuild_bars};
+pub(crate) use test_broker::{add_broker, native};
 
 /// Connects the panel `node` for orders, as if to a broker, under `connection`.
 pub(crate) fn connect_orders(host: &Host, node: NodeId, connection: u64) -> bool {

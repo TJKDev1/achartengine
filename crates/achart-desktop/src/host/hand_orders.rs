@@ -1105,4 +1105,6 @@ fn rows_of(
 }
 
 #[cfg(test)]
+mod strategy_switch_tests;
+#[cfg(test)]
 pub(super) mod tests;

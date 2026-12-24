@@ -18,7 +18,7 @@ use super::{
     layer_bytes, own_target,
 };
 use crate::host::Host;
-use crate::host::factory::{keep_links, node_error};
+use crate::host::factory::node_error;
 use crate::host::wires::{candidates, same_kind};
 
 mod timeframe;
@@ -569,7 +569,7 @@ impl Host {
             settings_version: schema.version,
         };
         let (built, linked) = self
-            .start(&description)
+            .start(&description, None)
             .map_err(|error| EntryError::NotStarted(node_error(error)))?;
         let moves = open.source.map(|old| self.moves(old, built.as_ref()));
         let added = Added {
@@ -597,7 +597,7 @@ impl Host {
             opened.dropped.extend(host.graph.take_dropped());
             Ok(opened)
         })?;
-        keep_links(&mut self.links, vec![(opened.node, linked)]);
+        self.links.keep(vec![(opened.node, linked)]);
         Ok(opened)
     }
 
