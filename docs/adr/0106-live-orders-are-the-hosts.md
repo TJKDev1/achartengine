@@ -228,19 +228,26 @@ stop is only made smaller, by no more than the sale needs.
 The host works out in one place for each market what every stop **should cover**, and corrects what
 the exchange shows until the two agree, both rounded down to the market's step. It keeps this size
 in the account's record, whatever the exchange shows. The size starts as the one the stop was placed
-with. Then:
+with. For a stop placed together with its order, it starts at nothing, since what the order buys is
+added. Then:
 
 - What the stop's own order buys is added.
 - What the stop, its target or the host's close in its place sold comes off, each coin once.
 - What it gave way to a sale comes off: the part that filled, counting coins that nothing claimed
-  first. Until the sale's 5 seconds are over, the part that may still fill comes off too.
+  first. Until the sale's 5 seconds are over, the part that may still fill comes off too. A coin
+  that counts in the line above doesn't count here again.
 - If the stop is replaced, the difference between the new size and the one it was listed with is
-  added or taken off. So a stop that is only moved while it is small still grows back.
+  added or taken off. So a stop that is only moved while it is small still grows back. If its time
+  was already over, as ADR 0105 allows, the size it had before that counts. If an order that isn't a
+  stop takes its place, it should cover nothing.
 - It should cover nothing once its time is over, once the position has reached zero or changed side,
   or once anyone but the host has cancelled it.
-- Together the closing orders never claim more than is held. If coins left in another way, such as a
-  sale on the exchange's own site, they are cut in the order ADR 0105 gives, and what is cut doesn't
-  come back.
+
+Together the resting closing orders never claim more than is held. If less is held than they should
+cover, the host asks for no more than that, and leaves the size in the record as it is. Only when it
+has read the orders and then the balance again, and no fill explains the difference, did coins leave
+in another way, such as a sale on the exchange's own site. Then it cuts the sizes in the order ADR
+0105 gives, and what is cut doesn't come back.
 
 So coins that had no stop never get one by a sale. A sale then goes like this:
 
