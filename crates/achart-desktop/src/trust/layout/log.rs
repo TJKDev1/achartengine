@@ -80,6 +80,12 @@ impl Shown {
     fn height(&self) -> f32 {
         self.laid.iter().map(|laid| laid.height).sum()
     }
+
+    /// How many pixels at the top of a box of `room` have no line, or less than zero if the lines
+    /// reach past it.
+    fn lacking(&self, room: f32) -> f32 {
+        room + self.below - self.height()
+    }
 }
 
 impl Panel<'_> {
@@ -151,57 +157,66 @@ impl Panel<'_> {
             last: start,
             below: below + by,
         };
-        // Down to the line at the bottom edge, or up to it.
-        while shown.below < 0.0 && self.lay_next(lines, &mut shown, columns) {}
-        while shown
-            .laid
-            .back()
-            .is_some_and(|last| shown.below >= last.height)
-            && (shown.laid.len() > 1 || self.lay_previous(lines, &mut shown, columns))
-        {
-            let passed = shown.laid.pop_back()?;
-            shown.below -= passed.height;
+        // Down to the line at the bottom edge.
+        for _ in start..lines.len() {
+            if !shown.below.is_sign_negative() {
+                break;
+            }
+            self.lay_next(lines, &mut shown, columns);
+        }
+        // Or up to it, leaving out the lines below the edge, but never the log's oldest.
+        for _ in lines {
+            let lowest = shown.laid.back();
+            let is_below = lowest.is_some_and(|laid| shown.below >= laid.height);
+            if !is_below {
+                break;
+            }
+            self.lay_previous(lines, &mut shown, columns);
+            if shown.first == shown.last {
+                break;
+            }
+            shown.below -= shown.laid.pop_back()?.height;
             shown.last -= 1;
         }
         shown.below = shown.below.max(0.0);
-        while shown.height() - shown.below < room && self.lay_previous(lines, &mut shown, columns) {
+        for _ in lines {
+            if shown.lacking(room) <= 0.0 {
+                break;
+            }
+            self.lay_previous(lines, &mut shown, columns);
         }
         // At the oldest line, the ones after it fill the box.
-        loop {
-            let lacking = room + shown.below - shown.height();
+        let lacking = shown.lacking(room).max(0.0);
+        for _ in lines {
             if lacking <= shown.below {
-                shown.below -= lacking.max(0.0);
-                return Some(shown);
+                break;
             }
-            if !self.lay_next(lines, &mut shown, columns) {
-                shown.below = 0.0;
-                return Some(shown);
-            }
+            self.lay_next(lines, &mut shown, columns);
         }
+        shown.below = (shown.below - lacking).max(0.0);
+        Some(shown)
     }
 
-    /// Lays out the line after the last of `shown` too, which moves the box's edge up from the
-    /// end, and returns whether there is one.
-    fn lay_next(&mut self, lines: &[LogRow], shown: &mut Shown, columns: Columns) -> bool {
+    /// Lays out the line after the last of `shown` too, if there is one, which moves the box's edge
+    /// up from the end.
+    fn lay_next(&mut self, lines: &[LogRow], shown: &mut Shown, columns: Columns) {
         let Some(row) = lines.get(shown.last + 1) else {
-            return false;
+            return;
         };
         let laid = self.log_row(row, columns);
         shown.below += laid.height;
         shown.last += 1;
         shown.laid.push_back(laid);
-        true
     }
 
-    /// Lays out the line before the first of `shown` too, and returns whether there is one.
-    fn lay_previous(&mut self, lines: &[LogRow], shown: &mut Shown, columns: Columns) -> bool {
+    /// Lays out the line before the first of `shown` too, if there is one.
+    fn lay_previous(&mut self, lines: &[LogRow], shown: &mut Shown, columns: Columns) {
         let before = shown.first.checked_sub(1);
         let Some((index, row)) = before.and_then(|index| Some((index, lines.get(index)?))) else {
-            return false;
+            return;
         };
         shown.first = index;
         shown.laid.push_front(self.log_row(row, columns));
-        true
     }
 
     /// Where the columns of `lines` start in a box with `pad` pixels at its sides. Every time is as
