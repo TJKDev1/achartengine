@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use achart_draw::input::{Input, Key, KeyEvent, KeyState, Modifiers, NamedKey, TextEvent};
-use achart_host::MemoryClipboard;
+use achart_host::{Clipboard, MemoryClipboard};
 
 use super::MAX_PASTE_BYTES;
 use super::tests::{App, key_named, texts};
@@ -155,4 +155,50 @@ fn another_key_in_a_panels_text_field_doesnt_paste() {
         let _routed = app.input(key, &chord);
     }
     assert_eq!(texts(&app.draw(key)), ["Clicks 0"], "nothing pasted");
+}
+
+#[test]
+fn the_paste_chord_pastes_what_the_app_copied() {
+    let (mut app, _clipboard) = with_clipboard("panels-app-copy", Some("before"));
+    let key = app.chart_window();
+    let node = app.panel(key, "test.panel");
+    app.windows
+        .focus_panel(&mut app.host, key, Some(node))
+        .unwrap();
+    app.draw(key);
+    app.host.copy_text("xy").unwrap();
+    let _pasted = app.input(key, &primary_chord("v"));
+    assert_eq!(texts(&app.draw(key)), ["Clicksxy 0"]);
+}
+
+#[test]
+fn the_app_copies_a_text_as_it_is_and_an_empty_one_not_at_all() {
+    let (app, clipboard) = with_clipboard("panels-app-copy-text", Some("before"));
+    app.host.copy_text("").unwrap();
+    assert_eq!(clipboard.borrow().text.as_deref(), Some("before"));
+    app.host.copy_text("two\nlines\n").unwrap();
+    assert_eq!(clipboard.borrow().text.as_deref(), Some("two\nlines\n"));
+}
+
+/// A clipboard that can't be written, as without a display server.
+struct Unreachable;
+
+impl Clipboard for Unreachable {
+    fn read_text(&mut self) -> Result<Option<String>, String> {
+        Err("no display server".into())
+    }
+
+    fn write_text(&mut self, _text: &str) -> Result<(), String> {
+        Err("no display server".into())
+    }
+}
+
+#[test]
+fn a_copy_the_clipboard_refuses_says_why() {
+    let mut app = App::new("panels-app-copy-refused");
+    app.host.set_clipboard(Rc::new(RefCell::new(Unreachable)));
+    let refused = app.host.copy_text("private");
+    assert_eq!(refused, Err("no display server".to_owned()));
+    assert_eq!(app.host.copy_text(""), Ok(()), "nothing to copy");
+    assert!(app.host.logs().take().is_empty(), "nothing is logged");
 }

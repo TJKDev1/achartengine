@@ -424,6 +424,30 @@ impl Host {
         self.clipboard = clipboard;
     }
 
+    /// Puts `text` on the clipboard in place of what it held.
+    ///
+    /// This is for a copy the app itself makes, such as of a plugin's log when the manager asks with
+    /// [`ManagerRequest::Copy`](crate::ManagerRequest::Copy). It goes to the clipboard panels copy to
+    /// and paste from: the system's, or the one [`set_clipboard`](Self::set_clipboard) gave. An empty
+    /// `text` leaves the clipboard as it is.
+    ///
+    /// The host checks neither a permission nor whether the text may be exported (ADR 0016), as it
+    /// does for a panel's copy. The app answers for what it copies.
+    ///
+    /// `text` mustn't be borrowed from the clipboard the app gave to `set_clipboard`, since writing to
+    /// that one while it is borrowed panics.
+    ///
+    /// # Errors
+    ///
+    /// Why the clipboard couldn't be written, as when there is no display server. The app may call
+    /// again.
+    pub fn copy_text(&self, text: &str) -> Result<(), String> {
+        if text.is_empty() {
+            return Ok(());
+        }
+        self.clipboard.borrow_mut().write_text(text)
+    }
+
     /// The text on the clipboard for a paste, or `None` if it holds none or can't be read.
     pub(crate) fn clipboard_text(&self) -> Option<String> {
         // One that can't be read counts as empty, so the paste chord goes on as a key.

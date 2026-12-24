@@ -2972,6 +2972,7 @@ impl achart_desktop::Host
 pub fn achart_desktop::Host::add_node(&mut self, &str, alloc::vec::Vec<u8>, achart_desktop::YourDefaults<'_>) -> core::result::Result<achart_core::graph::NodeId, achart_desktop::DesktopError>
 pub fn achart_desktop::Host::bus(&self) -> &achart_host::bus::Bus
 pub fn achart_desktop::Host::compile_count(&self) -> u64
+pub fn achart_desktop::Host::copy_text(&self, &str) -> core::result::Result<(), alloc::string::String>
 pub fn achart_desktop::Host::deliver(&mut self)
 pub fn achart_desktop::Host::grants(&self, &str) -> core::option::Option<achart_host::grants::Grants>
 pub fn achart_desktop::Host::graph(&self) -> &achart_core::graph::Graph
@@ -4526,6 +4527,7 @@ pub fn achart_desktop::PluginManager::trust_mark(&self) -> core::option::Option<
 pub fn achart_desktop::PluginManager::with_bundled(self, alloc::vec::Vec<achart_desktop::BundledRow>) -> Self
 pub fn achart_desktop::PluginManager::with_trust_mark(self, core::option::Option<achart_desktop::TrustMark>) -> Self
 impl achart_desktop::PluginManager
+pub fn achart_desktop::PluginManager::log_copied(&mut self)
 pub fn achart_desktop::PluginManager::read_log(&mut self, &achart_host::services::Logs, &achart_view::zone::ZoneOffsets) -> bool
 pub fn achart_desktop::PluginManager::show_plugin(&mut self, &str) -> bool
 pub fn achart_desktop::PluginManager::shown_plugin(&self) -> core::option::Option<&str>

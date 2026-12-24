@@ -252,7 +252,8 @@ such block, since the app vouches for it: its page says "Built in".
 **The log** is a box that scrolls on its own and starts at the newest line. The host's lines are
 bold on a fill with "App" in place of a level. A plugin can write the words "Stopped: ran too long",
 but its line shows its level and has no fill. Copy, or the platform's copy chord, asks the app to
-put the log on the clipboard with `ManagerRequest::Copy`. The box lays out only the lines in view
+put the log on the clipboard with `ManagerRequest::Copy`, and the button says "Copied" once the app
+confirms with `PluginManager::log_copied` (#1111). The box lays out only the lines in view
 and shows the first 400 bytes of a line, so a plugin that logs a lot can't make its own Remove slow
 to reach; Copy has all of it. A box scrolled up keeps its lines in place while the plugin logs more,
 and one at the newest line follows. The app gives the page the log and the

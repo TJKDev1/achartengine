@@ -269,7 +269,9 @@ pub enum ManagerRequest {
     RestoreDefaults,
     /// Start installing a plugin, from the heading's Install…
     Install,
-    /// Put this text, the log of the plugin whose page is open, on the clipboard.
+    /// Put this text, the log of the plugin whose page is open, on the clipboard, with
+    /// [`Host::copy_text`](crate::Host::copy_text). If that worked, call
+    /// [`PluginManager::log_copied`], so the page's button says so.
     Copy(String),
     /// Close the manager.
     Close,

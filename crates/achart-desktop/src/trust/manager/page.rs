@@ -40,6 +40,17 @@ pub(super) enum Group {
     Installed,
 }
 
+/// How far a copy of the page's log has come.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LogCopy {
+    /// The user hasn't asked for a copy of the log as it is now.
+    NotAsked,
+    /// The manager asked the app for a copy, and hasn't heard that it worked.
+    Asked,
+    /// The app has copied the log as it is now.
+    Done,
+}
+
 /// The page that is open.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Page {
@@ -55,8 +66,8 @@ pub(super) struct Page {
     log_by: f32,
     /// The plugin's log, or `None` until the app gives it one.
     log: Option<PageLog>,
-    /// Whether the user just copied the log, which the Copy button says.
-    pub(super) copied: bool,
+    /// How far a copy of the log has come, which the Copy button says.
+    copy: LogCopy,
     /// Whether a key opened it and no click followed, so the list has the keyboard again once it
     /// closes.
     pub(super) by_key: bool,
@@ -123,7 +134,7 @@ impl PluginManager {
             log_at: None,
             log_by: 0.0,
             log: None,
-            copied: false,
+            copy: LogCopy::NotAsked,
             by_key,
         });
         true
@@ -180,7 +191,7 @@ impl PluginManager {
             zone: zone.clone(),
             rows,
         });
-        page.copied = false;
+        page.copy = LogCopy::NotAsked;
         true
     }
 
@@ -301,13 +312,31 @@ impl PluginManager {
         }
     }
 
+    /// Makes the page's Copy button say "Copied", once the app has carried out
+    /// [`ManagerRequest::Copy`].
+    ///
+    /// Call it only if the copy worked; otherwise the button keeps saying "Copy". Call it while
+    /// handling the request, since that response already asks for a redraw. After a later call the
+    /// app has to redraw the window itself.
+    ///
+    /// The button says "Copy" again when the log or the time zone changes, the user presses it
+    /// again, or the page closes. The call does nothing unless the page that is open still waits for
+    /// a copy it asked for.
+    pub fn log_copied(&mut self) {
+        if let Some(page) = &mut self.page
+            && page.copy == LogCopy::Asked
+        {
+            page.copy = LogCopy::Done;
+        }
+    }
+
     /// Asks the app to copy the page's log, if there is one.
     pub(super) fn copy_log(&mut self) -> ManagerResponse {
         let Some(text) = self.log_text() else {
             return ManagerResponse::default();
         };
         if let Some(page) = &mut self.page {
-            page.copied = true;
+            page.copy = LogCopy::Asked;
         }
         asked(ManagerRequest::Copy(text))
     }
@@ -371,7 +400,11 @@ impl PluginManager {
 
 /// The section with the plugin's log, `rows`.
 fn draw_log(panel: &mut Panel<'_>, page: &Page, rows: &[LogRow]) {
-    let copy = if page.copied { "Copied" } else { "Copy" };
+    let copy = if page.copy == LogCopy::Done {
+        "Copied"
+    } else {
+        "Copy"
+    };
     let copy = (COPY, copy, ButtonKind::Secondary);
     panel.section_with_button("Log", (!rows.is_empty()).then_some(copy));
     panel.small_gap();
