@@ -9,7 +9,7 @@ use achart_workspace::{ReadWorkspace, StoresFolder, Workspace};
 
 use super::{WORKSPACE_FILE, WorkspaceError, read_error};
 use crate::disk::{Disk, parent_of};
-use crate::locks::{Access, IN_USE_FILE, StoresLock, lock_folder};
+use crate::locks::{Access, ClaimLock, IN_USE_FILE, StoresLock, lock_folder};
 use crate::storage::{
     FileStorage, PARTIAL_FILE, STORE_FILE, Stores, is_store_file, names_a_plugin,
 };
@@ -98,7 +98,7 @@ impl NewStores {
         let folder = workspace.join(name.to_string());
         disk.create_dir(&folder).map_err(at(&folder))?;
         let lock = StoresLock::shared(&folder);
-        let new = Self {
+        let mut new = Self {
             name,
             stores: Stores::new(folder, lock),
         };
@@ -108,7 +108,10 @@ impl NewStores {
             .try_for_each(|plugin| copy_store(disk, storage, plugin, to))
             .and_then(|()| disk.sync_dir(to).map_err(at(to)));
         match copied {
-            Ok(()) => Ok(new),
+            Ok(()) => {
+                new.stores.copy_claims(storage);
+                Ok(new)
+            }
             Err(error) => {
                 new.discard(disk);
                 Err(error)
@@ -117,10 +120,11 @@ impl NewStores {
     }
 
     fn discard(self, disk: &Disk) {
-        // Its own lock would count as a process that uses the stores.
-        drop(self.stores.lock);
+        let folder = self.stores.folder.clone();
+        // Its own locks would count as a process that uses the stores.
+        drop(self);
         // The next save removes what this one can't.
-        let _ignored = remove_stores(disk, &self.stores.folder);
+        let _ignored = remove_stores(disk, &folder);
     }
 
     /// Removes the folder after a save failed, unless the `workspace.json` in `workspace` is the
@@ -211,6 +215,11 @@ fn remove_stores(disk: &Disk, folder: &Path) -> io::Result<()> {
         return Ok(());
     };
     for entry in entries_by_name(folder)? {
+        // Nobody holds a name here: that takes the folder's lock.
+        if ClaimLock::is_file(&entry.path()) {
+            disk.remove_file(&entry.path())?;
+            continue;
+        }
         let is_plugin = entry.file_name().to_str().is_some_and(names_a_plugin);
         if !is_plugin || !entry.file_type()?.is_dir() {
             continue;

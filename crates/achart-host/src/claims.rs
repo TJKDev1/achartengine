@@ -3,7 +3,6 @@
 use achart_abi::{ErrorKind, HostError};
 use achart_core::NodeId;
 use alloc::collections::BTreeMap;
-use alloc::collections::btree_map::Entry;
 use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -14,6 +13,10 @@ use crate::{Completion, NodeLink};
 /// The longest name a node may claim, in bytes. A longer one gets [`ErrorKind::TooLarge`], so an
 /// app can put a name in hex into the name of a lock file.
 pub const MAX_CLAIM_BYTES: usize = 64;
+
+/// The most names the nodes of one plugin may hold at once. A claim past it gets
+/// [`ErrorKind::TooLarge`], so a plugin can't make an app keep a lock for every string.
+pub const MAX_CLAIMS: usize = 256;
 
 /// A claim a node made that the app hasn't answered yet.
 #[derive(Debug)]
@@ -88,6 +91,11 @@ impl<L> Claims<L> {
     /// is first, once `lock` gives a lock for the plugin and the name. `lock` returns `None` if
     /// someone else who shares the stores holds it, and an error if it can't tell, which fails the
     /// claim.
+    ///
+    /// The next holder must find everything the last one wrote. An app whose
+    /// [`StorageBackend`](crate::StorageBackend) finishes a set later than it starts drops an `L`
+    /// only once the plugin's writes are done. Where others write the stores too, `lock` reads
+    /// again what the app keeps of the plugin's store.
     pub fn settle<'a>(
         &mut self,
         nodes: impl IntoIterator<Item = (NodeId, &'a NodeLink)>,
@@ -112,17 +120,34 @@ impl<L> Claims<L> {
             })
         });
         for (node, by, key, done) in waiting {
-            done.finish(match self.held.entry(key) {
-                Entry::Occupied(held) => Ok(held.get().node == node),
-                Entry::Vacant(free) => {
-                    let (plugin, name) = free.key();
-                    lock(plugin, name).map(|lock| {
-                        lock.map(|lock| free.insert(Held { node, by, lock }))
-                            .is_some()
-                    })
-                }
+            done.finish(self.claim(node, by, key, &mut lock));
+        }
+    }
+
+    /// Whether `node`'s instance `by` holds the name `key` now, taking it if it is free.
+    fn claim(
+        &mut self,
+        node: NodeId,
+        by: ClaimQueue,
+        key: (String, String),
+        lock: &mut impl FnMut(&str, &str) -> Result<Option<L>, HostError>,
+    ) -> Result<bool, HostError> {
+        if let Some(held) = self.held.get(&key) {
+            return Ok(held.node == node);
+        }
+        let (plugin, name) = &key;
+        let names = self.held.keys().filter(|(owner, _)| owner == plugin);
+        if names.count() >= MAX_CLAIMS {
+            return Err(HostError {
+                kind: ErrorKind::TooLarge,
+                message: alloc::format!("the plugin's nodes hold {MAX_CLAIMS} names already"),
             });
         }
+        let Some(lock) = lock(plugin, name)? else {
+            return Ok(false);
+        };
+        self.held.insert(key, Held { node, by, lock });
+        Ok(true)
     }
 
     /// The same names held by the same nodes, each with the lock that `lock` gives for its plugin

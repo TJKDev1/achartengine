@@ -617,12 +617,14 @@ impl Host {
     /// and the graph steps again the next time.
     pub fn step(&mut self, now: Timestamp) -> Result<(), DesktopError> {
         self.network.borrow_mut().deliver();
+        self.settle_claims();
         let graph = &mut self.graph;
         // A node the app removed through `graph_mut` is gone, and its link goes.
         self.links.retain(|&node, linked| {
             linked.is_alive() && (!linked.link.has_results() || graph.wake(node))
         });
         let stepped = graph.step(now);
+        self.settle_claims();
         let failed = older::failed_nodes(stepped.as_ref().err().map_or(&[], Vec::as_slice));
         self.note_answers(now, &failed);
         self.note_fuel(now, &failed);
@@ -966,6 +968,7 @@ mod approval;
 mod catalog;
 mod chart_source;
 mod chart_type;
+mod claims;
 mod dev_channel;
 pub(crate) use dev_channel::AppView;
 pub(crate) mod factory;

@@ -6,12 +6,13 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 use achart_abi::{ErrorKind, HostError};
+use achart_core::NodeId;
 use achart_host::manifest::valid_id;
-use achart_host::{StorageBackend, StorageCall};
+use achart_host::{Claims, NodeLink, StorageBackend, StorageCall};
 use achart_workspace::StoresFolder;
 
 use crate::disk::{Disk, parent_of};
-use crate::locks::{Access, FolderId, StoresLock, lock_folder};
+use crate::locks::{Access, ClaimLock, FolderId, StoresLock, lock_folder};
 
 /// The name of a plugin's store file in its folder.
 pub(crate) const STORE_FILE: &str = "store";
@@ -36,6 +37,10 @@ const WINDOWS_NUMBERED_DEVICES: [&str; 2] = ["com", "lpt"];
 /// leaves the old store or the new one, never half of one. That makes
 /// a write cost the size of the store, which the quota bounds. Every call finishes before
 /// [`start`](StorageBackend::start) returns.
+///
+/// Several processes may use the folder. A set or delete first reads the file again, so it keeps
+/// what another process wrote. In a workspace's stores folder no other process writes in between.
+/// A get may answer with an older value until the next write or claim (ADR 0021).
 ///
 /// A store holds at most `quota` bytes of keys and values; a set that would pass it fails with
 /// [`ErrorKind::TooLarge`]. A store file that doesn't read back fails every call on that store
@@ -74,10 +79,13 @@ pub(crate) struct Stores {
     lost: BTreeSet<String>,
     /// What a save has to sync besides `workspace.json`.
     unsynced: Unsynced,
+    /// The names this process's nodes claimed. The lock is `None` for a copy whose folder can't be
+    /// locked.
+    claims: Claims<Option<ClaimLock>>,
 }
 
 impl Stores {
-    pub(crate) const fn new(folder: PathBuf, lock: Option<StoresLock>) -> Self {
+    pub(crate) fn new(folder: PathBuf, lock: Option<StoresLock>) -> Self {
         Self {
             folder,
             lock,
@@ -88,7 +96,18 @@ impl Stores {
             kept: None,
             lost: BTreeSet::new(),
             unsynced: Unsynced::Unknown,
+            claims: Claims::default(),
         }
+    }
+
+    /// Holds the names that `from` holds, for a copy of its stores that no other process uses yet.
+    pub(crate) fn copy_claims(&mut self, from: &FileStorage) {
+        let claims = &from.open.claims;
+        self.claims = claims.with_locks(|plugin, name| {
+            ClaimLock::try_new(&self.folder, plugin, name)
+                .ok()
+                .flatten()
+        });
     }
 
     /// The plugins whose store files have to be there, after a first look at the folder.
@@ -302,11 +321,15 @@ impl FileStorage {
         Ok(())
     }
 
-    /// Whether a save could delete the folder: it has the name of a workspace's stores folder.
-    /// Then this process has to mark it as in use.
-    fn needs_lock(&self) -> bool {
+    /// Whether the folder has the name of a workspace's stores folder, which a save could delete.
+    fn is_a_workspaces(&self) -> bool {
         let name = self.open.folder.file_name().and_then(|name| name.to_str());
-        self.open.lock.is_none() && name.and_then(StoresFolder::from_name).is_some()
+        name.and_then(StoresFolder::from_name).is_some()
+    }
+
+    /// Whether this process still has to mark the folder as in use.
+    fn needs_lock(&self) -> bool {
+        self.open.lock.is_none() && self.is_a_workspaces()
     }
 
     /// Marks the folder as in use before a read, if it is there.
@@ -330,12 +353,64 @@ impl FileStorage {
         Ok(())
     }
 
-    /// Writes `changed` as `plugin`'s store and keeps it in memory.
-    fn replace(&mut self, plugin: &str, changed: Store) -> Result<(), HostError> {
-        let folder = self.plugin_folder(plugin)?;
+    /// Keeps other processes from writing in the workspace until the file is dropped, and reads
+    /// what they wrote to `plugin`'s store before. `None` where nothing can be locked.
+    fn start_change(&mut self, plugin: &str) -> Result<Option<File>, HostError> {
         self.open.check(plugin)?;
         self.lock_for_writing()
             .map_err(|error| io_failed("create", &self.open.folder, &error))?;
+        let folder = parent_of(&self.open.folder);
+        let is_a_workspaces = self.is_a_workspaces();
+        let lock = is_a_workspaces.then(|| lock_folder(folder, Access::Save));
+        self.read_again(plugin)?;
+        Ok(lock.flatten())
+    }
+
+    /// Reads `plugin`'s store again if it was read before, for what other processes wrote since.
+    fn read_again(&mut self, plugin: &str) -> Result<(), HostError> {
+        let folder = self.plugin_folder(plugin)?;
+        if let Some(read) = self.open.read.get_mut(plugin)
+            && let Some(now) = load(&folder)?
+        {
+            *read = now;
+        }
+        Ok(())
+    }
+
+    /// Frees the names whose nodes are gone, and answers the claims made since the last call, as
+    /// [`Claims::settle`] does.
+    pub(crate) fn settle_claims<'a>(
+        &mut self,
+        nodes: impl IntoIterator<Item = (NodeId, &'a NodeLink)>,
+    ) {
+        let mut claims = std::mem::take(&mut self.open.claims);
+        claims.settle(nodes, |plugin, name| self.lock_claim(plugin, name));
+        self.open.claims = claims;
+    }
+
+    /// Locks a name that no node here holds, or gives `None` if another process holds it.
+    fn lock_claim(
+        &mut self,
+        plugin: &str,
+        name: &str,
+    ) -> Result<Option<Option<ClaimLock>>, HostError> {
+        self.plugin_folder(plugin)?;
+        self.open.check(plugin)?;
+        self.lock_for_writing()
+            .map_err(|error| io_failed("create", &self.open.folder, &error))?;
+        let folder = &self.open.folder;
+        let lock = ClaimLock::try_new(folder, plugin, name)
+            .map_err(|error| io_failed("lock a name in", folder, &error))?;
+        if lock.is_some() {
+            // The last holder wrote before it let go of the lock.
+            self.read_again(plugin)?;
+        }
+        Ok(lock.map(Some))
+    }
+
+    /// Writes `changed` as `plugin`'s store and keeps it in memory. The caller started the change.
+    fn replace(&mut self, plugin: &str, changed: Store) -> Result<(), HostError> {
+        let folder = self.plugin_folder(plugin)?;
         self.note_changed(plugin);
         save(&folder, &changed)?;
         if self.open.tracks {
@@ -365,6 +440,8 @@ impl FileStorage {
         value: Vec<u8>,
     ) -> Result<(), HostError> {
         let quota = self.quota;
+        self.store(plugin)?;
+        let _no_other_write = self.start_change(plugin)?;
         let store = self.store(plugin)?;
         let old = store
             .values
@@ -388,6 +465,11 @@ impl FileStorage {
     }
 
     fn delete(&mut self, plugin: &str, key: &str) -> Result<(), HostError> {
+        let is_known = self.store(plugin)?.values.contains_key(key);
+        if !is_known && !self.open.folder.is_dir() {
+            return Ok(());
+        }
+        let _no_other_write = self.start_change(plugin)?;
         let store = self.store(plugin)?;
         let Some(old) = store.values.get(key) else {
             return Ok(());
@@ -407,7 +489,7 @@ impl FileStorage {
             self.lock_for_reading();
             self.open.check(plugin)?;
             let folder = self.plugin_folder(plugin)?;
-            let store = load(&folder)?;
+            let store = load(&folder)?.unwrap_or_default();
             self.open.read.insert(plugin.to_owned(), store);
         }
         self.open.read.get_mut(plugin).ok_or_else(|| HostError {
@@ -543,15 +625,15 @@ pub(crate) fn is_store_file(path: &Path) -> bool {
     read.is_ok() && MAGIC.starts_with(&start)
 }
 
-/// Reads the store in `folder`, or an empty one if it has no store file yet.
-fn load(folder: &Path) -> Result<Store, HostError> {
+/// Reads the store in `folder`, or `None` if it has no store file.
+fn load(folder: &Path) -> Result<Option<Store>, HostError> {
     let path = folder.join(STORE_FILE);
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Store::default()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(io_failed("read", &path, &error)),
     };
-    decode(&bytes).ok_or_else(|| HostError {
+    decode(&bytes).map(Some).ok_or_else(|| HostError {
         kind: ErrorKind::Failed,
         message: format!("{} is damaged", path.display()),
     })

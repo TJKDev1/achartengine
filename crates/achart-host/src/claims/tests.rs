@@ -8,7 +8,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
-use super::{Claims, MAX_CLAIM_BYTES};
+use super::{Claims, MAX_CLAIM_BYTES, MAX_CLAIMS};
 use crate::test_runtime::{TestPlugin, TestRuntime};
 use crate::{
     Grants, HostServices, Limits, Logs, MemoryStorage, NodeLink, Plugin as _, Region, Runtime as _,
@@ -46,7 +46,7 @@ impl Instance {
     fn new(services: HostServices) -> Self {
         let link = services.link();
         let limits = Limits {
-            fuel: 1000,
+            fuel: 10_000,
             memory_bytes: 2 * 64 * 1024,
             deadline_ticks: None,
         };
@@ -296,6 +296,30 @@ fn copied_stores_have_the_same_claims_with_locks_of_their_own() {
     rival.claim("a");
     copy.settle(&[(1, &rival)]);
     assert_eq!(rival.told(), [Ok(true)]);
+}
+
+#[test]
+fn a_plugins_nodes_hold_at_most_256_names() {
+    let mut app = App::default();
+    let (mut many, mut rival) = (Instance::of(PLUGIN), Instance::of(PLUGIN));
+    let mut other = Instance::of("test.other");
+    for name in 0..MAX_CLAIMS {
+        many.claim(&alloc::format!("{name}"));
+    }
+    rival.claim("one more");
+    rival.claim("0");
+    other.claim("one more");
+    app.settle(&[(1, &many), (2, &rival), (3, &other)]);
+    assert!(many.told().iter().all(|told| *told == Ok(true)));
+    let full = HostError {
+        kind: ErrorKind::TooLarge,
+        message: "the plugin's nodes hold 256 names already".into(),
+    };
+    assert_eq!(rival.told(), [Err(full), Ok(false)]);
+    assert_eq!(other.told(), [Ok(true)], "another plugin's");
+    rival.claim("one more");
+    app.settle(&[(2, &rival)]);
+    assert_eq!(rival.told(), [Ok(true)], "they are free again");
 }
 
 #[test]
