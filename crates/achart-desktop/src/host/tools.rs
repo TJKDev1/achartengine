@@ -50,7 +50,7 @@ impl Host {
         };
         let id = manifest.id;
         let record = self.logs.written_by(&id).stop_record();
-        record.end_kept(StopSlot::Tool);
+        record.take_place(StopSlot::Tool);
         let tool = PluginTool::new(instance, &id, FUEL_PER_REQUEST).with_stop_record(record);
         self.drawings.plugins.insert(id.clone(), (listing, tool));
         self.forget_removal_if_back(&id);

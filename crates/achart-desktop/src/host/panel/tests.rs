@@ -407,6 +407,23 @@ fn a_restart_or_a_removal_forgets_why_a_panel_stopped() {
 }
 
 #[test]
+fn a_failed_panels_notice_gives_the_reason_that_the_stops_list_gives() {
+    let (mut host, window) = panel_host("panel-reason");
+    let theme = Theme::new(Mode::Dark);
+    let node = host
+        .add_panel("test.panel", failing("trap"), window)
+        .unwrap();
+    // The instance ran out of fuel in an update, and then traps in a message.
+    let record = host.links[&node].link.stop_record().clone();
+    record.note_error(&achart_host::PluginError::OutOfFuel);
+    let shown = frame(&mut host, node, &theme, 300.0);
+    assert_eq!(shown.as_deref(), Some("failed: test.panel ran too long"));
+    let why = StopReason::RanTooLong;
+    assert_eq!(host.logs().stops()[0].stopped.reason, why, "in the list");
+    assert_eq!(host.panel_failure(node), Some(("test.panel", why)));
+}
+
+#[test]
 fn a_hung_view_fails_the_panel_and_a_restart_builds_it_again() {
     let (mut host, window) = panel_host("panel-deadline");
     // The View measures text until something stops it.

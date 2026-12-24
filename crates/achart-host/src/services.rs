@@ -2021,8 +2021,9 @@ fn refuse(kind: ErrorKind, message: String) -> HostResponse {
 /// Beside both, the log keeps the newest lines of each plugin apart, at most
 /// [`MAX_PLUGIN_LOG_LINES`] and [`MAX_PLUGIN_LOG_BYTES`] of each, and the host's lines about a
 /// plugin apart from its own, so none that logs a lot pushes out why it or another one stopped.
-/// [`plugin_lines`](Self::plugin_lines) reads them without taking, and
-/// [`stopped`](Self::stopped) says whether and why the host stopped a plugin.
+/// [`plugin_lines`](Self::plugin_lines) reads them without taking.
+/// [`stopped`](Self::stopped) says whether and why the host stopped a plugin, and
+/// [`stops`](Self::stops) lists every instance that is stopped.
 ///
 /// The app may print a message to a terminal or show it in a window, so the log replaces with
 /// U+FFFD each control character, such as escape, carriage return or NUL, each line and
@@ -2044,7 +2045,7 @@ struct Writer {
     source: LogSource,
     /// Whether the instance is a trial, whose stop doesn't count for the plugin.
     trial: Option<Trial>,
-    /// The place the instance was started for, once the host said it.
+    /// The place the instance has, or gets once its trial ends.
     slot: Option<StopSlot>,
 }
 
@@ -2168,7 +2169,8 @@ impl Stop {
         })
     }
 
-    /// What the app may show of the stop, or `None` for a trial or an instance of no plugin.
+    /// What the app may show of the stop, or `None` for a trial and for an instance of no plugin or
+    /// without a place.
     fn shown(&self) -> Option<StoppedInstance> {
         let writer = self.writer.as_ref()?.borrow();
         if writer.trial.is_some() {
@@ -2177,11 +2179,7 @@ impl Stop {
         let node = writer.source.node.map(StopSlot::Node);
         Some(StoppedInstance {
             plugin: writer.source.plugin.clone(),
-            slot: self
-                .kept
-                .or(node)
-                .or(writer.slot)
-                .unwrap_or(StopSlot::NewNode),
+            slot: self.kept.or(writer.slot).or(node)?,
             stopped: self.stopped,
         })
     }
@@ -2411,7 +2409,8 @@ impl Logs {
     }
 
     /// Every instance that is stopped now, in the order they stopped. It leaves out
-    /// [trials](Self::on_trial), which don't count for their plugins.
+    /// [trials](Self::on_trial), which don't count for their plugins, and an instance that the host
+    /// gave no place, with [`StopRecord::take_place`] or [`name_node`](Self::name_node).
     ///
     /// An instance leaves the list once it runs again, another takes its place, or its place or
     /// its plugin is gone. One that is started again and stops again is a new entry with a new
@@ -2422,7 +2421,8 @@ impl Logs {
         book.stops.iter().filter_map(Stop::shown).collect()
     }
 
-    /// Whether [`stops`](Self::stops) changed since the last call.
+    /// Whether [`stops`](Self::stops) changed since the last call. Clones share what was seen, so
+    /// only one reader should call it.
     #[must_use]
     pub fn take_stops_changed(&self) -> bool {
         let mut book = self.book.borrow_mut();
@@ -2491,19 +2491,34 @@ impl Logs {
         if self.is_on_trial() || self.stop_of(instance).is_none() {
             return;
         }
-        self.end_kept_stop(slot);
+        self.end_stops_in(slot);
         let mut book = self.book.borrow_mut();
         if let Some(stop) = book.stops.iter_mut().find(|stop| stop.instance == instance) {
             stop.kept = Some(slot);
         }
     }
 
-    /// Puts the instance that writes to this log in `slot`, and ends the stop its plugin has kept
-    /// there, unless it is a trial.
-    pub(crate) fn end_kept_stop(&self, slot: StopSlot) {
+    /// Puts the instance that writes to this log in `slot`, and ends the stop kept there, unless it
+    /// is a trial.
+    pub(crate) fn take_place(&self, slot: StopSlot) {
         if let Some(writer) = &self.writer {
             writer.borrow_mut().slot = Some(slot);
         }
+        self.end_stops_in(slot);
+    }
+
+    /// Ends the stop kept in `slot`: this log's plugin's, or any plugin's if the place has only one
+    /// instance. Does nothing for a trial.
+    fn end_stops_in(&self, slot: StopSlot) {
+        if slot.is_single() && self.writer.is_some() && !self.is_on_trial() {
+            self.retain_stops(|_, kept| kept != slot);
+        } else {
+            self.end_kept_stop(slot);
+        }
+    }
+
+    /// Ends the stop that this log's plugin has kept in `slot`, unless the instance is a trial.
+    pub(crate) fn end_kept_stop(&self, slot: StopSlot) {
         let Some(source) = self.source().filter(|_| !self.is_on_trial()) else {
             return;
         };

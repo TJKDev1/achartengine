@@ -2819,6 +2819,7 @@ pub fn achart_host::StopRecord::end_trial(&self)
 pub fn achart_host::StopRecord::keep(&self, achart_host::StopSlot)
 pub fn achart_host::StopRecord::note_error(&self, &achart_host::PluginError)
 pub fn achart_host::StopRecord::stopped(&self) -> core::option::Option<achart_host::Stopped>
+pub fn achart_host::StopRecord::take_place(&self, achart_host::StopSlot)
 impl core::clone::Clone for achart_host::StopRecord
 pub fn achart_host::StopRecord::clone(&self) -> Self
 impl core::default::Default for achart_host::StopRecord

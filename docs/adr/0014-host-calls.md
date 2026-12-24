@@ -168,7 +168,8 @@ with its instance, so a restart or a removal ends the stop too. A plugin counts 
 any of its instances is stopped.
 
 `Logs::stops` lists every instance that is stopped now, with its plugin, its place, the reason and
-the time, so that an app can show each one. Trials aren't in it. The app hears of a change through
+the time, so that an app can show each one. Trials aren't in it, nor is an instance that the host
+gave no place. The app hears of a change through
 `Host::take_stops_changed`. The notices the host draws itself, for a failed panel and for a failed
 shell, say the reason in its own words, such as `shell.default ran too long`. What the plugin said
 as it stopped is only in the log, so a plugin can't put words into a notice.
@@ -180,10 +181,11 @@ stopped until the place is filled or gone:
 
 | Place | Ends when |
 |-------|-----------|
-| a node that the graph couldn't build, by its id | that node runs, or is neither in the graph nor among the unbuilt nodes |
+| a node that the graph couldn't build, by its id | that node runs, also as one of another plugin, or is neither in the graph nor among the unbuilt nodes |
 | a node the user tried to add while the plugin had none | any node of the plugin runs |
 | the graph's series of the plugin | one starts, or none is left |
-| the shell, catalog, quotes or palette provider | another one starts |
+| the shell | any shell takes the place, or the user picks none |
+| the catalog, quotes or palette provider | another one of the plugin starts |
 
 The node's id matters because a plugin has many nodes. One that starts says nothing about another
 that didn't, in whichever order the graph builds them. Series start without their settings, so if

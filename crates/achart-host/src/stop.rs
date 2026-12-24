@@ -90,6 +90,21 @@ pub enum StopSlot {
     Palette,
 }
 
+impl StopSlot {
+    /// Whether only one instance of all plugins can have the place.
+    pub(crate) const fn is_single(self) -> bool {
+        match self {
+            Self::Node(_) | Self::Shell => true,
+            Self::NewNode
+            | Self::Series
+            | Self::Tool
+            | Self::Catalog
+            | Self::Quotes
+            | Self::Palette => false,
+        }
+    }
+}
+
 /// Why an instance isn't one that the user has running, or not yet. The plugin doesn't count as
 /// stopped for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -146,15 +161,26 @@ impl StopRecord {
     }
 
     /// Keeps the instance's stop, if it is stopped, after the instance is gone: one that didn't
-    /// start, or that the host closed because it failed. The plugin counts as stopped until the
-    /// host [ends](Self::end_kept) the stop kept for `slot` or drops it with
-    /// [`Logs::retain_stops`]. The stop of a [trial](Logs::on_trial) isn't kept.
+    /// start, or that the host closed because it failed. The plugin counts as stopped until another
+    /// instance [takes](Self::take_place) `slot`, or the host [ends](Self::end_kept) the stop or
+    /// drops it with [`Logs::retain_stops`]. The stop of a [trial](Logs::on_trial) isn't kept.
     pub fn keep(&self, slot: StopSlot) {
         self.0.logs.keep_stop(self.0.number, slot);
     }
 
-    /// Says that this instance is the one for `slot` now, which ends the stop that its plugin has
-    /// kept for it. A [trial](Logs::on_trial) ends none.
+    /// Puts this instance in `slot`, where [`Logs::stops`] lists it if it stops, and ends the stop
+    /// kept there. A node's place and the shell's have one instance, so taking one also ends a stop
+    /// that another plugin kept there.
+    ///
+    /// A [trial](Logs::on_trial) ends no stop. It has the place once the trial
+    /// [ends](Self::end_trial).
+    pub fn take_place(&self, slot: StopSlot) {
+        self.0.logs.take_place(slot);
+    }
+
+    /// Ends the stop that the instance's plugin has kept for `slot`, without taking the place, as a
+    /// node that runs does for one that the user tried to add before. A [trial](Logs::on_trial)
+    /// ends none.
     pub fn end_kept(&self, slot: StopSlot) {
         self.0.logs.end_kept_stop(slot);
     }

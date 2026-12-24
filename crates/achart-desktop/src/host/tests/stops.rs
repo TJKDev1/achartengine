@@ -304,6 +304,31 @@ fn another_workspace_has_none_of_the_stopped_nodes() {
 }
 
 #[test]
+fn a_kept_stop_goes_with_the_plugin_that_the_node_ran() {
+    let host = half_built("stops-kind", [true, false]);
+    let unbuilt = host.unbuilt_nodes()[0].node.id;
+    let built = host.graph().descriptions().next().unwrap().0;
+    let keep = |host: &Host, plugin: &str, node| {
+        let record = host.logs().written_by(plugin).stop_record();
+        record.note_error(&achart_host::PluginError::OutOfFuel);
+        record.keep(StopSlot::Node(node));
+    };
+    for node in [unbuilt, built] {
+        keep(&host, PLUGIN, node);
+        host.forget_gone_stops();
+        let stops = host.logs().stops();
+        let kept = stops.iter().any(|stop| stop.slot == StopSlot::Node(node));
+        assert!(kept, "{node:?} is of the plugin");
+        keep(&host, "test.other", node);
+        host.forget_gone_stops();
+        assert!(
+            host.logs().stopped("test.other").is_none(),
+            "{node:?} isn't"
+        );
+    }
+}
+
+#[test]
 fn a_refused_replace_leaves_the_plugin_running() {
     let mut host = host(&empty_folder("stops-replace"));
     host.load_plugin(&trapping(&encoded!(COMPUTE), LIMIT), &[])
@@ -458,4 +483,31 @@ fn a_shell_that_traps_counts_as_stopped_until_another_takes_its_place() {
     assert_eq!(places(&host), [StopSlot::Shell]);
     host.stop_shell();
     assert_eq!(reason(&host), None, "the app runs no shell now");
+}
+
+#[test]
+fn a_shell_that_didnt_start_isnt_listed_once_another_runs_or_none_is_picked() {
+    const SHELL: StaticManifest = StaticManifest {
+        roles: &[Role::Shell],
+        ..COMPUTE
+    };
+    const OTHER: StaticManifest = StaticManifest {
+        id: "test.other",
+        ..SHELL
+    };
+    let theme = Theme::new(Mode::Dark);
+    let mut host = host(&empty_folder("stops-shells"));
+    host.load_plugin(&trapping(&encoded!(SHELL), Traps::InStart), &[])
+        .unwrap();
+    host.load_plugin(&trapping(&encoded!(OTHER), NEVER), &[])
+        .unwrap();
+    assert!(host.start_shell(PLUGIN, None, &theme, None).is_err());
+    assert_eq!(places(&host), [StopSlot::Shell]);
+    host.start_shell("test.other", None, &theme, None).unwrap();
+    assert_eq!(reason(&host), None, "the other took the place");
+
+    assert!(host.start_shell(PLUGIN, None, &theme, None).is_err());
+    assert_eq!(reason(&host), Some(StopReason::Crashed), "it was picked");
+    host.stop_shell();
+    assert_eq!(host.logs().stops(), [], "none was picked");
 }

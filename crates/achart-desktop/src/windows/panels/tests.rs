@@ -1616,6 +1616,41 @@ fn inspect_finds_a_popover_above_the_panels_only_while_it_shows() {
 }
 
 #[test]
+fn a_narrow_failed_panels_notice_goes_by_the_panels_width() {
+    let mut app = App::new("panels-failed-narrow");
+    let key = app.chart_window();
+    let node = app.failing_panel(key);
+    app.draw(key);
+    let button = |app: &App| {
+        let window = app.windows.window(key).unwrap();
+        window.panel_state.notices[&node].restart
+    };
+    let on_one_line = button(&app);
+    let area = Rect {
+        width: 90.0,
+        ..AREA
+    };
+    let placement = Placement {
+        charts: None,
+        panels: vec![placed(node.index(), area)],
+    };
+    app.windows.place(&mut app.host, key, placement).unwrap();
+    let drawn = texts(&app.draw(key));
+    assert_eq!(drawn[..2], ["test.panel", "crashed"], "on two lines");
+    let restart = button(&app);
+    assert!(restart.y > on_one_line.y, "below both");
+    // Inspect finds the button where the window drew it, and nothing above it.
+    let fill = |app: &mut App, y| {
+        let found = app.inspect(key, (area.x + restart.x + 1.0, y)).unwrap();
+        inspected_tokens(&found).first().copied()
+    };
+    let top = area.y + restart.y;
+    let accent = Some(ColorToken::Accent.into());
+    assert_eq!(fill(&mut app, top + 1.0), accent);
+    assert_ne!(fill(&mut app, top - 1.0), accent);
+}
+
+#[test]
 fn inspect_names_a_failed_panel_by_its_notice() {
     let mut app = App::new("inspect-failed");
     let key = app.chart_window();

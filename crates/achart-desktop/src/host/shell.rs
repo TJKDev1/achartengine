@@ -74,7 +74,12 @@ pub(crate) enum PlainBarMode<'a> {
     None,
     /// Shell failed: tabs, notice naming the shell and why it stopped, `Restart`, `Reset layout`,
     /// and `Shells`.
-    Failed(&'a str, StopReason),
+    Failed {
+        /// The shell's plugin.
+        shell: &'a str,
+        /// Why it stopped.
+        why: StopReason,
+    },
     /// Shell is running, user opened the escape hatch: tabs, `Return`, and `Shells` open.
     Escape(&'a str),
 }
@@ -309,6 +314,8 @@ impl Host {
     pub fn stop_shell(&mut self) {
         let _saved = self.save_shell_state();
         self.shell = ShellSlot::None;
+        // The place is meant to be empty now, so no shell that didn't start is missing from it.
+        self.logs.retain_stops(|_, slot| slot != StopSlot::Shell);
     }
 
     /// Restarts the active shell (failed or running) with its last saved state from the session
@@ -541,7 +548,7 @@ impl Host {
     fn put_in_place(&mut self, hosted: HostedShell, record: &StopRecord) {
         self.shell = ShellSlot::Active(Box::new(hosted));
         record.end_trial();
-        record.end_kept(StopSlot::Shell);
+        record.take_place(StopSlot::Shell);
     }
 
     /// Starts `prepared` with `launch` and sends it the theme and the installed list, without
@@ -607,7 +614,10 @@ impl Host {
             ShellSlot::Unused => None,
             ShellSlot::None => Some(PlainBarMode::None),
             ShellSlot::Active(hosted) => match &hosted.failed {
-                Some(failure) => Some(PlainBarMode::Failed(&hosted.plugin, failure.into())),
+                Some(failure) => Some(PlainBarMode::Failed {
+                    shell: &hosted.plugin,
+                    why: failure.into(),
+                }),
                 None if escape => Some(PlainBarMode::Escape(hosted.plugin.as_str())),
                 None => None,
             },
