@@ -23,7 +23,7 @@ pub(super) struct Orders<'a> {
     replaces: Option<OptionalColumn<'a, Timestamp>>,
     stop_loss: Option<F64Column<'a>>,
     take_profit: Option<F64Column<'a>>,
-    /// Only of the orders placed by hand: whether `cancels` names an order of the strategy's.
+    /// Only of the orders placed by hand: whether the row names an order of the strategy's.
     strategy: Option<OptionalColumn<'a, bool>>,
 }
 
@@ -64,23 +64,31 @@ impl<'a> Orders<'a> {
     }
 
     /// What row `row` asks of the broker, or `None` if it asks nothing: it has no id, or it
-    /// places an order with no quantity or a quantity of 0.
+    /// places an order with no quantity or a quantity of 0. A row that replaces an order always asks
+    /// for something, so whoever wrote it gets an answer.
     pub(super) fn instruction(&self, row: usize) -> Option<Instruction> {
         let time = *self.times.get(row)?;
         let id = self.ids.get(row)?;
-        let names_strategys = is_set(self.strategy, row);
+        // The input of the order that the row cancels or replaces.
+        let named_source = if is_set(self.strategy, row) {
+            Source::Strategy
+        } else {
+            self.source
+        };
         if let Some(time) = self.cancels.get(row) {
-            let source = if names_strategys {
-                Source::Strategy
-            } else {
-                self.source
-            };
-            return Some(Instruction::Cancel(OrderName { time, id, source }));
+            return Some(Instruction::Cancel(OrderName {
+                time,
+                id,
+                source: named_source,
+            }));
         }
-        let quantity = self.quantity.get(row)?;
-        let side = Side::of(quantity)?;
         let source = self.source;
         let name = OrderName { time, id, source };
+        let replaces = self.replaces.and_then(|replaces| replaces.get(row));
+        let quantity = self.quantity.get(row);
+        let Some((quantity, side)) = quantity.and_then(|size| Some((size, Side::of(size)?))) else {
+            return replaces.map(|_| Instruction::Refuse(name));
+        };
         if has_non_finite_value(self.limit, row) || has_non_finite_value(self.stop, row) {
             return Some(Instruction::Refuse(name));
         }
@@ -93,10 +101,11 @@ impl<'a> Orders<'a> {
         let lifetime = self
             .until
             .get(row)
-            .map_or(Lifetime::OneBar, Lifetime::Until);
+            .map_or(Lifetime::AtOnce, Lifetime::Until);
         let order = WorkingOrder {
             name,
             quantity,
+            first_size: quantity.abs(),
             side,
             limit: self.limit.get(row),
             stop: self.stop.get(row),
@@ -104,16 +113,15 @@ impl<'a> Orders<'a> {
             closes: is_set(self.closes, row),
             stop_reached: false,
             answered: false,
-            filled: None,
         };
-        let Some(time) = self.replaces.and_then(|replaces| replaces.get(row)) else {
+        let Some(time) = replaces else {
             return Some(Instruction::Place(order));
         };
-        if names_strategys {
-            // The strategy would place its own order again.
-            return Some(Instruction::Refuse(name));
-        }
-        let old = OrderName { time, id, source };
+        let old = OrderName {
+            time,
+            id,
+            source: named_source,
+        };
         Some(Instruction::Replace { old, order })
     }
 }

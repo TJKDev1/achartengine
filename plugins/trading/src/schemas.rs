@@ -39,8 +39,8 @@ pub const UNTIL_CANCELLED: Timestamp = Timestamp(i64::MAX);
 /// is a stop-limit order, which becomes a limit order at its stop.
 ///
 /// `until` is how long the order lives. A missing `until` makes an order for one bar, the first
-/// after it that has the prices it needs, where it fills or closes unfilled. An order with an
-/// `until` rests in every bar dated at or before it, and closes unfilled at the first bar dated
+/// after it that has the prices it needs, where it fills or ends unfilled. An order with an
+/// `until` rests in every bar dated at or before it, and ends unfilled at the first bar dated
 /// after it. [`UNTIL_CANCELLED`] makes an order that rests until it fills or is cancelled.
 ///
 /// A row with a value in `cancels` places nothing: it cancels the order placed at that time
@@ -148,7 +148,8 @@ pub fn fills_schema() -> Schema {
 /// `of` is the time of the order that a stop or a target came with, so the two can be shown as a
 /// pair. A stop placed on its own gives its own time, and any other order has none. `kept` says of a
 /// stop or a target whether the broker holds it itself, so that it does nothing while the app isn't
-/// running.
+/// running. [`BacktestBroker`](crate::BacktestBroker) makes neither yet and leaves both out of every
+/// row.
 #[must_use]
 pub fn open_orders_schema() -> Schema {
     Schema {

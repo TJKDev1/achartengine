@@ -9,8 +9,8 @@ use super::book::{Lifetime, Side, WorkingOrder};
 pub(super) enum Outcome {
     /// It filled in full at this price.
     Filled(f64),
-    /// It closed unfilled: its one bar is over, or the bar is after its `until`.
-    Closed,
+    /// It ended unfilled: its one bar is over, or the bar is after its `until`.
+    Ended,
     /// It rests, for the next bar, and the price has reached its stop by now if `stop_reached`.
     Rests { stop_reached: bool },
 }
@@ -23,21 +23,22 @@ pub(super) struct BarPrices {
     pub(super) low: Option<f64>,
 }
 
+/// An order that ends at once lives one bar here: the first that has the prices it needs.
 impl WorkingOrder {
     /// What becomes of the order in the bar at `time`, which traded at `bar`.
     ///
-    /// A bar dated after the order's `until` closes it before it trades. A bar missing a price
+    /// A bar dated after the order's `until` ends it before it trades. A bar missing a price
     /// the order needs doesn't count as one of its bars: it rests, even if it lives one bar.
     pub(super) fn trade(&self, time: Timestamp, bar: BarPrices) -> Outcome {
         if let Lifetime::Until(until) = self.lifetime
             && time > until
         {
-            return Outcome::Closed;
+            return Outcome::Ended;
         }
         match self.fill_price(bar) {
             Attempt::Filled(price) => Outcome::Filled(price),
             Attempt::NotFilled { stop_reached } => match self.lifetime {
-                Lifetime::OneBar => Outcome::Closed,
+                Lifetime::AtOnce => Outcome::Ended,
                 Lifetime::Until(_) => Outcome::Rests { stop_reached },
             },
             Attempt::MissingPrices => Outcome::Rests {

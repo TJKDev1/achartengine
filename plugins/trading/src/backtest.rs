@@ -8,18 +8,21 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::datasets::{
-    F64Column, f64_column, keyed_by_time, optional_bool, optional_f64, optional_timestamp,
-    time_key, wrong_input_count,
+    F64Column, f64_column, keyed_by_time, optional_f64, time_key, wrong_input_count,
 };
 use crate::schemas::{
     ORDERS_TAG, fills_schema, hand_orders_schema, open_orders_schema, positions_schema,
 };
-use book::{Book, BySource, Fill, FillBody, Mark, News, Source, WorkingOrder};
-use in_bar::{BarPrices, Outcome};
+use account::{Account, PositionRow, Replay};
+use book::{BySource, Fill, FillBody, Source};
+use in_bar::BarPrices;
+use open_orders::OpenRow;
 use order_input::Orders;
 
+mod account;
 mod book;
 mod in_bar;
+mod open_orders;
 mod order_input;
 
 /// Takes in each order at the first bar after it, fills it there or in a later bar while it
@@ -40,23 +43,32 @@ mod order_input;
 ///
 /// At each bar the broker first takes in the order rows dated before it, in the order of their
 /// times, so a strategy that decided on a bar's close can't trade at a price from before it. A
-/// cancel closes the order it names if it rests, and does nothing if the order filled, closed, or
-/// was never placed. A second order with the time and id of one taken in before on the same input is
-/// skipped. Then each order it holds trades in the bar, in the order they came. An order that fills
-/// fills in full: there are no partial fills, fees, slippage or limit on the position.
+/// cancel ends the order it names if it rests, and does nothing if the order filled, ended, or was
+/// never placed. A second order with the time and id of one taken in before on the same input is
+/// skipped. Then the orders it holds trade in the bar: first the closing orders for one bar, and then
+/// the others in the order they came. An order that fills fills in full: there are no partial fills,
+/// fees, slippage or limit on the position.
 ///
 /// A row that replaces an order ends that one and takes its place. It is refused, and the old order
-/// stays, if the old one trades the other way or isn't the row's own input's.
+/// stays, if the old one trades the other way or came on the other input. Such a row always gets an
+/// answer, also when it gives no quantity.
 ///
-/// A closing order, with `closes` set, is cut down to what is held, and refused if nothing is. One
-/// for one bar goes before the others and may close all of it, except that a strategy's leaves what
-/// orders by hand claim. One that rests gets only what no other closing order claims. After an order
-/// closes a part of the position, those claims are cut down to what is left: those of the order's
-/// own input first, of each input's the stops last, and the newest first. When the position reaches zero or changes side, every closing
-/// order ends. The broker allows a short position, so an order without `closes` is never a closing
-/// one, whatever is held.
+/// A closing order, with `closes` set, is cut down to what it may close, and refused if that is
+/// nothing:
 ///
-/// It makes no stops or targets yet, so it refuses an order with a `stop_loss` or a `take_profit`.
+/// - One for one bar may close all that is held. If a strategy placed it, it may not close what
+///   resting closing orders placed by hand are there for.
+/// - One that rests may close only what no other resting closing order is there for. An order whose
+///   `until` is before the bar no longer counts.
+///
+/// After any order closes a part of the position, the closing orders are cut to what is left: those
+/// of that order's own input first, of each input's the stops last, and the newest first. When the
+/// position reaches zero or changes side, every closing order ends. What rounding leaves of the
+/// largest position since then is zero. The broker allows a short position, so an order without
+/// `closes` is never a closing one, whatever is held.
+///
+/// It makes no stops or targets yet: it refuses an order with a `stop_loss` or a `take_profit`, and
+/// `of` and `kept` are missing in every row of the open orders.
 ///
 /// A market order fills at the open. A limit order fills at the open if the open is at its
 /// limit or better, else at its limit if the bar's low (for a buy) or high (for a sell) reaches
@@ -70,8 +82,8 @@ mod order_input;
 /// A market order needs the bar's open, and any other order the open, high and low. A bar that
 /// lacks a price an order needs doesn't count for that order: an order for one bar waits for
 /// the next bar that has the prices. Every order gets a row in the first bar after it: a fill,
-/// a close, or a row of quantity 0 whose `remaining` says it rests. A later row reports its
-/// fill, its cancel, or its close at the first bar after its `until`.
+/// an end, or a row of quantity 0 whose `remaining` says it rests. A later row reports its
+/// fill, its cancel, or its end at the first bar after its `until`.
 ///
 /// The profit or loss at a bar is the cash the fills so far brought in or paid, plus the
 /// position valued at the bar's close. It is missing where the close is. Its licence allows
@@ -101,7 +113,7 @@ pub struct BacktestBroker {
     /// The positions sent so far, one per bar.
     positions: SentPositions,
     /// The open orders sent last.
-    open_orders: Vec<WorkingOrder>,
+    open_orders: Vec<OpenRow>,
 }
 
 impl BacktestBroker {
@@ -170,7 +182,7 @@ impl BacktestBroker {
         let fills = fills_dataset(&replay.fills.strategy, Source::Strategy, inputs)?;
         let hand_fills = fills_dataset(&replay.fills.hand, Source::Hand, inputs)?;
         let positions = positions_dataset(inputs.bars.times, &replay.positions, inputs)?;
-        let open = self.account.book.open_orders();
+        let open = self.open_rows();
         let open_orders = open_orders_dataset(&open, inputs)?;
         self.fills.strategy.replace_from(0, &replay.fills.strategy);
         self.fills.hand.replace_from(0, &replay.fills.hand);
@@ -254,14 +266,20 @@ impl BacktestBroker {
         Ok(changes_from_row(first_diff, sent, rows, sent_end))
     }
 
+    /// The orders that are open now, sorted by name.
+    fn open_rows(&self) -> Vec<OpenRow> {
+        let open = self.account.book.open_orders();
+        open.iter().map(OpenRow::of).collect()
+    }
+
     /// Diffs the orders that are open now against those sent last.
     fn diff_open_orders(&mut self, inputs: &Inputs<'_>) -> Result<Vec<Change>, NodeError> {
-        let open = self.account.book.open_orders();
+        let open = self.open_rows();
         let same = self
             .open_orders
             .iter()
             .zip(&open)
-            .take_while(|(sent, now)| sent.shows_same(now))
+            .take_while(|(sent, now)| sent.same_bits(now))
             .count();
         let sent = self.open_orders.len();
         let tail = open.get(same..).unwrap_or_default();
@@ -408,21 +426,6 @@ impl<'a> Bars<'a> {
     }
 }
 
-/// The position and profit or loss at one bar.
-#[derive(Clone, Copy, Debug)]
-struct PositionRow {
-    position: f64,
-    pnl: Option<f64>,
-}
-
-impl PositionRow {
-    /// Whether both rows have the same IEEE-754 float bits (including `-0.0`).
-    fn same_bits(self, other: Self) -> bool {
-        self.position.to_bits() == other.position.to_bits()
-            && self.pnl.map(f64::to_bits) == other.pnl.map(f64::to_bits)
-    }
-}
-
 /// The fills sent so far, in bar-row order.
 #[derive(Clone, Debug, Default)]
 struct SentFills {
@@ -506,145 +509,6 @@ impl SentPositions {
     }
 }
 
-/// The broker's state after one bar, enough to rewind to it.
-#[derive(Clone, Copy, Debug)]
-struct BarState {
-    /// The first row of each orders input not yet taken in after this bar.
-    next_row: BySource<usize>,
-    /// Where the book was after this bar.
-    book: Mark,
-    /// Total fills emitted on each output through this bar.
-    fills_end: BySource<usize>,
-}
-
-/// The fills and positions produced while replaying a tail of bars.
-struct Replay {
-    fills: News,
-    positions: Vec<PositionRow>,
-}
-
-/// What the broker has done so far, bar by bar.
-#[derive(Clone, Debug, Default)]
-struct Account {
-    /// The first row of each orders input not yet taken in.
-    next_row: BySource<usize>,
-    book: Book,
-    /// State recorded after each bar processed so far.
-    bars: Vec<BarState>,
-    /// The orders of the bar being traded, kept so each bar doesn't need new room for them.
-    trading: Vec<usize>,
-}
-
-impl Account {
-    /// The state after `bar_count` bars, or `None` before bar 0.
-    fn state_after(&self, bar_count: usize) -> Option<BarState> {
-        self.bars.get(bar_count.checked_sub(1)?).copied()
-    }
-
-    /// Total fills emitted on each output by bars before `first_bar`.
-    fn fills_before(&self, first_bar: usize) -> BySource<usize> {
-        self.state_after(first_bar)
-            .map(|state| state.fills_end)
-            .unwrap_or_default()
-    }
-
-    /// Restores the account to its state after `bar_count` bars (before bar `bar_count`).
-    fn rewind_to(&mut self, bar_count: usize) {
-        let state = self.state_after(bar_count);
-        self.book
-            .rewind_to(state.map(|state| state.book).unwrap_or_default());
-        self.next_row = state.map(|state| state.next_row).unwrap_or_default();
-        self.bars.truncate(bar_count);
-    }
-
-    /// Rewinds to before `first_bar` and runs bars `first_bar..`, returning the fills and
-    /// positions emitted there.
-    fn replay_from(&mut self, first_bar: usize, inputs: &Inputs<'_>) -> Replay {
-        self.rewind_to(first_bar);
-        let before = self.fills_before(first_bar);
-        let bars = &inputs.bars;
-        let remaining = bars.times.len().saturating_sub(first_bar);
-        let mut fills = News::default();
-        let mut positions = Vec::with_capacity(remaining);
-        for (row, &time) in bars.times.iter().enumerate().skip(first_bar) {
-            self.take_in_orders_before(time, &inputs.orders, &mut fills);
-            self.trade_bar(time, bars.prices(row), &mut fills);
-            let position = self.book.position();
-            let pnl = bars
-                .close
-                .get(row)
-                .map(|close| self.book.cash() + position * close);
-            positions.push(PositionRow { position, pnl });
-            self.bars.push(BarState {
-                next_row: self.next_row,
-                book: self.book.mark(),
-                fills_end: BySource {
-                    strategy: before.strategy + fills.strategy.len(),
-                    hand: before.hand + fills.hand.len(),
-                },
-            });
-        }
-        Replay { fills, positions }
-    }
-
-    /// Trades the working orders in the bar at `time`, which traded at `bar`, and writes a row for
-    /// each that fills, ends, or rests with no row about it yet.
-    fn trade_bar(&mut self, time: Timestamp, bar: BarPrices, news: &mut News) {
-        // Most orders rest on as they were. No other order's fill changes that, since what becomes of
-        // an order doesn't depend on its size.
-        let has_news = |order: &WorkingOrder| {
-            let stop_reached = order.stop_reached;
-            !order.answered || order.trade(time, bar) != Outcome::Rests { stop_reached }
-        };
-        self.book.put_in_trading_order(has_news, &mut self.trading);
-        for &seq in &self.trading {
-            // Another order's fill may have ended or cut it.
-            let Some(order) = self.book.order(seq) else {
-                continue;
-            };
-            match order.trade(time, bar) {
-                Outcome::Filled(price) => {
-                    self.book.fill(seq, (order.quantity, price), time, news);
-                }
-                Outcome::Closed => self.book.end(seq, time, news),
-                Outcome::Rests { stop_reached } => {
-                    self.book.rest(seq, stop_reached, time, news);
-                }
-            }
-        }
-    }
-
-    /// Takes in the rows of both orders inputs dated before the bar at `time`, in the order of their
-    /// times. Of two rows with one time the strategy's comes first, so a user can cancel an order
-    /// placed at the time of the cancel.
-    fn take_in_orders_before(
-        &mut self,
-        time: Timestamp,
-        orders: &BySource<Orders<'_>>,
-        news: &mut News,
-    ) {
-        let due = |source| {
-            let times = orders.get(source).times;
-            let unread = times.get(*self.next_row.get(source)..).unwrap_or_default();
-            unread.iter().take_while(|&&order| order < time).count()
-        };
-        for _ in 0..due(Source::Strategy) + due(Source::Hand) {
-            let next = |source| {
-                let row = *self.next_row.get(source);
-                Some((*orders.get(source).times.get(row)?, source, row))
-            };
-            let both = next(Source::Strategy).into_iter().chain(next(Source::Hand));
-            let Some((_, source, row)) = both.min() else {
-                return;
-            };
-            if let Some(instruction) = orders.get(source).instruction(row) {
-                self.book.follow(&instruction, time, news);
-            }
-            *self.next_row.get_mut(source) += 1;
-        }
-    }
-}
-
 /// Builds the fills dataset for `fills`, which answer the orders of `source`, with those orders'
 /// quantity metadata and the bars' open price metadata.
 fn fills_dataset(
@@ -689,41 +553,9 @@ fn positions_dataset(
 }
 
 /// Builds the open orders dataset for `open`, sorted by name.
-fn open_orders_dataset(open: &[WorkingOrder], inputs: &Inputs<'_>) -> Result<Dataset, NodeError> {
-    let prices =
-        |price: fn(&WorkingOrder) -> Option<f64>| -> Vec<_> { open.iter().map(price).collect() };
-    let is_strategys = |order: &WorkingOrder| order.name.source == Source::Strategy;
-    let until: Vec<Option<Timestamp>> = open.iter().map(WorkingOrder::until).collect();
+fn open_orders_dataset(open: &[OpenRow], inputs: &Inputs<'_>) -> Result<Dataset, NodeError> {
     let price_meta = inputs.bars.open.meta();
-    let remaining = open.iter().map(|order| order.quantity).collect();
-    let columns = vec![
-        Column::new(
-            "time",
-            ColumnValues::Timestamp(open.iter().map(|order| order.name.time).collect()),
-        ),
-        Column::new(
-            "strategy",
-            ColumnValues::Bool(open.iter().map(is_strategys).collect()),
-        ),
-        Column::new(
-            "id",
-            ColumnValues::I64(open.iter().map(|order| order.name.id).collect()),
-        ),
-        Column::new("remaining", ColumnValues::F64(remaining))
-            .with_meta(quantity_meta(&inputs.orders)),
-        optional_f64("limit", &prices(|order| order.limit), price_meta.clone()),
-        optional_f64("stop", &prices(|order| order.stop), price_meta.clone()),
-        optional_timestamp("until", &until),
-        Column::new(
-            "closes",
-            ColumnValues::Bool(open.iter().map(|order| order.closes).collect()),
-        ),
-        optional_f64("stop_loss", &prices(|_| None), price_meta.clone()),
-        optional_f64("take_profit", &prices(|_| None), price_meta.clone()),
-        optional_timestamp("of", &vec![None; open.len()]),
-        optional_bool("kept", &vec![None; open.len()]),
-    ];
-    keyed_by_time(columns, "open orders")
+    open_orders::dataset(open, quantity_meta(&inputs.orders), price_meta)
 }
 
 /// The metadata of quantities that both orders inputs make: the unit and decimals of the
@@ -753,6 +585,8 @@ fn pnl_meta(inputs: &Inputs<'_>) -> ColumnMeta {
 }
 
 #[cfg(test)]
+mod claims_tests;
+#[cfg(test)]
 mod closing_tests;
 #[cfg(test)]
 mod hand_tests;
@@ -760,5 +594,7 @@ mod hand_tests;
 mod incremental_tests;
 #[cfg(test)]
 mod resting_tests;
+#[cfg(test)]
+mod test_rows;
 #[cfg(test)]
 mod tests;

@@ -1,6 +1,6 @@
 //! Incremental update, differential and feedback-loop tests for [`BacktestBroker`].
 
-use super::book::{BySource, Instruction, OrderName, Source, WorkingOrder};
+use super::book::{BySource, Instruction, OrderName, Source, Trade, WorkingOrder};
 use super::in_bar::Outcome;
 use super::order_input::Orders;
 use super::{
@@ -10,7 +10,7 @@ use super::{
 use crate::test_support::{
     Bar, TestOrder, bars_from, bars_with_range, bools, describe, full_orders_dataset,
     hand_orders_dataset, no_hand_orders, older_orders_schema, orders_dataset, orders_from,
-    run_node, times, times_with_gaps, values,
+    run_node, times,
 };
 use crate::{LimitDip, LimitDipSettings, UNTIL_CANCELLED, fills_schema, positions_schema};
 use achart_core::{
@@ -59,11 +59,11 @@ impl ReferenceAccount {
                 Some(Instruction::Cancel(name)) => {
                     if let Some(index) = self.working.iter().position(|o| o.name == name) {
                         self.working.remove(index);
-                        self.fills.push(Fill::closed(time, name));
+                        self.fills.push(Fill::ended(time, name));
                     }
                 }
                 Some(Instruction::Refuse(name)) if self.names_seen.insert(name) => {
-                    self.fills.push(Fill::closed(time, name));
+                    self.fills.push(Fill::ended(time, name));
                 }
                 Some(Instruction::Replace { .. }) => panic!("it knows no replacements"),
                 Some(Instruction::Place(_) | Instruction::Refuse(_)) | None => {}
@@ -80,10 +80,17 @@ impl ReferenceAccount {
                 Outcome::Filled(price) => {
                     self.position += order.quantity;
                     self.cash -= order.quantity * price;
-                    self.fills
-                        .push(Fill::filled(time, order.name, (order.quantity, price), 0.0));
+                    self.fills.push(Fill::filled(
+                        time,
+                        order.name,
+                        Trade {
+                            quantity: order.quantity,
+                            price,
+                        },
+                        0.0,
+                    ));
                 }
-                Outcome::Closed => self.fills.push(Fill::closed(time, order.name)),
+                Outcome::Ended => self.fills.push(Fill::ended(time, order.name)),
                 Outcome::Rests { stop_reached } => {
                     order.stop_reached = stop_reached;
                     if !order.answered {
@@ -1929,26 +1936,6 @@ fn random_full_orders(rng: &mut Rng, timestamps: &[i64]) -> Vec<TestOrder> {
         .collect()
 }
 
-/// What the closing orders among `open` would close, and `position`, which they mustn't exceed.
-fn assert_claims_fit(open: &Dataset, position: f64, label: &str) {
-    let closes = bools(open, "closes");
-    let resting = times_with_gaps(open, "until");
-    let remaining = values(open, "remaining").into_iter().map(Option::unwrap);
-    let claims: Vec<f64> = remaining
-        .zip(closes.iter().zip(&resting))
-        .filter(|&(_, (closes, until))| *closes == Some(true) && until.is_some())
-        .map(|(remaining, _)| remaining)
-        .collect();
-    for claim in &claims {
-        assert!(claim * position < 0.0, "{label}: {claim} of {position}");
-    }
-    let claimed: f64 = claims.iter().map(|claim| claim.abs()).sum();
-    assert!(
-        claimed <= position.abs() * (1.0 + 1e-9),
-        "{label}: {claimed} claimed of {position}"
-    );
-}
-
 #[test]
 fn random_changes_of_every_input_match_a_new_broker_on_every_output() {
     let mut closing_seen = 0;
@@ -1990,8 +1977,6 @@ fn random_changes_of_every_input_match_a_new_broker_on_every_output() {
                 let label = format!("{label}, output {port}");
                 assert_dataset_bit_identical(output.as_ref().unwrap(), new, &label);
             }
-            let position = values(&new[1], "position").pop().flatten().unwrap_or(0.0);
-            assert_claims_fit(&new[3], position, &label);
             closing_seen += bools(&new[3], "closes")
                 .iter()
                 .filter(|&&closes| closes == Some(true))

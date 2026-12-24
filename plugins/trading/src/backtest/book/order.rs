@@ -7,7 +7,8 @@ use core::cmp::Ordering;
 /// what is left of 0.1 and 0.2 once 0.3 is sold.
 const DUST: f64 = 1e-12;
 
-/// Whether `size` is so small a part of `whole` that it is nothing but rounding. Both have no sign.
+/// Whether `size` is so small a part of `whole` that it is nothing but rounding. A `size` below 0,
+/// as of an excess that isn't there, is nothing too. `whole` has no sign.
 pub(crate) fn is_dust(size: f64, whole: f64) -> bool {
     size <= DUST * whole
 }
@@ -38,17 +39,19 @@ pub(crate) enum Instruction {
     Replace { old: OrderName, order: WorkingOrder },
     /// Cancel the order with this name, if it rests.
     Cancel(OrderName),
-    /// Refuse the order with this name: a price of it isn't a number, or it asks for what this
+    /// Refuse the order with this name: a number of it is missing or none, or it asks for what this
     /// broker can't do.
     Refuse(OrderName),
 }
 
-/// An order the broker has taken in and not yet filled or closed.
+/// An order the broker has taken in and that hasn't ended.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct WorkingOrder {
     pub(crate) name: OrderName,
     /// What is still open, with the order's sign.
     pub(crate) quantity: f64,
+    /// How much its row asked for, without a sign.
+    pub(crate) first_size: f64,
     pub(crate) side: Side,
     pub(crate) limit: Option<f64>,
     pub(crate) stop: Option<f64>,
@@ -59,46 +62,43 @@ pub(crate) struct WorkingOrder {
     pub(crate) stop_reached: bool,
     /// Whether the broker has written a row about the order yet.
     pub(crate) answered: bool,
-    /// What filled of it in the last step or bar in which any did, and the time of that.
-    pub(crate) filled: Option<(Timestamp, f64)>,
 }
 
 /// How long an order lives.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Lifetime {
-    /// The first bar that has the prices the order needs.
-    OneBar,
-    /// Every bar dated at or before this time.
+    /// It fills the first time it can trade, or ends there.
+    AtOnce,
+    /// It rests, and can trade up to this time and at it.
     Until(Timestamp),
 }
 
+/// Why an order can't take the place of another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Misfit {
+    /// It trades the other way, or came on the other input.
+    Unlike,
+    /// The old order has filled all that the new one asks for.
+    NothingLeft,
+}
+
 impl WorkingOrder {
-    /// Whether the open orders show both alike, to the bit.
-    pub(crate) fn shows_same(&self, other: &Self) -> bool {
-        let bits = |price: Option<f64>| price.map(f64::to_bits);
-        self.name == other.name
-            && self.quantity.to_bits() == other.quantity.to_bits()
-            && bits(self.limit) == bits(other.limit)
-            && bits(self.stop) == bits(other.stop)
-            && self.until() == other.until()
-            && self.closes == other.closes
+    pub(crate) fn ends_at_once(&self) -> bool {
+        matches!(self.lifetime, Lifetime::AtOnce)
     }
 
-    pub(crate) fn is_for_one_bar(&self) -> bool {
-        matches!(self.lifetime, Lifetime::OneBar)
-    }
-
-    /// The last time a bar may have for the order to trade there, or `None` for an order for one bar.
+    /// The last time at which the order can trade, or `None` for one that ends at once.
     pub(crate) fn until(&self) -> Option<Timestamp> {
         match self.lifetime {
-            Lifetime::OneBar => None,
+            Lifetime::AtOnce => None,
             Lifetime::Until(until) => Some(until),
         }
     }
 
-    /// Whether it is a closing order that rests, and so claims what it is to close.
-    pub(crate) fn rests_to_close(&self) -> bool {
-        self.closes && !self.is_for_one_bar()
+    /// Whether the order claims a part of the position at `time`: it is a closing order that rests,
+    /// and its time isn't over. One whose time is over can't fill, though it may not have ended yet.
+    pub(crate) fn claims_position(&self, time: Timestamp) -> bool {
+        self.closes && self.until().is_some_and(|until| until >= time)
     }
 
     /// Makes the order no larger than `size`.
@@ -106,33 +106,29 @@ impl WorkingOrder {
         self.quantity = self.quantity.abs().min(size).copysign(self.quantity);
     }
 
-    /// The order with what is left of it after `quantity` filled at `time`, or `None` if
-    /// that was all of it.
-    pub(crate) fn after_fill(mut self, quantity: f64, time: Timestamp) -> Option<Self> {
+    /// The order with what is left of it after `quantity` filled, or `None` if that was all of it.
+    pub(crate) fn after_fill(mut self, quantity: f64) -> Option<Self> {
         let left = self.quantity - quantity;
-        if is_dust(left.abs(), self.quantity.abs()) {
+        if is_dust(left.abs(), self.first_size) {
             return None;
         }
         self.quantity = left;
         self.answered = true;
-        let at_this_time = self.filled.filter(|&(at, _)| at == time);
-        self.filled = Some((time, at_this_time.map_or(0.0, |(_, sum)| sum) + quantity));
         Some(self)
     }
 
-    /// The order as it takes the place of `old`: without what `old` filled at or after this one's
-    /// time. `None` if nothing is left.
-    pub(crate) fn in_place_of(mut self, old: &Self) -> Option<Self> {
-        // A broker takes a row in before anything dated after it, so of the times at which the old
-        // order filled, only the last can be at or after the row's.
-        let since = old.filled.filter(|&(at, _)| at >= self.name.time);
-        let left = self.quantity - since.map_or(0.0, |(_, filled)| filled);
-        let turned = Side::of(left) != Some(self.side);
-        if turned || is_dust(left.abs(), self.quantity.abs()) {
-            return None;
+    /// The order as it takes the place of `old`, of which `filled` has filled since this one's time.
+    /// Both must trade the same way and come on the same input.
+    pub(crate) fn in_place_of(mut self, old: &Self, filled: f64) -> Result<Self, Misfit> {
+        if old.side != self.side || old.name.source != self.name.source {
+            return Err(Misfit::Unlike);
+        }
+        let left = self.quantity - filled;
+        if Side::of(left) != Some(self.side) || is_dust(left.abs(), self.first_size) {
+            return Err(Misfit::NothingLeft);
         }
         self.quantity = left;
-        Some(self)
+        Ok(self)
     }
 }
 
@@ -154,7 +150,15 @@ impl Side {
     }
 }
 
-/// What a row of the fills says about one order, aside from the bar's time.
+/// A trade that fills an order or a part of it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Trade {
+    /// With the order's sign.
+    pub(crate) quantity: f64,
+    pub(crate) price: f64,
+}
+
+/// What a row of the fills says about one order, aside from the row's time.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct FillBody {
     /// The order the row is about.
@@ -183,27 +187,21 @@ pub(crate) struct Fill {
 }
 
 impl Fill {
-    /// The row at `time` that fills `quantity` of the order called `name` at `price`, with
-    /// `remaining` still open.
-    pub(crate) fn filled(
-        time: Timestamp,
-        name: OrderName,
-        (quantity, price): (f64, f64),
-        remaining: f64,
-    ) -> Self {
+    /// The row at `time` that fills `trade` of the order called `name`, with `remaining` still open.
+    pub(crate) fn filled(time: Timestamp, name: OrderName, trade: Trade, remaining: f64) -> Self {
         Self {
             time,
             body: FillBody {
                 name,
-                quantity,
-                price: Some(price),
+                quantity: trade.quantity,
+                price: Some(trade.price),
                 remaining,
             },
         }
     }
 
-    /// The row at `time` that closes the order called `name` unfilled.
-    pub(crate) fn closed(time: Timestamp, name: OrderName) -> Self {
+    /// The row at `time` that ends the order called `name`, with what was open of it unfilled.
+    pub(crate) fn ended(time: Timestamp, name: OrderName) -> Self {
         Self {
             time,
             body: FillBody {
@@ -221,7 +219,7 @@ impl Fill {
             time,
             body: FillBody {
                 remaining: order.quantity,
-                ..Self::closed(time, order.name).body
+                ..Self::ended(time, order.name).body
             },
         }
     }

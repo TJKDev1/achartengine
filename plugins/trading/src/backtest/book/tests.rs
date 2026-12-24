@@ -1,7 +1,7 @@
 //! The book's rules with orders that fill in parts, which no bar of the backtest does.
 
 use super::order::is_dust;
-use super::order::{Fill, Instruction, Lifetime, OrderName, Side, Source, WorkingOrder};
+use super::order::{Fill, Instruction, Lifetime, OrderName, Side, Source, Trade, WorkingOrder};
 use super::{Book, Mark, News};
 use achart_core::Timestamp;
 use alloc::vec;
@@ -16,6 +16,7 @@ fn order(time: i64, quantity: f64) -> WorkingOrder {
             source: Source::Strategy,
         },
         quantity,
+        first_size: quantity.abs(),
         side: Side::of(quantity).unwrap(),
         limit: None,
         stop: None,
@@ -23,7 +24,6 @@ fn order(time: i64, quantity: f64) -> WorkingOrder {
         closes: false,
         stop_reached: false,
         answered: false,
-        filled: None,
     }
 }
 
@@ -62,8 +62,11 @@ impl Told {
     }
 
     fn fill(&mut self, seq: usize, quantity: f64, time: i64) {
-        self.book
-            .fill(seq, (quantity, 100.0), Timestamp(time), &mut self.news);
+        let trade = Trade {
+            quantity,
+            price: 100.0,
+        };
+        self.book.fill(seq, trade, Timestamp(time), &mut self.news);
     }
 
     /// The rows since the last call.
@@ -141,6 +144,7 @@ fn a_replacement_takes_off_what_filled_since_its_time() {
         ("before the row's time", vec![(5, 3.0)], 4.0),
         ("at the row's time", vec![(6, 3.0)], 1.0),
         ("after it, in two parts", vec![(7, 1.0), (7, 2.0)], 1.0),
+        ("after it, at two times", vec![(7, 1.0), (8, 2.0)], 1.0),
         ("before and after it", vec![(5, 5.0), (7, 3.0)], 1.0),
     ];
     for (case, fills, left) in cases {
@@ -234,12 +238,12 @@ fn a_sale_in_parts_cuts_the_claims_a_part_at_a_time() {
 }
 
 #[test]
-fn a_closing_order_for_one_bar_that_still_fits_is_left_alone() {
+fn a_closing_order_that_ends_at_once_and_still_fits_is_left_alone() {
     let mut told = Told::default();
     let bought = told.place(order(1, 10.0));
     told.fill(bought, 10.0, 2);
     let waits = told.place(WorkingOrder {
-        lifetime: Lifetime::OneBar,
+        lifetime: Lifetime::AtOnce,
         ..closing(3, -6.0)
     });
     told.book.rest(waits, false, Timestamp(4), &mut told.news);
@@ -260,6 +264,55 @@ fn an_opening_order_that_fills_in_parts_ends_no_claim() {
     assert_eq!(told.open(), [(1, 6.0), (3, -4.0)], "cut to what is held");
     told.fill(bought, 6.0, 4);
     assert_eq!(told.open(), [(3, -4.0)]);
+}
+
+#[test]
+fn a_replacement_counts_only_the_old_orders_own_fills() {
+    let mut told = Told::default();
+    let first = told.place(order(1, 10.0));
+    let other = told.place(order(2, 10.0));
+    told.fill(other, 5.0, 7);
+    told.fill(first, 1.0, 7);
+    let instruction = Instruction::Replace {
+        old: order(1, 1.0).name,
+        order: order(6, 4.0),
+    };
+    told.follow(&instruction, 9);
+    assert_eq!(told.open(), [(2, 5.0), (6, 3.0)]);
+}
+
+#[test]
+fn a_replacement_fits_only_an_order_of_its_own_input() {
+    let mut told = Told::default();
+    told.place(order(1, 10.0));
+    let mut by_hand = order(6, 4.0);
+    by_hand.name.source = Source::Hand;
+    let old = order(1, 1.0).name;
+    told.follow(
+        &Instruction::Replace {
+            old,
+            order: by_hand,
+        },
+        9,
+    );
+    assert_eq!(told.open(), [(1, 10.0)]);
+    assert_eq!(told.news.hand.len(), 1, "refused");
+}
+
+#[test]
+fn a_rewind_forgets_the_parts_that_filled_since() {
+    let mut told = Told::default();
+    let seq = told.place(order(1, 10.0));
+    told.fill(seq, 1.0, 7);
+    let mark = told.book.mark();
+    told.fill(seq, 2.0, 8);
+    told.book.rewind_to(mark);
+    let instruction = Instruction::Replace {
+        old: order(1, 1.0).name,
+        order: order(6, 4.0),
+    };
+    told.follow(&instruction, 9);
+    assert_eq!(told.open(), [(6, 3.0)]);
 }
 
 #[test]

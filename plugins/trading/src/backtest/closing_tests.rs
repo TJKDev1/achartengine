@@ -1,16 +1,11 @@
 //! Closing orders: what they may close, and what becomes of them when the position changes
 //! (ADR 0105).
 
-use super::hand_tests::{bar, closed, filled, limit, quiet, resting, rests, run, stop, with_id};
+use super::test_rows::{
+    bar, closed, closing, filled, limit, quiet, resting, rests, run, stop, with_id, with_name,
+};
 use crate::test_support::{Bar, TestOrder};
 use alloc::vec;
-
-fn closing(order: TestOrder) -> TestOrder {
-    TestOrder {
-        closes: Some(true),
-        ..order
-    }
-}
 
 /// A market order at 10 for `quantity`, which fills in the bar at 20.
 fn holding(quantity: f64) -> TestOrder {
@@ -83,13 +78,6 @@ fn a_position_that_reaches_zero_ends_every_closing_order() {
             [(20, 2, true, 1.0)],
             "{case}: the plain order stays"
         );
-    }
-}
-
-fn with_name(order: TestOrder, id: i64) -> TestOrder {
-    TestOrder {
-        id: Some(id),
-        ..order
     }
 }
 
@@ -304,4 +292,116 @@ fn an_order_without_closes_isnt_a_closing_order() {
         Some(-1.0),
         "it fills though nothing is held"
     );
+}
+
+/// `order`, living to the bar at `until`.
+fn living(order: TestOrder, until: i64) -> TestOrder {
+    TestOrder {
+        until: Some(until),
+        ..order
+    }
+}
+
+#[test]
+fn an_order_whose_time_is_over_claims_nothing() {
+    let bars = [quiet(10), quiet(20), quiet(30), quiet(40)];
+    let old = living(closing(stop(20, -1.0, 90.0)), 30);
+
+    let renewed = living(closing(stop(30, -1.0, 90.0)), 50);
+    let answers = run(&bars, &[holding(1.0), old, renewed], &[]);
+    assert_eq!(answers.open, [(30, 0, true, -1.0)], "the new stop is there");
+
+    let live = with_name(closing(stop(20, -1.0, 90.0)), 1);
+    let sale = closing(TestOrder::market(30, -1.0));
+    for stops in [[old, live], [live, old]] {
+        let orders = [holding(2.0), stops[0], stops[1]];
+        let answers = run(&bars, &orders, &[sale]);
+        assert_eq!(answers.position, Some(1.0));
+        assert_eq!(answers.open, [(20, 1, true, -1.0)], "no room was needed");
+    }
+
+    let answers = run(&bars, &[holding(1.0), sale], &[old]);
+    assert_eq!(answers.position, Some(0.0), "the strategy may sell it");
+}
+
+#[test]
+fn an_order_claims_until_the_last_bar_it_trades_in() {
+    let bars = [quiet(10), quiet(20), quiet(30), quiet(40)];
+    let old = living(closing(stop(20, -1.0, 90.0)), 40);
+    let new = closing(stop(30, -1.0, 90.0));
+    let answers = run(&bars, &[holding(1.0), old, new], &[]);
+    assert_eq!(answers.open, [(20, 0, true, -1.0)]);
+}
+
+#[test]
+fn a_strategys_sales_together_leave_what_the_users_orders_claim() {
+    let bars = [quiet(10), quiet(20), quiet(30), quiet(40)];
+    let sale = |id| with_name(closing(TestOrder::market(30, -1.0)), id);
+    let of_the_user = closing(stop(20, -1.0, 90.0));
+    let answers = run(&bars, &[holding(2.0), sale(0), sale(1)], &[of_the_user]);
+    assert_eq!(
+        answers.fills[1..],
+        [filled(40, 30, -1.0, 100.0), with_id(closed(40, 30), 1)]
+    );
+    assert_eq!(
+        answers.open,
+        [(20, 0, false, -1.0)],
+        "the user's stop stays"
+    );
+}
+
+#[test]
+fn what_rounding_leaves_of_a_large_position_is_none() {
+    let bars = [quiet(10), quiet(20), quiet(30), quiet(40), quiet(50)];
+    let orders = [
+        holding(3000.3),
+        closing(stop(20, -3000.3, 90.0)),
+        with_name(TestOrder::market(20, -3000.2), 1),
+        TestOrder::market(30, -0.1),
+        TestOrder::market(40, 1.0),
+    ];
+    let answers = run(&bars, &orders, &[]);
+    assert_eq!(answers.open, [], "the stop ended with the position");
+}
+
+#[test]
+fn a_replacement_without_a_size_is_refused() {
+    let bars = [quiet(10), quiet(20), quiet(30)];
+    let order = limit(10, 1.0, 95.0);
+    for quantity in [None, Some(0.0), Some(f64::NAN), Some(f64::INFINITY)] {
+        let row = TestOrder {
+            quantity,
+            replaces: Some(10),
+            ..limit(20, 1.0, 92.0)
+        };
+        for answers in [
+            run(&bars, &[order, row], &[]).fills,
+            run(&bars, &[], &[order, row]).hand_fills,
+        ] {
+            assert_eq!(
+                answers,
+                [rests(20, 10, 1.0), closed(30, 20)],
+                "{quantity:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_closing_order_that_expires_leaves_the_others_claims_alone() {
+    // In the bar at 40 one of the two is over, whichever was placed first, and a part is sold.
+    let bars = [quiet(10), quiet(20), quiet(30), quiet(40)];
+    let sale = TestOrder::market(30, -1.0);
+    let over = |id| with_name(living(closing(limit(20, -2.0, 110.0)), 30), id);
+    let live = |id| with_name(closing(stop(20, -2.0, 90.0)), id);
+    for orders in [[over(1), live(2)], [live(1), over(2)]] {
+        let answers = run(&bars, &[holding(4.0), orders[0], orders[1], sale], &[]);
+        assert_eq!(answers.position, Some(3.0));
+        let id = orders
+            .iter()
+            .position(|order| order.stop.is_some())
+            .unwrap();
+        let id = i64::try_from(id).unwrap() + 1;
+        assert_eq!(answers.open, [(20, id, true, -2.0)], "3 are enough for it");
+    }
 }

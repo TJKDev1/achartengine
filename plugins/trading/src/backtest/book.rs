@@ -1,11 +1,13 @@
 //! The orders a broker holds and the position they made, with the rules for placing, replacing,
 //! cancelling and filling them (ADR 0049, ADR 0105).
 //!
-//! The book knows orders, fills and prices, and nothing of bars or an exchange. A broker finds out
-//! when an order fills, and tells the book with [`Book::fill`], for a part of the order or for all
-//! of it. Every rule on what follows from that is here, so that no broker needs a second copy.
+//! The book knows orders, trades and times, and nothing of bars or an exchange. A broker finds out
+//! when an order trades, and tells the book with [`Book::fill`], for a part of the order or for all
+//! of it. Every rule on what follows from that is here, so that no broker needs a second copy. The
+//! broker gives the book a row of the orders before any trade dated after it.
 //!
-//! Every change goes into an undo log, so a backtest can go back to any bar.
+//! The undo log is for the backtest, which goes back to a bar when a row before it changes. Only
+//! [`Book::rewind_to`] reads it, so a broker that never goes back can drop it after each step.
 
 use achart_core::Timestamp;
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -14,7 +16,7 @@ use core::cmp::Reverse;
 
 use order::is_dust;
 pub(super) use order::{
-    Fill, FillBody, Instruction, Lifetime, OrderName, Side, Source, WorkingOrder,
+    Fill, FillBody, Instruction, Lifetime, Misfit, OrderName, Side, Source, Trade, WorkingOrder,
 };
 
 mod order;
@@ -62,12 +64,21 @@ enum Undo {
     PutWorking { seq: usize, order: WorkingOrder },
 }
 
+/// A trade that filled a part of the order at `seq`, and left the rest open.
+#[derive(Clone, Copy, Debug)]
+struct Part {
+    seq: usize,
+    time: Timestamp,
+    quantity: f64,
+}
+
 /// What a [`Book`] can't work out from its undo log.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Mark {
     position: f64,
+    largest: f64,
     cash: f64,
-    is_flat: bool,
+    parts_len: usize,
     undo_len: usize,
 }
 
@@ -81,10 +92,13 @@ pub(super) struct Book {
     /// The orders taken in that haven't ended, in placement order.
     working: BTreeMap<usize, WorkingOrder>,
     position: f64,
-    /// Whether the last fill left no more of the position than rounding does.
-    is_flat: bool,
-    /// What the fills brought in, less what they paid.
+    /// The largest the position has been, without its sign, since there was none. Rounding leaves a
+    /// part of this, and not of what was held last.
+    largest: f64,
+    /// What the trades brought in, less what they paid.
     cash: f64,
+    /// Every trade that filled a part of an order, for a replacement dated before some of them.
+    parts: Vec<Part>,
     undo: Vec<Undo>,
 }
 
@@ -108,8 +122,9 @@ impl Book {
     pub(super) fn mark(&self) -> Mark {
         Mark {
             position: self.position,
+            largest: self.largest,
             cash: self.cash,
-            is_flat: self.is_flat,
+            parts_len: self.parts.len(),
             undo_len: self.undo.len(),
         }
     }
@@ -133,8 +148,9 @@ impl Book {
             }
         }
         self.position = mark.position;
+        self.largest = mark.largest;
         self.cash = mark.cash;
-        self.is_flat = mark.is_flat;
+        self.parts.truncate(mark.parts_len);
     }
 
     /// Does at `time` what a row of the orders asks.
@@ -152,7 +168,7 @@ impl Book {
         if self.names_seen.contains(&order.name) {
             return;
         }
-        match self.cut_to_held(order, None) {
+        match self.cut_to_free(order, None, time) {
             Some(order) => self.insert(order),
             None => self.refuse(order.name, time, news),
         }
@@ -161,23 +177,26 @@ impl Book {
     /// Puts `order` in the place of the one called `old`, for what that one didn't fill at or after
     /// `order`'s time.
     ///
-    /// It refuses `order` and leaves the old one alone if that one has ended, if the two trade
-    /// different ways, or if `order` only closes and nothing is there for it. If nothing is left to
-    /// fill, it refuses `order` too. An old opening order then ends, since the user wants less than has
-    /// filled, and an old closing one stays, so that no stop is lost.
+    /// It refuses `order` and leaves the old one alone if that one has ended, if the two are
+    /// [unlike](Misfit::Unlike), or if `order` only closes and nothing is there for it. If nothing is
+    /// left to fill, it refuses `order` too. An old opening order then ends, since the user wants less
+    /// than has filled, and an old closing one stays, so that no stop is lost.
     fn replace(&mut self, old: OrderName, order: WorkingOrder, time: Timestamp, news: &mut News) {
-        if self.names_seen.contains(&order.name) {
+        let name = order.name;
+        if self.names_seen.contains(&name) {
             return;
         }
-        let name = order.name;
         let found = self.find(old).and_then(|seq| Some((seq, self.order(seq)?)));
-        let Some((seq, old)) = found.filter(|(_, old)| old.side == order.side) else {
+        let Some((seq, old)) = found else {
             self.refuse(name, time, news);
             return;
         };
-        let left = order.in_place_of(&old);
-        let placed = left.and_then(|order| self.cut_to_held(order, Some(seq)));
-        if placed.is_some() || (left.is_none() && !old.closes) {
+        let fits = order.in_place_of(&old, self.filled_since(seq, name.time));
+        let placed = fits
+            .ok()
+            .and_then(|order| self.cut_to_free(order, Some(seq), time));
+        let has_filled_enough = fits.err() == Some(Misfit::NothingLeft) && !old.closes;
+        if placed.is_some() || has_filled_enough {
             self.end(seq, time, news);
         }
         match placed {
@@ -186,7 +205,16 @@ impl Book {
         }
     }
 
-    /// Closes the order called `name` at `time` if it is working.
+    /// How much of the order at `seq` filled at or after `time`, with its sign.
+    fn filled_since(&self, seq: usize, time: Timestamp) -> f64 {
+        let parts = self.parts.iter();
+        parts
+            .filter(|part| part.seq == seq && part.time >= time)
+            .map(|part| part.quantity)
+            .sum()
+    }
+
+    /// Cancels the order called `name` at `time` if it is working.
     fn cancel(&mut self, name: OrderName, time: Timestamp, news: &mut News) {
         if let Some(seq) = self.find(name) {
             self.end(seq, time, news);
@@ -197,7 +225,7 @@ impl Book {
     fn refuse(&mut self, name: OrderName, time: Timestamp, news: &mut News) {
         if self.names_seen.insert(name) {
             self.undo.push(Undo::Refused(name));
-            news.tell(Fill::closed(time, name));
+            news.tell(Fill::ended(time, name));
         }
     }
 
@@ -216,7 +244,7 @@ impl Book {
     pub(super) fn end(&mut self, seq: usize, time: Timestamp, news: &mut News) {
         if let Some(order) = self.working.remove(&seq) {
             self.undo.push(Undo::PutWorking { seq, order });
-            news.tell(Fill::closed(time, order.name));
+            news.tell(Fill::ended(time, order.name));
         }
     }
 
@@ -226,25 +254,49 @@ impl Book {
             .find_map(|(&seq, order)| (order.name == name).then_some(seq))
     }
 
-    /// How much is held, without its sign.
-    fn held(&self) -> f64 {
-        if self.is_flat {
-            0.0
-        } else {
-            self.position.abs()
-        }
+    /// Whether `size` is no more of the position than rounding leaves.
+    fn is_nothing(&self, size: f64) -> bool {
+        is_dust(size, self.largest)
     }
 
-    /// `order`, cut down to what it may close if it is a closing order, or `None` if that is
+    /// How much is held, without its sign.
+    fn held(&self) -> f64 {
+        let size = self.position.abs();
+        if self.is_nothing(size) { 0.0 } else { size }
+    }
+
+    /// What the resting closing orders of `sources` claim of the position at `time`, without the
+    /// order at `except`.
+    fn claimed(&self, sources: &[Source], except: Option<usize>, time: Timestamp) -> f64 {
+        let working = self.working.iter();
+        working
+            .filter(|&(&seq, order)| {
+                let is_counted = sources.contains(&order.name.source) && Some(seq) != except;
+                is_counted && order.claims_position(time)
+            })
+            .map(|(_, order)| order.quantity.abs())
+            .sum()
+    }
+
+    /// How much an order of `source`'s that ends at once may close at `time`. It sets aside the
+    /// orders that rest, except that a strategy's leaves what the user's own orders claim.
+    fn free_at_once(&self, source: Source, time: Timestamp) -> f64 {
+        let spared: &[Source] = match source {
+            Source::Strategy => &[Source::Hand],
+            Source::Hand => &[],
+        };
+        self.held() - self.claimed(spared, None, time)
+    }
+
+    /// `order`, cut down to what it may close at `time` if it is a closing order, or `None` if that is
     /// nothing. The working order at `replaced` makes room for it.
     ///
-    /// An order for one bar sets aside those that rest, so it may close all that is held. A
-    /// strategy's leaves what the user's own orders claim. An order that rests may close only what no
-    /// other claims.
-    fn cut_to_held(
+    /// An order that rests may close only what no other claims.
+    fn cut_to_free(
         &self,
         mut order: WorkingOrder,
         replaced: Option<usize>,
+        time: Timestamp,
     ) -> Option<WorkingOrder> {
         if !order.closes {
             return Some(order);
@@ -252,47 +304,37 @@ impl Book {
         if order.quantity.is_sign_positive() == self.position.is_sign_positive() {
             return None;
         }
-        let held = self.held();
-        let claimed: f64 = self
-            .working
-            .iter()
-            .filter(|&(&seq, claim)| {
-                let in_the_way = if order.is_for_one_bar() {
-                    order.name.source == Source::Strategy && claim.name.source == Source::Hand
-                } else {
-                    true
-                };
-                in_the_way && claim.rests_to_close() && Some(seq) != replaced
-            })
-            .map(|(_, claim)| claim.quantity.abs())
-            .sum();
-        let free = held - claimed;
-        if is_dust(free, held) {
+        let free = if order.ends_at_once() {
+            self.free_at_once(order.name.source, time)
+        } else {
+            self.held() - self.claimed(&[Source::Strategy, Source::Hand], replaced, time)
+        };
+        if self.is_nothing(free) {
             return None;
         }
         order.cut_to(free);
         Some(order)
     }
 
-    /// Puts the working orders for which `has_news` into `order`, by the numbers that name them here,
-    /// in the order they trade. A closing order for one bar goes first, since it sets aside the
-    /// orders that rest. The others go in the order they came.
+    /// Fills `queue` with the numbers of the working orders for which `has_news`, in the order they
+    /// trade: first the closing orders that end at once, since they set the resting ones aside, and
+    /// then the others as they came.
     pub(super) fn put_in_trading_order(
         &self,
         has_news: impl Fn(&WorkingOrder) -> bool,
-        order: &mut Vec<usize>,
+        queue: &mut Vec<usize>,
     ) {
-        let sets_aside = |working: &WorkingOrder| working.closes && working.is_for_one_bar();
+        let sets_aside = |order: &WorkingOrder| order.closes && order.ends_at_once();
         let mut one_goes_first = false;
-        order.clear();
-        for (&seq, working) in &self.working {
-            if has_news(working) {
-                one_goes_first |= sets_aside(working);
-                order.push(seq);
+        queue.clear();
+        for (&seq, order) in &self.working {
+            if has_news(order) {
+                one_goes_first |= sets_aside(order);
+                queue.push(seq);
             }
         }
         if one_goes_first {
-            order.sort_by_key(|seq| !self.working.get(seq).is_some_and(sets_aside));
+            queue.sort_by_key(|seq| !self.working.get(seq).is_some_and(sets_aside));
         }
     }
 
@@ -328,34 +370,34 @@ impl Book {
         }
     }
 
-    /// Fills `quantity` of the order at `seq` at `price`, with the order's sign, and does what
-    /// follows for the closing orders: they end with the position, and claim no more than is left
-    /// of it.
-    pub(super) fn fill(
-        &mut self,
-        seq: usize,
-        (quantity, price): (f64, f64),
-        time: Timestamp,
-        news: &mut News,
-    ) {
+    /// Fills the order at `seq`, or a part of it, with `trade`, and does what follows for the closing
+    /// orders: they end with the position, and claim no more than is left of it.
+    pub(super) fn fill(&mut self, seq: usize, trade: Trade, time: Timestamp, news: &mut News) {
         let Some(order) = self.order(seq) else {
             return;
         };
-        let rest = order.after_fill(quantity, time);
+        let rest = order.after_fill(trade.quantity);
         if let Some(rest) = rest {
             self.put(seq, rest);
+            self.parts.push(Part {
+                seq,
+                time,
+                quantity: trade.quantity,
+            });
         } else {
             self.working.remove(&seq);
             self.undo.push(Undo::PutWorking { seq, order });
         }
+        let was_none = self.held() == 0.0;
         let before = self.position;
-        self.position += quantity;
-        self.cash -= quantity * price;
-        self.is_flat = is_dust(self.position.abs(), before.abs().max(quantity.abs()));
+        self.position += trade.quantity;
+        self.cash -= trade.quantity * trade.price;
+        let largest = if was_none { 0.0 } else { self.largest };
+        self.largest = largest.max(before.abs()).max(self.position.abs());
         let remaining = rest.map_or(0.0, |rest| rest.quantity);
-        news.tell(Fill::filled(time, order.name, (quantity, price), remaining));
+        news.tell(Fill::filled(time, order.name, trade, remaining));
         let changed_side = before.is_sign_positive() != self.position.is_sign_positive();
-        if self.is_flat || changed_side {
+        if self.is_nothing(self.position.abs()) || changed_side {
             self.end_closing_orders(time, news);
         } else {
             self.cut_claims(order.name.source, time, news);
@@ -374,32 +416,38 @@ impl Book {
         }
     }
 
-    /// Cuts the closing orders down to what is held, if an order of `seller`'s closed a part of it:
-    /// `seller`'s own first. Of each input's, those with a stop price go last, so that what is left
-    /// keeps its protection, and the newest first.
-    fn cut_claims(&mut self, seller: Source, time: Timestamp, news: &mut News) {
-        let held = self.held();
-        let mut claims: Vec<(usize, WorkingOrder)> = self
+    /// Cuts the closing orders down to what is held at `time`, once an order of `trader`'s has filled.
+    ///
+    /// Those that rest are cut together, `trader`'s own first. Of each input's, those with a stop
+    /// price go last, so that what is left keeps its protection, and the newest first. Those that end
+    /// at once are cut one by one to what each may close now.
+    fn cut_claims(&mut self, trader: Source, time: Timestamp, news: &mut News) {
+        let mut closing: Vec<(usize, WorkingOrder)> = self
             .working
             .iter()
             .filter(|(_, order)| order.closes)
             .map(|(&seq, &order)| (seq, order))
             .collect();
-        claims.sort_by_key(|&(seq, order)| {
-            let is_others = order.name.source != seller;
+        if closing.is_empty() {
+            return;
+        }
+        closing.sort_by_key(|&(seq, order)| {
+            let is_others = order.name.source != trader;
             (is_others, order.stop.is_some(), Reverse(seq))
         });
-        let resting = claims.iter().filter(|(_, order)| order.rests_to_close());
-        let claimed: f64 = resting.map(|(_, order)| order.quantity.abs()).sum();
-        let mut excess = claimed - held;
-        for (seq, order) in claims {
-            let size = order.quantity.abs();
-            if !order.rests_to_close() {
-                // It sets the others aside, so it only has to fit what is held.
-                self.cut(seq, held, time, news);
-            } else if !is_dust(excess, held) {
-                self.cut(seq, (size - excess).max(0.0), time, news);
+        let both = [Source::Strategy, Source::Hand];
+        let mut excess = self.claimed(&both, None, time) - self.held();
+        for (seq, order) in &closing {
+            if order.claims_position(time) && !self.is_nothing(excess) {
+                let size = order.quantity.abs();
+                self.cut(*seq, size - excess, time, news);
                 excess -= size;
+            }
+        }
+        for (seq, order) in closing {
+            if order.ends_at_once() {
+                let free = self.free_at_once(order.name.source, time);
+                self.cut(seq, free, time, news);
             }
         }
     }
@@ -409,7 +457,7 @@ impl Book {
         let Some(mut order) = self.order(seq) else {
             return;
         };
-        if is_dust(size, self.held()) {
+        if self.is_nothing(size) {
             self.end(seq, time, news);
         } else if size < order.quantity.abs() {
             order.cut_to(size);

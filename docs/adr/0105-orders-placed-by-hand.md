@@ -195,12 +195,13 @@ never cancels an order placed by hand because something about the strategy chang
 A broker replaces an order in one step where it can. It never leaves two opening orders resting
 where there was one. It takes off what the old order filled at or after the row's time. If that
 leaves nothing, or the old order has ended, it places nothing and answers that the row was refused.
-The columns of `fills` have no place for the reason yet, which #1018 and #1019 settle.
+The columns of `fills` have no place for the reason yet, which #1018 and #1019 settle. Every row that
+replaces an order gets an answer, so none looks as if it were still on its way.
 
-If it leaves nothing, an old opening order ends too, and its last row says so: the row asked for less
-than has filled, and the old order would go on for its larger size. An old closing order stays, so
-that no stop is lost. A row that is wrong by itself changes nothing, such as one with a price that is
-no number.
+If it leaves nothing and the old order still rests, what follows depends on that order. An opening
+order ends too, and its last row says so: the row asked for less than has filled, and the old order
+would go on for its larger size. A closing order stays, so that no stop is lost. A row that is wrong
+by itself changes nothing, such as one with no quantity or with a price that is no number.
 
 A replacement trades the same way as the old order and comes on the same input, or it is refused. One
 whose name is taken is skipped, as ADR 0049 has it for a second order of one name, since its answer
@@ -251,8 +252,12 @@ order:
 2. that input's stops, the newest first;
 3. the other input's, in the same order.
 
-So what is left keeps its stop as long as it can. What an order for one bar may close is cut only by
-what is held, since it sets the others aside.
+So what is left keeps its stop as long as it can. An order that ends at once sets the others aside, so
+it is cut only by what is held. If a strategy placed it, what orders by hand claim cuts it too.
+
+An order whose `until` has passed claims nothing, though the broker may not have ended it yet. What
+rounding leaves of the largest position since there was none is no position, and closing orders end
+with it.
 
 When a position reaches zero or changes side, the broker cancels every resting closing order. An old
 stop would otherwise sell the next position.
