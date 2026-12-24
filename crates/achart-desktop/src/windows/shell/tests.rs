@@ -1809,6 +1809,7 @@ fn the_items_areas_are_cut_to_the_frame() {
 }
 
 mod calls;
+mod chart_places;
 mod dividers;
 mod dock;
 mod hidden;

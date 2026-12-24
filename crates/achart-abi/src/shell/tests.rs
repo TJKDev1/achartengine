@@ -10,14 +10,16 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::{
-    ChartSource, Installed, InstalledCommand, Item, KeyboardTarget, MAX_SHELL_STATE_BYTES,
-    PanelPlugin, ShellCommand, ShellInput, ShellRequest, ShellResponse, ShellViewed, ToolPlugin,
-    WindowChart, WindowPanel, WindowView, ZoneLabel,
+    ChartShares, ChartSource, Installed, InstalledCommand, Item, KeyboardTarget,
+    MAX_SHELL_STATE_BYTES, PanelPlugin, ShellCommand, ShellInput, ShellRequest, ShellResponse,
+    ShellViewed, ToolPlugin, WindowChart, WindowPanel, WindowView, ZoneLabel,
 };
 use crate::commands::{Availability, Chord, ChordKey, MenuContext};
 use crate::panel::tests::{events, fill, pointer, rect, theme_values};
 use crate::panel::{Cursor, Event, Handled, PanelRequest, PanelResponse, TextArea, ThemeValues};
 use crate::{ConnectionState, DecodeError};
+
+mod shares;
 
 fn input(event: Event) -> ShellRequest {
     ShellRequest::Input(ShellInput {
@@ -132,6 +134,10 @@ fn window_view() -> WindowView {
                     connection: Some(ConnectionState::Reconnecting),
                     timeframes: vec!["1m".into(), "4h".into()],
                 }),
+                shares: ChartShares {
+                    right: 0.375,
+                    ..ChartShares::WHOLE
+                },
             },
             WindowChart {
                 id: ChartId(4),
@@ -144,6 +150,10 @@ fn window_view() -> WindowView {
                     connection: None,
                     timeframes: Vec::new(),
                 }),
+                shares: ChartShares {
+                    left: 0.375,
+                    ..ChartShares::WHOLE
+                },
             },
         ],
         panels: vec![WindowPanel {
@@ -151,6 +161,7 @@ fn window_view() -> WindowView {
             plugin: "achart.watchlist".into(),
             title: "Watchlist".into(),
         }],
+        active: Some(ChartId(4)),
         keyboard: KeyboardTarget::Panel(12),
         zone: ZoneLabel::utc(),
     }
@@ -175,6 +186,7 @@ fn requests() -> Vec<ShellRequest> {
             title_bar: None,
             charts: Vec::new(),
             panels: Vec::new(),
+            active: None,
             keyboard: KeyboardTarget::Shell,
             ..window_view()
         }),
@@ -420,6 +432,16 @@ fn flat(x: f32) -> Rect {
 /// The bytes of [`ZoneLabel::utc`], the last field of a View: `["UTC", "UTC"]`.
 const UTC_BYTES: &[u8] = &[0x92, 0xa3, b'U', b'T', b'C', 0xa3, b'U', b'T', b'C'];
 
+/// The bytes of a chart's shares: left, top, right and bottom.
+fn shares_bytes(shares: [f64; 4]) -> Vec<u8> {
+    let mut bytes = vec![0x94];
+    for share in shares {
+        bytes.push(0xcb);
+        bytes.extend(share.to_be_bytes());
+    }
+    bytes
+}
+
 #[test]
 fn the_view_layout_is_fixed() {
     let view = ShellRequest::View(WindowView {
@@ -447,29 +469,39 @@ fn the_view_layout_is_fixed() {
                 connection: Some(ConnectionState::Offline),
                 timeframes: vec!["1d".into()],
             }),
+            shares: ChartShares {
+                left: 0.25,
+                top: 0.0,
+                right: 1.0,
+                bottom: 0.5,
+            },
         }],
         panels: vec![WindowPanel {
             node: 6,
             plugin: "p".into(),
             title: "T".into(),
         }],
+        active: Some(ChartId(4)),
         keyboard: KeyboardTarget::Chart(ChartId(4)),
         zone: ZoneLabel {
             name: "z".into(),
             offset: "o".into(),
         },
     });
-    let mut expected = vec![0x9a, 14, 2, 0x92];
+    let mut expected = vec![0x9b, 14, 2, 0x92];
     expected.extend(f32_bytes(1.0));
     expected.extend(f32_bytes(2.0));
     expected.extend(rect_bytes(3.0));
     expected.push(0xc0);
-    expected.extend([0x91, 0x96, 4, 0xa1, b's', 0xa1, b't', 0xc0]);
+    expected.extend([0x91, 0x97, 4, 0xa1, b's', 0xa1, b't', 0xc0]);
     // The readout: ["9", ["-1", nil, down, session close]].
     expected.extend([0x92, 0xa1, b'9', 0x94, 0xa2, b'-', b'1', 0xc0, 1, 1]);
     // The source: ["k", offline, ["1d"]].
     expected.extend([0x93, 0xa1, b'k', 3, 0x91, 0xa2, b'1', b'd']);
+    expected.extend(shares_bytes([0.25, 0.0, 1.0, 0.5]));
     expected.extend([0x91, 0x93, 6, 0xa1, b'p', 0xa1, b'T']);
+    // The active chart, then the keyboard target.
+    expected.push(4);
     expected.extend([0x92, 1, 4]);
     expected.extend([0x92, 0xa1, b'z', 0xa1, b'o']);
     assert_eq!(view.encode().unwrap(), expected);
@@ -486,14 +518,18 @@ fn a_view_writes_a_link_group_and_each_keyboard_target() {
             link: Some(LinkGroup(8)),
             readout: None,
             source: None,
+            shares: ChartShares::WHOLE,
         }],
         panels: Vec::new(),
+        active: None,
         keyboard: KeyboardTarget::Shell,
         ..window_view()
     });
     let bytes = linked.encode().unwrap();
     let mut tail = rect_bytes(5.0);
-    tail.extend([0x91, 0x96, 4, 0xa0, 0xa0, 8, 0xc0, 0xc0, 0x90, 0x91, 0]);
+    tail.extend([0x91, 0x97, 4, 0xa0, 0xa0, 8, 0xc0, 0xc0]);
+    tail.extend(shares_bytes([0.0, 0.0, 1.0, 1.0]));
+    tail.extend([0x90, 0xc0, 0x91, 0]);
     tail.extend(UTC_BYTES);
     assert!(bytes.ends_with(&tail), "{bytes:x?}");
     let panel = ShellRequest::View(WindowView {
@@ -1226,6 +1262,107 @@ fn a_view_names_its_time_zone() {
         }),
         "a zone without its offset"
     );
+}
+
+/// A View of one chart, 4, with `shares`, which is active.
+fn view_of(shares: ChartShares) -> ShellRequest {
+    let mut view = window_view();
+    view.charts.remove(0);
+    view.charts[0].shares = shares;
+    ShellRequest::View(view)
+}
+
+#[test]
+fn shares_outside_the_layout_are_refused() {
+    let whole = ChartShares::WHOLE;
+    let bytes = view_of(whole).encode().unwrap();
+    let written = shares_bytes([0.0, 0.0, 1.0, 1.0]);
+    let at = bytes
+        .windows(written.len())
+        .position(|window| window == written)
+        .unwrap();
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -0.001, 1.001] {
+        for shares in [
+            ChartShares { left: bad, ..whole },
+            ChartShares { top: bad, ..whole },
+            ChartShares {
+                right: bad,
+                ..whole
+            },
+            ChartShares {
+                bottom: bad,
+                ..whole
+            },
+        ] {
+            assert_refused(shares, at);
+        }
+    }
+    let crossed = [
+        ChartShares {
+            left: 0.6,
+            right: 0.5,
+            ..whole
+        },
+        ChartShares {
+            top: 0.6,
+            bottom: 0.5,
+            ..whole
+        },
+    ];
+    for shares in crossed {
+        assert_refused(shares, at);
+    }
+    // A chart may be too thin for a pixel, and even for an f64.
+    let thin = view_of(ChartShares {
+        left: 0.5,
+        right: 0.5,
+        ..whole
+    });
+    assert_eq!(ShellRequest::decode(&thin.encode().unwrap()), Ok(thin));
+    let mut short = bytes;
+    short[at] = 0x93;
+    assert_eq!(
+        ShellRequest::decode(&short),
+        Err(DecodeError::Malformed {
+            expected: SHARES,
+            at
+        }),
+        "3 shares"
+    );
+}
+
+const SHARES: &str =
+    "a chart's shares: [left, top, right, bottom], f64s from 0 to 1, each edge in order";
+
+#[track_caller]
+fn assert_refused(shares: ChartShares, at: usize) {
+    assert_eq!(
+        ShellRequest::decode(&view_of(shares).encode().unwrap()),
+        Err(DecodeError::Malformed {
+            expected: SHARES,
+            at
+        }),
+        "{shares:?}"
+    );
+}
+
+#[test]
+fn an_active_chart_the_view_doesnt_list_is_refused() {
+    let refused = |view: WindowView| {
+        let bytes = ShellRequest::View(view).encode().unwrap();
+        let Err(DecodeError::Malformed { expected, .. }) = ShellRequest::decode(&bytes) else {
+            panic!("decoded");
+        };
+        assert_eq!(expected, "the active chart: nil or one of the charts");
+    };
+    refused(WindowView {
+        active: Some(ChartId(2)),
+        ..window_view()
+    });
+    refused(WindowView {
+        charts: Vec::new(),
+        ..window_view()
+    });
 }
 
 #[test]

@@ -2783,6 +2783,32 @@ impl core::marker::Unpin for achart_abi::shell::ShellResponse
 impl core::marker::UnsafeUnpin for achart_abi::shell::ShellResponse
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::shell::ShellResponse
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::shell::ShellResponse
+pub struct achart_abi::shell::ChartShares
+pub achart_abi::shell::ChartShares::bottom: f64
+pub achart_abi::shell::ChartShares::left: f64
+pub achart_abi::shell::ChartShares::right: f64
+pub achart_abi::shell::ChartShares::top: f64
+impl achart_abi::shell::ChartShares
+pub const achart_abi::shell::ChartShares::WHOLE: Self
+pub fn achart_abi::shell::ChartShares::area_in(self, achart_draw::Rect) -> achart_view::layout::Area
+pub fn achart_abi::shell::ChartShares::of_layout(&achart_view::layout::ChartLayout) -> alloc::vec::Vec<(achart_core::chart::ChartId, Self)>
+impl core::clone::Clone for achart_abi::shell::ChartShares
+pub fn achart_abi::shell::ChartShares::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::shell::ChartShares
+pub fn achart_abi::shell::ChartShares::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::shell::ChartShares
+pub fn achart_abi::shell::ChartShares::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::shell::ChartShares
+impl core::marker::StructuralPartialEq for achart_abi::shell::ChartShares
+impl core::marker::Forget for achart_abi::shell::ChartShares
+impl core::marker::Freeze for achart_abi::shell::ChartShares
+impl core::marker::Move for achart_abi::shell::ChartShares
+impl core::marker::Send for achart_abi::shell::ChartShares
+impl core::marker::Sync for achart_abi::shell::ChartShares
+impl core::marker::Unpin for achart_abi::shell::ChartShares
+impl core::marker::UnsafeUnpin for achart_abi::shell::ChartShares
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::shell::ChartShares
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::shell::ChartShares
 pub struct achart_abi::shell::ChartSource
 pub achart_abi::shell::ChartSource::connection: core::option::Option<achart_abi::ConnectionState>
 pub achart_abi::shell::ChartSource::name: alloc::string::String
@@ -2988,12 +3014,12 @@ pub struct achart_abi::shell::WindowChart
 pub achart_abi::shell::WindowChart::id: achart_core::chart::ChartId
 pub achart_abi::shell::WindowChart::link: core::option::Option<achart_view::layout::LinkGroup>
 pub achart_abi::shell::WindowChart::readout: core::option::Option<achart_view::readout::Readout>
+pub achart_abi::shell::WindowChart::shares: achart_abi::shell::ChartShares
 pub achart_abi::shell::WindowChart::source: core::option::Option<achart_abi::shell::ChartSource>
 pub achart_abi::shell::WindowChart::symbol: alloc::string::String
 pub achart_abi::shell::WindowChart::timeframe: alloc::string::String
 impl core::clone::Clone for achart_abi::shell::WindowChart
 pub fn achart_abi::shell::WindowChart::clone(&self) -> Self
-impl core::cmp::Eq for achart_abi::shell::WindowChart
 impl core::cmp::PartialEq for achart_abi::shell::WindowChart
 pub fn achart_abi::shell::WindowChart::eq(&self, &Self) -> bool
 impl core::fmt::Debug for achart_abi::shell::WindowChart
@@ -3030,6 +3056,7 @@ impl core::marker::UnsafeUnpin for achart_abi::shell::WindowPanel
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::shell::WindowPanel
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::shell::WindowPanel
 pub struct achart_abi::shell::WindowView
+pub achart_abi::shell::WindowView::active: core::option::Option<achart_core::chart::ChartId>
 pub achart_abi::shell::WindowView::charts: alloc::vec::Vec<achart_abi::shell::WindowChart>
 pub achart_abi::shell::WindowView::content: achart_draw::Rect
 pub achart_abi::shell::WindowView::height: f32

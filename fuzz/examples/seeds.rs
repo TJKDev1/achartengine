@@ -17,7 +17,7 @@ use achart_abi::settings_schema::{
     LineStyle, StaticChoice, StaticField, StaticGroup, StaticSettingsSchema, encode_static,
     static_len,
 };
-use achart_abi::shell::{
+use achart_abi::shell::{ChartShares, 
     ChartSource, CommandName, FormView, Installed, InstalledCommand, Item, KeyboardTarget,
     PanelPlugin, SettingsTarget, SettingsVariant, ShellCall, ShellCommand, ShellInput,
     ShellRequest, ShellResponse, ShellViewed, ToolPlugin, WindowChart, WindowPanel, WindowView,
@@ -418,12 +418,17 @@ fn window_view() -> WindowView {
                 connection: Some(ConnectionState::Connected),
                 timeframes: vec!["1m".into(), "1h".into()],
             }),
+            shares: ChartShares {
+                right: 0.5,
+                ..ChartShares::WHOLE
+            },
         }],
         panels: vec![WindowPanel {
             node: 3,
             plugin: "achart.watchlist".into(),
             title: "Watchlist".into(),
         }],
+        active: Some(ChartId(2)),
         keyboard: KeyboardTarget::Shell,
         zone: ZoneLabel {
             name: "Europe/Berlin".into(),

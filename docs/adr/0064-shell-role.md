@@ -1,6 +1,6 @@
 # 0064: A shell arranges each window, and the host keeps the content and the trust marks
 
-- Status: accepted, amended by [ADR 0098](0098-nodes-own-nodes.md) (the app hears of panels that open and close), #306 (the layouts of the messages and calls, which events act, and what the host and app refuse), [ADR 0074](0074-developer-control-channel.md) (the title bar shows a `Dev` mark while the developer control channel is open, and no shell host call acts during a command the channel runs), [ADR 0075](0075-command-palette.md) (the host draws the command palette, and the shell opens it with call 33), #593 (a Charts item says where the charts' legends start), [ADR 0078](0078-toggle-command-state.md) (Installed says whether each toggle is on), [ADR 0065](0065-series-plugins.md)'s amendment for #688 (call 36 sets a chart's type), #684 to #689 (what the shell's chrome needs from the host: chord labels, the tool plugins and the active tool, the time zone, the readout's parts, and each chart's source with its connection state, which a source reports with host call 38) and #722 (the readout's change is since the previous session's close or a day before, and says which), #736 (call 39 selects or clears a drawing tool), [ADR 0102](0102-quotes-from-a-source.md) (a source's quotes instance reports its connection with host call 38 too), #843 (a late View is logged, and only a hung one fails the shell), #1050 (Set timeframe loads the chart's source, and View lists the timeframes the source offers) and #968 (a Charts item gives the width of the shell's header)
+- Status: accepted, amended by [ADR 0098](0098-nodes-own-nodes.md) (the app hears of panels that open and close), #306 (the layouts of the messages and calls, which events act, and what the host and app refuse), [ADR 0074](0074-developer-control-channel.md) (the title bar shows a `Dev` mark while the developer control channel is open, and no shell host call acts during a command the channel runs), [ADR 0075](0075-command-palette.md) (the host draws the command palette, and the shell opens it with call 33), #593 (a Charts item says where the charts' legends start), [ADR 0078](0078-toggle-command-state.md) (Installed says whether each toggle is on), [ADR 0065](0065-series-plugins.md)'s amendment for #688 (call 36 sets a chart's type), #684 to #689 (what the shell's chrome needs from the host: chord labels, the tool plugins and the active tool, the time zone, the readout's parts, and each chart's source with its connection state, which a source reports with host call 38) and #722 (the readout's change is since the previous session's close or a day before, and says which), #736 (call 39 selects or clears a drawing tool), [ADR 0102](0102-quotes-from-a-source.md) (a source's quotes instance reports its connection with host call 38 too), #843 (a late View is logged, and only a hung one fails the shell), #1050 (Set timeframe loads the chart's source, and View lists the timeframes the source offers), #968 (a Charts item gives the width of the shell's header) and #1055 (View gives each chart's part of the layout and names the active chart)
 - Date: 2026-12-12
 - Issue: #269
 - Depends on: #267 ([ADR 0062](0062-layered-settings-presets-and-sharing.md), PR #312)
@@ -154,7 +154,7 @@ version 11 with the others (#314).
 | Input | 11 | `[11, window, event]`, as a panel's with the window set | `[12, handled, redraw, wake, cursor]`, wake always false | 12 |
 | Start | 12 | its saved state or nil | done | 10 |
 | Installed | 13 | the installed panel and tool plugins with their names, each tool's icon, the active tool, and every command with its title, chords and their labels | done | 10 |
-| View | 14 | a window: its size, the content area, the title-bar area or nil, its charts, its panels and the keyboard target | the window's items, a text area or nil | 13 |
+| View | 14 | a window: its size, the content area, the title-bar area or nil, its charts, its panels, the active chart or nil and the keyboard target | the window's items, a text area or nil | 13 |
 | Command | 15 | one of the shell's own commands, with its window | done | 10 |
 | Save | 16 | nothing | its state as bytes | 14 |
 
@@ -169,7 +169,8 @@ host's, which a shell opens with call 33 ([ADR 0075](0075-command-palette.md)).
 link group and the readout: the first series' main value, such as a candle's close
 ([ADR 0065](0065-series-plugins.md#amendment-a-series-main-value-831)). It is read at the crosshair
 or at the last row, and written with the locale and the column's precision (DESIGN §4.1). That is the number the corner readout
-shows, and the host computes it the way the legend does, so the shell needs no data. It lists the
+shows, and the host computes it the way the legend does, so the shell needs no data. Each chart
+also has its part of the layout, and the View names the active one (#1055). It lists the
 window's panels, each with its node, plugin and the title from the panel's last View. The answer
 is the window's items in the order they're drawn, later on top:
 
@@ -460,7 +461,8 @@ decision left open:
   reads the clipboard and sends the shell its text as committed text in place of the key, as it
   does for a panel (ADR 0009, #461). The shell gets the key when the clipboard holds no text.
 - **A View is asked again** when the View the window would send differs from the last one,
-  which covers a resize, a symbol, a readout, a panel's title and the keyboard target; after a
+  which covers a resize, a symbol, a readout, a panel's title, a chart's part of the layout, the
+  active chart and the keyboard target; after a
   Theme, an Installed, a command or an Input answered with redraw, which may change any window;
   and never otherwise. A failed shell leaves each window to its `Placement` until #333 draws the
   plain window. A shell that fails, or that another replaces, takes its items, its part of the
@@ -520,3 +522,32 @@ The line also started too far from the legend itself. It went by the estimate th
 steady, which counts every character as wide as a digit and is rounded up to 32 pixels. The line now
 goes by the measured width of the rows with the last values, rounded up to 4 pixels. The estimate
 stays for the scale and for a legend with a backing, which the line stays clear of.
+
+## Amendment: where each chart is, and which is active (#1055)
+
+A shell writes the symbol, the source and the timeframe over a single chart. Over a split it could
+not: a Charts item takes the whole layout, and nothing told the shell where the charts are in it. It
+also lost track of the active chart as soon as a panel or the shell itself had the keyboard, since the
+keyboard target was all it got.
+
+**View gives each chart its part of the layout**, as four shares from 0 to 1 of the area a Charts item
+shows the layout in: its left, top, right and bottom edge. The shell multiplies them by the area it
+gives that item.
+
+- Pixels would depend on the answer to the same View, since the shell chooses the area. The first View
+  would have none, and one after a resize would have the old ones. Shares follow from the layout
+  alone.
+- They are `f64`s, and `ChartShares::area_in` does the layout's own arithmetic, so the shell gets the
+  edges the host draws the charts with. As `f32`s they would be off by enough to round to the pixel
+  beside it in a wide window.
+- A chart shown alone keeps its part of the layout in the View, and fills the item.
+- A share that isn't a number or is outside 0 to 1, and an edge before the one opposite, don't decode.
+
+**View names the active chart** beside the keyboard target: the chart that has the keyboard or had it
+last, or the first one shown if that one is hidden. It is the chart F6 goes back to. `nil` stands for
+a window that shows no chart. A chart the View doesn't list doesn't decode.
+
+**When a View goes out** needs no rule of its own: a divider that moves, a split, a chart that goes and
+another active chart each change what the View says, and nothing else does. The shell's answer can
+change it too, since a chart it shows alone becomes the active one. If new items change the active
+chart, the host asks once more in the same draw.

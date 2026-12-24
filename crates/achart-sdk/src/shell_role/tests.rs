@@ -168,6 +168,7 @@ fn window_view(width: f32) -> ShellRequest {
         title_bar: None,
         charts: Vec::new(),
         panels: Vec::new(),
+        active: None,
         keyboard: KeyboardTarget::Shell,
         zone: ZoneLabel::utc(),
     })

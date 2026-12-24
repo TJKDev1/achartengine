@@ -18,9 +18,9 @@ use achart_sdk::draw::{Command, Paint, Point, Rect};
 use achart_sdk::host::HostError;
 use achart_sdk::panel::{Cursor, Event, Handled, TextArea, ThemeValues};
 use achart_sdk::shell::{
-    Installed, InstalledCommand, Item, KeyboardTarget, MAX_SHELL_STATE_BYTES, PanelPlugin,
-    ShellCall, ShellCallAnswer, ShellCommand, ShellInput, ShellRequest, ShellResponse, ShellViewed,
-    WindowChart, WindowPanel, WindowView, ZoneLabel,
+    ChartShares, Installed, InstalledCommand, Item, KeyboardTarget, MAX_SHELL_STATE_BYTES,
+    PanelPlugin, ShellCall, ShellCallAnswer, ShellCommand, ShellInput, ShellRequest, ShellResponse,
+    ShellViewed, WindowChart, WindowPanel, WindowView, ZoneLabel,
 };
 
 use super::tabs;
@@ -244,6 +244,11 @@ fn window(panels: usize) -> WindowView {
             change: None,
         }),
         source: None,
+        shares: ChartShares {
+            left: f64::from(u8::from(id == 2)) / 2.0,
+            right: if id == 2 { 1.0 } else { 0.5 },
+            ..ChartShares::WHOLE
+        },
     };
     WindowView {
         window: WINDOW,
@@ -262,6 +267,7 @@ fn window(panels: usize) -> WindowView {
                 title: "Clicks".into(),
             })
             .collect(),
+        active: Some(ChartId(1)),
         keyboard: KeyboardTarget::Chart(ChartId(1)),
         zone: ZoneLabel::utc(),
     }

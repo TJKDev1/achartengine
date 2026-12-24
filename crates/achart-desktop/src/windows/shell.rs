@@ -16,8 +16,8 @@ use std::rc::Rc;
 use achart_abi::commands::ChartPoint;
 use achart_abi::panel::{Cursor, Event, Handled, TextArea};
 use achart_abi::shell::{
-    Item, KeyboardTarget, ShellCommand, ShellInput, ShellViewed, WindowChart, WindowPanel,
-    WindowView,
+    ChartShares, Item, KeyboardTarget, ShellCommand, ShellInput, ShellViewed, WindowChart,
+    WindowPanel, WindowView,
 };
 use achart_core::{ChartId, NodeId, Timestamp, WindowId};
 use achart_draw::input::{Input, Key, KeyEvent, KeyState, TextEvent};
@@ -838,15 +838,32 @@ impl Windows {
     }
 
     /// Asks the shell for the window `key`'s items, if a shell runs and something it would
-    /// list changed, and keeps them. A window that nothing else has the keyboard of gives it to
-    /// the shell first. Without a running shell, or once the View fails it, the window forgets
-    /// what it kept of the shell.
+    /// list changed, and keeps them.
     fn arrange(&mut self, host: &mut Host, key: WindowKey, size: LogicalSize<u32>, app: &Theme) {
+        let active = |windows: &Self| windows.open.get(&key)?.visible_focus(size);
+        let told = active(self);
+        // The items can make another chart the active one, as when they show one alone. The shell
+        // hears of that now, not a frame late, but only once: it might answer with yet another.
+        if self.ask_shell(host, key, size, app) && active(self) != told {
+            let _changed = self.ask_shell(host, key, size, app);
+        }
+    }
+
+    /// Asks the shell once, as [`arrange`](Self::arrange) says, and returns whether it gave new
+    /// items. A window that nothing else has the keyboard of gives it to the shell first. Without a
+    /// running shell, or once the View fails it, the window forgets what it kept of the shell.
+    fn ask_shell(
+        &mut self,
+        host: &mut Host,
+        key: WindowKey,
+        size: LogicalSize<u32>,
+        app: &Theme,
+    ) -> bool {
         let running = host.running_shell();
         self.sync_shell_state(host, Some(key));
         let zone = self.zone.clone();
         let Some(window) = self.open.get_mut(&key) else {
-            return;
+            return false;
         };
         window.panel_state.shell.redraw = ShellRedraw::Drawn;
         if running.is_some() && window.keyboard_target().is_none() {
@@ -866,18 +883,18 @@ impl Windows {
         // A View that failed the shell, or the FocusGained before it, fails it in every window.
         self.sync_shell_state(host, Some(key));
         let Some(window) = self.open.get_mut(&key) else {
-            return;
+            return false;
         };
         let state = &mut window.panel_state.shell;
         let Some((viewed, version, frame)) = viewed else {
-            return;
+            return false;
         };
         if state
             .arranged
             .as_ref()
             .is_some_and(|kept| kept.version == version)
         {
-            return;
+            return false;
         }
         state.arranged = Some(Arranged::new(viewed, version, frame));
         // A focused panel the items hide loses the keyboard to the charts, and panels now shown
@@ -889,6 +906,7 @@ impl Windows {
         {
             move_focus(host, WindowId(key.0), &mut window.panel_state, None);
         }
+        true
     }
 
     /// The shell's focused text field and caret in the window `key`, if the window has the
@@ -913,19 +931,6 @@ fn window_view(
     zone: &TimeZone,
 ) -> WindowView {
     let frame = window.frame(size);
-    let panels = window
-        .panels
-        .iter()
-        .map(|&node| WindowPanel {
-            node: node_number(node),
-            plugin: host
-                .graph()
-                .description(node)
-                .map(|description| description.kind.clone())
-                .unwrap_or_default(),
-            title: host.panel_title(node).unwrap_or_default().to_owned(),
-        })
-        .collect();
     // Read before `draw_parts` borrows the host: one entry a chart, in layout order, because
     // `charts` below walks the same layout.
     let mut sources = window
@@ -938,6 +943,8 @@ fn window_view(
         })
         .collect::<Vec<_>>()
         .into_iter();
+    // In layout order too.
+    let mut shares = window.layout.iter().flat_map(ChartShares::of_layout);
     let (graph, series) = host.draw_parts();
     let charts = window
         .layout
@@ -961,6 +968,9 @@ fn window_view(
                 link: chart.link,
                 readout,
                 source: sources.next().flatten(),
+                shares: shares
+                    .next()
+                    .map_or(ChartShares::WHOLE, |(_, shares)| shares),
             }
         })
         .collect();
@@ -971,11 +981,29 @@ fn window_view(
         content: frame.content,
         title_bar: frame.title_bar,
         charts,
-        panels,
-        // `arrange` gave the shell the keyboard of a window nothing else has it of.
+        panels: window_panels(window, host),
+        active: window.visible_focus(size),
+        // `ask_shell` gave the shell the keyboard of a window nothing else has it of.
         keyboard: window.keyboard_target().unwrap_or(KeyboardTarget::Shell),
         zone: zone.label(host.stepped_at()),
     }
+}
+
+/// The panels of `window`, with the titles from their last Views.
+fn window_panels(window: &ChartWindow, host: &Host) -> Vec<WindowPanel> {
+    window
+        .panels
+        .iter()
+        .map(|&node| WindowPanel {
+            node: node_number(node),
+            plugin: host
+                .graph()
+                .description(node)
+                .map(|description| description.kind.clone())
+                .unwrap_or_default(),
+            title: host.panel_title(node).unwrap_or_default().to_owned(),
+        })
+        .collect()
 }
 
 /// The shell's drawings of `arranged`, each resolved with `theme` on its step in a clip to the
