@@ -7,7 +7,7 @@ use achart_draw::input::{
 };
 use winit::dpi::PhysicalPosition;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
-use winit::keyboard::{self, ModifiersState};
+use winit::keyboard::{self, ModifiersState, PhysicalKey};
 
 use crate::sanitize_scale;
 
@@ -27,6 +27,18 @@ pub struct InputTranslator {
     modifiers: Modifiers,
     /// Device pixels per logical pixel, always normal and positive.
     scale_factor: f64,
+    /// The keys that were down already when the window got the focus, until they come up.
+    held_over: Vec<PhysicalKey>,
+}
+
+/// What winit says of a key event, besides which key the layout makes of it.
+#[derive(Clone, Copy, Debug)]
+struct Pressing {
+    key: PhysicalKey,
+    state: ElementState,
+    is_repeat: bool,
+    /// Whether winit made the event up because the window got or lost the focus.
+    is_synthetic: bool,
 }
 
 impl InputTranslator {
@@ -50,6 +62,7 @@ impl InputTranslator {
                 meta: false,
             },
             scale_factor: sanitize_scale(scale_factor),
+            held_over: Vec::new(),
         }
     }
 
@@ -82,12 +95,25 @@ impl InputTranslator {
                 Some(self.mouse_button(*state, *button))
             }
             WindowEvent::MouseWheel { delta, .. } => Some(self.wheel(*delta)),
-            WindowEvent::KeyboardInput { event, .. } => Some(self.key(
-                &event.logical_key,
-                &key_without_modifiers(event),
-                event.state,
-                event.repeat,
-            )),
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic,
+                ..
+            } => {
+                let pressed = Pressing {
+                    key: event.physical_key,
+                    state: event.state,
+                    is_repeat: event.repeat,
+                    is_synthetic: *is_synthetic,
+                };
+                let state = self.key_state(pressed, cfg!(windows));
+                Some(self.key(&event.logical_key, &key_without_modifiers(event), state))
+            }
+            WindowEvent::Focused(false) => {
+                // A key that comes up now does so in another window.
+                self.held_over.clear();
+                None
+            }
             WindowEvent::ModifiersChanged(modifiers) => {
                 self.modifiers = modifiers_of(modifiers.state());
                 None
@@ -152,18 +178,36 @@ impl InputTranslator {
         })
     }
 
-    fn key(
-        &self,
-        key: &keyboard::Key,
-        unmodified: &keyboard::Key,
-        state: ElementState,
-        repeat: bool,
-    ) -> Input {
-        let state = match (state, repeat) {
-            (ElementState::Pressed, false) => KeyState::Pressed,
-            (ElementState::Pressed, true) => KeyState::Repeated,
-            (ElementState::Released, _) => KeyState::Released,
-        };
+    /// What the user did with a key.
+    ///
+    /// On Windows and X11 winit reports a press of every key that is down when the window gets the
+    /// focus. Nobody pressed it for this window: Enter may have closed a dialog of another one. So
+    /// it counts as a key that is held, and so does whatever comes until it is up.
+    ///
+    /// If `marks_repeats`, as on Windows, a press that isn't marked as a repeat is a new one, whose
+    /// release before it went elsewhere. X11 sends the presses of a held key without the mark, so
+    /// there such a press is lost until the key comes up.
+    fn key_state(&mut self, pressing: Pressing, marks_repeats: bool) -> KeyState {
+        let is_new = marks_repeats && !pressing.is_repeat && !pressing.is_synthetic;
+        if pressing.state == ElementState::Released || is_new {
+            self.held_over.retain(|key| *key != pressing.key);
+        }
+        match pressing.state {
+            ElementState::Released => KeyState::Released,
+            ElementState::Pressed => {
+                if pressing.is_synthetic {
+                    self.held_over.push(pressing.key);
+                }
+                if pressing.is_repeat || self.held_over.contains(&pressing.key) {
+                    KeyState::Repeated
+                } else {
+                    KeyState::Pressed
+                }
+            }
+        }
+    }
+
+    fn key(&self, key: &keyboard::Key, unmodified: &keyboard::Key, state: KeyState) -> Input {
         Input::Key(KeyEvent {
             key: key_of(key),
             unmodified: key_of(unmodified),

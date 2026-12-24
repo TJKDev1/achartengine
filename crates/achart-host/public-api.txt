@@ -21,6 +21,7 @@ pub use achart_host::MenuEntry
 pub use achart_host::MessagePart
 pub use achart_host::Metrics
 pub use achart_host::Needed
+pub use achart_host::NewOrder
 pub use achart_host::Provided
 pub use achart_host::Run
 pub use achart_host::SecretPlace
@@ -116,7 +117,7 @@ pub achart_host::HandOrderAct::Cancel
 pub achart_host::HandOrderAct::Cancel::placed: achart_core::column::Timestamp
 pub achart_host::HandOrderAct::Cancel::strategy: bool
 pub achart_host::HandOrderAct::Place
-pub achart_host::HandOrderAct::Place::order: achart_host::NewOrder
+pub achart_host::HandOrderAct::Place::order: achart_abi::orders::NewOrder
 pub achart_host::HandOrderAct::Place::replaces: core::option::Option<achart_core::column::Timestamp>
 impl core::clone::Clone for achart_host::HandOrderAct
 pub fn achart_host::HandOrderAct::clone(&self) -> Self
@@ -137,6 +138,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_host::HandOrderAct
 impl core::panic::unwind_safe::UnwindSafe for achart_host::HandOrderAct
 pub enum achart_host::HostCallKind
 pub achart_host::HostCallKind::CallService
+pub achart_host::HostCallKind::CanOrder
 pub achart_host::HostCallKind::CommandAvailability
 pub achart_host::HostCallKind::CommandState
 pub achart_host::HostCallKind::Connect
@@ -150,6 +152,7 @@ pub achart_host::HostCallKind::MeasureText
 pub achart_host::HostCallKind::Publish
 pub achart_host::HostCallKind::QuotedEntries
 pub achart_host::HostCallKind::ReportQuotes
+pub achart_host::HostCallKind::RequestOrder
 pub achart_host::HostCallKind::Respond
 pub achart_host::HostCallKind::Send
 pub achart_host::HostCallKind::Serve
@@ -397,6 +400,30 @@ impl core::marker::Unpin for achart_host::NodeReplayError
 impl core::marker::UnsafeUnpin for achart_host::NodeReplayError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::NodeReplayError
 impl core::panic::unwind_safe::UnwindSafe for achart_host::NodeReplayError
+#[non_exhaustive] pub enum achart_host::OrderRefusal
+pub achart_host::OrderRefusal::NoPermission
+pub achart_host::OrderRefusal::NoPress
+pub achart_host::OrderRefusal::NotConnected
+impl core::clone::Clone for achart_host::OrderRefusal
+pub fn achart_host::OrderRefusal::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::OrderRefusal
+impl core::cmp::PartialEq for achart_host::OrderRefusal
+pub fn achart_host::OrderRefusal::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::OrderRefusal
+pub fn achart_host::OrderRefusal::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_host::OrderRefusal
+pub fn achart_host::OrderRefusal::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_host::OrderRefusal
+impl core::marker::StructuralPartialEq for achart_host::OrderRefusal
+impl core::marker::Forget for achart_host::OrderRefusal
+impl core::marker::Freeze for achart_host::OrderRefusal
+impl core::marker::Move for achart_host::OrderRefusal
+impl core::marker::Send for achart_host::OrderRefusal
+impl core::marker::Sync for achart_host::OrderRefusal
+impl core::marker::Unpin for achart_host::OrderRefusal
+impl core::marker::UnsafeUnpin for achart_host::OrderRefusal
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::OrderRefusal
+impl core::panic::unwind_safe::UnwindSafe for achart_host::OrderRefusal
 pub enum achart_host::PanelCallError
 pub achart_host::PanelCallError::Answer(alloc::string::String)
 pub achart_host::PanelCallError::Failed(achart_host::PluginError)
@@ -1540,6 +1567,7 @@ pub fn achart_host::HostServices::with_command_states(self, achart_host::Bus) ->
 pub fn achart_host::HostServices::with_commands(self, &str, achart_abi::commands::Commands) -> Self
 pub fn achart_host::HostServices::with_measure(self, alloc::rcs::rc::Rc<dyn achart_draw::text::Measure>) -> Self
 pub fn achart_host::HostServices::with_net(self, &str, alloc::rcs::rc::Rc<core::cell::RefCell<dyn achart_host::NetBackend>>) -> Self
+pub fn achart_host::HostServices::with_orders_from_panels(self) -> Self
 pub fn achart_host::HostServices::with_plugin(self, &str) -> Self
 pub fn achart_host::HostServices::with_secrets(self, alloc::rcs::rc::Rc<dyn achart_host::SecretBackend>) -> Self
 pub fn achart_host::HostServices::with_services(self, &str, achart_abi::services::Services) -> Self
@@ -1932,34 +1960,6 @@ impl core::marker::Unpin for achart_host::ModuleDigest
 impl core::marker::UnsafeUnpin for achart_host::ModuleDigest
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::ModuleDigest
 impl core::panic::unwind_safe::UnwindSafe for achart_host::ModuleDigest
-pub struct achart_host::NewOrder
-pub achart_host::NewOrder::closes: bool
-pub achart_host::NewOrder::limit: core::option::Option<f64>
-pub achart_host::NewOrder::quantity: f64
-pub achart_host::NewOrder::stop: core::option::Option<f64>
-pub achart_host::NewOrder::stop_loss: core::option::Option<f64>
-pub achart_host::NewOrder::take_profit: core::option::Option<f64>
-pub achart_host::NewOrder::until: core::option::Option<achart_core::column::Timestamp>
-impl achart_host::NewOrder
-pub const achart_host::NewOrder::UNTIL_CANCELLED: achart_core::column::Timestamp
-pub const fn achart_host::NewOrder::market(f64) -> Self
-impl core::clone::Clone for achart_host::NewOrder
-pub fn achart_host::NewOrder::clone(&self) -> Self
-impl core::cmp::PartialEq for achart_host::NewOrder
-pub fn achart_host::NewOrder::eq(&self, &Self) -> bool
-impl core::fmt::Debug for achart_host::NewOrder
-pub fn achart_host::NewOrder::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for achart_host::NewOrder
-impl core::marker::StructuralPartialEq for achart_host::NewOrder
-impl core::marker::Forget for achart_host::NewOrder
-impl core::marker::Freeze for achart_host::NewOrder
-impl core::marker::Move for achart_host::NewOrder
-impl core::marker::Send for achart_host::NewOrder
-impl core::marker::Sync for achart_host::NewOrder
-impl core::marker::Unpin for achart_host::NewOrder
-impl core::marker::UnsafeUnpin for achart_host::NewOrder
-impl core::panic::unwind_safe::RefUnwindSafe for achart_host::NewOrder
-impl core::panic::unwind_safe::UnwindSafe for achart_host::NewOrder
 pub struct achart_host::NoHostCalls
 impl achart_host::HostCall for achart_host::NoHostCalls
 pub fn achart_host::NoHostCalls::host_call(&mut self, &mut dyn achart_host::Plugin, u32, u32) -> core::result::Result<u64, achart_host::PluginError>
@@ -2035,6 +2035,22 @@ impl core::marker::Unpin for achart_host::NumberedLine
 impl core::marker::UnsafeUnpin for achart_host::NumberedLine
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::NumberedLine
 impl core::panic::unwind_safe::UnwindSafe for achart_host::NumberedLine
+pub struct achart_host::OrderReply
+impl achart_host::OrderReply
+pub fn achart_host::OrderReply::tell(&self, achart_abi::orders::OrderNews)
+impl core::fmt::Debug for achart_host::OrderReply
+pub fn achart_host::OrderReply::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::ops::drop::Drop for achart_host::OrderReply
+pub fn achart_host::OrderReply::drop(&mut self)
+impl core::marker::Forget for achart_host::OrderReply
+impl !core::marker::Freeze for achart_host::OrderReply
+impl core::marker::Move for achart_host::OrderReply
+impl !core::marker::Send for achart_host::OrderReply
+impl !core::marker::Sync for achart_host::OrderReply
+impl core::marker::Unpin for achart_host::OrderReply
+impl core::marker::UnsafeUnpin for achart_host::OrderReply
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_host::OrderReply
+impl !core::panic::unwind_safe::UnwindSafe for achart_host::OrderReply
 pub struct achart_host::PaletteStorage<B>
 impl<B: achart_host::StorageBackend> achart_host::PaletteStorage<B>
 pub fn achart_host::PaletteStorage<B>::bind_module(&mut self, &str, achart_host::ModuleDigest) -> core::result::Result<bool, achart_abi::host_call::HostError>
@@ -2165,11 +2181,15 @@ impl<P> !core::panic::unwind_safe::UnwindSafe for achart_host::PluginPalette<P>
 pub struct achart_host::PluginPanel<P>
 impl<P: achart_host::Plugin> achart_host::PluginPanel<P>
 pub fn achart_host::PluginPanel<P>::app_data(&mut self, achart_abi::panel::AppData, achart_core::meta::Licence) -> core::result::Result<(), achart_host::PanelCallError>
+pub fn achart_host::PluginPanel<P>::connect_orders(&self, u64) -> bool
+pub fn achart_host::PluginPanel<P>::disconnect_orders(&self) -> bool
 pub fn achart_host::PluginPanel<P>::failed(&self) -> core::option::Option<achart_host::PluginError>
 pub fn achart_host::PluginPanel<P>::hold_licence(&self, achart_core::meta::Licence)
 pub fn achart_host::PluginPanel<P>::input(&mut self, achart_abi::panel::Event) -> core::result::Result<achart_abi::panel::Handled, achart_host::PanelCallError>
 pub fn achart_host::PluginPanel<P>::new(achart_host::SharedPlugin<P>, achart_host::NodeLink, u64) -> Self
 pub fn achart_host::PluginPanel<P>::set_view_deadline(&mut self, u64) -> core::result::Result<(), achart_host::PluginError>
+pub fn achart_host::PluginPanel<P>::take_orders(&self) -> alloc::vec::Vec<achart_host::RequestedOrder>
+pub fn achart_host::PluginPanel<P>::take_refused_orders(&self) -> core::option::Option<achart_host::RefusedOrders>
 pub fn achart_host::PluginPanel<P>::theme(&mut self, achart_abi::panel::ThemeValues) -> core::result::Result<(), achart_host::PanelCallError>
 pub fn achart_host::PluginPanel<P>::view(&mut self, achart_abi::panel::View) -> core::result::Result<achart_abi::panel::Viewed, achart_host::PanelCallError>
 impl<P: core::fmt::Debug> core::fmt::Debug for achart_host::PluginPanel<P>
@@ -2455,6 +2475,27 @@ impl core::marker::Unpin for achart_host::Recording
 impl core::marker::UnsafeUnpin for achart_host::Recording
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::Recording
 impl core::panic::unwind_safe::UnwindSafe for achart_host::Recording
+pub struct achart_host::RefusedOrders
+pub achart_host::RefusedOrders::latest: achart_host::OrderRefusal
+pub achart_host::RefusedOrders::times: u64
+impl core::clone::Clone for achart_host::RefusedOrders
+pub fn achart_host::RefusedOrders::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::RefusedOrders
+impl core::cmp::PartialEq for achart_host::RefusedOrders
+pub fn achart_host::RefusedOrders::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::RefusedOrders
+pub fn achart_host::RefusedOrders::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_host::RefusedOrders
+impl core::marker::StructuralPartialEq for achart_host::RefusedOrders
+impl core::marker::Forget for achart_host::RefusedOrders
+impl core::marker::Freeze for achart_host::RefusedOrders
+impl core::marker::Move for achart_host::RefusedOrders
+impl core::marker::Send for achart_host::RefusedOrders
+impl core::marker::Sync for achart_host::RefusedOrders
+impl core::marker::Unpin for achart_host::RefusedOrders
+impl core::marker::UnsafeUnpin for achart_host::RefusedOrders
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::RefusedOrders
+impl core::panic::unwind_safe::UnwindSafe for achart_host::RefusedOrders
 pub struct achart_host::Region
 pub achart_host::Region::len: u32
 pub achart_host::Region::ptr: u32
@@ -2539,6 +2580,22 @@ impl core::marker::Unpin for achart_host::Reply
 impl core::marker::UnsafeUnpin for achart_host::Reply
 impl !core::panic::unwind_safe::RefUnwindSafe for achart_host::Reply
 impl !core::panic::unwind_safe::UnwindSafe for achart_host::Reply
+pub struct achart_host::RequestedOrder
+pub achart_host::RequestedOrder::anchor: core::option::Option<achart_draw::Rect>
+pub achart_host::RequestedOrder::connection: u64
+pub achart_host::RequestedOrder::reply: achart_host::OrderReply
+pub achart_host::RequestedOrder::request: achart_abi::orders::OrderRequest
+impl core::fmt::Debug for achart_host::RequestedOrder
+pub fn achart_host::RequestedOrder::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_host::RequestedOrder
+impl !core::marker::Freeze for achart_host::RequestedOrder
+impl core::marker::Move for achart_host::RequestedOrder
+impl !core::marker::Send for achart_host::RequestedOrder
+impl !core::marker::Sync for achart_host::RequestedOrder
+impl core::marker::Unpin for achart_host::RequestedOrder
+impl core::marker::UnsafeUnpin for achart_host::RequestedOrder
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_host::RequestedOrder
+impl !core::panic::unwind_safe::UnwindSafe for achart_host::RequestedOrder
 pub struct achart_host::Resolved
 pub achart_host::Resolved::settings: achart_core::settings::Settings
 pub achart_host::Resolved::warnings: alloc::vec::Vec<achart_host::Warning>

@@ -850,9 +850,11 @@ fn abi_11_numbers_every_host_call_and_answer_once() {
         super::QUOTED_ENTRIES,
         super::REPORT_QUOTES,
         super::STORAGE_CLAIM,
+        super::REQUEST_ORDER,
+        super::CAN_ORDER,
     ]);
     calls.sort_unstable();
-    assert_eq!(calls, (0..=42).collect::<Vec<u64>>(), "host calls");
+    assert_eq!(calls, (0..=44).collect::<Vec<u64>>(), "host calls");
     let answers = [super::DONE, super::PENDING, super::ERROR, super::VALUE];
     assert_eq!(answers, [0, 1, 2, 3], "answers");
 }

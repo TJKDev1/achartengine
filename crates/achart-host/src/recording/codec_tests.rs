@@ -1,6 +1,7 @@
 //! Unit tests for the versioned binary codec of [`Recording`].
 
 use achart_abi::manifest::{Orders, Role};
+use achart_abi::orders::{EncodedOrder, OrderRequest};
 use achart_abi::{CallResult, ErrorKind, HostError, HostResponse};
 use achart_core::{
     Change, Column, ColumnMeta, ColumnSpec, ColumnType, ColumnValues, Dataset, Licence,
@@ -117,6 +118,8 @@ fn all_host_call_kinds() -> Vec<RecordedHostCall> {
         ),
         (HostCallKind::ReportQuotes, HostResponse::Done),
         (HostCallKind::StorageClaim, HostResponse::Pending { id: 13 }),
+        (HostCallKind::RequestOrder, HostResponse::Pending { id: 14 }),
+        (HostCallKind::CanOrder, HostResponse::Value(vec![0xc3])),
         (
             HostCallKind::Invalid,
             HostResponse::Error(HostError {
@@ -664,7 +667,9 @@ fn a_connection_state_call_is_recorded_by_its_kind() {
 }
 
 #[test]
-fn the_quotes_calls_and_a_claim_are_recorded_by_their_kinds() {
+fn the_calls_for_quotes_claims_and_orders_are_recorded_by_their_kinds() {
+    let order = EncodedOrder::new(OrderRequest::Close, None);
+    let order = achart_abi::HostRequest::RequestOrder(order);
     for (request, kind, name) in [
         (
             achart_abi::HostRequest::QuotedEntries,
@@ -680,6 +685,12 @@ fn the_quotes_calls_and_a_claim_are_recorded_by_their_kinds() {
             achart_abi::HostRequest::StorageClaim { name: "a" },
             HostCallKind::StorageClaim,
             "storage.claim",
+        ),
+        (order, HostCallKind::RequestOrder, "request_order"),
+        (
+            achart_abi::HostRequest::CanOrder,
+            HostCallKind::CanOrder,
+            "can_order",
         ),
     ] {
         assert_eq!(host_call_kind(&request), Some(kind));

@@ -30,9 +30,11 @@ pub enum TimeframeOutcome {
 
 impl Host {
     /// Loads `source`, the source of `chart`, in `timeframe`, and names the chart by it, in one
-    /// undo group. Of the source's own settings only the one that picks the timeframe changes. If
-    /// another chart owns or draws the source, `chart` gets a copy of it, as for
-    /// [`open_entry`](Self::open_entry).
+    /// undo group labelled "Timeframe changed". Of the source's own settings only the one that
+    /// picks the timeframe changes. If another chart owns or draws the source, `chart` gets a copy
+    /// of it and owns the copy, as for [`open_entry`](Self::open_entry). A source that nothing owns
+    /// and no other chart draws stays without an owner: a timeframe changes one of its settings,
+    /// while an entry replaces them all and so takes the source.
     ///
     /// # Errors
     ///
@@ -73,8 +75,13 @@ impl Host {
         };
         pending.charts.insert(chart, after);
         let picked = Settings::new().with(field.as_str(), value.clone());
-        self.layer_in_place(source, Some(Owner::Chart(chart)), &picked, &mut pending)?;
-        let opened = self.grouped(|host| {
+        let owner = if self.needs_copy(source, chart, &[chart]) {
+            Some(Owner::Chart(chart))
+        } else {
+            self.graph.owner(source)
+        };
+        self.layer_in_place(source, owner, &picked, &mut pending)?;
+        let opened = self.labelled("Timeframe changed", |host| {
             let (node, mut dropped) = host.source_apart(source, chart, &[chart])?;
             let subject = Subject::Node(node);
             let (plugin, _) = host.subject_of(subject, &Pending::default())?;

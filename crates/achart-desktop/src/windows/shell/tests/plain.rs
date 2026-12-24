@@ -528,6 +528,26 @@ fn plain_window_panel_tabs_route_input_and_fall_back_on_close_or_move() {
 }
 
 #[test]
+fn a_panel_hears_of_a_release_that_the_open_shells_menu_takes() {
+    let mut app = App::new("plain-menu-release", true);
+    let (key, _) = app.chart_window();
+    let panel = app.panel(key);
+    app.host.stop_shell();
+    app.draw(key);
+    app.click(key, "test.panel");
+    app.draw(key);
+    app.inputs(panel);
+    let _ = app.input(key, &press(200.0, 300.0));
+    assert!(app.inputs(panel) >= 1, "the button is down in the panel");
+    let _ = app.input(key, &ctrl_shift_f12(KeyState::Pressed));
+    assert!(app.windows.shells_menu_open(key));
+    app.draw(key);
+    app.inputs(panel);
+    let _ = app.input(key, &release(200.0, 300.0));
+    assert_eq!(app.inputs(panel), 1, "that the pointer left");
+}
+
+#[test]
 fn shells_dropdown_swaps_shells_and_blocks_input_behind_popover() {
     let mut app = App::new("plain-dropdown-swap", true);
     load_shell_b(&mut app);

@@ -89,6 +89,9 @@ pub(super) struct PanelState {
     pub(super) pointer: Option<NodeId>,
     /// What a press captured the pointer for, until the release.
     pub(super) captured: Option<Captor>,
+    /// The panel that was sent a press of the primary button and neither its release nor that the
+    /// pointer left ([`Windows::end_unheard_press`]).
+    pressed: Option<NodeId>,
     /// What each finger touching the window captured, from its start to its end.
     pub(super) touches: BTreeMap<u64, Captor>,
     /// The cursor the pointer shows.
@@ -167,6 +170,9 @@ impl PanelState {
         self.notices.retain(|node, _| panels.contains(node));
         self.hidden_marks.keep(panels);
         self.plain.keep(panels);
+        if !has(&self.pressed) {
+            self.pressed = None;
+        }
     }
 }
 
@@ -674,6 +680,46 @@ impl Windows {
         (lists, popover)
     }
 
+    /// Tells the panel the primary button went down in that the pointer left it, if `input` says
+    /// that the button came up or the pointer left the window and the panel hasn't heard of it.
+    /// Returns whether the panel wants to be drawn again.
+    ///
+    /// Something above the panels can take a release, such as a mark in the title bar or an open
+    /// menu. The panel would go on as if the button were down, and take a pointer that only passes
+    /// by for a drag. It could even order with it (ADR 0105), so this runs after every input,
+    /// whatever took it.
+    pub(super) fn end_unheard_press(
+        &mut self,
+        host: &mut Host,
+        key: WindowKey,
+        input: &Input,
+    ) -> bool {
+        let Input::Pointer(event) = input else {
+            return false;
+        };
+        let ends = matches!(
+            event.action,
+            PointerAction::Released(Button::Primary) | PointerAction::Left
+        );
+        let window = self.open.get_mut(&key).filter(|_| ends);
+        // A panel that was hidden meanwhile gets nothing. It lost the focus then, which ends its
+        // presses too.
+        let pressed = window.and_then(|window| {
+            let node = window.panel_state.pressed.take()?;
+            is_shown(&window.shown_panels(), node).then_some(node)
+        });
+        let Some(node) = pressed else {
+            return false;
+        };
+        let leave = PointerEvent {
+            action: PointerAction::Left,
+            point: Point::new(0.0, 0.0),
+            modifiers: event.modifiers,
+        };
+        host.panel_input(node, Event::Input(Input::Pointer(leave)))
+            .is_some_and(|handled| handled.redraw)
+    }
+
     /// Hands `input` in the window `key`, of `size`, to a panel or the shell if one takes it,
     /// and returns what the charts get.
     ///
@@ -923,6 +969,14 @@ impl Routing<'_> {
         let point = local(event.point, placed.area);
         if self.host.panel_failed(node) {
             return (leave, self.notice_press(node, point, event.action));
+        }
+        match event.action {
+            PointerAction::Pressed(Button::Primary) => self.state.pressed = Some(node),
+            PointerAction::Released(Button::Primary) => self.state.pressed = None,
+            PointerAction::Pressed(_)
+            | PointerAction::Released(_)
+            | PointerAction::Moved
+            | PointerAction::Left => {}
         }
         let moved = Input::Pointer(PointerEvent { point, ..*event });
         self.send(node, Event::Input(moved), true);

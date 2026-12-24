@@ -117,7 +117,7 @@ fn a_value_of_another_type_is_refused() {
     assert_eq!(
         bool::decode(&[1]),
         Err(DecodeError::Malformed {
-            expected: "whether the node holds the name: a bool",
+            expected: "yes or no: a bool",
             at: 0
         }),
         "a number for a claim"

@@ -16,7 +16,7 @@ mod zone;
 pub use inspect::{InspectedObject, InspectedSetting, InspectedToken, Inspection};
 pub use panels::{PlacedPanel, Placement, Routed};
 pub(crate) use shell::act_shell_call;
-pub use shell::{ContextPress, HiddenPanel, ShellEffect, place_palette};
+pub use shell::{ContextPress, HiddenPanel, ShellEffect, TimeframeRefusal, place_palette};
 pub use zone::TimeZone;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -1469,9 +1469,12 @@ impl Windows {
     }
 
     /// Loads the source of the chart `chart` in the window `key` in `timeframe` and names the
-    /// chart by it, in one undo group (ADR 0064). The source is the one the View names: that of
-    /// the series the first pane's readout reads. Other sources on the chart stay as they are. If another chart draws the source, this one gets a copy of it. The next draw or input
-    /// may move the chart to the [starting range](Self::set_starting_range).
+    /// chart by it, in one undo group (ADR 0064). The step's label is "Timeframe changed", or that
+    /// of the group the app has open. The source is the one the View names: that of the series the
+    /// first pane's readout reads. Other sources on the chart stay as they are. If another chart
+    /// draws or owns the source, this one gets a copy of it, which it owns. A source that nothing
+    /// owns stays so. The next draw or input may move the chart to the
+    /// [starting range](Self::set_starting_range).
     ///
     /// The source marks the setting that picks its timeframe
     /// ([`SettingsSchema::timeframe_field`](achart_abi::settings_schema::SettingsSchema::timeframe_field)).
@@ -1655,6 +1658,22 @@ impl Windows {
     ///
     /// As [`ChartView::input`].
     pub fn input(
+        &mut self,
+        host: &mut Host,
+        key: WindowKey,
+        input: &Input,
+        size: LogicalSize<u32>,
+    ) -> Result<Routed, DesktopError> {
+        let routed = self.route_input(host, key, input, size);
+        let left = self.end_unheard_press(host, key, input);
+        let mut routed = routed?;
+        routed.redraw |= left;
+        Ok(routed)
+    }
+
+    /// Does what [`input`](Self::input) says, except for telling a panel of a release that
+    /// something else took.
+    fn route_input(
         &mut self,
         host: &mut Host,
         key: WindowKey,
@@ -1950,7 +1969,7 @@ impl Windows {
     /// in any window, and returns those whose symbol changed, in the order of the windows' keys
     /// and of each layout's charts. The host sets each chart's symbol
     /// ([`Host::set_chart_symbol`]), in one undo group, and the change goes out on `symbol.1`
-    /// for plugins.
+    /// for plugins. The step's label is "Symbol changed", or that of the group the app has open.
     ///
     /// # Errors
     ///
@@ -2346,7 +2365,7 @@ fn set_symbols(
     symbol: &str,
 ) -> Result<Vec<SymbolChanged>, WindowError> {
     let mut changed = Vec::new();
-    host.graph_mut().begin_group();
+    host.graph_mut().begin_group_with_label("Symbol changed");
     for &(window, chart) in charts {
         let Some(old) = host.graph().chart(chart).map(|state| state.symbol.clone()) else {
             continue;

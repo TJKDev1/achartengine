@@ -68,7 +68,7 @@ pub fn call(service: &str, request: &[u8]) -> Result<Token<Vec<u8>>, HostError> 
 /// Why the host refused the call, such as [`ErrorKind::Denied`](super::ErrorKind::Denied) if
 /// the plugin doesn't say it provides `service`.
 pub fn serve(service: &str) -> Result<Serving, HostError> {
-    let id = start_pending(&HostRequest::Serve { service }, results::Kind::Subscription)?;
+    let id = start_pending(&HostRequest::Serve { service }, results::SUBSCRIPTION)?;
     Ok(Serving::waiting_for(id))
 }
 
@@ -113,7 +113,7 @@ impl Serving {
             self.ended = true;
             // A request that doesn't decode ends the serving here, so stop the host sending
             // more. After the host's own failure this does nothing.
-            abandon(self.id, results::Kind::Subscription);
+            abandon(self.id, results::SUBSCRIPTION);
         }
         Some(request)
     }
@@ -127,6 +127,6 @@ impl Serving {
 
 impl Drop for Serving {
     fn drop(&mut self) {
-        abandon(self.id, results::Kind::Subscription);
+        abandon(self.id, results::SUBSCRIPTION);
     }
 }

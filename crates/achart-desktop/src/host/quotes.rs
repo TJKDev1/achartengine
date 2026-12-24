@@ -34,9 +34,16 @@ const UPDATE_EVERY: i64 = SECOND;
 /// before it failed starts over with a wait of a second.
 const LONGEST_WAIT: i64 = 60 * SECOND;
 
-/// The most bytes of a failed instance's error the host keeps. The plugin writes the error, and
-/// every step until the retry reads it, so one of many megabytes would slow them all.
+/// The most bytes of an error the host keeps or passes on that may hold a plugin's own text.
 const MAX_ERROR_BYTES: usize = 1024;
+
+/// `text` cut to [`MAX_ERROR_BYTES`].
+pub(crate) fn cut_error(mut text: String) -> String {
+    text.truncate(text.floor_char_boundary(MAX_ERROR_BYTES));
+    // Or the string would keep the room of the whole error.
+    text.shrink_to_fit();
+    text
+}
 
 /// An entry of a source's catalog, for [`Host::set_quoted_entries`] and [`Host::quote`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -323,10 +330,8 @@ impl Host {
         failures: u32,
         now: Timestamp,
     ) -> SourceState {
-        let kept = error.message.floor_char_boundary(MAX_ERROR_BYTES);
-        error.message.truncate(kept);
-        // Or the string would keep the room of the whole error.
-        error.message.shrink_to_fit();
+        // Every step until the retry reads it, so one of many megabytes would slow them all.
+        error.message = cut_error(error.message);
         let wait = wait_after(failures);
         let logs = self.logs.written_by(plugin);
         // The error may be in the plugin's words, so it isn't part of the host's line.

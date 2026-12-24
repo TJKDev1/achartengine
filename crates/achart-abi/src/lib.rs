@@ -223,6 +223,8 @@
 //! | Shell host calls | `[17]` open window, `[18, window]` close window, `[19, window, keyboard target]`, `[20, window, plugin: str]` open panel, `[21, node]` close panel, `[22, node, window]` move panel, `[23, chart, direction, place]` split chart, `[24, chart]` remove chart, `[25, chart, window]` move chart, `[26, chart, symbol: str]` of 1 to 64 bytes, `[27, chart, timeframe: str]` of 1 to 16, `[28, chart, link group or nil]`, `[29, window, [plugin: str or nil, command: str], node or nil]` run command, `[30, node, target, variant, view]` open settings, `[31]` plugin manager, `[32]` install, `[33, window, scope: uint or nil, anchor: rect or nil]` open palette; direction `0` side by side, `1` one above the other; place `0` before, `1` after; target `0` node to `5` preset, variant `0` all to `3` symbol and timeframe, view `0` primary, `1` full; scope `0` commands to `5` ask |
 //! | Command state host call | `[34, command: str, on: bool]`, whether one of the plugin's toggle commands is on (ADR 0078) |
 //! | Write clipboard host call | `[35, text: str]`, a panel's copy or cut (ADR 0009) |
+//! | Request order host call | `[43, request, anchor: [x, y, width, height] or nil]`, with `request` as [`OrderRequest`](orders::OrderRequest) says, for a panel whose user pressed something (ADR 0105) |
+//! | Can order host call | `[44]`, answered with a bool: whether a request of the panel can reach a broker (ADR 0105) |
 //! | Connection state host call | `[38, state]`, how a source's connection stands: `0` connected, `1` connecting, `2` reconnecting, `3` offline or `4` error ([ADR 0064](https://github.com/TJKDev1/achartengine/blob/main/docs/adr/0064-shell-role.md)) |
 //! | Quoted entries host call | `[40]`; each result is the set of entries to quote ([ADR 0102](https://github.com/TJKDev1/achartengine/blob/main/docs/adr/0102-quotes-from-a-source.md)) |
 //! | Report quotes host call | `[41, report: bin]`, the report as the [`quotes`] module describes it |
@@ -286,6 +288,7 @@ mod data;
 mod host_call;
 pub mod manifest;
 mod message;
+pub mod orders;
 pub mod palette;
 pub mod panel;
 pub mod quotes;

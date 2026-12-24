@@ -128,10 +128,7 @@ impl<M: TopicMessage> Messages<M> {
 /// Why the host refused the call, such as [`ErrorKind::Denied`] without the permission to
 /// subscribe to `topic`.
 pub fn subscribe(topic: &str) -> Result<Subscription, HostError> {
-    let id = start_pending(
-        &HostRequest::Subscribe { topic },
-        results::Kind::Subscription,
-    )?;
+    let id = start_pending(&HostRequest::Subscribe { topic }, results::SUBSCRIPTION)?;
     Ok(Subscription::waiting_for(id))
 }
 
@@ -165,7 +162,7 @@ impl Subscription {
             self.ended = true;
             // A message that doesn't decode ends the subscription here, so stop the host
             // sending more. After the host's own failure this does nothing.
-            abandon(self.id, results::Kind::Subscription);
+            abandon(self.id, results::SUBSCRIPTION);
         }
         Some(message)
     }
@@ -179,6 +176,6 @@ impl Subscription {
 
 impl Drop for Subscription {
     fn drop(&mut self) {
-        abandon(self.id, results::Kind::Subscription);
+        abandon(self.id, results::SUBSCRIPTION);
     }
 }

@@ -1140,6 +1140,8 @@ fn apply_replay_store_effect(
         | HostRequest::ConnectionState(_)
         | HostRequest::QuotedEntries
         | HostRequest::ReportQuotes { .. }
+        | HostRequest::RequestOrder(_)
+        | HostRequest::CanOrder
         | HostRequest::WriteClipboard { .. } => {}
     }
 }

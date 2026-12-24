@@ -3,6 +3,7 @@ use core::marker::PhantomData;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use achart_abi::orders::EncodedOrder;
 use achart_abi::palette::Scope;
 use achart_abi::shell::ShellCall;
 use achart_abi::{CallResult, CallValue, HostRequest, HostResponse, LogLevel};
@@ -14,7 +15,7 @@ use achart_view::{Direction, Place};
 
 use super::{
     ErrorKind, HostError, HttpMethod, SecretPlace, SecretUse, SocketEvent, Token, bus, command,
-    log, measure_text, net, results, service, shell, storage, with_native_host,
+    log, measure_text, net, order, results, service, shell, storage, with_native_host,
 };
 
 /// A token for call `id`, as `start` makes when the host answers Pending. Each test runs on
@@ -152,7 +153,7 @@ fn natively_net_calls_fail() {
 
 /// A connection for connect call `id`, as `connect` makes when the host answers Pending.
 fn connection(id: u64) -> net::Connection {
-    results::wait_for(id, results::Kind::Stream);
+    results::wait_for(id, net::EVENTS);
     net::Connection::waiting_for(id)
 }
 
@@ -269,7 +270,7 @@ fn a_connection_shows_its_call() {
 /// An event stream for event stream call `id`, as `event_stream` makes when the host answers
 /// Pending.
 fn event_stream(id: u64) -> net::EventStream {
-    results::wait_for(id, results::Kind::Stream);
+    results::wait_for(id, net::EVENTS);
     net::EventStream::waiting_for(id)
 }
 
@@ -350,7 +351,7 @@ fn a_token_shows_its_call() {
 
 /// A subscription for subscribe call `id`, as `subscribe` makes when the host answers Pending.
 fn subscription(id: u64) -> bus::Subscription {
-    results::wait_for(id, results::Kind::Subscription);
+    results::wait_for(id, results::SUBSCRIPTION);
     bus::Subscription::waiting_for(id)
 }
 
@@ -430,7 +431,7 @@ fn natively_bus_calls_fail() {
 
 /// The decoded messages of subscribe call `id`.
 fn messages<M: bus::TopicMessage>(id: u64) -> bus::Messages<M> {
-    results::wait_for(id, results::Kind::Subscription);
+    results::wait_for(id, results::SUBSCRIPTION);
     bus::Messages::of(bus::Subscription::waiting_for(id))
 }
 
@@ -472,7 +473,7 @@ fn messages_decode_each_and_skip_one_that_doesnt() {
 }
 
 fn handling(id: u64) -> command::Handling {
-    results::wait_for(id, results::Kind::Subscription);
+    results::wait_for(id, results::SUBSCRIPTION);
     command::Handling::waiting_for(id)
 }
 
@@ -525,7 +526,7 @@ fn a_dropped_handling_throws_its_invocations_away() {
 }
 
 fn serving(id: u64) -> service::Serving {
-    results::wait_for(id, results::Kind::Subscription);
+    results::wait_for(id, results::SUBSCRIPTION);
     service::Serving::waiting_for(id)
 }
 
@@ -634,6 +635,99 @@ fn a_clipboard_write_sends_its_text_and_takes_the_hosts_answer() {
         super::write_clipboard("x"),
         Err(failed("there's no host when a plugin runs natively"))
     );
+}
+
+fn order_name() -> order::OrderName {
+    order::OrderName {
+        strategy: false,
+        time: achart_core::Timestamp(5),
+        id: 0,
+    }
+}
+
+/// The call the host answers Pending with `id`.
+fn requested(id: u64) -> order::OrderCall {
+    let answer = HostResponse::Pending { id }.encode().unwrap();
+    with_reply(answer, || {
+        order::request_order(order::OrderRequest::Close, None)
+    })
+    .unwrap()
+}
+
+#[test]
+fn an_order_is_requested_with_its_anchor() {
+    let sent = Rc::new(RefCell::new(Vec::new()));
+    let seen = Rc::clone(&sent);
+    let request = order::OrderRequest::Cancel(order_name());
+    let anchor = Some(Rect {
+        x: 1.0,
+        y: 2.0,
+        width: 3.0,
+        height: 4.0,
+    });
+    let denied = HostError {
+        kind: ErrorKind::Denied,
+        message: "no press".into(),
+    };
+    let refusal = HostResponse::Error(denied.clone()).encode().unwrap();
+    let answer = with_native_host(
+        move |raw| {
+            seen.borrow_mut().extend_from_slice(raw);
+            Ok(refusal.clone())
+        },
+        || order::request_order(request, anchor),
+    );
+    assert_eq!(answer.unwrap_err(), denied);
+    assert_eq!(
+        HostRequest::decode(&sent.borrow()),
+        Ok(HostRequest::RequestOrder(EncodedOrder::new(
+            request, anchor
+        )))
+    );
+}
+
+#[test]
+fn an_orders_news_come_until_the_last() {
+    use order::OrderNews;
+    let mut order = requested(40);
+    assert_eq!(order.next_news(), None, "nothing arrived yet");
+    let sent = OrderNews::Sent(order_name());
+    let answered = OrderNews::Answered(order_name());
+    results::arrive(vec![ok(40, &OrderNews::Asking), ok(40, &sent)]).unwrap();
+    assert_eq!(order.next_news(), Some(Ok(OrderNews::Asking)));
+    assert_eq!(order.next_news(), Some(Ok(sent)));
+    assert_eq!(order.next_news(), None);
+    assert!(!order.has_ended());
+    results::arrive(vec![ok(40, &answered)]).unwrap();
+    assert_eq!(
+        results::arrive(vec![ok(40, &OrderNews::Asking)]),
+        Err("no host call is waiting for result 40".into()),
+        "nothing comes after the last"
+    );
+    assert_eq!(order.next_news(), Some(Ok(answered)));
+    assert!(order.has_ended());
+    assert_eq!(order.next_news(), None);
+}
+
+#[test]
+fn news_that_doesnt_decode_ends_the_call_and_a_dropped_one_throws_its_news_away() {
+    let mut order = requested(41);
+    results::arrive(vec![ok(41, &())]).unwrap();
+    let news = order.next_news().unwrap();
+    assert_eq!(news.unwrap_err().kind, ErrorKind::Malformed);
+    assert!(order.has_ended());
+    drop(requested(42));
+    let last = order::OrderNews::NotSent(order::not_sent::LATE.into());
+    results::arrive(vec![ok(42, &order::OrderNews::Asking), ok(42, &last)]).unwrap();
+    assert_eq!(results::take_event(42), None, "thrown away as they arrive");
+}
+
+#[test]
+fn whether_the_panel_can_order_is_answered_at_once() {
+    for can in [false, true] {
+        let answer = HostResponse::Value(can.encode().unwrap()).encode();
+        assert_eq!(with_reply(answer.unwrap(), order::can_order), Ok(can));
+    }
 }
 
 #[test]

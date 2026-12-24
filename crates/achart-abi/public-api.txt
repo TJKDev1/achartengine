@@ -1053,6 +1053,150 @@ pub const fn achart_abi::manifest::valid_author(&str) -> bool
 pub const fn achart_abi::manifest::valid_id(&str) -> bool
 pub const fn achart_abi::manifest::valid_name(&str) -> bool
 pub const fn achart_abi::manifest::valid_summary(&str) -> bool
+pub mod achart_abi::orders
+pub mod achart_abi::orders::not_sent
+pub const achart_abi::orders::not_sent::BROKER_CHANGED: &str
+pub const achart_abi::orders::not_sent::INVALID: &str
+pub const achart_abi::orders::not_sent::KEPT: &str
+pub const achart_abi::orders::not_sent::LATE: &str
+pub const achart_abi::orders::not_sent::NOTHING_HELD: &str
+pub const achart_abi::orders::not_sent::NOT_ANSWERED: &str
+pub const achart_abi::orders::not_sent::NOT_CONNECTED: &str
+pub const achart_abi::orders::not_sent::NOT_READY: &str
+pub const achart_abi::orders::not_sent::NO_SUCH_ORDER: &str
+pub const achart_abi::orders::not_sent::STRATEGY: &str
+pub const achart_abi::orders::not_sent::TOO_MANY: &str
+pub const achart_abi::orders::not_sent::UNSURE: &str
+pub enum achart_abi::orders::OrderNews
+pub achart_abi::orders::OrderNews::AlreadyEnded
+pub achart_abi::orders::OrderNews::Answered(achart_abi::orders::OrderName)
+pub achart_abi::orders::OrderNews::Asking
+pub achart_abi::orders::OrderNews::NotSent(alloc::string::String)
+pub achart_abi::orders::OrderNews::Sent(achart_abi::orders::OrderName)
+pub achart_abi::orders::OrderNews::Unknown(achart_abi::orders::OrderName)
+impl achart_abi::orders::OrderNews
+pub fn achart_abi::orders::OrderNews::is_last(&self) -> bool
+impl achart_abi::CallValue for achart_abi::orders::OrderNews
+pub fn achart_abi::orders::OrderNews::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::orders::OrderNews::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+impl core::clone::Clone for achart_abi::orders::OrderNews
+pub fn achart_abi::orders::OrderNews::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::orders::OrderNews
+impl core::cmp::PartialEq for achart_abi::orders::OrderNews
+pub fn achart_abi::orders::OrderNews::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::orders::OrderNews
+pub fn achart_abi::orders::OrderNews::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::orders::OrderNews
+impl core::marker::Forget for achart_abi::orders::OrderNews
+impl core::marker::Freeze for achart_abi::orders::OrderNews
+impl core::marker::Move for achart_abi::orders::OrderNews
+impl core::marker::Send for achart_abi::orders::OrderNews
+impl core::marker::Sync for achart_abi::orders::OrderNews
+impl core::marker::Unpin for achart_abi::orders::OrderNews
+impl core::marker::UnsafeUnpin for achart_abi::orders::OrderNews
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::orders::OrderNews
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::orders::OrderNews
+pub enum achart_abi::orders::OrderRequest
+pub achart_abi::orders::OrderRequest::Cancel(achart_abi::orders::OrderName)
+pub achart_abi::orders::OrderRequest::Close
+pub achart_abi::orders::OrderRequest::Place(achart_abi::orders::NewOrder)
+pub achart_abi::orders::OrderRequest::Replace
+pub achart_abi::orders::OrderRequest::Replace::order: achart_abi::orders::OrderName
+pub achart_abi::orders::OrderRequest::Replace::with: achart_abi::orders::NewOrder
+impl core::clone::Clone for achart_abi::orders::OrderRequest
+pub fn achart_abi::orders::OrderRequest::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::orders::OrderRequest
+pub fn achart_abi::orders::OrderRequest::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::orders::OrderRequest
+pub fn achart_abi::orders::OrderRequest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::orders::OrderRequest
+impl core::marker::StructuralPartialEq for achart_abi::orders::OrderRequest
+impl core::marker::Forget for achart_abi::orders::OrderRequest
+impl core::marker::Freeze for achart_abi::orders::OrderRequest
+impl core::marker::Move for achart_abi::orders::OrderRequest
+impl core::marker::Send for achart_abi::orders::OrderRequest
+impl core::marker::Sync for achart_abi::orders::OrderRequest
+impl core::marker::Unpin for achart_abi::orders::OrderRequest
+impl core::marker::UnsafeUnpin for achart_abi::orders::OrderRequest
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::orders::OrderRequest
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::orders::OrderRequest
+pub struct achart_abi::orders::EncodedOrder
+impl achart_abi::orders::EncodedOrder
+pub const fn achart_abi::orders::EncodedOrder::anchor(&self) -> core::option::Option<achart_draw::Rect>
+pub fn achart_abi::orders::EncodedOrder::new(achart_abi::orders::OrderRequest, core::option::Option<achart_draw::Rect>) -> Self
+pub const fn achart_abi::orders::EncodedOrder::request(&self) -> achart_abi::orders::OrderRequest
+impl core::clone::Clone for achart_abi::orders::EncodedOrder
+pub fn achart_abi::orders::EncodedOrder::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::orders::EncodedOrder
+pub fn achart_abi::orders::EncodedOrder::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::orders::EncodedOrder
+pub fn achart_abi::orders::EncodedOrder::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::orders::EncodedOrder
+impl core::marker::Forget for achart_abi::orders::EncodedOrder
+impl core::marker::Freeze for achart_abi::orders::EncodedOrder
+impl core::marker::Move for achart_abi::orders::EncodedOrder
+impl core::marker::Send for achart_abi::orders::EncodedOrder
+impl core::marker::Sync for achart_abi::orders::EncodedOrder
+impl core::marker::Unpin for achart_abi::orders::EncodedOrder
+impl core::marker::UnsafeUnpin for achart_abi::orders::EncodedOrder
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::orders::EncodedOrder
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::orders::EncodedOrder
+pub struct achart_abi::orders::NewOrder
+pub achart_abi::orders::NewOrder::closes: bool
+pub achart_abi::orders::NewOrder::limit: core::option::Option<f64>
+pub achart_abi::orders::NewOrder::quantity: f64
+pub achart_abi::orders::NewOrder::stop: core::option::Option<f64>
+pub achart_abi::orders::NewOrder::stop_loss: core::option::Option<f64>
+pub achart_abi::orders::NewOrder::take_profit: core::option::Option<f64>
+pub achart_abi::orders::NewOrder::until: core::option::Option<achart_core::column::Timestamp>
+impl achart_abi::orders::NewOrder
+pub const achart_abi::orders::NewOrder::UNTIL_CANCELLED: achart_core::column::Timestamp
+pub const fn achart_abi::orders::NewOrder::market(f64) -> Self
+impl core::clone::Clone for achart_abi::orders::NewOrder
+pub fn achart_abi::orders::NewOrder::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::orders::NewOrder
+pub fn achart_abi::orders::NewOrder::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::orders::NewOrder
+pub fn achart_abi::orders::NewOrder::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::orders::NewOrder
+impl core::marker::StructuralPartialEq for achart_abi::orders::NewOrder
+impl core::marker::Forget for achart_abi::orders::NewOrder
+impl core::marker::Freeze for achart_abi::orders::NewOrder
+impl core::marker::Move for achart_abi::orders::NewOrder
+impl core::marker::Send for achart_abi::orders::NewOrder
+impl core::marker::Sync for achart_abi::orders::NewOrder
+impl core::marker::Unpin for achart_abi::orders::NewOrder
+impl core::marker::UnsafeUnpin for achart_abi::orders::NewOrder
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::orders::NewOrder
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::orders::NewOrder
+pub struct achart_abi::orders::OrderName
+pub achart_abi::orders::OrderName::id: i64
+pub achart_abi::orders::OrderName::strategy: bool
+pub achart_abi::orders::OrderName::time: achart_core::column::Timestamp
+impl core::clone::Clone for achart_abi::orders::OrderName
+pub fn achart_abi::orders::OrderName::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::orders::OrderName
+impl core::cmp::Ord for achart_abi::orders::OrderName
+pub fn achart_abi::orders::OrderName::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for achart_abi::orders::OrderName
+pub fn achart_abi::orders::OrderName::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for achart_abi::orders::OrderName
+pub fn achart_abi::orders::OrderName::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for achart_abi::orders::OrderName
+pub fn achart_abi::orders::OrderName::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_abi::orders::OrderName
+pub fn achart_abi::orders::OrderName::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_abi::orders::OrderName
+impl core::marker::StructuralPartialEq for achart_abi::orders::OrderName
+impl core::marker::Forget for achart_abi::orders::OrderName
+impl core::marker::Freeze for achart_abi::orders::OrderName
+impl core::marker::Move for achart_abi::orders::OrderName
+impl core::marker::Send for achart_abi::orders::OrderName
+impl core::marker::Sync for achart_abi::orders::OrderName
+impl core::marker::Unpin for achart_abi::orders::OrderName
+impl core::marker::UnsafeUnpin for achart_abi::orders::OrderName
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::orders::OrderName
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::orders::OrderName
 pub mod achart_abi::palette
 pub enum achart_abi::palette::AskAnswer
 pub achart_abi::palette::AskAnswer::Answer
@@ -3200,6 +3344,7 @@ pub enum achart_abi::HostRequest<'a>
 pub achart_abi::HostRequest::CallService
 pub achart_abi::HostRequest::CallService::request: &'a [u8]
 pub achart_abi::HostRequest::CallService::service: &'a str
+pub achart_abi::HostRequest::CanOrder
 pub achart_abi::HostRequest::CommandAvailability
 pub achart_abi::HostRequest::CommandAvailability::availability: achart_abi::commands::Availability
 pub achart_abi::HostRequest::CommandAvailability::command: &'a str
@@ -3234,6 +3379,7 @@ pub achart_abi::HostRequest::Publish::topic: &'a str
 pub achart_abi::HostRequest::QuotedEntries
 pub achart_abi::HostRequest::ReportQuotes
 pub achart_abi::HostRequest::ReportQuotes::report: &'a [u8]
+pub achart_abi::HostRequest::RequestOrder(achart_abi::orders::EncodedOrder)
 pub achart_abi::HostRequest::Respond
 pub achart_abi::HostRequest::Respond::request: u64
 pub achart_abi::HostRequest::Respond::response: &'a [u8]
@@ -3974,6 +4120,9 @@ pub fn achart_abi::SocketEvent::encode(&self) -> core::result::Result<alloc::vec
 impl achart_abi::CallValue for achart_abi::commands::Invocation
 pub fn achart_abi::commands::Invocation::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
 pub fn achart_abi::commands::Invocation::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+impl achart_abi::CallValue for achart_abi::orders::OrderNews
+pub fn achart_abi::orders::OrderNews::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::orders::OrderNews::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
 impl achart_abi::CallValue for achart_draw::text::Metrics
 pub fn achart_draw::text::Metrics::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
 pub fn achart_draw::text::Metrics::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>

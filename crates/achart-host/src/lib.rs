@@ -82,6 +82,7 @@ mod meter;
 mod net;
 mod node;
 mod order_gate;
+mod panel_orders;
 mod panel_role;
 mod plugin_catalog;
 mod plugin_palette;
@@ -122,6 +123,7 @@ pub use achart_abi::commands::{
 };
 /// The types of a plugin's manifest, which [`read_manifest`] returns (ADR 0012).
 pub use achart_abi::manifest;
+pub use achart_abi::orders::NewOrder;
 /// The `palette.search` and `palette.ask` contracts a palette provider serves (ADR 0075).
 pub use achart_abi::palette;
 /// The panel messages and their values (ADR 0063), by the name the SDK gives them too.
@@ -159,7 +161,7 @@ pub use event_stream::{EVENT_STREAM_TYPE, ServerEvents};
 pub use grants::Grants;
 pub use hand_orders::{
     HAND_ORDER_WAIT, HAND_ORDERS_KIND, HandOrderAct, HandOrderRow, HandOrdersNode,
-    HandOrdersOutbox, NewOrder, hand_orders_schema,
+    HandOrdersOutbox, hand_orders_schema,
 };
 pub use link::{ArmState, NodeLink};
 pub use manifest_section::{
@@ -172,6 +174,7 @@ pub use net::{
     RESERVED_HEADERS, Scheme, SentMessage, Url,
 };
 pub use node::PluginNode;
+pub use panel_orders::{OrderRefusal, OrderReply, RefusedOrders, RequestedOrder};
 pub use panel_role::{PanelCallError, PluginPanel, SharedPlugin};
 pub use plugin_catalog::{
     InvalidEntry, InvalidValue, PluginCatalog, ValueProblem, check_entry, check_entry_for,

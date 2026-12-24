@@ -592,7 +592,7 @@ fn read_open_palette<'a>(reader: &mut Reader<'a>) -> Result<ShellCall<'a>, Decod
     })
 }
 
-fn read_anchor(reader: &mut Reader<'_>) -> Result<Rect, DecodeError> {
+pub(crate) fn read_anchor(reader: &mut Reader<'_>) -> Result<Rect, DecodeError> {
     const EXPECTED: &str =
         "an anchor: nil or [x, y, width, height] with finite fields and non-negative size";
     let at = reader.at();
