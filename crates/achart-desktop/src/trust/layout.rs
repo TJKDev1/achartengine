@@ -20,8 +20,6 @@ use crate::LogicalSize;
 
 /// The widest a panel gets, in pixels.
 const MAX_PANEL_WIDTH: f32 = 640.0;
-/// The step of the ladder of surfaces a trust screen is on in dark mode.
-pub(crate) const SURFACE_STEP: u8 = 1;
 /// The widest a card gets, in pixels.
 const MAX_CARD_WIDTH: f32 = 470.0;
 /// How many pixels a notch of the mouse wheel scrolls.
@@ -445,7 +443,7 @@ impl<'t> Panel<'t> {
         if self.is_card {
             drawn.commands.extend(self.card_lines(&footer));
         }
-        raise(&mut drawn.commands, self.theme.raised_step(SURFACE_STEP));
+        raise(&mut drawn.commands, Theme::RAISED_STEP);
         Screen {
             commands: drawn.commands,
             controls: drawn
@@ -780,7 +778,7 @@ impl<'t> Panel<'t> {
             controls: Vec::new(),
         };
         drawn.place(&laid, Point::new(self.frame.x, self.frame.y));
-        raise(&mut drawn.commands, self.theme.raised_step(SURFACE_STEP));
+        raise(&mut drawn.commands, Theme::RAISED_STEP);
         Screen {
             commands: drawn.commands,
             controls: Vec::new(),

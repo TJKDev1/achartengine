@@ -85,7 +85,7 @@ const ON_FILLS: [(ColorToken, ColorToken, f64); 8] = [
 const ON_CHROME: [ColorToken; 2] = [ColorToken::Text, ColorToken::TextMuted];
 
 /// The command palette's text and outlines on its own surface, which may be no step of the ladder,
-/// and its text on a selected row. The palette is on the step trust screens are on (ADR 0075,
+/// and its text on a selected row. The palette is on the step of floating panels (ADR 0075,
 /// ADR 0103).
 const ON_PALETTE: [(ColorToken, ColorToken, f64); 3] = [
     (ColorToken::PaletteText, ColorToken::PaletteSurface, 4.5),
@@ -106,8 +106,8 @@ pub(super) struct Pair {
     pub(super) minimum: f64,
 }
 
-/// Each pair the check measures, with the command palette on step `palette_step`.
-pub(super) fn pairs(palette_step: u8) -> Vec<Pair> {
+/// Each pair the check measures.
+pub(super) fn pairs() -> Vec<Pair> {
     let mut pairs = Vec::new();
     for step in 0..=4 {
         let back = ColorToken::surface(step);
@@ -162,20 +162,19 @@ pub(super) fn pairs(palette_step: u8) -> Vec<Pair> {
         pairs.push(Pair {
             front,
             back,
-            step: palette_step,
+            step: Theme::RAISED_STEP,
             minimum,
         });
     }
     pairs
 }
 
-/// A warning for each pair below its ratio, with `color` giving a token's colour on a step and the
-/// command palette on step `palette_step`.
+/// A warning for each pair below its ratio, with `color` giving a token's colour on a step.
 ///
 /// A see-through colour behind is laid over what it is drawn on ([`ground`]) first, and one in front
 /// over the colour behind it. A pair whose two colours are the same on a higher step as on a lower
 /// one, such as the text on the accent, is warned about once.
-pub(super) fn check(palette_step: u8, color: impl Fn(ColorToken, u8) -> Color) -> Vec<Warning> {
+pub(super) fn check(color: impl Fn(ColorToken, u8) -> Color) -> Vec<Warning> {
     let mut measured = Vec::new();
     let mut warnings = Vec::new();
     for Pair {
@@ -183,7 +182,7 @@ pub(super) fn check(palette_step: u8, color: impl Fn(ColorToken, u8) -> Color) -
         back,
         step,
         minimum,
-    } in pairs(palette_step)
+    } in pairs()
     {
         let front_color = color(front, step);
         let behind = over(color(back, step), ground(back, step, &color));

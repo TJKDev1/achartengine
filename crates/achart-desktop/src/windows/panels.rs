@@ -68,7 +68,7 @@ pub struct Routed {
 }
 
 /// The step a popover is drawn on, above every panel (ADR 0063).
-pub(super) const POPOVER_STEP: u8 = 2;
+pub(super) const POPOVER_STEP: u8 = Theme::RAISED_STEP;
 
 /// The most text a paste sends, in bytes. Longer text, such as a copied log, could run the panel
 /// out of fuel or memory as it inserts it, so the chord goes on as a key instead (ADR 0009).

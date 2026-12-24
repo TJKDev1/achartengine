@@ -1,0 +1,1 @@
+- **ui:** the icons `Icon::TICK`, `Icon::BACK` and `Icon::RESET` (#989).

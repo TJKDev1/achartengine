@@ -100,9 +100,8 @@ still draw a blue of its own inside its panel. To keep the marks meaning what th
 ### The ladder of surfaces
 
 There are five surfaces. `color.background` is step 0, behind the chart. `color.surface-1` holds
-panels, `color.surface-2` menus and popovers, and in dark mode `color.surface-3` dialogs above those.
-No draw list is on `color.surface-4`: it is what `{surface+1}` gives on step 3, such as a selected row
-in a dialog. In dark mode the base writes step `n` as
+panels and `color.surface-2` everything that floats (ADR 0103). No draw list is on
+`color.surface-4`: it is what `{surface+1}` gives on step 3. In dark mode the base writes step `n` as
 `mix({knob.canvas}, {knob.ink}, n * 0.07 * {knob.contrast})`, so that step 1 is today's surface
 colour. In light mode step 1 is 0.04 of the way to the ink, and the steps above it follow ADR 0103.
 
@@ -395,8 +394,10 @@ colour, which the host resolves after the plugin has drawn.
   70 % black in dark mode) and the lengths `shadow.offset` (12) and `shadow.blur` (32), from the
   mock's `--shadow-raised`. The mock's 1 px ring stays the surface's `color.divider` outline.
 - The plugin ABI carries it as tag 7 under version 11, which isn't published yet. A draw list a
-  plugin sends may hold at most 16 shadows, clips included (`MAX_SHADOWS`): each costs up to 32
-  fills for a few dozen bytes, so a list of thousands would stall the frame.
+  plugin sends may hold at most 32 shadows, clips included (`MAX_SHADOWS`): each costs up to 32
+  fills for a few dozen bytes, so a list of thousands would stall the frame. The limit was 16 until
+  a popover drew its shadow in up to six pieces around its control
+  ([ADR 0103](0103-raised-panels-in-light-mode.md)).
 - Inspect never finds a shadow: a user pointing at one means the surface above it or what lies
   under it.
 

@@ -469,7 +469,7 @@ fn the_row_being_confirmed_is_highlighted() {
                 matches!(
                     command,
                     Command::FillRects {
-                        color: Paint::Raised(ColorToken::SelectedRow, 1),
+                        color: Paint::Raised(ColorToken::SelectedRow, 2),
                         ..
                     }
                 )

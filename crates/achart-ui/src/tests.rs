@@ -124,6 +124,28 @@ fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
     }
 }
 
+/// Where the pieces of an open list's shadow are drawn.
+fn shadow_pieces(commands: &[Command]) -> Vec<Rect> {
+    commands
+        .iter()
+        .map_while(|command| match command {
+            Command::Clip { rect, commands, .. }
+                if matches!(commands[..], [Command::Shadow { .. }]) =>
+            {
+                Some(*rect)
+            }
+            Command::Clip { .. }
+            | Command::FillRects { .. }
+            | Command::FillTriangles { .. }
+            | Command::Segments { .. }
+            | Command::Polyline { .. }
+            | Command::StrokeRects { .. }
+            | Command::Shadow { .. }
+            | Command::Text { .. } => None,
+        })
+        .collect()
+}
+
 /// Every command in `commands`, with the ones inside clips, in drawing order.
 fn flat(commands: &[Command]) -> Vec<&Command> {
     let mut all = Vec::new();

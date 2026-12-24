@@ -70,12 +70,13 @@ fn on_canvas(mode: Mode, canvas: &str, ink: &str) -> Theme {
 }
 
 #[test]
-fn raised_panels_share_a_white_step_in_light_mode_and_climb_in_dark_mode() {
-    let steps = |theme: &Theme| [0, 1, 2, 3].map(|step| theme.raised_step(step));
+fn floating_panels_are_white_in_light_mode_and_lighter_than_docked_ones_in_dark_mode() {
     let light = on_canvas(Mode::Light, "#f3f9fa", "#121718");
-    assert_eq!(steps(&light), [2, 2, 2, 2]);
-    assert_eq!(surface(&light, 2), Color::rgb(255, 255, 255));
-    assert_eq!(steps(&Theme::new(Mode::Dark)), [0, 1, 2, 3]);
+    let raised = surface(&light, Theme::RAISED_STEP);
+    assert_eq!(raised, Color::rgb(255, 255, 255));
+    let dark = Theme::new(Mode::Dark);
+    let (docked, raised) = (surface(&dark, 1), surface(&dark, Theme::RAISED_STEP));
+    assert!(raised.r > docked.r, "{raised:?} over {docked:?}");
 }
 
 #[test]

@@ -1,6 +1,7 @@
 //! Tests of title-bar marks and dropdown listing for hidden panels with permissions (#332).
 
 use achart_abi::panel::Cursor;
+use achart_chart::testing::leaves;
 use achart_core::{NodeId, Owner as GraphOwner, WindowId};
 use achart_draw::input::{
     Input, Key, Modifiers, NamedKey, PointerAction, TouchEvent, TouchPhase, WheelDelta, WheelEvent,
@@ -113,6 +114,10 @@ fn clicking_mark_opens_list_and_escape_or_outside_click_closes_it() {
         .hidden_marks
         .list_rect()
         .unwrap();
+    let has_shadow = leaves(&drawn)
+        .into_iter()
+        .any(|command| matches!(command, Command::Shadow { rect, .. } if *rect == list_rect));
+    assert!(has_shadow, "the list looks like every panel that floats");
     let inside = app.input(key, &press(list_rect.x + 5.0, list_rect.y + 5.0));
     assert!(
         inside.used && !inside.redraw,

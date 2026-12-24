@@ -148,7 +148,8 @@ pub struct TextArea {
 pub struct Popover {
     /// Where it is, in the panel's pixels. It may reach outside the panel.
     pub rect: Rect,
-    /// What it draws, in the panel's pixels, on surface step 2.
+    /// What it draws, in the panel's pixels, on surface step 2. Its shadow reaches past `rect`, so a
+    /// host that clips it to the window or not at all shows the shadow whole.
     pub commands: Vec<Command>,
 }
 
@@ -386,7 +387,8 @@ impl Ui {
     /// the area, and the host draws it on top. Bounds that aren't finite or have no size count
     /// as `None`. Set them again whenever the window resizes.
     ///
-    /// A dropdown keeps its field's left edge; a menu also moves left to stay inside.
+    /// A popover starts at its control's left edge. One wider than its control moves left where it
+    /// would leave the bounds.
     pub fn set_popover_bounds(&mut self, bounds: Option<Rect>) {
         self.popover_bounds = bounds;
     }
@@ -470,9 +472,16 @@ impl Ui {
         let laid = self.lay_out(ctx, root);
         let look = self.look();
         let bounds = self.popover_room();
-        let popover = self
-            .open_popover(&laid)
-            .and_then(|(widget, open)| popover(ctx, &look, widget, open, bounds));
+        let popover = self.open_popover(&laid).and_then(|(widget, open)| {
+            let shown = Rect {
+                x: 0.0,
+                y: 0.0,
+                width: area.width,
+                height: area.height,
+            };
+            let clip = laid.clip_of(open.key(), shown)?;
+            popover(ctx, &look, widget, open, (bounds, clip))
+        });
         let frame = Frame {
             commands: draw(ctx, &look, &laid),
             text_area: self.text_area(ctx, &laid),

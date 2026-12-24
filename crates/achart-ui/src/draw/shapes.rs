@@ -44,6 +44,7 @@ impl Corners {
 
 /// `rect` filled with `color`, `corners` rounded by the length `radius`. A radius of 0 gives a
 /// plain rectangle.
+#[inline(never)]
 pub(crate) fn rounded_fill(
     ctx: Ctx<'_>,
     color: impl Into<Paint>,
@@ -68,6 +69,7 @@ pub(crate) fn rounded_fill(
 
 /// A line of `width` just inside `rect`'s edge, rounded as [`rounded_fill`] rounds a fill, so the
 /// two cover the same shape.
+#[inline(never)]
 pub(crate) fn rounded_outline(
     ctx: Ctx<'_>,
     (color, width): (ColorToken, LengthToken),
@@ -232,8 +234,117 @@ pub(crate) fn whole(value: f32) -> f32 {
     if part < 0.0 { floor - 1.0 } else { floor }
 }
 
+/// The control a panel opened from, which the panel's shadow leaves out. In a shadow it would look
+/// disabled.
+#[derive(Clone, Copy)]
+pub(crate) struct Opener {
+    pub(crate) rect: Rect,
+    /// The width of the focus ring round it, or 0 while it shows none.
+    pub(crate) ring: f32,
+    /// What its view shows of it, such as the scroll area it is in.
+    pub(crate) clip: Rect,
+}
+
+/// What lies under a panel that floats in `rect`, such as a card or a menu: its shadow, its surface
+/// and its edge (ADR 0103).
+pub(crate) fn raised_ground(ctx: Ctx<'_>, rect: Rect, opener: Option<Opener>) -> Vec<Command> {
+    let round = (LengthToken::LargeRadius, Corners::All);
+    let edge = (ColorToken::Divider, LengthToken::ThinLineWidth);
+    let mut out = match opener {
+        Some(opener) => shadow_around(ctx, rect, opener),
+        None => vec![raised_shadow(rect)],
+    };
+    out.push(rounded_fill(ctx, Paint::Surface(0), rect, round));
+    out.push(rounded_outline(ctx, edge, rect, round));
+    out
+}
+
+/// The shadow of a panel that floats in `rect`.
+#[inline(never)]
+fn raised_shadow(rect: Rect) -> Command {
+    Command::Shadow {
+        rect,
+        radius: Length::Token(LengthToken::LargeRadius),
+        color: ColorToken::Shadow.into(),
+        offset: Length::Token(LengthToken::ShadowOffset),
+        blur: Length::Token(LengthToken::ShadowBlur),
+    }
+}
+
+/// The shadow of a panel that floats in `rect`, but not on what shows of its `opener`.
+///
+/// Clips are rectangles, so the shadow is drawn once in each of up to six pieces around the control.
+/// The two corners beside the panel, where the shadow is strongest, have a notch that follows the
+/// control's round ones to within about a pixel.
+fn shadow_around(ctx: Ctx<'_>, rect: Rect, opener: Opener) -> Vec<Command> {
+    let hole = inset(on_whole_pixels(opener.rect, Corners::All), -opener.ring);
+    let hole = intersection(hole, opener.clip);
+    if hole.width <= 0.0 || hole.height <= 0.0 {
+        return vec![raised_shadow(rect)];
+    }
+    let notch = if ctx.length(LengthToken::SmallRadius) > 0.0 {
+        1.0 + whole(opener.ring / 2.0)
+    } else {
+        0.0
+    };
+    let (right, bottom) = (hole.x + hole.width, hole.y + hole.height);
+    // Outwards onto whole pixels, so that the edges two pieces share are the same number and round
+    // alike at every scale.
+    let offset = ctx.length(LengthToken::ShadowOffset);
+    let reach = 1.0 + ctx.length(LengthToken::ShadowBlur);
+    let (far_left, far_right) = (whole(rect.x - reach), whole(rect.x + rect.width + reach));
+    let far_bottom = whole(rect.y + rect.height + offset + reach);
+    let mut top = whole(rect.y + offset - reach);
+    // Only the end of the control that the panel lies past has the notch.
+    let upper = notch.min((hole.y - rect.y).max(0.0));
+    let lower = notch.min((rect.y - hole.y).max(0.0));
+    let nothing = (far_right, far_right);
+    let mut out = Vec::new();
+    // Each row's bottom, and the left and right ends of what it leaves out.
+    for (row_bottom, (from, to)) in [
+        (hole.y, nothing),
+        (hole.y + upper, (hole.x + upper, right - upper)),
+        (bottom - lower, (hole.x, right)),
+        (bottom, (hole.x + lower, right - lower)),
+        (far_bottom, nothing),
+    ] {
+        let height = row_bottom.min(far_bottom) - top;
+        if height <= 0.0 {
+            continue;
+        }
+        for (x, end) in [(far_left, from), (to, far_right)] {
+            if end <= x {
+                continue;
+            }
+            out.push(Command::Clip {
+                offset: Point::new(0.0, 0.0),
+                rect: Rect {
+                    x,
+                    y: top,
+                    width: end - x,
+                    height,
+                },
+                commands: vec![raised_shadow(rect)],
+            });
+        }
+        top = row_bottom;
+    }
+    out
+}
+
+/// Where `a` and `b` overlap. Its width or height is 0 or less where they don't.
+pub(crate) fn intersection(a: Rect, b: Rect) -> Rect {
+    let (x, y) = (a.x.max(b.x), a.y.max(b.y));
+    Rect {
+        x,
+        y,
+        width: (a.x + a.width).min(b.x + b.width) - x,
+        height: (a.y + a.height).min(b.y + b.height) - y,
+    }
+}
+
 /// `rect` with each edge moved in by `by`, or out when it's negative.
-fn inset(rect: Rect, by: f32) -> Rect {
+pub(crate) fn inset(rect: Rect, by: f32) -> Rect {
     Rect {
         x: rect.x + by,
         y: rect.y + by,
@@ -242,6 +353,7 @@ fn inset(rect: Rect, by: f32) -> Rect {
     }
 }
 
+#[inline(never)]
 pub(super) fn fill(color: impl Into<Paint>, rect: Rect) -> Command {
     Command::FillRects {
         color: color.into(),
@@ -321,6 +433,86 @@ mod tests {
         };
         let drawn = rounded_outline(ctx, line, flat, rounding);
         assert!(matches!(drawn, Command::StrokeRects { .. }), "{drawn:?}");
+    }
+
+    #[test]
+    fn a_shadow_lies_in_pieces_around_the_control_below_or_above_its_panel() {
+        let at = |x, y, width, height| Rect {
+            x,
+            y,
+            width,
+            height,
+        };
+        // The panel starts 7 right of the control, so neither has a side on the other's.
+        let opener = Opener {
+            rect: at(40.0, 100.0, 30.0, 20.0),
+            ring: 2.0,
+            clip: at(0.0, 0.0, 300.0, 300.0),
+        };
+        let pieces = |panel: Rect, offset: f32| -> Vec<Rect> {
+            let mut lengths = Lengths::base();
+            lengths.set_length(LengthToken::ShadowOffset, offset);
+            lengths.set_length(LengthToken::ShadowBlur, 9.0);
+            let (measure, measures) = (HalfEm::default(), Measures::default());
+            let ctx = Ctx::new(&lengths, &measure, &measures);
+            shadow_around(ctx, panel, opener)
+                .iter()
+                .map(|command| {
+                    let Command::Clip { rect, .. } = command else {
+                        panic!("in a clip: {command:?}");
+                    };
+                    *rect
+                })
+                .collect()
+        };
+        // With its ring the control goes from (38, 98) to (72, 122). The shadow reaches 10 past the
+        // panel on every side, and is moved down by the offset.
+        assert_eq!(
+            pieces(at(47.0, 50.0, 60.0, 42.0), 25.0),
+            [
+                at(37.0, 65.0, 80.0, 33.0),
+                at(37.0, 98.0, 3.0, 2.0),
+                at(70.0, 98.0, 47.0, 2.0),
+                at(37.0, 100.0, 1.0, 22.0),
+                at(72.0, 100.0, 45.0, 22.0),
+                at(37.0, 122.0, 80.0, 5.0),
+            ],
+            "above the control, whose upper corners have a notch"
+        );
+        assert_eq!(
+            pieces(at(47.0, 128.0, 60.0, 42.0), 3.0),
+            [
+                at(37.0, 121.0, 3.0, 1.0),
+                at(70.0, 121.0, 47.0, 1.0),
+                at(37.0, 122.0, 80.0, 61.0),
+            ],
+            "below it, whose lower corners have one"
+        );
+    }
+
+    #[test]
+    fn an_intersection_is_what_both_cover() {
+        let (a, b) = (
+            Rect {
+                x: 10.0,
+                y: 20.0,
+                width: 50.0,
+                height: 60.0,
+            },
+            Rect {
+                x: 30.0,
+                y: 50.0,
+                width: 90.0,
+                height: 10.0,
+            },
+        );
+        let both = Rect {
+            x: 30.0,
+            y: 50.0,
+            width: 30.0,
+            height: 10.0,
+        };
+        assert_eq!((intersection(a, b), intersection(b, a)), (both, both));
     }
 
     #[test]

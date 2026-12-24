@@ -8,7 +8,7 @@ use achart_draw::{Command, Length, Paint};
 use crate::Icon;
 
 /// Every icon.
-const ICONS: [Icon; 31] = Icon::ALL;
+const ICONS: [Icon; 34] = Icon::ALL;
 
 /// Each icon's drawing in a 16-pixel square at (10, 20).
 fn icon_drawings() -> Vec<Vec<Command>> {

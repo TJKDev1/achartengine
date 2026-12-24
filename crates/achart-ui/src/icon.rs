@@ -236,6 +236,46 @@ impl Icon {
         lines: &[&[g(5.5, 3.5), g(9.5, 7.5), g(5.5, 11.5)]],
         circles: &[],
     });
+    /// A tick: what is chosen, such as a dropdown's option.
+    pub const TICK: Self = Self(&Drawing {
+        name: "tick",
+        lines: &[&[g(3.0, 8.0), g(6.0, 11.0), g(12.0, 4.0)]],
+        circles: &[],
+    });
+    /// An arrow pointing left: back to what was shown before.
+    pub const BACK: Self = Self(&Drawing {
+        name: "back",
+        lines: &[
+            &[g(12.5, 7.5), g(2.5, 7.5)],
+            &[g(6.5, 3.5), g(2.5, 7.5), g(6.5, 11.5)],
+        ],
+        circles: &[],
+    });
+    /// An arrow turning back: put a value back as it was.
+    pub const RESET: Self = Self(&Drawing {
+        name: "reset",
+        lines: &[
+            &[g(2.5, 3.5), g(2.5, 6.5), g(5.5, 6.5)],
+            &[
+                g(2.6, 6.5),
+                g(2.9, 5.6),
+                g(4.0, 4.0),
+                g(5.6, 2.9),
+                g(7.5, 2.5),
+                g(9.4, 2.9),
+                g(11.0, 4.0),
+                g(12.1, 5.6),
+                g(12.5, 7.5),
+                g(12.1, 9.4),
+                g(11.0, 11.0),
+                g(9.4, 12.1),
+                g(7.5, 12.5),
+                g(5.6, 12.1),
+                g(4.0, 11.0),
+            ],
+        ],
+        circles: &[],
+    });
     /// Three dots in a row: more actions.
     pub const MORE: Self = Self(&Drawing {
         name: "more",
@@ -480,7 +520,7 @@ impl Icon {
     });
 
     /// Every icon, in the order they are declared.
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 34] = [
         Self::SEARCH,
         Self::RUN,
         Self::SYMBOL,
@@ -497,6 +537,9 @@ impl Icon {
         Self::MOON,
         Self::CHEVRON_DOWN,
         Self::CHEVRON_RIGHT,
+        Self::TICK,
+        Self::BACK,
+        Self::RESET,
         Self::MORE,
         Self::EYE,
         Self::STAR,

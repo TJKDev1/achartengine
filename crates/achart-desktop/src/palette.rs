@@ -119,11 +119,6 @@ pub fn palette_command(command: &str) -> Option<PaletteCommand> {
         .copied()
 }
 
-/// The step of the ladder of surfaces the box is drawn on in dark mode, as `achart-palette`'s tokens expect.
-const BOX_STEP: u8 = 1;
-/// The step an open dropdown's list is drawn on.
-const POPOVER_STEP: u8 = 2;
-
 /// What the layer needs from the app for an event or a frame.
 #[derive(Clone, Copy)]
 pub struct PaletteContext<'a> {
@@ -385,10 +380,8 @@ impl PaletteLayer {
         let frame = self.palette.draw(placement, &context.draw());
         let mut commands = frame.commands;
         let theme = context.theme;
-        theme.resolve_tokens(&mut commands, theme.raised_step(BOX_STEP));
-        let mut popover = frame.popover;
-        theme.resolve_tokens(&mut popover, POPOVER_STEP);
-        commands.extend(popover);
+        commands.extend(frame.popover);
+        theme.resolve_tokens(&mut commands, Theme::RAISED_STEP);
         // `achart-ui`'s text area, as the type the app gives the window's input method.
         let text_area = frame.text_area.map(|area| TextArea {
             field: area.field,

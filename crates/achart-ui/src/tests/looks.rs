@@ -1032,6 +1032,20 @@ fn dropdown(key: u64, enabled: bool) -> Widget<'static, Message> {
     })
 }
 
+/// The commands of an open list after the pieces of its shadow.
+fn after_shadow(commands: &[Command]) -> &[Command] {
+    let is_shadow = |command: &Command| {
+        matches!(command, Command::Clip { commands, .. }
+            if matches!(commands[..], [Command::Shadow { .. }]))
+    };
+    let pieces = commands
+        .iter()
+        .take_while(|command| is_shadow(command))
+        .count();
+    assert!(pieces > 0, "a shadow first: {commands:?}");
+    &commands[pieces..]
+}
+
 #[test]
 fn a_dropdown_shows_its_choice_and_an_arrow() {
     let dropdowns = || Widget::column(vec![dropdown(1, true), dropdown(2, false)]);
@@ -1048,7 +1062,9 @@ fn a_dropdown_shows_its_choice_and_an_arrow() {
     );
     assert_eq!(looks(dropdowns, &[moved(5.0, 5.0)]), expected);
     let mut open = fixed(|| dropdown(1, true));
-    open.inputs(&[press(5.0, 5.0), moved(5.0, 25.0)]);
+    open.inputs(&[press(5.0, 5.0), moved(5.0, 30.0)]);
+    // Square corners, to compare the places.
+    open.lengths.set_length(LengthToken::LargeRadius, 0.0);
     let popover = open
         .view()
         .popover
@@ -1056,19 +1072,88 @@ fn a_dropdown_shows_its_choice_and_an_arrow() {
         .unwrap_or_default();
     let expected = lines(
         r#"
-        |fill surface+0 0,20 58x40
-        |outline Border/ThinLineWidth 0,20 58x40
-        |fill Hover 0,20 58x20
-        |text "close" 8,33 12px Text/Text
-        |fill SelectedRow 0,40 58x20
-        |text "open" 8,53 12px SelectedRowText/Selected
+        |fill surface+0 0,26 78x48
+        |outline Divider/ThinLineWidth 0,26 78x48
+        |fill Hover 4,30 70x20
+        |clip 36,30 30x20 by 0,0
+        |  text "close" 36,43 12px Text/Text
+        |fill SelectedRow 4,50 70x20
+        |line SelectedRowText/IconLineWidth 15,60 18,63 24,56
+        |clip 36,50 30x20 by 0,0
+        |  text "open" 36,63 12px SelectedRowText/Selected
         "#,
     );
     assert_eq!(
-        render(&popover),
+        render(after_shadow(&popover)),
         expected,
         "on its own surface, the choice selected"
     );
+}
+
+#[test]
+fn an_open_lists_corners_and_its_rows_corners_are_round() {
+    let mut open = fixed(|| dropdown(1, true));
+    open.lengths.set_length(LengthToken::SmallRadius, 4.0);
+    open.inputs(&[press(5.0, 5.0), moved(5.0, 30.0)]);
+    let popover = open.view().popover.expect("open");
+    let shapes: Vec<String> = render(after_shadow(&popover.commands))
+        .lines()
+        .map(|line| line.split(' ').take(2).collect::<Vec<_>>().join(" "))
+        .collect();
+    assert_eq!(
+        shapes,
+        [
+            "triangles surface+0",
+            "line Divider/ThinLineWidth",
+            "triangles Hover",
+            "clip 36,30",
+            " ",
+            "triangles SelectedRow",
+            "line SelectedRowText/IconLineWidth",
+            "clip 36,50",
+            " ",
+        ]
+    );
+}
+
+#[test]
+fn the_fills_of_two_rows_meet_when_a_row_is_no_whole_number_of_pixels_high() {
+    for radius in [0.0, 4.0] {
+        let mut open = fixed(|| dropdown(1, true));
+        open.lengths.set_length(LengthToken::SmallRadius, radius);
+        // Rows 20.5 high, from 31.125 and 51.625.
+        open.lengths.set_length(LengthToken::SmallSpace, 4.25);
+        open.inputs(&[press(5.0, 5.0), moved(5.0, 40.0)]);
+        let popover = open.view().popover.expect("open");
+        let ends = |token: ColorToken| -> (f32, f32) {
+            let ys: Vec<f32> = popover
+                .commands
+                .iter()
+                .flat_map(|command| match command {
+                    Command::FillTriangles { color, triangles } if *color == token.into() => {
+                        triangles.iter().flatten().map(|p| p.y).collect()
+                    }
+                    Command::FillRects { color, rects } if *color == token.into() => {
+                        rects.iter().flat_map(|r| [r.y, r.y + r.height]).collect()
+                    }
+                    Command::FillRects { .. }
+                    | Command::FillTriangles { .. }
+                    | Command::Segments { .. }
+                    | Command::Polyline { .. }
+                    | Command::StrokeRects { .. }
+                    | Command::Text { .. }
+                    | Command::Clip { .. }
+                    | Command::Shadow { .. } => Vec::new(),
+                })
+                .collect();
+            (
+                ys.iter().copied().fold(f32::INFINITY, f32::min),
+                ys.iter().copied().fold(f32::NEG_INFINITY, f32::max),
+            )
+        };
+        let rows = [ends(ColorToken::Hover), ends(ColorToken::SelectedRow)];
+        assert_eq!(rows, [(31.0, 52.0), (52.0, 72.0)], "{radius}");
+    }
 }
 
 #[test]

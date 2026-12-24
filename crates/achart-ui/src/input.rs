@@ -18,7 +18,7 @@ use achart_draw::theme::Lengths;
 use achart_draw::{Point, Rect};
 
 use crate::Key;
-use crate::draw::{menu_item_height, menu_popover_rect, popover_rect};
+use crate::draw::{menu_item_height, menu_popover_rect, popover_rect, popover_rows};
 use crate::edit::{self, Caret, replace};
 use crate::history::{EditKind, Snapshot};
 use crate::layout::{
@@ -242,7 +242,7 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
         // An open dropdown's popover and table resize handles act directly rather than scrolling.
         let on_popover = matches!(
             self.ui.open,
-            Some(Open::Dropdown { key, .. }) if self.dropdown_row(key, point).is_some()
+            Some(Open::Dropdown { key, .. }) if self.dropdown_at(key, point) != OnList::Outside
         );
         let on_resize = hit(self.laid, point, self.ctx.row_height()).is_some_and(|(laid, spot)| {
             matches!((laid.widget, spot), (Widget::Table(table), Spot::Resize(col)) if table.column_resizable(col))
@@ -473,8 +473,14 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
     }
 
     fn dropdown_moved(&mut self, key: Key, highlight: usize, point: Point) -> bool {
-        let Some(row) = self.dropdown_row(key, point) else {
-            return false;
+        let row = match self.dropdown_at(key, point) {
+            OnList::Outside => return false,
+            OnList::Padding => {
+                self.out.cursor = Cursor::Arrow;
+                self.out.used = true;
+                return true;
+            }
+            OnList::Row(row) => row,
         };
         if highlight != row {
             self.ui.open = Some(Open::Dropdown {
@@ -500,7 +506,11 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
         };
         self.set_hover(None);
         self.out.used = true;
-        let next = self.menu_item_at(open, point).filter(|&index| {
+        let item = match self.menu_at(open, point) {
+            OnList::Row(index) => Some(index),
+            OnList::Padding | OnList::Outside => None,
+        };
+        let next = item.filter(|&index| {
             self.laid.find(key).is_some_and(|node| {
                 matches!(
                     node.widget,
@@ -557,10 +567,10 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
         if let Some(open) = self.ui.open {
             match open {
                 Open::Menu { .. } => {
-                    if self.menu_item_at(open, point).is_some() {
-                        self.out.used = true;
-                    } else {
+                    if self.menu_at(open, point) == OnList::Outside {
                         self.close_menu();
+                    } else {
+                        self.out.used = true;
                     }
                     return;
                 }
@@ -596,17 +606,24 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
         if let Some(open) = self.ui.open {
             match open {
                 Open::Menu { .. } => {
-                    if let Some(index) = self.menu_item_at(open, point) {
-                        self.activate_menu_item(open, index);
-                    } else {
-                        self.close_menu();
+                    match self.menu_at(open, point) {
+                        OnList::Row(index) => self.activate_menu_item(open, index),
+                        OnList::Padding => self.out.used = true,
+                        OnList::Outside => self.close_menu(),
                     }
                     return;
                 }
                 Open::Dropdown { key, .. } => {
-                    if let Some(row) = self.dropdown_row(key, point) {
-                        self.pick(key, row);
-                        return;
+                    match self.dropdown_at(key, point) {
+                        OnList::Row(row) => {
+                            self.pick(key, row);
+                            return;
+                        }
+                        OnList::Padding => {
+                            self.out.used = true;
+                            return;
+                        }
+                        OnList::Outside => {}
                     }
                     self.ui.open = None;
                     self.out.redraw = true;
@@ -1561,42 +1578,57 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
         }
     }
 
-    /// The row of the open dropdown with `key` that `point` is on, if it is on the list.
-    fn dropdown_row(&self, key: Key, point: Point) -> Option<usize> {
-        let laid = self.laid.find(key)?;
+    /// What `point` is on of the list of the open dropdown with `key`.
+    fn dropdown_at(&self, key: Key, point: Point) -> OnList {
+        let Some(laid) = self.laid.find(key) else {
+            return OnList::Outside;
+        };
         let Widget::Dropdown(choices) = laid.widget else {
-            return None;
+            return OnList::Outside;
         };
         let count = choices.options.len();
-        let rect = popover_rect(self.ctx, laid.rect, count, self.ui.popover_room());
+        let rect = popover_rect(self.ctx, laid.rect, choices, self.ui.popover_room());
+        let rows = popover_rows(self.ctx, rect);
         if !contains(rect, point) {
-            return None;
+            OnList::Outside
+        } else if contains(rows, point) {
+            let row = fits(point.y - rows.y, self.ctx.line_box());
+            OnList::Row(row.min(count.saturating_sub(1)))
+        } else {
+            OnList::Padding
         }
-        Some(fits(point.y - rect.y, self.ctx.line_box()).min(count.saturating_sub(1)))
     }
 
-    /// The index of the item in the open menu that `point` lands on, if inside the popover.
-    fn menu_item_at(&self, open: Open, point: Point) -> Option<usize> {
+    /// What `point` is on of the open menu's list. A separator is a row too.
+    fn menu_at(&self, open: Open, point: Point) -> OnList {
         let Open::Menu { key, anchor, .. } = open else {
-            return None;
+            return OnList::Outside;
         };
-        let laid = self.laid.find(key)?;
+        let Some(laid) = self.laid.find(key) else {
+            return OnList::Outside;
+        };
         let Widget::Menu(menu) = laid.widget else {
-            return None;
+            return OnList::Outside;
         };
-        let rect = menu_popover_rect(self.ctx, menu, laid.rect, anchor, self.ui.popover_room())?;
+        let room = self.ui.popover_room();
+        let Some(rect) = menu_popover_rect(self.ctx, menu, laid.rect, anchor, room) else {
+            return OnList::Outside;
+        };
         if !contains(rect, point) {
-            return None;
+            return OnList::Outside;
         }
-        let mut y = rect.y;
+        let rows = popover_rows(self.ctx, rect);
+        if !contains(rows, point) {
+            return OnList::Padding;
+        }
+        let mut y = rows.y;
         for (i, item) in menu.items.iter().enumerate() {
-            let next_y = y + menu_item_height(self.ctx, item);
-            if point.y < next_y {
-                return Some(i);
+            y += menu_item_height(self.ctx, item);
+            if point.y < y {
+                return OnList::Row(i);
             }
-            y = next_y;
         }
-        menu.items.len().checked_sub(1)
+        OnList::Padding
     }
 
     fn tab(&mut self, back: bool) {
@@ -1751,6 +1783,17 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
             .boundary_nearest(point.x - left)
             .map_or(0, |boundary| boundary.offset)
     }
+}
+
+/// What a point is on of an open dropdown's or menu's list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OnList {
+    /// Not the list: a press there closes it.
+    Outside,
+    /// The space around the rows: a press there does nothing.
+    Padding,
+    /// The row at this index.
+    Row(usize),
 }
 
 /// Outcome of handling a key event while a menu popover is open.

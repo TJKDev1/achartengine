@@ -5,10 +5,11 @@ use alloc::vec::Vec;
 
 use achart_draw::input::{Button as MouseButton, Input, NamedKey, PointerAction, TouchPhase};
 use achart_draw::theme::LengthToken;
-use achart_draw::{Command, Rect};
+use achart_draw::{Command, Paint, Rect};
 
 use super::looks::render;
 use super::{flat, rect};
+use crate::draw::shapes::inset;
 use crate::testing::{
     HalfEm, Message, commit, key, lengths, moved, pointer, press, release, right_press, touch,
     wheel,
@@ -45,21 +46,21 @@ fn input(card: &mut Card, event: &Input) -> CardResponse<Message> {
 fn opened() -> Card {
     let mut card = Card::new();
     let frame = view(&mut card, rect(100.0, 50.0, 40.0, 20.0), ROOM);
-    assert_eq!(frame.rect, rect(100.0, 74.0, 82.0, 72.0));
+    assert_eq!(frame.rect, rect(100.0, 76.0, 82.0, 72.0));
     card
 }
 
 #[test]
 fn a_card_opens_below_or_above_and_stays_in_its_room() {
     for (case, anchor, room, x, y) in [
-        ("below", rect(10.0, 10.0, 40.0, 20.0), ROOM, 10.0, 34.0),
-        ("above", rect(10.0, 150.0, 40.0, 20.0), ROOM, 10.0, 74.0),
+        ("below", rect(10.0, 10.0, 40.0, 20.0), ROOM, 10.0, 36.0),
+        ("above", rect(10.0, 150.0, 40.0, 20.0), ROOM, 10.0, 72.0),
         (
             "from the right edge",
             rect(240.0, 10.0, 40.0, 20.0),
             ROOM,
             198.0,
-            34.0,
+            36.0,
         ),
         (
             "neither fits",
@@ -75,7 +76,7 @@ fn a_card_opens_below_or_above_and_stays_in_its_room() {
     let narrow = rect(5.0, 0.0, 60.0, 200.0);
     let frame = view(&mut Card::new(), rect(10.0, 10.0, 40.0, 20.0), narrow);
     let height = frame.rect.height;
-    assert_eq!(frame.rect, rect(5.0, 34.0, 60.0, height), "a narrow room");
+    assert_eq!(frame.rect, rect(5.0, 36.0, 60.0, height), "a narrow room");
 }
 
 #[test]
@@ -89,11 +90,11 @@ fn a_cards_focus_ring_lies_in_its_padding() {
         &lengths,
         &HalfEm::default(),
     );
-    assert_eq!(frame.rect, rect(100.0, 74.0, 82.0, 72.0), "as without one");
+    assert_eq!(frame.rect, rect(100.0, 76.0, 82.0, 72.0), "as without one");
     let Some(Command::Clip { offset, rect, .. }) = frame.commands.last() else {
         panic!("the widgets: {:?}", frame.commands);
     };
-    assert_eq!((offset.x, offset.y), (110.0, 84.0));
+    assert_eq!((offset.x, offset.y), (110.0, 86.0));
     assert_eq!((rect.width, rect.height), (62.0, 52.0));
 }
 
@@ -112,8 +113,13 @@ fn a_card_and_its_dropdowns_list_are_on_the_step_of_popovers() {
     );
     assert_eq!(
         looks.matches("outline Border+2/").count(),
-        3,
-        "the button, the dropdown and the list: {looks}"
+        2,
+        "the button and the dropdown: {looks}"
+    );
+    assert_eq!(
+        looks.matches("line Divider+2/").count(),
+        2,
+        "the card's edge and the list's: {looks}"
     );
     assert!(!looks.contains("outline Border/"), "{looks}");
 }
@@ -122,7 +128,7 @@ fn a_card_and_its_dropdowns_list_are_on_the_step_of_popovers() {
 fn a_press_outside_closes_a_card_and_does_nothing_else() {
     let outside = [
         press(99.0, 80.0),
-        press(120.0, 146.5),
+        press(120.0, 148.5),
         right_press(5.0, 5.0),
         touch(TouchPhase::Started, 1, 5.0, 5.0),
     ];
@@ -133,7 +139,7 @@ fn a_press_outside_closes_a_card_and_does_nothing_else() {
         assert_eq!(did.response.messages, []);
     }
     let stays = [
-        press(101.0, 75.0),
+        press(101.0, 77.0),
         moved(5.0, 5.0),
         release(5.0, 5.0),
         pointer(PointerAction::Pressed(MouseButton::Middle), 5.0, 5.0),
@@ -172,20 +178,20 @@ fn a_card_not_drawn_yet_ignores_the_pointer() {
 fn a_card_acts_on_events_where_it_is_drawn() {
     let mut card = opened();
     // The button is 12 into the card.
-    assert_eq!(input(&mut card, &press(113.0, 87.0)).response.messages, []);
-    let did = input(&mut card, &release(113.0, 87.0));
+    assert_eq!(input(&mut card, &press(113.0, 89.0)).response.messages, []);
+    let did = input(&mut card, &release(113.0, 89.0));
     assert_eq!(did.response.messages, [Message::Pressed(1)]);
     assert_eq!(card.ui().focus(), Some(Key(1)));
-    input(&mut card, &moved(113.0, 87.0));
+    input(&mut card, &moved(113.0, 89.0));
     assert_eq!(card.ui().hovered(), Some(Key(1)));
-    input(&mut card, &moved(113.0, 118.0));
+    input(&mut card, &moved(113.0, 120.0));
     assert_eq!(card.ui().hovered(), Some(Key(2)), "28 further down");
-    for (x, y) in [(110.0, 87.0), (113.0, 84.0)] {
+    for (x, y) in [(110.0, 89.0), (113.0, 86.0)] {
         input(&mut card, &moved(x, y));
         assert_eq!(card.ui().hovered(), None, "the card's padding at {x}, {y}");
     }
     for phase in [TouchPhase::Started, TouchPhase::Ended] {
-        let did = input(&mut card, &touch(phase, 1, 113.0, 87.0));
+        let did = input(&mut card, &touch(phase, 1, 113.0, 89.0));
         let sent = usize::from(phase == TouchPhase::Ended);
         assert_eq!(did.response.messages.len(), sent);
     }
@@ -195,19 +201,50 @@ fn a_card_acts_on_events_where_it_is_drawn() {
     assert_eq!(card.ui().focus(), Some(Key(1)));
 }
 
+/// Where the open list that `commands`, a card's, draw last is, in the view's pixels. Its shadow
+/// says so, and the clip around it has room for the whole shadow.
+fn list_rect(commands: &[Command]) -> Rect {
+    let Some(Command::Clip {
+        offset,
+        rect: clip,
+        commands,
+    }) = commands.last()
+    else {
+        panic!("the list: {commands:?}");
+    };
+    let shadow = flat(commands).into_iter().find_map(|command| {
+        let Command::Shadow { rect, .. } = command else {
+            return None;
+        };
+        Some(rect)
+    });
+    let rect = shadow.expect("its shadow");
+    let lengths = lengths();
+    let down = lengths.length(LengthToken::ShadowOffset);
+    let reach = down + lengths.length(LengthToken::ShadowBlur) + 1.0;
+    assert!(down > 0.0 && reach > down + 1.0, "a shadow to cut");
+    let room = inset(*rect, -reach);
+    assert_eq!(*clip, room, "the clip has room for the shadow, and no more");
+    Rect {
+        x: offset.x + rect.x,
+        y: offset.y + rect.y,
+        ..*rect
+    }
+}
+
 #[test]
 fn escape_closes_a_list_in_a_card_before_the_card() {
     let mut card = opened();
-    input(&mut card, &press(113.0, 115.0));
-    let frame = view(&mut card, rect(100.0, 50.0, 40.0, 20.0), ROOM);
+    input(&mut card, &press(113.0, 117.0));
+    // The dropdown ends at 136, so the list of 68 fits 6 below it.
+    let room = rect(0.0, 0.0, 300.0, 210.0);
+    let frame = view(&mut card, rect(100.0, 50.0, 40.0, 20.0), room);
     // The list reaches past the card, and a press there picks from it.
-    let Some(Command::Clip { offset, rect, .. }) = frame.commands.last() else {
-        panic!("the list: {:?}", frame.commands);
-    };
-    let bottom = offset.y + rect.y + rect.height;
+    let list = list_rect(&frame.commands);
+    let bottom = list.y + list.height;
     assert!(bottom > frame.rect.y + frame.rect.height, "{bottom}");
     let mut other = card.clone();
-    let did = input(&mut other, &press(113.0, bottom - 2.0));
+    let did = input(&mut other, &press(118.0, bottom - 6.0));
     assert_eq!((did.closed, did.response.messages.len()), (None, 1));
 
     assert_eq!(input(&mut card, &key(NamedKey::Escape)).closed, None);
@@ -221,14 +258,12 @@ fn a_list_in_a_low_card_opens_upwards() {
     let mut card = Card::new();
     let anchor = rect(100.0, 100.0, 40.0, 20.0);
     view(&mut card, anchor, ROOM);
-    // The card ends 4 above the room's bottom, so the list of 60 fits only above its field.
-    input(&mut card, &press(113.0, 165.0));
+    // The card ends 2 above the room's bottom, so the list of 68 fits only above its field.
+    input(&mut card, &press(113.0, 167.0));
     let frame = view(&mut card, anchor, ROOM);
-    let Some(Command::Clip { offset, rect, .. }) = frame.commands.last() else {
-        panic!("the list: {:?}", frame.commands);
-    };
-    assert_eq!((offset.y + rect.y, rect.height), (104.0, 60.0));
-    let did = input(&mut card, &press(113.0, 135.0));
+    let list = list_rect(&frame.commands);
+    assert_eq!((list.y, list.height), (92.0, 68.0));
+    let did = input(&mut card, &press(118.0, 135.0));
     assert_eq!(
         did.response.messages,
         [Message::Chose(1)],
@@ -253,11 +288,9 @@ fn a_menu_in_a_card_stays_in_the_room() {
     let at = (frame.rect.x + 14.0, frame.rect.y + 14.0);
     card.input(&build(), &press(at.0, at.1), &lengths, &measure);
     let frame = card.view(&build(), place, &lengths, &measure);
-    let Some(Command::Clip { offset, rect, .. }) = frame.commands.last() else {
-        panic!("the menu: {:?}", frame.commands);
-    };
+    let menu = list_rect(&frame.commands);
     let right = frame.rect.x + frame.rect.width - 12.0;
-    let menu_right = offset.x + rect.x + rect.width;
+    let menu_right = menu.x + menu.width;
     assert!(
         (menu_right - right).abs() < 0.01,
         "{menu_right} is from its button's right, {right}"
@@ -297,29 +330,57 @@ fn a_field_in_a_card_takes_text_and_says_where_its_caret_is() {
     card.ui_mut().set_focus(Some(Key(1)));
     let frame = card.view(&field(), place, &lengths, &measure);
     let area = frame.text_area.expect("the field has focus");
-    assert_eq!(area.field, rect(112.0, 86.0, 144.0, 20.0));
-    assert_eq!((area.caret.x, area.caret.y), (120.0, 90.0));
+    assert_eq!(area.field, rect(112.0, 88.0, 144.0, 20.0));
+    assert_eq!((area.caret.x, area.caret.y), (120.0, 92.0));
     let did = card.text(&field(), &commit("c"), &lengths, &measure);
     assert_eq!(did.messages, [Message::Typed("cab".into())]);
 }
 
 #[test]
 fn a_card_draws_its_shadow_then_its_surface_then_its_widgets() {
-    let frame = view(&mut Card::new(), rect(100.0, 50.0, 40.0, 20.0), ROOM);
+    let anchor = rect(100.0, 50.0, 40.0, 20.0);
+    let frame = view(&mut Card::new(), anchor, ROOM);
     let kinds: Vec<&str> = frame
         .commands
         .iter()
         .map(|command| match command {
-            Command::Shadow { .. } => "shadow",
+            Command::Clip { rect, commands, .. }
+                if matches!(commands[..], [Command::Shadow { .. }]) =>
+            {
+                let beside = rect.x + rect.width <= anchor.x
+                    || rect.x >= anchor.x + anchor.width
+                    || rect.y + rect.height <= anchor.y
+                    || rect.y >= anchor.y + anchor.height;
+                assert!(beside, "the shadow leaves out the anchor: {rect:?}");
+                "shadow"
+            }
             Command::FillTriangles { .. } => "surface",
             Command::Polyline { .. } => "edge",
             Command::Clip { .. } => "widgets",
-            Command::FillRects { .. }
+            Command::Shadow { .. }
+            | Command::FillRects { .. }
             | Command::Segments { .. }
             | Command::StrokeRects { .. }
             | Command::Text { .. } => "other",
         })
         .collect();
-    assert_eq!(kinds, ["shadow", "surface", "edge", "widgets"]);
-    assert!(flat(&frame.commands).len() > kinds.len());
+    let first = kinds.iter().take_while(|kind| **kind == "shadow").count();
+    assert!(first > 0);
+    assert_eq!(kinds[first..], ["surface", "edge", "widgets"]);
+}
+
+#[test]
+fn a_card_is_on_the_floating_surface_whatever_its_view_is_on() {
+    for (step, raised_by) in [(0, 2), (1, 1), (2, 0), (3, 0)] {
+        let mut card = Card::new();
+        card.set_view_step(step);
+        let frame = view(&mut card, rect(100.0, 50.0, 40.0, 20.0), ROOM);
+        let surface = frame.commands.iter().find_map(|command| {
+            let Command::FillTriangles { color, .. } = command else {
+                return None;
+            };
+            Some(*color)
+        });
+        assert_eq!(surface, Some(Paint::Surface(raised_by)), "from step {step}");
+    }
 }

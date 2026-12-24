@@ -1517,8 +1517,13 @@ pub(crate) fn shrink_to(widths: &[f32], lack: f32) -> f32 {
     if lack <= 0.0 {
         return f32::INFINITY;
     }
-    let mut sorted = widths.to_vec();
-    sorted.sort_by(|a, b| b.total_cmp(a));
+    // The few widths of a row go in one by one. The standard sort, which nothing else needs for
+    // `f32`s, adds 2.8 KB to a plugin, gzipped.
+    let mut sorted = Vec::with_capacity(widths.len());
+    for &width in widths {
+        let at = sorted.partition_point(|other: &f32| other.total_cmp(&width).is_ge());
+        sorted.insert(at, width);
+    }
     let mut sum = 0.0;
     for (count, &width) in sorted.iter().enumerate() {
         sum += width;
@@ -1561,6 +1566,22 @@ impl<M> Laid<'_, M> {
             return Some(self);
         }
         self.children.iter().find_map(|child| child.find(key))
+    }
+
+    /// What is shown of the widget with `key`, when `clip` is of this one: less than that inside a
+    /// scroll area.
+    pub(crate) fn clip_of(&self, key: crate::Key, clip: Rect) -> Option<Rect> {
+        if self.widget.key() == Some(key) {
+            return Some(clip);
+        }
+        let clip = if matches!(self.widget, Widget::Scroll(_)) {
+            crate::draw::shapes::intersection(clip, self.rect)
+        } else {
+            clip
+        };
+        self.children
+            .iter()
+            .find_map(|child| child.clip_of(key, clip))
     }
 }
 
