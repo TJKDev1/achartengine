@@ -18,6 +18,7 @@ pub use achart_desktop::MAX_HISTORY_ENTRIES
 pub use achart_desktop::MAX_WINDOW_KEY
 pub use achart_desktop::MODULE_CACHE_BYTES
 pub use achart_desktop::ModuleCompiler
+pub use achart_desktop::NewOrder
 pub use achart_desktop::NoIntents
 pub use achart_desktop::Palette
 pub use achart_desktop::PaletteAction
@@ -657,6 +658,98 @@ impl core::marker::Unpin for achart_desktop::FormEdit
 impl core::marker::UnsafeUnpin for achart_desktop::FormEdit
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::FormEdit
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::FormEdit
+#[non_exhaustive] pub enum achart_desktop::HandOrder
+pub achart_desktop::HandOrder::Cancel(achart_desktop::OrderName)
+pub achart_desktop::HandOrder::Place(achart_host::hand_orders::NewOrder)
+pub achart_desktop::HandOrder::Replace
+pub achart_desktop::HandOrder::Replace::order: achart_desktop::OrderName
+pub achart_desktop::HandOrder::Replace::with: achart_host::hand_orders::NewOrder
+impl core::clone::Clone for achart_desktop::HandOrder
+pub fn achart_desktop::HandOrder::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_desktop::HandOrder
+pub fn achart_desktop::HandOrder::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::HandOrder
+pub fn achart_desktop::HandOrder::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_desktop::HandOrder
+impl core::marker::StructuralPartialEq for achart_desktop::HandOrder
+impl core::marker::Forget for achart_desktop::HandOrder
+impl core::marker::Freeze for achart_desktop::HandOrder
+impl core::marker::Move for achart_desktop::HandOrder
+impl core::marker::Send for achart_desktop::HandOrder
+impl core::marker::Sync for achart_desktop::HandOrder
+impl core::marker::Unpin for achart_desktop::HandOrder
+impl core::marker::UnsafeUnpin for achart_desktop::HandOrder
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::HandOrder
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::HandOrder
+#[non_exhaustive] pub enum achart_desktop::HandOrderError
+pub achart_desktop::HandOrderError::BrokerChanged
+pub achart_desktop::HandOrderError::BrokerGone
+pub achart_desktop::HandOrderError::CancelsStop
+pub achart_desktop::HandOrderError::FeedsOthers
+pub achart_desktop::HandOrderError::InputTaken
+pub achart_desktop::HandOrderError::Live
+pub achart_desktop::HandOrderError::NoSize
+pub achart_desktop::HandOrderError::NoSuchBroker
+pub achart_desktop::HandOrderError::NotANumber
+pub achart_desktop::HandOrderError::NotConnected
+pub achart_desktop::HandOrderError::NotReady
+pub achart_desktop::HandOrderError::OtherColumns
+pub achart_desktop::HandOrderError::ReplacesStop
+pub achart_desktop::HandOrderError::StopLossOnClosing
+pub achart_desktop::HandOrderError::StrategyOrder
+pub achart_desktop::HandOrderError::TakesNone
+pub achart_desktop::HandOrderError::TargetOnClosing
+pub achart_desktop::HandOrderError::TooLate
+pub achart_desktop::HandOrderError::TooManyWaiting
+pub achart_desktop::HandOrderError::UnknownOrder
+pub achart_desktop::HandOrderError::WrongSide
+impl core::clone::Clone for achart_desktop::HandOrderError
+pub fn achart_desktop::HandOrderError::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::HandOrderError
+impl core::cmp::PartialEq for achart_desktop::HandOrderError
+pub fn achart_desktop::HandOrderError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_desktop::HandOrderError
+impl core::fmt::Debug for achart_desktop::HandOrderError
+pub fn achart_desktop::HandOrderError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_desktop::HandOrderError
+pub fn achart_desktop::HandOrderError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_desktop::HandOrderError
+impl core::marker::StructuralPartialEq for achart_desktop::HandOrderError
+impl core::marker::Forget for achart_desktop::HandOrderError
+impl core::marker::Freeze for achart_desktop::HandOrderError
+impl core::marker::Move for achart_desktop::HandOrderError
+impl core::marker::Send for achart_desktop::HandOrderError
+impl core::marker::Sync for achart_desktop::HandOrderError
+impl core::marker::Unpin for achart_desktop::HandOrderError
+impl core::marker::UnsafeUnpin for achart_desktop::HandOrderError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::HandOrderError
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::HandOrderError
+#[non_exhaustive] pub enum achart_desktop::HandOrderState
+pub achart_desktop::HandOrderState::AlreadyEnded(achart_desktop::OrderName)
+pub achart_desktop::HandOrderState::Answered(achart_desktop::OrderName)
+pub achart_desktop::HandOrderState::NotSent(achart_desktop::HandOrderError)
+pub achart_desktop::HandOrderState::Sent(achart_desktop::OrderName)
+pub achart_desktop::HandOrderState::Unknown(achart_desktop::OrderName)
+pub achart_desktop::HandOrderState::Waiting
+pub achart_desktop::HandOrderState::Withdrawn
+impl core::clone::Clone for achart_desktop::HandOrderState
+pub fn achart_desktop::HandOrderState::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::HandOrderState
+impl core::cmp::PartialEq for achart_desktop::HandOrderState
+pub fn achart_desktop::HandOrderState::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::HandOrderState
+pub fn achart_desktop::HandOrderState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_desktop::HandOrderState
+impl core::marker::StructuralPartialEq for achart_desktop::HandOrderState
+impl core::marker::Forget for achart_desktop::HandOrderState
+impl core::marker::Freeze for achart_desktop::HandOrderState
+impl core::marker::Move for achart_desktop::HandOrderState
+impl core::marker::Send for achart_desktop::HandOrderState
+impl core::marker::Sync for achart_desktop::HandOrderState
+impl core::marker::Unpin for achart_desktop::HandOrderState
+impl core::marker::UnsafeUnpin for achart_desktop::HandOrderState
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::HandOrderState
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::HandOrderState
 pub enum achart_desktop::ImportLine
 pub achart_desktop::ImportLine::LayoutChart
 pub achart_desktop::ImportLine::LayoutChart::chart: alloc::string::String
@@ -2342,6 +2435,29 @@ impl core::marker::Unpin for achart_desktop::Binding
 impl core::marker::UnsafeUnpin for achart_desktop::Binding
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Binding
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Binding
+#[non_exhaustive] pub struct achart_desktop::BrokerPorts
+pub achart_desktop::BrokerPorts::fills: achart_core::graph::OutputPort
+pub achart_desktop::BrokerPorts::hand_fills: achart_core::graph::OutputPort
+pub achart_desktop::BrokerPorts::open_orders: achart_core::graph::OutputPort
+pub achart_desktop::BrokerPorts::positions: core::option::Option<achart_core::graph::OutputPort>
+impl core::clone::Clone for achart_desktop::BrokerPorts
+pub fn achart_desktop::BrokerPorts::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::BrokerPorts
+impl core::cmp::PartialEq for achart_desktop::BrokerPorts
+pub fn achart_desktop::BrokerPorts::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::BrokerPorts
+pub fn achart_desktop::BrokerPorts::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_desktop::BrokerPorts
+impl core::marker::StructuralPartialEq for achart_desktop::BrokerPorts
+impl core::marker::Forget for achart_desktop::BrokerPorts
+impl core::marker::Freeze for achart_desktop::BrokerPorts
+impl core::marker::Move for achart_desktop::BrokerPorts
+impl core::marker::Send for achart_desktop::BrokerPorts
+impl core::marker::Sync for achart_desktop::BrokerPorts
+impl core::marker::Unpin for achart_desktop::BrokerPorts
+impl core::marker::UnsafeUnpin for achart_desktop::BrokerPorts
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::BrokerPorts
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::BrokerPorts
 pub struct achart_desktop::BundledRow
 pub achart_desktop::BundledRow::confirm: achart_desktop::ConfirmLevel
 pub achart_desktop::BundledRow::effects: alloc::vec::Vec<alloc::string::String>
@@ -2932,6 +3048,31 @@ impl<'a> core::marker::Unpin for achart_desktop::FormWithoutNode<'a>
 impl<'a> core::marker::UnsafeUnpin for achart_desktop::FormWithoutNode<'a>
 impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_desktop::FormWithoutNode<'a>
 impl<'a> core::panic::unwind_safe::UnwindSafe for achart_desktop::FormWithoutNode<'a>
+pub struct achart_desktop::HandOrderRequest(_)
+impl core::clone::Clone for achart_desktop::HandOrderRequest
+pub fn achart_desktop::HandOrderRequest::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::HandOrderRequest
+impl core::cmp::Ord for achart_desktop::HandOrderRequest
+pub fn achart_desktop::HandOrderRequest::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for achart_desktop::HandOrderRequest
+pub fn achart_desktop::HandOrderRequest::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for achart_desktop::HandOrderRequest
+pub fn achart_desktop::HandOrderRequest::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for achart_desktop::HandOrderRequest
+pub fn achart_desktop::HandOrderRequest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_desktop::HandOrderRequest
+pub fn achart_desktop::HandOrderRequest::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_desktop::HandOrderRequest
+impl core::marker::StructuralPartialEq for achart_desktop::HandOrderRequest
+impl core::marker::Forget for achart_desktop::HandOrderRequest
+impl core::marker::Freeze for achart_desktop::HandOrderRequest
+impl core::marker::Move for achart_desktop::HandOrderRequest
+impl core::marker::Send for achart_desktop::HandOrderRequest
+impl core::marker::Sync for achart_desktop::HandOrderRequest
+impl core::marker::Unpin for achart_desktop::HandOrderRequest
+impl core::marker::UnsafeUnpin for achart_desktop::HandOrderRequest
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::HandOrderRequest
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::HandOrderRequest
 pub struct achart_desktop::HiddenPanel
 pub achart_desktop::HiddenPanel::node: achart_core::graph::NodeId
 pub achart_desktop::HiddenPanel::permissions: alloc::vec::Vec<achart_abi::manifest::Permission>
@@ -3040,6 +3181,12 @@ pub fn achart_desktop::Host::finish_loads(&mut self) -> alloc::vec::Vec<achart_d
 pub fn achart_desktop::Host::is_compiling(&self, &str) -> bool
 impl achart_desktop::Host
 pub fn achart_desktop::Host::begin_reload(&mut self, &str, alloc::vec::Vec<u8>, &achart_desktop::Approval) -> core::result::Result<(), achart_desktop::DesktopError>
+impl achart_desktop::Host
+pub fn achart_desktop::Host::broker_ports(&self, achart_core::graph::NodeId) -> core::result::Result<achart_desktop::BrokerPorts, achart_desktop::HandOrderError>
+pub fn achart_desktop::Host::connect_hand_orders(&mut self, achart_core::graph::NodeId) -> core::result::Result<achart_core::graph::NodeId, achart_desktop::HandOrderError>
+pub fn achart_desktop::Host::hand_order_state(&self, achart_desktop::HandOrderRequest) -> core::option::Option<achart_desktop::HandOrderState>
+pub fn achart_desktop::Host::order_by_hand(&mut self, achart_core::graph::NodeId, achart_desktop::HandOrder) -> core::result::Result<achart_desktop::HandOrderRequest, achart_desktop::HandOrderError>
+pub fn achart_desktop::Host::withdraw_hand_order(&mut self, achart_desktop::HandOrderRequest) -> bool
 impl achart_desktop::Host
 pub fn achart_desktop::Host::catalog_refused_permissions(&self, &str) -> alloc::vec::Vec<achart_abi::manifest::Permission>
 pub fn achart_desktop::Host::close_catalog(&mut self, &str) -> bool
@@ -3773,6 +3920,34 @@ impl core::marker::Unpin for achart_desktop::OpenedEntry
 impl core::marker::UnsafeUnpin for achart_desktop::OpenedEntry
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::OpenedEntry
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::OpenedEntry
+pub struct achart_desktop::OrderName
+pub achart_desktop::OrderName::id: i64
+pub achart_desktop::OrderName::strategy: bool
+pub achart_desktop::OrderName::time: achart_core::column::Timestamp
+impl core::clone::Clone for achart_desktop::OrderName
+pub fn achart_desktop::OrderName::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::OrderName
+impl core::cmp::Ord for achart_desktop::OrderName
+pub fn achart_desktop::OrderName::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for achart_desktop::OrderName
+pub fn achart_desktop::OrderName::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for achart_desktop::OrderName
+pub fn achart_desktop::OrderName::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for achart_desktop::OrderName
+pub fn achart_desktop::OrderName::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_desktop::OrderName
+pub fn achart_desktop::OrderName::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_desktop::OrderName
+impl core::marker::StructuralPartialEq for achart_desktop::OrderName
+impl core::marker::Forget for achart_desktop::OrderName
+impl core::marker::Freeze for achart_desktop::OrderName
+impl core::marker::Move for achart_desktop::OrderName
+impl core::marker::Send for achart_desktop::OrderName
+impl core::marker::Sync for achart_desktop::OrderName
+impl core::marker::Unpin for achart_desktop::OrderName
+impl core::marker::UnsafeUnpin for achart_desktop::OrderName
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::OrderName
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::OrderName
 pub struct achart_desktop::PaletteAdd<'a>
 pub achart_desktop::PaletteAdd::series: &'a str
 impl<'a> core::clone::Clone for achart_desktop::PaletteAdd<'a>

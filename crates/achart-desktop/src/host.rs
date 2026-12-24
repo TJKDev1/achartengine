@@ -25,6 +25,9 @@ pub use app_state::{AppState, AppStateError};
 pub use approval::{CatalogRestart, NotRestarted, Regranted};
 pub use catalog::CatalogFailed;
 pub use chart_type::{CHART_TYPE_COMMAND, ChartTypeError};
+pub use hand_orders::{
+    BrokerPorts, HandOrder, HandOrderError, HandOrderRequest, HandOrderState, OrderName,
+};
 pub(crate) use loading::Loads;
 pub use loading::PluginLoaded;
 pub use palette::{PaletteProvider, PaletteProviderFailed};
@@ -38,6 +41,7 @@ pub(crate) use shell::{PlainBarMode, ShellBridge, ShellSlot, WasmShell};
 pub use unload::{Kept, MissingPlugin, UnloadError, Unloaded};
 pub use watch::WATCH_INTERVAL;
 
+use self::hand_orders::HandOrders;
 use crate::clipboard::SystemClipboard;
 use crate::disk::Disk;
 use crate::folder_dialog::FileDialogs;
@@ -197,6 +201,8 @@ pub struct Host {
     pub(crate) loads: Loads,
     /// Where panels' copies go and the paste chord reads from (ADR 0009).
     clipboard: Rc<RefCell<dyn Clipboard>>,
+    /// The orders the user places by hand, and what became of them (ADR 0105).
+    hand_orders: HandOrders,
 }
 
 /// An empty log that stamps its lines with the wall clock's time.
@@ -374,6 +380,7 @@ impl Host {
             drawings: tools::Drawings::default(),
             active_tool: None,
             stepped_at: None,
+            hand_orders: HandOrders::new(Rc::new(wall_clock_nanos)),
             // The font is built into the renderer, so it doesn't fail to load in practice.
             fonts: Registries::new(measurer.as_deref()),
             measurer,
@@ -608,6 +615,9 @@ impl Host {
     /// quotes of the entries the app shows, outside the graph
     /// ([`set_quoted_entries`](Self::set_quoted_entries)).
     ///
+    /// Orders placed by hand go out here, and nowhere else
+    /// ([`order_by_hand`](Self::order_by_hand)).
+    ///
     /// `now` must not go back; [`step_time`](crate::step_time) makes one from the wall clock
     /// that doesn't. The app wakes its sources with [`Graph::wake`] before calling this.
     ///
@@ -622,7 +632,9 @@ impl Host {
         self.links.retain(|&node, linked| {
             linked.is_alive() && (!linked.link.has_results() || graph.wake(node))
         });
-        let stepped = graph.step(now);
+        self.send_hand_orders(now);
+        let stepped = self.graph.step(now);
+        self.note_hand_answers();
         let failed = older::failed_nodes(stepped.as_ref().err().map_or(&[], Vec::as_slice));
         self.note_answers(now, &failed);
         self.note_fuel(now, &failed);
@@ -833,6 +845,7 @@ impl Host {
             drawings: tools::Drawings::default(),
             active_tool: None,
             stepped_at: None,
+            hand_orders: HandOrders::new(Rc::new(wall_clock_nanos)),
             measurer: None,
             fonts: Registries::default(),
             view_watch: None,
@@ -970,6 +983,7 @@ mod dev_channel;
 pub(crate) use dev_channel::AppView;
 pub(crate) mod factory;
 mod fonts;
+mod hand_orders;
 mod legend_title;
 pub(crate) mod loading;
 mod older;

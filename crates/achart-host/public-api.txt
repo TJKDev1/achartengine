@@ -111,6 +111,30 @@ impl core::marker::Unpin for achart_host::FieldDiffKind
 impl core::marker::UnsafeUnpin for achart_host::FieldDiffKind
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::FieldDiffKind
 impl core::panic::unwind_safe::UnwindSafe for achart_host::FieldDiffKind
+pub enum achart_host::HandOrderAct
+pub achart_host::HandOrderAct::Cancel
+pub achart_host::HandOrderAct::Cancel::placed: achart_core::column::Timestamp
+pub achart_host::HandOrderAct::Cancel::strategy: bool
+pub achart_host::HandOrderAct::Place
+pub achart_host::HandOrderAct::Place::order: achart_host::NewOrder
+pub achart_host::HandOrderAct::Place::replaces: core::option::Option<achart_core::column::Timestamp>
+impl core::clone::Clone for achart_host::HandOrderAct
+pub fn achart_host::HandOrderAct::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_host::HandOrderAct
+pub fn achart_host::HandOrderAct::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::HandOrderAct
+pub fn achart_host::HandOrderAct::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_host::HandOrderAct
+impl core::marker::StructuralPartialEq for achart_host::HandOrderAct
+impl core::marker::Forget for achart_host::HandOrderAct
+impl core::marker::Freeze for achart_host::HandOrderAct
+impl core::marker::Move for achart_host::HandOrderAct
+impl core::marker::Send for achart_host::HandOrderAct
+impl core::marker::Sync for achart_host::HandOrderAct
+impl core::marker::Unpin for achart_host::HandOrderAct
+impl core::marker::UnsafeUnpin for achart_host::HandOrderAct
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::HandOrderAct
+impl core::panic::unwind_safe::UnwindSafe for achart_host::HandOrderAct
 pub enum achart_host::HostCallKind
 pub achart_host::HostCallKind::CallService
 pub achart_host::HostCallKind::CommandAvailability
@@ -1378,6 +1402,66 @@ impl core::marker::Unpin for achart_host::Grants
 impl core::marker::UnsafeUnpin for achart_host::Grants
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::Grants
 impl core::panic::unwind_safe::UnwindSafe for achart_host::Grants
+pub struct achart_host::HandOrderRow
+pub achart_host::HandOrderRow::does: achart_host::HandOrderAct
+pub achart_host::HandOrderRow::id: i64
+pub achart_host::HandOrderRow::time: achart_core::column::Timestamp
+impl core::clone::Clone for achart_host::HandOrderRow
+pub fn achart_host::HandOrderRow::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_host::HandOrderRow
+pub fn achart_host::HandOrderRow::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::HandOrderRow
+pub fn achart_host::HandOrderRow::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_host::HandOrderRow
+impl core::marker::StructuralPartialEq for achart_host::HandOrderRow
+impl core::marker::Forget for achart_host::HandOrderRow
+impl core::marker::Freeze for achart_host::HandOrderRow
+impl core::marker::Move for achart_host::HandOrderRow
+impl core::marker::Send for achart_host::HandOrderRow
+impl core::marker::Sync for achart_host::HandOrderRow
+impl core::marker::Unpin for achart_host::HandOrderRow
+impl core::marker::UnsafeUnpin for achart_host::HandOrderRow
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::HandOrderRow
+impl core::panic::unwind_safe::UnwindSafe for achart_host::HandOrderRow
+pub struct achart_host::HandOrdersNode
+impl achart_host::HandOrdersNode
+pub fn achart_host::HandOrdersNode::on_paper(achart_host::HandOrdersOutbox) -> Self
+impl achart_core::graph::Node for achart_host::HandOrdersNode
+pub fn achart_host::HandOrdersNode::inputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>
+pub fn achart_host::HandOrdersNode::journaled(&self) -> bool
+pub fn achart_host::HandOrdersNode::live_window(&self) -> u64
+pub fn achart_host::HandOrdersNode::outputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>
+pub fn achart_host::HandOrdersNode::update(&mut self, &mut achart_core::graph::Context<'_>, &[achart_core::graph::Input<'_>]) -> core::result::Result<alloc::vec::Vec<alloc::vec::Vec<achart_core::change::Change>>, achart_core::graph::NodeError>
+impl core::fmt::Debug for achart_host::HandOrdersNode
+pub fn achart_host::HandOrdersNode::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_host::HandOrdersNode
+impl core::marker::Freeze for achart_host::HandOrdersNode
+impl core::marker::Move for achart_host::HandOrdersNode
+impl !core::marker::Send for achart_host::HandOrdersNode
+impl !core::marker::Sync for achart_host::HandOrdersNode
+impl core::marker::Unpin for achart_host::HandOrdersNode
+impl core::marker::UnsafeUnpin for achart_host::HandOrdersNode
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_host::HandOrdersNode
+impl !core::panic::unwind_safe::UnwindSafe for achart_host::HandOrdersNode
+pub struct achart_host::HandOrdersOutbox(_)
+impl achart_host::HandOrdersOutbox
+pub fn achart_host::HandOrdersOutbox::push(&self, achart_host::HandOrderRow)
+pub fn achart_host::HandOrdersOutbox::started(&self) -> core::option::Option<achart_core::column::Timestamp>
+impl core::clone::Clone for achart_host::HandOrdersOutbox
+pub fn achart_host::HandOrdersOutbox::clone(&self) -> Self
+impl core::default::Default for achart_host::HandOrdersOutbox
+pub fn achart_host::HandOrdersOutbox::default() -> Self
+impl core::fmt::Debug for achart_host::HandOrdersOutbox
+pub fn achart_host::HandOrdersOutbox::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_host::HandOrdersOutbox
+impl core::marker::Freeze for achart_host::HandOrdersOutbox
+impl core::marker::Move for achart_host::HandOrdersOutbox
+impl !core::marker::Send for achart_host::HandOrdersOutbox
+impl !core::marker::Sync for achart_host::HandOrdersOutbox
+impl core::marker::Unpin for achart_host::HandOrdersOutbox
+impl core::marker::UnsafeUnpin for achart_host::HandOrdersOutbox
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_host::HandOrdersOutbox
+impl !core::panic::unwind_safe::UnwindSafe for achart_host::HandOrdersOutbox
 pub struct achart_host::HistoryPage
 pub achart_host::HistoryPage::dropped: u64
 pub achart_host::HistoryPage::lines: alloc::vec::Vec<achart_host::NumberedLine>
@@ -1807,6 +1891,34 @@ impl core::marker::Unpin for achart_host::ModuleDigest
 impl core::marker::UnsafeUnpin for achart_host::ModuleDigest
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::ModuleDigest
 impl core::panic::unwind_safe::UnwindSafe for achart_host::ModuleDigest
+pub struct achart_host::NewOrder
+pub achart_host::NewOrder::closes: bool
+pub achart_host::NewOrder::limit: core::option::Option<f64>
+pub achart_host::NewOrder::quantity: f64
+pub achart_host::NewOrder::stop: core::option::Option<f64>
+pub achart_host::NewOrder::stop_loss: core::option::Option<f64>
+pub achart_host::NewOrder::take_profit: core::option::Option<f64>
+pub achart_host::NewOrder::until: core::option::Option<achart_core::column::Timestamp>
+impl achart_host::NewOrder
+pub const achart_host::NewOrder::UNTIL_CANCELLED: achart_core::column::Timestamp
+pub const fn achart_host::NewOrder::market(f64) -> Self
+impl core::clone::Clone for achart_host::NewOrder
+pub fn achart_host::NewOrder::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_host::NewOrder
+pub fn achart_host::NewOrder::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::NewOrder
+pub fn achart_host::NewOrder::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_host::NewOrder
+impl core::marker::StructuralPartialEq for achart_host::NewOrder
+impl core::marker::Forget for achart_host::NewOrder
+impl core::marker::Freeze for achart_host::NewOrder
+impl core::marker::Move for achart_host::NewOrder
+impl core::marker::Send for achart_host::NewOrder
+impl core::marker::Sync for achart_host::NewOrder
+impl core::marker::Unpin for achart_host::NewOrder
+impl core::marker::UnsafeUnpin for achart_host::NewOrder
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::NewOrder
+impl core::panic::unwind_safe::UnwindSafe for achart_host::NewOrder
 pub struct achart_host::NoHostCalls
 impl achart_host::HostCall for achart_host::NoHostCalls
 pub fn achart_host::NoHostCalls::host_call(&mut self, &mut dyn achart_host::Plugin, u32, u32) -> core::result::Result<u64, achart_host::PluginError>
@@ -2762,6 +2874,8 @@ pub const achart_host::DEFAULT_REPLAY_MEMORY_BYTES: usize
 pub const achart_host::DEFAULT_REPLAY_START_FUEL: u64
 pub const achart_host::DEFAULT_SERIES_MEMORY_BYTES: usize
 pub const achart_host::EVENT_STREAM_TYPE: &str
+pub const achart_host::HAND_ORDERS_KIND: &str
+pub const achart_host::HAND_ORDER_WAIT: u64
 pub const achart_host::MAX_HTTP_RESPONSE_BYTES: usize
 pub const achart_host::MAX_LAYER_BYTES: usize
 pub const achart_host::MAX_LOG_BYTES: usize
@@ -2854,6 +2968,7 @@ pub fn achart_host::check_settings_for(&achart_abi::settings_schema::SettingsSch
 pub fn achart_host::copy_in(&mut dyn achart_host::Plugin, &[u8]) -> core::result::Result<achart_host::Region, achart_host::PluginError>
 pub fn achart_host::copy_out(&mut dyn achart_host::Plugin, achart_host::Region) -> core::result::Result<alloc::vec::Vec<u8>, achart_host::PluginError>
 pub fn achart_host::dataset_hash(&achart_core::dataset::Dataset) -> u64
+pub fn achart_host::hand_orders_schema() -> achart_core::schema::Schema
 pub fn achart_host::migrate(&achart_abi::settings_schema::SettingsSchema, u32, achart_core::settings::Settings) -> achart_host::Migration
 pub fn achart_host::migrate_for(&achart_abi::settings_schema::SettingsSchema, u32, achart_core::settings::Settings, core::option::Option<&str>) -> achart_host::Migration
 pub fn achart_host::outputs_hash(&[core::option::Option<&achart_core::dataset::Dataset>]) -> u64

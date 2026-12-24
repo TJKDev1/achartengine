@@ -14,12 +14,13 @@ use achart_core::{
 };
 use achart_host::manifest::Role;
 use achart_host::{
-    Bus, Clipboard, Grants, HostServices, InvokedBy, Limits, Logs, Measure, NetBackend, NodeLink,
-    PluginNode, PluginPanel, Runtime, SharedPlugin, StopRecord, StopSlot, StorageBackend, Trial,
-    check_settings_for,
+    Bus, Clipboard, Grants, HAND_ORDERS_KIND, HostServices, InvokedBy, Limits, Logs, Measure,
+    NetBackend, NodeLink, PluginNode, PluginPanel, Runtime, SharedPlugin, StopRecord, StopSlot,
+    StorageBackend, Trial, check_settings_for,
 };
 use achart_host_wasmtime::{WasmtimePlugin, WasmtimeRuntime};
 
+use super::hand_orders::Outboxes;
 use super::older::OlderRows;
 use super::panel::HostedPanel;
 use super::{
@@ -82,6 +83,7 @@ impl Host {
             failed: Vec::new(),
             measurer: self.measurer.as_ref(),
             clipboard: &self.clipboard,
+            hand_orders: self.hand_orders.outboxes(),
             built: Vec::new(),
         };
         edit(
@@ -125,6 +127,7 @@ impl Host {
             failed: Vec::new(),
             measurer: self.measurer.as_ref(),
             clipboard: &self.clipboard,
+            hand_orders: self.hand_orders.outboxes(),
             built: Vec::new(),
         };
         let (unbuilt, unconnected) = self.left_out.parts_mut();
@@ -210,6 +213,7 @@ impl Host {
             failed: Vec::new(),
             measurer: self.measurer.as_ref(),
             clipboard: &self.clipboard,
+            hand_orders: self.hand_orders.outboxes(),
             built: Vec::new(),
         };
         let result = edit(&mut self.graph, &mut factory);
@@ -224,6 +228,8 @@ impl Host {
     /// links of its nodes. Returns what [`Graph::load`] couldn't build, connect and place, and
     /// why it dropped the undo history, if it did.
     pub(crate) fn run_loaded(&mut self, saved: &SavedGraph) -> Result<LoadReport, LoadError> {
+        // A node of the new graph may have the id of one that still runs in the old one.
+        let hand_orders = Outboxes::default();
         let mut factory = Factory {
             runtime: &self.runtime,
             plugins: &self.plugins,
@@ -236,6 +242,7 @@ impl Host {
             failed: Vec::new(),
             measurer: self.measurer.as_ref(),
             clipboard: &self.clipboard,
+            hand_orders: &hand_orders,
             built: Vec::new(),
         };
         let loaded = Graph::load(saved, &mut factory)?;
@@ -254,6 +261,7 @@ impl Host {
         // The old graph's nodes are gone, and a new node may have an old one's id.
         self.links.clear();
         self.panel_data.clear();
+        self.hand_orders.start_graph(hand_orders);
         keep_links(&mut self.links, built);
         keep_unbuilt_stops(&loaded.unbuilt, failed);
         Ok(LoadReport {
@@ -283,6 +291,7 @@ impl Host {
             failed: Vec::new(),
             measurer: self.measurer.as_ref(),
             clipboard: &self.clipboard,
+            hand_orders: self.hand_orders.outboxes(),
             built: Vec::new(),
         };
         let started = factory.start(description, None);
@@ -446,6 +455,8 @@ struct Factory<'a> {
     measurer: Option<&'a Rc<TextMeasurer>>,
     /// Where a panel's copies go (ADR 0009).
     clipboard: &'a Rc<RefCell<dyn Clipboard>>,
+    /// What the host's own nodes for orders placed by hand share with it.
+    hand_orders: &'a Outboxes,
     built: Vec<(NodeId, Linked)>,
 }
 
@@ -469,6 +480,9 @@ impl NodeFactory for Factory<'_> {
         node: NodeId,
         description: &NodeDescription,
     ) -> Result<Box<dyn Node>, NodeError> {
+        if description.kind == HAND_ORDERS_KIND {
+            return self.hand_orders.build(node, description);
+        }
         let (built, linked) = self.start(description, Some(node)).map_err(node_error)?;
         self.built.push((node, linked));
         Ok(built)
