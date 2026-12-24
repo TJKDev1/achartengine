@@ -1142,8 +1142,7 @@ fn load_schema_cmd_panel(app: &mut App) -> String {
         version: "0.1.0",
         roles: &[Role::Panel],
         permissions: &[],
-        name: None,
-        icon: None,
+        ..StaticManifest::BLANK
     };
     const SCHEMA: StaticSettingsSchema = StaticSettingsSchema::new(&[StaticGroup::inputs(
         "Panel",

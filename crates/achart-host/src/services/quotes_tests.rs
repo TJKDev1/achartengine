@@ -38,8 +38,7 @@ fn services() -> HostServices {
         version: "1.0.0".into(),
         roles: vec![Role::Compute],
         permissions: vec![bus.clone(), Permission::Storage],
-        name: None,
-        icon: None,
+        ..Manifest::BLANK
     };
     let provided = Services {
         provides: vec![Provided {

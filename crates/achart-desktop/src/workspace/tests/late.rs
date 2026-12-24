@@ -54,8 +54,7 @@ fn version_2_that_cannot_start() -> Vec<u8> {
         version: "2.0.0",
         roles: &[Role::Compute],
         permissions: &[],
-        name: None,
-        icon: None,
+        ..StaticManifest::BLANK
     };
     let module = with_section(b"\0asm\x01\0\0\0", manifest::SECTION, &encoded!(MANIFEST));
     version_2(&module.unwrap())

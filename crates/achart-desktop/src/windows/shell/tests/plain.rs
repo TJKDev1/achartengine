@@ -191,11 +191,10 @@ fn popover_label(commands: &[Command], content: &str) -> Point {
 fn start_and_theme_errors_switch_every_window_to_plain_window() {
     const BAD_THEME_MANIFEST: StaticManifest = StaticManifest {
         id: "test.bad_theme",
-        name: None,
-        icon: None,
         version: "0.1.0",
         roles: &[Role::Shell],
         permissions: &[],
+        ..StaticManifest::BLANK
     };
 
     // 1. Start error turns every window into the plain window.
@@ -248,11 +247,10 @@ fn start_and_theme_errors_switch_every_window_to_plain_window() {
 fn installed_view_and_decode_errors_switch_windows_to_plain_window() {
     const BAD_DECODE_MANIFEST: StaticManifest = StaticManifest {
         id: "test.bad_decode",
-        name: None,
-        icon: None,
         version: "0.1.0",
         roles: &[Role::Shell],
         permissions: &[],
+        ..StaticManifest::BLANK
     };
 
     // 1. Installed error (`refuse-shell`).
@@ -977,11 +975,10 @@ fn reserved_commands_stay_out_of_installed_and_action_for_checks_pressed() {
 fn public_restart_and_reset_layout_relaunch_active_shell_and_record_theme() {
     const THEME_CHECK_MANIFEST: StaticManifest = StaticManifest {
         id: "test.theme_check",
-        name: None,
-        icon: None,
         version: "0.1.0",
         roles: &[Role::Shell],
         permissions: &[],
+        ..StaticManifest::BLANK
     };
 
     let mut app = App::new("plain-public-relaunch", true);
@@ -1441,11 +1438,10 @@ const LONG_SHELL: &str = "com.acme.workstation.shell";
 fn long_shell_wasm() -> Vec<u8> {
     const LONG_MANIFEST: StaticManifest = StaticManifest {
         id: LONG_SHELL,
-        name: None,
-        icon: None,
         version: "0.1.0",
         roles: &[Role::Shell],
         permissions: &[],
+        ..StaticManifest::BLANK
     };
     let manifest_bytes = LONG_MANIFEST
         .encode::<{ LONG_MANIFEST.encoded_len() }>()

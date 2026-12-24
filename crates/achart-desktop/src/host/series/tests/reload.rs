@@ -154,8 +154,7 @@ const COMPUTE: StaticManifest = StaticManifest {
     version: "0.0.0",
     roles: &[Role::Compute],
     permissions: &[],
-    name: None,
-    icon: None,
+    ..StaticManifest::BLANK
 };
 
 const MIXED: StaticManifest = StaticManifest {

@@ -33,8 +33,7 @@ fn panel_services(requested: &[Permission], granted: &[Permission]) -> HostServi
         version: "1.0.0".into(),
         roles: vec![Role::Panel],
         permissions: requested.to_vec(),
-        name: None,
-        icon: None,
+        ..Manifest::BLANK
     };
     HostServices::new(Logs::new(), Grants::new(&manifest, granted))
 }

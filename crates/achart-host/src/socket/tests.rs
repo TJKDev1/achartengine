@@ -17,8 +17,7 @@ fn grants(hosts: &[&str]) -> Grants {
         version: "1.0.0".into(),
         roles: vec![Role::Compute],
         permissions: vec![net.clone()],
-        name: None,
-        icon: None,
+        ..Manifest::BLANK
     };
     Grants::new(&manifest, &[net])
 }

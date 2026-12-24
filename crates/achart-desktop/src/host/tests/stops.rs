@@ -21,8 +21,7 @@ const COMPUTE: StaticManifest = StaticManifest {
     version: "0.1.0",
     roles: &[Role::Compute],
     permissions: &[],
-    name: None,
-    icon: None,
+    ..StaticManifest::BLANK
 };
 
 /// When a hand-made plugin traps.

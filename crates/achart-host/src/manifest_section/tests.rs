@@ -21,8 +21,7 @@ const SMA: StaticManifest = StaticManifest {
     version: "0.1.0",
     roles: &[Role::Compute],
     permissions: &[],
-    name: None,
-    icon: None,
+    ..StaticManifest::BLANK
 };
 
 fn sma_bytes() -> Vec<u8> {
@@ -86,8 +85,7 @@ fn the_manifest_is_found_among_other_sections() {
             version: "0.1.0".into(),
             roles: vec![Role::Compute],
             permissions: Vec::new(),
-            name: None,
-            icon: None,
+            ..Manifest::BLANK
         })
     );
     let named_bytes = NAMED.encode::<{ NAMED.encoded_len() }>().unwrap();
@@ -142,8 +140,7 @@ fn with_section_replaces_the_manifest_and_keeps_the_rest() {
         version: "0.2.0",
         roles: &[Role::Compute],
         permissions: &[],
-        name: None,
-        icon: None,
+        ..StaticManifest::BLANK
     };
     let next = NEXT.encode::<{ NEXT.encoded_len() }>().unwrap();
     let wasm = module(&[

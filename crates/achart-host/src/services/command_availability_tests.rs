@@ -29,8 +29,7 @@ fn services() -> HostServices {
         version: "1.0.0".into(),
         roles: vec![Role::Compute],
         permissions: vec![],
-        name: None,
-        icon: None,
+        ..Manifest::BLANK
     };
     HostServices::new(Logs::new(), Grants::new(&manifest, &[]))
 }

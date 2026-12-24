@@ -215,11 +215,10 @@ fn line_stroke(host: &mut Host, view: &mut ChartView, chart: ChartId) -> (Paint,
 fn schemaless_series_wasm() -> Vec<u8> {
     const MANIFEST: StaticManifest = StaticManifest {
         id: "test.schemaless",
-        name: None,
-        icon: None,
         version: "0.1.0",
         roles: &[Role::Series],
         permissions: &[],
+        ..StaticManifest::BLANK
     };
     let manifest_bytes = MANIFEST.encode::<{ MANIFEST.encoded_len() }>().unwrap();
     // `achart-test-plugin-marker` declares no `achart.settings` section.
@@ -232,11 +231,10 @@ fn schemaless_series_wasm() -> Vec<u8> {
 fn multi_role_wasm() -> Vec<u8> {
     const MANIFEST: StaticManifest = StaticManifest {
         id: "test.multi",
-        name: None,
-        icon: None,
         version: "0.1.0",
         roles: &[Role::Compute, Role::Series],
         permissions: &[],
+        ..StaticManifest::BLANK
     };
     let manifest_bytes = MANIFEST.encode::<{ MANIFEST.encoded_len() }>().unwrap();
     let raw = wasm("achart-plugin-sma");
@@ -546,11 +544,10 @@ fn a_multi_role_plugin_appears_once_and_resolves_both_node_and_series() {
 fn a_series_schema_still_resolves_when_the_node_role_has_none() {
     const NODE_ONLY: StaticManifest = StaticManifest {
         id: PLUGIN,
-        name: None,
-        icon: None,
         version: "0.1.0",
         roles: &[Role::Compute],
         permissions: &[],
+        ..StaticManifest::BLANK
     };
     let mut host = new_host(&empty_folder("series-multi-role-mixed"));
     let manifest_bytes = NODE_ONLY.encode::<{ NODE_ONLY.encoded_len() }>().unwrap();

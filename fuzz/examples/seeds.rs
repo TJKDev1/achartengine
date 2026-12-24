@@ -8,11 +8,11 @@ use achart_abi::catalog::{CatalogAnswer, Entry, EntryKind, Page, Problem, TimeUn
 use achart_abi::commands::{Availability, Chord, ChordKey, MenuContext};
 use achart_abi::manifest::{Orders, Role, SECTION, StaticManifest, StaticPermission};
 use achart_abi::palette::{AskAnswer, PanePlace, PlanStep, Row, RowAction, Scope, SearchAnswer};
-use achart_abi::quotes::{EntryAnswer, Quote, QuoteAnswer, QuoteChange, QuoteSince, Report};
 use achart_abi::panel::{
-    AppData, Cursor, Event, Handled, PanelRequest, PanelResponse, Popover, TextArea, ThemeValues, View,
-    Viewed,
+    AppData, Cursor, Event, Handled, PanelRequest, PanelResponse, Popover, TextArea, ThemeValues,
+    View, Viewed,
 };
+use achart_abi::quotes::{EntryAnswer, Quote, QuoteAnswer, QuoteChange, QuoteSince, Report};
 use achart_abi::settings_schema::{
     LineStyle, StaticChoice, StaticField, StaticGroup, StaticSettingsSchema, encode_static,
     static_len,
@@ -1587,11 +1587,13 @@ fn manifests() -> Seeds {
         version: "0.1.0",
         roles: &[Role::Compute],
         permissions: &[],
-        name: None,
-        icon: None,
+        ..StaticManifest::BLANK
     };
     const NAMED: StaticManifest = SMA.with_name("Simple Moving Average");
     const ICON: StaticManifest = SMA.with_icon("trend-line");
+    const CLAIMS: StaticManifest = SMA
+        .with_author("Kite Labs")
+        .with_summary("Footprint and delta per bar");
     const EVERY_PERMISSION: StaticManifest = StaticManifest {
         permissions: &[
             StaticPermission::Net(&["api.example.com", "ws.example.com"]),
@@ -1623,6 +1625,10 @@ fn manifests() -> Seeds {
         Ok(bytes) => bytes,
         Err(message) => panic!("{}", message),
     };
+    const CLAIMS_BYTES: [u8; CLAIMS.encoded_len()] = match CLAIMS.encode() {
+        Ok(bytes) => bytes,
+        Err(message) => panic!("{}", message),
+    };
     const EVERY_PERMISSION_BYTES: [u8; EVERY_PERMISSION.encoded_len()] =
         match EVERY_PERMISSION.encode() {
             Ok(bytes) => bytes,
@@ -1632,6 +1638,7 @@ fn manifests() -> Seeds {
         ("sma", SMA_BYTES.to_vec()),
         ("named", NAMED_BYTES.to_vec()),
         ("icon", ICON_BYTES.to_vec()),
+        ("claims", CLAIMS_BYTES.to_vec()),
         ("every_permission", EVERY_PERMISSION_BYTES.to_vec()),
     ]
 }

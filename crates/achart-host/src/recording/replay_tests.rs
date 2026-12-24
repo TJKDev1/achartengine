@@ -972,8 +972,7 @@ fn storage_test_services(key: &str, value: &[u8]) -> HostServices {
         version: "0.1.0".into(),
         roles: vec![Role::Compute],
         permissions: vec![Permission::Storage],
-        name: None,
-        icon: None,
+        ..Manifest::BLANK
     };
     let mem = Rc::new(RefCell::new(MemoryStorage::new(65536)));
     mem.borrow_mut().start(

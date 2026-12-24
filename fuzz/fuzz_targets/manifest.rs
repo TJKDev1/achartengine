@@ -5,7 +5,7 @@
 #![no_main]
 
 use achart_abi::Manifest;
-use achart_abi::manifest::{valid_id, valid_name};
+use achart_abi::manifest::{valid_author, valid_id, valid_name, valid_summary};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|bytes: &[u8]| {
@@ -34,5 +34,11 @@ fuzz_target!(|bytes: &[u8]| {
     }
     if let Some(icon) = &manifest.icon {
         assert!(valid_id(icon), "a decoded icon's name is valid");
+    }
+    if let Some(author) = &manifest.author {
+        assert!(valid_author(author), "a decoded author is valid");
+    }
+    if let Some(summary) = &manifest.summary {
+        assert!(valid_summary(summary), "a decoded summary is valid");
     }
 });

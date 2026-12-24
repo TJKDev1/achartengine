@@ -1,4 +1,4 @@
-use achart_abi::manifest::Permission;
+use achart_abi::manifest::{Manifest, Permission, Role};
 use achart_abi::palette::{PanePlace, Scope};
 use achart_abi::panel::Cursor;
 use achart_abi::settings_schema::{Field, FieldKind, Group, GroupRole, Importance, SettingsSchema};
@@ -80,13 +80,12 @@ fn rsi() -> AddPlugin {
         aliases: Vec::new(),
         input_aliases: Vec::new(),
         keywords: Vec::new(),
-        manifest: achart_abi::manifest::Manifest {
+        manifest: Manifest {
             id: "achart.rsi".into(),
             version: "0.1.0".into(),
-            roles: vec![achart_abi::manifest::Role::Compute],
+            roles: vec![Role::Compute],
             permissions: vec![Permission::Storage],
-            name: None,
-            icon: None,
+            ..Manifest::BLANK
         },
         bundled: false,
         installed_at: Timestamp(1),

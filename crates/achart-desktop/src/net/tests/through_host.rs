@@ -163,8 +163,7 @@ impl Harness {
             version: "1.0.0".into(),
             roles: vec![Role::Sink],
             permissions: vec![Permission::Net(net.clone())],
-            name: None,
-            icon: None,
+            ..Manifest::BLANK
         };
         let backend: Rc<RefCell<dyn NetBackend>> = Rc::<RefCell<Network>>::clone(&network);
         let services =

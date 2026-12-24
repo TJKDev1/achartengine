@@ -257,8 +257,7 @@ fn encode_compute_manifest(id: &'static str) -> Vec<u8> {
                 version: "0.1.0",
                 roles: &[Role::Compute],
                 permissions: &[],
-                name: None,
-                icon: None,
+                ..StaticManifest::BLANK
             };
             M.encode::<{ M.encoded_len() }>().unwrap().to_vec()
         }
@@ -268,8 +267,7 @@ fn encode_compute_manifest(id: &'static str) -> Vec<u8> {
                 version: "0.2.0",
                 roles: &[Role::Compute],
                 permissions: &[],
-                name: None,
-                icon: None,
+                ..StaticManifest::BLANK
             };
             M.encode::<{ M.encoded_len() }>().unwrap().to_vec()
         }
@@ -597,8 +595,7 @@ fn wasmtime_harness_validates_role_settings_bytes_file_and_fuel() {
         version: "0.1.0",
         roles: &[Role::Tool],
         permissions: &[],
-        name: None,
-        icon: None,
+        ..StaticManifest::BLANK
     };
     let wasm = sma_wasm();
     let (recording, _) = record_sma_steps(

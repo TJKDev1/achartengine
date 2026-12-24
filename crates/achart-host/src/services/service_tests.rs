@@ -57,8 +57,7 @@ fn plugin_on(
         version: "1.0.0".into(),
         roles: vec![Role::Compute],
         permissions: Vec::new(),
-        name: None,
-        icon: None,
+        ..Manifest::BLANK
     };
     let mut host =
         HostServices::new(Logs::new(), Grants::new(&manifest, &[])).with_services(plugin, services);

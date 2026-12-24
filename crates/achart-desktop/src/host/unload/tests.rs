@@ -251,11 +251,10 @@ fn unload_takes_commands_and_services_off_the_bus() {
 fn greeter_backup_wasm() -> Vec<u8> {
     const BACKUP: StaticManifest = StaticManifest {
         id: "test.greeter.backup",
-        name: None,
-        icon: None,
         version: "0.1.0",
         roles: &[Role::Compute],
         permissions: &[],
+        ..StaticManifest::BLANK
     };
     let bytes = BACKUP.encode::<{ BACKUP.encoded_len() }>().unwrap();
     with_manifest_bytes("achart-test-plugin-greeter", &bytes)
@@ -429,10 +428,10 @@ fn unload_with_zero_nodes_pushes_no_undo_step_and_uses_display_name() {
     const NAMED: StaticManifest = StaticManifest {
         id: COUNTER,
         name: Some("My Counter"),
-        icon: None,
         version: "0.1.0",
         roles: &[Role::Compute],
         permissions: &[StaticPermission::Storage],
+        ..StaticManifest::BLANK
     };
     let mut host = host(&empty_folder("unload-empty"));
     let named_bytes = NAMED.encode::<{ NAMED.encoded_len() }>().unwrap();
@@ -576,10 +575,10 @@ pub(super) fn named_histogram_wasm() -> Vec<u8> {
     const NAMED_HIST: StaticManifest = StaticManifest {
         id: HISTOGRAM,
         name: Some("Histogram Series"),
-        icon: None,
         version: "0.1.0",
         roles: &[Role::Series],
         permissions: &[],
+        ..StaticManifest::BLANK
     };
     let bytes = NAMED_HIST.encode::<{ NAMED_HIST.encoded_len() }>().unwrap();
     with_manifest_bytes("achart-test-plugin-histogram", &bytes)
@@ -650,11 +649,10 @@ fn unload_series_plugin_removes_series_and_keeps_native_series() {
 fn unload_refuses_unknown_running_shell_and_open_repair() {
     const SHELL2: StaticManifest = StaticManifest {
         id: "test.shell.two",
-        name: None,
-        icon: None,
         version: "0.1.0",
         roles: &[Role::Shell],
         permissions: &[],
+        ..StaticManifest::BLANK
     };
     let mut host = host(&empty_folder("unload-guards"));
     assert_eq!(
@@ -708,11 +706,10 @@ fn unload_refuses_unknown_running_shell_and_open_repair() {
 fn unload_cleans_up_plugin_loaded_as_both_node_and_series() {
     const DUAL: StaticManifest = StaticManifest {
         id: HISTOGRAM,
-        name: None,
-        icon: None,
         version: "0.1.0",
         roles: &[Role::Compute, Role::Series],
         permissions: &[],
+        ..StaticManifest::BLANK
     };
     let mut host = host(&empty_folder("unload-dual"));
     let dual_bytes = DUAL.encode::<{ DUAL.encoded_len() }>().unwrap();

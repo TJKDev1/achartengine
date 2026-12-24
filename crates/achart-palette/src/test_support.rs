@@ -40,8 +40,7 @@ pub(crate) fn manifest_with(id: &str, permissions: Vec<Permission>) -> Manifest 
         version: String::from("0.1.0"),
         roles: vec![Role::Compute],
         permissions,
-        name: None,
-        icon: None,
+        ..Manifest::BLANK
     }
 }
 

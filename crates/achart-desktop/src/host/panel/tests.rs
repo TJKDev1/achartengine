@@ -558,7 +558,7 @@ fn installed_names_a_panel_as_its_manifest_does() {
         roles: &[Role::Panel],
         permissions: &[],
         name: Some("Watchlist"),
-        icon: None,
+        ..StaticManifest::BLANK
     };
     const UNNAMED: StaticManifest = StaticManifest {
         id: "test.unnamed",

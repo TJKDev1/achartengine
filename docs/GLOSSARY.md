@@ -83,8 +83,9 @@ in. The **full build** is the same crate with the plugin host ([§4.8](DESIGN.md
 **Logical clock**: the time the engine gives nodes in place of the wall clock. The host passes it
 to each `step(now)`, and nodes read it from their `Context` ([§7](DESIGN.md#7-determinism-d8)).
 
-**Manifest**: a plugin's id, optional display name, version, roles and permissions, stored in the module's
-`achart.manifest` section so the host can read it without running the plugin
+**Manifest**: a plugin's id, version, roles and permissions, and an optional display name, icon,
+author and summary, stored in the module's `achart.manifest` section so the host can read it
+without running the plugin
 ([§4.4](DESIGN.md#44-plugin-host-achart-host), [ADR 0012](adr/0012-plugin-manifest.md)).
 
 **Node description**: a node's kind (a plugin's id and role, or a built-in name) and its

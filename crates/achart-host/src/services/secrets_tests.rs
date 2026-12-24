@@ -33,8 +33,7 @@ fn grants() -> Grants {
         version: "1.0.0".into(),
         roles: vec![Role::Compute],
         permissions: permissions.clone(),
-        name: None,
-        icon: None,
+        ..Manifest::BLANK
     };
     Grants::new(&manifest, &permissions)
 }

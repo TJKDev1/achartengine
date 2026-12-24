@@ -3,8 +3,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::{
-    MAX_NAME_LEN, Manifest, ManifestError, Orders, Permission, Role, StaticManifest,
-    StaticPermission, valid_id, valid_name,
+    MAX_AUTHOR_LEN, MAX_NAME_LEN, MAX_SUMMARY_LEN, Manifest, ManifestError, Orders, Permission,
+    Role, StaticManifest, StaticPermission, valid_author, valid_id, valid_name, valid_summary,
 };
 use crate::{ABI_VERSION, DecodeError};
 
@@ -13,8 +13,7 @@ const SMA: StaticManifest = StaticManifest {
     version: "0.1.0",
     roles: &[Role::Compute],
     permissions: &[],
-    name: None,
-    icon: None,
+    ..StaticManifest::BLANK
 };
 
 const EVERY_PERMISSION: StaticManifest = StaticManifest {
@@ -36,8 +35,7 @@ const EVERY_PERMISSION: StaticManifest = StaticManifest {
         },
         StaticPermission::UserHosts,
     ],
-    name: None,
-    icon: None,
+    ..StaticManifest::BLANK
 };
 
 /// Encodes `manifest` at run time, without its check, so tests can encode bad manifests too.
@@ -79,8 +77,7 @@ fn a_manifest_survives_a_round_trip() {
                 },
                 Permission::UserHosts,
             ],
-            name: None,
-            icon: None,
+            ..Manifest::BLANK
         })
     );
 }
@@ -419,10 +416,10 @@ fn decode_refuses_a_bad_id_or_version() {
 #[test]
 fn decode_refuses_other_shapes_and_trailing_bytes() {
     assert_eq!(malformed_at(&[0x94, 11]), 0, "an array of 4");
-    let mut eight_fields = encode(&SMA);
-    eight_fields[0] = 0x98;
-    eight_fields.extend_from_slice(&[0xa1, b'a', 0xa1, b'i', 0xc0]);
-    assert_eq!(malformed_at(&eight_fields), 0, "an array of 8");
+    let mut ten_fields = encode(&SMA);
+    ten_fields[0] = 0x9a;
+    ten_fields.extend_from_slice(b"\xa1a\xa1i\xa1b\xa1s\xa1x");
+    assert_eq!(malformed_at(&ten_fields), 0, "an array of 10");
     let mut six_with_nil = encode(&SMA);
     let name_at = six_with_nil.len();
     six_with_nil[0] = 0x96;
@@ -597,6 +594,86 @@ fn an_icon_is_the_seventh_field_after_the_name_or_nil() {
 }
 
 #[test]
+fn the_author_and_the_summary_end_the_shortest_manifest_that_has_them() {
+    let cases: [(StaticManifest, u8, &[u8]); 5] = [
+        (SMA.with_author("Kite"), 8, b"\xc0\xc0\xa4Kite"),
+        (SMA.with_summary("Fast"), 9, b"\xc0\xc0\xc0\xa4Fast"),
+        (
+            SMA.with_name("SMA").with_author("Kite"),
+            8,
+            b"\xa3SMA\xc0\xa4Kite",
+        ),
+        (
+            SMA.with_icon("line").with_summary("Fast"),
+            9,
+            b"\xc0\xa4line\xc0\xa4Fast",
+        ),
+        (
+            SMA.with_name("SMA")
+                .with_icon("line")
+                .with_author("Kite")
+                .with_summary("Fast"),
+            9,
+            b"\xa3SMA\xa4line\xa4Kite\xa4Fast",
+        ),
+    ];
+    for (manifest, fields, tail) in cases {
+        let mut expected = encode(&SMA);
+        expected[0] = 0x90 + fields;
+        expected.extend_from_slice(tail);
+        let bytes = encode(&manifest);
+        assert_eq!(bytes, expected, "{manifest:?}");
+        assert_eq!(manifest.check(), Ok(()), "{manifest:?}");
+        let decoded = Manifest::decode(&bytes).unwrap();
+        assert_eq!(
+            [
+                decoded.name.as_deref(),
+                decoded.icon.as_deref(),
+                decoded.author.as_deref(),
+                decoded.summary.as_deref(),
+            ],
+            [
+                manifest.name,
+                manifest.icon,
+                manifest.author,
+                manifest.summary,
+            ]
+        );
+    }
+    for last in [8, 9] {
+        let mut nil_last = encode(&SMA);
+        nil_last[0] = 0x90 + last;
+        nil_last.extend(core::iter::repeat_n(0xc0, usize::from(last) - 5));
+        assert_eq!(
+            malformed_at(&nil_last),
+            nil_last.len() - 1,
+            "a manifest of {last} fields that ends in nil has a shorter form"
+        );
+    }
+}
+
+#[test]
+fn an_author_and_a_summary_follow_the_rules_of_a_name_with_their_own_lengths() {
+    let author_at = encode(&SMA).len() + 2;
+    for &(bad, label) in INVALID_DISPLAY_NAMES {
+        let author = SMA.with_author(bad);
+        let message = author.check().unwrap_err();
+        assert!(message.contains("the author"), "{message:?} for {label}");
+        assert_eq!(malformed_at(&encode(&author)), author_at, "{label}");
+        let summary = SMA.with_summary(bad);
+        let message = summary.check().unwrap_err();
+        assert!(message.contains("the summary"), "{message:?} for {label}");
+        assert_eq!(malformed_at(&encode(&summary)), author_at + 1, "{label}");
+    }
+    assert!(valid_author(&"a".repeat(MAX_AUTHOR_LEN)));
+    assert!(!valid_author(&"a".repeat(MAX_AUTHOR_LEN + 1)));
+    assert!(valid_summary(&"a".repeat(MAX_SUMMARY_LEN)));
+    assert!(!valid_summary(&"a".repeat(MAX_SUMMARY_LEN + 1)));
+    assert!(valid_author("Žofie & Søn, 東京"));
+    assert!(valid_summary("Footprint and delta per bar."));
+}
+
+#[test]
 fn any_well_formed_icon_name_decodes_but_a_path_doesnt() {
     let newer = SMA.with_icon("from-a-newer-set");
     let decoded = Manifest::decode(&encode(&newer)).unwrap();
@@ -701,6 +778,27 @@ const INVALID_DISPLAY_NAMES: &[(&str, &str)] = &[
     ("Kraken\u{e0000}", "Unicode tag U+E0000"),
     ("Kraken\u{e0001}\u{e0041}", "Unicode language tag"),
     ("Kraken\u{e007f}", "Unicode cancel tag"),
+    ("\u{3164}", "Hangul filler"),
+    ("\u{115f}", "Hangul choseong filler"),
+    ("Kraken\u{1160}", "Hangul jungseong filler"),
+    ("\u{ffa0}", "halfwidth Hangul filler"),
+    ("Kraken\u{17b4}Pro", "Khmer inherent vowel"),
+    ("Kraken\u{180e}Pro", "Mongolian vowel separator"),
+    ("Kraken\u{34f}Pro", "combining grapheme joiner"),
+    ("Kraken\u{206a}Pro", "inhibit symmetric swapping"),
+    ("Kraken\u{206f}Pro", "nominal digit shapes"),
+    ("Kraken\u{fff0}Pro", "unassigned default ignorable"),
+    ("Kraken\u{fff9}Pro", "interlinear annotation anchor"),
+    ("Kraken\u{fffb}Pro", "interlinear annotation terminator"),
+    ("Kraken\u{1bca0}Pro", "shorthand format control"),
+    ("Kraken\u{1d173}Pro", "musical beam control"),
+    ("\u{1d159}", "musical null notehead"),
+    ("\u{2800}", "empty Braille pattern"),
+    ("A\u{e0080}B", "unassigned default ignorable U+E0080"),
+    ("Kraken\u{e01f0}", "after the last variation selector"),
+    ("\u{e0100}", "solo VS17"),
+    ("Kraken \u{e01ef}", "VS256 after space"),
+    ("\u{180b}", "solo Mongolian variation selector"),
     ("\u{200c}", "solo ZWNJ"),
     ("\u{200d}", "solo ZWJ"),
     ("\u{fe00}", "solo VS1"),
@@ -771,7 +869,8 @@ fn valid_name_accepts_short_unicode_names() {
         "A\u{200d}B",
         "👨‍💻",
         "❤\u{fe0f}\u{200d}🔥",
-        "A\u{e0080}B",
+        "葛\u{e0100}城",
+        "ᠠ\u{180b}ᠠ",
         &max_ascii,
         &max_utf8,
     ] {
@@ -780,23 +879,48 @@ fn valid_name_accepts_short_unicode_names() {
     assert!(!valid_name(&over_utf8), "65-byte UTF-8 name is too long");
 }
 
+/// Unicode's `Default_Ignorable_Code_Point` (DerivedCoreProperties.txt).
+fn is_default_ignorable(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{00ad}'
+            | '\u{034f}'
+            | '\u{061c}'
+            | '\u{115f}'..='\u{1160}'
+            | '\u{17b4}'..='\u{17b5}'
+            | '\u{180b}'..='\u{180f}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{3164}'
+            | '\u{fe00}'..='\u{fe0f}'
+            | '\u{feff}'
+            | '\u{ffa0}'
+            | '\u{fff0}'..='\u{fff8}'
+            | '\u{1bca0}'..='\u{1bca3}'
+            | '\u{1d173}'..='\u{1d17a}'
+            | '\u{e0000}'..='\u{e0fff}'
+    )
+}
+
 fn is_forbidden_display_char(ch: char) -> bool {
+    let separator = matches!(ch, '\u{2028}' | '\u{2029}');
+    let blank = matches!(ch, '\u{fff9}'..='\u{fffb}' | '\u{2800}' | '\u{1d159}');
     ch.is_control()
-        || matches!(
-            ch,
-            '\u{00ad}'
-                | '\u{061c}'
-                | '\u{200b}'
-                | '\u{200e}'..='\u{200f}'
-                | '\u{2028}'..='\u{202e}'
-                | '\u{2060}'..='\u{2069}'
-                | '\u{feff}'
-                | '\u{e0000}'..='\u{e007f}'
-        )
+        || separator
+        || blank
+        || (is_default_ignorable(ch) && !is_joiner_or_variation_selector(ch))
 }
 
 fn is_joiner_or_variation_selector(ch: char) -> bool {
-    matches!(ch, '\u{200c}'..='\u{200d}' | '\u{fe00}'..='\u{fe0f}')
+    matches!(
+        ch,
+        '\u{200c}'..='\u{200d}'
+            | '\u{180b}'..='\u{180d}'
+            | '\u{180f}'
+            | '\u{fe00}'..='\u{fe0f}'
+            | '\u{e0100}'..='\u{e01ef}'
+    )
 }
 
 #[test]

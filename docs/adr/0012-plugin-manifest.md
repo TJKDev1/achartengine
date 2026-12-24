@@ -27,10 +27,13 @@ names the plugin by id and role (ADR 0008). Until now nothing in a module said a
 Option 1. The section holds one MessagePack value:
 
 ```
-[abi_version, id: str, version: str, roles: [role, ...], permissions: [permission, ...]]
-[abi_version, id: str, version: str, roles: [role, ...], permissions: [permission, ...], name: str]
-[abi_version, id: str, version: str, roles: [role, ...], permissions: [permission, ...], name: str or nil, icon: str]
+[abi_version, id: str, version: str, roles: [role, ...], permissions: [permission, ...],
+ name: str, icon: str, author: str, summary: str]
 ```
+
+The last four fields are optional. A manifest ends with the last one it has, and holds nil for
+each before it that it lacks, so it has 5 to 9 fields and never ends in nil. A field the manifest
+gains later goes at the end under the same rule, and every manifest written before stays as it is.
 
 - `abi_version` is the [`ABI_VERSION`] the plugin was built for. The host refuses a plugin built
   for another version from its manifest alone, before reading the rest, whose layout may differ.
@@ -57,18 +60,30 @@ Option 1. The section holds one MessagePack value:
   | `files: pick` | `[7]` |
   | `bus: {publish: [topics], subscribe: [topics]}` | `[8, [topic: str, ...], [topic: str, ...]]` |
   | `user-hosts` | `[9]` |
-- `name` (optional 6th field, #444) is a short display name for people, such as `"Kraken"`. It is
-  1 to 64 UTF-8 bytes with no leading or trailing whitespace, no control, bidirectional control, or
-  invisible format characters (`U+00AD`, `U+200B`, `U+2060..=U+2065`, `U+FEFF`,
-  `U+E0000..=U+E007F`), no line or paragraph separators, and no joiners (`U+200C..=U+200D`) or
-  variation selectors (`U+FE00..=U+FE0F`) standing alone, leading the name, or following
-  whitespace. When a plugin leaves `name` out, the encoder writes the 5-field form and
-  `Manifest::display_name` falls back to `id`.
-- `icon` (optional 7th field, #738) names the `achart-ui` `Icon` that stands for the plugin, such
+- `name` (6th field, #444) is a short display name for people, such as `"Kraken"`. It is
+  1 to 64 UTF-8 bytes in one line, with no leading or trailing whitespace. When a plugin leaves
+  `name` out, `Manifest::display_name` falls back to `id`.
+
+  A name can't hold a character that can't be seen, or it could look empty or like another
+  plugin's (#921). Refused are:
+
+  - controls, and the line and paragraph separators;
+  - Unicode's `Default_Ignorable_Code_Point`, the property for what a font draws as nothing: soft
+    hyphen, zero-width space, bidirectional controls, the Hangul fillers, tags, and code points
+    kept free for more of them;
+  - the interlinear annotation marks (`U+FFF9..=U+FFFB`), the empty Braille pattern (`U+2800`) and
+    the musical null notehead (`U+1D159`), which are blank and lack that property.
+
+  Joiners (`U+200C..=U+200D`) and variation selectors (`U+180B..=U+180D`, `U+180F`,
+  `U+FE00..=U+FE0F`, `U+E0100..=U+E01EF`) have the property too. Emoji and several scripts need
+  them, so they may follow a visible character, and may not stand alone, lead the name or follow
+  whitespace. `core` can't answer for the property, and a crate that can would be a new dependency
+  of every plugin, so `valid_name` holds its ranges by hand. A new version of Unicode seldom
+  changes them, because the free code points are in it already.
+- `icon` (7th field, #738) names the `achart-ui` `Icon` that stands for the plugin, such
   as `trend-line`, which a toolbar shows for a drawing tool. It follows the rule of `id`, so it
   can't be a path: a plugin picks from the set, whose drawings follow the theme, and ships no
-  image for the host to decode. `name` is nil in this form when the plugin leaves it out. A
-  plugin without an icon keeps the 5-field or 6-field form.
+  image for the host to decode.
 
   A name the host's set doesn't have isn't an error. `achart-ui` gains icons between versions of
   the ABI, so a plugin built with a newer set must still load in an older host. The manifest
@@ -76,11 +91,24 @@ Option 1. The section holds one MessagePack value:
   `Icon::from_name` and shows the plugin's display name when that finds nothing. The SDK can't
   catch a misspelt name, because it doesn't depend on `achart-ui`.
 
+- `author` (8th field, #921) says who made the plugin, such as `"Kite Labs"`, in 1 to 64 bytes.
+- `summary` (9th field, #921) says what the plugin does in one line, such as `"Footprint and delta
+  per bar"`, in 1 to 120 bytes. A sentence of that length in Latin letters is about 680 pixels wide
+  at the plugin manager's text size, and its card has some 425 for a line, so it takes two lines.
+  One in capitals may take three.
+
+  Both allow the characters that `name` does. Both are the plugin's own claims, which nothing
+  checks, so whatever shows them says that the plugin says so, apart from anything in the app's
+  own voice. A claim may hold a quotation mark, so quotes around it don't set it apart:
+  a plugin could close them and go on as the app. For a plugin that comes with the app, the plugin
+  manager says "Built in" and shows neither claim, because there the app itself vouches for the
+  plugin.
+
 A module with no `achart.manifest` section, or with two, isn't a plugin, and `read_manifest`
 refuses it. The SDK's plugin macros (`compute_plugin!`, `sink_plugin!`, `tool_plugin!`,
-`series_plugin!`, `panel_plugin!` and `shell_plugin!`) take the id, an optional `name` and any
-permissions, and fill in the rest. Only `tool_plugin!` takes an `icon`, since nothing shows
-another role's yet.
+`series_plugin!`, `panel_plugin!` and `shell_plugin!`) take the id, an optional `name`, `author`
+and `summary` and any permissions, and fill in the rest. Only `tool_plugin!` takes an `icon`,
+since nothing shows another role's yet.
 
 ## Consequences
 
@@ -96,7 +124,7 @@ checks the manifest against the rules above, so a plugin that breaks them doesn'
 
 The manifest's layout is part of the ABI: changing it changes `ABI_VERSION` once the ABI is
 published. While pre-1.0 layout changes gather under ABI version 11 (DESIGN §6.5), the optional
-`name` and `icon` fields are additive and a manifest without them keeps its 5-field encoding. A
+fields are additive and a manifest without them keeps its 5-field encoding. A
 host built before a field existed refuses a manifest that has it, as it does any other layout
 change under version 11.
 

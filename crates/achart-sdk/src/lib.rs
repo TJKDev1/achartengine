@@ -498,9 +498,15 @@ macro_rules! __given {
 /// `id` is the plugin's id, 1 to 64 bytes of `a-z`, `0-9`, `.`, `-` and `_`, such as
 /// `"achart.sma"`. `name = "..."`, which may be left out and goes right after `id`, is the short
 /// display name an app shows for the plugin, 1 to 64 UTF-8 bytes with no leading or trailing
-/// whitespace, control or invisible format characters, or bare joiners or variation selectors
-/// ([`achart_abi::manifest::valid_name`]); without it the host falls back to `id`. `permissions`,
-/// which may be left out, lists the [`Permission`]s the plugin asks for, each kind once:
+/// whitespace, control or invisible characters, or bare joiners or variation selectors
+/// ([`achart_abi::manifest::valid_name`]); without it the host falls back to `id`.
+///
+/// `author = "..."` and `summary = "..."` may follow the name, in this order. They say who made
+/// the plugin, in up to 64 bytes, and what it does in one line of up to 120, and take the same
+/// characters as `name`. An app that shows them says they are the plugin's own claims.
+///
+/// `permissions`, which may be left out, lists the [`Permission`]s the plugin asks for, each kind
+/// once:
 ///
 /// ```
 /// # use achart_sdk::Settings;
@@ -521,6 +527,8 @@ macro_rules! __given {
 ///     quotes,
 ///     id = "example.quotes",
 ///     name = "Example Quotes",
+///     author = "Example Labs",
+///     summary = "Quotes of the example exchange",
 ///     permissions = [
 ///         achart_sdk::Permission::Net(&["api.example.com"]),
 ///         achart_sdk::Permission::Storage,
@@ -530,10 +538,8 @@ macro_rules! __given {
 ///
 /// The macro writes the manifest, with the version from the crate's `Cargo.toml`, into the
 /// module's `achart.manifest` section, where the host reads it before running the plugin
-/// (ADR 0012). An id outside that format, a display name that fails
-/// [`achart_abi::manifest::valid_name`] (empty, longer than 64 bytes, leading or trailing
-/// whitespace, control or invisible format characters, or bare joiners or variation selectors),
-/// or a kind of permission listed twice, doesn't compile:
+/// (ADR 0012). An id outside that format, a `name`, `author` or `summary` that breaks the rules
+/// above, or a kind of permission listed twice, doesn't compile:
 ///
 /// ```compile_fail
 /// # use achart_sdk::Settings;
@@ -629,9 +635,28 @@ macro_rules! __given {
 /// achart_sdk::compute_plugin!(quotes, id = "example.quotes", name = " Quotes");
 /// ```
 ///
-/// `settings = SETTINGS` is optional and goes after `id` (and `name`, if given) and before
-/// `permissions`. `SETTINGS` is the plugin's [`settings_schema::SettingsSchema`]: the settings
-/// `make` reads, with their limits, defaults and labels. The macro writes it into the module's
+/// ```compile_fail
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # #[derive(Debug)]
+/// # struct Quotes;
+/// # impl Recompute for Quotes {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn quotes(_: &Settings) -> Result<Recomputed<Quotes>, String> {
+/// #     Ok(Recomputed::new(Quotes))
+/// # }
+/// achart_sdk::compute_plugin!(quotes, id = "example.quotes", summary = "Two\nlines");
+/// ```
+///
+/// `settings = SETTINGS` is optional and goes after `id` (and `name`, `author` and `summary`, if
+/// given) and before `permissions`. `SETTINGS` is the plugin's
+/// [`settings_schema::SettingsSchema`]: the settings `make` reads, with their limits, defaults and
+/// labels. The macro writes it into the module's
 /// `achart.settings` section, where the host reads it to check a node's settings before Init and
 /// an app reads it to show a form (ADR 0040). A schema that breaks the rules there, such as a
 /// default outside its range, doesn't compile:
@@ -1560,6 +1585,8 @@ macro_rules! compute_plugin {
         $make:path,
         id = $id:literal
         $(, name = $name:literal)?
+        $(, author = $author:literal)?
+        $(, summary = $summary:literal)?
         $(, settings = $settings:expr)?
         $(, services = $services:expr)?
         $(, commands = $commands:expr)?
@@ -1573,7 +1600,11 @@ macro_rules! compute_plugin {
             Compute,
             $make,
             $id,
-            [$($name)?],
+            [
+                $(with_name($name))?
+                $(with_author($author))?
+                $(with_summary($summary))?
+            ],
             [$($settings)?],
             [$($services)?],
             [$($commands)?],
@@ -1608,6 +1639,8 @@ macro_rules! compute_plugin {
 ///     notify,
 ///     id = "example.notify",
 ///     name = "Notify",
+///     author = "Example Labs",
+///     summary = "Sends alerts to a webhook",
 ///     permissions = [
 ///         achart_sdk::Permission::UserHosts,
 ///         achart_sdk::Permission::Bus { publish: &["alert"], subscribe: &[] },
@@ -1740,6 +1773,8 @@ macro_rules! sink_plugin {
         $make:path,
         id = $id:literal
         $(, name = $name:literal)?
+        $(, author = $author:literal)?
+        $(, summary = $summary:literal)?
         $(, settings = $settings:expr)?
         $(, services = $services:expr)?
         $(, commands = $commands:expr)?
@@ -1750,7 +1785,11 @@ macro_rules! sink_plugin {
             Sink,
             $make,
             $id,
-            [$($name)?],
+            [
+                $(with_name($name))?
+                $(with_author($author))?
+                $(with_summary($summary))?
+            ],
             [$($settings)?],
             [$($services)?],
             [$($commands)?],
@@ -1794,11 +1833,11 @@ macro_rules! sink_plugin {
 /// achart_sdk::tool_plugin!(Nothing, id = "example.nothing");
 /// ```
 ///
-/// `id` and the optional `name` follow the rules of [`compute_plugin!`]. A tool takes no
-/// settings, services or permissions: each call is a function of the drawing's state and the
-/// frame, and the host keeps the state (ADR 0048). The host gives the tool's drawings the
-/// plugin's id as their kind, so [`Tool::kind`](achart_tools::Tool::kind) stays on the native
-/// side.
+/// `id` and the optional `name`, `author` and `summary` follow the rules of [`compute_plugin!`]. A
+/// tool takes no settings, services or permissions: each call is a function of the drawing's
+/// state and the frame, and the host keeps the state (ADR 0048). The host gives the tool's
+/// drawings the plugin's id as their kind, so [`Tool::kind`](achart_tools::Tool::kind) stays on
+/// the native side.
 ///
 /// ```
 /// # use achart_sdk::draw::Point;
@@ -1820,6 +1859,8 @@ macro_rules! sink_plugin {
 ///     Nothing,
 ///     id = "example.nothing",
 ///     name = "Nothing",
+///     author = "Example Labs",
+///     summary = "Draws nothing",
 ///     icon = "horizontal-line",
 /// );
 /// ```
@@ -1859,10 +1900,22 @@ macro_rules! tool_plugin {
         $tool:expr,
         id = $id:literal
         $(, name = $name:literal)?
+        $(, author = $author:literal)?
+        $(, summary = $summary:literal)?
         $(, icon = $icon:literal)?
         $(,)?
     ) => {
-        $crate::__export_manifest!(Tool, $id, [$($name)?], [], [$($icon)?]);
+        $crate::__export_manifest!(
+            Tool,
+            $id,
+            [
+                $(with_name($name))?
+                $(with_author($author))?
+                $(with_summary($summary))?
+                $(with_icon($icon))?
+            ],
+            []
+        );
 
         // Elsewhere only the plugin's tests would use the tool, so this keeps it from looking
         // unused. The closure never runs.
@@ -1924,11 +1977,11 @@ macro_rules! tool_plugin {
 /// achart_sdk::series_plugin!(Nothing, id = "example.nothing", settings = Nothing::SETTINGS);
 /// ```
 ///
-/// `id` and the optional `name` follow the rules of [`compute_plugin!`], and `settings` is the
-/// schema [`Series::settings`](achart_series::Series::settings) returns, which the macro writes
-/// into the module's `achart.settings` section as [`compute_plugin!`] does. A series takes no
-/// services or permissions, and the host refuses every host call it makes, so the rows it reads
-/// stay in the app (ADR 0065).
+/// `id` and the optional `name`, `author` and `summary` follow the rules of [`compute_plugin!`],
+/// and `settings` is the schema [`Series::settings`](achart_series::Series::settings) returns,
+/// which the macro writes into the module's `achart.settings` section as [`compute_plugin!`]
+/// does. A series takes no services or permissions, and the host refuses every host call it
+/// makes, so the rows it reads stay in the app (ADR 0065).
 ///
 /// ```
 /// # use achart_sdk::core::Dataset;
@@ -1949,6 +2002,8 @@ macro_rules! tool_plugin {
 ///     Nothing,
 ///     id = "example.nothing",
 ///     name = "Nothing",
+///     author = "Example Labs",
+///     summary = "Draws nothing",
 ///     settings = Nothing::SETTINGS,
 /// );
 /// ```
@@ -1985,8 +2040,24 @@ macro_rules! tool_plugin {
 /// per plugin.
 #[macro_export]
 macro_rules! series_plugin {
-    ($series:expr, id = $id:literal, $(name = $name:literal,)? settings = $settings:expr $(,)?) => {
-        $crate::__export_manifest!(Series, $id, [$($name)?], []);
+    (
+        $series:expr,
+        id = $id:literal,
+        $(name = $name:literal,)?
+        $(author = $author:literal,)?
+        $(summary = $summary:literal,)?
+        settings = $settings:expr $(,)?
+    ) => {
+        $crate::__export_manifest!(
+            Series,
+            $id,
+            [
+                $(with_name($name))?
+                $(with_author($author))?
+                $(with_summary($summary))?
+            ],
+            []
+        );
         $crate::__export_settings!([$settings], $id, Allowed, []);
 
         // Elsewhere only the plugin's tests would use the series, so this keeps it from looking
@@ -2059,8 +2130,8 @@ macro_rules! series_plugin {
 /// achart_sdk::panel_plugin!(empty, id = "example.empty");
 /// ```
 ///
-/// `id`, `name`, `settings` and `permissions` follow the rules of [`compute_plugin!`], and
-/// `name`, `settings` and `permissions` may be left out. A panel's looks come from theme
+/// `id`, `name`, `author`, `summary`, `settings` and `permissions` follow the rules of
+/// [`compute_plugin!`], and all but `id` may be left out. A panel's looks come from theme
 /// tokens, never from its settings, so a panel's schema with a style group doesn't compile
 /// (ADR 0062):
 ///
@@ -2163,6 +2234,8 @@ macro_rules! series_plugin {
 ///     empty,
 ///     id = "example.empty",
 ///     name = "Empty Panel",
+///     author = "Example Labs",
+///     summary = "A panel with nothing in it",
 ///     settings = SETTINGS,
 ///     permissions = [achart_sdk::Permission::Net(&["api.example.com"])],
 /// );
@@ -2177,11 +2250,22 @@ macro_rules! panel_plugin {
         $make:path,
         id = $id:literal
         $(, name = $name:literal)?
+        $(, author = $author:literal)?
+        $(, summary = $summary:literal)?
         $(, settings = $settings:expr)?
         $(, permissions = [$($permission:expr),* $(,)?])?
         $(,)?
     ) => {
-        $crate::__export_manifest!(Panel, $id, [$($name)?], [$($($permission),*)?]);
+        $crate::__export_manifest!(
+            Panel,
+            $id,
+            [
+                $(with_name($name))?
+                $(with_author($author))?
+                $(with_summary($summary))?
+            ],
+            [$($($permission),*)?]
+        );
         $crate::__export_settings!([$($settings)?], $id, Refused, [$($($permission),*)?]);
 
         // Elsewhere only the plugin's tests would use `make`, so this keeps it from looking
@@ -2270,9 +2354,9 @@ macro_rules! panel_plugin {
 /// achart_sdk::shell_plugin!(fill, id = "example.fill");
 /// ```
 ///
-/// `id` and the optional `name` follow the rules of [`compute_plugin!`]. `commands = COMMANDS`,
-/// which may be left out, declares the shell's own commands as [`compute_plugin!`]'s does; the
-/// host sends the shell a Command when the user runs one.
+/// `id` and the optional `name`, `author` and `summary` follow the rules of [`compute_plugin!`].
+/// `commands = COMMANDS`, which may be left out, declares the shell's own commands as
+/// [`compute_plugin!`]'s does; the host sends the shell a Command when the user runs one.
 ///
 /// ```
 /// # use achart_sdk::draw::text::Measure;
@@ -2313,6 +2397,8 @@ macro_rules! panel_plugin {
 ///     fill,
 ///     id = "example.fill",
 ///     name = "Fill Shell",
+///     author = "Example Labs",
+///     summary = "One chart that fills the window",
 ///     permissions = [achart_sdk::Permission::Storage],
 /// );
 /// ```
@@ -2348,6 +2434,8 @@ macro_rules! shell_plugin {
         $make:path,
         id = $id:literal,
         $(name = $name:literal,)?
+        $(author = $author:literal,)?
+        $(summary = $summary:literal,)?
         $(commands = $commands:expr,)?
         permissions = $($rest:tt)*
     ) => {
@@ -2359,6 +2447,8 @@ macro_rules! shell_plugin {
         $make:path,
         id = $id:literal,
         $(name = $name:literal,)?
+        $(author = $author:literal,)?
+        $(summary = $summary:literal,)?
         $(commands = $commands:expr,)?
         services = $($rest:tt)*
     ) => {
@@ -2371,10 +2461,21 @@ macro_rules! shell_plugin {
         $make:path,
         id = $id:literal
         $(, name = $name:literal)?
+        $(, author = $author:literal)?
+        $(, summary = $summary:literal)?
         $(, commands = $commands:expr)?
         $(,)?
     ) => {
-        $crate::__export_manifest!(Shell, $id, [$($name)?], []);
+        $crate::__export_manifest!(
+            Shell,
+            $id,
+            [
+                $(with_name($name))?
+                $(with_author($author))?
+                $(with_summary($summary))?
+            ],
+            []
+        );
         $($crate::__export_commands!($commands);)?
 
         // Elsewhere only the plugin's tests would use `make`, so this keeps it from looking
@@ -2401,17 +2502,16 @@ macro_rules! shell_plugin {
     };
 }
 
-/// The manifest section of a plugin of `role`, checked on every target. Only
-/// `tool_plugin!` passes the last list, which holds its icon if it has one.
+/// The manifest section of a plugin of `role`, checked on every target. The first list holds the
+/// `StaticManifest` methods that set its optional fields.
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __export_manifest {
     (
         $role:ident,
         $id:literal,
-        [$($name:literal)?],
+        [$($set:ident($value:literal))*],
         [$($permission:expr),*]
-        $(, [$($icon:literal)?])?
     ) => {
         const _: () = {
             const MANIFEST: $crate::__private::StaticManifest = $crate::__private::StaticManifest {
@@ -2419,11 +2519,9 @@ macro_rules! __export_manifest {
                 version: env!("CARGO_PKG_VERSION"),
                 roles: &[$crate::__private::Role::$role],
                 permissions: &[$($permission),*],
-                name: ::core::option::Option::None,
-                icon: ::core::option::Option::None,
+                ..$crate::__private::StaticManifest::BLANK
             }
-            $(.with_name($name))?
-            $($(.with_icon($icon))?)?;
+            $(.$set($value))*;
 
             // Checked on every target, so a plugin's native build refuses a bad manifest too.
             const _: () = if let Err(message) = MANIFEST.check() {
@@ -2527,7 +2625,7 @@ macro_rules! __export_plugin {
         $role:ident,
         $make:path,
         $id:literal,
-        [$($name:literal)?],
+        [$($set:ident($value:literal))*],
         [$($settings:expr)?],
         [$($services:expr)?],
         [$($commands:expr)?],
@@ -2536,7 +2634,7 @@ macro_rules! __export_plugin {
         [$($palette:path)?],
         [$($permission:expr),*]
     ) => {
-        $crate::__export_manifest!($role, $id, [$($name)?], [$($permission),*]);
+        $crate::__export_manifest!($role, $id, [$($set($value))*], [$($permission),*]);
 
         $crate::__export_settings!([$($settings)?], $id, Allowed, [$($permission),*]);
 
