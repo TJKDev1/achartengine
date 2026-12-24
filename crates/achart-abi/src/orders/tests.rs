@@ -3,7 +3,7 @@ use achart_draw::Rect;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::{NewOrder, OrderName, OrderNews, OrderRequest};
+use super::{EncodedOrder, NewOrder, OrderName, OrderNews, OrderRequest};
 use crate::{CallValue, ErrorKind, HostRequest};
 
 const NAME: OrderName = OrderName {
@@ -29,12 +29,9 @@ fn f64_bytes(value: f64) -> Vec<u8> {
 }
 
 fn encoded(request: OrderRequest) -> Vec<u8> {
-    HostRequest::RequestOrder {
-        request,
-        anchor: None,
-    }
-    .encode()
-    .unwrap()
+    HostRequest::RequestOrder(EncodedOrder::new(request, None))
+        .encode()
+        .unwrap()
 }
 
 #[test]
@@ -66,10 +63,7 @@ fn the_layout_of_each_request_is_fixed() {
         (OrderRequest::Close, vec![0x91, 3]),
     ];
     for (request, body) in cases {
-        let call = HostRequest::RequestOrder {
-            request,
-            anchor: None,
-        };
+        let call = HostRequest::RequestOrder(EncodedOrder::new(request, None));
         let bytes = call.encode().unwrap();
         assert_eq!(
             bytes,
@@ -83,14 +77,14 @@ fn the_layout_of_each_request_is_fixed() {
 
 #[test]
 fn an_anchor_is_a_rectangle_with_finite_fields_and_no_negative_size() {
-    let anchored = |width, height, x| HostRequest::RequestOrder {
-        request: OrderRequest::Close,
-        anchor: Some(Rect {
+    let anchored = |width, height, x| {
+        let anchor = Rect {
             x,
             y: 2.0,
             width,
             height,
-        }),
+        };
+        HostRequest::RequestOrder(EncodedOrder::new(OrderRequest::Close, Some(anchor)))
     };
     let request = anchored(30.0, 0.0, -1.0);
     let bytes = request.encode().unwrap();

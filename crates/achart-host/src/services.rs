@@ -3,7 +3,7 @@
 use achart_abi::CallValue;
 use achart_abi::commands::Availability;
 use achart_abi::manifest::{Orders, Permission, valid_id};
-use achart_abi::orders::OrderRequest;
+use achart_abi::orders::EncodedOrder;
 use achart_abi::quotes::Report;
 use achart_abi::shell::ShellCall;
 use achart_abi::{
@@ -11,7 +11,6 @@ use achart_abi::{
     LogLevel, SecretUse, Services, SocketMessage,
 };
 use achart_core::{Licence, LicenceRule, NodeId, Timestamp};
-use achart_draw::Rect;
 use achart_draw::text::{Measure, Run};
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::format;
@@ -700,7 +699,7 @@ impl HostServices {
         let copy = matches!(call, HostRequest::WriteClipboard { .. });
         let log = matches!(call, HostRequest::Log { .. });
         let can_order = matches!(call, HostRequest::CanOrder);
-        if matches!(call, HostRequest::RequestOrder { .. }) {
+        if matches!(call, HostRequest::RequestOrder(_)) {
             return None;
         }
         match self.link.panel_message() {
@@ -800,7 +799,7 @@ impl HostServices {
                 ErrorKind::Denied,
                 "a palette instance may not write the clipboard".into(),
             )),
-            HostRequest::RequestOrder { .. } | HostRequest::CanOrder => Some(refuse(
+            HostRequest::RequestOrder(_) | HostRequest::CanOrder => Some(refuse(
                 ErrorKind::Denied,
                 "only a panel requests orders".into(),
             )),
@@ -857,7 +856,7 @@ impl HostServices {
             | HostRequest::MeasureText(_)
             | HostRequest::WriteClipboard { .. }
             | HostRequest::ConnectionState(_)
-            | HostRequest::RequestOrder { .. }
+            | HostRequest::RequestOrder(_)
             | HostRequest::CanOrder
             | HostRequest::Shell(_) => return None,
         };
@@ -932,9 +931,7 @@ impl HostServices {
             HostRequest::WriteClipboard { text } => done_or_refused(self.write_clipboard(text)),
             HostRequest::ConnectionState(state) => done_or_refused(self.report_connection(state)),
             HostRequest::QuotedEntries => pending_or_refused(self.take_quoted_entries()),
-            HostRequest::RequestOrder { request, anchor } => {
-                pending_or_refused(self.request_order(request, anchor))
-            }
+            HostRequest::RequestOrder(ref order) => pending_or_refused(self.request_order(order)),
             HostRequest::CanOrder => self.can_order(),
             HostRequest::ReportQuotes { report } => done_or_refused(self.report_quotes(report)),
         }
@@ -997,17 +994,13 @@ impl HostServices {
         self.link.quote_board().borrow().call == Some(id) && self.link.inbox().is_serving(id)
     }
 
-    /// Hands `request` to the app and returns the call's id, or says why the host refuses to
+    /// Hands `order` to the app and returns the call's id, or says why the host refuses to
     /// (ADR 0105).
-    fn request_order(
-        &mut self,
-        request: OrderRequest,
-        anchor: Option<Rect>,
-    ) -> Result<u64, HostError> {
+    fn request_order(&mut self, order: &EncodedOrder) -> Result<u64, HostError> {
         let permitted = self.may_order();
         let id = self.next_id;
         let mut orders = self.link.panel_orders().borrow_mut();
-        orders.admit(id, (request, anchor), permitted)?;
+        orders.admit(id, (order.request(), order.anchor()), permitted)?;
         self.next_id += 1;
         self.link.inbox().open_app_stream(id);
         Ok(id)
@@ -1160,7 +1153,7 @@ impl HostServices {
             | HostRequest::ConnectionState(_)
             | HostRequest::QuotedEntries
             | HostRequest::ReportQuotes { .. }
-            | HostRequest::RequestOrder { .. }
+            | HostRequest::RequestOrder(_)
             | HostRequest::CanOrder
             | HostRequest::WriteClipboard { .. } => refuse(
                 ErrorKind::UnknownCall,

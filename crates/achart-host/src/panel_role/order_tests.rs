@@ -3,12 +3,13 @@
 //! can.
 
 use achart_abi::manifest::{Manifest, Orders, Permission, Role};
-use achart_abi::orders::{NewOrder, OrderName, OrderNews, OrderRequest, not_sent};
+use achart_abi::orders::{EncodedOrder, NewOrder, OrderName, OrderNews, OrderRequest, not_sent};
 use achart_abi::panel::{AppData, Event, PanelResponse, ThemeValues};
 use achart_abi::{CallResult, CallValue as _, ErrorKind, HostRequest, HostResponse, Response};
 use achart_core::{Licence, Rng, Timestamp};
 use achart_draw::input::{
-    Button, Input, Key, KeyEvent, KeyState, Modifiers, PointerAction, PointerEvent,
+    Button, Input, Key, KeyEvent, KeyState, Modifiers, PointerAction, PointerEvent, TouchEvent,
+    TouchPhase,
 };
 use achart_draw::{Point, Rect};
 use alloc::string::ToString;
@@ -54,12 +55,9 @@ fn asking(services: HostServices, inputs: usize) -> Fixture {
 }
 
 fn call(request: OrderRequest) -> Vec<u8> {
-    HostRequest::RequestOrder {
-        request,
-        anchor: None,
-    }
-    .encode()
-    .unwrap()
+    HostRequest::RequestOrder(EncodedOrder::new(request, None))
+        .encode()
+        .unwrap()
 }
 
 fn can_order() -> Vec<u8> {
@@ -417,7 +415,7 @@ fn the_anchor_comes_as_the_plugin_gave_it() {
         height: 1.0,
     });
     let request = OrderRequest::Cancel(NAME);
-    let call = HostRequest::RequestOrder { request, anchor };
+    let call = HostRequest::RequestOrder(EncodedOrder::new(request, anchor));
     fixture.calls(vec![vec![call.encode().unwrap()]]);
     assert_eq!(fixture.panel.input(down()), Ok(handled()));
     let orders = fixture.panel.take_orders();
@@ -470,6 +468,51 @@ fn another_connection_ends_what_the_user_holds_and_what_waits() {
     let orders = fixture.panel.take_orders();
     assert_eq!(orders.len(), 1);
     assert_eq!(orders[0].connection, 3);
+}
+
+#[test]
+fn a_panel_built_anew_gets_no_order_from_what_was_held_down_before() {
+    let finger = |phase| {
+        Event::Input(Input::Touch(TouchEvent {
+            phase,
+            finger: 3,
+            point: Point { x: 1.0, y: 1.0 },
+        }))
+    };
+    let downs = [down(), finger(TouchPhase::Started), key(KeyState::Pressed)];
+    let mut before = once(6);
+    before.calls(vec![vec![]; 3]);
+    for event in downs {
+        assert_eq!(before.panel.input(event), Ok(handled()));
+    }
+    let after = [
+        pointer(PointerAction::Moved),
+        finger(TouchPhase::Moved),
+        key(KeyState::Repeated),
+        up(),
+        finger(TouchPhase::Ended),
+        key(KeyState::Released),
+    ];
+    let mut anew = once(after.len());
+    for event in after {
+        assert_eq!(anew.panel.input(event.clone()), Ok(handled()));
+        assert_eq!(
+            anew.host_answers(),
+            [denied(OrderRefusal::NoPress)],
+            "{event:?}"
+        );
+    }
+    assert!(anew.panel.take_orders().is_empty());
+    // The one from before has them all still.
+    before.calls(vec![vec![call(BUY)]; 3]);
+    for event in [
+        pointer(PointerAction::Moved),
+        finger(TouchPhase::Moved),
+        key(KeyState::Released),
+    ] {
+        before.panel.input(event).unwrap();
+    }
+    assert_eq!(before.panel.take_orders().len(), 3);
 }
 
 #[test]

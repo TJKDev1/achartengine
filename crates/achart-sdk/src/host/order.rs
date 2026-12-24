@@ -61,7 +61,7 @@
 //! # let _ = (Ticket::is_grey, Ticket::buy, Ticket::hear);
 //! ```
 
-use achart_abi::orders::not_sent as words;
+use achart_abi::orders::{EncodedOrder, not_sent as words};
 pub use achart_abi::orders::{NewOrder, OrderName, OrderNews, OrderRequest};
 use achart_abi::{CallValue as _, HostError, HostRequest};
 use achart_draw::Rect;
@@ -93,7 +93,10 @@ pub mod not_sent {
 /// finite, and [`ErrorKind::Failed`](super::ErrorKind::Failed) if the app takes no orders from
 /// panels.
 pub fn request_order(request: OrderRequest, anchor: Option<Rect>) -> Result<OrderCall, HostError> {
-    let id = start_pending(&HostRequest::RequestOrder { request, anchor }, NEWS)?;
+    let id = start_pending(
+        &HostRequest::RequestOrder(EncodedOrder::new(request, anchor)),
+        NEWS,
+    )?;
     Ok(OrderCall { id, ended: false })
 }
 

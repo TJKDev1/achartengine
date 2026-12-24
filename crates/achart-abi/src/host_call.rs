@@ -63,14 +63,13 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-use achart_draw::Rect;
 use achart_draw::text::Run;
 
 use crate::commands::Availability;
-use crate::orders::OrderRequest;
+use crate::orders::EncodedOrder;
 use crate::read::Reader;
-use crate::shell::{ShellCall, is_shell_call, read_anchor};
-use crate::tool::{read_font, read_weight, write_font, write_rect, write_weight};
+use crate::shell::{ShellCall, is_shell_call};
+use crate::tool::{read_font, read_weight, write_font, write_weight};
 use crate::write::Writer;
 use crate::{DecodeError, TooLarge};
 
@@ -366,13 +365,7 @@ pub enum HostRequest<'a> {
     /// on.
     ///
     /// The call names no broker. A plugin can't choose one and never learns which it is.
-    RequestOrder {
-        /// What the user wants.
-        request: OrderRequest,
-        /// Where the control is that the user pressed, in the panel's own pixels, for a question
-        /// the app draws beside it. It decides nothing else.
-        anchor: Option<Rect>,
-    },
+    RequestOrder(EncodedOrder),
     /// Asks whether the user has connected the panel to a broker, so that a
     /// [`RequestOrder`](Self::RequestOrder) can reach one. The host answers a `bool` at once, in a
     /// [`HostResponse::Value`], while the panel answers any of its messages. Without the `orders`
@@ -507,14 +500,10 @@ impl<'a> HostRequest<'a> {
                 writer.bin_len(report.len());
                 writer.raw(report);
             }
-            Self::RequestOrder { request, anchor } => {
+            Self::RequestOrder(order) => {
                 writer.array(3);
                 writer.uint(REQUEST_ORDER);
-                request.write(&mut writer);
-                match anchor {
-                    Some(anchor) => write_rect(&mut writer, *anchor),
-                    None => writer.nil(),
-                }
+                writer.raw(order.encoded());
             }
             Self::CanOrder => write_bare(&mut writer, CAN_ORDER),
         }
@@ -552,7 +541,7 @@ impl<'a> HostRequest<'a> {
             | Self::ConnectionState(_)
             | Self::QuotedEntries
             | Self::ReportQuotes { .. }
-            | Self::RequestOrder { .. }
+            | Self::RequestOrder(_)
             | Self::CanOrder
             | Self::WriteClipboard { .. } => None,
         }
@@ -685,14 +674,7 @@ impl<'a> HostRequest<'a> {
             }
             REQUEST_ORDER => {
                 check_fields(fields, 3, "a request for an order: an array of 3")?;
-                Self::RequestOrder {
-                    request: OrderRequest::read(reader)?,
-                    anchor: if reader.nil() {
-                        None
-                    } else {
-                        Some(read_anchor(reader)?)
-                    },
-                }
+                Self::RequestOrder(EncodedOrder::read(reader)?)
             }
             CAN_ORDER => {
                 check_fields(fields, 1, "a can order call: an array of 1")?;

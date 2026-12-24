@@ -6,10 +6,13 @@
 //! [`HostRequest::CanOrder`](crate::HostRequest::CanOrder) says whether there is one.
 
 use achart_core::Timestamp;
+use achart_draw::Rect;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::read::{Reader, malformed};
+use crate::shell::read_anchor;
+use crate::tool::write_rect;
 use crate::write::Writer;
 use crate::{CallValue, DecodeError, TooLarge};
 
@@ -133,6 +136,65 @@ pub enum OrderRequest {
     Close,
 }
 
+/// An [`OrderRequest`] and where its control is, for
+/// [`HostRequest::RequestOrder`](crate::HostRequest::RequestOrder).
+///
+/// It is encoded when it is made. Every plugin links the code that encodes a host call, and this
+/// way only one that requests orders links the code that encodes an order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EncodedOrder {
+    request: OrderRequest,
+    anchor: Option<Rect>,
+    /// Both, as the call carries them.
+    encoded: Vec<u8>,
+}
+
+impl EncodedOrder {
+    /// `request` for a control at `anchor`, in the panel's own pixels.
+    #[must_use]
+    pub fn new(request: OrderRequest, anchor: Option<Rect>) -> Self {
+        let mut writer = Writer::new();
+        request.write(&mut writer);
+        match anchor {
+            Some(anchor) => write_rect(&mut writer, anchor),
+            None => writer.nil(),
+        }
+        Self {
+            request,
+            anchor,
+            // It has no text or list that could be too long.
+            encoded: writer.finish().unwrap_or_default(),
+        }
+    }
+
+    /// What the user wants.
+    #[must_use]
+    pub const fn request(&self) -> OrderRequest {
+        self.request
+    }
+
+    /// Where the control is that the user pressed, for a question the app draws beside it. It
+    /// decides nothing else.
+    #[must_use]
+    pub const fn anchor(&self) -> Option<Rect> {
+        self.anchor
+    }
+
+    pub(crate) fn encoded(&self) -> &[u8] {
+        &self.encoded
+    }
+
+    pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        let request = OrderRequest::read(reader)?;
+        let anchor = if reader.nil() {
+            None
+        } else {
+            Some(read_anchor(reader)?)
+        };
+        Ok(Self::new(request, anchor))
+    }
+}
+
 /// What became of what a panel requested, from the call's results.
 ///
 /// | News | Encoding |
@@ -185,7 +247,7 @@ const CANCEL: u64 = 2;
 const CLOSE: u64 = 3;
 
 impl OrderRequest {
-    pub(crate) fn write(&self, writer: &mut Writer) {
+    fn write(&self, writer: &mut Writer) {
         match self {
             Self::Place(order) => {
                 writer.array(2);
@@ -210,7 +272,7 @@ impl OrderRequest {
         }
     }
 
-    pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Self, DecodeError> {
+    fn read(reader: &mut Reader<'_>) -> Result<Self, DecodeError> {
         const EXPECTED: &str = "what to order: [0, order], [1, name, order], [2, name] or [3]";
         let at = reader.at();
         let fields = reader.array(EXPECTED)?;

@@ -1120,6 +1120,27 @@ impl core::marker::Unpin for achart_abi::orders::OrderRequest
 impl core::marker::UnsafeUnpin for achart_abi::orders::OrderRequest
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::orders::OrderRequest
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::orders::OrderRequest
+pub struct achart_abi::orders::EncodedOrder
+impl achart_abi::orders::EncodedOrder
+pub const fn achart_abi::orders::EncodedOrder::anchor(&self) -> core::option::Option<achart_draw::Rect>
+pub fn achart_abi::orders::EncodedOrder::new(achart_abi::orders::OrderRequest, core::option::Option<achart_draw::Rect>) -> Self
+pub const fn achart_abi::orders::EncodedOrder::request(&self) -> achart_abi::orders::OrderRequest
+impl core::clone::Clone for achart_abi::orders::EncodedOrder
+pub fn achart_abi::orders::EncodedOrder::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::orders::EncodedOrder
+pub fn achart_abi::orders::EncodedOrder::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::orders::EncodedOrder
+pub fn achart_abi::orders::EncodedOrder::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::orders::EncodedOrder
+impl core::marker::Forget for achart_abi::orders::EncodedOrder
+impl core::marker::Freeze for achart_abi::orders::EncodedOrder
+impl core::marker::Move for achart_abi::orders::EncodedOrder
+impl core::marker::Send for achart_abi::orders::EncodedOrder
+impl core::marker::Sync for achart_abi::orders::EncodedOrder
+impl core::marker::Unpin for achart_abi::orders::EncodedOrder
+impl core::marker::UnsafeUnpin for achart_abi::orders::EncodedOrder
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::orders::EncodedOrder
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::orders::EncodedOrder
 pub struct achart_abi::orders::NewOrder
 pub achart_abi::orders::NewOrder::closes: bool
 pub achart_abi::orders::NewOrder::limit: core::option::Option<f64>
@@ -3358,9 +3379,7 @@ pub achart_abi::HostRequest::Publish::topic: &'a str
 pub achart_abi::HostRequest::QuotedEntries
 pub achart_abi::HostRequest::ReportQuotes
 pub achart_abi::HostRequest::ReportQuotes::report: &'a [u8]
-pub achart_abi::HostRequest::RequestOrder
-pub achart_abi::HostRequest::RequestOrder::anchor: core::option::Option<achart_draw::Rect>
-pub achart_abi::HostRequest::RequestOrder::request: achart_abi::orders::OrderRequest
+pub achart_abi::HostRequest::RequestOrder(achart_abi::orders::EncodedOrder)
 pub achart_abi::HostRequest::Respond
 pub achart_abi::HostRequest::Respond::request: u64
 pub achart_abi::HostRequest::Respond::response: &'a [u8]

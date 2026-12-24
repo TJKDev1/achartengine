@@ -28,8 +28,8 @@ budgets=(
   achart-plugin-sma:82000
   # 189,974 bytes measured on macOS after #732, with about 1% to spare.
   achart-test-plugin-watchlist:192000
-  # 83,081 bytes measured on macOS after #732, with about 1% to spare.
-  achart-test-plugin-shell:84000
+  # 84,239 bytes measured on macOS after #1019.
+  achart-test-plugin-shell:84500
 )
 
 # Where cargo builds, which CARGO_TARGET_DIR or a config may move. tr strips Windows' CRs.

@@ -3,6 +3,7 @@ use core::marker::PhantomData;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use achart_abi::orders::EncodedOrder;
 use achart_abi::palette::Scope;
 use achart_abi::shell::ShellCall;
 use achart_abi::{CallResult, CallValue, HostRequest, HostResponse, LogLevel};
@@ -678,7 +679,9 @@ fn an_order_is_requested_with_its_anchor() {
     assert_eq!(answer.unwrap_err(), denied);
     assert_eq!(
         HostRequest::decode(&sent.borrow()),
-        Ok(HostRequest::RequestOrder { request, anchor })
+        Ok(HostRequest::RequestOrder(EncodedOrder::new(
+            request, anchor
+        )))
     );
 }
 

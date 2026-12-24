@@ -411,7 +411,7 @@ pub(crate) const fn host_call_kind(request: &HostRequest<'_>) -> Option<HostCall
         HostRequest::ConnectionState(_) => Some(HostCallKind::ConnectionState),
         HostRequest::QuotedEntries => Some(HostCallKind::QuotedEntries),
         HostRequest::ReportQuotes { .. } => Some(HostCallKind::ReportQuotes),
-        HostRequest::RequestOrder { .. } => Some(HostCallKind::RequestOrder),
+        HostRequest::RequestOrder(_) => Some(HostCallKind::RequestOrder),
         HostRequest::CanOrder => Some(HostCallKind::CanOrder),
     }
 }
