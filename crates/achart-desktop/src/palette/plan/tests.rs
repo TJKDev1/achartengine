@@ -1,7 +1,11 @@
+use std::cell::Cell;
+use std::rc::Rc;
+
 use achart_abi::commands::CommandFlags;
 use achart_abi::palette::{PanePlace, PlanStep, Scope};
 use achart_chart::ChartView;
 use achart_core::{AppEdit, Setting, Settings, Walked};
+use achart_draw::input::{Key, KeyState, NamedKey};
 use achart_host::{Command as AbiCommand, Commands};
 use achart_palette::{CheckedPlan, PaletteEffect, StepRejection, check_plan};
 
@@ -31,13 +35,15 @@ fn plan_commands() -> Commands {
     }
 }
 
-/// Runs the test app's commands: `mark` records an app edit, and `fail` fails.
+/// Runs the test app's commands: `mark` records an app edit, and `fail` fails. The press that
+/// picked the plan never counts for either.
 fn run_app_command(
     _: &mut Windows,
     host: &mut Host,
     command: &str,
     _: Option<&Settings>,
 ) -> Result<(), String> {
+    assert!(!host.press_counts_at_once());
     match command {
         "mark" => {
             host.graph_mut().app_edit(AppEdit {
@@ -124,7 +130,7 @@ impl App {
             panic!("nothing to undo");
         };
         self.windows
-            .walked(self.host.graph(), &app_edits, |_, _, _| ChartView::new())
+            .walked(&self.host, &app_edits, |_, _, _| ChartView::new())
     }
 
     /// Adds an SMA outside the plan and undoes it, so there is a step to redo.
@@ -272,6 +278,44 @@ fn a_plan_is_one_undo_step() {
     assert_eq!(after.state.nodes, before.state.nodes);
     assert_eq!(after.state.layout, before.state.layout);
     assert_eq!(after.redo.as_deref(), Some(ran.label.as_str()));
+}
+
+#[test]
+fn the_press_that_runs_a_plan_is_no_answer_to_its_steps() {
+    let clock = Rc::new(Cell::new(0));
+    let reads = Rc::clone(&clock);
+    let mut app = App::opened_over_chart("plan-press");
+    app.host = app.host.with_press_clock(Rc::new(move || reads.get()));
+    let key = app.key;
+    app.host.note_window_active(key, true);
+    clock.set(1_000_000_000);
+    let enter = achart_chart::testing::key(Key::Named(NamedKey::Enter), KeyState::Pressed);
+    for (id, runs) in [("mark", true), ("fail", false)] {
+        let plan = app.check(&[command(id)]);
+        let effect = PaletteEffect::RunPlan {
+            steps: plan.steps.clone(),
+            undo_title: "A plan".into(),
+        };
+        let App {
+            host,
+            windows,
+            layer,
+            ..
+        } = &mut app;
+        host.with_input(key, &enter, |host| {
+            assert!(host.press_counts_at_once());
+            let app_commands = plan_commands();
+            let mut plan = PalettePlan {
+                add: PaletteAdd { series: LINE },
+                app: &app_commands,
+                // It asserts that the press doesn't count there.
+                run_app_command: &mut run_app_command,
+            };
+            let ran = layer.apply_plan(windows, host, &effect, &mut plan);
+            assert_eq!(ran.unwrap().is_ok(), runs, "{id}");
+            assert!(host.press_counts_at_once(), "the input goes on");
+        });
+    }
 }
 
 #[test]

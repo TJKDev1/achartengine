@@ -152,7 +152,7 @@ impl Windows {
         if let Walked::Step { app_edits, .. } = walked {
             // The group holds only the add, whose one app edit is its window's layout. No chart
             // comes back, so no view is asked for.
-            let _others = self.walked(host.graph(), &app_edits, |_, _, _| ChartView::new());
+            let _others = self.walked(host, &app_edits, |_, _, _| ChartView::new());
         }
         Ok(())
     }

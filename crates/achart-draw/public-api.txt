@@ -50,6 +50,8 @@ pub enum achart_draw::input::Key
 pub achart_draw::input::Key::Character(alloc::string::String)
 pub achart_draw::input::Key::Named(achart_draw::input::NamedKey)
 pub achart_draw::input::Key::Other
+impl achart_draw::input::Key
+pub fn achart_draw::input::Key::may_be_modifier(&self) -> bool
 impl core::clone::Clone for achart_draw::input::Key
 pub fn achart_draw::input::Key::clone(&self) -> Self
 impl core::cmp::Eq for achart_draw::input::Key

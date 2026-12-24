@@ -25,8 +25,9 @@ mod ports;
 
 pub use error::HandOrderError;
 
-use check::Asked;
-use origin::Origin;
+use check::{Asked, Goes};
+pub(in crate::host) use check::{StopFacts, Stops};
+pub(in crate::host) use origin::Origin;
 pub use ports::BrokerPorts;
 use ports::{feeding_node, hand_input, times};
 
@@ -56,6 +57,26 @@ pub enum HandOrder {
     /// and so on through a line of replacements. One that still waits is withdrawn. A replacement
     /// that is a stop stays if its answer was lost and the cancel names another order.
     Cancel(OrderName),
+    /// Close the whole position at the market.
+    ///
+    /// The host takes the side and the size from what the broker holds when the order goes out, not
+    /// from when the user asked. So it refuses this while another order may still make the position
+    /// larger or turn it around. It sells what a stop or a target claims too, and once nothing is
+    /// held the broker ends every closing order that rests, with the reason `flat` in its answers.
+    /// Those are the orders of [`open_orders`](BrokerPorts::open_orders) with `closes` set, so an
+    /// app that asks the user first can name them.
+    ///
+    /// A panel's order that waits holds it up like one of the app's. Name the order that is in the
+    /// way when this fails with [`HandOrderError::PositionUnsure`].
+    ///
+    /// An order whose outcome is [`Unknown`](HandOrderState::Unknown) doesn't hold it up, and the
+    /// broker never sells more than it holds. Tell the user of one, though:
+    /// [`Host::has_unknown_hand_order`] says whether there is any.
+    ///
+    /// The broker may still hold something after it has answered, as when a strategy bought in the
+    /// same step, or an entry that rested filled before the close did. So read its
+    /// [`positions`](BrokerPorts::positions) before you say that the position is closed.
+    Close,
 }
 
 /// A request made with [`Host::order_by_hand`], to ask what became of it.
@@ -102,6 +123,8 @@ pub(super) struct HandOrders {
     heard: BTreeMap<NodeId, [Option<OutputVersion>; 2]>,
     /// The wall clock, in nanoseconds since 1970.
     clock: Rc<dyn Fn() -> i64>,
+    /// A clock in nanoseconds that never goes back.
+    steady: Rc<dyn Fn() -> u64>,
 }
 
 /// The outbox of each of the host's nodes, by the node. An edit that builds a node again gives the
@@ -120,14 +143,48 @@ struct Request {
     line: Vec<OrderName>,
     /// For a cancel that went out, the orders it went to.
     cancels: Vec<OrderName>,
-    /// The wall clock's time when the app asked.
-    asked: i64,
+    /// For a close that went out, the order that closes.
+    closes_with: Option<NewOrder>,
+    stops: Stops,
+    /// Whether a panel requested it.
+    by_panel: bool,
+    asked: AskedAt,
+    /// For one that takes a stop away as the user said, that stop as it was then.
+    facts: Option<StopFacts>,
     /// The time of the first step after that, which dates the order.
     first_step: Option<Timestamp>,
 }
 
+/// Who asks for an order in the user's name.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum RequestedBy {
+    /// The app, now.
+    App,
+    /// A panel, at `asked`.
+    Panel { asked: AskedAt },
+}
+
+impl RequestedBy {
+    /// Whether a panel asks, and when the user did.
+    fn panel_and_time(self, hand_orders: &HandOrders) -> (bool, AskedAt) {
+        match self {
+            Self::App => (false, hand_orders.now()),
+            Self::Panel { asked } => (true, asked),
+        }
+    }
+}
+
+/// When the user asked for an order, by both clocks.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct AskedAt {
+    /// The wall clock's time. It goes on while the machine sleeps, and someone can set it back.
+    wall: i64,
+    /// The time of a clock that never goes back, and may stand still while the machine sleeps.
+    steady: u64,
+}
+
 impl HandOrders {
-    pub(super) fn new(clock: Rc<dyn Fn() -> i64>) -> Self {
+    pub(super) fn new(clock: Rc<dyn Fn() -> i64>, steady: Rc<dyn Fn() -> u64>) -> Self {
         Self {
             outboxes: Outboxes::default(),
             requests: BTreeMap::new(),
@@ -135,7 +192,13 @@ impl HandOrders {
             woken: BTreeMap::new(),
             heard: BTreeMap::new(),
             clock,
+            steady,
         }
+    }
+
+    /// Reads the time that never goes back from `steady`.
+    pub(super) fn set_steady_clock(&mut self, steady: Rc<dyn Fn() -> u64>) {
+        self.steady = steady;
     }
 
     pub(super) fn outboxes(&self) -> &Outboxes {
@@ -161,6 +224,83 @@ impl HandOrders {
                 | HandOrderState::Withdrawn
                 | HandOrderState::AlreadyEnded(_) => {}
             }
+        }
+    }
+
+    /// Whether `broker` gets orders by hand through the host's node.
+    pub(super) fn reach(&self, graph: &Graph, broker: NodeId) -> Result<(), HandOrderError> {
+        BrokerPorts::of(graph, broker)?;
+        self.node_of(graph, broker).map(|_| ())
+    }
+
+    /// The time, for an order that the user asks for now.
+    pub(super) fn now(&self) -> AskedAt {
+        AskedAt {
+            wall: (self.clock)(),
+            steady: (self.steady)(),
+        }
+    }
+
+    /// The cancel `order` that waits for `broker` already, and does the same with a stop. One that
+    /// takes a stop away has limits of its own, so it is never the same as a plain one.
+    fn waiting_cancel(
+        &self,
+        broker: NodeId,
+        order: HandOrder,
+        stops: Stops,
+    ) -> Option<HandOrderRequest> {
+        let mut requests = self.requests.iter();
+        let same = requests
+            .find(|(_, own)| own.waits_for(broker) && own.order == order && own.stops == stops);
+        same.map(|(&id, _)| id)
+    }
+
+    /// How many orders wait for `broker` that the panels requested, or the app.
+    fn count_waiting(&self, broker: NodeId, by_panel: bool) -> usize {
+        let waiting = self.requests.values().filter(|own| own.waits_for(broker));
+        waiting.filter(|own| own.by_panel == by_panel).count()
+    }
+
+    /// Notes that the user said yes to the request `id` once more, at `asked`, and about the stop
+    /// as it is now.
+    fn say_yes_again(&mut self, graph: &Graph, id: HandOrderRequest, asked: AskedAt) {
+        if let Some(request) = self.requests.get_mut(&id) {
+            (request.asked, request.first_step) = (asked, None);
+        }
+        self.bind_to_stop(graph, id);
+    }
+
+    /// Lets `request`, to which the user just said yes, go out only while the stop it takes away is
+    /// as it is now.
+    fn bind_to_stop(&mut self, graph: &Graph, id: HandOrderRequest) {
+        let Some(request) = self.requests.get(&id) else {
+            return;
+        };
+        let Some(broker) = request.broker else {
+            return;
+        };
+        match self.stop_facts(graph, broker, request.order, id) {
+            Ok(facts) => {
+                if let Some(request) = self.requests.get_mut(&id) {
+                    request.facts = Some(facts);
+                }
+            }
+            // It could be read a moment ago, so this doesn't happen. Never send it unbound.
+            Err(error) => self.end_waiting(id, error),
+        }
+    }
+
+    /// The request that is made next.
+    pub(super) fn next_request(&self) -> HandOrderRequest {
+        HandOrderRequest(self.next)
+    }
+
+    /// Ends `request` for the reason `why` if it still waits for its broker.
+    pub(super) fn end_waiting(&mut self, request: HandOrderRequest, why: HandOrderError) {
+        if let Some(request) = self.requests.get_mut(&request)
+            && request.state == HandOrderState::Waiting
+        {
+            request.state = HandOrderState::NotSent(why);
         }
     }
 
@@ -277,23 +417,38 @@ impl Request {
     /// an account, which only the broker's own settings can change.
     fn is_for_another(&self, now: Option<&Origin>) -> bool {
         match self.order {
-            HandOrder::Place(_) | HandOrder::Replace { .. } => now != Some(&self.origin),
+            HandOrder::Place(_) | HandOrder::Replace { .. } | HandOrder::Close => {
+                now != Some(&self.origin)
+            }
             HandOrder::Cancel(_) => now.is_none_or(|now| now.broker != self.origin.broker),
         }
     }
 
-    /// Whether it waited too long at step time `now` and wall-clock time `wall`. A cancel never
-    /// does: one that is lost is as bad as an order that comes late (ADR 0105, "Waiting for a
-    /// broker that starts over").
-    fn is_late(&self, now: Timestamp, wall: i64) -> bool {
+    /// Whether it waited too long at step time `step` and by the clocks at `now`. A cancel
+    /// never does: one that is lost is as bad as an order that comes late (ADR 0105, "Waiting for a
+    /// broker that starts over"). One that takes a stop away does, since the user said yes to what
+    /// they saw then.
+    fn is_late(&self, step: Timestamp, now: AskedAt) -> bool {
         let steps = self
             .first_step
-            .map_or(0, |first| now.0.saturating_sub(first.0));
-        // The wall clock goes on while the machine sleeps, when no step runs.
-        let waited = steps.max(wall.saturating_sub(self.asked));
-        let limit = i64::try_from(HAND_ORDER_WAIT).unwrap_or(i64::MAX);
-        !matches!(self.order, HandOrder::Cancel(_)) && waited > limit
+            .map_or(0, |first| step.0.saturating_sub(first.0));
+        let is_late = steps > LONGEST_WAIT || is_too_old(self.asked, now);
+        let may_wait = matches!(self.order, HandOrder::Cancel(_)) && self.stops == Stops::Keep;
+        is_late && !may_wait
     }
+}
+
+/// [`HAND_ORDER_WAIT`] as a time.
+const LONGEST_WAIT: i64 = HAND_ORDER_WAIT.cast_signed();
+
+/// Whether an order the user asked for at `asked` is too old to go out at `now`: when either clock
+/// says so. The wall clock counts a sleep, and the other one goes on when that is set back. One
+/// from the future by the wall clock is too old as well, since it may have been set back in a
+/// sleep.
+pub(super) fn is_too_old(asked: AskedAt, now: AskedAt) -> bool {
+    now.wall < asked.wall
+        || now.wall.saturating_sub(asked.wall) > LONGEST_WAIT
+        || now.steady.saturating_sub(asked.steady) > HAND_ORDER_WAIT
 }
 
 impl Outboxes {
@@ -548,17 +703,75 @@ impl Host {
     ///   [`HandOrderError::TargetOnClosing`].
     /// - The order to replace or cancel: [`HandOrderError::UnknownOrder`] if it has ended or never
     ///   was, and [`HandOrderError::StrategyOrder`] to replace a strategy's.
-    /// - A stop: for now it can neither be cancelled by hand nor replaced by an order that isn't
-    ///   one ([`HandOrderError::CancelsStop`], [`HandOrderError::ReplacesStop`]), since the host
-    ///   has to ask the user first and can't yet (#1019). An order counts as one if it has a stop
-    ///   price and closes, or trades against the position or an order that may fill first: an
-    ///   earlier one that waits or has no answer yet, or a listed one at the market. A cancel right
-    ///   after a replacement is refused if either order is a stop.
+    /// - A close: [`HandOrderError::NothingHeld`], [`HandOrderError::PositionUnsure`] and
+    ///   [`HandOrderError::PositionNotTold`].
+    /// - A stop: this neither cancels one nor replaces it by an order that protects the position
+    ///   less, as one that is smaller or ends sooner ([`HandOrderError::CancelsStop`],
+    ///   [`HandOrderError::ReplacesStop`]), since the user has to be asked first. After that,
+    ///   [`remove_stop`](Self::remove_stop) cancels it. An order counts
+    ///   as one if it has a stop price and closes, or trades against the position or an order that
+    ///   may fill first: an earlier one that waits or has no answer yet, or a listed one at the
+    ///   market. A cancel right after a replacement is refused if either order is a stop.
     pub fn order_by_hand(
         &mut self,
         broker: NodeId,
         order: HandOrder,
     ) -> Result<HandOrderRequest, HandOrderError> {
+        self.request_by_hand(broker, order, Stops::Keep, RequestedBy::App)
+    }
+
+    /// Cancels the order `stop` at `broker` although it is a stop, which
+    /// [`HandOrder::Cancel`] refuses. If it isn't one, this does the same as that, and no stop that
+    /// may have taken its place goes with it.
+    ///
+    /// Only call this after the user chose Remove in a question that the app's own code drew, and
+    /// never because a plugin says so. The host knows nothing of that question, so check right
+    /// before that the stop is still as the question said. From then on the host sees to it: if the
+    /// stop changes before the request goes out, it ends with [`HandOrderError::QuestionOver`]. For
+    /// a panel's request, [`remove_asked_stop`](Self::remove_asked_stop) does both. A panel can
+    /// choose where the question appears, so none of these rules may be left out (ADR 0105,
+    /// "Cancelling, changing and closing"):
+    ///
+    /// - The question says that the position is left without a stop. One shows at a time.
+    /// - Before it opens, the app ends what the user holds down with
+    ///   [`end_presses`](Self::end_presses), and takes a [`press_mark`](Self::press_mark).
+    /// - A press on Remove counts only if [`press_counts`](Self::press_counts) says so for that
+    ///   mark, and if it starts and ends on the button, which is never where the pointer was. From
+    ///   the keyboard it is ⌘ or Ctrl with Enter.
+    /// - Keep has the focus, and is what Enter and Escape do.
+    /// - It closes after a minute, and once the stop has changed or ended.
+    ///
+    /// If the broker can't take it within 10 seconds, it ends with [`HandOrderError::TooLate`],
+    /// since the user said yes to what they saw. After either, look into
+    /// [`open_orders`](BrokerPorts::open_orders) before you say that the stop is still there. If
+    /// the order is no stop when you call this, the request is a plain cancel, and waits for as
+    /// long as it takes.
+    ///
+    /// [`carry_out_panel_orders`](Self::carry_out_panel_orders) has an example.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`order_by_hand`](Self::order_by_hand) for a cancel.
+    pub fn remove_stop(
+        &mut self,
+        broker: NodeId,
+        stop: OrderName,
+    ) -> Result<HandOrderRequest, HandOrderError> {
+        let cancel = HandOrder::Cancel(stop);
+        self.request_by_hand(broker, cancel, Stops::Remove, RequestedBy::App)
+    }
+
+    /// Asks `broker` for `order` as [`order_by_hand`](Self::order_by_hand) says, in the name of the
+    /// user who asked `by` the app or a panel, and does with a stop what `stops` says. The orders
+    /// of the panels and those of the app don't take each other's places.
+    pub(super) fn request_by_hand(
+        &mut self,
+        broker: NodeId,
+        order: HandOrder,
+        stops: Stops,
+        by: RequestedBy,
+    ) -> Result<HandOrderRequest, HandOrderError> {
+        let (by_panel, asked) = by.panel_and_time(&self.hand_orders);
         let ports = BrokerPorts::of(&self.graph, broker)?;
         let hand_orders = &mut self.hand_orders;
         hand_orders.node_of(&self.graph, broker)?;
@@ -566,15 +779,17 @@ impl Host {
         let open = ports.open(&self.graph)?;
         let line = match order {
             HandOrder::Cancel(name) => hand_orders.line_of(broker, name, open)?,
-            HandOrder::Place(_) | HandOrder::Replace { .. } => Vec::new(),
+            HandOrder::Place(_) | HandOrder::Replace { .. } | HandOrder::Close => Vec::new(),
         };
         let asks = Asked {
             broker,
             request: next,
             order,
             line: &line,
+            stops,
+            by_panel,
         };
-        hand_orders.check(&self.graph, &ports, asks)?;
+        let stops = hand_orders.stops_taken(&self.graph, &ports, asks)?;
         // Only a cancel has a line.
         let replacements = hand_orders.waiting_replacements(broker, next, &line);
         let withdrawn: Vec<HandOrderRequest> = replacements.map(|(id, _)| id).collect();
@@ -583,16 +798,17 @@ impl Host {
         }
         let origin = Origin::of(&self.graph, broker).ok_or(HandOrderError::NoSuchBroker)?;
         let hand_orders = &mut self.hand_orders;
-        let mut waiting = (hand_orders.requests.iter()).filter(|(_, own)| own.waits_for(broker));
         if matches!(order, HandOrder::Cancel(_)) {
-            if let Some((&same, _)) = waiting.find(|(_, request)| request.order == order) {
+            if let Some(same) = hand_orders.waiting_cancel(broker, order, stops) {
+                if stops == Stops::Remove {
+                    hand_orders.say_yes_again(&self.graph, same, asked);
+                }
                 return Ok(same);
             }
-        } else if waiting.count() >= MAX_WAITING {
+        } else if hand_orders.count_waiting(broker, by_panel) >= MAX_WAITING {
             return Err(HandOrderError::TooManyWaiting);
         }
         hand_orders.next += 1;
-        let asked = (hand_orders.clock)();
         hand_orders.requests.insert(
             next,
             Request {
@@ -602,10 +818,17 @@ impl Host {
                 origin,
                 line,
                 cancels: Vec::new(),
+                closes_with: None,
+                stops,
+                by_panel,
                 asked,
+                facts: None,
                 first_step: None,
             },
         );
+        if stops == Stops::Remove {
+            hand_orders.bind_to_stop(&self.graph, next);
+        }
         Ok(next)
     }
 
@@ -630,6 +853,24 @@ impl Host {
     #[must_use]
     pub fn hand_order_state(&self, request: HandOrderRequest) -> Option<HandOrderState> {
         Some(self.hand_orders.requests.get(&request)?.state)
+    }
+
+    /// Whether an order by hand went out to `broker` as it is set up now, and nobody knows what
+    /// became of it ([`HandOrderState::Unknown`]). What the broker says it holds may then be about
+    /// to change, so say so where the user closes a position. A cancel changes nothing that is
+    /// held and doesn't count.
+    ///
+    /// It stays `true` until the broker mentions the order or the host forgets the request, as
+    /// [`hand_order_state`](Self::hand_order_state) says.
+    #[must_use]
+    pub fn has_unknown_hand_order(&self, broker: NodeId) -> bool {
+        let now = self.graph.description(broker);
+        self.hand_orders.requests.values().any(|request| {
+            request.broker == Some(broker)
+                && matches!(request.state, HandOrderState::Unknown(_))
+                && !matches!(request.order, HandOrder::Cancel(_))
+                && now == Some(&request.origin.broker)
+        })
     }
 
     /// The ports of `broker` for orders placed by hand, to read its answers and the orders that
@@ -659,6 +900,10 @@ impl Host {
             // A broker that failed in this step starts over.
             self.note_unanswered(broker);
         }
+    }
+
+    /// Forgets the oldest requests that no longer wait. The panels have to have heard of them.
+    pub(super) fn forget_hand_orders(&mut self) {
         self.hand_orders.forget_oldest();
     }
 
@@ -701,17 +946,20 @@ impl Host {
         let last = written.and_then(|rows| Some(*times(rows, "time")?.last()?));
         let mut last = last.max(outbox.started());
         for id in waits {
-            let Some(names) = self.may_still_go(broker, id, &ports) else {
+            let Some(goes) = self.may_still_go(broker, id, &ports) else {
                 continue;
             };
             if let Some(request) = self.hand_orders.requests.get_mut(&id) {
-                let (rows, name) = rows_of(request, &names, now, last);
+                let (rows, name) = rows_of(request, &goes, now, last);
                 for row in rows {
                     last = Some(row.time);
                     outbox.push(row);
                 }
                 request.state = HandOrderState::Sent(name);
-                request.cancels = names;
+                match goes {
+                    Goes::Cancels { line, .. } => request.cancels = line,
+                    Goes::Order(order) => request.closes_with = Some(order),
+                }
             }
         }
         self.graph.wake(node);
@@ -726,7 +974,7 @@ impl Host {
         broker: NodeId,
         id: HandOrderRequest,
         ports: &BrokerPorts,
-    ) -> Option<Vec<OrderName>> {
+    ) -> Option<Goes> {
         let hand_orders = &mut self.hand_orders;
         let request = hand_orders.requests.get(&id)?;
         let order = request.order;
@@ -735,10 +983,22 @@ impl Host {
             request: id,
             order,
             line: &request.line,
+            stops: request.stops,
+            by_panel: request.by_panel,
         };
-        let checked = hand_orders.check(&self.graph, ports, asked);
+        let is_as_asked = request.facts.as_ref().map_or(Ok(()), |facts| {
+            let now = hand_orders.stop_facts(&self.graph, broker, order, id);
+            match now {
+                // The check says how one that has ended is reported.
+                Err(HandOrderError::UnknownOrder) => Ok(()),
+                Ok(now) if now == *facts => Ok(()),
+                Ok(_) => Err(HandOrderError::QuestionOver),
+                Err(error) => Err(error),
+            }
+        });
+        let checked = is_as_asked.and_then(|()| hand_orders.check(&self.graph, ports, asked));
         let ended = match (checked, order) {
-            (Ok(names), _) => return Some(names),
+            (Ok(goes), _) => return Some(goes),
             (Err(HandOrderError::NotReady), _) => return None,
             (Err(HandOrderError::UnknownOrder), HandOrder::Cancel(name)) => {
                 HandOrderState::AlreadyEnded(name)
@@ -758,7 +1018,7 @@ impl Host {
         now: Timestamp,
         problem: Option<HandOrderError>,
     ) -> Vec<HandOrderRequest> {
-        let wall = (self.hand_orders.clock)();
+        let clocks = self.hand_orders.now();
         let mut origin = None;
         let mut waits = Vec::new();
         for (&id, request) in &mut self.hand_orders.requests {
@@ -771,7 +1031,7 @@ impl Host {
                 Some(HandOrderError::NoSuchBroker) => HandOrderError::BrokerGone,
                 Some(problem) => problem,
                 None if request.is_for_another(origin.as_ref()) => HandOrderError::BrokerChanged,
-                None if request.is_late(now, wall) => HandOrderError::TooLate,
+                None if request.is_late(now, clocks) => HandOrderError::TooLate,
                 None => {
                     waits.push(id);
                     continue;
@@ -796,34 +1056,40 @@ impl Host {
     }
 }
 
-/// The rows that do what `request` asks, dated after `last`, and the name of the order it is about.
-/// A cancel has a row for each order in `names`.
+/// The rows for what `goes` out for `request`, dated after `last`, and the name of the order it is
+/// about. A cancel has a row for each order it goes to.
 ///
 /// An order has the time of the first step after the user asked for it. If the clock went back, it
 /// is dated just after the row before it. A cancel uses up no name, so its row has the time of the
 /// step.
 fn rows_of(
     request: &Request,
-    names: &[OrderName],
+    goes: &Goes,
     now: Timestamp,
     last: Option<Timestamp>,
 ) -> (Vec<HandOrderRow>, OrderName) {
     let after_last = last.map_or(i64::MIN, |last| last.0.saturating_add(1));
     let dated = |time: Timestamp| Timestamp(time.0.max(after_last));
-    let placed = |id, order, replaces| {
-        let time = dated(request.first_step.unwrap_or(now));
-        let name = OrderName {
-            strategy: false,
-            time,
-            id,
-        };
-        let does = HandOrderAct::Place { order, replaces };
-        (vec![HandOrderRow { time, id, does }], name)
-    };
-    match request.order {
-        HandOrder::Place(order) => placed(0, order, None),
-        HandOrder::Replace { order, with } => placed(order.id, with, Some(order.time)),
-        HandOrder::Cancel(name) => {
+    match goes {
+        Goes::Order(order) => {
+            let replaces = match request.order {
+                HandOrder::Replace { order: old, .. } => Some(old),
+                HandOrder::Place(_) | HandOrder::Cancel(_) | HandOrder::Close => None,
+            };
+            let time = dated(request.first_step.unwrap_or(now));
+            let id = replaces.map_or(0, |old| old.id);
+            let name = OrderName {
+                strategy: false,
+                time,
+                id,
+            };
+            let does = HandOrderAct::Place {
+                order: *order,
+                replaces: replaces.map(|old| old.time),
+            };
+            (vec![HandOrderRow { time, id, does }], name)
+        }
+        Goes::Cancels { order, line } => {
             let times = (dated(now).0..).map(Timestamp);
             let row = |(time, name): (Timestamp, &OrderName)| HandOrderRow {
                 time,
@@ -833,10 +1099,10 @@ fn rows_of(
                     strategy: name.strategy,
                 },
             };
-            (times.zip(names).map(row).collect(), name)
+            (times.zip(line).map(row).collect(), *order)
         }
     }
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

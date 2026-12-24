@@ -476,7 +476,7 @@ impl Charts {
         windows: &mut Windows,
         saved: &[SavedWindow],
     ) -> Result<(), Box<dyn Error>> {
-        windows.restore(host.graph(), saved, |_, _, _| ChartView::new())?;
+        windows.restore(host, saved, |_, _, _| ChartView::new())?;
         for key in windows.keys() {
             for chart in windows.shown_charts(key) {
                 let placed = host.graph().series_in_order().any(|(_, series)| {

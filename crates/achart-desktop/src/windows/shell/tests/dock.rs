@@ -111,7 +111,7 @@ fn swap(app: &mut App, choice: &ShellChoice) {
 fn reopen(host: &mut Host, windows: &mut Windows, folder: &Path) {
     let opened = host.open_workspace(folder).unwrap();
     windows
-        .restore(host.graph(), &opened.windows, |_, _, _| ChartView::new())
+        .restore(host, &opened.windows, |_, _, _| ChartView::new())
         .unwrap();
 }
 

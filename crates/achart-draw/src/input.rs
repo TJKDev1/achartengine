@@ -124,6 +124,19 @@ pub enum Key {
     Other,
 }
 
+impl Key {
+    /// Whether the user may hold the key to change what another does, so that ⌘ with Enter is one
+    /// press and not two. A key without a name may be one too, such as `AltGr`.
+    #[must_use]
+    pub fn may_be_modifier(&self) -> bool {
+        matches!(
+            self,
+            Self::Named(NamedKey::Shift | NamedKey::Control | NamedKey::Alt | NamedKey::Meta)
+                | Self::Other
+        )
+    }
+}
+
 /// The keys that shortcuts and edit commands need by name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NamedKey {
@@ -315,5 +328,17 @@ mod tests {
         assert_eq!(held(Modifiers::ALT), [false, false, true, false]);
         assert_eq!(held(Modifiers::META), [false, false, false, true]);
         assert_eq!(Modifiers::NONE, Modifiers::default());
+    }
+
+    #[test]
+    fn only_a_key_that_changes_others_may_be_a_modifier() {
+        use super::{Key, NamedKey};
+        for key in [NamedKey::Shift, NamedKey::Control, NamedKey::Alt] {
+            assert!(Key::Named(key).may_be_modifier(), "{key:?}");
+        }
+        assert!(Key::Named(NamedKey::Meta).may_be_modifier());
+        assert!(Key::Other.may_be_modifier());
+        assert!(!Key::Named(NamedKey::Enter).may_be_modifier());
+        assert!(!Key::Character("a".into()).may_be_modifier());
     }
 }

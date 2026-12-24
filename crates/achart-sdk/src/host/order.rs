@@ -78,7 +78,9 @@ pub mod not_sent {
 ///
 /// The host takes one for each press of the primary button, each finger and each key, from the
 /// event in which it goes down to the one in which it comes up, a drag included. A held key's
-/// repeats can't request anything, and neither can a modifier key. The request uses up its press,
+/// repeats can't request anything, and neither can a modifier key. A press that may only have
+/// brought the window to the front has none, since the window has to be active for a moment before
+/// it. The panel gets its events all the same. The request uses up its press,
 /// also if no broker is connected, and a press loses its request when the pointer leaves the panel
 /// without a drag, the panel loses the focus, or the user connects it to another broker.
 ///

@@ -13,11 +13,15 @@ use achart_abi::panel::{AppData, Event, Handled, MAX_APP_DATA_BYTES, ThemeValues
 use achart_core::{Licence, NodeDescription, NodeId, Owner, WindowId};
 use achart_draw::text::{Boundary, Measure, Metrics, Run};
 use achart_draw::theme::Theme;
-use achart_host::{HostServices, LogLevel, Logs, Meter, PanelCallError, PluginError, PluginPanel};
+use achart_host::{
+    HostServices, LogLevel, Logs, Meter, OrderRefusal, PanelCallError, PluginError, PluginPanel,
+    RefusedOrders,
+};
 use achart_host_wasmtime::WasmtimePlugin;
 
+use super::panel_orders::Connection;
 use super::{Host, settings_version};
-use crate::DesktopError;
+use crate::{DesktopError, WindowKey};
 use achart_host::manifest::Role;
 
 /// How often the watch ticks while a View runs: a frame at 60 Hz. A View that is still running
@@ -71,9 +75,63 @@ pub(crate) struct HostedPanel {
     /// Whether the panel's Views stop at the host's [`ViewWatch`].
     watched: bool,
     late_views: LateViews,
+    /// Its connection to a broker, while it has one.
+    connection: Option<Connection>,
+    /// How many of its requests the host refused because too many waited for the app, since
+    /// somebody asked.
+    over_limit: u64,
 }
 
 impl HostedPanel {
+    /// The panel's connection to a broker, if it has one.
+    pub(super) const fn connection(&self) -> Option<&Connection> {
+        self.connection.as_ref()
+    }
+
+    /// The id of the plugin.
+    pub(super) fn plugin(&self) -> &str {
+        &self.plugin
+    }
+
+    /// Gives the panel `connection`, or ends the one it has, and returns whether that changed
+    /// anything.
+    pub(super) fn connect(&mut self, connection: Option<Connection>) -> bool {
+        let changed = match &connection {
+            Some(connection) => self.panel.connect_orders(connection.number),
+            None => self.panel.disconnect_orders(),
+        };
+        self.connection = connection;
+        if changed {
+            // It may show whether it can order.
+            self.cache.invalidate();
+        }
+        changed
+    }
+
+    /// Takes how often the host refused the panel a request for an order.
+    pub(super) fn take_refused_orders(&mut self) -> Option<RefusedOrders> {
+        let refused = self.panel.take_refused_orders();
+        let over_limit = std::mem::take(&mut self.over_limit);
+        if over_limit == 0 {
+            return refused;
+        }
+        Some(RefusedOrders {
+            times: refused.map_or(0, |refused| refused.times) + over_limit,
+            latest: OrderRefusal::TooManyWaiting,
+        })
+    }
+
+    /// The panel's side of the plugin, for what it requests in the user's name.
+    #[cfg(test)]
+    pub(super) fn plugin_panel(&self) -> &PluginPanel<WasmtimePlugin<HostServices>> {
+        &self.panel
+    }
+
+    /// Ends what the user holds down in the panel.
+    pub(super) fn end_presses(&self) {
+        self.panel.end_presses();
+    }
+
     /// The panel `panel` of a node of the plugin `plugin`, whose link's meter is `meter`.
     pub(super) fn new(
         panel: PluginPanel<WasmtimePlugin<HostServices>>,
@@ -89,6 +147,8 @@ impl HostedPanel {
             cache: ViewCache::default(),
             watched: false,
             late_views: LateViews::default(),
+            connection: None,
+            over_limit: 0,
         }
     }
 }
@@ -499,16 +559,29 @@ impl Host {
     }
 
     /// The panel side of the node `node`, while the graph holds it.
-    fn hosted(&self, node: NodeId) -> Option<&HostedPanel> {
+    pub(super) fn hosted(&self, node: NodeId) -> Option<&HostedPanel> {
         let linked = self.links.get(&node).filter(|linked| linked.is_alive())?;
         linked.panel.as_ref()
+    }
+
+    pub(super) fn hosted_mut(&mut self, node: NodeId) -> Option<&mut HostedPanel> {
+        let linked = self.links.get_mut(&node);
+        linked.filter(|linked| linked.is_alive())?.panel.as_mut()
     }
 
     /// Sends `event` to the panel `node`, in its pixels, and returns its answer. An answer with
     /// redraw makes the next frame ask for a View, and one with wake wakes the node for the
     /// next step. An error answer, or a failure, counts as an event the panel didn't use, and a
     /// failure asks for a redraw, so the notice shows. `None` if `node` isn't a panel.
+    ///
+    /// The panel can request an order only if the user meant the press of the input handled now for
+    /// the panel's window, and only while its connection to a broker holds. What it requests waits
+    /// for [`carry_out_panel_orders`](Self::carry_out_panel_orders).
     pub(crate) fn panel_input(&mut self, node: NodeId, event: Event) -> Option<Handled> {
+        let counts = matches!(
+            self.graph.owner(node),
+            Some(Owner::Window(window)) if self.presses.counts_in(WindowKey(window.0))
+        );
         let hosted = self
             .links
             .get_mut(&node)
@@ -524,6 +597,16 @@ impl Host {
             .zip(hosted.themed.as_ref())
             .map(|(m, t)| m.enter(&t.fonts));
         send_data(hosted, self.panel_data.get(&node));
+        if hosted
+            .connection
+            .as_ref()
+            .is_some_and(|has| !has.holds(&self.graph))
+        {
+            hosted.connect(None);
+        }
+        if counts {
+            hosted.panel.let_next_input_order();
+        }
         let handled = match hosted.panel.input(event) {
             Ok(handled) => handled,
             Err(error) => Handled {
@@ -531,6 +614,13 @@ impl Host {
                 ..Handled::default()
             },
         };
+        if let Some(connection) = &hosted.connection {
+            let requested = hosted.panel.take_orders();
+            let now = self.hand_orders.now();
+            let from = (node, hosted.plugin.as_str());
+            let refused = (self.panel_requests).arrive(from, connection, requested, now);
+            hosted.over_limit += refused;
+        }
         if handled.redraw {
             hosted.cache.invalidate();
         }

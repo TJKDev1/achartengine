@@ -308,7 +308,7 @@ fn what_a_saved_layer_couldnt_read_is_saved_again() {
     put_theme(&mut app.host, ThemeScope::Chart(two), &future);
     let saved = app.windows.saved();
     app.windows
-        .restore(app.host.graph(), &saved, |_, _, _| ChartView::new())
+        .restore(&app.host, &saved, |_, _, _| ChartView::new())
         .unwrap();
     let windows = &mut app.windows;
     let text = Paint::Token(ColorToken::Line);
@@ -375,7 +375,7 @@ fn a_layer_this_engine_cant_read_is_kept_and_only_removed() {
         .unwrap();
     let saved = app.windows.saved();
     app.windows
-        .restore(app.host.graph(), &saved, |_, _, _| ChartView::new())
+        .restore(&app.host, &saved, |_, _, _| ChartView::new())
         .unwrap();
     let text = Paint::Token(ColorToken::Line);
     assert_eq!(
@@ -431,7 +431,7 @@ fn a_theme_layer_under_another_scope_than_its_key_s_is_unwritable() {
         .unwrap();
     let saved = app.windows.saved();
     app.windows
-        .restore(app.host.graph(), &saved, |_, _, _| ChartView::new())
+        .restore(&app.host, &saved, |_, _, _| ChartView::new())
         .unwrap();
     assert_eq!(app.windows.window(left).unwrap().chart_theme(two), None);
     assert_eq!(
@@ -466,7 +466,7 @@ fn a_theme_layer_past_64_kib_is_refused() {
     let reread = |app: &mut App| {
         let saved = app.windows.saved();
         app.windows
-            .restore(app.host.graph(), &saved, |_, _, _| ChartView::new())
+            .restore(&app.host, &saved, |_, _, _| ChartView::new())
             .unwrap();
     };
     let full = theme_of_size(scope, MAX_LAYER_BYTES - 26);
@@ -575,7 +575,7 @@ fn layers_are_the_graph_s_and_open_again_from_it() {
     let mut restored = Windows::new(&Bus::new());
     restored.set_theme(stack("windows-restore", ModeSetting::Dark));
     restored
-        .restore(app.host.graph(), &saved, |_, _, _| ChartView::new())
+        .restore(&app.host, &saved, |_, _, _| ChartView::new())
         .unwrap();
     let window = restored.window(left).unwrap();
     assert_eq!(window.theme().name, "This window");

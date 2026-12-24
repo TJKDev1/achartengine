@@ -38,10 +38,12 @@ pub mod not_sent {
     pub const UNSURE: &str = "unsure";
     /// Too many orders wait for the broker.
     pub const TOO_MANY: &str = "too-many";
-    /// The broker couldn't take the order in time.
+    /// The order couldn't go out in time: the broker wasn't ready, or the app hadn't taken it.
     pub const LATE: &str = "late";
     /// The broker was changed or removed before the order went out.
     pub const BROKER_CHANGED: &str = "broker-changed";
+    /// It was taken back while it waited, as by a cancel of the order it was to replace.
+    pub const WITHDRAWN: &str = "withdrawn";
     /// The order is a stop, the host asked the user, and the user kept it.
     pub const KEPT: &str = "kept";
     /// The order is a stop, and the question about it closed by itself, as when nobody answered or
@@ -54,6 +56,9 @@ pub mod not_sent {
 /// Without a limit and a stop it is a market order, and with both it becomes a limit order once its
 /// stop has traded. A broker may refuse an order for what it can't do, such as a `stop_loss` or a
 /// `take_profit`.
+///
+/// A host doesn't know a market's limits, so an order with a price below 0 or a size that can't be
+/// traded goes out, and the broker refuses it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NewOrder {
     /// How much: above 0 buys and below 0 sells.
@@ -95,6 +100,10 @@ impl NewOrder {
 }
 
 /// The name of an order at its broker, as `open_orders` lists it.
+///
+/// It means something only at that broker, and a panel never learns which one that is. So a panel
+/// forgets the names it has once it can't order any more, since the user may connect it to another
+/// broker next, where the same name can be another order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct OrderName {
     /// Whether it came from the strategy's orders, and not from those placed by hand.

@@ -30,6 +30,10 @@ use super::{ChartWindow, WindowError, WindowKey, Windows, end_divider_drag, hold
 use crate::host::{PanelFrame, PanelTheme};
 use crate::{DesktopError, Host};
 
+mod anchor;
+
+pub use anchor::PanelAnchor;
+
 /// Where a window shows its charts and which of its panels it shows where, in the window's
 /// pixels.
 ///
@@ -450,7 +454,7 @@ impl Windows {
         settings: Vec<u8>,
     ) -> Result<NodeId, DesktopError> {
         let node = host.add_panel(plugin, settings, WindowId(key.0))?;
-        self.follow_graph(host.graph());
+        self.follow_graph(host);
         Ok(node)
     }
 
@@ -475,7 +479,7 @@ impl Windows {
         match host.add_panel(plugin, settings, WindowId(key.0)) {
             Ok(node) => {
                 host.graph_mut().end_group();
-                self.follow_graph(host.graph());
+                self.follow_graph(host);
                 Ok((key, node))
             }
             Err(error) => {
@@ -516,7 +520,7 @@ impl Windows {
         }
         graph.end_group();
         let closed = !graph.has_window(id);
-        self.follow_graph(host.graph());
+        self.follow_graph(host);
         Ok(closed.then_some(key))
     }
 
@@ -1364,6 +1368,7 @@ pub(super) fn move_focus(
         return from_shell;
     }
     if let Some(lost) = state.focus {
+        host.end_panel_presses(lost);
         let _handled = host.panel_input(lost, Event::Text(TextEvent::FocusLost));
     }
     state.focus = to;
@@ -1647,5 +1652,9 @@ fn text(content: &str, origin: Point, size: f32, color: Paint) -> Command {
 
 #[cfg(test)]
 mod clipboard_tests;
+#[cfg(test)]
+mod order_tests;
+#[cfg(test)]
+mod press_tests;
 #[cfg(test)]
 mod tests;

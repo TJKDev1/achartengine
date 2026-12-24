@@ -286,7 +286,8 @@ impl<P: Plugin> PluginPanel<P> {
     /// notices: it asks with [`HostRequest::CanOrder`](achart_abi::HostRequest::CanOrder). The
     /// number it has already changes nothing. A panel isn't connected at first.
     ///
-    /// Give another broker another number, also when the same one was changed. A change ends every
+    /// Never use a number again: not for another broker, nor for the same one after it was changed
+    /// or the panel was disconnected. A change ends every
     /// press the user holds in the panel, so none that was made with the old broker in view orders
     /// at the new one. What the app hasn't [taken](Self::take_orders) yet isn't sent.
     #[must_use = "after a change the panel needs a View"]
@@ -304,6 +305,22 @@ impl<P: Plugin> PluginPanel<P> {
     fn set_connection(&self, connection: Option<u64>) -> bool {
         let mut orders = self.link.panel_orders().borrow_mut();
         orders.connect(connection, self.link.inbox())
+    }
+
+    /// Says that the user meant the press of the next [`input`](Self::input) for the panel's
+    /// window, so the panel may request an order in it (ADR 0105). It holds for that one event.
+    /// Without it the host refuses with [`OrderRefusal::WindowNotInFront`](crate::OrderRefusal),
+    /// since a press that only brought the window to the front reaches the panel like any other.
+    pub fn let_next_input_order(&self) {
+        let mut orders = self.link.panel_orders().borrow_mut();
+        orders.let_next_event_order();
+    }
+
+    /// Ends every press the user holds in the panel: a button, a finger or a key gives it no
+    /// request for an order until it goes down again. Call it when the panel leaves its window or
+    /// loses the keyboard. The panel hears nothing of it.
+    pub fn end_presses(&self) {
+        self.link.panel_orders().borrow_mut().end_presses();
     }
 
     /// Takes what the panel has requested in the user's name since the last call (ADR 0105), at

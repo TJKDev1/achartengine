@@ -775,7 +775,7 @@ impl SecondPane {
             panic!("expected a group");
         };
         let view = |_, _, _: &Chart| ChartView::new();
-        let _others = self.app.windows.walked(host.graph(), &app_edits, view);
+        let _others = self.app.windows.walked(host, &app_edits, view);
     }
 
     /// Presses in the lower half with the trendline tool.

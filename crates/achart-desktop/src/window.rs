@@ -14,12 +14,12 @@ use achart_frontend_wgpu::{Gpu, InputTranslator, RendererError, WindowRenderer};
 use achart_workspace::WindowFrame;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize, PhysicalSize};
-use winit::event::{Ime, StartCause, WindowEvent};
+use winit::event::{ElementState, Ime, StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{CursorIcon, Icon, Theme as SystemTheme, Window, WindowAttributes, WindowId};
 
 use crate::folder_dialog::{DialogAnswer, DialogId, FolderAnswer, NativePicker};
-use crate::host::{AppView, Host, PluginLoaded};
+use crate::host::{AppView, Host, Loop, PluginLoaded};
 use crate::share_dialog::ShareAnswer;
 use crate::windows::WindowKey;
 use crate::{Decision, DesktopError, PermissionPrompt};
@@ -1119,6 +1119,13 @@ fn apply_scale_change(
     scale
 }
 
+/// Whether a key's event says that its window is about to lose the focus. On Windows and X11 winit
+/// makes up a release of each key that is held then, and says only afterwards that the window lost
+/// it. The user let go of nothing, so nothing may act on it as on a press.
+fn loses_focus(state: ElementState, is_synthetic: bool) -> bool {
+    is_synthetic && state == ElementState::Released
+}
+
 /// The text a pressed key typed, as the input method would commit it, or `None` for a key that
 /// came up, a shortcut chord (Meta, or Control without `AltGr`) or one that typed nothing but
 /// control characters, such as Enter, Tab or Backspace.
@@ -1368,6 +1375,7 @@ impl<A: MultiWindowApp> Runner<A> {
         let (open, close) = windows_to_change(&shown_keys, &wanted_keys, &failed_keys);
         for key in close {
             self.shown.remove(&key);
+            self.host.presses.forget(key);
         }
         let dev = self.host.dev_channel_open();
         self.titled_dev = dev;
@@ -1492,6 +1500,7 @@ impl<A: MultiWindowApp> Runner<A> {
     /// closed while the app lists it.
     fn window_failed(&mut self, key: WindowKey, error: DesktopError) -> Result<(), DesktopError> {
         self.shown.remove(&key);
+        self.host.presses.forget(key);
         self.app.window_failed(&mut self.host, key, &error)?;
         self.failed.insert(key, error);
         Ok(())
@@ -1613,7 +1622,9 @@ impl<A: MultiWindowApp> Runner<A> {
         let size = logical_size(shown.window.inner_size(), scale_factor);
         self.host.use_scale_factor(scale_factor);
         let _fonts = self.host.enter_theme(self.window_theme(key));
-        if self.app.input(&mut self.host, key, input, size)? {
+        let app = &mut self.app;
+        let handle = |host: &mut Host| app.input(host, key, input, size);
+        if self.host.with_input(key, input, handle)? {
             self.redraw_all();
         }
         let on_title_bar = self.app.take_title_bar_press(key);
@@ -1831,6 +1842,19 @@ impl<A: MultiWindowApp> Runner<A> {
         Ok(())
     }
 
+    /// Notes that the window `key` is no longer active if `event` says so before winit does.
+    fn note_lost_focus(&mut self, key: WindowKey, event: &WindowEvent) {
+        if let WindowEvent::KeyboardInput {
+            event: key_event,
+            is_synthetic,
+            ..
+        } = event
+            && loses_focus(key_event.state, *is_synthetic)
+        {
+            self.host.note_window_active(key, false);
+        }
+    }
+
     #[expect(
         clippy::wildcard_enum_match_arm,
         reason = "the host acts on a few of winit's window events; input goes through the translator"
@@ -1849,6 +1873,7 @@ impl<A: MultiWindowApp> Runner<A> {
             .shown
             .get_mut(&key)
             .and_then(|shown| shown.input.translate(event));
+        self.note_lost_focus(key, event);
         if let Some(input) = &input {
             self.input(key, input)?;
         }
@@ -1868,6 +1893,7 @@ impl<A: MultiWindowApp> Runner<A> {
                 self.redraw_all();
             }
             WindowEvent::Focused(focused) => {
+                self.host.note_window_active(key, focused);
                 if self.app.focused(&mut self.host, key, focused) {
                     self.redraw_all();
                 }
@@ -1968,6 +1994,7 @@ impl<A: MultiWindowApp> Runner<A> {
 
 impl<A: MultiWindowApp> ApplicationHandler<Woke> for Runner<A> {
     fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
+        self.host.presses.turn(Loop::Works);
         // A step is due on the first wake and when the timer ran out. Input wakes the loop too,
         // and doesn't step it.
         let timer = matches!(
@@ -2061,6 +2088,7 @@ impl<A: MultiWindowApp> ApplicationHandler<Woke> for Runner<A> {
         }
         // The app asks for a dialog from its calls, so it shows once they and window sync ran.
         self.show_file_dialog(event_loop);
+        self.host.presses.turn(Loop::Waits);
     }
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {

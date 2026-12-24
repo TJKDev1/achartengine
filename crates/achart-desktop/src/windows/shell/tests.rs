@@ -2,7 +2,7 @@ use achart_abi::commands::{
     Availability, Command as AppCommand, Keybinding, MenuContext, MenuEntry,
 };
 use achart_abi::panel::{Cursor, Event};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use achart_abi::shell::{Item, KeyboardTarget, ShellViewed};
@@ -1645,6 +1645,34 @@ fn a_hung_view_fails_the_shell() {
             .any(|line| line.contains("past its deadline of 2000 ms")),
         "the log says why: {logged:?}"
     );
+}
+
+#[test]
+fn the_press_that_picks_a_command_is_no_answer_to_it() {
+    let clock = Rc::new(Cell::new(0));
+    let reads = Rc::clone(&clock);
+    let mut app = App::new("shell-command-press", true);
+    app.host = app.host.with_press_clock(Rc::new(move || reads.get()));
+    let (key, _) = app.chart_window();
+    app.draw(key);
+    app.host.note_window_active(key, true);
+    clock.set(1_000_000_000);
+    let App { host, windows, .. } = &mut app;
+    let split = CommandRef {
+        owner: Owner::Plugin(SHELL.into()),
+        command: "split".into(),
+    };
+    host.with_input(key, &press(1.0, 1.0), |host| {
+        assert!(host.press_counts_at_once());
+        let through_windows = windows.run_command(host, key, &split);
+        let through_host = host.run_command(WindowId(key.0), &split);
+        for ran in [through_windows, through_host] {
+            assert_eq!(ran, Ok(CommandRun::Shell { redraw: true }));
+        }
+        assert!(!windows.shell_command(host, key, "nothing"));
+        assert!(host.press_counts_at_once(), "the input goes on after them");
+    });
+    assert_eq!(host.presses.in_commands, [false; 3]);
 }
 
 #[test]

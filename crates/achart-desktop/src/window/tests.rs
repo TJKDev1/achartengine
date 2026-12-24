@@ -12,7 +12,7 @@ use achart_draw::input::{Input, Key, KeyEvent, KeyState, Modifiers, NamedKey};
 use achart_draw::theme::{ColorToken, FontToken, LengthToken, Mode, Theme, WeightToken};
 use achart_draw::{Font, Length, Paint, Point, Weight};
 use winit::dpi::{LogicalPosition, LogicalSize, PhysicalSize};
-use winit::event::WindowEvent;
+use winit::event::{ElementState, WindowEvent};
 use winit::window::Theme as SystemTheme;
 
 use std::collections::BTreeMap;
@@ -23,8 +23,8 @@ use super::{
     DrawFailure, IconSize, ImeArea, ImeUpdate, LastCall, MultiWindowApp, ONLY, OneWindow,
     PendingDrops, SentCaret, SinceRebuild, apply_scale_change, attributes, cursor_icon,
     deliver_file_answers, deliver_plugin_loads, draw_failure, ending_failure, ime_update,
-    last_call, logical_size, monotonic_now, next_step_at, system_mode_change, text_event, typed,
-    windows_to_change,
+    last_call, logical_size, loses_focus, monotonic_now, next_step_at, system_mode_change,
+    text_event, typed, windows_to_change,
 };
 use crate::folder_dialog::{DialogRequest, FilePicker, Picked};
 use crate::tests::empty_folder;
@@ -1221,6 +1221,18 @@ fn the_measurer_moves_on_when_a_font_or_weight_changes() {
         let _registry = host.follow_fonts([app, window].into_iter());
         assert_eq!(host.measure_generation(), generation, "{case}");
     }
+}
+
+#[test]
+fn a_made_up_release_says_that_the_window_loses_the_focus() {
+    use ElementState::{Pressed, Released};
+    assert!(loses_focus(Released, true));
+    assert!(
+        !loses_focus(Pressed, true),
+        "made up when it gets the focus"
+    );
+    assert!(!loses_focus(Released, false), "the user let go");
+    assert!(!loses_focus(Pressed, false));
 }
 
 #[test]

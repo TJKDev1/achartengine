@@ -116,7 +116,8 @@ pub enum ShellEffect {
         /// Why the chart can't change to it.
         reason: TimeframeRefusal,
     },
-    /// The shell ran one of the app's own commands (`RunCommand` with `plugin: None`).
+    /// The shell ran one of the app's own commands (`RunCommand` with `plugin: None`). Run it in
+    /// [`Host::without_input`], or the press that picked it could answer what the command asks.
     RunCommand {
         /// The window the command ran in.
         window: WindowKey,
@@ -417,7 +418,7 @@ fn open_panel_call(
             | DesktopError::Settings(_)
             | DesktopError::Series(_) => failed(error.to_string()),
         })?;
-    windows.follow_graph(host.graph());
+    windows.follow_graph(host);
     windows.effects.push(ShellEffect::PanelOpened {
         window: key,
         node,

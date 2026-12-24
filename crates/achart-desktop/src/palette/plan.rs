@@ -255,7 +255,8 @@ impl PaletteLayer {
     ) -> Option<Result<PlanRan, PlanError>> {
         match effect {
             PaletteEffect::RunPlan { steps, undo_title } => {
-                Some(self.run_plan(windows, host, (steps, undo_title), plan))
+                let steps = (steps.as_slice(), undo_title.as_str());
+                Some(host.without_input(|host| self.run_plan(windows, host, steps, plan)))
             }
             PaletteEffect::Close
             | PaletteEffect::Activate(_)
@@ -450,7 +451,7 @@ fn abandon_plan(
         // The toggles the plan ran are taken back by running them again, as an undo does.
         let app_edits = host.rerun_toggles(app_edits, InvokedBy::App);
         // A chart that comes back after a step closed it shows its rows from the start.
-        windows.walked(host.graph(), &app_edits, |_, _, _| ChartView::new())
+        windows.walked(host, &app_edits, |_, _, _| ChartView::new())
     } else {
         Vec::new()
     };

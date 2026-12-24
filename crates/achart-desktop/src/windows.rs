@@ -14,7 +14,7 @@ mod shell;
 mod zone;
 
 pub use inspect::{InspectedObject, InspectedSetting, InspectedToken, Inspection};
-pub use panels::{PlacedPanel, Placement, Routed};
+pub use panels::{PanelAnchor, PlacedPanel, Placement, Routed};
 pub(crate) use shell::act_shell_call;
 pub use shell::{ContextPress, HiddenPanel, ShellEffect, TimeframeRefusal, place_palette};
 pub use zone::TimeZone;
@@ -1049,12 +1049,15 @@ impl Windows {
     /// `graph`'s chart in that window. The windows are left as they were.
     pub fn restore(
         &mut self,
-        graph: &Graph,
+        host: &Host,
         windows: &[SavedWindow],
         mut view: impl FnMut(WindowKey, ChartId, &Chart) -> ChartView,
     ) -> Result<(), WindowError> {
+        let graph = host.graph();
         check_windows(windows).map_err(WindowError::Saved)?;
         fits_graph(graph, windows).map_err(WindowError::Saved)?;
+        let panels = self.open.values().flat_map(|window| &window.panels);
+        panels.for_each(|&panel| host.end_panel_presses(panel));
         for key in self.keys() {
             self.close_view(key);
         }
@@ -1076,7 +1079,7 @@ impl Windows {
             // Below 2^53, so adding one can't overflow.
             self.next_key = self.next_key.max(window.key.saturating_add(1));
         }
-        self.follow_graph(graph);
+        self.follow_graph(host);
         Ok(())
     }
 
@@ -1096,7 +1099,7 @@ impl Windows {
     /// is skipped.
     pub fn walked(
         &mut self,
-        graph: &Graph,
+        host: &Host,
         app_edits: &[Vec<u8>],
         mut view: impl FnMut(WindowKey, ChartId, &Chart) -> ChartView,
     ) -> Vec<Vec<u8>> {
@@ -1108,7 +1111,7 @@ impl Windows {
                 self.lay_out(layouts, &mut view);
             }
         }
-        self.follow_graph(graph);
+        self.follow_graph(host);
         others
     }
 
@@ -1169,13 +1172,25 @@ impl Windows {
         }
     }
 
-    /// Brings the windows in line with `graph`'s: takes each chart the graph no longer has in
+    /// Brings the windows in line with `host`'s graph: takes each chart the graph no longer has in
     /// its window out of the layout, with its view, so the layouts and the graph can't drift
     /// apart even when an app edit is missing, closes each window whose graph window is gone or
     /// that holds neither a chart nor a panel, opens a window of panels alone for each graph
     /// window that owns a node and has none, and gives each window its panels and the theme
-    /// layers `graph` holds for it and its charts.
-    fn follow_graph(&mut self, graph: &Graph) {
+    /// layers the graph holds for it and its charts.
+    ///
+    /// What the user holds down in a panel that left its window ends here, since no window sends
+    /// the panel the release.
+    fn follow_graph(&mut self, host: &Host) {
+        let graph = host.graph();
+        for (key, window) in &self.open {
+            let here = Some(Owner::Window(WindowId(key.0)));
+            let gone = window
+                .panels
+                .iter()
+                .filter(|&&node| graph.owner(node) != here);
+            gone.for_each(|&node| host.end_panel_presses(node));
+        }
         for key in self.keys() {
             let id = WindowId(key.0);
             let panels = graph.owned_by(Owner::Window(id));
@@ -1423,7 +1438,7 @@ impl Windows {
         if had_focus {
             let _handled = host.panel_input(node, Event::Text(TextEvent::FocusLost));
         }
-        self.follow_graph(host.graph());
+        self.follow_graph(host);
         Ok(closed.then_some(from))
     }
 

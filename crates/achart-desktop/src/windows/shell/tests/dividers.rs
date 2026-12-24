@@ -33,7 +33,7 @@ fn undo_layout(app: &mut App) {
     };
     let rest = app
         .windows
-        .walked(app.host.graph(), &app_edits, |_, _, _| ChartView::new());
+        .walked(&app.host, &app_edits, |_, _, _| ChartView::new());
     assert!(rest.is_empty(), "windows handled layout undo");
 }
 
@@ -43,7 +43,7 @@ fn redo_layout(app: &mut App) {
     };
     let rest = app
         .windows
-        .walked(app.host.graph(), &app_edits, |_, _, _| ChartView::new());
+        .walked(&app.host, &app_edits, |_, _, _| ChartView::new());
     assert!(rest.is_empty(), "windows handled layout redo");
 }
 

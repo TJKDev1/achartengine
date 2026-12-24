@@ -279,7 +279,8 @@ replacement waits at most 10 seconds and is then dropped, since one that comes l
 Time the machine slept counts. This holds on paper too, before the broker's gate. Check 1 of
 [ADR 0106](0106-live-orders-are-the-hosts.md) has the same number for a live order, counted from the
 gate on. A cancel waits as long as it takes, since a lost cancel is dangerous too, and ends if its
-order does. While something waits, the host wakes a broker whose last update failed, and the user
+order does. One that takes a stop away waits no longer than a new order, since the user said yes to
+what they saw. While something waits, the host wakes a broker whose last update failed, and the user
 can take the request back.
 
 **A request is for the broker the user saw.** After an edit, an undo included, the same node may
@@ -310,10 +311,12 @@ leaves the old order.
 A cancel that waits still goes out if the answer to its order was lost meanwhile. The host then
 judges by what it sent itself whether the order is a stop.
 
-**Stops, until the question exists.** The host has to ask before it removes a stop
-([below](#cancelling-changing-and-closing)). Until it can (#1019), it refuses to cancel one, and to
-replace one with an order that isn't one. It checks when the user asks and again right before it
-writes the row. A resting order counts as a stop if it has a stop price and one of these holds:
+**What counts as a stop.** A stop is removed only once the user has said so
+([below](#cancelling-changing-and-closing)). Until then the host refuses to cancel one, and to
+replace one with an order that protects the position less. It checks when the user asks and again
+right before it writes the row. The app asks the user, with a question that its own code draws, and
+then calls a function of its own for a yes. A resting order counts as a stop if it has a stop price
+and one of these holds:
 
 - it has `closes` set, whatever the account holds;
 - it trades against the position;
@@ -325,12 +328,50 @@ writes the row. A resting order counts as a stop if it has a stop price and one 
 An unknown order doesn't count for the third: the broker has run since, so its position has what it
 took, and one lost answer would otherwise hold up every later cancel. For a cancel right after a
 change, these rules hold for every order it goes to. An unknown stop is left out if the user named
-another order, so a stop that may rest stays.
+another order, so a stop that may rest stays. If they were asked about the order they named, which
+is a stop itself, and chose Remove, it goes too.
+
+A stop can be moved without a question. The new order protects the position as well as the old one
+if it
+
+- is a stop marked with `closes`, on the same side;
+- is for at least as much as the old one has left, or for all that is held if that is less. While
+  an order is on its way, only the former will do;
+- may fill for as long as the old one. One without `until` keeps the lifetime of the closing order
+  it replaces ([below](#replacing)). If the broker lists no `until` for the old one, the host takes
+  it to rest until it is cancelled;
+- has no limit price beside its stop price, unless the old one had one. The market can go past a
+  limit without filling it.
+
+Any other change of a stop, such as to a size of next to nothing, would remove it in all but name.
+
+The app may move the price anywhere, since there the user drags the stop in the app's own code and
+sees where it goes. A panel may only move it closer to the market: up for a stop that sells, down
+for one that buys, and with the same limit. A stop at next to nothing protects nothing either, and
+the user sees only what the panel draws. So the user is asked first.
+
+A panel can still change an entry that hasn't filled so that it loses its `stop_loss`, and nobody
+asks. The app shows what was requested. That has to be settled before live orders (#1144).
 
 One case stays open. An order with a price of its own, or one a strategy sends just then, can fill
 in the very step that brings the cancel, and the host learns of it only afterwards. Then an order
 with a stop price that isn't marked with `closes` can be cancelled although it has just begun to
 protect a position.
+
+**Closing.** The host takes the side and the size from what the broker holds in the step in which
+the order goes out, not from when the user asked. It refuses to close if nothing is held. It also
+refuses while it can't be sure how much there is: an order by hand from before waits or has no
+answer yet, or the broker lists an order at the market that hasn't filled. One listed with `closes`
+doesn't hold it up, since it can only make the position smaller and a closing order never sells more
+than is held. Otherwise a strategy whose closing orders keep waiting for a price could hold up the
+user's close for good. An unknown order doesn't hold it up either, for the reason above. The app
+hears that there is one, so it can tell the user. A broker that doesn't say what it holds can't be
+closed this way, and that has an error of its own. The close sells what a stop or a target claims
+too, and once nothing is held, the broker ends every closing order that rests, as `flat`.
+
+The account may still hold something after the close was answered. A strategy may buy in the same
+step, and an entry that rests may fill before the close does, since on paper the close waits for the
+next price. So the app reads `positions` before it says that the position is closed.
 
 **What the host refuses besides.** Numbers that aren't finite, a size of 0, a price on the wrong
 side, and a stop-loss on the wrong side of the target, also for an order at the market, which has no
@@ -492,10 +533,40 @@ node, and every request names its market
 The user connects a panel to a broker node, on a control of the app's own code and never of a
 plugin's. A panel has one broker at a time, and a broker can have many panels. Connecting isn't an
 edit: it takes no undo step, and the panel doesn't start over. It isn't saved with the workspace
-either, since a file from someone else could then connect a panel to the user's account. The app
-connects its panels again after it has opened a workspace, and disconnects them when it locks or
-the user blocks one. A connection ends by itself when the panel, its plugin or the broker is gone,
-or the broker's settings change.
+either, since a file from someone else could then connect a panel to the user's account.
+
+**The choice is bound to what the user saw.** The host makes it when the user picks a broker, and
+connects a panel only by such a choice. It holds the panel, its plugin and that plugin's code, the
+workspace that is open, and the broker with its settings and everything its prices come from. Once
+any of that has changed, the choice connects nothing and the user chooses again. Otherwise an app
+that connects its panels again by itself would order at another account or in another market.
+
+A connection ends by itself when what the choice is bound to changes, when the panel, its plugin or
+the broker is gone, and when the panel's instance is built again. After that last one, the same
+choice connects it again. The app disconnects its panels when it locks or the user blocks one. Each
+connection has a number of its own that is never used again, so a request belongs to one connection
+and not only to one broker.
+
+Once a connection has ended, no new order, change or close that was requested with it goes out any
+more, whether it waits for the app or for the broker, and the panel hears that at once. A cancel
+that the broker was asked for goes on: the user wanted the order gone, and has no less reason to
+when the app locks. An open question about a stop is over. The panel still hears what becomes of its
+orders that went out, since they were its own.
+
+**The app hears of a request** before anything goes out. It carries out what waits after each input,
+and gets what the host did with each: asked the broker, asks about a stop, or refused it and why.
+One that waits for longer than 10 seconds after the press isn't sent, except a cancel, and these are
+the same 10 seconds it may wait for the broker. Two clocks count them, and the first to pass them
+ends the order: the wall clock, so a sleep counts too, and one that never goes back, so setting the
+wall clock back gives no more time. If the app carries
+none out, a step ends each request that is too late, and the plugin's log says once for each
+connection what the app has to call. A request that ended is gone for good: nothing can send it
+after the panel heard that, or the user would order twice.
+
+**The panels can't crowd out each other or the user.** Up to 64 requests wait for the app, and any
+more are refused and counted. One panel has at most 8 orders waiting for a broker and one open
+question about a stop. All panels together have at most 64 orders waiting for one broker, and those
+the app places itself have places of their own.
 
 **The panel requests** an order with a host call, 43, which gives the side, the kind and the
 numbers: a new one, one in place of another, a cancel or a close. It has no field for a broker, so a
@@ -524,6 +595,57 @@ question beside it. That decides nothing else.
 - A request uses up its press, also if it is refused because no broker is connected. Otherwise the
   panel could try again until one is, and order with a press from before.
 
+**The window has to be in front.** A click on a window behind another brings it to the front, and
+the system gives the window that click too. It may land on a Buy button that the user hardly saw. So
+a press gives no request if its window isn't active, or became active less than 0.3 seconds before
+it began. It doesn't matter what brought the window forward, or whether the press is a button, a
+finger or a key.
+
+- It goes by the panel's own window. Two windows of the app are no nearer to each other than to
+  another app's.
+- It holds for the whole press, a drag and its release included. The next press is judged anew.
+- A window that goes away and comes back starts the 0.3 seconds again, and what was held down in it
+  counts for nothing.
+- The time is the one the user had. The systems give no usable time with a press, so one that waited
+  behind a slow redraw would look late. The host counts the time its loop waits in full, and each
+  stretch of work as 50 milliseconds at most.
+- The panel gets every event as before, and the refusal reads like that of a press it has used, so
+  it learns nothing about the window. The app hears the reason.
+
+The time is needed because the focus and the press come as two events with nothing that ties them
+together. On macOS the window became active 0 to 3 milliseconds before the click that brought it
+forward, tried by hand with the example `press_log`. That Windows, X11 and Wayland behave alike is
+only read in winit's source. Live orders wait until it was tried on each (#1140).
+
+If a system never says which window is active, no press counts. That is so on X11 without a window
+manager and on Wayland without a keyboard, on paper too. The app can ask whether presses count in a
+window, and say so. The panel's button stays enabled there for now.
+
+**A panel's presses end** when it leaves its window, also by an undo, and when it loses the
+keyboard. The host does this itself and not only through the events, since the panel may never get
+the release. The app can end every press too, for when it opens a dialog.
+
+**The app asks by the same record** whether the press it handles was meant for what is on the
+screen. For a dialog it gets the stricter answer: the press also has to begin a second after the
+dialog opened, or after a number in it changed, and a second after any other press. The second also
+starts again when the window becomes active. It is there for reading, and a dialog that opened while
+the user was in another app is new to them when they come back. The other answer goes by the window
+alone, for what needs no reading, such as unlocking.
+
+Only the event loop notes a press. A command, a palette's plan and the developer channel can't make
+one. One that runs while a press is handled, such as a plan the user picked with Enter, doesn't see
+that press: it is no answer to what the steps ask. The host does this for the shell's commands and
+for plans, and the app for its own commands, with `Host::without_input`.
+
+On Windows and X11 winit makes up a release of each key that is held when the window loses the
+focus, and says only afterwards that it did. The loop takes such a release for the end of the
+window's turn, so switching away with a key held isn't letting it go on a button.
+
+The actions that a screen reader sends through the semantic tree are meant to count like a
+key's press, with the same waits, once the host passes them on. Before that, a security review has
+to settle what it means for live orders that other programs can send such actions. Until then they
+don't count.
+
 Each request belongs to the connection it was made with, so one for the old broker never goes to the
 new one. If the plugin fails in the event in which it requested an order, the request is dropped
 with the event.
@@ -537,7 +659,8 @@ connected it. The rest it reads from the broker's outputs, if it is wired to the
 On a live broker a request for an order, a change or a close opens the host's screen and does
 nothing else. On a paper broker it is carried out at once, unless the user turned the screen on for
 paper. A request to cancel is carried out at once on both, but for a stop the host asks first. A
-change that replaces a stop with an order that isn't one asks the same question.
+change that protects the position less than the stop did asks the same question, and so does a
+panel's request to move a stop away from the market or to give it another limit.
 
 After a panel's cancel or paper order, the host shows what was done and which panel asked, with the
 control that blocks the panel's requests. What the screen would warn of, it says beside the order
@@ -560,8 +683,8 @@ order.
 The press on the confirm button counts only if
 
 - it starts and ends on the button;
-- a second has passed since the screen opened, since the last press anywhere, and since the last
-  number changed;
+- a second has passed since the screen opened, since its window became active, since the last press
+  anywhere, and since the last number changed;
 - it isn't the press that brought the window to the front.
 
 The button isn't where the pointer was when the screen opened. From the keyboard, ⌘ with Enter
@@ -596,13 +719,36 @@ the same account, holds for plugins. The app's own is always there
 | moves a line, or edits an order | On a live broker the screen shows the old and the new. One row with `replaces` is written. |
 | closes a position | On a live broker the screen opens. The host works out the side and the size and sets `closes`. |
 
-**The question about a stop** is the host's own, on paper too, and whoever asked for the cancel. It
-is drawn beside the order, asks once, and has Keep and Remove. It says that the position is left
-without a stop, and that parts of its order that fill later get none. The focus is on Keep, which is
-also what Enter and Escape do. For Remove, the rules of the screen's confirm button and its keys
-hold. The question counts as a screen: only one of the two is open at a time, and a panel's request
-can't replace one that is open. It closes after a minute too, and is void once the stop has changed
-or ended.
+**The question about a stop** is drawn by the app's own code and never by a plugin's, on paper too,
+and whoever asked for the cancel. For a panel's request the host tells the app that it has to ask,
+and carries the request out only once the app says that the user chose Remove. For a change to an
+order that protects the position less, Remove carries out that change, in one step.
+
+The question is drawn beside the order, or on the panel beside the control that the plugin named,
+which the host cuts to the panel. The plugin hears only that the user is asked, and then what came
+of it. It has Keep and Remove, and the app shows one question at a time. It says that the position
+is left without a stop, and that parts of its order that fill later get none. The focus is on Keep,
+which is also what Enter and Escape do. For Remove, the rules of the screen's confirm button and its
+keys hold. The question counts as a screen: only one of the two is open at a time, and a panel's
+request can't replace one that is open. It closes after a minute too, and is void once the stop has
+changed or ended.
+
+There is one question for each order. Who asks for the same again, in that panel or another, joins
+it, and hears the same answer. Another request about that order is refused while the question is
+open. The answer is about the stop as it was when the question opened. If it has another size, price
+or lifetime since, or has ended, the question is over and the panel hears that nobody answered. For
+a change of a stop, that also holds if another size would now protect what is held. It is over as
+well when the position changes side, and when the user asks the host itself for a change of that
+stop.
+
+**The user's yes is about what the question showed.** The host compares that once more right before
+the request goes out, since the broker may have started over, or a change of the stop may have gone
+out in the same step. If it differs, nothing goes out and the panel hears that nobody answered. If
+the stop has ended, the panel hears that instead. The same holds for a stop the user removes in the
+app itself, as it was when the app asked the host. While the broker starts and says nothing, the
+request waits, and a question that is still open stays open. A yes doesn't wait for good either:
+unlike a plain cancel, one that takes a stop away is too late after 10 seconds, whoever asked. So it
+is a request of its own, also beside a plain cancel of the same order.
 
 **Cancel all** is the app's panic button. One press concerns every account, live and paper,
 whichever is selected:

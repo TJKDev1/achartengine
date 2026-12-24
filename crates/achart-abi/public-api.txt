@@ -1067,6 +1067,7 @@ pub const achart_abi::orders::not_sent::NO_SUCH_ORDER: &str
 pub const achart_abi::orders::not_sent::STRATEGY: &str
 pub const achart_abi::orders::not_sent::TOO_MANY: &str
 pub const achart_abi::orders::not_sent::UNSURE: &str
+pub const achart_abi::orders::not_sent::WITHDRAWN: &str
 pub enum achart_abi::orders::OrderNews
 pub achart_abi::orders::OrderNews::AlreadyEnded
 pub achart_abi::orders::OrderNews::Answered(achart_abi::orders::OrderName)

@@ -195,7 +195,7 @@ fn a_restored_chart_keeps_its_range_whatever_its_id_showed_before() {
     let saved = app.windows.saved();
     app.relabel(chart, Relabel::Symbol, "ETH");
     app.windows
-        .restore(app.host.graph(), &saved, |_, _, _| ChartView::new())
+        .restore(&app.host, &saved, |_, _, _| ChartView::new())
         .unwrap();
     app.draw(key, ONE);
     assert_eq!(app.range(key, chart), fixed());
