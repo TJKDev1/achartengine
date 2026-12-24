@@ -17,7 +17,7 @@ use alloc::vec::Vec;
 
 use achart_draw::Rect;
 use achart_draw::text::{Measure, Metrics};
-use achart_draw::theme::{LengthToken, Lengths, WeightToken};
+use achart_draw::theme::{FontToken, LengthToken, Lengths, WeightToken};
 
 use crate::draw::shapes::whole;
 use crate::edit::{Caret, stops};
@@ -169,7 +169,9 @@ impl<'a> Ctx<'a> {
         roles: Roles,
     ) -> Self {
         let size = lengths.length(LengthToken::TextMd);
-        let line = measures.get(measure, "", size, WeightToken::Text).height();
+        let line = measures
+            .get(measure, "", size, (FontToken::Ui, WeightToken::Text))
+            .height();
         Self {
             lengths,
             measure,
@@ -272,7 +274,12 @@ impl<'a> Ctx<'a> {
         #[cfg(feature = "decorations")]
         if matches!(
             style,
-            TextStyle::Tag | TextStyle::StrongTag | TextStyle::Small | TextStyle::SmallStrong
+            TextStyle::Tag
+                | TextStyle::StrongTag
+                | TextStyle::DangerTag
+                | TextStyle::Small
+                | TextStyle::SmallStrong
+                | TextStyle::Code
         ) {
             let body = self.measure("", TextStyle::Body);
             return (body.ascent, body.height());
@@ -313,7 +320,9 @@ impl<'a> Ctx<'a> {
     /// `content` measured as text in `style`.
     pub(crate) fn measure(&self, content: &str, style: TextStyle) -> Arc<Metrics> {
         let (size, weight) = text_look(style);
-        self.measure_run(content, size, weight)
+        let look = (text_font(style), weight);
+        self.measures
+            .get(self.measure, content, self.length(size), look)
     }
 
     pub(crate) fn measure_run(
@@ -322,8 +331,12 @@ impl<'a> Ctx<'a> {
         size: LengthToken,
         weight: WeightToken,
     ) -> Arc<Metrics> {
-        self.measures
-            .get(self.measure, content, self.length(size), weight)
+        self.measures.get(
+            self.measure,
+            content,
+            self.length(size),
+            (FontToken::Ui, weight),
+        )
     }
 
     #[cfg(feature = "row-parts")]
@@ -504,7 +517,7 @@ impl Ctx<'_> {
     pub(crate) fn text_padding(self, style: TextStyle) -> (f32, f32, f32) {
         match style {
             #[cfg(feature = "decorations")]
-            TextStyle::Tag | TextStyle::StrongTag => {
+            TextStyle::Tag | TextStyle::StrongTag | TextStyle::DangerTag => {
                 // Room for the round ends, which cut into the corners of the label's box.
                 let pad = 1.5 * self.space(Gap::Small);
                 (pad, pad, self.length(LengthToken::ThinLineWidth))
@@ -516,7 +529,9 @@ impl Ctx<'_> {
             | TextStyle::Label
             | TextStyle::Small
             | TextStyle::SmallStrong
-            | TextStyle::Lead => (0.0, 0.0, 0.0),
+            | TextStyle::Code
+            | TextStyle::Lead
+            | TextStyle::Title => (0.0, 0.0, 0.0),
             #[cfg(feature = "row-parts")]
             TextStyle::GroupLabel => (0.0, 0.0, 0.0),
             TextStyle::Body | TextStyle::Heading | TextStyle::Muted | TextStyle::Warning => {
@@ -541,15 +556,30 @@ pub(crate) fn text_look(style: TextStyle) -> (LengthToken, WeightToken) {
         #[cfg(feature = "decorations")]
         TextStyle::Bullet(_) => (LengthToken::TextMd, WeightToken::Text),
         #[cfg(feature = "decorations")]
-        TextStyle::Tag | TextStyle::StrongTag => (LengthToken::TextXs, WeightToken::Text),
+        TextStyle::Tag | TextStyle::StrongTag | TextStyle::DangerTag => {
+            (LengthToken::TextXs, WeightToken::Text)
+        }
         #[cfg(feature = "decorations")]
-        TextStyle::Small => (LengthToken::TextSm, WeightToken::Text),
+        TextStyle::Small | TextStyle::Code => (LengthToken::TextSm, WeightToken::Text),
         #[cfg(feature = "decorations")]
         TextStyle::SmallStrong => (LengthToken::TextSm, WeightToken::Strong),
         #[cfg(feature = "decorations")]
         TextStyle::Lead => (LengthToken::TextLg, WeightToken::Label),
+        #[cfg(feature = "decorations")]
+        TextStyle::Title => (LengthToken::TextXl, WeightToken::Strong),
         TextStyle::Heading => (LengthToken::TextLg, WeightToken::Strong),
     }
+}
+
+/// The font of text in `style`.
+pub(crate) fn text_font(style: TextStyle) -> FontToken {
+    #[cfg(feature = "decorations")]
+    if style == TextStyle::Code {
+        return FontToken::Mono;
+    }
+    #[cfg(not(feature = "decorations"))]
+    let _ = style;
+    FontToken::Ui
 }
 
 /// Lays `root` out in a panel `width` pixels wide, `width.focus` inside its edges.
@@ -1473,7 +1503,7 @@ fn wraps<M>(widget: &Widget<'_, M>) -> bool {
         // Keep a tag and its border together beside the next control.
         #[cfg(feature = "decorations")]
         Widget::Text(Text {
-            style: TextStyle::Tag | TextStyle::StrongTag,
+            style: TextStyle::Tag | TextStyle::StrongTag | TextStyle::DangerTag,
             ..
         }) => false,
         Widget::Text(_) | Widget::Checkbox(_) => true,

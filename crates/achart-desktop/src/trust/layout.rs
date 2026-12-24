@@ -49,6 +49,8 @@ pub struct Screen {
     pub(crate) field: Option<FieldPlace>,
     /// Where the panel is.
     pub(crate) frame: Span,
+    /// Where the log box is, if the screen has one in view.
+    pub(crate) log: Option<LogPlace>,
     /// Where each of the panel's [items](Panel::item) is, as far as it is in view.
     pub(crate) items: Vec<(ControlId, Rect)>,
 }
@@ -115,6 +117,8 @@ pub(crate) enum ButtonKind {
     Link,
     /// An × that closes the screen. Its label is what a screen reader says.
     Close,
+    /// An arrow that goes back to the screen before. Its label is what a screen reader says.
+    Back,
 }
 
 /// A button: its control, its label and how it looks.
@@ -124,7 +128,7 @@ pub(crate) type ButtonSpec<'a> = (ControlId, &'a str, ButtonKind);
 pub(crate) type Tree = Widget<'static, ControlId>;
 
 /// A row laid out at the column's left edge: what draws it, its controls, and its size.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct Laid {
     commands: Vec<Command>,
     controls: Vec<(ControlId, Rect)>,
@@ -176,6 +180,14 @@ impl Drawn {
     }
 }
 
+/// Whether a card has its footer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CardFooter {
+    Shown,
+    /// Left out while all of the column fits the card.
+    Hidden,
+}
+
 /// Builds a [`Screen`]: a panel centred in the window, a pinned heading (with the user's trust
 /// mark when set), a column that scrolls by `scroll` pixels, and buttons at the bottom.
 pub(crate) struct Panel<'t> {
@@ -217,8 +229,12 @@ pub(crate) struct Panel<'t> {
     laid_field: Option<Rect>,
     /// The row laid out with the keyboard, by index, and where its text field is in it.
     field: Option<(usize, Rect)>,
+    /// The row with the log box, by index, and how far the box is scrolled.
+    log: Option<(usize, Option<LogAt>)>,
     /// Whether the panel is a [`card`](Self::card).
     is_card: bool,
+    /// Whether a card has its footer.
+    card_footer: CardFooter,
     /// The least height a card takes.
     least_height: f32,
     /// Where the card was at the last press, while the pointer stays there.
@@ -269,7 +285,9 @@ impl<'t> Panel<'t> {
             toast: None,
             laid_field: None,
             field: None,
+            log: None,
             is_card: false,
+            card_footer: CardFooter::Shown,
             least_height: 0.0,
             held: None,
             inset: 0.0,
@@ -316,7 +334,7 @@ impl<'t> Panel<'t> {
             Tone::Muted => TextStyle::Muted,
             Tone::Warning => TextStyle::Warning,
         };
-        self.row(&Widget::styled(text.to_owned(), style), self.icon_room);
+        self.row(&Widget::styled(text.to_owned(), style), self.row_left());
     }
 
     /// A secondary paragraph: in line with a toggle's label, or with the names of a card's rows.
@@ -448,7 +466,7 @@ impl<'t> Panel<'t> {
         if let Some(header) = &self.header {
             drawn.place(header, Point::new(self.left, self.top));
         }
-        let field = self.place_rows(&mut drawn, (body_top, bottom), scroll);
+        let (field, log) = self.place_rows(&mut drawn, (body_top, bottom), scroll);
         if let (Some(toast), Some(toast_top)) = (&self.toast, toast_top) {
             let at = Point::new(self.left + self.toast_indent(), toast_top);
             drawn.commands.push(self.toast_fill(toast, at));
@@ -471,6 +489,7 @@ impl<'t> Panel<'t> {
             field,
             frame: self.span(),
             items,
+            log,
         }
     }
 
@@ -482,15 +501,15 @@ impl<'t> Panel<'t> {
     }
 
     /// Places each row wholly in view between `body_top` and `bottom` when the column has
-    /// scrolled `scroll` pixels, and returns where the text field of the row with the keyboard
-    /// went, if it is in view.
+    /// scrolled `scroll` pixels, and returns where the text field of the row with the keyboard and
+    /// the log box went, as far as they are in view.
     fn place_rows(
         &self,
         drawn: &mut Drawn,
         (body_top, bottom): (f32, f32),
         scroll: f32,
-    ) -> Option<FieldPlace> {
-        let mut field = None;
+    ) -> (Option<FieldPlace>, Option<LogPlace>) {
+        let (mut field, mut log) = (None, None);
         for (index, row) in self.rows.iter().enumerate() {
             let top = body_top + row.top - scroll;
             // A row any of which is scrolled out of view isn't drawn.
@@ -498,9 +517,10 @@ impl<'t> Panel<'t> {
                 let at = Point::new(self.left + row.left, top);
                 drawn.place(&row.laid, at);
                 field = field.or_else(|| self.field_place(index, at));
+                log = log.or_else(|| self.log_place(index, at));
             }
         }
-        field
+        (field, log)
     }
 
     /// Places `footer`, which starts at `footer_top`: its buttons at the bottom right, and at
@@ -550,6 +570,21 @@ impl<'t> Panel<'t> {
                 },
                 offset: Point::new(at.x - ring, at.y - ring),
             }
+        })
+    }
+
+    /// Where the log box is once row `index` is placed at `at`, if the row is the box.
+    fn log_place(&self, index: usize, at: Point) -> Option<LogPlace> {
+        let (row, scrolled) = self.log?;
+        let height = self.rows.get(index)?.laid.height;
+        (row == index).then_some(LogPlace {
+            rect: Rect {
+                x: at.x,
+                y: at.y,
+                width: self.width,
+                height,
+            },
+            at: scrolled,
         })
     }
 
@@ -809,6 +844,7 @@ impl<'t> Panel<'t> {
             max_scroll: 0.0,
             field: None,
             frame: self.span(),
+            log: None,
             items: Vec::new(),
         }
     }
@@ -956,6 +992,7 @@ fn button_row(buttons: &[ButtonSpec<'_>], enabled: bool) -> (Tree, Vec<ControlId
             label: label.to_owned().into(),
             icon: match kind {
                 ButtonKind::Close => achart_ui::ButtonIcon::Only(achart_ui::Icon::CLOSE),
+                ButtonKind::Back => achart_ui::ButtonIcon::Only(achart_ui::Icon::BACK),
                 ButtonKind::Primary
                 | ButtonKind::Secondary
                 | ButtonKind::Quiet
@@ -965,7 +1002,9 @@ fn button_row(buttons: &[ButtonSpec<'_>], enabled: bool) -> (Tree, Vec<ControlId
                 ButtonKind::Primary => achart_ui::ButtonKind::Primary,
                 ButtonKind::Secondary => achart_ui::ButtonKind::Secondary,
                 ButtonKind::Link => achart_ui::ButtonKind::Link,
-                ButtonKind::Quiet | ButtonKind::Close => achart_ui::ButtonKind::Quiet,
+                ButtonKind::Quiet | ButtonKind::Close | ButtonKind::Back => {
+                    achart_ui::ButtonKind::Quiet
+                }
             },
             on_press: enabled.then_some(id),
         }));
@@ -1016,6 +1055,24 @@ pub(crate) fn visit(node: &Node, each: &mut impl FnMut(&Node)) {
     each(node);
     for child in &node.children {
         visit(child, each);
+    }
+}
+
+/// `laid`, `width` pixels wide, with nothing drawn outside it.
+fn clipped(laid: Laid, width: f32) -> Laid {
+    let rect = Rect {
+        x: 0.0,
+        y: 0.0,
+        width,
+        height: laid.height,
+    };
+    Laid {
+        commands: vec![Command::Clip {
+            offset: Point::new(0.0, 0.0),
+            rect,
+            commands: laid.commands,
+        }],
+        ..laid
     }
 }
 
@@ -1099,14 +1156,18 @@ pub(crate) fn translated(commands: Vec<Command>, dx: f32, dy: f32) -> Vec<Comman
 /// Moves `scroll` by a wheel's `delta`, within 0 to `max`, and says whether it moved. Turning
 /// the wheel away from the user moves the content down, which shows what is above it.
 pub(crate) fn scroll_by(scroll: &mut f32, delta: WheelDelta, max: f32) -> bool {
-    let pixels = match delta {
-        WheelDelta::Lines { y, .. } => y * PIXELS_PER_LINE,
-        WheelDelta::Pixels { y, .. } => y,
-    };
-    let moved = (*scroll - pixels).max(0.0).min(max.max(0.0));
+    let moved = (*scroll - wheel_pixels(delta)).max(0.0).min(max.max(0.0));
     let changed = (moved - *scroll).abs() > 0.0;
     *scroll = moved;
     changed
+}
+
+/// How many pixels down a wheel's `delta` moves the content.
+pub(crate) fn wheel_pixels(delta: WheelDelta) -> f32 {
+    match delta {
+        WheelDelta::Lines { y, .. } => y * PIXELS_PER_LINE,
+        WheelDelta::Pixels { y, .. } => y,
+    }
 }
 
 pub(crate) fn fill(rect: Rect, color: impl Into<Paint>) -> Command {
@@ -1125,9 +1186,12 @@ fn control(id: ControlId, rect: Rect) -> HitShape {
 
 mod card;
 mod decor;
+mod log;
+mod names;
 
 pub(crate) use card::{RowLines, raised_panel};
 pub(crate) use decor::contains;
+pub(crate) use log::{LogAt, LogPlace, LogRow};
 
 #[cfg(test)]
 pub(crate) mod tests;

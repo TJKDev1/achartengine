@@ -310,7 +310,7 @@ fn scrolling_stays_between_the_top_and_the_end() {
 }
 
 /// A row of `height` pixels that draws one rectangle, so a test sees whether it was drawn.
-fn block(panel: &mut Panel<'_>, height: f32) {
+pub(crate) fn block(panel: &mut Panel<'_>, height: f32) {
     let commands = vec![Command::FillRects {
         color: Paint::Token(ColorToken::Text),
         rects: vec![Rect {
@@ -343,7 +343,7 @@ fn column_of(panel: &mut Panel<'_>, buttons: &[super::ButtonSpec<'_>]) -> f32 {
 
 /// How many of the blocks `screen` draws: the commands past the panel's fill and outline that
 /// fill with `color.text`.
-fn blocks(screen: &Screen) -> usize {
+pub(crate) fn blocks(screen: &Screen) -> usize {
     screen
         .commands
         .iter()

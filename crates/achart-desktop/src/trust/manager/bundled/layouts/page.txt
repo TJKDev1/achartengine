@@ -1,0 +1,21 @@
+shadow Shadow [125.00 65.00 470.00 257.00] radius Pixels(8.0) offset Token(ShadowOffset) blur Token(ShadowBlur)
+triangles Surface(2) 20 [125.00 65.00 470.00 257.00] from (360.00 193.50)
+polyline Divider (125.00 73.00) (125.61 69.94) (127.34 67.34) (129.94 65.61) (133.00 65.00) (587.00 65.00) (590.06 65.61) (592.66 67.34) (594.39 69.94) (595.00 73.00) (595.00 314.00) (594.39 317.06) (592.66 319.66) (590.06 321.39) (587.00 322.00) (133.00 322.00) (129.94 321.39) (127.34 319.66) (125.61 317.06) (125.00 314.00) (125.00 73.00)
+polyline TextMuted (150.50 83.50) (140.50 83.50)
+polyline TextMuted (144.50 79.50) (140.50 83.50) (144.50 87.50)
+text "Plugins" (163.00 87.00) Text Pixels(12.0) Ui Token(Strong)
+polyline TextMuted (569.20 79.20) (577.80 87.80)
+polyline TextMuted (577.80 79.20) (569.20 87.80)
+clip [0.00 0.00 444.00 22.00] by (141.00 113.00)
+  text "Kraken" (0.00 15.00) Text Pixels(16.0) Ui Token(Strong)
+  polyline Border (392.00 11.00) (392.00 2.00) (392.08 1.62) (392.29 1.29) (392.62 1.08) (393.00 1.00) (442.00 1.00) (442.38 1.08) (442.71 1.29) (442.92 1.62) (443.00 2.00) (443.00 20.00) (442.92 20.38) (442.71 20.71) (442.38 20.92) (442.00 21.00) (393.00 21.00) (392.62 20.92) (392.29 20.71) (392.08 20.38) (392.00 20.00) (392.00 11.00)
+  text "Remove" (401.00 14.00) Text Pixels(11.0) Ui Token(Text)
+text "Built in · 0.1.0" (141.00 144.00) TextMuted Pixels(11.0) Ui Token(Text)
+text "Permissions" (141.00 171.00) TextMuted Pixels(11.0) Ui Token(Strong)
+text "Connect to these servers, and no others" (141.00 194.00) Text Pixels(12.0) Ui Token(Text)
+text "api.kraken.com" (151.00 206.00) TextMuted Pixels(11.0) Ui Token(Text)
+text "Keep its own data on this computer" (141.00 224.00) Text Pixels(12.0) Ui Token(Text)
+fill Divider [125.00 101.00 470.00 2.00]
+control 10 [135.00 73.00 22.00 22.00]
+control 2 [563.00 73.00 22.00 22.00]
+control 13 [532.00 113.00 53.00 22.00]

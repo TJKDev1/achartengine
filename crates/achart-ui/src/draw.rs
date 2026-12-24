@@ -22,7 +22,8 @@ use achart_draw::{Command, Font, Length, Paint, Point, Rect, Weight};
 use crate::Key;
 use crate::icon::Icon;
 use crate::layout::{
-    Ctx, FieldPart, Laid, Part, float, menu_separator_height, table_header_rect, text_look, x_at,
+    Ctx, FieldPart, Laid, Part, float, menu_separator_height, table_header_rect, text_font,
+    text_look, x_at,
 };
 use crate::ui::{Hover, MenuAnchor, Open, Popover, Roles, Spot, field_box};
 #[cfg(feature = "row-parts")]
@@ -560,7 +561,7 @@ impl Painter<'_, '_> {
             #[cfg(feature = "decorations")]
             if matches!(
                 text.style,
-                TextStyle::Bullet(_) | TextStyle::Tag | TextStyle::StrongTag
+                TextStyle::Bullet(_) | TextStyle::Tag | TextStyle::StrongTag | TextStyle::DangerTag
             ) {
                 let (left, right, _) = self.ctx.text_padding(text.style);
                 if lines
@@ -616,7 +617,11 @@ impl Painter<'_, '_> {
         for (content, _) in lines {
             let origin = Point::new(rect.x + left, top + ascent);
             let size = self.ctx.length(size);
-            self.push(text_command(content, origin, size, (color, weight)));
+            let mut command = text_command(content, origin, size, (color, weight));
+            if let Command::Text { font, .. } = &mut command {
+                *font = Font::Token(text_font(text.style));
+            }
+            self.push(command);
             top += line;
         }
         #[cfg(feature = "decorations")]
@@ -2002,13 +2007,18 @@ impl Painter<'_, '_> {
             TextStyle::Strong
             | TextStyle::Label
             | TextStyle::Lead
+            | TextStyle::Title
             | TextStyle::StrongTag
             | TextStyle::Bullet(_) => self.look.roles.text,
             #[cfg(feature = "row-parts")]
             TextStyle::GroupLabel => ColorToken::TextMuted,
             #[cfg(feature = "decorations")]
-            TextStyle::Tag | TextStyle::Small | TextStyle::SmallStrong => ColorToken::TextMuted,
+            TextStyle::Tag | TextStyle::Small | TextStyle::SmallStrong | TextStyle::Code => {
+                ColorToken::TextMuted
+            }
             TextStyle::Muted => ColorToken::TextMuted,
+            #[cfg(feature = "decorations")]
+            TextStyle::DangerTag => ColorToken::DownText,
             TextStyle::Warning => ColorToken::DownText,
         }
     }
@@ -2038,14 +2048,17 @@ fn tag_edge(style: TextStyle) -> Option<ColorToken> {
     match style {
         TextStyle::Tag => Some(ColorToken::Border),
         TextStyle::StrongTag => Some(ColorToken::TextMuted),
+        TextStyle::DangerTag => Some(ColorToken::Danger),
         TextStyle::Body
         | TextStyle::Strong
         | TextStyle::Label
         | TextStyle::Lead
+        | TextStyle::Title
         | TextStyle::Bullet(_)
         | TextStyle::Muted
         | TextStyle::Small
         | TextStyle::SmallStrong
+        | TextStyle::Code
         | TextStyle::Heading
         | TextStyle::Warning => None,
         #[cfg(feature = "row-parts")]

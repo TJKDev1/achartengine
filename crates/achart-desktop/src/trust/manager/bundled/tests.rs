@@ -381,7 +381,7 @@ fn the_manager_controls_have_distinct_ids() {
 }
 
 #[test]
-fn a_row_tags_network_access_and_its_name_lists_every_grant() {
+fn a_row_tags_network_access_and_its_page_lists_every_grant() {
     let kraken = BundledRow {
         name: "Kraken".into(),
         granted: vec![
@@ -401,17 +401,9 @@ fn a_row_tags_network_access_and_its_name_lists_every_grant() {
         "only a required row says so"
     );
     let grant = describe(&Permission::Storage).summary;
-    assert!(!shown_before.contains(&grant), "grants start hidden");
-    let _shown = click(&mut manager, details_control(0));
-    assert!(
-        shown(&manager).contains(&grant),
-        "a click on the name lists them"
-    );
-    let _hidden = click(&mut manager, details_control(0));
-    assert!(
-        !shown(&manager).contains(&grant),
-        "a second click hides them"
-    );
+    assert!(!shown_before.contains(&grant), "the row names none");
+    let _opened = click(&mut manager, details_control(0));
+    assert!(shown(&manager).contains(&grant), "its page lists them");
 }
 
 #[test]

@@ -1,0 +1,35 @@
+shadow Shadow [125.00 14.00 470.00 272.00] radius Pixels(8.0) offset Token(ShadowOffset) blur Token(ShadowBlur)
+triangles Surface(2) 20 [125.00 14.00 470.00 272.00] from (360.00 150.00)
+polyline Divider (125.00 22.00) (125.61 18.94) (127.34 16.34) (129.94 14.61) (133.00 14.00) (587.00 14.00) (590.06 14.61) (592.66 16.34) (594.39 18.94) (595.00 22.00) (595.00 278.00) (594.39 281.06) (592.66 283.66) (590.06 285.39) (587.00 286.00) (133.00 286.00) (129.94 285.39) (127.34 283.66) (125.61 281.06) (125.00 278.00) (125.00 22.00)
+clip [127.00 52.00 466.00 201.00] by (0.00 0.00)
+  fill Border [141.00 118.00 7.50 68.00]
+clip [127.00 52.00 466.00 201.00] by (0.00 0.00)
+  fill Warning [141.00 218.00 7.50 80.00]
+polyline TextMuted (150.50 32.50) (140.50 32.50)
+polyline TextMuted (144.50 28.50) (140.50 32.50) (144.50 36.50)
+triangles Color(Color { r: 56, g: 130, b: 246, a: 255 }) 20 [163.00 24.50 17.00 17.00] from (171.50 33.00)
+polyline Border (163.00 28.50) (163.30 26.97) (164.17 25.67) (165.47 24.80) (167.00 24.50) (176.00 24.50) (177.53 24.80) (178.83 25.67) (179.70 26.97) (180.00 28.50) (180.00 37.50) (179.70 39.03) (178.83 40.33) (177.53 41.20) (176.00 41.50) (167.00 41.50) (165.47 41.20) (164.17 40.33) (163.30 39.03) (163.00 37.50) (163.00 28.50)
+text "▲" (169.25 35.25) Color(Color { r: 19, g: 23, b: 34, a: 255 }) Pixels(9.0) Ui Token(Strong)
+text "Plugins" (190.00 36.00) Text Pixels(12.0) Ui Token(Strong)
+polyline TextMuted (569.20 28.20) (577.80 36.80)
+polyline TextMuted (577.80 28.20) (569.20 36.80)
+clip [0.00 0.00 444.00 22.00] by (141.00 62.00)
+  text "Webhook" (0.00 15.00) Text Pixels(16.0) Ui Token(Strong)
+  polyline Border (392.00 11.00) (392.00 2.00) (392.08 1.62) (392.29 1.29) (392.62 1.08) (393.00 1.00) (442.00 1.00) (442.38 1.08) (442.71 1.29) (442.92 1.62) (443.00 2.00) (443.00 20.00) (442.92 20.38) (442.71 20.71) (442.38 20.92) (442.00 21.00) (393.00 21.00) (392.62 20.92) (392.29 20.71) (392.08 20.38) (392.00 20.00) (392.00 11.00)
+  text "Remove" (401.00 14.00) Text Pixels(11.0) Ui Token(Text)
+text "Installed · 0.3.0" (141.00 93.00) TextMuted Pixels(11.0) Ui Token(Text)
+text "test.hook" (141.00 105.00) TextMuted Pixels(11.0) Mono Token(Text)
+clip [0.00 0.00 423.50 48.00] by (161.50 128.00)
+  text "Plugin says" (0.00 9.00) TextMuted Pixels(11.0) Ui Token(Text)
+  text "Sends alerts to a server of yours, one for each that fires" (0.00 27.00) Text Pixels(12.0) Ui Token(Text)
+  text "By Kite Labs" (0.00 45.00) Text Pixels(12.0) Ui Token(Text)
+text "Permissions" (141.00 210.00) TextMuted Pixels(11.0) Ui Token(Strong)
+triangles Accent 20 [527.00 196.00 58.00 22.00] from (556.00 207.00)
+text "Review…" (536.50 210.00) OnAccent Pixels(11.0) Ui Token(Label)
+text "Not reviewed. It asks to:" (161.50 237.00) Text Pixels(12.0) Ui Token(Strong)
+text "More below" (141.00 273.50) TextMuted Pixels(11.0) Ui Token(Text)
+fill Divider [125.00 50.00 470.00 2.00] [125.00 253.00 470.00 2.00]
+control 10 [135.00 22.00 22.00 22.00]
+control 2 [563.00 22.00 22.00 22.00]
+control 13 [532.00 62.00 53.00 22.00]
+control 11 [526.50 196.00 58.50 22.00]

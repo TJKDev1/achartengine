@@ -1,48 +1,51 @@
-shadow Shadow [125.00 65.00 470.00 321.00] radius Pixels(8.0) offset Token(ShadowOffset) blur Token(ShadowBlur)
-triangles Surface(2) 20 [125.00 65.00 470.00 321.00] from (360.00 225.50)
-polyline Divider (125.00 73.00) (125.61 69.94) (127.34 67.34) (129.94 65.61) (133.00 65.00) (587.00 65.00) (590.06 65.61) (592.66 67.34) (594.39 69.94) (595.00 73.00) (595.00 378.00) (594.39 381.06) (592.66 383.66) (590.06 385.39) (587.00 386.00) (133.00 386.00) (129.94 385.39) (127.34 383.66) (125.61 381.06) (125.00 378.00) (125.00 73.00)
-text "Plugins" (141.00 87.00) Text Pixels(12.0) Token(Strong)
-text "Install…" (499.00 87.00) TextMuted Pixels(11.0) Token(Text)
+shadow Shadow [125.00 65.00 470.00 165.00] radius Pixels(8.0) offset Token(ShadowOffset) blur Token(ShadowBlur)
+triangles Surface(2) 20 [125.00 65.00 470.00 165.00] from (360.00 147.50)
+polyline Divider (125.00 73.00) (125.61 69.94) (127.34 67.34) (129.94 65.61) (133.00 65.00) (587.00 65.00) (590.06 65.61) (592.66 67.34) (594.39 69.94) (595.00 73.00) (595.00 222.00) (594.39 225.06) (592.66 227.66) (590.06 229.39) (587.00 230.00) (133.00 230.00) (129.94 229.39) (127.34 227.66) (125.61 225.06) (125.00 222.00) (125.00 73.00)
+text "Plugins" (141.00 87.00) Text Pixels(12.0) Ui Token(Strong)
+text "Install…" (499.00 87.00) TextMuted Pixels(11.0) Ui Token(Text)
 polyline TextMuted (569.20 79.20) (577.80 87.80)
 polyline TextMuted (577.80 79.20) (569.20 87.80)
-text "test.plain" (141.00 121.50) Text Pixels(12.0) Token(Label)
-text "1.0.0" (211.00 121.50) TextMuted Pixels(11.0) Token(Text)
-polyline Border (404.00 118.50) (404.00 109.50) (404.08 109.12) (404.29 108.79) (404.62 108.58) (405.00 108.50) (520.00 108.50) (520.38 108.58) (520.71 108.79) (520.92 109.12) (521.00 109.50) (521.00 127.50) (520.92 127.88) (520.71 128.21) (520.38 128.42) (520.00 128.50) (405.00 128.50) (404.62 128.42) (404.29 128.21) (404.08 127.88) (404.00 127.50) (404.00 118.50)
-text "Review permissions" (413.00 121.50) Text Pixels(11.0) Token(Text)
-text "Remove" (542.00 121.50) TextMuted Pixels(11.0) Token(Text)
-text "No permissions" (141.00 143.00) TextMuted Pixels(11.0) Token(Text)
-text "test.feed" (141.00 170.50) Text Pixels(12.0) Token(Label)
-text "1.1.0 · paper only" (205.00 170.50) TextMuted Pixels(11.0) Token(Text)
-polyline Border (404.00 167.50) (404.00 158.50) (404.08 158.12) (404.29 157.79) (404.62 157.58) (405.00 157.50) (520.00 157.50) (520.38 157.58) (520.71 157.79) (520.92 158.12) (521.00 158.50) (521.00 176.50) (520.92 176.88) (520.71 177.21) (520.38 177.42) (520.00 177.50) (405.00 177.50) (404.62 177.42) (404.29 177.21) (404.08 176.88) (404.00 176.50) (404.00 167.50)
-text "Review permissions" (413.00 170.50) Text Pixels(11.0) Token(Text)
-text "Remove" (542.00 170.50) TextMuted Pixels(11.0) Token(Text)
-text "Keep its own data on this computer" (141.00 192.00) TextMuted Pixels(11.0) Token(Text)
-text "Send paper orders" (141.00 204.00) TextMuted Pixels(11.0) Token(Text)
-text "Asks for more since you approved it. Review it to decide:" (141.00 216.00) DownText Pixels(12.0) Token(Text)
-text "Connect to these servers, and no others" (141.00 228.00) TextMuted Pixels(11.0) Token(Text)
-text "Send live orders that trade with real money" (141.00 240.00) TextMuted Pixels(11.0) Token(Text)
-text "test.trader" (141.00 267.50) Text Pixels(12.0) Token(Label)
-text "2.0.0 · paper only" (217.00 267.50) TextMuted Pixels(11.0) Token(Text)
-polyline Border (404.00 264.50) (404.00 255.50) (404.08 255.12) (404.29 254.79) (404.62 254.58) (405.00 254.50) (520.00 254.50) (520.38 254.58) (520.71 254.79) (520.92 255.12) (521.00 255.50) (521.00 273.50) (520.92 273.88) (520.71 274.21) (520.38 274.42) (520.00 274.50) (405.00 274.50) (404.62 274.42) (404.29 274.21) (404.08 273.88) (404.00 273.50) (404.00 264.50)
-text "Review permissions" (413.00 267.50) Text Pixels(11.0) Token(Text)
-text "Remove" (542.00 267.50) TextMuted Pixels(11.0) Token(Text)
-text "Send paper orders" (141.00 289.00) TextMuted Pixels(11.0) Token(Text)
-text "test.broken" (141.00 316.50) Text Pixels(12.0) Token(Label)
-text "" (217.00 316.50) TextMuted Pixels(11.0) Token(Text)
-text "Remove" (542.00 316.50) TextMuted Pixels(11.0) Token(Text)
-text "Doesn't load: no plugin `test.broken` is installed" (141.00 338.00) DownText Pixels(12.0) Token(Text)
-text "4 installed" (141.00 373.50) TextMuted Pixels(11.0) Token(Text)
-fill Divider [125.00 101.00 470.00 2.00] [125.00 353.00 470.00 2.00]
+clip [0.00 0.00 444.00 22.00] by (141.00 103.00)
+  text "test.plain" (0.00 14.00) Text Pixels(12.0) Ui Token(Label)
+  text "Remove" (369.00 14.00) TextMuted Pixels(11.0) Ui Token(Text)
+  polyline TextMuted (430.50 6.50) (434.50 10.50) (430.50 14.50)
+clip [0.00 0.00 444.00 22.00] by (141.00 125.00)
+  text "test.feed" (0.00 14.00) Text Pixels(12.0) Ui Token(Label)
+  text "Asks for more" (208.50 14.00) Text Pixels(9.0) Ui Token(Text)
+  polyline TextMuted (201.00 11.00) (201.00 11.00) (201.53 8.32) (203.05 6.05) (205.32 4.53) (208.00 4.00) (268.00 4.00) (270.68 4.53) (272.95 6.05) (274.47 8.32) (275.00 11.00) (275.00 11.00) (274.47 13.68) (272.95 15.95) (270.68 17.47) (268.00 18.00) (208.00 18.00) (205.32 17.47) (203.05 15.95) (201.53 13.68) (201.00 11.00) (201.00 11.00)
+  text "Paper only" (295.00 14.00) TextMuted Pixels(9.0) Ui Token(Text)
+  polyline Border (287.00 11.00) (287.00 11.00) (287.53 8.32) (289.05 6.05) (291.32 4.53) (294.00 4.00) (341.00 4.00) (343.68 4.53) (345.95 6.05) (347.47 8.32) (348.00 11.00) (348.00 11.00) (347.47 13.68) (345.95 15.95) (343.68 17.47) (341.00 18.00) (294.00 18.00) (291.32 17.47) (289.05 15.95) (287.53 13.68) (287.00 11.00) (287.00 11.00)
+  text "Remove" (369.00 14.00) TextMuted Pixels(11.0) Ui Token(Text)
+  polyline TextMuted (430.50 6.50) (434.50 10.50) (430.50 14.50)
+clip [0.00 0.00 444.00 22.00] by (141.00 147.00)
+  text "test.trader" (0.00 14.00) Text Pixels(12.0) Ui Token(Label)
+  text "Paper only" (295.00 14.00) TextMuted Pixels(9.0) Ui Token(Text)
+  polyline Border (287.00 11.00) (287.00 11.00) (287.53 8.32) (289.05 6.05) (291.32 4.53) (294.00 4.00) (341.00 4.00) (343.68 4.53) (345.95 6.05) (347.47 8.32) (348.00 11.00) (348.00 11.00) (347.47 13.68) (345.95 15.95) (343.68 17.47) (341.00 18.00) (294.00 18.00) (291.32 17.47) (289.05 15.95) (287.53 13.68) (287.00 11.00) (287.00 11.00)
+  text "Remove" (369.00 14.00) TextMuted Pixels(11.0) Ui Token(Text)
+  polyline TextMuted (430.50 6.50) (434.50 10.50) (430.50 14.50)
+clip [0.00 0.00 444.00 22.00] by (141.00 169.00)
+  text "test.broken" (0.00 14.00) Text Pixels(12.0) Ui Token(Label)
+  text "Doesn't load" (286.00 14.00) Text Pixels(9.0) Ui Token(Text)
+  polyline TextMuted (278.00 11.00) (278.00 11.00) (278.53 8.32) (280.05 6.05) (282.32 4.53) (285.00 4.00) (341.00 4.00) (343.68 4.53) (345.95 6.05) (347.47 8.32) (348.00 11.00) (348.00 11.00) (347.47 13.68) (345.95 15.95) (343.68 17.47) (341.00 18.00) (285.00 18.00) (282.32 17.47) (280.05 15.95) (278.53 13.68) (278.00 11.00) (278.00 11.00)
+  text "Remove" (369.00 14.00) TextMuted Pixels(11.0) Ui Token(Text)
+  polyline TextMuted (430.50 6.50) (434.50 10.50) (430.50 14.50)
+text "4 installed" (141.00 217.50) TextMuted Pixels(11.0) Ui Token(Text)
+fill Divider [125.00 101.00 470.00 2.00] [125.00 197.00 470.00 2.00]
 control 8 [489.00 73.00 64.00 22.00]
 control 2 [563.00 73.00 22.00 22.00]
-control 100 [403.00 107.50 119.00 22.00]
-control 101 [532.00 107.50 53.00 22.00]
-control 102 [403.00 156.50 119.00 22.00]
-control 103 [532.00 156.50 53.00 22.00]
-control 104 [403.00 253.50 119.00 22.00]
-control 105 [532.00 253.50 53.00 22.00]
-control 107 [532.00 302.50 53.00 22.00]
-item 101 [125.00 103.00 470.00 47.50]
-item 103 [125.00 152.00 470.00 95.50]
-item 105 [125.00 249.00 470.00 47.50]
-item 107 [125.00 298.00 470.00 47.50]
+control 100 [141.00 103.00 60.00 22.00]
+control 101 [500.00 103.00 53.00 22.00]
+control 100 [563.00 103.00 22.00 22.00]
+control 102 [141.00 125.00 54.00 22.00]
+control 103 [500.00 125.00 53.00 22.00]
+control 102 [563.00 125.00 22.00 22.00]
+control 104 [141.00 147.00 66.00 22.00]
+control 105 [500.00 147.00 53.00 22.00]
+control 104 [563.00 147.00 22.00 22.00]
+control 106 [141.00 169.00 66.00 22.00]
+control 107 [500.00 169.00 53.00 22.00]
+control 106 [563.00 169.00 22.00 22.00]
+item 101 [125.00 103.00 470.00 26.50]
+item 103 [125.00 120.50 470.00 31.00]
+item 105 [125.00 142.50 470.00 31.00]
+item 107 [125.00 164.50 470.00 31.00]

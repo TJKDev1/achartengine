@@ -665,6 +665,27 @@ fn a_logs_debug_text_says_whether_it_has_a_clock() {
     assert!(alloc::format!("{logs:?}").contains("AppClock(true)"));
 }
 
+#[test]
+fn a_plugins_lines_have_numbers_that_rise_and_the_newest_ones_changes_with_each() {
+    let logs = Logs::new();
+    assert_eq!(logs.newest_plugin_line("ind.a"), None);
+    let (a, b) = (logs.written_by("ind.a"), logs.written_by("ind.b"));
+    a.write_plugin_text(LogLevel::Info, "one");
+    b.write_plugin_text(LogLevel::Info, "other");
+    a.write(LogLevel::Error, "two");
+    let numbers = || {
+        let lines = logs.numbered_plugin_lines("ind.a").into_iter();
+        lines.map(|line| line.number).collect::<Vec<_>>()
+    };
+    assert_eq!(numbers(), [1, 3]);
+    assert_eq!(logs.newest_plugin_line("ind.a"), Some(3), "the host's");
+    assert_eq!(logs.newest_plugin_line("ind.b"), Some(2));
+    a.write_plugin_text(LogLevel::Info, "three");
+    assert_eq!(logs.newest_plugin_line("ind.a"), Some(4), "the plugin's");
+    logs.forget_plugin("ind.a");
+    assert_eq!(logs.newest_plugin_line("ind.a"), None);
+}
+
 /// The messages [`Logs::plugin_lines`] keeps of `plugin`.
 fn kept(logs: &Logs, plugin: &str) -> Vec<alloc::string::String> {
     let lines = logs.plugin_lines(plugin);

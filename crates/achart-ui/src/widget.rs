@@ -143,6 +143,10 @@ pub enum TextStyle {
     /// primary field.
     #[cfg(feature = "decorations")]
     Lead,
+    /// The name of what a page is about, in `color.text`, `size.text-xl` and `weight.strong`,
+    /// without a heading's rule.
+    #[cfg(feature = "decorations")]
+    Title,
     /// Muted text at `size.text-xs` in a thin outline, its corners `radius.large`. Rows and grids
     /// keep it on one line. Its baseline is that of body text beside it.
     #[cfg(feature = "decorations")]
@@ -150,12 +154,19 @@ pub enum TextStyle {
     /// A [`Tag`](Self::Tag) that stands out: `color.text`, outlined in `color.text-muted`.
     #[cfg(feature = "decorations")]
     StrongTag,
+    /// A [`Tag`](Self::Tag) for something that went wrong: `color.down-text`, outlined in
+    /// `color.danger`.
+    #[cfg(feature = "decorations")]
+    DangerTag,
     /// Muted text at `size.text-sm`, whose baseline is that of body text beside it.
     #[cfg(feature = "decorations")]
     Small,
     /// [`Small`](Self::Small) text in `weight.strong`, such as a section's title.
     #[cfg(feature = "decorations")]
     SmallStrong,
+    /// [`Small`](Self::Small) text in `font.mono`, such as an id or a line of a log.
+    #[cfg(feature = "decorations")]
+    Code,
     /// Body text with a dot in the given colour beside its first line: round, or square in a
     /// theme whose `radius.large` is 0.
     #[cfg(feature = "decorations")]

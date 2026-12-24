@@ -1,6 +1,6 @@
 use achart_host::manifest::{Orders, Permission};
 
-use super::{PermissionText, describe, describe_host, split_port};
+use super::{PermissionText, describe, describe_briefly, describe_host, split_port};
 
 fn strs(items: &[&str]) -> Vec<String> {
     items.iter().map(|&item| item.into()).collect()
@@ -118,4 +118,42 @@ fn each_permission_has_its_own_words() {
         strs(&["Listens to: b"]),
         "no topics to send on"
     );
+}
+
+#[test]
+fn a_page_names_what_a_permission_covers_and_explains_nothing() {
+    let net = Permission::Net(strs(&[
+        "a.com",
+        "ws.a.com:8443",
+        "127.0.0.1:9000",
+        "localhost",
+    ]));
+    let keys = Permission::Secrets(strs(&["exchange.key", "exchange.secret"]));
+    let bus = Permission::Bus {
+        publish: strs(&["ticks"]),
+        subscribe: Vec::new(),
+    };
+    let cases: [(Permission, &[&str]); 8] = [
+        (
+            net,
+            &[
+                "a.com",
+                "ws.a.com:8443",
+                "127.0.0.1:9000 (this computer)",
+                "localhost (this computer)",
+            ],
+        ),
+        (keys, &["Key: exchange.key", "Key: exchange.secret"]),
+        (bus, &["Sends on: ticks"]),
+        (Permission::Storage, &[]),
+        (Permission::Orders(Orders::Live), &[]),
+        (Permission::ReadGraph, &[]),
+        (Permission::FilesPick, &[]),
+        (Permission::UserHosts, &[]),
+    ];
+    for (permission, details) in cases {
+        let brief = describe_briefly(&permission);
+        assert_eq!(brief.details, details, "{permission:?}");
+        assert_eq!(brief.summary, describe(&permission).summary);
+    }
 }

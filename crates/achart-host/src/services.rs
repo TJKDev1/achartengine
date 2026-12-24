@@ -1953,8 +1953,9 @@ pub struct LogSource {
     pub node: Option<NodeId>,
 }
 
-/// A line of a log's history, with its number: 1 for the first line written after
-/// [`Logs::keep_history`], one more for each line after it.
+/// A line of a log with its number. In a log's history that is 1 for the first line written after
+/// [`Logs::keep_history`] and one more for each line after it. In a plugin's lines
+/// ([`Logs::numbered_plugin_lines`]) it only rises from each line to the next.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NumberedLine {
     /// The line's number.
@@ -2167,6 +2168,24 @@ impl Logs {
     /// other readers take stays here.
     #[must_use]
     pub fn plugin_lines(&self, plugin: &str) -> Vec<LogLine> {
+        let lines = self.numbered_plugin_lines(plugin).into_iter();
+        lines.map(|line| line.line).collect()
+    }
+
+    /// The number of the newest of [`numbered_plugin_lines`](Self::numbered_plugin_lines), or
+    /// `None` if there are none. While it stays the same, so do the lines.
+    #[must_use]
+    pub fn newest_plugin_line(&self, plugin: &str) -> Option<u64> {
+        let book = self.book.borrow();
+        let lines = book.plugins.get(plugin)?;
+        let newest = |line: Option<&NumberedLine>| line.map(|line| line.number);
+        newest(lines.from_plugin.kept.back()).max(newest(lines.from_host.kept.back()))
+    }
+
+    /// [`plugin_lines`](Self::plugin_lines) with each line's number, by which a reader finds a line
+    /// again after older ones were dropped.
+    #[must_use]
+    pub fn numbered_plugin_lines(&self, plugin: &str) -> Vec<NumberedLine> {
         let book = self.book.borrow();
         let Some(lines) = book.plugins.get(plugin) else {
             return Vec::new();
@@ -2178,7 +2197,7 @@ impl Logs {
             .chain(&lines.from_host.kept)
             .collect();
         kept.sort_unstable_by_key(|line| line.number);
-        kept.into_iter().map(|line| line.line.clone()).collect()
+        kept.into_iter().cloned().collect()
     }
 
     /// Forgets the lines [`plugin_lines`](Self::plugin_lines) keeps of `plugin` and its
