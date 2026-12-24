@@ -394,7 +394,7 @@ pub(crate) const CASES: &[&[Case]] = &[
     CHANGES,
     OTHER_KINDS,
     LIFETIMES,
-    OVER,
+    AFTER_THEIR_TIME,
     PARTNERS,
     SIZES,
     CANCELS,
@@ -1864,7 +1864,7 @@ const ONE_BAR_STOP: Step = Step {
 };
 
 /// Rows for closing orders whose time was over by the time the row came.
-const OVER: &[Case] = &[
+const AFTER_THEIR_TIME: &[Case] = &[
     case_at_close(
         "a stop for one bar is moved at each close until it fills",
         &[

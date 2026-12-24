@@ -9,9 +9,9 @@ impl Book {
     /// Puts the order that `new` asks for in the place of the one called `old`, for what hasn't
     /// filled at or after the time of `new`.
     ///
-    /// If that one has ended or `new` doesn't fit, it refuses `new` and leaves the old one alone, so
-    /// that no stop is lost. Only an opening order ends too if nothing is left to fill, since the
-    /// user wants no more than has filled.
+    /// If that one has ended or `new` doesn't fit, it refuses `new` and leaves the old one alone,
+    /// so that no stop is lost. Only an opening order ends too if nothing is left to fill, since
+    /// the user wants no more than has filled.
     pub(super) fn replace(
         &mut self,
         name: OrderName,

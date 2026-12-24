@@ -88,8 +88,8 @@ enum Undo {
     PutWorking { seq: usize, order: WorkingOrder },
 }
 
-/// A trade that filled an order or a part of it, or a part that a stop or a target grew by. A row that
-/// replaces an order counts those since its own time.
+/// A trade that filled an order or a part of it, or a part that a stop or a target grew by. A row
+/// that replaces an order counts those since its own time.
 #[derive(Clone, Copy, Debug)]
 struct Part {
     /// The first order in the row of replacements that the order is in.

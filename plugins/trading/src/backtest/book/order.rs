@@ -41,8 +41,8 @@ pub(crate) enum Instruction {
     Replace { old: OrderName, new: OrderRequest },
     /// Cancel the order with this name, if it rests.
     Cancel(OrderName),
-    /// Refuse `order`, since a number of it is missing, none or not finite. Its row was to put it in
-    /// the place of the one called `replaces`, if it names one.
+    /// Refuse `order`, since a number of it is missing, none or not finite. Its row was to put it
+    /// in the place of the one called `replaces`, if it names one.
     Refuse {
         order: Asked,
         replaces: Option<OrderName>,
@@ -194,8 +194,8 @@ pub(crate) struct WorkingOrder {
     pub(crate) roots: Roots,
     /// Whether the price has reached the stop, which makes a stop-limit order a limit order.
     pub(crate) stop_reached: bool,
-    /// Whether the book made it, as the stop or the target of another order. No row asked for it, so
-    /// none refuses it.
+    /// Whether the book made it, as the stop or the target of another order. No row asked for it,
+    /// so none refuses it.
     pub(crate) is_made: bool,
     pub(crate) told: Told,
 }

@@ -84,7 +84,8 @@ struct Filled {
     group: usize,
     time: i64,
     quantity: i64,
-    /// What the orders of its group would have closed before, if it was a closing order that filled.
+    /// What the orders of its group would have closed before, if it was a closing order that
+    /// filled.
     claimed: Option<i64>,
 }
 
