@@ -778,6 +778,27 @@ const INVALID_DISPLAY_NAMES: &[(&str, &str)] = &[
     ("Kraken\u{e0000}", "Unicode tag U+E0000"),
     ("Kraken\u{e0001}\u{e0041}", "Unicode language tag"),
     ("Kraken\u{e007f}", "Unicode cancel tag"),
+    ("\u{3164}", "Hangul filler"),
+    ("\u{115f}", "Hangul choseong filler"),
+    ("Kraken\u{1160}", "Hangul jungseong filler"),
+    ("\u{ffa0}", "halfwidth Hangul filler"),
+    ("Kraken\u{17b4}Pro", "Khmer inherent vowel"),
+    ("Kraken\u{180e}Pro", "Mongolian vowel separator"),
+    ("Kraken\u{34f}Pro", "combining grapheme joiner"),
+    ("Kraken\u{206a}Pro", "inhibit symmetric swapping"),
+    ("Kraken\u{206f}Pro", "nominal digit shapes"),
+    ("Kraken\u{fff0}Pro", "unassigned default ignorable"),
+    ("Kraken\u{fff9}Pro", "interlinear annotation anchor"),
+    ("Kraken\u{fffb}Pro", "interlinear annotation terminator"),
+    ("Kraken\u{1bca0}Pro", "shorthand format control"),
+    ("Kraken\u{1d173}Pro", "musical beam control"),
+    ("\u{1d159}", "musical null notehead"),
+    ("\u{2800}", "empty Braille pattern"),
+    ("A\u{e0080}B", "unassigned default ignorable U+E0080"),
+    ("Kraken\u{e01f0}", "after the last variation selector"),
+    ("\u{e0100}", "solo VS17"),
+    ("Kraken \u{e01ef}", "VS256 after space"),
+    ("\u{180b}", "solo Mongolian variation selector"),
     ("\u{200c}", "solo ZWNJ"),
     ("\u{200d}", "solo ZWJ"),
     ("\u{fe00}", "solo VS1"),
@@ -848,7 +869,8 @@ fn valid_name_accepts_short_unicode_names() {
         "A\u{200d}B",
         "👨‍💻",
         "❤\u{fe0f}\u{200d}🔥",
-        "A\u{e0080}B",
+        "葛\u{e0100}城",
+        "ᠠ\u{180b}ᠠ",
         &max_ascii,
         &max_utf8,
     ] {
@@ -857,23 +879,48 @@ fn valid_name_accepts_short_unicode_names() {
     assert!(!valid_name(&over_utf8), "65-byte UTF-8 name is too long");
 }
 
+/// Unicode's `Default_Ignorable_Code_Point` (DerivedCoreProperties.txt).
+fn is_default_ignorable(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{00ad}'
+            | '\u{034f}'
+            | '\u{061c}'
+            | '\u{115f}'..='\u{1160}'
+            | '\u{17b4}'..='\u{17b5}'
+            | '\u{180b}'..='\u{180f}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{3164}'
+            | '\u{fe00}'..='\u{fe0f}'
+            | '\u{feff}'
+            | '\u{ffa0}'
+            | '\u{fff0}'..='\u{fff8}'
+            | '\u{1bca0}'..='\u{1bca3}'
+            | '\u{1d173}'..='\u{1d17a}'
+            | '\u{e0000}'..='\u{e0fff}'
+    )
+}
+
 fn is_forbidden_display_char(ch: char) -> bool {
+    let separator = matches!(ch, '\u{2028}' | '\u{2029}');
+    let blank = matches!(ch, '\u{fff9}'..='\u{fffb}' | '\u{2800}' | '\u{1d159}');
     ch.is_control()
-        || matches!(
-            ch,
-            '\u{00ad}'
-                | '\u{061c}'
-                | '\u{200b}'
-                | '\u{200e}'..='\u{200f}'
-                | '\u{2028}'..='\u{202e}'
-                | '\u{2060}'..='\u{2069}'
-                | '\u{feff}'
-                | '\u{e0000}'..='\u{e007f}'
-        )
+        || separator
+        || blank
+        || (is_default_ignorable(ch) && !is_joiner_or_variation_selector(ch))
 }
 
 fn is_joiner_or_variation_selector(ch: char) -> bool {
-    matches!(ch, '\u{200c}'..='\u{200d}' | '\u{fe00}'..='\u{fe0f}')
+    matches!(
+        ch,
+        '\u{200c}'..='\u{200d}'
+            | '\u{180b}'..='\u{180d}'
+            | '\u{180f}'
+            | '\u{fe00}'..='\u{fe0f}'
+            | '\u{e0100}'..='\u{e01ef}'
+    )
 }
 
 #[test]

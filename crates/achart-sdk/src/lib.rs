@@ -498,12 +498,12 @@ macro_rules! __given {
 /// `id` is the plugin's id, 1 to 64 bytes of `a-z`, `0-9`, `.`, `-` and `_`, such as
 /// `"achart.sma"`. `name = "..."`, which may be left out and goes right after `id`, is the short
 /// display name an app shows for the plugin, 1 to 64 UTF-8 bytes with no leading or trailing
-/// whitespace, control or invisible format characters, or bare joiners or variation selectors
+/// whitespace, control or invisible characters, or bare joiners or variation selectors
 /// ([`achart_abi::manifest::valid_name`]); without it the host falls back to `id`.
 ///
 /// `author = "..."` and `summary = "..."` may follow the name, in this order. They say who made
 /// the plugin, in up to 64 bytes, and what it does in one line of up to 120, and take the same
-/// characters as `name`. The app shows both to the user as the plugin's own claims.
+/// characters as `name`. An app that shows them says they are the plugin's own claims.
 ///
 /// `permissions`, which may be left out, lists the [`Permission`]s the plugin asks for, each kind
 /// once:
@@ -538,10 +538,8 @@ macro_rules! __given {
 ///
 /// The macro writes the manifest, with the version from the crate's `Cargo.toml`, into the
 /// module's `achart.manifest` section, where the host reads it before running the plugin
-/// (ADR 0012). An id outside that format, a display name that fails
-/// [`achart_abi::manifest::valid_name`] (empty, longer than 64 bytes, leading or trailing
-/// whitespace, control or invisible format characters, or bare joiners or variation selectors),
-/// or a kind of permission listed twice, doesn't compile:
+/// (ADR 0012). An id outside that format, a `name`, `author` or `summary` that breaks the rules
+/// above, or a kind of permission listed twice, doesn't compile:
 ///
 /// ```compile_fail
 /// # use achart_sdk::Settings;
@@ -634,7 +632,7 @@ macro_rules! __given {
 /// # fn quotes(_: &Settings) -> Result<Recomputed<Quotes>, String> {
 /// #     Ok(Recomputed::new(Quotes))
 /// # }
-/// achart_sdk::compute_plugin!(quotes, id = "example.quotes", summary = "Two\nlines");
+/// achart_sdk::compute_plugin!(quotes, id = "example.quotes", name = " Quotes");
 /// ```
 ///
 /// ```compile_fail
@@ -652,7 +650,7 @@ macro_rules! __given {
 /// # fn quotes(_: &Settings) -> Result<Recomputed<Quotes>, String> {
 /// #     Ok(Recomputed::new(Quotes))
 /// # }
-/// achart_sdk::compute_plugin!(quotes, id = "example.quotes", name = " Quotes");
+/// achart_sdk::compute_plugin!(quotes, id = "example.quotes", summary = "Two\nlines");
 /// ```
 ///
 /// `settings = SETTINGS` is optional and goes after `id` (and `name`, `author` and `summary`, if
@@ -1641,6 +1639,8 @@ macro_rules! compute_plugin {
 ///     notify,
 ///     id = "example.notify",
 ///     name = "Notify",
+///     author = "Example Labs",
+///     summary = "Sends alerts to a webhook",
 ///     permissions = [
 ///         achart_sdk::Permission::UserHosts,
 ///         achart_sdk::Permission::Bus { publish: &["alert"], subscribe: &[] },
@@ -1978,10 +1978,10 @@ macro_rules! tool_plugin {
 /// ```
 ///
 /// `id` and the optional `name`, `author` and `summary` follow the rules of [`compute_plugin!`],
-/// and `settings` is the schema [`Series::settings`](achart_series::Series::settings) returns, which the macro writes
-/// into the module's `achart.settings` section as [`compute_plugin!`] does. A series takes no
-/// services or permissions, and the host refuses every host call it makes, so the rows it reads
-/// stay in the app (ADR 0065).
+/// and `settings` is the schema [`Series::settings`](achart_series::Series::settings) returns,
+/// which the macro writes into the module's `achart.settings` section as [`compute_plugin!`]
+/// does. A series takes no services or permissions, and the host refuses every host call it
+/// makes, so the rows it reads stay in the app (ADR 0065).
 ///
 /// ```
 /// # use achart_sdk::core::Dataset;
@@ -2002,6 +2002,8 @@ macro_rules! tool_plugin {
 ///     Nothing,
 ///     id = "example.nothing",
 ///     name = "Nothing",
+///     author = "Example Labs",
+///     summary = "Draws nothing",
 ///     settings = Nothing::SETTINGS,
 /// );
 /// ```
@@ -2232,6 +2234,8 @@ macro_rules! series_plugin {
 ///     empty,
 ///     id = "example.empty",
 ///     name = "Empty Panel",
+///     author = "Example Labs",
+///     summary = "A panel with nothing in it",
 ///     settings = SETTINGS,
 ///     permissions = [achart_sdk::Permission::Net(&["api.example.com"])],
 /// );
@@ -2351,8 +2355,8 @@ macro_rules! panel_plugin {
 /// ```
 ///
 /// `id` and the optional `name`, `author` and `summary` follow the rules of [`compute_plugin!`].
-/// `commands = COMMANDS`, which may be left out, declares the shell's own commands as [`compute_plugin!`]'s does; the
-/// host sends the shell a Command when the user runs one.
+/// `commands = COMMANDS`, which may be left out, declares the shell's own commands as
+/// [`compute_plugin!`]'s does; the host sends the shell a Command when the user runs one.
 ///
 /// ```
 /// # use achart_sdk::draw::text::Measure;
@@ -2393,6 +2397,8 @@ macro_rules! panel_plugin {
 ///     fill,
 ///     id = "example.fill",
 ///     name = "Fill Shell",
+///     author = "Example Labs",
+///     summary = "One chart that fills the window",
 ///     permissions = [achart_sdk::Permission::Storage],
 /// );
 /// ```
