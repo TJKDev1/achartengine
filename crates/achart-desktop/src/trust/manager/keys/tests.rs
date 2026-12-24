@@ -334,6 +334,26 @@ fn the_list_scrolls_no_further_than_the_marked_row_needs() {
 }
 
 #[test]
+fn only_the_right_arrow_on_a_name_opens_a_page_besides_enter_and_space() {
+    let mut manager = manager();
+    let _name = press(&mut manager, NamedKey::ArrowDown);
+    let letter = Key::Character("x".into());
+    let typed = KeyEvent {
+        key: letter.clone(),
+        unmodified: letter,
+        ..event(NamedKey::Enter)
+    };
+    let response = send_at(&mut manager, typed, later());
+    assert_eq!(response, ManagerResponse::default(), "a letter");
+    assert!(manager.page.is_none());
+
+    let _remove = press(&mut manager, NamedKey::Tab);
+    let response = press(&mut manager, NamedKey::ArrowRight);
+    assert_eq!(response, ManagerResponse::default(), "on Remove");
+    assert_eq!(manager.confirming, None);
+}
+
+#[test]
 fn a_second_quick_enter_answers_no_question() {
     let mut manager = manager();
     let _name = press(&mut manager, NamedKey::ArrowDown);
