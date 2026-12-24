@@ -391,7 +391,7 @@ impl Host {
             drawings: tools::Drawings::default(),
             active_tool: None,
             stepped_at: None,
-            hand_orders: HandOrders::new(Rc::new(wall_clock_nanos)),
+            hand_orders: HandOrders::new(Rc::new(wall_clock_nanos), monotonic_clock()),
             panel_requests: PanelRequests::default(),
             presses: Presses::new(monotonic_clock()),
             // The font is built into the renderer, so it doesn't fail to load in practice.
@@ -869,7 +869,7 @@ impl Host {
             drawings: tools::Drawings::default(),
             active_tool: None,
             stepped_at: None,
-            hand_orders: HandOrders::new(Rc::new(wall_clock_nanos)),
+            hand_orders: HandOrders::new(Rc::new(wall_clock_nanos), monotonic_clock()),
             panel_requests: PanelRequests::default(),
             presses: Presses::new(monotonic_clock()),
             measurer: None,

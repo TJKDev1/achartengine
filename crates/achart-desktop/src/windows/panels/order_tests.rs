@@ -175,6 +175,19 @@ impl Trade {
         self.forget_heard();
     }
 
+    /// The user moves `stop` to `price` in the app's own code.
+    fn app_moves(&mut self, stop: OrderName, price: f64) -> HandOrderRequest {
+        let with = NewOrder {
+            stop: Some(price),
+            closes: true,
+            until: Some(NewOrder::UNTIL_CANCELLED),
+            ..NewOrder::market(-1.0)
+        };
+        let moved = HandOrder::Replace { order: stop, with };
+        let host = &mut self.desk.app.host;
+        host.order_by_hand(self.broker, moved).unwrap()
+    }
+
     /// The name of the order that rests longest.
     fn stop(&self) -> OrderName {
         let rows = self.desk.app.host.graph().output(self.broker.output(2));
@@ -405,10 +418,14 @@ fn a_panel_connects_only_with_the_permission_and_to_a_broker_on_paper() {
 
     // The user takes the permission away while an order waits and a key is held.
     trade.connect().unwrap();
+    trade.forget_heard();
     trade.key("b");
     trade.send(&enter(KeyState::Pressed));
+    assert!(trade.news().ends_with("taken; taken"), "both wait");
     trade.desk.app.host.set_approval(TICKET, &[]).unwrap();
+    trade.focus();
     trade.send(&enter(KeyState::Released));
+    assert_eq!(trade.refusal(), Some(OrderRefusal::NoPermission));
     assert_eq!(trade.connect(), Err(PanelConnectError::NoPermission));
     assert_eq!(trade.take(), []);
     trade.is_refused(OrderRefusal::NoPermission);
@@ -499,6 +516,9 @@ fn an_order_a_panel_writes_on_an_output_never_counts_as_the_users() {
     // The host took the tags that only its own node may have, and left it the other.
     assert!(tags.iter().any(|tag| tag == "orders"), "{tags:?}");
     assert!(!tags.iter().any(|tag| tag.contains("by-hand")), "{tags:?}");
+    let declared = "declares orders orders-live orders-by-hand orders-by-hand-live";
+    assert_eq!(trade.heard(), declared);
+    let graph = trade.desk.app.host.graph_mut();
     // Neither in place of the host's node nor beside it.
     assert!(graph.connect(output, hand).is_err());
     graph.disconnect(hand).unwrap();
@@ -1091,7 +1111,18 @@ fn a_question_about_a_stop_ends_with_the_connection() {
 #[test]
 fn a_question_is_over_once_the_stop_has_changed_or_ended() {
     type Change = fn(&mut Trade);
-    let changes: [(&str, &str, Change); 2] = [
+    let changes: [(&str, &str, Change); 4] = [
+        // The user moves it in the app, and that still waits for the broker.
+        ("moved", "paper", |trade| {
+            let stop = trade.stop();
+            trade.app_moves(stop, 60.0);
+        }),
+        // It protects nothing any more, though the broker lists it as before.
+        ("turned", "paper", |trade| {
+            let sell = HandOrder::Place(NewOrder::market(-2.0));
+            let host = &mut trade.desk.app.host;
+            host.order_by_hand(trade.broker, sell).unwrap();
+        }),
         // Another panel, the app or the broker itself takes it.
         ("ended", "paper", |trade| {
             let stop = trade.stop();
@@ -1110,17 +1141,17 @@ fn a_question_is_over_once_the_stop_has_changed_or_ended() {
             let host = &trade.desk.app.host;
             assert!(host.is_stop_question_open(question), "nothing changed yet");
             change(&mut trade);
-            trade.step();
+            if what != "moved" {
+                trade.step();
+            }
             let host = &mut trade.desk.app.host;
             assert!(!host.is_stop_question_open(question), "{what} {key}");
             let over = Err(HandOrderError::QuestionOver);
             assert_eq!(host.remove_asked_stop(question), over, "{what} {key}");
-            let left = trade.resting();
             trade.step();
             trade.step();
             assert_eq!(trade.news(), "taken; asking; not sent: not-answered");
-            assert_eq!(trade.resting(), left);
-            assert_eq!(left, usize::from(what == "grown"));
+            assert_eq!(trade.resting(), usize::from(what != "ended"), "{what}");
         }
     }
 }
@@ -1265,42 +1296,325 @@ fn an_order_that_becomes_a_stop_while_its_cancel_waits_is_asked_about() {
     }
 }
 
+/// The change of `stop` that a panel asks for: another price, and maybe a limit.
+fn moves(stop: OrderName, price: f64, limit: Option<f64>) -> OrderRequest {
+    OrderRequest::Replace {
+        order: stop,
+        with: NewOrder {
+            stop: Some(price),
+            limit,
+            closes: true,
+            until: Some(NewOrder::UNTIL_CANCELLED),
+            ..NewOrder::market(-1.0)
+        },
+    }
+}
+
 #[test]
 fn a_panel_moves_a_stop_only_closer_without_a_question() {
     let mut trade = Trade::with_a_stop("order-stop-moved");
     let old = trade.stop();
-    for key in ["f", "l"] {
-        let question = trade.questions(key);
+    let far = moves(old, 0.01, None);
+    let limited = moves(old, 50.0, Some(49.0));
+    for (key, request) in [("f", far), ("l", limited)] {
+        trade.key(key);
+        let order = trade.take_one();
+        assert_eq!(order.request, request);
+        let PanelOrderOutcome::AsksAboutStop(question) = order.outcome else {
+            panic!("{order:?}");
+        };
         let host = &mut trade.desk.app.host;
         host.keep_asked_stop(question, StopKept::ByUser).unwrap();
         trade.step();
         assert_eq!(trade.stop(), old, "{key}");
     }
-    trade.requests("m");
+    trade.key("m");
+    let order = trade.take_one();
+    assert_eq!(order.request, moves(old, 60.0, None));
+    assert!(matches!(order.outcome, PanelOrderOutcome::Requested(_)));
     trade.step();
     trade.step();
     assert_eq!(trade.resting(), 1);
     let closer = trade.stop();
     assert_ne!(closer, old);
     // The app moves it wherever the user drags it.
-    let far = NewOrder {
-        stop: Some(0.01),
-        closes: true,
-        until: Some(NewOrder::UNTIL_CANCELLED),
-        ..NewOrder::market(-1.0)
-    };
-    let broker = trade.broker;
-    let moved = HandOrder::Replace {
-        order: closer,
-        with: far,
-    };
-    let host = &mut trade.desk.app.host;
-    let request = host.order_by_hand(broker, moved).unwrap();
+    let request = trade.app_moves(closer, 0.01);
     trade.step();
     assert!(matches!(
         trade.state(request),
         Some(HandOrderState::Answered(_))
     ));
+    // A stop that has a limit already keeps it, or the user is asked, though without it the stop
+    // would fill more surely.
+    let mut trade = Trade::with_a_stop("order-stop-limited");
+    let question = trade.questions("l");
+    let host = &mut trade.desk.app.host;
+    host.remove_asked_stop(question).unwrap();
+    trade.step();
+    trade.step();
+    let limited = trade.stop();
+    trade.key("l");
+    let order = trade.take_one();
+    assert_eq!(order.request, moves(limited, 50.0, Some(49.0)));
+    assert!(matches!(order.outcome, PanelOrderOutcome::Requested(_)));
+    trade.step();
+    trade.step();
+    let limited = trade.stop();
+    trade.key("m");
+    let order = trade.take_one();
+    assert_eq!(order.request, moves(limited, 60.0, None));
+    assert!(matches!(order.outcome, PanelOrderOutcome::AsksAboutStop(_)));
+}
+
+#[test]
+fn a_yes_holds_only_for_the_stop_as_the_question_showed_it() {
+    type Change = fn(&mut Trade);
+    let changes: [(&str, &str, Change); 3] = [
+        ("grown", "shared", Trade::start_over),
+        ("moved", "paper", |trade| {
+            let stop = trade.stop();
+            trade.app_moves(stop, 60.0);
+        }),
+        ("ended", "paper", |trade| {
+            // The broker is built again, and knows nothing of what it had.
+            trade.desk.app.host.restart(trade.broker).unwrap();
+        }),
+    ];
+    for (what, kind, change) in changes {
+        for key in ["x", "f"] {
+            let mut trade = Trade::new(&format!("order-yes-{what}-{key}"), kind);
+            trade.set_a_stop();
+            let question = trade.questions(key);
+            let host = &mut trade.desk.app.host;
+            let request = host.remove_asked_stop(question).unwrap();
+            // After the yes, and before the row.
+            change(&mut trade);
+            for _ in 0..4 {
+                trade.step();
+            }
+            let over = HandOrderState::NotSent(HandOrderError::QuestionOver);
+            assert_eq!(trade.state(request), Some(over), "{what} {key}");
+            assert_eq!(trade.news(), "taken; asking; not sent: not-answered");
+            assert_eq!(trade.resting(), usize::from(what != "ended"));
+        }
+    }
+}
+
+#[test]
+fn a_change_that_goes_out_just_before_ends_the_yes_to_another() {
+    let mut trade = Trade::with_a_stop("order-yes-same-step");
+    let stop = trade.stop();
+    // The question shows the stop with the user's own change on its way.
+    let own = trade.app_moves(stop, 60.0);
+    let question = trade.questions("r");
+    let host = &mut trade.desk.app.host;
+    let request = host.remove_asked_stop(question).unwrap();
+    trade.step();
+    assert!(matches!(
+        trade.state(own),
+        Some(HandOrderState::Answered(_))
+    ));
+    let over = HandOrderState::NotSent(HandOrderError::QuestionOver);
+    assert_eq!(trade.state(request), Some(over));
+    assert_eq!(trade.resting(), 1, "the moved stop");
+}
+
+#[test]
+fn a_yes_that_joins_a_cancel_is_about_the_stop_as_it_is_now() {
+    for changes in [false, true] {
+        let mut trade = Trade::new(&format!("order-yes-joins-{changes}"), "shared");
+        trade.requests("s");
+        trade.step();
+        trade.step();
+        trade.heard();
+        // Nothing is held yet, so this one needs no question.
+        let waits = trade.requests("x");
+        let buy = HandOrder::Place(NewOrder::market(1.0));
+        let host = &mut trade.desk.app.host;
+        host.order_by_hand(trade.broker, buy).unwrap();
+        let question = trade.questions("x");
+        let host = &mut trade.desk.app.host;
+        assert_eq!(host.remove_asked_stop(question), Ok(waits));
+        if changes {
+            trade.start_over();
+            trade.step();
+        }
+        trade.step();
+        let state = trade.state(waits).unwrap();
+        if changes {
+            let over = HandOrderState::NotSent(HandOrderError::QuestionOver);
+            assert_eq!(state, over);
+        } else {
+            assert!(matches!(state, HandOrderState::Answered(_)));
+        }
+        assert_eq!(trade.resting(), usize::from(changes));
+    }
+}
+
+#[test]
+fn a_yes_waits_for_the_broker_only_for_ten_seconds() {
+    for key in ["x", "f"] {
+        let mut trade = Trade::with_a_stop(&format!("order-yes-late-{key}"));
+        let question = trade.questions(key);
+        let host = &mut trade.desk.app.host;
+        let request = host.remove_asked_stop(question).unwrap();
+        for _ in 0..10 {
+            trade.start_over();
+            trade.step();
+            assert_eq!(trade.state(request), Some(HandOrderState::Waiting));
+        }
+        trade.start_over();
+        trade.step();
+        let late = HandOrderState::NotSent(HandOrderError::TooLate);
+        assert_eq!(trade.state(request), Some(late));
+        trade.step();
+        trade.step();
+        assert_eq!(trade.news(), "taken; asking; not sent: late");
+        assert_eq!(trade.resting(), 1);
+    }
+}
+
+#[test]
+fn remove_does_nothing_while_the_broker_has_said_nothing() {
+    let mut trade = Trade::with_a_stop("order-yes-not-ready");
+    let question = trade.questions("x");
+    trade.desk.app.host.restart(trade.broker).unwrap();
+    let host = &mut trade.desk.app.host;
+    let not_ready = Err(HandOrderError::NotReady);
+    assert_eq!(host.remove_asked_stop(question), not_ready);
+    assert_eq!(host.remove_asked_stop(question), not_ready, "it stays open");
+    assert!(host.is_stop_question_open(question));
+    // Once it speaks, it knows no such order, so the question is over.
+    trade.step();
+    trade.step();
+    let host = &mut trade.desk.app.host;
+    assert!(!host.is_stop_question_open(question));
+    let over = Err(HandOrderError::QuestionOver);
+    assert_eq!(host.remove_asked_stop(question), over);
+}
+
+/// A trade with a stop, and a second ticket that names it. The first is the one in use.
+fn with_two_tickets(test: &str) -> (Trade, (WindowKey, NodeId)) {
+    let mut trade = Trade::with_a_stop(test);
+    let named = trade.stop().time.0 / SECOND;
+    let settings = Settings::new().with("tries", 1).with("names", named);
+    let first = trade.ticket;
+    let second = trade.desk.ticket_unconnected(&settings);
+    trade.ticket = second;
+    trade.connect().unwrap();
+    trade.ticket = first;
+    trade.desk.settle(first.0);
+    (trade, second)
+}
+
+#[test]
+fn a_change_goes_out_as_long_as_one_panel_that_asked_is_connected() {
+    for both_leave in [false, true] {
+        let (mut trade, second) = with_two_tickets(&format!("order-shared-yes-{both_leave}"));
+        let first = trade.ticket;
+        let question = trade.questions("r");
+        trade.ticket = second;
+        trade.desk.settle(second.0);
+        assert_eq!(trade.questions("r"), question);
+        let host = &mut trade.desk.app.host;
+        let request = host.remove_asked_stop(question).unwrap();
+        assert!(host.disconnect_panel(first.1));
+        if both_leave {
+            assert!(host.disconnect_panel(second.1));
+        }
+        trade.step();
+        trade.step();
+        let gone = "taken; asking; not sent: not-connected";
+        let state = trade.state(request).unwrap();
+        if both_leave {
+            let ended = HandOrderState::NotSent(HandOrderError::PanelDisconnected);
+            assert_eq!(state, ended);
+            assert_eq!(trade.heard(), gone);
+        } else {
+            assert!(matches!(state, HandOrderState::Answered(_)));
+            assert_eq!(trade.heard(), "taken; asking; sent; answered");
+        }
+        trade.ticket = first;
+        assert_eq!(trade.news(), gone);
+    }
+}
+
+#[test]
+fn a_panel_with_a_question_cant_join_another() {
+    let mut trade = Trade::with_a_stop("order-stop-joins-second");
+    trade.questions("x");
+    trade.requests("s");
+    trade.step();
+    trade.step();
+    trade.heard();
+    // The newer of the two stops, which another panel is asked about.
+    let rows = trade.desk.app.host.graph().output(trade.broker.output(2));
+    let ColumnValues::Timestamp(times) = &rows.unwrap().column("time").unwrap().values else {
+        panic!("times");
+    };
+    let named = times[1].0 / SECOND;
+    let settings = Settings::new().with("tries", 1).with("names", named);
+    let first = trade.ticket;
+    trade.ticket = trade.desk.ticket_unconnected(&settings);
+    trade.connect().unwrap();
+    trade.desk.settle(trade.ticket.0);
+    trade.questions("x");
+    trade.ticket = first;
+    trade.desk.settle(first.0);
+    trade.key("x");
+    let too_many = PanelOrderOutcome::NotSent(HandOrderError::TooManyWaiting);
+    assert_eq!(trade.take_one().outcome, too_many);
+}
+
+#[test]
+fn a_choice_from_another_host_connects_nothing() {
+    let other = Trade::new("order-other-host", "paper").choice();
+    let mut trade = Trade::new("order-this-host", "paper");
+    assert_eq!(other.panel(), trade.ticket.1, "the ids are the same");
+    assert_eq!(other.broker(), trade.broker);
+    trade.connect_to(None).unwrap();
+    let host = &mut trade.desk.app.host;
+    let refused = Err(PanelConnectError::PanelChanged);
+    assert_eq!(host.connect_panel_to_broker(&other), refused);
+    trade.is_refused(OrderRefusal::NotConnected);
+    assert!(trade.connect().unwrap());
+    assert!(trade.can_buy());
+}
+
+#[test]
+fn a_clock_that_is_set_back_gives_an_order_no_more_time() {
+    // Each stretch of time that passes, in milliseconds, and how far the clock is set back after.
+    let cases: [&[(u64, i64)]; 3] = [
+        &[(9_000, 8), (1_001, 0)],
+        &[(4_000, 3), (4_000, 3), (2_001, 0)],
+        &[(9_000, 8), (1_000, 0)],
+    ];
+    for (index, stretches) in cases.into_iter().enumerate() {
+        let is_in_time = index == 2;
+        for taken_first in [true, false] {
+            let mut trade = Trade::new(&format!("order-set-back-{index}-{taken_first}"), "paper");
+            trade.key("b");
+            if taken_first {
+                assert_eq!(trade.take().len(), 1);
+            }
+            for &(passed, back) in stretches {
+                trade.desk.wait(passed);
+                let passed = i64::try_from(passed).unwrap() * 1_000_000;
+                trade.wall.set(trade.wall.get() + passed - back * SECOND);
+            }
+            let _late = trade.take();
+            for _ in 0..3 {
+                trade.step_at_once();
+            }
+            assert!(trade.holds(f64::from(u8::from(is_in_time))), "{index}");
+            let news = if is_in_time {
+                "sent; answered"
+            } else {
+                "not sent: late"
+            };
+            assert_eq!(trade.heard(), format!("taken; {news}"), "{index}");
+        }
+    }
 }
 
 #[test]
@@ -1407,6 +1721,8 @@ fn the_app_learns_where_the_control_is_in_the_window() {
     trade.send(&press(corner.0, corner.1));
     trade.send(&release(corner.0, corner.1));
     let order = trade.take_one();
+    // As the plugin said it, which reaches beyond the panel.
+    assert_eq!(order.anchor, Some(rect(-3.0, -2.0, 10.0, 10.0)));
     let anchor = trade.desk.app.windows.panel_anchor(&order);
     let expected = PanelAnchor {
         window,
@@ -1419,6 +1735,8 @@ fn the_app_learns_where_the_control_is_in_the_window() {
     let below = AREA.y + AREA.height + 10.0;
     trade.send(&press(ON.0, below));
     let order = trade.take_one();
+    let in_popover = rect(35.0, AREA.height + 5.0, 10.0, 10.0);
+    assert_eq!(order.anchor, Some(in_popover));
     let anchor = trade.desk.app.windows.panel_anchor(&order).unwrap();
     assert_eq!((anchor.panel, anchor.control), (AREA, None));
     // A key has no control.

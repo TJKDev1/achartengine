@@ -1,5 +1,5 @@
-//! The locks on stores in real processes (ADR 0021, #1118). Each test starts this test program again
-//! for one of the tests below, which does its part only then.
+//! The locks on stores in real processes (ADR 0021, #1118). Each test starts this test program
+//! again for one of the tests below, which does its part only then.
 
 use std::env;
 use std::fs;

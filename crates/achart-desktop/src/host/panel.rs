@@ -616,7 +616,7 @@ impl Host {
         };
         if let Some(connection) = &hosted.connection {
             let requested = hosted.panel.take_orders();
-            let now = self.hand_orders.wall();
+            let now = self.hand_orders.now();
             let from = (node, hosted.plugin.as_str());
             let refused = (self.panel_requests).arrive(from, connection, requested, now);
             hosted.over_limit += refused;

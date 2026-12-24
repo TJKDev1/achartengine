@@ -549,10 +549,10 @@ stands for a window that shows no chart. A chart the View doesn't list doesn't d
 
 **A hidden chart never has the keyboard** (#1119). A chart shown alone becomes the active one: keys,
 the app's commands and `ChartWindow::focus` go to it, and stay there when the shell shows the layout
-again. A window that hides all its charts has no active chart. If no panel has the keyboard then, the
-shell gets it, with a FocusGained, until a chart shows again, and keeps it only if it asks for it
-meanwhile. If nothing has the keyboard once the chart shown alone is closed, the next View names the
-chart that gets it if the shell shows the layout, and not the shell, which didn't get it.
+again. A window that hides all its charts has no active chart. If no panel has the keyboard then,
+the shell gets it, with a FocusGained, until a chart shows again, and keeps it only if it asks for
+it meanwhile. If nothing has the keyboard once the chart shown alone is closed, the next View names
+the chart that gets it if the shell shows the layout, and not the shell, which didn't get it.
 
 A shell can give the keyboard to a hidden chart, as for a tab it is about to show. That chart is the
 active one at once, so a command in the same press acts on it, and the shell's next View says so. No

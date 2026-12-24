@@ -1018,8 +1018,8 @@ fn window_view(
         })
         .collect();
     // Nothing has the keyboard once the chart shown alone is closed, until this View's answer says
-    // which charts show. The shell doesn't have it either, so the View names the chart that has it if
-    // the layout shows.
+    // which charts show. The shell doesn't have it either, so the View names the chart that has it
+    // if the layout shows.
     let keyboard = window.keyboard_target();
     let next = window.layout_focus.filter(|_| keyboard.is_none());
     WindowView {

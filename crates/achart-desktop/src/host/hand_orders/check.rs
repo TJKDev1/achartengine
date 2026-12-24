@@ -1,6 +1,7 @@
 //! What the host checks of an order by hand, when the app asks for it and again before it goes out
 //! (ADR 0105).
 
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
 use achart_core::{Column, Dataset, Graph, NodeId, Timestamp};
@@ -101,7 +102,8 @@ impl HandOrders {
         }
     }
 
-    /// What a question about the stop that `order` would take away is about, as it is now.
+    /// What a question about the stop that `order` would take away is about, as it is now. For
+    /// that, `order` is the one of `request`, and only the requests before it count.
     ///
     /// # Errors
     ///
@@ -112,28 +114,45 @@ impl HandOrders {
         graph: &Graph,
         broker: NodeId,
         order: HandOrder,
+        request: HandOrderRequest,
     ) -> Result<StopFacts, HandOrderError> {
         let ports = BrokerPorts::of(graph, broker)?;
         let open = ports.open(graph)?;
         let resting = |name| Ok(open_row(open, name)?.map(|row| Resting::in_row(open, row)));
-        let (names, is_change) = match order {
-            HandOrder::Cancel(name) => (self.line_of(broker, name, open)?, false),
-            HandOrder::Replace { order, .. } => (vec![order], true),
+        let (stop, is_change) = match order {
+            HandOrder::Cancel(name) => (name, false),
+            HandOrder::Replace { order, .. } => (order, true),
             HandOrder::Place(_) | HandOrder::Close => return Err(HandOrderError::UnknownOrder),
         };
+        let names = self.line_of(broker, stop, open)?;
+        let changes = self.requests.iter().filter(|&(&id, other)| {
+            let replaces =
+                |name| matches!(other.order, HandOrder::Replace { order, .. } if order == name);
+            id != request && other.waits_for(broker) && names.iter().any(|&name| replaces(name))
+        });
+        let changes = changes.map(|(&id, _)| id).collect();
         let line = names.into_iter().map(|name| Ok((name, resting(name)?)));
-        let line: Vec<_> = line.collect::<Result<_, HandOrderError>>()?;
+        let line: Vec<(_, Option<Resting>)> = line.collect::<Result<_, HandOrderError>>()?;
+        let held = ports.held(graph);
         let mut needed = None;
         if is_change {
             let old = line.first().and_then(|&(_, old)| old);
             let old = old.ok_or(HandOrderError::UnknownOrder)?;
             let position = Position {
-                held: ports.held(graph),
-                on_their_way: self.on_their_way(broker, HandOrderRequest(self.next), open),
+                held,
+                on_their_way: self.on_their_way(broker, request, open),
             };
-            needed = old.size.map(|size| position.needs(size));
+            needed = old.size.map(|size| position.needs(size).to_bits());
         }
-        Ok(StopFacts { line, needed })
+        let line = line
+            .into_iter()
+            .map(|(name, old)| (name, old.map(Listed::from)));
+        Ok(StopFacts {
+            line: line.collect(),
+            changes,
+            side: held.and_then(|held| held.partial_cmp(&0.0)),
+            needed,
+        })
     }
 
     /// The orders of the asked line a cancel of `order` goes to, without any that has ended for
@@ -354,16 +373,42 @@ pub(super) struct OnItsWay {
 
 /// What the user is asked about when an order would take a stop away. Once it differs, their answer
 /// is about something else.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::host) struct StopFacts {
     /// Every order that would go, with what the broker lists of it.
-    line: Vec<(OrderName, Option<Resting>)>,
-    /// For a change of the stop, the size that protects the position as well as the stop does.
-    needed: Option<f64>,
+    line: Vec<(OrderName, Option<Listed>)>,
+    /// The requests to change one of them that wait for the broker.
+    changes: Vec<HandOrderRequest>,
+    /// Which side is held, if the broker says.
+    side: Option<Ordering>,
+    /// For a change of the stop, the bits of the size that protects the position as well as the
+    /// stop does.
+    needed: Option<u64>,
+}
+
+/// A [`Resting`] order with the bits of its numbers, so that one that isn't a number is equal to
+/// itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Listed {
+    numbers: [Option<u64>; 3],
+    has_stop: bool,
+    until: Option<Timestamp>,
+    closes: Option<bool>,
+}
+
+impl From<Resting> for Listed {
+    fn from(order: Resting) -> Self {
+        Self {
+            numbers: [order.size, order.stop, order.limit].map(|number| number.map(f64::to_bits)),
+            has_stop: order.has_stop,
+            until: order.until,
+            closes: order.closes,
+        }
+    }
 }
 
 /// What of a resting order says whether it protects a position.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug)]
 pub(super) struct Resting {
     /// What is left of it, or `None` if that can't be read.
     pub(super) size: Option<f64>,

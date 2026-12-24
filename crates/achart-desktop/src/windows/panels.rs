@@ -300,8 +300,8 @@ impl ChartWindow {
         Some(alone.map_or(Shown::Layout, Shown::Alone))
     }
 
-    /// The charts the window [shows](Self::shown), and the area it gives them in a window of `size`.
-    /// `None` too if a plain window has no room for them.
+    /// The charts the window [shows](Self::shown), and the area it gives them in a window of
+    /// `size`. `None` too if a plain window has no room for them.
     pub(super) fn charts_shown(&self, size: LogicalSize<u32>) -> Option<(Area, Shown)> {
         let shown = self.shown()?;
         let plain = &self.panel_state.plain;

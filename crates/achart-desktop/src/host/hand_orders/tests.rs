@@ -13,7 +13,7 @@ use achart_core::{
 use achart_draw::theme::About;
 use achart_host::{HAND_ORDERS_KIND, HandOrdersNode, HandOrdersOutbox, read_manifest};
 
-use super::check::{OnItsWay, Position, Resting, check_new};
+use super::check::{Listed, OnItsWay, Position, Resting, check_new};
 use super::origin::Origin;
 use super::ports::{feeding_node, flag, number, open_row, times};
 use super::{
@@ -1529,6 +1529,84 @@ fn a_stop_is_as_near_only_at_no_worse_a_price_and_with_the_same_limit() {
         },
     ] {
         assert!(!sells.is_as_near_as(unread), "{unread:?}");
+    }
+}
+
+#[test]
+fn a_listed_order_differs_only_if_the_broker_says_something_else() {
+    let stop = Resting::from(STOP);
+    let unread = Resting {
+        size: Some(f64::NAN),
+        stop: Some(f64::NAN),
+        ..stop
+    };
+    assert_eq!(Listed::from(unread), Listed::from(unread), "as it was");
+    let others = [
+        unread,
+        Resting {
+            size: Some(-2.0),
+            ..stop
+        },
+        Resting {
+            stop: Some(94.0),
+            ..stop
+        },
+        Resting {
+            limit: Some(94.0),
+            ..stop
+        },
+        Resting {
+            has_stop: false,
+            ..stop
+        },
+        Resting {
+            until: Some(Timestamp(7)),
+            ..stop
+        },
+        Resting {
+            closes: Some(false),
+            ..stop
+        },
+    ];
+    for other in others {
+        assert_ne!(Listed::from(other), Listed::from(stop), "{other:?}");
+    }
+}
+
+#[test]
+fn a_yes_to_remove_a_stop_doesnt_wait_for_good() {
+    for joins in [false, true] {
+        let mut desk = Desk::new(&format!("hand-yes-late-{joins}"), "paper");
+        desk.sent(HandOrder::Place(MARKET));
+        let stop = desk.sent(HandOrder::Place(STOP));
+        let mut waits = None;
+        if joins {
+            // A cancel that has waited for a minute already, from before the order was a stop.
+            let request = desk.ask(HandOrder::Place(LIMIT)).unwrap();
+            let cancel = desk.request(request);
+            cancel.order = HandOrder::Cancel(stop);
+            cancel.line = vec![stop];
+            waits = Some(request);
+            for _ in 0..60 {
+                desk.rebuild_bars(Vec::new());
+                desk.step();
+            }
+            assert_eq!(desk.state(request), HandOrderState::Waiting);
+        }
+        let removed = desk.host.remove_stop(desk.broker, stop).unwrap();
+        assert_eq!(removed, waits.unwrap_or(removed));
+        for _ in 0..10 {
+            desk.rebuild_bars(Vec::new());
+            desk.step();
+            assert_eq!(desk.state(removed), HandOrderState::Waiting, "{joins}");
+        }
+        desk.rebuild_bars(Vec::new());
+        desk.step();
+        let late = HandOrderState::NotSent(HandOrderError::TooLate);
+        assert_eq!(desk.state(removed), late, "{joins}");
+        desk.step();
+        desk.step();
+        assert_eq!(desk.open(), [stop], "it stays");
     }
 }
 

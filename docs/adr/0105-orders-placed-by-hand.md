@@ -274,7 +274,8 @@ replacement waits at most 10 seconds and is then dropped, since one that comes l
 Time the machine slept counts. This holds on paper too, before the broker's gate. Check 1 of
 [ADR 0106](0106-live-orders-are-the-hosts.md) has the same number for a live order, counted from the
 gate on. A cancel waits as long as it takes, since a lost cancel is dangerous too, and ends if its
-order does. While something waits, the host wakes a broker whose last update failed, and the user
+order does. One that takes a stop away waits no longer than a new order, since the user said yes to
+what they saw. While something waits, the host wakes a broker whose last update failed, and the user
 can take the request back.
 
 **A request is for the broker the user saw.** After an edit, an undo included, the same node may
@@ -543,8 +544,9 @@ orders that went out, since they were its own.
 **The app hears of a request** before anything goes out. It carries out what waits after each input,
 and gets what the host did with each: asked the broker, asks about a stop, or refused it and why.
 One that waits for longer than 10 seconds after the press isn't sent, except a cancel, and these are
-the same 10 seconds it may wait for the broker. The wall clock counts them, so a sleep counts too,
-and if the clock was set back to before the press, the order counts as too late. If the app carries
+the same 10 seconds it may wait for the broker. Two clocks count them, and the first to pass them
+ends the order: the wall clock, so a sleep counts too, and one that never goes back, so setting the
+wall clock back gives no more time. If the app carries
 none out, a step ends each request that is too late, and the plugin's log says once for each
 connection what the app has to call. A request that ended is gone for good: nothing can send it
 after the panel heard that, or the user would order twice.
@@ -719,7 +721,16 @@ There is one question for each order. Who asks for the same again, in that panel
 it, and hears the same answer. Another request about that order is refused while the question is
 open. The answer is about the stop as it was when the question opened. If it has another size, price
 or lifetime since, or has ended, the question is over and the panel hears that nobody answered. For
-a change of a stop, that also holds if another size would now protect what is held.
+a change of a stop, that also holds if another size would now protect what is held. It is over as
+well when the position changes side, and when the user asks the host itself for a change of that
+stop.
+
+**The user's yes is about what the question showed.** The host compares that once more right before
+the request goes out, since the broker may have started over, or a change of the stop may have gone
+out in the same step. If it differs, the stop stays and the panel hears that nobody answered. While
+the broker starts and says nothing, the request waits, and a question that is still open stays open.
+A yes doesn't wait for good either: unlike a plain cancel, one that takes a stop away is too late
+after 10 seconds, whoever asked, and the stop stays.
 
 **Cancel all** is the app's panic button. One press concerns every account, live and paper,
 whichever is selected:

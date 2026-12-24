@@ -13,7 +13,7 @@
 //! it hears of one of its own. It never learnt of it from the host.
 //!
 //! With `writes` it also sends an order in each update, on an output with every tag that one for
-//! orders can have.
+//! orders can have, and its title begins with the tags it declares.
 //!
 //! Its title lists what the host answered each time and the news of each order, oldest first.
 
@@ -324,7 +324,7 @@ fn ticket(settings: &Settings) -> Result<Ticket, String> {
         None => 2,
         Some(_) => settings.int("tries")?,
     };
-    Ok(Ticket {
+    let mut ticket = Ticket {
         on,
         tries,
         has_popover: settings.get("popover").is_some() && settings.bool("popover")?,
@@ -339,7 +339,12 @@ fn ticket(settings: &Settings) -> Result<Ticket, String> {
             }),
         },
         heard: Vec::new(),
-    })
+    };
+    for output in ticket.outputs() {
+        let declared = format!("declares {}", output.tags.join(" "));
+        ticket.heard.push(declared);
+    }
+    Ok(ticket)
 }
 
 achart_sdk::panel_plugin!(

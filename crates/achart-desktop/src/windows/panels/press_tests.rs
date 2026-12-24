@@ -306,7 +306,9 @@ fn gives_nothing(
 #[test]
 fn what_is_held_in_a_panel_ends_when_an_undo_or_a_command_moves_it() {
     for (index, (input, rest)) in holds().into_iter().enumerate() {
-        // A window passes on nothing of a finger that didn't land in it.
+        // A window passes on nothing of a finger that didn't land in it. So for a finger this only
+        // shows that the panel hears nothing:
+        // `what_is_held_in_a_panel_ends_when_it_loses_the_keyboard` shows that the host refuses it.
         let hears_the_end = !matches!(input, Input::Touch(_));
         // Moved by a command while it is held.
         let (mut desk, other, (_, node)) = held(&format!("press-moved-{index}"), &input);
@@ -332,6 +334,7 @@ fn what_is_held_in_a_panel_ends_when_an_undo_or_a_command_moves_it() {
 fn what_is_held_in_a_panel_ends_when_its_window_goes() {
     // The panel's new window has nothing else in it, so an undo closes it.
     for (index, (input, rest)) in holds().into_iter().enumerate() {
+        // As above, a finger only shows that the panel hears nothing.
         let hears_the_end = !matches!(input, Input::Touch(_));
         let (mut desk, other, (home, node)) = held(&format!("press-window-{index}"), &input);
         let App { host, windows, .. } = &mut desk.app;

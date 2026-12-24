@@ -94,8 +94,8 @@ const MAX_HOST_LOG_BYTES: usize = 8 * 1024;
 ///
 /// A claim ([`HostRequest::StorageClaim`]) is a storage call too, and the app answers it from its
 /// [`Claims`](crate::Claims). It is refused as Malformed if the name is empty, Too large if it is
-/// longer than [`MAX_CLAIM_BYTES`](crate::MAX_CLAIM_BYTES), Denied from an instance that is no node of the
-/// graph, such as a catalog, and Failed without [`with_claims`](Self::with_claims).
+/// longer than [`MAX_CLAIM_BYTES`](crate::MAX_CLAIM_BYTES), Denied from an instance that is no node
+/// of the graph, such as a catalog, and Failed without [`with_claims`](Self::with_claims).
 ///
 /// # HTTP requests
 ///

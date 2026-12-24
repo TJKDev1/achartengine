@@ -7,6 +7,7 @@ use std::rc::Rc;
 use achart_core::{Graph, NodeId};
 use achart_host::{Grants, ModuleDigest};
 
+use super::HostNumber;
 use crate::Host;
 use crate::host::hand_orders::{HandOrderError, Origin};
 
@@ -21,8 +22,9 @@ pub struct BrokerChoice {
     panel: NodeId,
     plugin: String,
     module: ModuleDigest,
-    /// How many graphs the host had opened. Another workspace may have nodes with the same ids.
-    graph: u64,
+    /// The host, and how many graphs it had opened. Another workspace may have nodes with the same
+    /// ids, and so may one in another host.
+    workspace: (HostNumber, u64),
     broker: NodeId,
     origin: Rc<Origin>,
 }
@@ -137,7 +139,7 @@ impl Host {
             panel,
             plugin: plugin.to_owned(),
             module,
-            graph: self.graphs_opened,
+            workspace: self.workspace(),
             broker,
             origin: Rc::new(Origin::of(&self.graph, broker).ok_or(gone)?),
         })
@@ -158,8 +160,8 @@ impl Host {
     /// - when the panel's instance is built again, as after an undo, a restart, or a change of its
     ///   settings or permissions. The same choice then connects it again;
     /// - when the plugin has another module, another workspace opens, or the broker's settings or
-    ///   what feeds it change. The broker may then trade another account or market, so the choice is
-    ///   refused from then on.
+    ///   what feeds it change. The broker may then trade another account or market, so the choice
+    ///   is refused from then on.
     ///
     /// [`disconnect_panel`](Self::disconnect_panel) ends it.
     ///
@@ -174,7 +176,7 @@ impl Host {
     ) -> Result<bool, PanelConnectError> {
         let panel = choice.panel;
         if self.panel_module(panel)? != (choice.plugin.as_str(), choice.module)
-            || self.graphs_opened != choice.graph
+            || self.workspace() != choice.workspace
         {
             return Err(PanelConnectError::PanelChanged);
         }
@@ -239,6 +241,10 @@ impl Host {
         } else {
             Err(PanelConnectError::Broker(HandOrderError::BrokerChanged))
         }
+    }
+
+    fn workspace(&self) -> (HostNumber, u64) {
+        (self.panel_requests.host, self.graphs_opened)
     }
 
     /// The plugin of the panel `panel`, and the module it runs.

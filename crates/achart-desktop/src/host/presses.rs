@@ -168,6 +168,7 @@ impl Host {
     /// needn't wait.
     #[must_use]
     pub fn with_press_clock(mut self, clock: Rc<dyn Fn() -> u64>) -> Self {
+        self.hand_orders.set_steady_clock(Rc::clone(&clock));
         self.presses = Presses::new(clock);
         self
     }

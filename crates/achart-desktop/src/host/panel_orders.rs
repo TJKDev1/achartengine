@@ -20,6 +20,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::mem;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use achart_abi::orders::{OrderName, OrderNews, OrderRequest, not_sent};
 use achart_core::NodeId;
@@ -28,8 +29,8 @@ use achart_host::{LogLevel, OrderReply, RefusedOrders, RequestedOrder};
 
 use super::Host;
 use super::hand_orders::{
-    HandOrder, HandOrderError, HandOrderRequest, HandOrderState, RequestedBy, StopFacts, Stops,
-    is_too_old,
+    AskedAt, HandOrder, HandOrderError, HandOrderRequest, HandOrderState, RequestedBy, StopFacts,
+    Stops, is_too_old,
 };
 
 mod choice;
@@ -94,15 +95,27 @@ pub enum StopKept {
     NotAnswered,
 }
 
+/// The number of a host, which no other in the process has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct HostNumber(u64);
+
+impl Default for HostNumber {
+    fn default() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
 /// What the host keeps of the panels' requests.
 #[derive(Debug, Default)]
 pub(super) struct PanelRequests {
+    host: HostNumber,
     /// The number of the next connection. It only goes up, also when a panel is disconnected or
     /// another workspace opens.
     next_connection: u64,
     next_question: u64,
-    /// What the app hasn't carried out yet, with the wall clock's time when it came.
-    arrived: VecDeque<(Asked, i64)>,
+    /// What the app hasn't carried out yet, with when it came.
+    arrived: VecDeque<(Asked, AskedAt)>,
     followed: Vec<Followed>,
     questions: BTreeMap<StopQuestion, OpenQuestion>,
     /// Questions that came up after the app carried the request out, for its next call.
@@ -157,7 +170,7 @@ impl Asked {
     }
 
     /// Whether it came at `came` and is too old to be sent at `now`. A cancel never is.
-    fn is_late(&self, came: i64, now: i64) -> bool {
+    fn is_late(&self, came: AskedAt, now: AskedAt) -> bool {
         !matches!(self.request, OrderRequest::Cancel(_)) && is_too_old(came, now)
     }
 
@@ -191,7 +204,7 @@ impl PanelRequests {
         (panel, plugin): (NodeId, &str),
         connection: &Connection,
         requested: Vec<RequestedOrder>,
-        now: i64,
+        now: AskedAt,
     ) -> u64 {
         let mut refused = 0;
         for requested in requested {
@@ -227,19 +240,21 @@ impl PanelRequests {
     /// the one that is open about the same.
     fn ask(&mut self, asked: Asked, facts: StopFacts) -> PanelOrderOutcome {
         let broker = asked.connection.broker;
-        let same = self.questions.iter_mut().find(|(_, open)| {
+        let is_same = |open: &OpenQuestion| {
             open.broker == broker && open.request == asked.request && open.facts == facts
+        };
+        // Another question that is about the same order, or that this panel asked for.
+        let is_taken = self.questions.values().any(|open| {
+            let of_panel = open.asked.iter().any(|other| other.panel == asked.panel);
+            let of_order = open.broker == broker && names(open.request) == names(asked.request);
+            !is_same(open) && (of_panel || of_order)
         });
-        if let Some((&question, open)) = same {
+        let same = self.questions.iter_mut().find(|(_, open)| is_same(open));
+        if let (Some((&question, open)), false) = (same, is_taken) {
             asked.reply.tell(OrderNews::Asking);
             open.asked.push(asked);
             return PanelOrderOutcome::AsksAboutStop(question);
         }
-        let is_taken = self.questions.values().any(|open| {
-            let of_panel = open.asked.iter().any(|other| other.panel == asked.panel);
-            let of_order = open.broker == broker && names(open.request) == names(asked.request);
-            of_panel || of_order
-        });
         if is_taken || self.questions.len() >= MAX_WAITING {
             asked.not_sent(HandOrderError::TooManyWaiting);
             return PanelOrderOutcome::NotSent(HandOrderError::TooManyWaiting);
@@ -294,9 +309,9 @@ impl Host {
     ///
     /// For [`PanelOrderOutcome::AsksAboutStop`] the app asks the user whether the stop may go, by
     /// the rules of [`remove_stop`](Self::remove_stop), and shows one question at a time. If
-    /// another comes while one is on the screen, it waits its turn, and closes unanswered if a
-    /// minute goes by first. The same question can come more than once, when the user asks again or
-    /// in another panel: it is still one, and its answer goes to all who asked.
+    /// another comes while one is on the screen, it waits its turn. The minute after which one
+    /// closes counts from when it shows. The same question can come more than once, when the user
+    /// asks again or in another panel: it is still one, and its answer goes to all who asked.
     ///
     /// ```
     /// use std::time::Duration;
@@ -384,8 +399,10 @@ impl Host {
     ///                 continue;
     ///             };
     ///             let Some(at) = windows.panel_anchor(&order) else {
-    ///                 // No window shows the panel any more.
-    ///                 let _ = host.keep_asked_stop(id, StopKept::NotAnswered);
+    ///                 // No window shows this panel any more. Another one may have asked the same.
+    ///                 if !self.later.iter().any(|other| other.outcome == order.outcome) {
+    ///                     let _ = host.keep_asked_stop(id, StopKept::NotAnswered);
+    ///                 }
     ///                 continue;
     ///             };
     ///             if host.is_stop_question_open(id) {
@@ -408,6 +425,10 @@ impl Host {
     ///             Answer::Remove => {
     ///                 if let Err(why) = host.remove_asked_stop(asked.id) {
     ///                     show(&why.to_string());
+    ///                     if host.is_stop_question_open(asked.id) {
+    ///                         // The broker is starting, so the user can press again in a moment.
+    ///                         return;
+    ///                     }
     ///                 }
     ///             }
     ///             Answer::Keep => {
@@ -464,18 +485,34 @@ impl Host {
     ///
     /// # Errors
     ///
-    /// [`HandOrderError::QuestionOver`] if it isn't [open](Self::is_stop_question_open) any more,
-    /// and those of [`order_by_hand`](Self::order_by_hand). The stop is then still there, unless it
-    /// had ended before, and the question is over.
+    /// The stop is then still there, unless it had ended before.
+    ///
+    /// - [`HandOrderError::NotReady`] while the broker starts and has said nothing yet. The
+    ///   question is still open, so the user can answer again once it has.
+    /// - [`HandOrderError::QuestionOver`] if it isn't [open](Self::is_stop_question_open) any more.
+    /// - Those of [`order_by_hand`](Self::order_by_hand), and the question is over.
+    ///
+    /// The request goes out in the next step in which the broker can take it, and only while the
+    /// stop is as it was in the question. Otherwise it ends with [`HandOrderError::QuestionOver`],
+    /// and after 10 seconds with [`HandOrderError::TooLate`]. The stop stays then.
     pub fn remove_asked_stop(
         &mut self,
         question: StopQuestion,
     ) -> Result<HandOrderRequest, HandOrderError> {
+        self.end_panel_requests();
+        let open = self.panel_requests.questions.get(&question);
+        let open = open.ok_or(HandOrderError::QuestionOver)?;
+        if self.facts_now(open) == Err(HandOrderError::NotReady) {
+            return Err(HandOrderError::NotReady);
+        }
         let open = self.close_question(question)?;
-        let now = self.hand_orders.wall();
+        let now = self.hand_orders.now();
         let order = by_hand(open.request);
         let by = RequestedBy::Panel { asked: now };
         let requested = self.request_by_hand(open.broker, order, Stops::Remove, by);
+        if let Ok(request) = requested {
+            self.hand_orders.bind_to_stop(&self.graph, request);
+        }
         for asked in open.asked {
             match requested {
                 Ok(order) => self.follow(asked, order),
@@ -531,19 +568,34 @@ impl Host {
     /// Whether the stop that `open` is about is as it was when the question opened. While the
     /// broker says nothing, as when it starts over, nobody knows, so the question stays.
     fn is_as_asked(&self, open: &OpenQuestion) -> bool {
-        let hand_orders = &self.hand_orders;
-        match hand_orders.stop_facts(&self.graph, open.broker, by_hand(open.request)) {
+        match self.facts_now(open) {
             Ok(facts) => facts == open.facts,
             Err(error) => error == HandOrderError::NotReady,
         }
     }
 
+    /// The stop that `open` is about, as it is now.
+    fn facts_now(&self, open: &OpenQuestion) -> Result<StopFacts, HandOrderError> {
+        self.stop_facts(open.broker, open.request)
+    }
+
+    /// The stop that `request` would take away at `broker`, as it is now.
+    fn stop_facts(
+        &self,
+        broker: NodeId,
+        request: OrderRequest,
+    ) -> Result<StopFacts, HandOrderError> {
+        let hand_orders = &self.hand_orders;
+        let next = hand_orders.next_request();
+        hand_orders.stop_facts(&self.graph, broker, by_hand(request), next)
+    }
+
     /// Asks the broker for what `asked` wants, which came at `came`.
-    fn carry_out(&mut self, asked: Asked, came: i64) -> PanelOrder {
+    fn carry_out(&mut self, asked: Asked, came: AskedAt) -> PanelOrder {
         let broker = asked.connection.broker;
         let after_unknown = self.has_unknown_hand_order(broker);
         let is_cancel = matches!(asked.request, OrderRequest::Cancel(_));
-        let requested = if asked.is_late(came, self.hand_orders.wall()) {
+        let requested = if asked.is_late(came, self.hand_orders.now()) {
             Err(HandOrderError::TooLate)
         } else if !is_cancel && self.panel_requests.waiting_of(asked.panel) >= MAX_OF_PANEL {
             Err(HandOrderError::TooManyWaiting)
@@ -570,9 +622,7 @@ impl Host {
 
     fn ask_about_stop(&mut self, asked: Asked, after_unknown: bool) -> PanelOrder {
         let order = |outcome| asked.order(outcome, after_unknown);
-        let broker = asked.connection.broker;
-        let hand_orders = &self.hand_orders;
-        match hand_orders.stop_facts(&self.graph, broker, by_hand(asked.request)) {
+        match self.stop_facts(asked.connection.broker, asked.request) {
             Ok(facts) => {
                 // The outcome is known only once the question is kept.
                 let mut order = order(PanelOrderOutcome::NotSent(HandOrderError::TooManyWaiting));
@@ -636,13 +686,24 @@ impl Host {
         for open in requests.questions.values_mut() {
             open.asked.retain(stays);
         }
-        for Followed { asked, order, .. } in &requests.followed {
-            let is_live = live.contains(&asked.connection.number);
-            if !is_live && !matches!(asked.request, OrderRequest::Cancel(_)) {
-                self.hand_orders
-                    .end_waiting(*order, asked.connection.ended(graph));
+        // An order that waits goes on for the panels that also asked for it and are still there.
+        let is_live = |one: &Followed| live.contains(&one.asked.connection.number);
+        let wanted = requests.followed.iter().filter(|one| is_live(one));
+        let wanted: BTreeSet<HandOrderRequest> = wanted.map(|one| one.order).collect();
+        let hand_orders = &mut self.hand_orders;
+        requests.followed.retain(|one| {
+            let ends = !is_live(one)
+                && one.told == HandOrderState::Waiting
+                && !matches!(one.asked.request, OrderRequest::Cancel(_));
+            if ends {
+                let why = one.asked.connection.ended(graph);
+                one.asked.not_sent(why);
+                if !wanted.contains(&one.order) {
+                    hand_orders.end_waiting(one.order, why);
+                }
             }
-        }
+            !ends
+        });
         for (question, open) in mem::take(&mut self.panel_requests.questions) {
             if self.is_as_asked(&open) {
                 if !open.asked.is_empty() {
@@ -660,7 +721,7 @@ impl Host {
     /// that carries none out. Each leaves the queue as its panel hears that it is late, so it can't
     /// be carried out any more.
     pub(super) fn end_untaken(&mut self) {
-        let now = self.hand_orders.wall();
+        let now = self.hand_orders.now();
         let PanelRequests {
             arrived, logged, ..
         } = &mut self.panel_requests;
