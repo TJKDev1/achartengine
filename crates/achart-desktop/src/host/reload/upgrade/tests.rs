@@ -6,6 +6,7 @@ use achart_core::{
 };
 
 use super::Prepared;
+use crate::host::tests::test_broker::add_viewer;
 
 fn time() -> Schema {
     Schema {
@@ -149,6 +150,29 @@ fn the_plan_moves_only_changed_outputs_and_tracks_saved_wires_by_their_old_port(
 }
 
 #[test]
+fn a_view_wire_stays_out_of_the_plan_and_goes_if_its_output_moves() {
+    let mut graph = Graph::new();
+    let source = Fixture::Source(vec![time(), Schema::default()]).add(&mut graph);
+    let ports = [source.output(0), source.output(1)];
+    let panel = add_viewer(&mut graph, &ports);
+    let users = Fixture::Sink(Schema::default()).add(&mut graph);
+    graph.connect(ports[1], users.input(0)).unwrap();
+    for (at, from) in ports.into_iter().enumerate() {
+        graph.connect_view(from, panel.input(at)).unwrap();
+    }
+
+    let mut plan = replace(&graph, source);
+    let mut factory = Upgrade(vec![Schema::default(), Schema::default(), time()]);
+    let mut ready = Prepared::build_nodes(&plan, &mut factory).unwrap();
+    ready.plan_wires(&graph, &mut plan, &[]).unwrap();
+    assert_eq!((&plan.disconnect, &plan.connect), (&vec![], &vec![]));
+    assert_eq!(ready.views_to_empty(&graph, &plan), [panel.input(0)]);
+    graph.migrate_nodes(&plan, &mut ready, |_, _| None).unwrap();
+    let stays = Connection::view(ports[1], panel.input(1));
+    assert!(graph.connections(panel).contains(&stays));
+}
+
+#[test]
 fn a_moved_relay_output_gains_the_required_price_column_after_rewiring() {
     struct MoveRelay;
 
@@ -208,15 +232,20 @@ fn pending_wires_need_both_endpoints_and_a_free_input() {
     let other = Fixture::Source(vec![prices()]).add(&mut graph);
     let occupied = Fixture::Sink(prices()).add(&mut graph);
     let free = Fixture::Sink(prices()).add(&mut graph);
+    let shows = add_viewer(&mut graph, &[other.output(0)]);
     let missing = NodeId::from_index(99);
-    let retry = refused(&mut graph, source, free);
-    let expected = retry.connection;
+    let retries = [free, shows].map(|to| refused(&mut graph, source, to));
+    let expected = retries.each_ref().map(|retry| retry.connection);
+    let [retry, retry_shown] = retries;
     let pending = [
         refused(&mut graph, source, occupied),
         refused(&mut graph, source, missing),
         refused(&mut graph, missing, source),
         retry,
+        retry_shown,
     ];
+    // A view wire gives way, so the input counts as free.
+    graph.connect_view(other.output(0), shows.input(0)).unwrap();
     graph.connect(other.output(0), occupied.input(0)).unwrap();
 
     let plan = replace(&graph, source);
@@ -224,7 +253,7 @@ fn pending_wires_need_both_endpoints_and_a_free_input() {
     let ready = Prepared::build_nodes(&plan, &mut factory).unwrap();
     assert_eq!(
         ready.pending_wires(&graph, &pending),
-        BTreeSet::from([expected])
+        BTreeSet::from(expected)
     );
 }
 

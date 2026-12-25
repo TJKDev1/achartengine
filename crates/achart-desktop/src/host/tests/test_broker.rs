@@ -1,12 +1,13 @@
-//! What the tests with the test broker (`achart-test-plugin-broker`) share.
+//! What the tests with the test broker (`achart-test-plugin-broker`) share, and a node that shows
+//! something.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use achart_abi::{Settings, SettingsCodec as _};
 use achart_core::{
-    Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Input, Node,
-    NodeDescription, NodeError, NodeId, Schema, Timestamp,
+    Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Graph, Input, Node,
+    NodeDescription, NodeError, NodeId, OutputPort, Schema, Timestamp,
 };
 use achart_host::read_manifest;
 
@@ -103,4 +104,47 @@ pub(crate) fn add_broker(host: &mut Host, kind: &str) -> NodeId {
 /// The settings of a test broker of `kind`.
 pub(in crate::host) fn broker_settings(kind: &str) -> Vec<u8> {
     Settings::new().with("kind", kind).encode().unwrap()
+}
+
+/// A node without outputs that may go without its inputs, as a panel does.
+#[derive(Debug)]
+struct Viewer(Vec<Schema>);
+
+impl Node for Viewer {
+    fn inputs(&self) -> Vec<Schema> {
+        self.0.clone()
+    }
+
+    fn input_is_optional(&self, _: usize) -> bool {
+        true
+    }
+
+    fn outputs(&self) -> Vec<Schema> {
+        Vec::new()
+    }
+
+    fn update(
+        &mut self,
+        _: &mut Context<'_>,
+        _: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        Ok(Vec::new())
+    }
+}
+
+/// A node with the optional inputs `inputs` and no outputs.
+pub(in crate::host) fn viewer(inputs: Vec<Schema>) -> Box<dyn Node> {
+    Box::new(Viewer(inputs))
+}
+
+/// Adds a node with an input for each of `reads`, unconnected, that takes that output.
+pub(in crate::host) fn add_viewer(graph: &mut Graph, reads: &[OutputPort]) -> NodeId {
+    // With any key, since some of the test plugins don't name the column of theirs, and an empty
+    // table needs it.
+    let schema = |&port| Schema {
+        key: None,
+        ..graph.output_schema(port).unwrap().clone()
+    };
+    let inputs = reads.iter().map(schema).collect();
+    graph.add_node(viewer(inputs), native("viewer"))
 }

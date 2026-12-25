@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -9,8 +10,9 @@ use achart_host::Reply;
 use achart_host::catalog::{CatalogAnswer, CatalogRequest, Problem, SERVICE};
 use achart_host::manifest::Permission;
 
-use super::{CatalogRestart, NotRestarted, Regranted};
+use super::{CatalogRestart, NotRestarted, Regranted, downstream};
 use crate::host::YourDefaults;
+use crate::host::tests::test_broker::add_viewer;
 use crate::host::tests::{cached_host, wasm};
 use crate::net::tests::{http_server, read_request, reply, silent_server};
 use crate::storage::FileStorage;
@@ -368,6 +370,21 @@ fn a_chain_of_the_plugins_nodes_starts_again_once() {
             .any(|connection| connection.from.node == source),
         "still wired"
     );
+}
+
+#[test]
+fn a_panel_isnt_built_again_with_what_it_shows() {
+    let mut host = host(&empty_folder("approval-viewed"), &[]);
+    let source = add(&mut host, "symbols");
+    let graph = host.graph_mut();
+    let panel = add_viewer(graph, &[source.output(0)]);
+    graph
+        .connect_view(source.output(0), panel.input(0))
+        .unwrap();
+    // As `Graph::restart` does, so a panel of the same plugin gets a restart of its own.
+    assert_eq!(downstream(graph, source), BTreeSet::from([source]));
+    graph.connect(source.output(0), panel.input(0)).unwrap();
+    assert_eq!(downstream(graph, source), BTreeSet::from([source, panel]));
 }
 
 #[test]

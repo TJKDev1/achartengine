@@ -4,13 +4,16 @@ use std::path::Path;
 use achart_abi::manifest::{self, Role, StaticManifest, StaticPermission};
 use achart_abi::settings_schema;
 use achart_chart::testing::{AXIS, PANE};
-use achart_core::{ChartState, NodeId, Placement, Series, SeriesId, Timestamp, WindowId};
+use achart_core::{
+    ChartState, Connection, NodeId, Placement, Series, SeriesId, Timestamp, WindowId,
+};
 use achart_draw::theme::{Mode, Theme};
 use achart_host::manifest::Permission;
 use achart_host::with_section;
 
 use super::{ReloadRefused, Reloaded};
 use crate::host::loading::tests::{broken_code, finish_after_wakes, rings, wait_for_modules};
+use crate::host::tests::test_broker::add_viewer;
 use crate::host::tests::{add, host, i64s, wake_and_step, wasm};
 use crate::install::fixtures::encoded;
 use crate::tests::empty_folder;
@@ -652,6 +655,21 @@ fn a_version_upgrade_activates_only_the_reserved_nodes_it_can_build() {
         [other, sma]
     );
     assert_eq!(reader.unconnected(), pending);
+    let _cleanup = fs::remove_dir_all(folder);
+}
+
+#[test]
+fn a_version_upgrade_keeps_what_a_panel_shows() {
+    let folder = empty_folder("reload-upgrade-viewed");
+    let mut host = host(&folder);
+    let node = add(&mut host, "achart-test-plugin-counter");
+    let graph = host.graph_mut();
+    let panel = add_viewer(graph, &[node.output(0)]);
+    let view = Connection::view(node.output(0), panel.input(0));
+    graph.connect_view(view.from, view.to).unwrap();
+    let report = reload(&mut host, counter_v2()).result.unwrap().unwrap();
+    assert_eq!(report.restarted.restarted, [node]);
+    assert_eq!(host.graph().connections(panel), [view]);
     let _cleanup = fs::remove_dir_all(folder);
 }
 
