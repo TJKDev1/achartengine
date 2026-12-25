@@ -5,7 +5,8 @@
 //! to the one the user connected the panel to, and
 //! [`HostRequest::CanOrder`](crate::HostRequest::CanOrder) says whether there is one.
 //!
-//! [`ends_order`] is for whoever reads a broker's fills: whether a row of them ends its order.
+//! [`asks_for_order`] and [`ends_order`] are for whoever reads the rows between a strategy and its
+//! broker: whether one asks for an order, and whether one ends it.
 
 use achart_core::Timestamp;
 use achart_draw::Rect;
@@ -114,6 +115,30 @@ pub struct OrderName {
     pub time: Timestamp,
     /// Its id, which tells apart the orders of one time.
     pub id: i64,
+}
+
+/// The columns by which the host finds a broker's answers among its outputs (ADR 0105). The first
+/// output with all of them answers a strategy's orders, and the second those by hand.
+pub const ANSWER_COLUMNS: [&str; 3] = ["order", "id", "remaining"];
+
+/// The columns by which the host finds a broker's output `open_orders` (ADR 0105).
+pub const OPEN_ORDERS_COLUMNS: [&str; 4] = ["strategy", "id", "remaining", "stop"];
+
+/// Whether a row of an orders input asks its broker for an order, so that the broker has to answer
+/// it (ADR 0105). The arguments are the row's columns of these names, `None` where one is missing.
+///
+/// A row without an `id` asks for nothing, since no answer could name its order. One that sets
+/// `cancels` only cancels. A new order needs a size that is a number and not 0. A row that sets
+/// `replaces` asks for something without a size too, and is refused then.
+#[must_use]
+pub fn asks_for_order(
+    id: Option<i64>,
+    quantity: Option<f64>,
+    cancels: Option<Timestamp>,
+    replaces: Option<Timestamp>,
+) -> bool {
+    let has_size = quantity.is_some_and(|size| size.is_finite() && size != 0.0);
+    id.is_some() && cancels.is_none() && (has_size || replaces.is_some())
 }
 
 /// Whether a row of a broker's `fills` or `hand_fills` with this `remaining` ends its order, so

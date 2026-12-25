@@ -19,6 +19,7 @@ use crate::panel_orders::PanelOrders;
 use crate::quote_board::QuoteBoard;
 use crate::recording::{RecordConfig, RecordError, RecorderSlot, Recording};
 use crate::socket::{MAX_UNREAD_SOCKET_BYTES, MAX_UNREAD_SOCKET_EVENTS, StreamEnded};
+use crate::unanswered::UnansweredOrders;
 use crate::{InvokedBy, MAX_UNANSWERED_REQUESTS, MAX_UNREAD_INVOCATIONS, Meter, StopRecord};
 
 /// The connection between a plugin's [`HostServices`](crate::HostServices) and its
@@ -61,6 +62,8 @@ pub struct NodeLink {
     /// The say the user has in a strategy's orders, which the node and the app share, or `None`
     /// while the node has no input for them that the host may hold back.
     strategy: Rc<Cell<Option<StrategyControl>>>,
+    /// The strategy's orders that a paper broker hasn't answered.
+    unanswered: UnansweredOrders,
     /// What the node used in its latest update (ADR 0034).
     meter: Meter,
     /// Which kind of instance these services belong to: a graph node, a source's catalog
@@ -264,6 +267,19 @@ impl NodeLink {
             self.set_strategy_switch(StrategySwitch::OnAgain);
         }
         switch.is_some()
+    }
+
+    /// The orders of its strategy that a paper broker has got and hasn't answered (ADR 0105). They
+    /// are none for a node without outputs for the answers.
+    #[must_use]
+    pub fn unanswered_orders(&self) -> &UnansweredOrders {
+        &self.unanswered
+    }
+
+    /// Gives this link the orders that the broker of the node before didn't answer. Clones made
+    /// before keep their own.
+    pub(crate) fn set_unanswered_orders(&mut self, unanswered: UnansweredOrders) {
+        self.unanswered = unanswered;
     }
 
     pub(crate) fn set_strategy_switch(&self, to: StrategySwitch) {

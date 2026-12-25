@@ -119,6 +119,11 @@ impl OrderGate {
             || link.strategy_switch() != Some(StrategySwitch::NeverOff)
     }
 
+    /// Whether the gate is for a strategy's orders on paper.
+    pub(crate) fn is_for_paper(&self) -> bool {
+        self.orders == GatedOrders::Paper
+    }
+
     /// What the gate's orders are called in an error.
     pub(crate) const fn takes(&self) -> &'static str {
         match self.orders {

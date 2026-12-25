@@ -2,14 +2,16 @@
 //! what a position cost and has free (ADR 0105).
 
 use super::BacktestBroker;
-use super::test_rows::{closing, limit, quiet, resting, stop, with_name};
+use super::test_rows::{self, closing, limit, quiet, resting, stop, with_name};
 use crate::test_support::{
     Bar, TestOrder, bars_with_range, bools, full_orders_dataset, hand_orders_dataset, integers,
     no_hand_orders, run_node, strings, timestamps, values,
 };
 use crate::{UNTIL_CANCELLED, market_schema, reason, terms_schema};
+use achart_abi::orders::asks_for_order;
 use achart_core::{
-    ColumnMeta, ColumnType, ColumnValues, Dataset, Licence, LicenceRule, Precision, Schema, Unit,
+    ColumnMeta, ColumnType, ColumnValues, Dataset, Licence, LicenceRule, Precision, Schema,
+    Timestamp, Unit,
 };
 use alloc::string::String;
 use alloc::vec;
@@ -35,6 +37,50 @@ fn reasons(fills: &Dataset) -> Vec<(i64, i64, String)> {
         .zip(strings(fills, "reason"))
         .filter_map(|((order, id), reason)| Some((order, id, reason?)))
         .collect()
+}
+
+/// Every row at 15 with and without an id, a cancel and a replacement, and with each kind of size.
+fn every_kind_of_row() -> Vec<TestOrder> {
+    let sizes = [None, Some(0.0), Some(f64::NAN), Some(1.0), Some(-1.0)];
+    let mut rows: Vec<TestOrder> = sizes
+        .into_iter()
+        .map(|quantity| TestOrder {
+            quantity,
+            ..with_name(TestOrder::blank(15), 3)
+        })
+        .collect();
+    let edits: [fn(TestOrder) -> TestOrder; 3] = [
+        |row| TestOrder { id: None, ..row },
+        |row| TestOrder {
+            cancels: Some(5),
+            ..row
+        },
+        |row| replacing(5, row),
+    ];
+    for edit in edits {
+        rows.extend(rows.clone().into_iter().map(edit));
+    }
+    rows
+}
+
+/// The host waits for an answer to every row that `asks_for_order` picks (ADR 0105). This crate
+/// can't call it, since it depends only on `achart-core`.
+#[test]
+fn the_broker_answers_the_rows_the_host_waits_for() {
+    let rows = every_kind_of_row();
+    let waits = |row: &TestOrder| {
+        let [cancels, replaces] = [row.cancels, row.replaces].map(|time| time.map(Timestamp));
+        asks_for_order(row.id, row.quantity, cancels, replaces)
+    };
+    for row in &rows {
+        let answers = test_rows::run(&[quiet(10), quiet(20), quiet(30)], &[*row], &[]);
+        let fills = answers.fills.iter().map(|&(_, order, id, ..)| (order, id));
+        let open = answers.open.iter().map(|&(order, id, ..)| (order, id));
+        let is_answered = fills.chain(open).any(|name| name == (15, 3));
+        assert_eq!(is_answered, waits(row), "{row:?}");
+    }
+    let waited = rows.iter().filter(|row| waits(row)).count();
+    assert_eq!((rows.len(), waited), (40, 7));
 }
 
 /// 2 bought at 10 with id 9.

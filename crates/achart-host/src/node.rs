@@ -18,6 +18,7 @@ use crate::recording::{
     InitSnapshot, PendingStep, RawStepOutcome, RecordedCallResult, check_pre_update_licence,
     redact_call_result,
 };
+use crate::unanswered::AnswerPorts;
 use crate::{NodeLink, Plugin, PluginError, Region, StopReason, StopRecord, copy_in};
 
 /// A graph node that a WASM plugin computes, using the compute messages from `achart-abi`.
@@ -73,6 +74,8 @@ pub struct PluginNode<P> {
     optional_inputs: Vec<usize>,
     /// A gate for each input that takes orders the host may hold back.
     gates: Vec<Option<OrderGate>>,
+    /// Where it answers a strategy's orders, if it is a broker that does.
+    answers: Option<AnswerPorts>,
     /// Why an `OutputsFor` request failed, if one did. The plugin may be left half changed, so
     /// the node stops asking it for schemas and fails each update with this.
     broken: RefCell<Option<NodeError>>,
@@ -151,6 +154,7 @@ impl<P: Plugin> PluginNode<P> {
             host_calls: init_host_calls,
             overflowed: init_overflowed,
         });
+        let answers = AnswerPorts::of(&outputs);
         Ok(Self {
             plugin: RefCell::new(plugin),
             fuel,
@@ -158,6 +162,7 @@ impl<P: Plugin> PluginNode<P> {
             outputs,
             optional_inputs,
             gates,
+            answers,
             link,
             broken: RefCell::new(None),
             panel: role == Role::Panel,
@@ -281,7 +286,15 @@ impl<P: Plugin + fmt::Debug> Node for PluginNode<P> {
         context: &mut Context<'_>,
         inputs: &[Input<'_>],
     ) -> Result<Vec<Vec<Change>>, NodeError> {
+        if context.starting_over() {
+            let gates = self.gates.iter().flatten();
+            let inputs = gates.filter(|gate| gate.is_for_paper()).count();
+            self.link.unanswered_orders().note_start(inputs);
+        }
         let updated = self.run_update(context, inputs);
+        if let (Some(ports), Ok(outputs)) = (self.answers, &updated) {
+            self.link.unanswered_orders().note_answers(ports, outputs);
+        }
         if updated.is_ok() {
             self.link.mark_updated_well();
         } else {
@@ -597,13 +610,20 @@ fn decode_update_response(
 impl<P> PluginNode<P> {
     /// The changes each gate lets through, or `None` for an input that gets all of its own.
     fn pass_orders(&mut self, inputs: &[Input<'_>]) -> Result<Vec<Option<Vec<Change>>>, NodeError> {
-        let link = &self.link;
+        let (link, has_answers) = (&self.link, self.answers.is_some());
         self.gates
             .iter_mut()
             .zip(inputs)
-            .map(|(gate, input)| match gate {
-                Some(gate) => gate.pass(input.changes, link),
-                None => Ok(None),
+            .map(|(gate, input)| {
+                let Some(gate) = gate else {
+                    return Ok(None);
+                };
+                let passed = gate.pass(input.changes, link)?;
+                if has_answers && gate.is_for_paper() {
+                    let sent = passed.as_deref().unwrap_or(input.changes);
+                    link.unanswered_orders().note_sent(sent);
+                }
+                Ok(passed)
             })
             .collect()
     }

@@ -16,6 +16,7 @@ use achart_bench::data::{DatasetEdit, GraphStep};
 use achart_bench::frame::{CrosshairMove, Frame, LinkedCrosshairMove};
 use achart_bench::frontends::{CanvasPaint, WgpuMesh};
 use achart_bench::inspect::InspectQuery;
+use achart_bench::orders::OrderStep;
 use achart_bench::panels::PanelCall;
 use achart_bench::series::SeriesScenario;
 use achart_bench::series_plugin::{SeriesAbi, SeriesCall};
@@ -124,6 +125,13 @@ fn time(criterion: &mut Criterion, scenario: Scenario) {
             || PluginCall::new(role),
             PluginCall::prepare,
             |call, input| call.run(input),
+        ),
+        Scenario::OrderStep { answers, rows } => bench_batched(
+            criterion,
+            id,
+            || OrderStep::new(answers, rows),
+            OrderStep::prepare,
+            OrderStep::run,
         ),
         Scenario::ToolCall(message) => {
             bench(criterion, id, || ToolCall::new(message), |call| call.run());

@@ -447,6 +447,8 @@ pub(super) struct Linked {
     /// The panel's side of a panel's node, on the instance the node runs. A node the graph
     /// builds again, in a restart, a replace or a reload, gets a new one with it (ADR 0063).
     pub(super) panel: Option<HostedPanel>,
+    /// What it was built from.
+    pub(super) description: NodeDescription,
     /// The log its plugin writes to, which names the node once the host knows its id.
     logs: Logs,
     /// Alive while the node is. The graph drops a node when it's removed, replaced or
@@ -622,9 +624,11 @@ impl Factory<'_> {
         let logs = self.node_logs(&loaded.manifest.id, node);
         // One that is new to the graph has no id yet, and starts with its strategy on.
         let switch = node.and_then(|node| self.links.switch_of(node));
+        let unanswered = node.and_then(|node| self.links.unanswered_of(node, description));
         let services = self
             .services(loaded, logs.clone())
-            .with_strategy_switch(switch.unwrap_or_default());
+            .with_strategy_switch(switch.unwrap_or_default())
+            .with_unanswered_orders(unanswered.unwrap_or_default());
         let link = services.link();
         let limits = Limits {
             // What starting the module may spend. The node then gives each request its own.
@@ -650,6 +654,7 @@ impl Factory<'_> {
         let linked = Linked {
             link,
             panel,
+            description: description.clone(),
             logs,
             alive: Rc::downgrade(&alive),
         };

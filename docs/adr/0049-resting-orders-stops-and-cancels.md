@@ -62,7 +62,8 @@ cancel that arrives as history stays back.
 `cancels: timestamp`. An order is named by its `time` and its `id`. A row with a value in
 `cancels` places nothing: it cancels the order placed at that time with the row's id, and its
 other columns are ignored. A strategy leaves a cancel's quantity missing, so a broker that
-doesn't know cancels reads it as no order. A row with no id is no order.
+doesn't know cancels reads it as no order. A row with no id is no order. Which rows get an answer is
+in [ADR 0105](0105-orders-placed-by-hand.md#answers).
 
 `stop` holds an order back until the price trades at it or beyond. An order with neither a limit
 nor a stop is a market order, and one with both is a stop-limit order, which becomes a limit

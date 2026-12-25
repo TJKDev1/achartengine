@@ -76,6 +76,7 @@ This page and [ADR 0106](0106-live-orders-are-the-hosts.md) use these words in o
   limit order that took the place of a target directly. One that was a stop in between isn't a
   target any more.
 - A **closing price** is the `close` of a bar, which changes while the bar forms.
+- A **start** of a broker goes from when it starts over until its next reset of `open_orders`.
 
 What kind an order is follows from the market and its side. On a spot market a buy with `closes` set
 is refused.
@@ -455,7 +456,7 @@ while its order fills loses no protection. If its partner sold since then, the n
 what both would still have closed: a stop for 2 whose target has sold 1 can be moved with 1 left. If
 that leaves nothing, or the old order has ended, it places nothing and answers that the row was
 refused. The answer's `reason` says which it was. Every row that replaces an order gets an answer,
-so none looks as if it were still on its way.
+unless its name is taken, so none looks as if it were still on its way.
 
 An opening order whose time is over counts as ended here, though the broker may not have ended it
 yet. A closing order that ended only because its time was over can still be replaced, by a row
@@ -481,7 +482,7 @@ is dated after that. A broker that keeps an account still fills in that bar and 
 `BacktestBroker` acts from the next bar on, so it refuses it.
 
 A replacement trades the same way as the old order and comes on the same input, or it is refused.
-One whose name is taken is skipped, as ADR 0049 has it for a second order of one name, since its
+One whose name is taken is no replacement: it is skipped or refused ([Answers](#answers)), since its
 answer couldn't be told from the other's.
 
 These rules hold for what replaces a closing order:
@@ -911,13 +912,69 @@ again. If that strategy is armed, the host says that it may.
 
 ### Answers
 
-An order is answered once `open_orders` lists it, or once a row about it in `fills` or `hand_fills`
-says that nothing is left of it, as for a refusal. A row that says how much still rests is no answer
-yet. The answer may come in a later step, for example because the broker first saves the order.
+**Every row that asks for an order gets an answer.** An order is answered once `open_orders` lists
+it, or once a row about it in `fills` or `hand_fills` says that nothing is left of it, as for a
+refusal. A row that says how much still rests is no answer yet. The answer may come in a later step,
+for example because the broker first saves the order.
+
+| A row | Gets an answer |
+|-------|----------------|
+| without an `id` | no, since no answer could name its order |
+| that sets `cancels` | none of its own: the rows about the order it names say what became of it |
+| whose name the broker has taken before | only a refusal, if at all: see below |
+| that sets `replaces` | yes. One without a size is refused as `invalid`, and the old order stays |
+| with no size, or one that is 0 or no number | no, it asks for nothing |
+| any other | yes |
+
+The first line that fits counts. The host asks `achart_abi::orders::asks_for_order`, which can't
+know the taken names. `BacktestBroker` can't call it, since its crate depends only on `achart-core`,
+so a test checks that it answers the same rows. A cancel can name an order that has no answer yet,
+and the broker cancels that one too.
 
 **The row that ends an order has exactly 0 in `remaining`.** If the number is missing or rounding
 left a speck, and `open_orders` never listed the order, it stays on its way for the host. A close by
 hand is then refused, since the order could still change the position.
+
+**A broker never places a second order under a name it has taken before.** What it does with such a
+row depends on the first order:
+
+- If that one rests or is still being saved, the broker skips the row. It mustn't refuse it: the
+  refusal would look like the end of an order that can still come to rest.
+- If that one has ended, the broker skips the row if its outputs show that order, and refuses it
+  otherwise, for example as `late`. It may refuse it in the first case too.
+
+So the outputs show every name that is skipped, or will once its order is saved. A broker that no
+longer knows its old names can refuse every row that is dated before the last one it took and
+doesn't name an order that rests or is being saved.
+
+**The host keeps the orders of a strategy that have no answer.** A paper broker's node notes each
+order as its row passes the gate, with its size, prices and `closes`, since a broker may never list
+it. It takes the order out with its answer. The host notes only appended rows, also one dated before
+the last, so the broker answers those too. For a node that lacks `fills` or `open_orders` it keeps
+nothing.
+
+**In doubt the host notes an order too many and never one too few,** since one that is missing could
+turn up after everything seemed cancelled. So before it says that nobody knows of an order, it looks
+for the name in all of `fills` and `open_orders`.
+
+- A row that repeats a name that was answered since the last start isn't noted. After a start it is,
+  since the host can't tell whether the broker took the first one.
+- At most 4,096 orders are kept for one broker. If there are more, the latest are dropped, and the
+  list says that some are missing until a start that began later has ended. The host remembers as
+  many answered names. A strategy that sends more answered orders again can fill the list with them,
+  and it then says so although none is missing.
+- If a broker has several inputs for a strategy's orders, two orders can have one name, and an
+  answer doesn't say whose it is. So its list always says that some are missing.
+
+A broker should append to `fills` and send the whole output as a reset only at the end of a start,
+since the host reads every row that changes. A reset of `open_orders` with each change is fine,
+since that list is short.
+
+A node that is built again from the same description takes these orders over, also on a new module
+or after an undo of its removal. They are unknown then, as after any start. With other settings it
+can have another account, so it begins with none. The host saves none of this. The app's own account
+in the host has no such node, and orders of several strategies. It keeps this list itself, by
+`origin` ([ADR 0107](0107-one-account-for-all-markets.md), #1166).
 
 ### Paper brokers and bars
 
@@ -929,8 +986,11 @@ it. An order placed during a bar can't wait for that, and the bar's high and low
 before it. So a broker that keeps an account between runs, as a paper broker does, follows these
 rules:
 
-1. It takes in a row of `hand_orders` in the step that brings it, and answers placing, replacing and
-   cancelling in that step.
+1. It takes in a row of `hand_orders` in the step that brings it. The answer may come later
+   ([Answers](#answers)). A cancel of an order that the broker already has is taken in before the
+   price of that update. Every other row is taken in after the price, in the order of the rows. A
+   cancel whose order comes in the same update so stays behind it: taken first, it would find
+   nothing.
 2. Until the bar ends, it fills the order only at a closing price that arrives in a later step, if
    the order's prices allow it. From the next bar the table applies.
 3. The stop and the target of an order count as placed when the order fills, so rule 2 holds for it
@@ -948,10 +1008,11 @@ fees, no cash and no `terms`.
 Where an account that the host holds is kept is in [ADR 0107](0107-one-account-for-all-markets.md).
 
 The host's node starts with no rows, so an order that was confirmed but didn't reach the broker
-isn't sent then. The broker keeps its resting orders, its position and the names it has seen. For a
-paper broker the account has a name in the node's settings, and the store holds its state under that
-name. Such a broker takes from `orders` only rows that are appended, as the gate does for a live
-one. Otherwise a strategy's whole history, which arrives as a reset, would trade again.
+isn't sent then. The broker keeps its resting orders and its position, and places no second order
+under an old name ([Answers](#answers)). For a paper broker the account has a name in the node's
+settings, and the store holds its state under that name. Such a broker takes from `orders` only rows
+that are appended, as the gate does for a live one. Otherwise a strategy's whole history, which
+arrives as a reset, would trade again.
 
 A broker that keeps an account sends nothing on `hand_fills`, `open_orders` and `positions` until it
 has read the account. An empty list would say that every order has ended. Until the first list the
@@ -964,6 +1025,57 @@ The host's node is journaled, and so is every broker that trades for real, so a 
 orders and sends none. A plugin that takes a strategy's orders on paper is journaled too, since what
 reaches it depends on when the user switched the strategy, which a replay can't know. Placing an
 order isn't an edit, and undo doesn't touch it.
+
+### The end of a start
+
+**The next reset of `open_orders` ends a broker's start.** Until then the graph still has the list
+from before, which counts for nothing. With that reset the broker has sent what it has: the orders
+that rest, and in `fills` and `hand_fills` each at least the latest 256 orders that ended before the
+start, or all that it still has.
+
+**With it a paper broker promises that no order from before the start turns up any more.** So an
+order whose outcome was unknown, and that `open_orders` doesn't list, doesn't rest, whatever the
+other outputs say of it. They only say what became of it: it filled, or it ended in another way. If
+they have no row about it that leaves nothing, the broker doesn't have it. It never arrived, or it
+ended longer ago than they go back. The host doesn't conclude any of that by itself. A live broker
+promises nothing of the kind ([ADR 0106](0106-live-orders-are-the-hosts.md)): the end of its start
+says only what rests by the exchange's own list.
+
+**A paper broker ends its start only once every row it took before the start is saved and listed, or
+refused.** It needn't wait for later rows, and must not wait for them without a limit: a strategy
+that sends a row in every step would keep the start from ever ending. The host sends nothing by hand
+during a start, so an unknown order is always from before it, and a strategy's later orders wait for
+their own answers.
+
+A broker that starts over without being built again keeps its memory, as after an edit to one of its
+wires or an update that failed. If it didn't wait, this could happen:
+
+1. The broker has taken an order and is saving it. It says nothing of the order yet, since one that
+   is listed and then lost in a crash would be worse.
+2. It starts over and sends its list without the order.
+3. The host takes the order for one that isn't there.
+4. The save goes through, and the order rests.
+
+A new instance can't do this. The gate gives it no row from before, and what the old one saved is in
+the store before the new one reads it.
+
+**At a paper broker that keeps an account nothing fills during a start, nor in the update that ends
+it.** Until then the host doesn't know what rests, so its cancels can't go out, and an order that
+the user has cancelled would fill. That holds for a stop too. It goes on in the next update, and
+fills at the first price the broker looks at then, as after a gap. `BacktestBroker` keeps no account
+and fills in its first update, and an exchange fills at any time.
+
+**A row in `positions` says that the account is there.** While a broker has said nothing, a panel
+reads an empty `open_orders`, which looks like that of an account without orders. So:
+
+- A broker sends no row of `positions` before it has sent `open_orders`. Both may come in one
+  update. While it holds back its first `open_orders`, it holds back `positions` too.
+- An account that has been read has a row in `positions`, also when nothing is held. With that row,
+  an empty `open_orders` means that nothing rests.
+
+`BacktestBroker` sends all its outputs in one update and has a row in `positions` for each bar. So
+it has none before the first bar, and a panel takes its account for one that isn't there yet.
+Nothing can trade before that bar either.
 
 ## Consequences
 

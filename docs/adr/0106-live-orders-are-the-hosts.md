@@ -364,9 +364,15 @@ the host says that the position may be unprotected. The outcome becomes known in
 (#1013):
 
 1. The host finds the client id among the resting or the ended orders.
-2. The id is in neither, and the time after which the exchange drops the request has passed. Then
-   the order doesn't exist.
+2. The time after which the exchange drops the request has passed, and the exchange, asked after
+   that, has the id in neither. Then the order doesn't exist.
 3. The exchange stays out of reach, and the user looks there and says what became of the order.
+
+Each order is settled by itself. The end of a live broker's start settles none ([ADR
+0105](0105-orders-placed-by-hand.md#the-end-of-a-start)): it says only what rests by the exchange's
+own list, and a request can still be on its way while the exchange makes that. So the start ends,
+and an order whose outcome is unknown stays so. If the broker cancelled it by its client id and the
+exchange confirmed that, it is settled too.
 
 ### Arming, locking and stopping
 

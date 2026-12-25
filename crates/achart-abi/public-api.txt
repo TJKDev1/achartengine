@@ -1198,6 +1198,9 @@ impl core::marker::Unpin for achart_abi::orders::OrderName
 impl core::marker::UnsafeUnpin for achart_abi::orders::OrderName
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::orders::OrderName
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::orders::OrderName
+pub const achart_abi::orders::ANSWER_COLUMNS: [&str; 3]
+pub const achart_abi::orders::OPEN_ORDERS_COLUMNS: [&str; 4]
+pub fn achart_abi::orders::asks_for_order(core::option::Option<i64>, core::option::Option<f64>, core::option::Option<achart_core::column::Timestamp>, core::option::Option<achart_core::column::Timestamp>) -> bool
 pub fn achart_abi::orders::ends_order(core::option::Option<f64>) -> bool
 pub mod achart_abi::palette
 pub enum achart_abi::palette::AskAnswer

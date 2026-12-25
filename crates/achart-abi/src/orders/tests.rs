@@ -3,7 +3,9 @@ use achart_draw::Rect;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::{EncodedOrder, NewOrder, OrderName, OrderNews, OrderRequest, ends_order};
+use super::{
+    EncodedOrder, NewOrder, OrderName, OrderNews, OrderRequest, asks_for_order, ends_order,
+};
 use crate::{CallValue, ErrorKind, HostRequest};
 
 const NAME: OrderName = OrderName {
@@ -32,6 +34,43 @@ fn encoded(request: OrderRequest) -> Vec<u8> {
     HostRequest::RequestOrder(EncodedOrder::new(request, None))
         .encode()
         .unwrap()
+}
+
+#[test]
+fn a_row_asks_for_an_order_if_an_answer_could_name_it() {
+    let (id, size, time) = (Some(0), Some(-1.5), Some(Timestamp(7)));
+    let cases = [
+        ("an order", id, size, None, None, true),
+        ("one without an id", None, size, None, None, false),
+        ("a replacement without an id", None, size, None, time, false),
+        ("no size", id, None, None, None, false),
+        ("a size of 0", id, Some(0.0), None, None, false),
+        (
+            "a size that is no number",
+            id,
+            Some(f64::NAN),
+            None,
+            None,
+            false,
+        ),
+        (
+            "a size without an end",
+            id,
+            Some(f64::INFINITY),
+            None,
+            None,
+            false,
+        ),
+        ("a cancel", id, None, time, None, false),
+        ("a cancel with a size", id, size, time, None, false),
+        ("a cancel that replaces", id, size, time, time, false),
+        ("a replacement", id, size, None, time, true),
+        ("a replacement without a size", id, None, None, time, true),
+    ];
+    for (what, id, quantity, cancels, replaces, asks) in cases {
+        let found = asks_for_order(id, quantity, cancels, replaces);
+        assert_eq!(found, asks, "{what}");
+    }
 }
 
 #[test]

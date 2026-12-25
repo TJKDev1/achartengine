@@ -70,6 +70,7 @@ mod linux {
     use achart_bench::frontends::{CanvasPaint, Kind, WgpuMesh};
     use achart_bench::inspect::InspectQuery;
     use achart_bench::memory::{Drawn, PluginChart, ROWS as MEMORY_ROWS};
+    use achart_bench::orders::{Answers, OrderStep, StepInput};
     use achart_bench::panels::{PanelCall, PanelMessage};
     use achart_bench::plugins::{MODULE_CACHE, Module, Plugin, Shared};
     use achart_bench::rows::{WALK_FILE, WALK_FILE_ROWS, write_walk};
@@ -442,6 +443,21 @@ mod linux {
         call
     }
 
+    /// A broker's node, and its next step.
+    fn order_step_of(answers: Answers, rows: usize) -> (OrderStep, StepInput) {
+        let mut step = must(OrderStep::new(answers, rows));
+        let input = must(step.prepare());
+        (step, input)
+    }
+
+    #[library_benchmark]
+    #[bench::burst_1000(order_step_of(Answers::Burst, K))]
+    #[bench::whole_fills_100000(order_step_of(Answers::WholeFills, HUNDRED_K))]
+    fn order_step((mut step, mut input): (OrderStep, StepInput)) -> (OrderStep, StepInput) {
+        black_box(must(step.run(&mut input)));
+        (step, input)
+    }
+
     #[library_benchmark]
     #[bench::sma(must(Instantiate::new()))]
     fn plugin_instantiate(start: Instantiate) -> (Instantiate, Vec<PluginNode<Shared>>) {
@@ -476,6 +492,7 @@ mod linux {
             tool_call,
             series_call,
             panel_call,
+            order_step,
             plugin_instantiate,
             plugin_load
         ]

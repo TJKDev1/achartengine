@@ -383,6 +383,27 @@ impl Desk {
         self.host.strategy_is_on(self.broker)
     }
 
+    /// The orders that `broker` hasn't answered: when each was placed, and whether the broker has
+    /// started over since.
+    fn unanswered(&self) -> Vec<(Timestamp, bool)> {
+        let link = &self.host.links[&self.broker].link;
+        let orders = link.unanswered_orders().list().into_iter();
+        orders
+            .map(|order| (order.name.time, order.is_unknown))
+            .collect()
+    }
+
+    /// The desk with a broker that says nothing new, after the strategy placed an order. Returns
+    /// when it did.
+    fn with_an_unanswered_order(test: &str) -> (Self, Timestamp) {
+        let mut desk = Self::before_its_first_step(test, "mute", Vec::new());
+        desk.step();
+        desk.step();
+        let order = desk.strategy_places(1.0, Some(90.0), None);
+        assert_eq!(desk.unanswered(), [(order, false)]);
+        (desk, order)
+    }
+
     /// The switch of the instance that runs `broker` now.
     fn switch_of(&self, broker: NodeId) -> Option<StrategySwitch> {
         self.host.links[&broker].link.strategy_switch()
@@ -586,6 +607,52 @@ fn an_undo_of_the_removal_brings_the_switch_back() {
         let _walked = desk.host.undo().unwrap();
         assert_eq!(desk.switch_of(desk.broker), Some(left));
     }
+}
+
+#[test]
+fn an_order_has_no_answer_until_the_broker_lists_it() {
+    let (mut desk, _) = Desk::with_an_unanswered_order("unanswered-listed");
+    desk.close.set(1000.0);
+    desk.step();
+    assert_eq!(desk.unanswered(), []);
+}
+
+#[test]
+fn a_broker_that_is_built_again_as_it_was_takes_over_what_has_no_answer() {
+    let again: [fn(&mut Desk); 4] = [
+        |desk| desk.rebuild(desk.broker, "mute"),
+        Desk::reload_the_broker,
+        Desk::build_the_strategy_again,
+        |desk| {
+            assert!(desk.host.graph_mut().remove(desk.broker));
+            desk.step();
+            let _walked = desk.host.undo().unwrap();
+            desk.step();
+        },
+    ];
+    for (case, build_again) in again.into_iter().enumerate() {
+        let (mut desk, order) = Desk::with_an_unanswered_order("unanswered-again");
+        build_again(&mut desk);
+        assert_eq!(desk.unanswered(), [(order, true)], "case {case}");
+    }
+}
+
+/// The load can't build the strategy and the bars, which are no plugins, but it builds the broker.
+#[test]
+fn a_broker_of_another_workspace_with_the_same_id_starts_without_orders() {
+    let (mut desk, _) = Desk::with_an_unanswered_order("unanswered-workspace");
+    let saved = desk.host.graph().save();
+    desk.host.run_loaded(&saved).unwrap();
+    assert_eq!(desk.unanswered(), []);
+}
+
+#[test]
+fn a_broker_with_other_settings_starts_without_orders() {
+    let (mut desk, _) = Desk::with_an_unanswered_order("unanswered-settings");
+    desk.rebuild(desk.broker, "paper");
+    assert_eq!(desk.unanswered(), []);
+    desk.rebuild(desk.broker, "mute");
+    assert_eq!(desk.unanswered(), [], "nor when it has the old ones again");
 }
 
 /// A load keeps the undo history only if it can build every node, so there are only brokers here.
