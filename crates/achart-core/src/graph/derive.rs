@@ -33,7 +33,8 @@ impl Graph {
     /// out of a changed output that the output no longer satisfies is dropped, and the node it
     /// fed goes on as after [`disconnect`](Self::disconnect). A [`replace`](Self::replace) also drops
     /// the connections that don't fit the new node. Connections a [`remove`](Self::remove)
-    /// takes with the node aren't listed.
+    /// takes with the node aren't listed, and neither are view wires
+    /// ([`connect_view`](Self::connect_view)).
     ///
     /// The host calls this after its edits to tell the user which connections went. An
     /// [undo](Self::undo) of the edit connects them again, and a connection made again by an
@@ -48,7 +49,8 @@ impl Graph {
     /// Derives the output schemas of `starts`, and of every node downstream of a schema that
     /// changed, in [`order`](Self::order). A connection out of a changed output that no longer
     /// fits is dropped. Returns the dropped connections, in the order they were dropped, and
-    /// adds them to [`take_dropped`](Self::take_dropped)'s list.
+    /// adds them to [`take_dropped`](Self::take_dropped)'s list. A dropped view wire is in neither:
+    /// no undo brings it back, and the user didn't make it.
     ///
     /// A consumer whose optional input reads the changed output before its first reset starts
     /// over: the empty dataset it reads has other columns now, and no change would tell it.
@@ -96,7 +98,7 @@ impl Graph {
                 // A feedback edge hands on the declared schema, which no edit changes, so it
                 // still fits and its target derives the same (`wiring::fed_schema`).
                 match connection.edge {
-                    Edge::Forward => {}
+                    Edge::Forward | Edge::View => {}
                     Edge::Feedback => continue,
                 }
                 if let Some(slot) = pending.get_mut(connection.to.node.0) {
@@ -105,7 +107,9 @@ impl Graph {
                 if !self.fits(connection) {
                     wiring::disconnect(&mut self.ports, connection.to);
                     self.unplugged(connection.to);
-                    dropped.push(connection);
+                    if connection.edge.is_users() {
+                        dropped.push(connection);
+                    }
                 } else if self.reads_empty(connection)
                     && let Some(inbox) = self.inboxes.get_mut(connection.to.node.0)
                 {

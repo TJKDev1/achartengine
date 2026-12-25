@@ -618,6 +618,8 @@ impl Graph {
         }
     }
 
+    /// The user's connections, by input port. View wires aren't saved, and a migration leaves them
+    /// to [`connect_view`](Self::connect_view).
     pub(super) fn live_connections(&self) -> Vec<Connection> {
         self.ports
             .iter()
@@ -625,6 +627,7 @@ impl Graph {
             .flat_map(|(id, ports)| {
                 (0..ports.sources.len()).filter_map(move |port| {
                     wiring::connection_into(&self.ports, NodeId(id).input(port))
+                        .filter(|wire| wire.edge.is_users())
                 })
             })
             .collect()
@@ -778,10 +781,16 @@ impl Graph {
     }
 
     /// Makes `connections` in [wiring order](in_wiring_order), and returns the ones it couldn't
-    /// make, in the order given, then any that derivation dropped.
+    /// make, in the order given, then any that derivation dropped. A view wire is left out: no
+    /// save has one.
     fn load_connections(&mut self, connections: &[Connection]) -> Vec<Unconnected> {
+        let connections: Vec<Connection> = connections
+            .iter()
+            .copied()
+            .filter(|connection| connection.edge.is_users())
+            .collect();
         let mut errors: Vec<Option<ConnectError>> = vec![None; connections.len()];
-        for at in in_wiring_order(connections) {
+        for at in in_wiring_order(&connections) {
             if let (Some(connection), Some(error)) = (connections.get(at), errors.get_mut(at)) {
                 *error = self.connect_with(*connection).err();
             }
@@ -1727,7 +1736,9 @@ pub(super) fn in_wiring_order(connections: &[Connection]) -> Vec<usize> {
     for (at, connection) in connections.iter().enumerate() {
         *waiting_inputs.entry(connection.to.node).or_default() += 1;
         match connection.edge {
-            Edge::Forward => out_of.entry(connection.from.node).or_default().push(at),
+            Edge::Forward | Edge::View => {
+                out_of.entry(connection.from.node).or_default().push(at);
+            }
             Edge::Feedback => {}
         }
     }
@@ -1739,7 +1750,7 @@ pub(super) fn in_wiring_order(connections: &[Connection]) -> Vec<usize> {
             connections
                 .get(at)
                 .is_some_and(|connection| match connection.edge {
-                    Edge::Forward => is_ready(&connection.from.node, &waiting_inputs),
+                    Edge::Forward | Edge::View => is_ready(&connection.from.node, &waiting_inputs),
                     Edge::Feedback => true,
                 })
         })

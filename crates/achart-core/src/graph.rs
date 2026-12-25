@@ -12,6 +12,9 @@
 //! step later, so a strategy can read its broker's fills (ADR 0042). The run order never loops:
 //! a feedback edge's target runs before its source.
 //!
+//! A view wire feeds a panel what it shows now ([`Graph::connect_view`]). It isn't an edit of the
+//! user's: no undo step has it, and no save.
+//!
 //! The graph also records the licence rules of everything each node has read, so an output
 //! built without its input's metadata is still forbidden where the input is (ADR 0016).
 
@@ -657,7 +660,7 @@ impl Graph {
         let Some((description, signature)) = self.recipe(node) else {
             return false;
         };
-        let mut wires = self.disconnect_all(node);
+        let Unwired { mut wires, .. } = self.disconnect_all(node);
         self.reset_slot(node, None);
         let fed: Vec<NodeId> = wires
             .iter()
@@ -684,9 +687,12 @@ impl Graph {
     /// The checks run in this order, and the first failure is returned:
     ///
     /// 1. either port doesn't exist,
-    /// 2. `to` is already connected,
+    /// 2. `to` is already connected by the user,
     /// 3. the output's schema doesn't satisfy the input's,
     /// 4. the connection would close a cycle: `to`'s node already runs before `from`'s.
+    ///
+    /// A [view wire](Self::connect_view) into `to` gives way, and an undo of this doesn't bring it
+    /// back.
     ///
     /// May drop connections downstream that no longer fit; see
     /// [`take_dropped`](Self::take_dropped).
@@ -712,6 +718,8 @@ impl Graph {
     /// [`ConnectError::NotKeyedByTime`] if the declared schema's key isn't a timestamp, and
     /// with [`ConnectError::NoEmptyDataset`] if the schema has no column of its key's
     /// type, or two columns of one name, so there's no empty dataset to read.
+    ///
+    /// Every [view wire](Self::connect_view) into `to`'s node gives way, not only one into `to`.
     pub fn connect_feedback(
         &mut self,
         from: OutputPort,
@@ -720,8 +728,69 @@ impl Graph {
         self.connect_with(Connection::feedback(from, to))
     }
 
-    /// Removes the connection into input port `port`, of either kind, and returns the output
-    /// port that fed it.
+    /// Feeds output port `from` into input port `to` over a view wire, in place of the view wire
+    /// that was there: `to`'s node, such as a panel, shows `from` now. The same view wire again
+    /// changes nothing.
+    ///
+    /// This is for what the app shows, not for what the user made. It gets no undo step and leaves
+    /// the [history](Self::undo), an open group and [`revision`](Self::revision) alone, and no
+    /// [`save`](Self::save) has it. So the app makes it again after a [`load`](Self::load), before
+    /// the first step.
+    ///
+    /// No undo or redo makes, moves or brings back a view wire. It stays as set last while its two
+    /// nodes stay, and goes with either of them. If one is built again, by a
+    /// [`restart`](Self::restart) or a [`replace`](Self::replace), the wire stays if it still fits.
+    /// When it goes, the input is empty until the app connects it, and
+    /// [`take_dropped`](Self::take_dropped) doesn't list it.
+    ///
+    /// The user's wires win. One into `to`, or a [feedback edge](Self::connect_feedback) into any
+    /// input of its node, takes the view wire away, also when an undo or a redo makes it. When the
+    /// user's wire goes again, the input is empty.
+    ///
+    /// Otherwise it is like a [connection](Self::connect): the next update of `to`'s node is a
+    /// reset on every input, `from`'s node runs first in each step, and the node reads `from`'s
+    /// data under its licence rules.
+    ///
+    /// # Errors
+    ///
+    /// The checks run in this order, and the first failure is returned. The view wire that was
+    /// there stays then, so an app that must not show the old one calls
+    /// [`disconnect_view`](Self::disconnect_view).
+    ///
+    /// 1. either port doesn't exist,
+    /// 2. `to` is already connected by the user ([`ConnectError::InputTaken`]),
+    /// 3. `to`'s node has an output or a feedback edge into it ([`ConnectError::NotForViews`]),
+    /// 4. the output's schema doesn't satisfy the input's.
+    pub fn connect_view(&mut self, from: OutputPort, to: InputPort) -> Result<(), ConnectError> {
+        let connection = Connection::view(from, to);
+        if wiring::is_wired(&self.ports, connection) {
+            return Ok(());
+        }
+        // The node has no outputs, so there are no schemas to derive again.
+        self.wire(connection)?;
+        self.edits.push(HostEdit::ConnectView { from, to });
+        Ok(())
+    }
+
+    /// Removes the [view wire](Self::connect_view) into input port `port`, and returns the output
+    /// port that fed it. The node goes on as after [`disconnect`](Self::disconnect).
+    ///
+    /// Like `connect_view`, this has no undo step and leaves [`revision`](Self::revision) alone.
+    ///
+    /// `None` if the port doesn't exist or has no view wire. A wire of the user's stays.
+    pub fn disconnect_view(&mut self, port: InputPort) -> Option<OutputPort> {
+        let connection = wiring::connection_into(&self.ports, port)?;
+        if connection.edge.is_users() {
+            return None;
+        }
+        wiring::disconnect(&mut self.ports, port);
+        self.unplugged(port);
+        self.edits.push(HostEdit::DisconnectView { input: port });
+        Some(connection.from)
+    }
+
+    /// Removes the user's connection into input port `port`, forward or feedback, and returns the
+    /// output port that fed it.
     ///
     /// If the port is required, the node waits from then on, until the port is connected again.
     /// Its outputs keep their last datasets meanwhile. They go back to the schemas from
@@ -732,8 +801,12 @@ impl Graph {
     /// If it is [optional](Node::input_is_optional), the node starts over with this input empty,
     /// and derives its schemas from the one it declared for it.
     ///
-    /// `None` if the port doesn't exist or wasn't connected.
+    /// `None` if the port doesn't exist or the user didn't connect it. A
+    /// [view wire](Self::connect_view) stays; [`disconnect_view`](Self::disconnect_view) removes it.
     pub fn disconnect(&mut self, port: InputPort) -> Option<OutputPort> {
+        if !wiring::connection_into(&self.ports, port)?.edge.is_users() {
+            return None;
+        }
         let connection = wiring::disconnect(&mut self.ports, port)?;
         self.unplugged(port);
         let dropped = self.rederive(&[port.node]);
@@ -785,9 +858,12 @@ impl Graph {
         self.inboxes.iter().any(Inbox::has_next_step)
     }
 
-    /// [`connect`](Self::connect) or [`connect_feedback`](Self::connect_feedback), by the
-    /// connection's edge.
+    /// [`connect`](Self::connect), [`connect_feedback`](Self::connect_feedback) or
+    /// [`connect_view`](Self::connect_view), by the connection's edge.
     fn connect_with(&mut self, connection: Connection) -> Result<(), ConnectError> {
+        if !connection.edge.is_users() {
+            return self.connect_view(connection.from, connection.to);
+        }
         self.wire(connection)?;
         let dropped = self.rederive(&[connection.to.node]);
         self.record(
@@ -873,7 +949,7 @@ impl Graph {
     /// of one. `old` is how to build the node it replaces, and the ports that node declared.
     fn replace_with(&mut self, node: NodeId, old: (NodeDescription, Signature), new: Built) {
         let description = new.description.clone();
-        let wires = self.disconnect_all(node);
+        let Unwired { wires, views } = self.disconnect_all(node);
         self.reset_slot(node, Some(new));
         // Connecting again runs every check `connect` does, so only the connections that fit
         // the new ports come back. They are a subset of the old ones, so none closes a cycle.
@@ -887,6 +963,10 @@ impl Graph {
         }
         self.rederive(&[node]);
         for &connection in &out_of {
+            let _refused = self.wire(connection);
+        }
+        // A view wire that no longer fits is gone: neither the undo nor `take_dropped` has it.
+        for connection in views {
             let _refused = self.wire(connection);
         }
         // Putting the old node back keeps the wires that are left, since they fit it, so only
@@ -943,6 +1023,8 @@ impl Graph {
     /// Puts `new` in slot `id` as if it were new, keeping the slot's connections and output
     /// schemas. `new` has the ports of the node it replaces, and derives its schemas from the
     /// same settings and inputs ([`Node::outputs_for`]), so every connection still fits.
+    ///
+    /// A node that a view wire feeds isn't restarted with its source, so it starts over instead.
     fn restart_slot(&mut self, id: NodeId, new: Built) {
         let Some(ports) = self.ports.get_mut(id.0) else {
             return;
@@ -956,11 +1038,21 @@ impl Graph {
             ports.consumers = consumers;
             ports.outputs = outputs;
         }
+        for wire in wiring::consumer_connections(&self.ports, id) {
+            if !wire.edge.is_users()
+                && let Some(inbox) = self.inboxes.get_mut(wire.to.node.0)
+            {
+                inbox.rewired();
+            }
+        }
     }
 
     /// The nodes a restart of `node` builds again: `node` and every node it feeds, directly or
     /// through others, by id, each with how to build it and the ports it declared. `None` if
     /// there is no such node.
+    ///
+    /// It doesn't follow view wires, or an undo of the restart would depend on what a panel showed
+    /// at the time.
     fn restart_set(&self, node: NodeId) -> Option<Vec<Rebuild>> {
         if !self.exists(node) {
             return None;
@@ -975,12 +1067,9 @@ impl Graph {
                 continue;
             }
             *slot = true;
-            let consumers = self
-                .ports
-                .get(next.0)
-                .into_iter()
-                .flat_map(|ports| ports.consumers.iter().flatten());
-            pending.extend(consumers.map(|input| input.node));
+            let consumers = wiring::consumer_connections(&self.ports, next).into_iter();
+            let users = consumers.filter(|wire| wire.edge.is_users());
+            pending.extend(users.map(|wire| wire.to.node));
         }
         seen.into_iter()
             .enumerate()
@@ -1004,15 +1093,18 @@ impl Graph {
         self.history.record(inverse);
     }
 
-    /// Removes every connection into and out of `node`, and returns them, as
-    /// [`wiring::disconnect_all`] does. The changes a feedback edge among them held for the
-    /// next step go too.
-    fn disconnect_all(&mut self, node: NodeId) -> Vec<Connection> {
+    /// Removes every connection into and out of `node`, and returns them in the order
+    /// [`wiring::disconnect_all`] does, the user's apart from the view wires. The changes a
+    /// feedback edge among them held for the next step go too.
+    fn disconnect_all(&mut self, node: NodeId) -> Unwired {
         let connections = wiring::disconnect_all(&mut self.ports, node);
         for connection in &connections {
             self.unplugged(connection.to);
         }
-        connections
+        let (wires, views) = connections
+            .into_iter()
+            .partition(|connection| connection.edge.is_users());
+        Unwired { wires, views }
     }
 
     /// Drops the changes input `port` holds for the next step, and any pending
@@ -1031,9 +1123,13 @@ impl Graph {
         }
     }
 
-    /// [`connect_with`](Self::connect_with) without recording it or deriving schemas again.
+    /// [`connect_with`](Self::connect_with) without recording it or deriving schemas again. The
+    /// view wires that give way leave no edit in the journal, since a replay of the edit that
+    /// calls this takes them away too.
     fn wire(&mut self, connection: Connection) -> Result<(), ConnectError> {
-        wiring::connect(&mut self.ports, connection)?;
+        for view in wiring::connect(&mut self.ports, connection)? {
+            self.unplugged(view.to);
+        }
         // A dropped connection made again, by an undo or by the host, is no longer dropped.
         self.dropped.retain(|&dropped| dropped != connection);
         if let Some(inbox) = self.inboxes.get_mut(connection.to.node.0) {
@@ -1308,6 +1404,8 @@ impl Graph {
             | HostEdit::Connect { .. }
             | HostEdit::ConnectFeedback { .. }
             | HostEdit::Disconnect { .. }
+            | HostEdit::ConnectView { .. }
+            | HostEdit::DisconnectView { .. }
             | HostEdit::Wake { .. }
             | HostEdit::AbandonGroup { .. }
             | HostEdit::Undo { .. }
@@ -1360,6 +1458,8 @@ impl Graph {
                 found(self.connect_feedback(*from, *to).is_ok())
             }
             HostEdit::Disconnect { input } => found(self.disconnect(*input).is_some()),
+            HostEdit::ConnectView { from, to } => found(self.connect_view(*from, *to).is_ok()),
+            HostEdit::DisconnectView { input } => found(self.disconnect_view(*input).is_some()),
             HostEdit::Restart { node } => self.apply_restart(edit, *node, build),
             HostEdit::Wake { node } => found(self.wake(*node)),
             HostEdit::AddDrawing { .. }
@@ -1546,6 +1646,9 @@ impl Graph {
 
     /// The connections into `node`, by input port, then those out of it, so a host that puts
     /// another node in its place can move them. Empty if the graph doesn't have the node.
+    ///
+    /// [`Edge::is_users`] tells the user's connections from the
+    /// [view wires](Self::connect_view).
     #[must_use]
     pub fn connections(&self, node: NodeId) -> Vec<Connection> {
         wiring::connections_of(&self.ports, node)
@@ -2009,8 +2112,8 @@ impl Graph {
         }
     }
 
-    /// Queues `change` for each input `output` feeds: for this step over a forward edge, and
-    /// for the next over a feedback edge. `history` says whether it carries history, for each
+    /// Queues `change` for each input `output` feeds: for this step over a forward edge or a view
+    /// wire, and for the next over a feedback edge. `history` says whether it carries history, for each
     /// kind of edge ([`publish_change`](Self::publish_change)).
     fn queue_for_consumers(&mut self, output: OutputPort, change: &Change, history: Carries) {
         let consumers = self
@@ -2026,7 +2129,7 @@ impl Graph {
                 continue;
             };
             let (queue, carries, flag) = match connection.edge {
-                Edge::Forward => (
+                Edge::Forward | Edge::View => (
                     &mut inbox.changes,
                     history.forward,
                     Some(&mut inbox.inputs_carry_history),
@@ -2072,6 +2175,14 @@ struct Carries {
     /// make the strategy's next orders carry it, and so on, so no live order would pass again
     /// (ADR 0042).
     forward: bool,
+}
+
+/// The connections that [`Graph::disconnect_all`] removed.
+struct Unwired {
+    /// The user's, which an undo makes again.
+    wires: Vec<Connection>,
+    /// The view wires, which no undo and no list may name.
+    views: Vec<Connection>,
 }
 
 /// A node a restart builds again.
@@ -2128,6 +2239,7 @@ fn connect_edit(connection: Connection) -> HostEdit {
     match edge {
         Edge::Forward => HostEdit::Connect { from, to },
         Edge::Feedback => HostEdit::ConnectFeedback { from, to },
+        Edge::View => HostEdit::ConnectView { from, to },
     }
 }
 

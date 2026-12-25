@@ -1218,10 +1218,15 @@ impl History {
     }
 
     /// Replaces the steps with `saved`'s, keeping the limit, and drops the open group's edits
-    /// so far.
+    /// so far. An edit that makes a view wire is left out: no step has one.
     fn set(&mut self, saved: &SavedHistory) {
         let step = |step: &SavedStep| HistoryStep {
-            edits: step.edits.iter().map(InverseEdit::from_saved).collect(),
+            edits: step
+                .edits
+                .iter()
+                .filter(|edit| !matches!(edit, SavedEdit::Connect(wire) if !wire.edge.is_users()))
+                .map(InverseEdit::from_saved)
+                .collect(),
             label: step.label.as_deref().and_then(normalize_label),
         };
         self.undo = saved.undo.iter().map(step).collect();

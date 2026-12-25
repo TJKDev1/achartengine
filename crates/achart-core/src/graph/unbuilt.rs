@@ -10,10 +10,10 @@ use core::mem;
 
 use super::history::{Direction, HistoryStep, Inverse, InverseEdit, Walked, app_edits};
 use super::saved::{SavedHistory, SavedNode, Unbuilt, Unconnected};
-use super::wiring::{self, Built, Connection, Edge, Signature};
+use super::wiring::{self, Built, Connection, Signature};
 use super::{
     ConnectError, Graph, NodeDescription, NodeError, NodeFactory, NodeId, Rebuild, ReplayError,
-    UndoError, then_connect,
+    UndoError, Unwired, then_connect,
 };
 use crate::chart::Owner;
 use crate::journal::HostEdit;
@@ -307,6 +307,8 @@ impl Graph {
             }
             HostEdit::RemoveLayer { key } => self.apply_remove_layer_unbuilt(key, state, diverged),
             HostEdit::Add { .. }
+            | HostEdit::ConnectView { .. }
+            | HostEdit::DisconnectView { .. }
             | HostEdit::Wake { .. }
             | HostEdit::AddDrawing { .. }
             | HostEdit::SetDrawing { .. }
@@ -493,7 +495,7 @@ impl Graph {
                     layers.insert(key, layer);
                 }
             }
-            let wires = graph.disconnect_all(node);
+            let Unwired { wires, .. } = graph.disconnect_all(node);
             graph.reset_slot(node, None);
             let fed: Vec<NodeId> = wires
                 .iter()
@@ -695,7 +697,9 @@ impl Graph {
         }
         let from_known = from_live || has_unbuilt(state.nodes, connection.from.node);
         let to_known = to_live || has_unbuilt(state.nodes, connection.to.node);
-        let live_taken = wiring::connection_into(&self.ports, connection.to).is_some();
+        // A view wire gives way once this one is made.
+        let live_taken = wiring::connection_into(&self.ports, connection.to)
+            .is_some_and(|live| live.edge.is_users());
         if !from_known || !to_known || live_taken {
             return Err(diverged());
         }
@@ -710,10 +714,7 @@ impl Graph {
     }
 
     fn connect_edge(&mut self, connection: Connection) -> Result<(), ConnectError> {
-        match connection.edge {
-            Edge::Forward => self.connect(connection.from, connection.to),
-            Edge::Feedback => self.connect_feedback(connection.from, connection.to),
-        }
+        self.connect_with(connection)
     }
 
     fn apply_owner_unbuilt(

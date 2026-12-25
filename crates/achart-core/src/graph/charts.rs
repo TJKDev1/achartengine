@@ -223,7 +223,8 @@ impl Graph {
     }
 
     /// The nodes that `node` feeds, directly or through other nodes, by forward and feedback
-    /// connections alike.
+    /// connections alike. A view wire ([`connect_view`](Self::connect_view)) doesn't count, since
+    /// what a panel shows now decides nothing about the user's nodes.
     #[must_use]
     pub fn fed_by(&self, node: NodeId) -> Vec<NodeId> {
         self.fed_without(node, None)
@@ -236,7 +237,7 @@ impl Graph {
         while let Some(next) = waiting.pop() {
             let wires = self.connections(next).into_iter();
             let readers = wires
-                .filter(|wire| wire.from.node == next)
+                .filter(|wire| wire.from.node == next && wire.edge.is_users())
                 .map(|wire| wire.to.node)
                 .filter(|&reader| Some(reader) != without);
             for reader in readers {
@@ -434,7 +435,8 @@ impl Graph {
         }
     }
 
-    /// `source` with its next owner, through the first node that keeps it, if one does.
+    /// `source` with its next owner, through the first node that keeps it, if one does. A view wire
+    /// keeps nothing, so what a panel shows now doesn't change what the user's edit does.
     fn kept_for_reader(
         &self,
         source: NodeId,
@@ -444,7 +446,7 @@ impl Graph {
     ) -> Option<(NodeId, Option<Owner>)> {
         self.connections(source)
             .iter()
-            .filter(|wire| wire.from.node == source && wire.to.node != node)
+            .filter(|wire| wire.from.node == source && wire.to.node != node && wire.edge.is_users())
             .map(|wire| wire.to.node)
             .find_map(|reader| {
                 if owned.contains(&reader) {
