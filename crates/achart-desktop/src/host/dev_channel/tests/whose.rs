@@ -866,6 +866,23 @@ fn a_tools_plugin_never_opens_a_store_of_the_apps() {
 }
 
 #[test]
+fn a_channel_in_another_dev_folder_has_stores_of_its_own() {
+    let (mut host, channel) = opened("dw-else");
+    let path = built("dw-else", "achart-test-plugin-account");
+    link(&mut host, &path, ACCOUNT);
+    let node = add_account(&mut host);
+    run(&mut host, &[node]);
+    close(&mut host, channel);
+    let other = empty_folder("dw-else-2");
+    std::fs::create_dir_all(&other).unwrap();
+    let channel = reopen(&mut host, &other.join("dev"));
+    link(&mut host, &path, ACCOUNT);
+    run(&mut host, &[node]);
+    let store = channel.folder().join("stores").join(ACCOUNT).join("store");
+    assert!(store.is_file(), "not in the folder from before");
+}
+
+#[test]
 fn two_processes_with_one_dev_folder_share_a_name_as_with_a_workspace() {
     let (mut host, channel) = opened("dw-two");
     let path = built("dw-two", "achart-test-plugin-account");

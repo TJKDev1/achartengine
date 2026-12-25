@@ -1,6 +1,7 @@
 //! Linking, loading, reloading and unloading plugins, and running commands, over the channel.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use achart_dev_channel::{ErrorKind, Json};
 use achart_host::InvokedBy;
@@ -31,16 +32,22 @@ pub(super) fn load(
 
 /// Finishes the loads compiling on `host`, waiting up to about 30 s. A compile takes well under
 /// a second alone, but a busy machine (pre-push builds alongside other work) can slow it many
-/// times over, and only a broken load should fail this wait.
+/// times over, and only a broken load should fail this wait. Once one test has waited in vain, the
+/// others wait for a second: a mutant that breaks each load would run into CI's timeout otherwise.
 pub(super) fn finish(host: &mut Host, plugin: &str) {
-    for _ in 0..3000 {
+    static IN_VAIN: AtomicBool = AtomicBool::new(false);
+    for turn in 0..3000 {
         let _finished = host.finish_loads();
         if !host.is_compiling(plugin) {
             return;
         }
+        if turn >= 100 && IN_VAIN.load(Ordering::Relaxed) {
+            break;
+        }
         std::thread::park_timeout(std::time::Duration::from_millis(10));
     }
-    panic!("{plugin} still compiles after 30 s");
+    IN_VAIN.store(true, Ordering::Relaxed);
+    panic!("{plugin} still compiles");
 }
 
 pub(super) fn state_of(host: &mut Host, plugin: &str) -> Json {
