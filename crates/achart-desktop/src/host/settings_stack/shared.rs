@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use achart_core::{
-    ChartId, Connection, Edge, Graph, LayerScope, NodeId, OutputPort, Owner, Series, SeriesId,
+    ChartId, Connection, Graph, LayerScope, NodeId, OutputPort, Owner, Series, SeriesId,
     SettingsLayer,
 };
 use achart_host::{LayerValues, PresetId};
@@ -12,6 +12,7 @@ use achart_host::{LayerValues, PresetId};
 use super::{LayerTarget, Own, Pending, StackError, Subject, own_target};
 use crate::Host;
 use crate::host::factory::node_error;
+use crate::host::wires::connect;
 
 impl Host {
     /// Makes `edit` and, in the same undo group, keeps the settings of every node whose owner it
@@ -453,11 +454,7 @@ fn copied_key(key: &[u8], from: &LayerTarget, to: &LayerTarget) -> Option<Vec<u8
 /// schema that another one passes on.
 fn connect_all(graph: &mut Graph, mut wires: Vec<Connection>) -> Vec<Connection> {
     for _ in 0..wires.len() {
-        wires.retain(|wire| match wire.edge {
-            Edge::Forward => graph.connect(wire.from, wire.to).is_err(),
-            Edge::Feedback => graph.connect_feedback(wire.from, wire.to).is_err(),
-            Edge::View => graph.connect_view(wire.from, wire.to).is_err(),
-        });
+        wires.retain(|&wire| !connect(graph, wire));
     }
     wires
 }

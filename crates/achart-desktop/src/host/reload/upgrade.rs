@@ -142,11 +142,7 @@ impl<'a> Prepared<'a> {
         pending: &[Unconnected],
     ) -> Result<BTreeSet<Connection>, MigrationError> {
         for node in &plan.replace {
-            for wire in graph
-                .connections(node.id)
-                .into_iter()
-                .filter(|w| w.from.node == node.id && w.edge.is_users())
-            {
+            for wire in graph.user_connections_from(node.id) {
                 let replacement = self.rewire(graph, wire)?;
                 if replacement != wire {
                     plan.disconnect.push(wire);

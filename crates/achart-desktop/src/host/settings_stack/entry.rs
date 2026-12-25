@@ -19,7 +19,7 @@ use super::{
 };
 use crate::host::Host;
 use crate::host::factory::node_error;
-use crate::host::wires::{candidates, same_kind};
+use crate::host::wires::{candidates, connect, same_kind};
 
 mod timeframe;
 
@@ -651,12 +651,7 @@ impl Host {
             .enumerate()
             .map(|(port, schema)| same_kind(port, schema, &schemas))
             .collect();
-        let wires = self
-            .graph
-            .connections(old)
-            .into_iter()
-            .filter(|wire| wire.from.node == old && wire.edge.is_users())
-            .collect();
+        let wires = self.graph.user_connections_from(old);
         let series = self
             .graph
             .series_in_order()
@@ -815,12 +810,7 @@ impl Moves {
             };
             let inputs = graph.inputs(wire.to.node).unwrap_or_default();
             let choices = candidates(wire.edge, (node, outputs), ports, (wire.to, inputs));
-            let moved = choices.into_iter().any(|choice| match choice.edge {
-                Edge::Forward => graph.connect(choice.from, choice.to).is_ok(),
-                Edge::Feedback => graph.connect_feedback(choice.from, choice.to).is_ok(),
-                Edge::View => graph.connect_view(choice.from, choice.to).is_ok(),
-            });
-            if !moved {
+            if !choices.into_iter().any(|choice| connect(graph, choice)) {
                 dropped.push(wire);
             }
         }

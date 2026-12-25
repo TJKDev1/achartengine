@@ -218,13 +218,8 @@ fn downstream(graph: &Graph, node: NodeId) -> BTreeSet<NodeId> {
         if !seen.insert(next) {
             continue;
         }
-        pending.extend(
-            graph
-                .connections(next)
-                .into_iter()
-                .filter(|wire| wire.from.node == next && wire.edge.is_users())
-                .map(|connection| connection.to.node),
-        );
+        let wires = graph.user_connections_from(next).into_iter();
+        pending.extend(wires.map(|wire| wire.to.node));
     }
     seen
 }
