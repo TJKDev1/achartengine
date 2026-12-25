@@ -184,8 +184,9 @@ impl Host {
             .get(plugin)
             .ok_or_else(|| DesktopError::UnknownPlugin(plugin.to_owned()))?;
         let id = &loaded.manifest.id;
-        let storage: Rc<RefCell<dyn StorageBackend>> =
-            Rc::<RefCell<FileStorage>>::clone(&self.catalog_storage);
+        let tools = loaded.tools.as_ref();
+        let stores = tools.map_or(&self.catalog_storage, |tools| &tools.catalogs);
+        let storage: Rc<RefCell<dyn StorageBackend>> = Rc::<RefCell<FileStorage>>::clone(stores);
         let network: Rc<RefCell<dyn NetBackend>> = Rc::<RefCell<Network>>::clone(&self.network);
         let services = HostServices::new(
             self.logs.written_by(id),

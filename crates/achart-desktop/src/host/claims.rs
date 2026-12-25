@@ -12,6 +12,10 @@ impl Host {
         self.settle_claims();
         let mut notes = self.storage.borrow_mut().start_step();
         notes.append(&mut self.catalog_storage.borrow_mut().start_step());
+        if let Some(tools) = self.whose.stores() {
+            notes.append(&mut tools.nodes.borrow_mut().start_step());
+            notes.append(&mut tools.catalogs.borrow_mut().start_step());
+        }
         for (plugin, note) in notes {
             self.logs.written_by(&plugin).write(LogLevel::Warn, &note);
         }
@@ -22,8 +26,15 @@ impl Host {
     /// its Init in the first update. After a step it sees which nodes claimed their names again in
     /// their first update.
     pub(super) fn settle_claims(&mut self) {
-        let nodes = self.links.iter().filter(|(_, linked)| linked.is_alive());
-        let nodes = nodes.map(|(&node, linked)| (node, &linked.link));
-        self.storage.borrow_mut().settle_claims(nodes);
+        let nodes = |of_tools: bool| {
+            let nodes = self.links.iter();
+            nodes
+                .filter(move |(_, linked)| linked.is_alive() && linked.is_tools == of_tools)
+                .map(|(&node, linked)| (node, &linked.link))
+        };
+        self.storage.borrow_mut().settle_claims(nodes(false));
+        if let Some(tools) = self.whose.stores() {
+            tools.nodes.borrow_mut().settle_claims(nodes(true));
+        }
     }
 }

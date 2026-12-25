@@ -231,6 +231,11 @@ impl FileStorage {
         self.open.tracks = true;
     }
 
+    /// How many bytes of keys and values each store may hold.
+    pub(crate) const fn quota(&self) -> usize {
+        self.quota
+    }
+
     /// The folder holding each plugin's store.
     #[must_use]
     pub fn folder(&self) -> &Path {

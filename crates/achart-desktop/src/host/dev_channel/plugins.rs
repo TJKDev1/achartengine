@@ -13,7 +13,7 @@ use achart_host::{Invocation, InvokedBy};
 
 use super::json::{Args, error, number, object, text};
 use super::{DevState, is_sensitive, is_shell};
-use crate::host::{Host, LoadedBy};
+use crate::host::Host;
 use crate::{
     Approval, Decision, InstallError, PermissionPrompt, PluginFile, PluginFolder, PluginLoaded,
 };
@@ -49,6 +49,8 @@ struct Waiting {
     path: PathBuf,
     /// The prompt, until the event loop takes it for the app.
     prompt: Option<PermissionPrompt>,
+    /// The prompt's number, which its answer has.
+    ticket: u64,
 }
 
 impl Linked {
@@ -135,16 +137,19 @@ impl Host {
         self.dev.as_mut()?.linked.waiting.as_mut()?.prompt.take()
     }
 
-    /// Ends the wait of the prompt for `plugin` that [`take_dev_prompt`](Self::take_dev_prompt)
-    /// gave, with the user's `decision`. An approved plugin is installed in the dev folder and
-    /// starts loading or reloading; a refused one stays as it was, and `plugins.list` says why.
-    /// A decision for any other plugin, such as one from a prompt of a channel that has closed
-    /// since, does nothing.
-    pub fn answer_dev_prompt(&mut self, plugin: &str, decision: &Decision) {
+    /// Ends the wait of `prompt`, which [`take_dev_prompt`](Self::take_dev_prompt) gave, with the
+    /// user's `decision`. An approved plugin is installed in the dev folder and starts loading or
+    /// reloading; a refused one stays as it was, and `plugins.list` says why.
+    ///
+    /// Each prompt is answered once, and for the file it was made for. An answer to another one
+    /// does nothing, such as one from a channel that has closed since.
+    pub fn answer_dev_prompt(&mut self, prompt: &PermissionPrompt, decision: &Decision) {
+        let plugin = prompt.plugin();
         let Some(dev) = self.dev.as_mut() else {
             return;
         };
-        if dev.linked.waiting_plugin() != Some(plugin) {
+        let waiting = dev.linked.waiting.as_ref();
+        if waiting.map(|waiting| waiting.ticket) != prompt.ticket() {
             return;
         }
         let Some(waiting) = dev.linked.waiting.take() else {
@@ -192,7 +197,7 @@ impl Host {
         let file = PluginFile::read(path).map_err(|why| failed(&why.to_string()))?;
         let plugin = file.manifest().id.clone();
         self.refuse_while_waiting()?;
-        if self.loaded_by(&plugin) == Some(LoadedBy::App) {
+        if self.is_apps(&plugin) {
             return Err(error(ErrorKind::Refused, &apps_own(&plugin)));
         }
         self.link(file, path, client)
@@ -209,7 +214,7 @@ impl Host {
             .dev_state()?
             .linked
             .path(plugin)
-            .filter(|_| self.loaded_by(plugin) != Some(LoadedBy::App))
+            .filter(|_| !self.is_apps(plugin))
             .map(Path::to_owned)
             .ok_or_else(|| not_linked(plugin))?;
         self.refuse_while_waiting()?;
@@ -224,10 +229,10 @@ impl Host {
         self.link(file, &path, client)
     }
 
-    /// `plugins.unload`: removes a linked plugin's nodes as one undo step, unloads it and
-    /// removes its install. A plugin that asks for orders stays: its nodes may hold resting
-    /// orders, which the user decides about in the window. A linked plugin that isn't loaded,
-    /// such as one the user refused, is forgotten and its install removed.
+    /// `plugins.unload`: unloads a linked plugin and removes its install. Its nodes stay as nodes
+    /// of a plugin that isn't loaded. A plugin that asks for orders stays: its nodes may hold
+    /// resting orders, which the user decides about in the window. A linked plugin that isn't
+    /// loaded, such as one the user refused, is forgotten and its install removed.
     pub(super) fn plugins_unload(&mut self, args: &Args<'_>) -> Result<Json, ErrorAnswer> {
         let plugin = args.required_text("plugin")?;
         if !self.is_linked(self.dev_state()?, plugin) {
@@ -252,9 +257,8 @@ impl Host {
         }
         linked.check_folders(plugin)?;
         let loaded = self.plugins.contains_key(plugin) || self.is_compiling(plugin);
-        // `unload_plugin` removes the nodes as one undo step.
-        let removed_nodes = if loaded {
-            self.unload_plugin(plugin)
+        let kept_nodes = if loaded {
+            self.unload_keeping(plugin)
                 .map_err(|why| failed(&why.to_string()))?
                 .nodes
                 .len()
@@ -270,7 +274,9 @@ impl Host {
         }
         Ok(object([
             ("plugin", text(plugin)),
-            ("removed_nodes", number(removed_nodes as u64)),
+            // The channel removes no node. An earlier host did, and its clients read this.
+            ("removed_nodes", number(0)),
+            ("kept_nodes", number(kept_nodes as u64)),
         ]))
     }
 
@@ -334,12 +340,15 @@ impl Host {
                 .remember(&plugin, path, started);
             return answer.map(|()| state_json(&plugin, "compiling"));
         }
+        let ticket = self.whose.ticket();
         let prompt =
-            PermissionPrompt::for_developer_tool(&file, replaces, previous.as_ref(), client);
+            PermissionPrompt::for_developer_tool(&file, replaces, previous.as_ref(), client)
+                .with_ticket(ticket);
         self.dev_state_mut()?.linked.waiting = Some(Waiting {
             file,
             path: path.to_owned(),
             prompt: Some(prompt),
+            ticket,
         });
         // The loop hands the prompt to the app when it wakes.
         self.dev_wake.ring();
@@ -352,7 +361,7 @@ impl Host {
     fn start_linked(&mut self, file: &PluginFile, approval: &Approval) -> Result<(), String> {
         let plugin = file.manifest().id.clone();
         // The user may have left the prompt open since the first checks.
-        if self.loaded_by(&plugin) == Some(LoadedBy::App) {
+        if self.is_apps(&plugin) {
             return Err(apps_own(&plugin));
         }
         self.dev_state()
@@ -360,11 +369,11 @@ impl Host {
             .map_err(|why| why.to_string())?;
         let wasm = file.wasm().to_vec();
         let started = if self.plugins.contains_key(&plugin) {
-            self.begin_reload(&plugin, wasm, approval)
+            self.begin_any_reload(&plugin, wasm, approval)
         } else {
             let approved = approval.approved.clone();
-            self.begin_load_by(LoadedBy::DeveloperTool, wasm, approved)
-                .map(drop)
+            let stores = self.whose.stores().cloned();
+            self.begin_load_with(stores, wasm, approved).map(drop)
         };
         started.map_err(|why| why.to_string())?;
         let installed = match self.dev.as_ref() {
@@ -449,9 +458,12 @@ fn state_json(plugin: &str, state: &str) -> Json {
     object([("plugin", text(plugin)), ("state", text(state))])
 }
 
-/// Why a tool can't load the plugin `plugin`, which the app runs.
+/// Why a tool can't load the plugin `plugin`, whose id is the app's in this run.
 fn apps_own(plugin: &str) -> String {
-    format!("the app installed {plugin}; only a plugin the channel linked can be replaced")
+    format!(
+        "{plugin} is a plugin of the app's; give yours another id, or uninstall the app's and start \
+         the app again"
+    )
 }
 
 fn not_linked(plugin: &str) -> ErrorAnswer {

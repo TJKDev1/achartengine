@@ -231,6 +231,9 @@ pub enum DesktopError {
     Compiling(String),
     /// No plugin with this id is loaded.
     UnknownPlugin(String),
+    /// A developer tool loaded the plugin with this id, so it takes no module, no watched file and
+    /// no approval of the app's (ADR 0074). The app can unload it, and then load its own.
+    DeveloperTools(String),
     /// A new build of a loaded plugin's module can't replace the one it runs (#261).
     Reload(ReloadRefused),
     /// A live settings upgrade failed. The old graph and module remain active.
@@ -280,6 +283,7 @@ impl fmt::Display for DesktopError {
             Self::AlreadyLoaded(id) => write!(f, "`{id}` is loaded already"),
             Self::Compiling(id) => write!(f, "`{id}` is still compiling"),
             Self::UnknownPlugin(id) => write!(f, "no plugin `{id}` is loaded"),
+            Self::DeveloperTools(id) => write!(f, "a developer tool loaded `{id}`"),
             Self::Reload(refused) => write!(f, "can't reload the plugin: {refused}"),
             Self::Migration(error) => write!(f, "cannot migrate plugin nodes: {error}"),
             Self::Step(errors) => {
@@ -330,6 +334,7 @@ impl std::error::Error for DesktopError {
             | Self::AlreadyLoaded(_)
             | Self::Compiling(_)
             | Self::UnknownPlugin(_)
+            | Self::DeveloperTools(_)
             | Self::Step(_) => None,
         }
     }

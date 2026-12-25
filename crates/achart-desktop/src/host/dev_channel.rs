@@ -1,14 +1,14 @@
 //! Opening the developer control channel and answering its requests on the event loop
 //! (ADR 0074).
 
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use achart_core::Timestamp;
+use achart_core::{NodeId, Timestamp};
 use achart_dev_channel::{ErrorAnswer, ErrorKind, Json, Request};
 
-use super::{Host, LoadedBy};
+use super::Host;
+use super::whose::LoadedBy;
 use crate::Windows;
 use crate::dev_channel::{self, DevChannel, DevChannelError, HELLO_WITHIN, Inbox, Options};
 use crate::net::Wake;
@@ -118,6 +118,7 @@ impl Host {
         self.close_dev_channel();
         let (channel, inbox) = dev_channel::open(options, self.dev_wake.clone())?;
         self.logs.keep_history();
+        self.open_tool_stores(options.folder);
         self.dev = Some(DevState {
             inbox,
             folder: options.folder.to_owned(),
@@ -159,18 +160,22 @@ impl Host {
         }
     }
 
-    /// Whether the plugin `id` is one that the channel of `dev` linked, which a tool may read,
-    /// replace and unload. An attempt that failed, or that the user refused, gives a tool no right
-    /// to a plugin of the app's that has the id.
+    /// Whether the plugin `id` is a tool's, which a tool may read, replace and unload. An attempt
+    /// that failed, or that the user refused, gives no right to an id of the app's, and neither
+    /// does a plugin of the app's that isn't loaded now.
     fn is_linked(&self, dev: &DevState, id: &str) -> bool {
-        match self.loaded_by(id) {
-            Some(by) => by == LoadedBy::DeveloperTool,
-            None => dev.linked.has(id),
-        }
+        let is_tools = self.loaded_by(id) == Some(LoadedBy::DeveloperTool);
+        !self.is_apps(id) && (is_tools || dev.linked.has(id))
+    }
+
+    /// Whether a tool may read all of `node`, whose plugin is `id`. A node that was there before
+    /// the tool's plugin ran may have been set for the app's, so its texts stay private.
+    fn is_tools_node(&self, dev: &DevState, id: &str, node: NodeId) -> bool {
+        self.is_linked(dev, id) && self.is_since_tool(id, node)
     }
 
     /// Forgets the closed channel: frees its histories and unloads every plugin a tool loaded.
-    /// Their nodes stay in the graph as nodes of a plugin that isn't loaded, and their installs
+    /// Their nodes stay in the workspace as nodes of a plugin that isn't loaded, and their installs
     /// stay in the dev folder for the next session (ADR 0074).
     fn close_dev_channel(&mut self) {
         let Some(dev) = self.dev.take() else {
@@ -179,18 +184,41 @@ impl Host {
         dev.recordings.discard(self);
         self.logs.drop_history();
         // Turning dev mode off unloads them all, broker plugins included: the app asks the user
-        // first while a linked broker holds paper orders (ADR 0074). One that another needs, or
-        // that is the running shell, stays as it is.
-        let known = dev
-            .linked
-            .ids()
-            .chain(self.plugins.keys().map(String::as_str));
-        let tools: BTreeSet<String> = known
-            .filter(|id| self.loaded_by(id) == Some(LoadedBy::DeveloperTool))
-            .map(ToOwned::to_owned)
-            .collect();
-        for plugin in tools {
-            let _kept = self.unload_plugin(&plugin);
+        // first while a linked broker holds paper orders (ADR 0074).
+        self.unload_tools_plugins();
+    }
+
+    /// Unloads every plugin that a tool loaded, and ends its loads that still compile. The nodes
+    /// stay, as nodes of a plugin that isn't loaded, with no step in the undo history. One that
+    /// something still holds stays: a plugin that needs it, a palette preview, a repair, or the
+    /// shell that it is.
+    fn unload_tools_plugins(&mut self) {
+        let is_tools = |host: &Self, id: &str| host.loaded_by(id) == Some(LoadedBy::DeveloperTool);
+        let compiling: Vec<String> = self.loads.ids().cloned().collect();
+        for id in compiling {
+            if is_tools(self, &id) {
+                let _was_compiling = self.cancel_load(&id);
+            }
+        }
+        // One that another needs can go once that one has.
+        loop {
+            let loaded: Vec<String> = self.plugins.keys().cloned().collect();
+            let mut gone = false;
+            for id in loaded {
+                gone |= is_tools(self, &id) && self.unload_keeping(&id).is_ok();
+            }
+            if !gone {
+                return;
+            }
+        }
+    }
+
+    /// Unloads the plugins that a tool left loaded as its channel closed, once nothing holds them
+    /// any more. A step asks for it.
+    pub(super) fn unload_left_by_tools(&mut self) {
+        let left = self.plugins.values().any(|loaded| loaded.tools.is_some());
+        if left && self.dev.is_none() {
+            self.unload_tools_plugins();
         }
     }
 

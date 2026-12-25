@@ -333,6 +333,7 @@ impl Host {
         // A preview was in the old graph.
         self.previewing = false;
         self.graphs_opened += 1;
+        self.note_graph_opened();
         self.older = OlderRows::default();
         self.drawings.charts.clear();
         // The old graph's nodes are gone, and a new node may have an old one's id.
@@ -453,6 +454,8 @@ pub(super) struct Linked {
     /// restarted, and an edit drops one it built but couldn't put in place, so the host can
     /// tell a link it still needs from one it doesn't without knowing what each edit did.
     pub(super) alive: Weak<()>,
+    /// Whether its plugin is a developer tool's, whose stores are apart from the app's.
+    pub(super) is_tools: bool,
 }
 
 impl Linked {
@@ -500,6 +503,7 @@ pub(super) fn node_error(error: DesktopError) -> NodeError {
         | DesktopError::AlreadyLoaded(_)
         | DesktopError::Compiling(_)
         | DesktopError::UnknownPlugin(_)
+        | DesktopError::DeveloperTools(_)
         | DesktopError::Reload(_)
         | DesktopError::Migration(_)
         | DesktopError::Step(_)
@@ -652,6 +656,7 @@ impl Factory<'_> {
             panel,
             logs,
             alive: Rc::downgrade(&alive),
+            is_tools: loaded.tools.is_some(),
         };
         let tracked = Tracked {
             node: built,
@@ -676,8 +681,8 @@ impl Factory<'_> {
     /// The services a node of `loaded` calls the host through, writing its log lines to `logs`.
     fn services(&self, loaded: &Loaded, logs: Logs) -> HostServices {
         let id = &loaded.manifest.id;
-        let storage: Rc<RefCell<dyn StorageBackend>> =
-            Rc::<RefCell<FileStorage>>::clone(self.storage);
+        let stores = (loaded.tools.as_ref()).map_or(self.storage, |tools| &tools.nodes);
+        let storage: Rc<RefCell<dyn StorageBackend>> = Rc::<RefCell<FileStorage>>::clone(stores);
         let network: Rc<RefCell<dyn NetBackend>> = Rc::<RefCell<Network>>::clone(self.network);
         let services = HostServices::new(logs, Grants::new(&loaded.manifest, &loaded.approved))
             .with_storage(id, storage)

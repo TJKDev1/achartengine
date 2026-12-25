@@ -368,6 +368,7 @@ pub enum achart_desktop::DesktopError
 pub achart_desktop::DesktopError::AlreadyLoaded(alloc::string::String)
 pub achart_desktop::DesktopError::Chart(achart_chart::ChartError)
 pub achart_desktop::DesktopError::Compiling(alloc::string::String)
+pub achart_desktop::DesktopError::DeveloperTools(alloc::string::String)
 pub achart_desktop::DesktopError::EventLoop(winit::error::EventLoopError)
 pub achart_desktop::DesktopError::Exit
 pub achart_desktop::DesktopError::Exit::failure: alloc::boxed::Box<achart_desktop::DesktopError>
@@ -3349,7 +3350,7 @@ pub fn achart_desktop::Host::settings_form<'a>(&'a self, achart_desktop::Subject
 pub fn achart_desktop::Host::settings_layer(&self, &achart_desktop::LayerTarget) -> core::result::Result<core::option::Option<achart_host::settings_stack::LayerValues>, achart_desktop::StackError>
 pub fn achart_desktop::Host::settings_stack(&self, achart_desktop::Subject) -> core::result::Result<alloc::vec::Vec<achart_desktop::LayerTarget>, achart_desktop::StackError>
 impl achart_desktop::Host
-pub fn achart_desktop::Host::answer_dev_prompt(&mut self, &str, &achart_desktop::Decision)
+pub fn achart_desktop::Host::answer_dev_prompt(&mut self, &achart_desktop::PermissionPrompt, &achart_desktop::Decision)
 pub fn achart_desktop::Host::take_dev_prompt(&mut self) -> core::option::Option<achart_desktop::PermissionPrompt>
 impl achart_desktop::Host
 pub fn achart_desktop::Host::answer_folder_dialog(&mut self, achart_desktop::DialogId, core::option::Option<std::path::PathBuf>) -> core::option::Option<achart_desktop::FolderAnswer>

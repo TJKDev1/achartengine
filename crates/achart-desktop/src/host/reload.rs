@@ -17,7 +17,7 @@ use achart_host_wasmtime::WasmtimeRuntime;
 use super::chart_type::reads_prices;
 use super::loading::Load;
 use super::series::{SeriesKind, start_plugin};
-use super::{Host, Loaded, LoadedBy, ReadPlugin, Regranted, settings_version};
+use super::{Host, Loaded, ReadPlugin, Regranted, settings_version};
 use crate::{Approval, DesktopError, LayerMigration};
 
 mod upgrade;
@@ -147,12 +147,24 @@ impl Host {
     /// # Errors
     ///
     /// With the host unchanged: [`DesktopError::UnknownPlugin`] if no plugin `plugin` is
-    /// loaded, [`DesktopError::Compiling`] if a load or reload of it is compiling, what
+    /// loaded, [`DesktopError::DeveloperTools`] if a developer tool loaded it,
+    /// [`DesktopError::Compiling`] if a load or reload of it is compiling, what
     /// [`begin_load`](Self::begin_load) reports for a section that doesn't read, and
     /// [`DesktopError::Reload`] if the module can't replace the loaded one: see
     /// [`ReloadRefused`]. Asking for more than `approval` covers is one of them, so a reload
     /// never widens the plugin's grants without the user's approval.
     pub fn begin_reload(
+        &mut self,
+        plugin: &str,
+        wasm: Vec<u8>,
+        approval: &Approval,
+    ) -> Result<(), DesktopError> {
+        self.refuse_tools_plugin(plugin)?;
+        self.begin_any_reload(plugin, wasm, approval)
+    }
+
+    /// [`begin_reload`](Self::begin_reload), also of a plugin that a developer tool loaded.
+    pub(super) fn begin_any_reload(
         &mut self,
         plugin: &str,
         wasm: Vec<u8>,
@@ -225,7 +237,8 @@ impl Host {
             return Err(DesktopError::UnknownPlugin(plugin.to_owned()));
         }
         // The new module is whose the old one was.
-        let by = self.loaded_by(plugin).unwrap_or(LoadedBy::App);
+        let old = self.plugins.get(plugin);
+        let tools = old.and_then(|loaded| loaded.tools.clone());
         if let Some((read, _)) = &reload.node {
             let loaded = self
                 .plugins
@@ -235,7 +248,7 @@ impl Host {
             if self.check_upgrade(loaded, read)?
                 && let Some((read, approved)) = reload.node
             {
-                return self.upgrade_nodes(read.compiled(module, approved, by));
+                return self.upgrade_nodes(read.compiled(module, approved, tools));
             }
         }
         let mut reloaded = Reloaded::default();
@@ -246,7 +259,7 @@ impl Host {
         }
         if let Some((read, approved)) = reload.node {
             let label = format!("Reload {}", read.manifest.display_name());
-            self.install_plugin(read, module, approved, by);
+            self.install_plugin(read, module, approved, tools);
             reloaded.restarted = self.restart_plugin(plugin, label);
             let is_shell = self.shell() == Some(plugin);
             reloaded.shell = is_shell && self.restart_shell_on_new_module();

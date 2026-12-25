@@ -19,7 +19,8 @@ use achart_host_wasmtime::{ModuleCompiler, WasmtimeRuntime};
 
 use super::reload::Reload;
 use super::watch::Watches;
-use super::{Host, LoadedBy, ReadPlugin, Reloaded};
+use super::whose::ToolStores;
+use super::{Host, ReadPlugin, Reloaded};
 use crate::DesktopError;
 use crate::net::Wake;
 
@@ -71,7 +72,8 @@ pub(super) enum Load {
     New {
         read: Box<ReadPlugin>,
         approved: Vec<Permission>,
-        by: LoadedBy,
+        /// The stores it gets if a developer tool loads it.
+        tools: Option<ToolStores>,
     },
     /// [`Host::begin_reload`]: the module replaces the loaded plugin's.
     Reload(Box<Reload>),
@@ -136,12 +138,18 @@ impl Loads {
             .is_some_and(|compiling| compiling.load.kind() == kind)
     }
 
-    /// Who began the load of plugin `id` that is compiling, if it isn't loaded yet.
-    pub(super) fn begun_by(&self, id: &str) -> Option<LoadedBy> {
-        match self.compiling.get(id)?.load {
-            Load::New { by, .. } => Some(by),
+    /// Whether a developer tool began the load of plugin `id` that is compiling, or `None` if
+    /// none is or it reloads a loaded plugin.
+    pub(super) fn is_for_tool(&self, id: &str) -> Option<bool> {
+        match &self.compiling.get(id)?.load {
+            Load::New { tools, .. } => Some(tools.is_some()),
             Load::Reload(_) => None,
         }
+    }
+
+    /// The ids of the plugins whose load or reload is compiling.
+    pub(super) fn ids(&self) -> impl Iterator<Item = &String> {
+        self.compiling.keys()
     }
 
     /// Starts compiling `wasm` with `compiler` on a worker thread, for `load` of plugin `id`,
@@ -231,13 +239,15 @@ impl Host {
         wasm: Vec<u8>,
         approved: Vec<Permission>,
     ) -> Result<String, DesktopError> {
-        self.begin_load_by(LoadedBy::App, wasm, approved)
+        let id = self.begin_load_with(None, wasm, approved)?;
+        self.whose.claim(&id);
+        Ok(id)
     }
 
-    /// [`begin_load`](Self::begin_load), for `by`.
-    pub(super) fn begin_load_by(
+    /// [`begin_load`](Self::begin_load), for a developer tool if `tools` has the plugin's stores.
+    pub(super) fn begin_load_with(
         &mut self,
-        by: LoadedBy,
+        tools: Option<ToolStores>,
         wasm: Vec<u8>,
         approved: Vec<Permission>,
     ) -> Result<String, DesktopError> {
@@ -247,7 +257,7 @@ impl Host {
         let load = Load::New {
             read: Box::new(read),
             approved,
-            by,
+            tools,
         };
         self.loads
             .begin(&self.runtime.compiler(), id.clone(), wasm, load);
@@ -287,8 +297,12 @@ impl Host {
             let result = match module {
                 Err(error) => Err(DesktopError::Plugin(error)),
                 Ok(module) => match compiling.load {
-                    Load::New { read, approved, by } => {
-                        self.install_new_plugin(*read, module, approved, by);
+                    Load::New {
+                        read,
+                        approved,
+                        tools,
+                    } => {
+                        self.install_new_plugin(*read, module, approved, tools);
                         Ok(None)
                     }
                     Load::Reload(reload) => self.swap_module(&plugin, *reload, module).map(Some),

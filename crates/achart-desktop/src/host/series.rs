@@ -89,8 +89,8 @@ impl Host {
     ///
     /// [`DesktopError::Plugin`] if the manifest or settings schema doesn't read or wasmtime
     /// can't compile the module, [`DesktopError::NotASeries`] if the plugin has no series role,
-    /// and [`DesktopError::AlreadyLoaded`] if a series of its kind is, or a developer tool loaded a
-    /// plugin with its id.
+    /// [`DesktopError::AlreadyLoaded`] if a series of its kind is, and
+    /// [`DesktopError::DeveloperTools`] if a developer tool loaded a plugin with its id.
     pub fn load_series_plugin(&mut self, wasm: &[u8]) -> Result<String, DesktopError> {
         let manifest = read_manifest(wasm)?;
         if !manifest.roles.contains(&Role::Series) {
@@ -99,7 +99,7 @@ impl Host {
         if self.series_kinds.contains_key(&manifest.id) {
             return Err(DesktopError::AlreadyLoaded(manifest.id));
         }
-        self.refuse_tools_id(&manifest.id)?;
+        self.refuse_tools_plugin(&manifest.id)?;
         let schema = read_settings_schema(wasm)?;
         let module = self.runtime.load(wasm)?;
         let id = manifest.id.clone();
@@ -117,6 +117,7 @@ impl Host {
         self.upgrade_loaded_series(&id);
         self.note_chart_type(&id);
         self.forget_removal_if_back(&id);
+        self.whose.claim(&id);
         Ok(id)
     }
 

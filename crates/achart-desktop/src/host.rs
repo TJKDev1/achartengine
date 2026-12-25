@@ -75,6 +75,7 @@ pub use settings_stack::{
     PluginForm, PreferencesUndoError, StackError, Subject, TargetScope, TimeframeOutcome, Variant,
     YourDefaults,
 };
+use whose::{ToolStores, Whose};
 
 /// The fuel each request to a plugin gets: its budget of WebAssembly instructions. It is ten
 /// times what the first-plugin guide gives, because a plugin that recomputes its whole output on
@@ -216,6 +217,8 @@ pub struct Host {
     feeds: Option<feeds::Feeds>,
     /// Which presses the user meant for the window they went to (ADR 0105).
     pub(crate) presses: Presses,
+    /// Whose plugin each id is, the app's or a developer tool's (ADR 0074).
+    whose: Whose,
 }
 
 /// The network that plugins' calls go through. ureq reads the proxy from the environment, as
@@ -296,7 +299,7 @@ impl ReadPlugin {
         self,
         module: <WasmtimeRuntime as Runtime>::Module,
         approved: Vec<Permission>,
-        by: LoadedBy,
+        tools: Option<ToolStores>,
     ) -> Loaded {
         Loaded {
             module,
@@ -306,7 +309,7 @@ impl ReadPlugin {
             services: self.services,
             commands: self.commands,
             approved,
-            by,
+            tools,
             digest: self.digest,
         }
     }
@@ -324,20 +327,11 @@ struct Loaded {
     services: Services,
     commands: Commands,
     approved: Vec<Permission>,
-    /// Who loaded it. A reload keeps it.
-    by: LoadedBy,
+    /// The stores it uses if a developer tool loaded it, or `None` for a plugin of the app's. A
+    /// reload keeps them (ADR 0074).
+    tools: Option<ToolStores>,
     /// The digest of its module, which clears its palette store when the module changes.
     digest: ModuleDigest,
-}
-
-/// Who loaded a plugin's module. The developer channel may unload, replace and read only what a
-/// tool loaded (ADR 0074).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum LoadedBy {
-    /// The app, for the user.
-    App,
-    /// A developer tool, over the developer channel.
-    DeveloperTool,
 }
 
 impl Host {
@@ -411,6 +405,7 @@ impl Host {
             panel_requests: PanelRequests::default(),
             feeds: None,
             presses: Presses::new(monotonic_clock()),
+            whose: Whose::default(),
             // The font is built into the renderer, so it doesn't fail to load in practice.
             fonts: Registries::new(measurer.as_deref()),
             measurer,
@@ -526,28 +521,9 @@ impl Host {
         let read = ReadPlugin::from_wasm(wasm)?;
         self.refuse_taken_id(&read.manifest.id)?;
         let module = self.runtime.load(wasm)?;
-        let approved = approved.to_vec();
-        Ok(self.install_new_plugin(read, module, approved, LoadedBy::App))
-    }
-
-    /// Who loaded the plugin that runs or compiles under the id `id`, or `None` if none does. The
-    /// channel loads node plugins only, so a series or a drawing tool is the app's.
-    fn loaded_by(&self, id: &str) -> Option<LoadedBy> {
-        let series = self.series_kinds.get(id);
-        if series.is_some_and(SeriesKind::is_plugin) || self.drawings.plugins.contains_key(id) {
-            return Some(LoadedBy::App);
-        }
-        let loaded = self.plugins.get(id).map(|loaded| loaded.by);
-        loaded.or_else(|| self.loads.begun_by(id))
-    }
-
-    /// Refuses the app's load of a series or a drawing tool under the id of a plugin that a
-    /// developer tool loaded, so no id ever belongs to both.
-    fn refuse_tools_id(&self, id: &str) -> Result<(), DesktopError> {
-        if self.loaded_by(id) == Some(LoadedBy::DeveloperTool) {
-            return Err(DesktopError::AlreadyLoaded(id.to_owned()));
-        }
-        Ok(())
+        let id = self.install_new_plugin(read, module, approved.to_vec(), None);
+        self.whose.claim(&id);
+        Ok(id)
     }
 
     /// Refuses a load of plugin `id` while one is loaded or compiling under that id.
@@ -568,17 +544,20 @@ impl Host {
         read: ReadPlugin,
         module: <WasmtimeRuntime as Runtime>::Module,
         approved: Vec<Permission>,
-        by: LoadedBy,
+        tools: Option<ToolStores>,
     ) -> String {
         let id = read.manifest.id.clone();
+        if tools.is_some() {
+            self.note_tools_load(&id);
+        }
         let outdated = read
             .schema
             .as_ref()
             .is_some_and(|schema| self.nodes_need_upgrade(&id, schema));
         if !outdated {
-            return self.install_plugin(read, module, approved, by);
+            return self.install_plugin(read, module, approved, tools);
         }
-        let candidate = read.compiled(module, approved, by);
+        let candidate = read.compiled(module, approved, tools);
         let result = self.upgrade_nodes(candidate.clone());
         let installed = result.is_ok();
         self.load_upgrades.push(LoadUpgrade {
@@ -598,9 +577,9 @@ impl Host {
         read: ReadPlugin,
         module: <WasmtimeRuntime as Runtime>::Module,
         approved: Vec<Permission>,
-        by: LoadedBy,
+        tools: Option<ToolStores>,
     ) -> String {
-        self.install_compiled(read.compiled(module, approved, by))
+        self.install_compiled(read.compiled(module, approved, tools))
     }
 
     fn install_compiled(&mut self, candidate: Loaded) -> String {
@@ -679,6 +658,7 @@ impl Host {
     /// [`DesktopError::Step`] with every node that failed. The bus is delivered either way,
     /// and the graph steps again the next time.
     pub fn step(&mut self, now: Timestamp) -> Result<(), DesktopError> {
+        self.unload_left_by_tools();
         self.network.borrow_mut().deliver();
         self.start_storage_step();
         // Before the workspace, so what their prices do to an account shows there in this step.
@@ -917,6 +897,7 @@ impl Host {
             panel_requests: PanelRequests::default(),
             feeds: None,
             presses: Presses::new(monotonic_clock()),
+            whose: Whose::default(),
             measurer: None,
             fonts: Registries::default(),
             view_watch: None,
@@ -1082,6 +1063,7 @@ mod toggle;
 pub(crate) mod tools;
 mod unload;
 mod watch;
+mod whose;
 mod wires;
 
 #[cfg(test)]

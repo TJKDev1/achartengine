@@ -143,6 +143,7 @@ fn only_links_of_nodes_in_the_graph_are_kept() {
     let node = NodeId::from_index(0);
     let kept = Rc::new(());
     let linked = |alive: &Rc<()>| Linked {
+        is_tools: false,
         link: NodeLink::default(),
         panel: None,
         logs: achart_host::Logs::new(),

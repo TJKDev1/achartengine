@@ -114,7 +114,7 @@ impl Host {
                 "a plugin that asks for orders or secrets cannot be recorded",
             ));
         }
-        if !self.is_linked(dev, &loaded.manifest.id)
+        if !self.is_tools_node(dev, &loaded.manifest.id, id)
             && !settings_visible(&description.settings, loaded.schema.as_ref())
         {
             return Err(error(

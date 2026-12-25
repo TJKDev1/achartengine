@@ -74,13 +74,14 @@ impl Host {
     ///
     /// # Errors
     ///
-    /// [`DesktopError::UnknownPlugin`] if no plugin with that id is loaded. The host is then
-    /// unchanged.
+    /// [`DesktopError::UnknownPlugin`] if no plugin with that id is loaded, and
+    /// [`DesktopError::DeveloperTools`] if a developer tool loaded it. The host is then unchanged.
     pub fn set_approval(
         &mut self,
         plugin: &str,
         approved: &[Permission],
     ) -> Result<Regranted, DesktopError> {
+        self.refuse_tools_plugin(plugin)?;
         let loaded = self
             .plugins
             .get_mut(plugin)

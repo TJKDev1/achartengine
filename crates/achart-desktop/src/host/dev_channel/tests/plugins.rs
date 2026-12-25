@@ -10,10 +10,10 @@ use super::{args, ask, get, items, opened, text};
 use crate::host::Host;
 use crate::{Decision, PluginFolder};
 
-const LOGGER: &str = "test.logger";
+pub(super) const LOGGER: &str = "test.logger";
 
 /// `package`'s module written to a file of its own, as a developer's build leaves it.
-fn built(host_test: &str, package: &str) -> PathBuf {
+pub(super) fn built(host_test: &str, package: &str) -> PathBuf {
     let folder = crate::tests::empty_folder(&format!("{host_test}-build"));
     std::fs::create_dir_all(&folder).unwrap();
     let path = folder.join(format!("{package}.wasm"));
@@ -21,7 +21,10 @@ fn built(host_test: &str, package: &str) -> PathBuf {
     path
 }
 
-fn load(host: &mut Host, path: &std::path::Path) -> Result<Json, achart_dev_channel::ErrorAnswer> {
+pub(super) fn load(
+    host: &mut Host,
+    path: &std::path::Path,
+) -> Result<Json, achart_dev_channel::ErrorAnswer> {
     let request = format!(r#"{{"path":{:?}}}"#, path.display().to_string());
     ask(host, "plugins.load", Some(args(&request)))
 }
@@ -29,7 +32,7 @@ fn load(host: &mut Host, path: &std::path::Path) -> Result<Json, achart_dev_chan
 /// Finishes the loads compiling on `host`, waiting up to about 30 s. A compile takes well under
 /// a second alone, but a busy machine (pre-push builds alongside other work) can slow it many
 /// times over, and only a broken load should fail this wait.
-fn finish(host: &mut Host, plugin: &str) {
+pub(super) fn finish(host: &mut Host, plugin: &str) {
     for _ in 0..3000 {
         let _finished = host.finish_loads();
         if !host.is_compiling(plugin) {
@@ -40,7 +43,7 @@ fn finish(host: &mut Host, plugin: &str) {
     panic!("{plugin} still compiles after 30 s");
 }
 
-fn state_of(host: &mut Host, plugin: &str) -> Json {
+pub(super) fn state_of(host: &mut Host, plugin: &str) -> Json {
     let list = ask(host, "plugins.list", None).unwrap();
     items(get(&list, "plugins"))
         .iter()
@@ -138,7 +141,7 @@ fn the_install_folder_is_checked_again_after_the_prompt_and_before_removal() {
     std::fs::write(&module, b"keep").unwrap();
     std::os::unix::fs::symlink(outside, root.join(prompt.plugin())).unwrap();
 
-    host.answer_dev_prompt(prompt.plugin(), &Decision::Approved(prompt.approval()));
+    host.answer_dev_prompt(&prompt, &Decision::Approved(prompt.approval()));
     assert!(!host.is_compiling(prompt.plugin()));
     assert_eq!(std::fs::read(&module).unwrap(), b"keep");
     let plugin = args(r#"{"plugin":"test.marker"}"#);
@@ -231,7 +234,7 @@ fn a_plugin_that_asks_waits_for_the_user_and_one_prompt_is_open_at_a_time() {
         "labelled with the tool: {:?}",
         prompt.requester()
     );
-    host.answer_dev_prompt("test.marker", &Decision::Approved(prompt.approval()));
+    host.answer_dev_prompt(&prompt, &Decision::Approved(prompt.approval()));
     finish(&mut host, "test.marker");
     assert_eq!(
         state_of(&mut host, "test.marker"),
@@ -246,13 +249,7 @@ fn a_refused_plugin_stays_unloaded_and_says_why() {
     let marker = built("dev-refuse", "achart-test-plugin-marker");
     load(&mut host, &marker).unwrap();
     let prompt = host.take_dev_prompt().unwrap();
-    host.answer_dev_prompt("test.other", &Decision::Refused);
-    assert_eq!(
-        state_of(&mut host, "test.marker"),
-        Json::Str("waiting-for-user".to_owned()),
-        "an answer for another plugin's prompt does nothing"
-    );
-    host.answer_dev_prompt(prompt.plugin(), &Decision::Refused);
+    host.answer_dev_prompt(&prompt, &Decision::Refused);
     let state = state_of(&mut host, "test.marker");
     assert!(
         text(get(&state, "failed")).contains("refused"),
@@ -284,7 +281,7 @@ fn unload_cannot_dismiss_a_prompt_for_a_linked_plugin() {
     let path = built("dev-busy", "achart-test-plugin-marker");
     load(&mut host, &path).unwrap();
     let prompt = host.take_dev_prompt().unwrap();
-    host.answer_dev_prompt(prompt.plugin(), &Decision::Refused);
+    host.answer_dev_prompt(&prompt, &Decision::Refused);
 
     // Refusal keeps the link so a developer can retry the same build.
     let plugin = args(r#"{"plugin":"test.marker"}"#);
@@ -293,7 +290,7 @@ fn unload_cannot_dismiss_a_prompt_for_a_linked_plugin() {
     let error = ask(&mut host, "plugins.unload", Some(plugin)).unwrap_err();
     assert_eq!(error.kind, ErrorKind::Busy, "{error}");
     let retry = host.take_dev_prompt().unwrap();
-    host.answer_dev_prompt(retry.plugin(), &Decision::Approved(retry.approval()));
+    host.answer_dev_prompt(&retry, &Decision::Approved(retry.approval()));
     finish(&mut host, retry.plugin());
     assert_eq!(
         state_of(&mut host, retry.plugin()),
@@ -337,6 +334,8 @@ fn a_linked_plugin_reloads_from_its_path_and_unloads() {
     )
     .unwrap();
     assert_eq!(text(get(&unload, "plugin")), LOGGER, "{unload:?}");
+    let counts = ["removed_nodes", "kept_nodes"].map(|name| super::number(get(&unload, name)));
+    assert_eq!(counts, [0, 1]);
     let list = ask(&mut host, "plugins.list", None).unwrap();
     assert!(items(get(&list, "plugins")).is_empty(), "gone: {list:?}");
     let installed = PluginFolder::new(channel.folder().join("plugins"));
@@ -372,7 +371,7 @@ fn load_series(host: &mut Host) {
 }
 
 /// Closes `channel` and lets the loop see it.
-fn close(host: &mut Host, channel: crate::DevChannel) {
+pub(super) fn close(host: &mut Host, channel: crate::DevChannel) {
     drop(channel);
     host.serve_dev_channel(&super::AppView::default());
     assert!(!host.dev_channel_open());
@@ -413,7 +412,7 @@ fn a_refused_prompt_gives_a_tool_no_look_into_the_apps_broker() {
     std::fs::write(&path, &module).unwrap();
     load(&mut host, &path).unwrap();
     let prompt = host.take_dev_prompt().unwrap();
-    host.answer_dev_prompt(prompt.plugin(), &Decision::Refused);
+    host.answer_dev_prompt(&prompt, &Decision::Refused);
     host.load_plugin(&module, &[]).unwrap();
     let node = logging_node(&mut host, "test.trader");
 
@@ -441,16 +440,18 @@ fn an_answer_that_comes_after_the_app_loaded_the_plugin_loads_nothing() {
     let prompt = host.take_dev_prompt().unwrap();
     host.load_plugin(&wasm("achart-test-plugin-marker"), &[])
         .unwrap();
-    host.answer_dev_prompt(prompt.plugin(), &Decision::Approved(prompt.approval()));
+    host.answer_dev_prompt(&prompt, &Decision::Approved(prompt.approval()));
     assert!(!host.is_compiling(prompt.plugin()), "no reload began");
     let list = ask(&mut host, "plugins.list", None).unwrap();
     let entry = &items(get(&list, "plugins"))[0];
-    assert!(text(get(entry, "last_error")).contains("the app installed"));
+    for (name, value) in [("last_error", Json::Null), ("linked", Json::Bool(false))] {
+        assert_eq!(get(entry, name), &value, "{name}");
+    }
 }
 
 #[test]
 fn the_app_loads_no_series_or_drawing_tool_under_a_linked_plugins_id() {
-    use crate::DesktopError::AlreadyLoaded;
+    use crate::DesktopError::DeveloperTools;
     use crate::install::fixtures::{PLAIN, encoded};
     use achart_abi::manifest::{Role, SECTION, StaticManifest};
     const SERIES: StaticManifest = StaticManifest {
@@ -472,7 +473,7 @@ fn the_app_loads_no_series_or_drawing_tool_under_a_linked_plugins_id() {
             host.load_series_plugin(&series),
             host.load_tool_plugin(&tool),
         ] {
-            assert!(matches!(loaded, Err(AlreadyLoaded(id)) if id == LOGGER));
+            assert!(matches!(loaded, Err(DeveloperTools(id)) if id == LOGGER));
         }
     };
     let path = built("dev-linked-id", "achart-test-plugin-logger");
@@ -696,7 +697,7 @@ fn a_failed_load_of_a_linked_plugin_is_listed_with_why() {
     let marker = built("dev-failed", "achart-test-plugin-marker");
     load(&mut host, &marker).unwrap();
     let prompt = host.take_dev_prompt().unwrap();
-    host.answer_dev_prompt("test.marker", &Decision::Approved(prompt.approval()));
+    host.answer_dev_prompt(&prompt, &Decision::Approved(prompt.approval()));
     let _cancelled = host.cancel_load("test.marker");
     host.note_dev_loads(&[crate::PluginLoaded {
         plugin: "test.marker".to_owned(),
@@ -749,7 +750,7 @@ fn a_command_runs_with_its_arguments() {
 }
 
 /// Give a test plugin an order request without giving it any order code.
-fn trader(package: &str) -> Vec<u8> {
+pub(super) fn trader(package: &str) -> Vec<u8> {
     use crate::install::fixtures::{TRADER, encoded};
     achart_host::with_section(
         &wasm(package),
@@ -773,7 +774,7 @@ fn an_order_request_hides_even_an_ordinary_command_before_any_grant() {
     assert!(host.take_unreached().is_empty());
 }
 
-fn logging_node(host: &mut Host, plugin: &str) -> achart_core::NodeId {
+pub(super) fn logging_node(host: &mut Host, plugin: &str) -> achart_core::NodeId {
     use achart_abi::{Settings, SettingsCodec};
     let settings = Settings::new()
         .with("start", 100.0)
@@ -819,7 +820,7 @@ fn a_linked_trader_keeps_its_node_and_grants_when_the_tool_asks_to_unload() {
     let prompt = host.take_dev_prompt().unwrap();
     let mut approval = prompt.approval();
     approval.approved.clear();
-    host.answer_dev_prompt(prompt.plugin(), &Decision::Approved(approval.clone()));
+    host.answer_dev_prompt(&prompt, &Decision::Approved(approval.clone()));
     finish(&mut host, prompt.plugin());
     let node = logging_node(&mut host, "test.trader");
     let query = args(&format!(r#"{{"node":{}}}"#, node.index()));

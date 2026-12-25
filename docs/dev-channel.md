@@ -119,8 +119,8 @@ No arguments. Returns `step` and `nodes` sorted by `id`. Each entry has `id`, `k
 
 Sensitive plugins show `null` for settings. Otherwise settings map names to values, or
 `{"undecodable":true}` if decoding failed. Free text and unknown strings appear as byte
-lengths such as `{"length":12}` unless the channel linked the plugin. Choices, colours,
-line styles and columns keep their values.
+lengths such as `{"length":12}` unless the channel linked the plugin and the node was added after
+that plugin first ran. Choices, colours, line styles and columns keep their values.
 
 ### `logs.read`
 
@@ -140,7 +140,8 @@ done, or `check`. `feed` is the number of the price feed that wrote the line, wh
 The cursor advances past skipped lines too.
 
 The host includes lines from linked plugins and loaded non-sensitive plugins. Naming an
-unlinked sensitive plugin gets `refused` and naming an unknown plugin gets `not-found`.
+unlinked sensitive plugin gets `refused`. Naming an unknown plugin gets `not-found`, and so does
+one of the app's that isn't loaded.
 
 ### `plugins.list`
 
@@ -170,7 +171,19 @@ It returns `plugin` and `state`: `"compiling"` or `"waiting-for-user"`. Check `p
 for the outcome. Only the user can answer a prompt. A plugin asking for nothing skips
 the prompt, as does a non-sensitive plugin with a previous approval and no new requests.
 
-Replacing an unlinked plugin the app has loaded or is compiling gets `refused`.
+An id of the app's gets `refused`: one that the app has loaded or begun to load since it started,
+also if it isn't loaded now. Give your plugin another id, or uninstall the app's and start the app
+again.
+
+A linked plugin has its stores in the dev folder, `stores` for its nodes and `catalogs` for its
+catalog and quotes. They stay when the channel closes, and differ from an installed plugin's:
+
+- All workspaces share them. If nodes in two workspaces use the same keys, your plugin has to tell
+  them apart. Two nodes that are there at the same time can
+  [claim a name](adr/0021-storage-host-calls.md), as in one workspace.
+- A copy of a workspace doesn't have them.
+- Once the plugin is installed in the app, it starts with an empty store.
+
 Load, reload and unload also get `refused` if the install folder or its plugin subfolder
 is a link or a file.
 An open permission prompt gets `busy`. File, installation or startup errors get `failed`.
@@ -192,9 +205,10 @@ running while the new build compiles. An unlinked id gets `not-found`, an open p
 {"id":12,"op":"plugins.unload","args":{"plugin":"ind.sma"}}
 ```
 
-Pass the linked `plugin` id as a string. The host removes its nodes in one undo step,
-forgets the link and removes the dev install. Returns `plugin` and the count `removed_nodes`
-(zero for a plugin that never loaded). An unlinked id gets `not-found`. A loaded plugin
+Pass the linked `plugin` id as a string. The host unloads it, forgets the link and removes the dev
+install. The plugin's nodes stay in the workspace and run again once you load it again. Returns
+`plugin`, the count of those nodes as `kept_nodes`, and `removed_nodes`, which is always 0 (older
+hosts removed them). An unlinked id gets `not-found`. A loaded plugin
 asking for orders gets `refused`: remove it in the window. A pending permission prompt for
 the plugin gets `busy` and stays open. An unload or removal error gets `failed`.
 
