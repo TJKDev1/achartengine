@@ -18,7 +18,8 @@ use super::{add_logger, args, ask, get, items, number, opened, text};
 use crate::host::Host;
 use crate::host::feeds::FeedUnfit;
 use crate::host::tests::test_broker::add_viewer;
-use crate::host::tests::{host, i64s, no_settings, wasm};
+use crate::host::tests::{add, host, i64s, no_settings, wasm};
+use crate::host::whose::LoadedBy;
 use crate::install::fixtures::{PLAIN, encoded};
 use crate::storage::FileStorage;
 use crate::tests::empty_folder;
@@ -77,6 +78,12 @@ fn an_id_of_the_apps_stays_the_apps_when_it_isnt_loaded() {
     }
 }
 
+/// Unloads the plugin `id`, which the app loaded.
+fn unload_the_apps(host: &mut Host, id: &str) {
+    assert_eq!(host.loaded_by(id), Some(LoadedBy::App), "{id}");
+    host.unload_plugin(id).unwrap();
+}
+
 #[test]
 fn every_way_the_app_loads_a_plugin_makes_the_id_the_apps() {
     type Load = fn(&mut Host);
@@ -91,11 +98,11 @@ fn every_way_the_app_loads_a_plugin_makes_the_id_the_apps() {
         }),
         ("achart-test-plugin-histogram", "a series", |host| {
             let id = host.load_series_plugin(&wasm("achart-test-plugin-histogram"));
-            host.unload_plugin(&id.unwrap()).unwrap();
+            unload_the_apps(host, &id.unwrap());
         }),
         ("achart-plugin-trendline", "a drawing tool", |host| {
             let id = host.load_tool_plugin(&wasm("achart-plugin-trendline"));
-            host.unload_plugin(&id.unwrap()).unwrap();
+            unload_the_apps(host, &id.unwrap());
         }),
     ];
     for (package, way, load_and_unload) in ways {
@@ -372,6 +379,24 @@ fn a_tools_newer_version_leaves_the_users_nodes_as_they_are() {
     let settings = Settings::decode(&description.settings).unwrap();
     assert_eq!(settings.str("url"), Ok("private"));
     assert!(after.node_link(node).is_some());
+}
+
+#[test]
+fn a_load_counts_only_the_plugins_own_unbuilt_nodes() {
+    let workspace = empty_folder("dw-counts-workspace");
+    let mut before = host(&empty_folder("dw-counts-before"));
+    before.load_plugin(&logger_at::<1>(), &[]).unwrap();
+    add_logger(&mut before, LOGGER);
+    add(&mut before, "achart-test-plugin-random-walk");
+    before.save_workspace(&workspace, &[]).unwrap();
+
+    let (mut host, _channel) = opened("dw-counts");
+    let path = built("dw-counts", "achart-test-plugin-logger");
+    std::fs::write(&path, logger_at::<2>()).unwrap();
+    host.open_workspace(&workspace).unwrap();
+    assert_eq!(host.unbuilt_nodes().len(), 2);
+    let answer = load(&mut host, &path).unwrap();
+    assert_eq!(number(get(&answer, "unbuilt_nodes")), 1);
 }
 
 #[test]
@@ -807,7 +832,7 @@ fn a_tools_plugin_never_opens_a_store_of_the_apps() {
     let folder = empty_folder("dw-store");
     let package = "achart-test-plugin-account";
     let mut before = host(&folder.join("stores"));
-    let node = crate::host::tests::add(&mut before, package);
+    let node = add(&mut before, package);
     run(&mut before, &[node]);
     assert_eq!(balance(&before, node), 3);
     drop(before);
