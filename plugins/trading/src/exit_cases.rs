@@ -1974,28 +1974,30 @@ const CLOSES: &[Case] = &[
             Step {
                 rows: &[
                     Row::Place(0, with_exits(market(1.0), None, Some(105.0))),
-                    Row::Place(1, with_exits(market(4.0), Some(90.0), Some(120.0))),
+                    Row::Place(1, with_exits(market(4.0), Some(90.0), Some(105.0))),
                 ],
                 fills: &[fill(ENTRY, 1.0, 100.0), fill(name(0, 1), 4.0, 100.0)],
                 resting: &[
                     stop_rests(name(0, stop_id(1, 1)), -4.0, 90.0, 0),
                     target_rests(TARGET, -1.0, 105.0, 0),
-                    target_rests(name(0, target_id(1, 1)), -4.0, 120.0, 0),
+                    target_rests(name(0, target_id(1, 1)), -4.0, 105.0, 0),
                 ],
                 position: 5.0,
                 ..NOTHING
             },
-            // The target has no stop beside it, so it is cut first and is gone before the high.
+            // The target has no stop beside it, so it is cut first and is gone before the high. The
+            // other one has the same price and fills, so the bar did get there.
             Step {
                 rows: &[Row::Place(0, closing_market(-3.0))],
                 then: RISES,
-                fills: &[fill(name(1, 0), -3.0, 100.0)],
-                ended: &[(TARGET, NOTHING_FREE)],
-                resting: &[
-                    stop_rests(name(0, stop_id(1, 1)), -2.0, 90.0, 0),
-                    target_rests(name(0, target_id(1, 1)), -2.0, 120.0, 0),
+                fills: &[
+                    fill(name(1, 0), -3.0, 100.0),
+                    fill(name(0, target_id(1, 1)), -2.0, 105.0),
                 ],
-                position: 2.0,
+                ended: &[
+                    (TARGET, NOTHING_FREE),
+                    (name(0, stop_id(1, 1)), PARTNER_FILLED),
+                ],
                 ..NOTHING
             },
         ],
@@ -2824,10 +2826,11 @@ const AGES: &[Case] = &[
         &[
             ORDERED,
             FIRST_PART,
+            // A quiet bar would fill it at 100.
             Step {
                 rows: &[Row::Place(0, with_exits(market(1.0), Some(96.0), None))],
-                then: Then::Fills(&[fill(name(2, 0), 1.0, 100.0)]),
-                fills: &[fill(name(2, 0), 1.0, 100.0)],
+                then: Then::Fills(&[fill(name(2, 0), 1.0, 99.0)]),
+                fills: &[fill(name(2, 0), 1.0, 99.0)],
                 resting: &[
                     plain_rests(ENTRY, 1.5, 98.0),
                     stop_rests(STOP, -0.5, 95.0, 0),
