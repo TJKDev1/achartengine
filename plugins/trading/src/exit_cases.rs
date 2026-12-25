@@ -278,7 +278,8 @@ pub enum Scope {
     /// Brokers that trade by whole bars, as the backtest does. The case turns on what such a bar
     /// can't tell: which of two prices came first, or what the market did after a fill.
     WholeBars,
-    /// Brokers that let a position go below zero, as the backtest does.
+    /// Brokers that let a position go below zero, as the backtest does. A sale there is a closing
+    /// order only if its row says so.
     ShortPositions,
     /// Brokers whose tests can hand them a fill for part of an order. Only these cases have
     /// [`Then::Fills`], and they have bars too.
@@ -2940,10 +2941,11 @@ const BOUGHT_THREE: Step = Step {
 const OPENS_BELOW: Then = bar(94.0, 95.0, 93.0, 94.0);
 
 /// Whose turn it is within a bar, for orders that are neither targets nor closing orders that end
-/// at once: they trade as they came, whichever input they are from.
+/// at once: they trade as they came, whichever input they are from. The cases need a sale that
+/// claims nothing while it rests, which a spot market doesn't have.
 const TURNS: &[Case] = &[
     case_for(
-        Scope::WholeBars,
+        Scope::ShortPositions,
         "a user's sale that came first trades before a strategy's stop",
         &[
             BOUGHT_THREE,
@@ -2968,7 +2970,7 @@ const TURNS: &[Case] = &[
         ],
     ),
     case_for(
-        Scope::WholeBars,
+        Scope::ShortPositions,
         "a strategy's sale trades before a user's stop of the same time",
         &[
             BOUGHT_THREE,

@@ -546,17 +546,20 @@ by whole bars takes them in these steps:
 4. targets.
 
 Closing orders that end at once come first since they set aside what rests, so what rests may only
-count on what they leave. That holds for orders marked as closing, at the market or with a price. A
-sale without that mark waits for its turn in step 3, also if it only makes the position smaller.
+count on what they leave. That holds for closing orders at the market and with a price. On a spot
+market [every sale is a closing order](#terms). Where a position can go below zero, a sale is one
+only if its row says so. Without that it waits for its turn in step 3, also if it only makes the
+position smaller.
 
 Targets come last, so that the stop fills if one bar reaches both. A target here is the limit order
 that came from a `take_profit`, or what took its place and is still a limit order. A closing limit
 order that was placed by itself is one of step 3.
 
 As they came means by the time of the row, and of two rows with the same time the strategy's is
-first. A stop that came with an order came when that order filled. An order that takes the place of
-another came now, so it trades after those that already rested in its step. It keeps its age when
-claims are [cut](#closing-while-a-stop-rests), which is a different question.
+first. So a user can cancel a strategy's order that has the time of the cancel. A stop that came
+with an order came when that order filled. An order that takes the place of another came now, so it
+trades after those that already rested in its step. It keeps its age when claims are
+[cut](#closing-while-a-stop-rests), which is a different question.
 
 ### Closing while a stop rests
 
