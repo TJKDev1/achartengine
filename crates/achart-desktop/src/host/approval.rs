@@ -179,7 +179,8 @@ impl Host {
         node: NodeId,
         not_restarted: &mut Vec<NotRestarted>,
     ) -> bool {
-        loop {
+        // Each turn but the last takes another node out.
+        for _ in 0..=self.graph.descriptions().count() {
             let Err(error) = self.restart(node) else {
                 return true;
             };
@@ -198,11 +199,11 @@ impl Host {
                 node: failed,
                 error,
             });
-            // Each turn takes a node out, so the loop ends.
             if failed == node {
                 return false;
             }
         }
+        false
     }
 
     /// Takes `node` of `plugin`, which didn't start again for `error`, out of the graph. It stays
