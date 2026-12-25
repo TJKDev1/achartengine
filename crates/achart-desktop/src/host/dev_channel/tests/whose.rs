@@ -382,7 +382,7 @@ fn a_tools_newer_version_leaves_the_users_nodes_as_they_are() {
 }
 
 #[test]
-fn a_load_counts_only_the_plugins_own_unbuilt_nodes() {
+fn a_load_counts_only_the_plugins_own_nodes_from_before_the_build() {
     let workspace = empty_folder("dw-counts-workspace");
     let mut before = host(&empty_folder("dw-counts-before"));
     before.load_plugin(&logger_at::<1>(), &[]).unwrap();
@@ -390,13 +390,19 @@ fn a_load_counts_only_the_plugins_own_unbuilt_nodes() {
     add(&mut before, "achart-test-plugin-random-walk");
     before.save_workspace(&workspace, &[]).unwrap();
 
-    let (mut host, _channel) = opened("dw-counts");
-    let path = built("dw-counts", "achart-test-plugin-logger");
-    std::fs::write(&path, logger_at::<2>()).unwrap();
-    host.open_workspace(&workspace).unwrap();
-    assert_eq!(host.unbuilt_nodes().len(), 2);
-    let answer = load(&mut host, &path).unwrap();
-    assert_eq!(number(get(&answer, "unbuilt_nodes")), 1);
+    let builds = [
+        ("dw-same", logger_at::<1>(), 0),
+        ("dw-newer", logger_at::<2>(), 1),
+    ];
+    for (name, build, stay) in builds {
+        let (mut host, _channel) = opened(name);
+        let path = built(name, "achart-test-plugin-logger");
+        std::fs::write(&path, build).unwrap();
+        host.open_workspace(&workspace).unwrap();
+        assert_eq!(host.unbuilt_nodes().len(), 2);
+        let answer = load(&mut host, &path).unwrap();
+        assert_eq!(number(get(&answer, "unbuilt_nodes")), stay, "{name}");
+    }
 }
 
 #[test]
