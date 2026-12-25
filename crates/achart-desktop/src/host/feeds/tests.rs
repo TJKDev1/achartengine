@@ -5,7 +5,7 @@ use std::io::ErrorKind;
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -19,7 +19,7 @@ use achart_abi::{ConnectionState, Settings, SettingsCodec as _};
 use achart_core::{ColumnValues, Dataset, Graph, NodeId, Timestamp};
 use achart_host::manifest::Permission;
 use achart_host::{LogAuthor, LogSource, StopReason, StopSlot, read_settings_schema, with_section};
-use tungstenite::Message;
+use tungstenite::{Message, WebSocket};
 
 use super::{ANSWER_WAIT, Feed, FeedId, FeedState, FeedUnfit, Vacant, market, vacant};
 use crate::host::loading::tests::{finish_after_wakes, rings};
@@ -34,26 +34,29 @@ const FEED: &str = "test.feed";
 const PACKAGE: &str = "achart-test-plugin-feed";
 const CONNECTED: Option<ConnectionState> = Some(ConnectionState::Connected);
 
-/// The open connections by number, each with what sends it a message.
-type Connections = Arc<Mutex<Vec<(usize, Sender<String>)>>>;
+/// The open connections, and what wakes a test that waits for one to open or close.
+type Connections = Arc<(Mutex<Vec<Connection>>, Condvar)>;
+
+/// A connection's number, and what sends it a message.
+type Connection = (usize, Sender<String>);
+
+/// A connection's number, counted from 1, and whether it `opened` or `closed`.
+type News = (usize, &'static str);
 
 /// What a test gives the server to send so that it closes its connections instead.
 const HANG_UP: &str = "hang up";
 
-/// A server that sends each message to every open connection.
+/// A server that sends a message to every open connection.
 struct Server {
     port: u16,
     open: Connections,
-    /// `opened` and `closed`, for each connection.
-    news: Receiver<&'static str>,
+    news: Receiver<News>,
 }
 
-/// Sends the messages from `messages` over `stream` until the other end closes it.
-fn serve(stream: TcpStream, messages: &Receiver<String>, on_open: impl FnOnce()) {
-    let mut socket = tungstenite::accept(stream).unwrap();
+/// Sends the messages from `messages` over `socket` until the other end closes it.
+fn serve(mut socket: WebSocket<TcpStream>, messages: &Receiver<String>) {
     let wait = Some(Duration::from_millis(5));
     socket.get_ref().set_read_timeout(wait).unwrap();
-    on_open();
     loop {
         for message in messages.try_iter() {
             if message == HANG_UP {
@@ -72,14 +75,24 @@ fn serve(stream: TcpStream, messages: &Receiver<String>, on_open: impl FnOnce())
 }
 
 /// Runs the connection `number`, and tells when it opens and closes.
-fn keep(number: usize, stream: TcpStream, told: &Sender<&'static str>, open: &Connections) {
+fn keep(number: usize, stream: TcpStream, told: &Sender<News>, open: &Connections) {
     let (sender, messages) = mpsc::channel();
-    serve(stream, &messages, || {
-        open.lock().unwrap().push((number, sender));
-        let _gone = told.send("opened");
-    });
+    let (open, changed) = &**open;
+    // Before the handshake: the client may count as connected before `accept` returns, and a test
+    // may send something then.
+    open.lock().unwrap().push((number, sender));
+    changed.notify_all();
+    let accepted = tungstenite::accept(stream);
+    let has_opened = accepted.is_ok();
+    if let Ok(socket) = accepted {
+        let _gone = told.send((number, "opened"));
+        serve(socket, &messages);
+    }
     open.lock().unwrap().retain(|one| one.0 != number);
-    let _gone = told.send("closed");
+    changed.notify_all();
+    if has_opened {
+        let _gone = told.send((number, "closed"));
+    }
 }
 
 impl Server {
@@ -90,7 +103,7 @@ impl Server {
         let (told, news) = mpsc::channel();
         let connections = Arc::clone(&open);
         thread::spawn(move || {
-            for (number, stream) in listener.incoming().enumerate() {
+            for (number, stream) in (1..).zip(listener.incoming()) {
                 let (told, open) = (told.clone(), Arc::clone(&connections));
                 thread::spawn(move || keep(number, stream.unwrap(), &told, &open));
             }
@@ -98,16 +111,29 @@ impl Server {
         Self { port, open, news }
     }
 
-    fn send(&self, message: &str) {
-        for (_, open) in self.open.lock().unwrap().iter() {
-            open.send(message.into()).unwrap();
+    /// Sends `message` to the `count` connections that are open. Waits until that many are, so that
+    /// none is missed and an old one that still closes isn't taken for a new one.
+    #[track_caller]
+    fn send(&self, count: usize, message: &str) {
+        let (open, changed) = &*self.open;
+        let wait = Duration::from_secs(5);
+        let open = open.lock().unwrap();
+        let waited = changed.wait_timeout_while(open, wait, |open| open.len() != count);
+        let (open, _) = waited.unwrap();
+        assert_eq!(open.len(), count, "connections open for {message:?}");
+        for (_, connection) in open.iter() {
+            connection.send(message.into()).unwrap();
         }
     }
 
-    /// Waits for the next `count` connections that open or close, and returns what they did.
-    fn next(&self, count: usize) -> Vec<&'static str> {
+    /// Waits until connections have opened or closed `count` more times, and returns what each did,
+    /// by its number. Each has a thread of its own, so which of two was first says nothing.
+    #[track_caller]
+    fn next(&self, count: usize) -> Vec<News> {
         let next = || self.news.recv_timeout(Duration::from_secs(5)).unwrap();
-        (0..count).map(|_| next()).collect()
+        let mut news: Vec<News> = (0..count).map(|_| next()).collect();
+        news.sort_by_key(|&(number, _)| number);
+        news
     }
 
     fn settings(&self) -> Settings {
@@ -356,9 +382,9 @@ fn a_feed_runs_beside_a_node_of_the_same_id() {
         node,
         "each graph counts from 0"
     );
-    ours.send("1");
-    theirs.send("7");
-    ours.send("2");
+    ours.send(1, "1");
+    theirs.send(1, "7");
+    ours.send(1, "2");
     desk.until("the bars", |host| {
         closes(host.feed_bars(feed)).len() == 2 && of_node(host, node).len() == 1
     });
@@ -371,22 +397,22 @@ fn a_feed_runs_beside_a_node_of_the_same_id() {
     assert!(!desk.host.graph().journal().steps.is_empty());
     let feeds = &desk.host.feeds.as_ref().unwrap().graph;
     assert!(feeds.undo_label().is_none() && feeds.journal().steps.is_empty());
-    ours.send("3");
+    ours.send(1, "3");
     desk.until("it goes on", |host| closes(host.feed_bars(feed)).len() == 3);
     assert_eq!(desk.feed(feed).starts(), 1);
     assert!(desk.host.remove_feed(feed));
     assert!(!desk.host.remove_feed(feed) && desk.host.feed(feed).is_none());
-    assert_eq!(ours.next(2), ["opened", "closed"]);
+    assert_eq!(ours.next(2), [(1, "opened"), (1, "closed")]);
     assert_ne!(desk.start(&settings()), feed, "no number comes twice");
 }
 
 #[test]
 fn a_stopped_source_starts_again_and_leaves_the_other_graph_alone() {
     let (ours, theirs) = (Server::new(), Server::new());
-    for (how, reason) in [
-        ("trap", Some(StopReason::Crashed)),
-        ("spin", Some(StopReason::RanTooLong)),
-        ("fail", None),
+    for (first, how, reason) in [
+        (1, "trap", Some(StopReason::Crashed)),
+        (3, "spin", Some(StopReason::RanTooLong)),
+        (5, "fail", None),
     ] {
         let mut desk = Desk::new(&format!("feeds-{how}"), &[&ours, &theirs]);
         let node = desk.node(&theirs.settings());
@@ -394,14 +420,18 @@ fn a_stopped_source_starts_again_and_leaves_the_other_graph_alone() {
         desk.until("both connect", |host| {
             is_connected(host, feed) && host.connection_state(node) == CONNECTED
         });
-        assert_eq!(ours.next(1), ["opened"]);
-        ours.send("1");
+        assert_eq!(ours.next(1), [(first, "opened")]);
+        ours.send(1, "1");
         desk.until("a bar", |host| !closes(host.feed_bars(feed)).is_empty());
-        ours.send(how);
+        ours.send(1, how);
         desk.until("it stops", |host| {
             matches!(host.feed(feed).unwrap().state(), FeedState::Waiting { .. })
         });
-        assert_eq!(ours.next(1), ["closed"], "no connection stays open");
+        assert_eq!(
+            ours.next(1),
+            [(first, "closed")],
+            "no connection stays open"
+        );
         assert_eq!(desk.waits(feed).1, 1);
         assert_eq!(desk.host.feed_bars(feed), None);
         let stops = desk.host.logs().stops();
@@ -411,18 +441,18 @@ fn a_stopped_source_starts_again_and_leaves_the_other_graph_alone() {
             .collect();
         let kept = reason.map(|reason| (StopSlot::Feed(feed.0), reason));
         assert_eq!(stops, kept.into_iter().collect::<Vec<_>>(), "{how}");
-        theirs.send("5");
+        theirs.send(1, "5");
         desk.until("the other goes on", |host| of_node(host, node) == [5.0]);
         assert_eq!(desk.feed(feed).starts(), 1, "it still waits");
         desk.step_after(SECOND);
         assert_eq!(desk.feed(feed).starts(), 2);
         assert_eq!(desk.host.logs().stops(), [], "it runs again");
         desk.until("it connects again", |host| is_connected(host, feed));
-        ours.send("9");
+        assert_eq!(ours.next(1), [(first + 1, "opened")]);
+        ours.send(1, "9");
         desk.until("a new bar", |host| closes(host.feed_bars(feed)) == [9.0]);
-        assert_eq!(ours.next(1), ["opened"]);
         drop(desk);
-        assert_eq!(ours.next(1), ["closed"]);
+        assert_eq!(ours.next(1), [(first + 1, "closed")]);
     }
 }
 
@@ -479,15 +509,15 @@ fn a_feed_that_ran_for_a_minute_starts_the_waits_again() {
     let server = Server::new();
     let mut desk = Desk::new("feeds-ran-long", &[&server]);
     let feed = desk.start(&server.settings());
-    for (runs, wait) in [(0, 1), (59, 2), (59, 4), (61, 1)] {
+    for (number, runs, wait) in [(1, 0, 1), (2, 59, 2), (3, 59, 4), (4, 61, 1)] {
         desk.until("it connects", |host| is_connected(host, feed));
         desk.step_after(runs * SECOND);
-        server.send("fail");
+        server.send(1, "fail");
         desk.until("it fails", |host| {
             matches!(host.feed(feed).unwrap().state(), FeedState::Waiting { .. })
         });
         assert_eq!(desk.waits(feed), ("the server said so", wait));
-        assert_eq!(server.next(2), ["opened", "closed"]);
+        assert_eq!(server.next(2), [(number, "opened"), (number, "closed")]);
         desk.step_after(wait * SECOND);
     }
 }
@@ -564,25 +594,27 @@ fn a_reload_starts_the_source_again_in_both_graphs() {
     let next = with_section(&wasm(PACKAGE), "test.build", &[2]).unwrap();
     desk.reload(next, &servers);
     assert_eq!(desk.state(waiting), &FeedState::Starting, "at once");
+    let old = [(1, "opened"), (1, "closed")];
+    assert_eq!(ours.next(2), old, "before the new one opens");
     desk.step();
     assert_eq!(desk.waits(waiting).1, 1, "its waits begin anew");
     assert_eq!(desk.feed(feed).starts(), 2);
     desk.until("both connect again", connected);
-    ours.send("4");
-    theirs.send("6");
+    ours.send(1, "4");
+    theirs.send(1, "6");
     desk.until("a bar each", |host| {
         closes(host.feed_bars(feed)) == [4.0] && of_node(host, node) == [6.0]
     });
     // Each graph has stores of its own, and in each one node holds the name.
     assert!(holds(desk.host.graph(), node) && feed_holds(&desk.host, feed));
     assert!(!feed_holds(&desk.host, rival));
-    assert_eq!(ours.next(3), ["opened", "closed", "opened"]);
+    assert_eq!(ours.next(1), [(2, "opened")]);
     // Other grants build them again too, so none goes on with the old ones.
     let mut fewer = approved(&servers);
     fewer.retain(|one| *one != Permission::Storage);
     desk.host.set_approval(FEED, &fewer).unwrap();
     assert_eq!(desk.state(feed), &FeedState::Starting);
-    assert_eq!(ours.next(1), ["closed"]);
+    assert_eq!(ours.next(1), [(2, "closed")]);
     desk.step();
     let (error, _) = desk.waits(claims_nothing);
     assert!(error.contains("storage"), "it can't store: {error}");
@@ -600,7 +632,8 @@ fn a_new_version_takes_the_settings_over_or_the_feed_stops_until_one_does() {
     desk.reload(version!(2, &[StaticStep::to(2)]), &[&server]);
     assert_eq!(desk.feed(feed).settings(), (first.as_slice(), 2));
     desk.until("it connects again", |host| is_connected(host, feed));
-    assert_eq!(server.next(3), ["opened", "closed", "opened"]);
+    let news = [(1, "opened"), (1, "closed"), (2, "opened")];
+    assert_eq!(server.next(3), news);
     // This one forgets the market, and would go on with the default.
     desk.reload(
         version!(
@@ -614,7 +647,11 @@ fn a_new_version_takes_the_settings_over_or_the_feed_stops_until_one_does() {
     );
     let why = misfit(desk.state(feed));
     assert_eq!(why, "settings version 3 can't take over `market`");
-    assert_eq!(server.next(1), ["closed"], "the old module doesn't go on");
+    assert_eq!(
+        server.next(1),
+        [(2, "closed")],
+        "the old module doesn't go on"
+    );
     desk.step_after(100 * SECOND);
     assert_eq!(desk.feed(feed).starts(), 2);
     assert_eq!(
@@ -694,7 +731,7 @@ fn a_plugin_that_declares_no_settings_cant_be_a_feed() {
     // It would run at version 1 with whatever market it has built in.
     desk.reload(undeclared(&wasm(PACKAGE)), &[&server]);
     assert_eq!(desk.state(feed), &FeedState::Unfit(FeedUnfit::NoSettings));
-    assert_eq!(server.next(2), ["opened", "closed"]);
+    assert_eq!(server.next(2), [(1, "opened"), (1, "closed")]);
     let told = "the price feed stopped, since the plugin can't run it";
     let lines = desk.host.logs().plugin_lines(FEED);
     let told = lines.iter().filter(|line| line.message == told);
@@ -829,7 +866,7 @@ fn a_feed_comes_back_with_its_plugin() {
     desk.until("it connects", |host| is_connected(host, feed));
     desk.host.unload_plugin(FEED).unwrap();
     assert_eq!(desk.state(feed), &FeedState::Unfit(FeedUnfit::NoPlugin));
-    assert_eq!(server.next(2), ["opened", "closed"]);
+    assert_eq!(server.next(2), [(1, "opened"), (1, "closed")]);
     desk.step();
     assert!(desk.host.graph().description(node).is_none());
     // An undo brings back the workspace's node only.
@@ -851,17 +888,19 @@ fn a_feed_goes_on_while_another_workspace_opens() {
     let saved = empty_folder("feeds-workspace-saved");
     desk.host.save_workspace(Path::new(&saved), &[]).unwrap();
     desk.step();
-    assert_eq!(server.next(2), ["opened", "opened"]);
+    assert_eq!(server.next(2), [(1, "opened"), (2, "opened")]);
     for price in 1..=5 {
-        server.send(&price.to_string());
+        server.send(2, &price.to_string());
     }
     desk.host.open_workspace(Path::new(&saved)).unwrap();
     // The workspace's own source starts anew.
-    let mut news = server.next(2);
-    news.sort_unstable();
-    assert_eq!(news, ["closed", "opened"]);
+    let news = server.next(2);
+    assert!(
+        matches!(news[..], [(1 | 2, "closed"), (3, "opened")]),
+        "{news:?}"
+    );
     for price in 6..=10 {
-        server.send(&price.to_string());
+        server.send(2, &price.to_string());
     }
     desk.until("all ten", |host| closes(host.feed_bars(feed)).len() == 10);
     let all: Vec<f64> = (1..=10).map(f64::from).collect();
@@ -956,7 +995,7 @@ fn a_feed_says_since_when_its_source_is_connected() {
     let since = Timestamp(desk.now);
     let connected = running(Some((ConnectionState::Connected, since)));
     assert_eq!(desk.state(feed), &connected);
-    server.send("1");
+    server.send(1, "1");
     desk.until("a bar", |host| !closes(host.feed_bars(feed)).is_empty());
     assert_eq!(desk.state(feed), &connected, "since then");
 }
@@ -967,13 +1006,13 @@ fn a_lost_connection_is_no_failure() {
     let mut desk = Desk::new("feeds-lost", &[&server]);
     let feed = desk.start(&server.settings());
     desk.until("it connects", |host| is_connected(host, feed));
-    server.send("1");
-    server.send("2");
+    server.send(1, "1");
+    server.send(1, "2");
     desk.until("the bars", |host| {
         closes(host.feed_bars(feed)) == [1.0, 2.0]
     });
     let before = desk.now;
-    server.send(HANG_UP);
+    server.send(1, HANG_UP);
     desk.until("it connects again", |host| {
         let FeedState::Running { connection } = host.feed(feed).unwrap().state() else {
             panic!("the feed goes on");
@@ -981,7 +1020,8 @@ fn a_lost_connection_is_no_failure() {
         connection
             .is_some_and(|(state, since)| Some(state) == CONNECTED && since > Timestamp(before))
     });
-    assert_eq!(server.next(3), ["opened", "closed", "opened"]);
+    let news = [(1, "opened"), (1, "closed"), (2, "opened")];
+    assert_eq!(server.next(3), news);
     assert_eq!(desk.feed(feed).starts(), 1);
     for _ in 0..3 {
         desk.step_after(SECOND);
