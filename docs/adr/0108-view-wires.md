@@ -64,7 +64,7 @@ because of a view wire.
 |---|---|
 | It has no outputs | Nothing runs after it, so no wire of the user's can close a loop through it |
 | No feedback edge feeds it | The source of one runs after the panel, and a view wire's before it. Both can be the same broker. A feedback edge made later takes away every view wire into the node |
-| The input is optional | A node waits while a required input has no rows, so a panel moved to an account without any would go on showing the one before. An optional input gets an empty reset at once |
+| All its inputs are optional | A node waits while any required input has no rows, so a panel moved to an account without any would go on showing the one before. With optional inputs it gets an empty reset at once |
 
 `connect_view` refuses anything else with `ConnectError::NotForViews` or `ViewIntoRequired`, and an
 input that the user has connected with `InputTaken`. The view wire from before stays then, so the app
@@ -81,7 +81,7 @@ longer fits has no edit of its own, since a replay of the edit that took it away
 
 ## Consequences
 
-- A panel plugin makes the inputs optional that an app connects this way.
+- A panel plugin makes all its inputs optional if an app connects any of them this way.
 - `Edge`, `ConnectError` and `HostEdit` have new variants, so a `match` on one needs an arm for them.
 - `Graph::connections` lists view wires too. Code that asks what the user wired has to leave them
   out. Code that asks what a node reads or how much, such as the limit for older rows, has to count
@@ -91,5 +91,6 @@ longer fits has no edit of its own, since a replay of the edit that took it away
   another sign that the source has spoken, such as a row that is always there.
 - What a panel shows and where it orders are two calls, a view wire and
   `Host::connect_panel_to_broker` ([ADR 0105](0105-orders-placed-by-hand.md)). An app changes both
-  together, with no step and no input between them. Once a panel is connected to an account in the
-  host (option 4), it needs only that.
+  together, with no step and no input between them. If what feeds a panel changes, its connection
+  for orders ends, so the app makes the wires first and connects the panel after them. Once a panel
+  is connected to an account in the host (option 4), it needs only that.

@@ -754,8 +754,12 @@ pub achart_core::ConnectError::NoSuchInput
 pub achart_core::ConnectError::NoSuchInput::input: achart_core::InputPort
 pub achart_core::ConnectError::NoSuchOutput
 pub achart_core::ConnectError::NoSuchOutput::output: achart_core::OutputPort
+pub achart_core::ConnectError::NotForViews
+pub achart_core::ConnectError::NotForViews::input: achart_core::InputPort
 pub achart_core::ConnectError::NotKeyedByTime
 pub achart_core::ConnectError::NotKeyedByTime::from: achart_core::OutputPort
+pub achart_core::ConnectError::ViewIntoRequired
+pub achart_core::ConnectError::ViewIntoRequired::input: achart_core::InputPort
 impl core::clone::Clone for achart_core::ConnectError
 pub fn achart_core::ConnectError::clone(&self) -> Self
 impl core::cmp::Eq for achart_core::ConnectError
@@ -854,6 +858,9 @@ impl core::panic::unwind_safe::UnwindSafe for achart_core::DrawingError
 pub enum achart_core::Edge
 pub achart_core::Edge::Feedback
 pub achart_core::Edge::Forward
+pub achart_core::Edge::View
+impl achart_core::Edge
+pub const fn achart_core::Edge::is_users(self) -> bool
 impl core::clone::Clone for achart_core::Edge
 pub fn achart_core::Edge::clone(&self) -> Self
 impl core::cmp::Eq for achart_core::Edge
@@ -967,8 +974,13 @@ pub achart_core::HostEdit::Connect::to: achart_core::InputPort
 pub achart_core::HostEdit::ConnectFeedback
 pub achart_core::HostEdit::ConnectFeedback::from: achart_core::OutputPort
 pub achart_core::HostEdit::ConnectFeedback::to: achart_core::InputPort
+pub achart_core::HostEdit::ConnectView
+pub achart_core::HostEdit::ConnectView::from: achart_core::OutputPort
+pub achart_core::HostEdit::ConnectView::to: achart_core::InputPort
 pub achart_core::HostEdit::Disconnect
 pub achart_core::HostEdit::Disconnect::input: achart_core::InputPort
+pub achart_core::HostEdit::DisconnectView
+pub achart_core::HostEdit::DisconnectView::input: achart_core::InputPort
 pub achart_core::HostEdit::EndGroup
 pub achart_core::HostEdit::LoadOlder
 pub achart_core::HostEdit::LoadOlder::from: achart_core::Timestamp
@@ -1863,6 +1875,7 @@ pub achart_core::Connection::to: achart_core::InputPort
 impl achart_core::Connection
 pub const fn achart_core::Connection::feedback(achart_core::OutputPort, achart_core::InputPort) -> Self
 pub const fn achart_core::Connection::forward(achart_core::OutputPort, achart_core::InputPort) -> Self
+pub const fn achart_core::Connection::view(achart_core::OutputPort, achart_core::InputPort) -> Self
 impl core::clone::Clone for achart_core::Connection
 pub fn achart_core::Connection::clone(&self) -> Self
 impl core::cmp::Eq for achart_core::Connection
@@ -2125,10 +2138,12 @@ pub fn achart_core::Graph::add_described(&mut self, achart_core::NodeDescription
 pub fn achart_core::Graph::add_node(&mut self, alloc::boxed::Box<dyn achart_core::Node>, achart_core::NodeDescription) -> achart_core::NodeId
 pub fn achart_core::Graph::connect(&mut self, achart_core::OutputPort, achart_core::InputPort) -> core::result::Result<(), achart_core::ConnectError>
 pub fn achart_core::Graph::connect_feedback(&mut self, achart_core::OutputPort, achart_core::InputPort) -> core::result::Result<(), achart_core::ConnectError>
+pub fn achart_core::Graph::connect_view(&mut self, achart_core::OutputPort, achart_core::InputPort) -> core::result::Result<(), achart_core::ConnectError>
 pub fn achart_core::Graph::connections(&self, achart_core::NodeId) -> alloc::vec::Vec<achart_core::Connection>
 pub fn achart_core::Graph::description(&self, achart_core::NodeId) -> core::option::Option<&achart_core::NodeDescription>
 pub fn achart_core::Graph::descriptions(&self) -> impl core::iter::traits::iterator::Iterator<Item = (achart_core::NodeId, &achart_core::NodeDescription)>
 pub fn achart_core::Graph::disconnect(&mut self, achart_core::InputPort) -> core::option::Option<achart_core::OutputPort>
+pub fn achart_core::Graph::disconnect_view(&mut self, achart_core::InputPort) -> core::option::Option<achart_core::OutputPort>
 pub fn achart_core::Graph::feedback_waiting(&self) -> bool
 pub fn achart_core::Graph::inputs(&self, achart_core::NodeId) -> core::option::Option<&[achart_core::Schema]>
 pub fn achart_core::Graph::journal(&self) -> &achart_core::Journal
@@ -2150,6 +2165,7 @@ pub fn achart_core::Graph::revision(&self) -> u64
 pub fn achart_core::Graph::step(&mut self, achart_core::Timestamp) -> core::result::Result<(), alloc::vec::Vec<achart_core::RunError>>
 pub fn achart_core::Graph::stop_recording(&mut self)
 pub fn achart_core::Graph::take_journal(&mut self) -> achart_core::Journal
+pub fn achart_core::Graph::user_connections_from(&self, achart_core::NodeId) -> alloc::vec::Vec<achart_core::Connection>
 pub fn achart_core::Graph::wake(&mut self, achart_core::NodeId) -> bool
 pub fn achart_core::Graph::will_start_over(&self, achart_core::NodeId) -> core::option::Option<bool>
 pub fn achart_core::Graph::with_seed(u64) -> Self
