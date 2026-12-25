@@ -53,7 +53,8 @@ The host refuses a call that needs anything else with a denied error
 
 **Host edit**: a change the host makes to the graph: add, replace, remove, restore (an undo
 putting a node back), restart, connect (over a forward or a feedback edge), disconnect or wake,
-or an add, change or remove of a drawing. The journal records them, and undo takes them back
+or an add, change or remove of a drawing. The journal records them, and undo takes them back. A
+wake and a view wire have nothing to take back
 ([§7](DESIGN.md#7-determinism-d8), [§4.1](DESIGN.md#41-engine-core-achart-core-and-view-achart-view)).
 
 **Journal**: the record of a run. For every step it holds the host edits, the time, and what each
@@ -192,6 +193,10 @@ no state: the host's editor runs the gestures and asks the tool to create, drag 
 drawing's state. A tool plugin answers those calls as the Create, Drag and Draw messages
 ([§6.1](DESIGN.md#61-roles), [ADR 0038](adr/0038-drawings-and-tools.md),
 [ADR 0048](adr/0048-tool-plugins.md)).
+
+**View wire**: a connection that the app makes for what a panel shows now, such as the account of the
+chart in front. It isn't the user's: it makes no undo step and isn't saved
+([§6.2](DESIGN.md#62-graph), [ADR 0108](adr/0108-view-wires.md)).
 
 **Viewport**: the visible range of keys plus a y range, fixed or fitted to the visible rows. It is
 app state the journal doesn't record
