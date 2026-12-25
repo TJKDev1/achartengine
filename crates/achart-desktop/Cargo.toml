@@ -94,7 +94,7 @@ security-framework = { version = "3.7", default-features = false }
 # The developer control channel's named pipe, its access list and each client's user (ADR 0074),
 # cancelling a WebSocket's blocked read (ADR 0072), and hearing that the session ends (ADR 0099).
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
   "Win32_Foundation",
   "Win32_Security",
   "Win32_Security_Authorization",
