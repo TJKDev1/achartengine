@@ -296,7 +296,7 @@ trade another market or hold another account:
 
 If another workspace is opened, nothing that waited is sent.
 
-**Without an answer.** If a broker starts over before it has said anything about an order that went
+**Without an answer.** If a broker starts over before it has [answered](#answers) an order that went
 out, nobody knows whether it took it. The host calls the order unknown and never sends it again. If
 the order shows up at the broker later, the broker has answered after all. A cancel is answered only
 once nothing it went to rests and no order it concerns is still without an answer, since that one
@@ -870,6 +870,16 @@ new order, change or close from the user then either.
 
 A strategy's order can be cancelled by hand and not moved, since the strategy would place its own
 again. If that strategy is armed, the host says that it may.
+
+### Answers
+
+An order is answered once `open_orders` lists it, or once a row about it in `fills` or `hand_fills`
+says that nothing is left of it, as for a refusal. A row that says how much still rests is no answer
+yet. The answer may come in a later step, for example because the broker first saves the order.
+
+**The row that ends an order has exactly 0 in `remaining`.** If the number is missing or rounding
+left a speck, and `open_orders` never listed the order, it stays on its way for the host. A close by
+hand is then refused, since the order could still change the position.
 
 ### Paper brokers and bars
 
