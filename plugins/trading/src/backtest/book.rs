@@ -68,6 +68,8 @@ pub(super) struct Claim {
     pub(super) size: f64,
     /// Whether one of them is a stop.
     has_stop: bool,
+    /// How old the oldest of them is.
+    since: usize,
 }
 
 /// What an order is cut down to, and why it ends if that is nothing.
@@ -367,9 +369,11 @@ impl Book {
                 source: order.name.source,
                 size: 0.0,
                 has_stop: false,
+                since: order.roots.since,
             });
             claim.size = order.quantity.abs().max(claim.size);
             claim.has_stop |= order.is_stop();
+            claim.since = order.roots.since.min(claim.since);
         }
         claims
     }
@@ -622,12 +626,15 @@ impl Book {
     /// filled.
     ///
     /// Those that rest are cut together, claim by claim, `trader`'s own first. Of each input's,
-    /// those with a stop go last, so that what is left keeps its protection, and the newest first.
+    /// those with a stop go last, so that what is left keeps its protection, and the newest first,
+    /// by [`Roots::since`] and not by the claim, which a stop has from the order it came with.
     /// Those that end at once are cut one by one to what each may close now.
     fn cut_claims(&mut self, trader: Source, time: Timestamp, news: &mut News) {
         let end = Reason::NothingFree;
         let mut claims: Vec<_> = self.claims(time).into_iter().collect();
-        claims.sort_by_key(|&(id, claim)| (claim.source != trader, claim.has_stop, Reverse(id)));
+        claims.sort_by_key(|&(_, claim)| {
+            (claim.source != trader, claim.has_stop, Reverse(claim.since))
+        });
         let mut excess = -self.free_at_rest(None, time);
         for (claim, Claim { size, .. }) in claims {
             if self.is_nothing(excess) {

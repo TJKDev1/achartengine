@@ -741,3 +741,79 @@ fn a_rewind_takes_back_what_stops_and_targets_did() {
     assert_eq!(stop_of(&told, 1).stop, Some(95.0));
     assert_eq!(steps(&mut told), first, "it goes the same way again");
 }
+
+#[test]
+fn a_rewind_and_a_replay_keep_how_old_each_stop_is() {
+    let mut told = Told::default();
+    let first = told.place(with_stop(order(1, 2.0)));
+    let second = told.place(with_stop(order(2, 1.0)));
+    let both_rest = told.book.mark();
+    // What a sale of 1 leaves of the two stops.
+    let sell = |told: &mut Told| {
+        let sale = OrderRequest {
+            limit: None,
+            lifetime: Lifetime::AtOnce,
+            ..closing(7, -1.0)
+        };
+        let seq = told.place(sale);
+        told.fill(seq, -1.0, 7);
+        told.open()
+    };
+    let cuts_the_first = [(1, -1.0), (2, -1.0)];
+    let cuts_the_second = [(1, -2.0)];
+
+    told.fill(second, 1.0, 5);
+    told.fill(first, 2.0, 6);
+    let both_filled = told.book.mark();
+    assert_eq!(sell(&mut told), cuts_the_first, "it filled last");
+    told.book.rewind_to(both_filled);
+    assert_eq!(sell(&mut told), cuts_the_first, "once more");
+
+    told.book.rewind_to(both_filled);
+    let old = stop_of(&told, 2).name;
+    let new = OrderRequest {
+        name: OrderName {
+            time: Timestamp(6),
+            ..old
+        },
+        limit: None,
+        stop: Some(96.0),
+        ..closing(6, -1.0)
+    };
+    told.follow(&Instruction::Replace { old, new }, 6);
+    let second_moved = [(1, -1.0), (6, -1.0)];
+    let moved = told.book.mark();
+    told.follow(&Instruction::Cancel(new.name), 6);
+    told.book.rewind_to(moved);
+    assert_eq!(sell(&mut told), second_moved, "a moved stop stays old");
+    told.book.rewind_to(both_filled);
+    assert_eq!(sell(&mut told), cuts_the_first, "the move is taken back");
+
+    told.book.rewind_to(both_rest);
+    told.fill(first, 2.0, 5);
+    told.fill(second, 1.0, 6);
+    assert_eq!(
+        sell(&mut told),
+        cuts_the_second,
+        "now the other filled last"
+    );
+}
+
+#[test]
+fn an_order_that_closes_in_the_place_of_one_that_didnt_is_new() {
+    let mut told = Told::default();
+    let entry = told.place(order(1, 4.0));
+    told.fill(entry, 4.0, 1);
+    told.place(order(2, -2.0));
+    told.place(closing(3, -2.0));
+    let (old, new) = (order(2, -2.0).name, closing(4, -2.0));
+    told.follow(&Instruction::Replace { old, new }, 4);
+    assert_eq!(told.open(), [(3, -2.0), (4, -2.0)]);
+    let sale = told.place(OrderRequest {
+        limit: None,
+        lifetime: Lifetime::AtOnce,
+        ..closing(5, -1.0)
+    });
+    told.fill(sale, -1.0, 5);
+    assert_eq!(told.open(), [(3, -2.0), (4, -1.0)]);
+}

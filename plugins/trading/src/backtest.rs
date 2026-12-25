@@ -73,11 +73,11 @@ mod order_input;
 ///   `until` is before the bar no longer counts.
 ///
 /// After any order closes a part of the position, the closing orders are cut to what is left: those
-/// of that order's own input first, of each input's the stops last, and the newest first. What took
-/// the place of a closing order is as old as that one. When the position reaches zero or changes
-/// side, every closing order ends. What rounding leaves of the largest position since then is zero.
-/// The broker allows a short position, so an order without `closes` is never a closing one,
-/// whatever is held.
+/// of that order's own input first, of each input's the stops last, and the newest first. A stop or
+/// a target is as old as the fill that made it, and what took the place of a closing order as that
+/// one. When the position reaches zero or changes side, every closing order ends. What rounding
+/// leaves of the largest position since then is zero. The broker allows a short position, so an
+/// order without `closes` is never a closing one, whatever is held.
 ///
 /// What an order with a `stop_loss` or a `take_profit` opens gets a stop order or a target, a limit
 /// order, that only closes and rests until it is cancelled. They act from the bar after the fill. A

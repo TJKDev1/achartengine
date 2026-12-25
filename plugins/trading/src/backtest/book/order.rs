@@ -154,6 +154,10 @@ pub(crate) struct Roots {
     /// The number of the first order in its row of replacements, which is its own if it replaced
     /// none.
     pub(crate) first: usize,
+    /// How old a closing order is: its own number, or that of the first in the row of closing
+    /// orders it took the place of. So a stop or a target that came with an order is as old as the
+    /// fill that made it.
+    pub(crate) since: usize,
     /// The time of the order that a stop or a target came with, which what replaces it keeps.
     pub(crate) of: Option<Timestamp>,
     /// Whether it is the target on its claim, if it has a limit and no stop price.
@@ -166,6 +170,7 @@ impl Roots {
         Self {
             claim: ClaimId(seq),
             first: seq,
+            since: seq,
             of: None,
             is_target: false,
         }

@@ -32,6 +32,8 @@ struct Plain {
     group: usize,
     /// The number of the first order in its row of replacements.
     chain: usize,
+    /// How old a closing order is: the number of the first closing order in its row.
+    since: usize,
     is_target: bool,
     of: Option<i64>,
 }
@@ -50,6 +52,7 @@ impl Plain {
             take_profit: None,
             group: 0,
             chain: 0,
+            since: 0,
             is_target: false,
             of: None,
         }
@@ -89,6 +92,17 @@ struct Filled {
     claimed: Option<i64>,
 }
 
+/// What the resting closing orders of one group claim.
+#[derive(Clone, Copy, Debug)]
+struct Claimed {
+    group: usize,
+    whose: Source,
+    size: i64,
+    has_stop: bool,
+    /// The lowest of theirs.
+    since: usize,
+}
+
 /// What the model knows: the rules of the ADR, one after the other.
 #[derive(Clone, Debug, Default)]
 struct Model {
@@ -105,24 +119,26 @@ struct Model {
 }
 
 impl Model {
-    /// What the resting closing orders of each group claim, as `(group, whose, size, has a stop)`.
-    fn claims(&self, time: i64) -> Vec<(usize, Source, i64, bool)> {
-        let mut claims: Vec<(usize, Source, i64, bool)> = Vec::new();
+    /// What the resting closing orders of each group claim.
+    fn claims(&self, time: i64) -> Vec<Claimed> {
+        let mut claims: Vec<Claimed> = Vec::new();
         for order in &self.orders {
             if !(order.closes && order.rests() && order.is_alive(time)) {
                 continue;
             }
-            match claims.iter_mut().find(|claim| claim.0 == order.group) {
+            match claims.iter_mut().find(|claim| claim.group == order.group) {
                 Some(claim) => {
-                    claim.2 = claim.2.max(order.left.abs());
-                    claim.3 |= order.is_stop();
+                    claim.size = claim.size.max(order.left.abs());
+                    claim.has_stop |= order.is_stop();
+                    claim.since = claim.since.min(order.since);
                 }
-                None => claims.push((
-                    order.group,
-                    order.name.source,
-                    order.left.abs(),
-                    order.is_stop(),
-                )),
+                None => claims.push(Claimed {
+                    group: order.group,
+                    whose: order.name.source,
+                    size: order.left.abs(),
+                    has_stop: order.is_stop(),
+                    since: order.since,
+                }),
             }
         }
         claims
@@ -130,16 +146,16 @@ impl Model {
 
     /// How much `order` may close.
     fn free_for(&self, order: &Plain, time: i64) -> i64 {
-        let counts = |&(group, whose, ..): &(usize, Source, i64, bool)| {
+        let counts = |claim: &Claimed| {
             if order.rests() {
-                group != order.group
+                claim.group != order.group
             } else {
                 // One that trades now sets the others aside, but a strategy's not the user's.
-                order.name.source == Source::Strategy && whose == Source::Hand
+                order.name.source == Source::Strategy && claim.whose == Source::Hand
             }
         };
         let claims = self.claims(time).into_iter().filter(counts);
-        self.held.abs() - claims.map(|claim| claim.2).sum::<i64>()
+        self.held.abs() - claims.map(|claim| claim.size).sum::<i64>()
     }
 
     /// `order` cut to what it may close, or `None` if it can't be taken in.
@@ -210,7 +226,7 @@ impl Model {
             .find(|&id| !self.seen.contains(&OrderName { id, ..made.name }))
             .unwrap();
         made.is_target = made.stop.is_none();
-        made.chain = self.taken_in;
+        (made.chain, made.since) = (self.taken_in, self.taken_in);
         self.seen.insert(made.name);
         self.taken_in += 1;
         self.orders.push(made);
@@ -221,6 +237,7 @@ impl Model {
             return;
         }
         (order.group, order.chain) = (self.taken_in, self.taken_in);
+        order.since = self.taken_in;
         match self.fitted(order, time) {
             Some(order) => self.add(order, time),
             None => {
@@ -310,10 +327,10 @@ impl Model {
             return Err(false);
         }
         new.chain = old.chain;
-        new.group = self.taken_in;
+        (new.group, new.since) = (self.taken_in, self.taken_in);
         if old.closes {
             new.closes = true;
-            new.group = old.group;
+            (new.group, new.since) = (old.group, old.since);
             new.of = old.of;
             new.is_target = old.is_target_now();
         }
@@ -379,8 +396,8 @@ impl Model {
     fn fill(&mut self, at: usize, quantity: i64, time: i64) {
         let order = self.orders[at];
         let claims = self.claims(time);
-        let claimed = claims.iter().find(|claim| claim.0 == order.group);
-        let claimed = claimed.map_or(0, |claim| claim.2).max(order.left.abs());
+        let claimed = claims.iter().find(|claim| claim.group == order.group);
+        let claimed = claimed.map_or(0, |claim| claim.size).max(order.left.abs());
         let before = self.held;
         self.held += quantity;
         self.orders[at].left -= quantity;
@@ -466,13 +483,13 @@ impl Model {
     fn cut_to_held(&mut self, trader: Source, time: i64) {
         let mut claims = self.claims(time);
         // The last to go comes first, and each takes what is left.
-        claims.sort_by_key(|&(group, whose, _, has_stop)| (whose == trader, !has_stop, group));
+        claims.sort_by_key(|claim| (claim.whose == trader, !claim.has_stop, claim.since));
         let mut left = self.held.abs();
-        for (group, _, size, _) in claims {
-            let size = size.min(left);
+        for claim in claims {
+            let size = claim.size.min(left);
             left -= size;
             self.cut(
-                |order| (order.group == group && order.rests()).then_some(size),
+                |order| (order.group == claim.group && order.rests()).then_some(size),
                 time,
             );
         }
