@@ -417,6 +417,39 @@ pub fn plugin_node_in(
 
 /// A panel plugin on wasmtime, as [`plugin_panel_in`] starts it: its node and its panel, which
 /// share one instance, and the node's link.
+///
+/// A test of a panel that requests orders (ADR 0105) does the part of the app: it connects the
+/// panel, says that the user meant the press, takes the order and answers it. The test host has no
+/// broker, so nothing is sent.
+///
+/// ```no_run
+/// use std::rc::Rc;
+///
+/// use achart_host_wasmtime::testing::{Measure, TestHost, plugin_panel_in};
+/// use achart_sdk::core::{Context, Node as _, Rng, Timestamp};
+/// use achart_sdk::host::order::{OrderName, OrderNews, OrderRequest};
+/// use achart_sdk::panel::Event;
+///
+/// /// Presses `close`, the button of the plugin `wasm` that closes the position.
+/// fn closes(wasm: &[u8], settings: &[u8], measure: Rc<dyn Measure>, close: Event) {
+///     let host = TestHost::default();
+///     let mut test = plugin_panel_in(&host, wasm, settings, 1_000_000_000, measure).unwrap();
+///     assert!(test.panel.connect_orders(1), "it had no broker");
+///
+///     test.panel.let_next_input_order();
+///     test.panel.input(close).unwrap();
+///     let order = test.panel.take_orders().pop().unwrap();
+///     assert_eq!(order.request, OrderRequest::Close);
+///
+///     let time = Timestamp(0);
+///     let name = OrderName { strategy: false, time, id: 0 };
+///     order.reply.tell(OrderNews::Sent(name));
+///     order.reply.tell(OrderNews::Answered(name));
+///     // The plugin hears both in the next update of its node.
+///     let mut rng = Rng::new(1);
+///     test.node.update(&mut Context::new(time, &mut rng, true), &[]).unwrap();
+/// }
+/// ```
 #[derive(Debug)]
 pub struct TestPanel {
     /// The panel's node, which a test updates as a graph would, or puts in a graph.
@@ -434,7 +467,8 @@ pub struct TestPanel {
 /// The harness reads the manifest and checks the settings as [`plugin_node_in`] does, and gives
 /// the plugin the permissions the host approves, the host's store, network, secrets, bus and
 /// clipboard, and its services and commands. Its Views get no deadline, so a test never depends
-/// on the machine's speed.
+/// on the machine's speed. The panel may request orders as in an app, and [`TestPanel`] shows how a
+/// test takes and answers them.
 ///
 /// # Errors
 ///
@@ -472,7 +506,8 @@ pub fn plugin_panel_in(
         .with_services(&manifest.id, services)
         .with_commands(&manifest.id, commands)
         .with_measure(measure)
-        .with_clipboard(Rc::<RefCell<MemoryClipboard>>::clone(&host.clipboard));
+        .with_clipboard(Rc::<RefCell<MemoryClipboard>>::clone(&host.clipboard))
+        .with_orders_from_panels();
     let runtime = cached_runtime().map_err(|error| node_error(&error))?;
     let module = runtime.load(wasm).map_err(|error| node_error(&error))?;
     let link = services.link();
