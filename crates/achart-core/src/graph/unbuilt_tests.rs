@@ -114,6 +114,28 @@ impl Node for NeedsExtra {
     }
 }
 
+/// A consumer of `value`, with no outputs.
+#[derive(Debug)]
+struct Sink;
+
+impl Node for Sink {
+    fn inputs(&self) -> Vec<Schema> {
+        vec![value_schema(false)]
+    }
+
+    fn outputs(&self) -> Vec<Schema> {
+        Vec::new()
+    }
+
+    fn update(
+        &mut self,
+        _context: &mut Context<'_>,
+        _inputs: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        Ok(Vec::new())
+    }
+}
+
 /// A transform that requires `extra` on its input and forwards `extra` via `outputs_for`.
 #[derive(Debug)]
 struct NeedsExtraPass;
@@ -160,7 +182,7 @@ fn value_schema(with_extra: bool) -> Schema {
 
 /// Configurable factory that knows which kinds are loaded and can simulate init errors or port
 /// changes.
-struct TestFactory {
+pub(super) struct TestFactory {
     loaded: Vec<String>,
     fail_loaded: Vec<String>,
     extra_port: Vec<String>,
@@ -168,7 +190,7 @@ struct TestFactory {
 }
 
 impl TestFactory {
-    fn with(loaded: &[&str]) -> Self {
+    pub(super) fn with(loaded: &[&str]) -> Self {
         Self {
             loaded: loaded.iter().map(|id| String::from(*id)).collect(),
             fail_loaded: Vec::new(),
@@ -204,6 +226,7 @@ impl NodeFactory for TestFactory {
             "walk" => Box::new(Source { with_extra: false }),
             "extra_source" => Box::new(Source { with_extra: true }),
             "needs_extra" => Box::new(NeedsExtra),
+            "sink" => Box::new(Sink),
             "needs_extra_pass" => Box::new(NeedsExtraPass),
             "pass" | "plugin_a" | "plugin_b" => Box::new(Pass {
                 extra_port,

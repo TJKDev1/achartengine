@@ -2387,6 +2387,9 @@ mod optional_tests;
 mod update_again_tests;
 
 #[cfg(test)]
+mod view_wire_tests;
+
+#[cfg(test)]
 mod will_start_over_tests;
 
 #[cfg(test)]

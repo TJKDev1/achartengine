@@ -1373,7 +1373,8 @@ impl SavedEdit {
     /// Whether what the edit names is where it needs it, given `there`, which says whether a
     /// node, a drawing, a chart, a window or a settings layer is in the graph: absent for a
     /// restore or an add, there for every other edit. A chart's window must be there too, and a
-    /// drawing's chart and a layer's scope, and a layer's key mustn't be empty.
+    /// drawing's chart and a layer's scope, and a layer's key mustn't be empty. A view wire never
+    /// fits, since no undo makes one.
     fn finds_what_it_names(&self, there: impl Fn(Named) -> bool) -> bool {
         let node_there = |id: NodeId| there(Named::Node(id));
         match self {
@@ -1384,7 +1385,9 @@ impl SavedEdit {
                 node_there(*node) && nodes.iter().all(|saved| node_there(saved.id))
             }
             Self::Connect(connection) => {
-                node_there(connection.from.node) && node_there(connection.to.node)
+                connection.edge.is_users()
+                    && node_there(connection.from.node)
+                    && node_there(connection.to.node)
             }
             Self::Disconnect { input } => node_there(input.node),
             Self::AddDrawing { id, drawing } => {
