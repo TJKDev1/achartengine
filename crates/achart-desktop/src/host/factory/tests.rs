@@ -145,6 +145,11 @@ fn only_links_of_nodes_in_the_graph_are_kept() {
     let linked = |alive: &Rc<()>| Linked {
         link: NodeLink::default(),
         panel: None,
+        description: NodeDescription {
+            kind: "test.node".into(),
+            settings: Vec::new(),
+            settings_version: 1,
+        },
         logs: achart_host::Logs::new(),
         alive: Rc::downgrade(alive),
     };

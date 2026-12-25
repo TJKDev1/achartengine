@@ -14,6 +14,7 @@ use crate::data::{DatasetEdit, GraphStep};
 use crate::frame::{CrosshairMove, Frame, LinkedCrosshairMove};
 use crate::frontends::{CanvasPaint, WgpuMesh};
 use crate::inspect::InspectQuery;
+use crate::orders::OrderStep;
 use crate::panels::PanelCall;
 use crate::series::SeriesScenario;
 use crate::series_plugin::{SeriesAbi, SeriesCall};
@@ -169,6 +170,16 @@ fn check_one(scenario: Scenario) {
                 call.run(&input)
             });
         }
+        Scenario::OrderStep { answers, rows } => {
+            let mut step = OrderStep::new(answers, rows)
+                .unwrap_or_else(|error| panic!("{id}: setting up: {error}"));
+            repeats(scenario, || {
+                let mut input = step.prepare()?;
+                let unanswered = step.run(&mut input)?;
+                assert_eq!(unanswered, step.left(), "{id}");
+                Ok(unanswered)
+            });
+        }
         Scenario::ToolCall(message) => {
             let call =
                 ToolCall::new(message).unwrap_or_else(|error| panic!("{id}: setting up: {error}"));
@@ -286,6 +297,7 @@ fn plugin_calls_repeat() {
                 | Scenario::ToolCall(_)
                 | Scenario::SeriesCall(_)
                 | Scenario::PanelCall(_)
+                | Scenario::OrderStep { .. }
                 | Scenario::Instantiate
                 | Scenario::Compile(_)
                 | Scenario::Load(_)

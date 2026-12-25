@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use achart_abi::orders::ends_order;
+use achart_abi::orders::{ANSWER_COLUMNS, OPEN_ORDERS_COLUMNS, ends_order};
 use achart_abi::tags::{LIVE_ORDERS_BY_HAND, ORDERS_BY_HAND};
 use achart_core::{
     ColumnValues, Dataset, Edge, Graph, InputPort, NodeId, OutputPort, OutputVersion, Schema,
@@ -82,8 +82,8 @@ impl BrokerPorts {
                 .map(|(port, _)| broker.output(port))
         };
         // The answers to the strategy's orders come first, then those to the orders by hand.
-        let mut answers = with(&["order", "id", "remaining"]);
-        let mut open_orders = with(&["strategy", "id", "remaining", "stop"]);
+        let mut answers = with(&ANSWER_COLUMNS);
+        let mut open_orders = with(&OPEN_ORDERS_COLUMNS);
         match (answers.next(), answers.next(), open_orders.next()) {
             (Some(fills), Some(hand_fills), Some(open_orders)) => Ok(Self {
                 fills,

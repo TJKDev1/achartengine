@@ -105,6 +105,7 @@ mod storage;
 #[cfg(test)]
 mod test_runtime;
 mod tool;
+mod unanswered;
 
 /// The commands a plugin offers, which [`read_commands`] returns, and what reaches its nodes
 /// when the app runs one (ADR 0052).
@@ -225,3 +226,4 @@ pub use storage::{
     StorageCall,
 };
 pub use tool::PluginTool;
+pub use unanswered::{MAX_UNANSWERED_ORDERS, UnansweredOrder, UnansweredOrders};

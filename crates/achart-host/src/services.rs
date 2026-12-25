@@ -41,7 +41,7 @@ use crate::{
     MAX_STORAGE_KEY_BYTES, NetBackend, NodeLink, Plugin, PluginError, Region, SecretBackend,
     SentMessage, ServerEvents, SocketEvents, SocketId, SocketRequest, StopReason, StopRecord,
     StopSlot, Stopped, StoppedInstance, StorageBackend, StorageCall, StrategySwitch, Trial,
-    copy_in, copy_out,
+    UnansweredOrders, copy_in, copy_out,
 };
 
 pub use achart_abi::MAX_HOST_CALL_BYTES;
@@ -482,6 +482,15 @@ impl HostServices {
     #[must_use]
     pub fn with_strategy_switch(self, switch: StrategySwitch) -> Self {
         self.link.set_strategy_switch(switch);
+        self
+    }
+
+    /// The same services, for a broker that is built again with the same settings and whose
+    /// strategy's orders without an answer are `orders`, from the
+    /// [link](NodeLink::unanswered_orders) of the node before it. A new broker starts with none.
+    #[must_use]
+    pub fn with_unanswered_orders(mut self, orders: UnansweredOrders) -> Self {
+        self.link.set_unanswered_orders(orders);
         self
     }
 

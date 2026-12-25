@@ -859,6 +859,219 @@ fn a_switched_off_strategys_orders_never_reach_the_plugin() {
     assert_eq!(update(&[1, 2, 3, 4], again), [empty], "without the third");
 }
 
+/// Orders for 1, each with its time and id.
+fn named_orders(named: &[(i64, i64)]) -> Dataset {
+    named_rows("time", "quantity", 1.0, named)
+}
+
+/// Fills that leave nothing of the orders `named`.
+fn all_filled(named: &[(i64, i64)]) -> Vec<Change> {
+    vec![Change::Append(named_rows("order", "remaining", 0.0, named))]
+}
+
+/// Rows about the orders `named`, with their times in the column `time` and `value` in `number`.
+fn named_rows(time: &str, number: &str, value: f64, named: &[(i64, i64)]) -> Dataset {
+    let times = named.iter().map(|&(time, _)| Timestamp(time)).collect();
+    let ids = named.iter().map(|&(_, id)| id).collect();
+    let columns = vec![
+        Column::new(time, ColumnValues::Timestamp(times)),
+        Column::new("id", ColumnValues::I64(ids)),
+        Column::new(number, ColumnValues::F64(vec![value; named.len()])),
+    ];
+    Dataset::new(columns, Some("time").filter(|&key| key == time)).unwrap()
+}
+
+/// A broker on `link` with an orders input for each of `tags`, which answers its updates with
+/// `fills`, one list of changes for each. It has an output for what rests if `lists`.
+fn answering_broker(
+    link: &NodeLink,
+    tags: &[&str],
+    lists: bool,
+    fills: &[Vec<Change>],
+) -> TestNode {
+    let output = |names: &[&str]| {
+        let mut output = schema(names[0]);
+        let more = names[1..].iter();
+        let more = more.map(|&name| ColumnSpec::new(name, ColumnType::F64));
+        output.columns.extend(more);
+        output
+    };
+    let answers = output(&["order", "id", "remaining"]);
+    let open = lists.then(|| output(&["strategy", "id", "remaining", "stop"]));
+    let ports = Response::Ports {
+        inputs: tags.iter().map(|&tag| orders_input(&[tag])).collect(),
+        outputs: [answers].into_iter().chain(open).collect(),
+        optional_inputs: Vec::new(),
+    };
+    let updates = fills.iter().map(|fills| Response::Changes {
+        outputs: [fills.clone()]
+            .into_iter()
+            .chain(lists.then(Vec::new))
+            .collect(),
+        rng: Rng::new(1),
+        update_again: false,
+    });
+    let responses: Vec<Response> = [ports].into_iter().chain(updates).collect();
+    node_linked(&responses, FUEL, link.clone()).unwrap()
+}
+
+/// A paper broker on `link` that answers its updates with `fills`.
+fn paper_broker(link: &NodeLink, fills: &[Vec<Change>]) -> TestNode {
+    answering_broker(link, &[ORDERS], true, fills)
+}
+
+fn send_orders(named: &[(i64, i64)]) -> Change {
+    Change::Append(named_orders(named))
+}
+
+/// Updates `broker` with `change` of its strategy's orders, and returns the names of the orders that
+/// have no answer then, and whether each is unknown.
+fn unanswered_after(
+    broker: &mut TestNode,
+    change: Change,
+    starting_over: bool,
+) -> Vec<(i64, i64, bool)> {
+    let dataset = named_orders(&[]);
+    let input = Input {
+        dataset: &dataset,
+        changes: &[change],
+    };
+    let mut rng = Rng::new(1);
+    let mut context = Context::new(Timestamp(7), &mut rng, starting_over);
+    broker.update(&mut context, &[input]).unwrap();
+    let orders = broker.link().unanswered_orders().list().into_iter();
+    orders
+        .map(|order| (order.name.time.0, order.name.id, order.is_unknown))
+        .collect()
+}
+
+#[test]
+fn a_node_keeps_the_orders_its_broker_hasnt_answered() {
+    let link = NodeLink::default();
+    let mut node = paper_broker(
+        &link,
+        &[vec![], all_filled(&[(5, 1)]), all_filled(&[(5, 0)])],
+    );
+    let history = Change::Reset(named_orders(&[(1, 0)]));
+    assert_eq!(unanswered_after(&mut node, history, true), []);
+    let left = unanswered_after(&mut node, send_orders(&[(5, 0), (5, 1)]), false);
+    assert_eq!(left, [(5, 0, false)], "the other is answered at once");
+    // A strategy that was never off reaches its broker with an older row too.
+    let left = unanswered_after(&mut node, send_orders(&[(3, 0)]), false);
+    assert_eq!(left, [(3, 0, false)]);
+}
+
+#[test]
+fn a_revise_brings_a_node_no_order() {
+    let mut node = paper_broker(&NodeLink::default(), &[vec![]]);
+    let revised = Change::Revise {
+        rows: 0..1,
+        with: named_orders(&[(6, 0)]),
+    };
+    assert_eq!(unanswered_after(&mut node, revised, false), []);
+}
+
+#[test]
+fn a_node_keeps_no_order_that_its_gate_holds_back() {
+    let link = NodeLink::default();
+    let mut node = paper_broker(&link, &[vec![], vec![], vec![]]);
+    assert_eq!(
+        unanswered_after(&mut node, send_orders(&[(5, 0)]), false),
+        [(5, 0, false)]
+    );
+    assert!(link.switch_strategy_off());
+    let left = unanswered_after(&mut node, send_orders(&[(8, 0)]), false);
+    assert_eq!(left, [(5, 0, false)], "it is off");
+    assert!(link.switch_strategy_on());
+    let left = unanswered_after(&mut node, send_orders(&[(4, 0), (9, 0)]), false);
+    let after = [(5, 0, false), (9, 0, false)];
+    assert_eq!(left, after, "the older one is held back");
+}
+
+#[test]
+fn a_node_that_starts_over_doesnt_know_its_orders_and_gets_new_ones() {
+    let mut node = paper_broker(&NodeLink::default(), &[vec![], vec![], vec![], vec![]]);
+    unanswered_after(&mut node, send_orders(&[(3, 0), (4, 0)]), false);
+    let again = Change::Reset(named_orders(&[(10, 0)]));
+    let left = unanswered_after(&mut node, again, true);
+    assert_eq!(left, [(3, 0, true), (4, 0, true)]);
+    // The strategy starts anew and sends one of them again.
+    let left = unanswered_after(&mut node, send_orders(&[(4, 0), (11, 0)]), false);
+    assert_eq!(left, [(3, 0, true), (4, 0, false), (11, 0, false)]);
+}
+
+/// Two orders can have one name then, and an answer doesn't say whose it is.
+#[test]
+fn a_node_with_two_strategies_never_has_a_complete_list() {
+    for (tags, is_incomplete) in [
+        (vec![ORDERS], false),
+        (vec![ORDERS, ORDERS_BY_HAND], false),
+        (vec![ORDERS, ORDERS], true),
+    ] {
+        let link = NodeLink::default();
+        let mut node = answering_broker(&link, &tags, true, &[vec![]]);
+        let rows = named_orders(&[]);
+        let changes = [Change::Reset(rows.clone())];
+        let input = || Input {
+            dataset: &rows,
+            changes: &changes,
+        };
+        let inputs: Vec<_> = tags.iter().map(|_| input()).collect();
+        let mut rng = Rng::new(1);
+        let mut context = Context::new(Timestamp(7), &mut rng, true);
+        node.update(&mut context, &inputs).unwrap();
+        let orders = link.unanswered_orders();
+        assert_eq!(orders.are_incomplete(), is_incomplete, "{tags:?}");
+    }
+}
+
+#[test]
+fn a_node_keeps_the_orders_while_it_records_too() {
+    let link = NodeLink::default();
+    let mut node = paper_broker(&link, &[vec![], all_filled(&[(5, 0)])]);
+    link.start_recording(RecordConfig::for_kind("broker"))
+        .unwrap();
+    let left = unanswered_after(&mut node, send_orders(&[(5, 0)]), true);
+    assert_eq!(left, [(5, 0, false)], "a start comes before its orders");
+    let left = unanswered_after(&mut node, send_orders(&[(6, 0)]), false);
+    assert_eq!(left, [(6, 0, false)]);
+}
+
+#[test]
+fn a_live_brokers_node_keeps_no_orders() {
+    let link = NodeLink::default();
+    let mut node = answering_broker(&link, &[LIVE_ORDERS], true, &[vec![]]);
+    assert!(link.arm());
+    let order = send_orders(&[(5, 0)]);
+    assert_eq!(unanswered_after(&mut node, order.clone(), false), []);
+    let sent = requests(&node).pop().unwrap();
+    let Request::Update { inputs, .. } = sent else {
+        panic!("{sent:?}");
+    };
+    assert_eq!(inputs, [vec![order]], "it went out");
+}
+
+#[test]
+fn a_node_that_never_answers_keeps_no_orders() {
+    let mut node = answering_broker(&NodeLink::default(), &[ORDERS], false, &[vec![]]);
+    let left = unanswered_after(&mut node, send_orders(&[(5, 0)]), false);
+    assert_eq!(left, []);
+}
+
+#[test]
+fn a_node_built_again_goes_on_with_the_orders_that_have_no_answer() {
+    let services = || HostServices::new(Logs::new(), Grants::default());
+    let first = services().link();
+    let mut node = paper_broker(&first, &[vec![]]);
+    let left = unanswered_after(&mut node, send_orders(&[(5, 0)]), false);
+    assert_eq!(left, [(5, 0, false)]);
+    let kept = first.unanswered_orders().clone();
+    let next = services().with_unanswered_orders(kept).link();
+    let mut node = paper_broker(&next, &[vec![]]);
+    let history = Change::Reset(named_orders(&[(5, 0)]));
+    assert_eq!(unanswered_after(&mut node, history, true), [(5, 0, true)]);
+}
+
 #[test]
 fn a_tag_the_host_doesnt_know_fails_the_node() {
     let unknown = || tagged(schema("close"), &["orders-later"]);

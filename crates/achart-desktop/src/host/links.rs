@@ -1,10 +1,11 @@
-//! The links of the graph's plugin nodes, and how the user left the strategy of each broker.
+//! The links of the graph's plugin nodes, and for each broker how the user left its strategy and
+//! which orders it hasn't answered.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Deref;
 
-use achart_core::{Graph, NodeId, SavedEdit};
-use achart_host::StrategySwitch;
+use achart_core::{Graph, NodeDescription, NodeId, SavedEdit};
+use achart_host::{StrategySwitch, UnansweredOrders};
 
 use super::factory::Linked;
 
@@ -19,6 +20,9 @@ pub(super) struct Links {
     /// The switch of each paper broker built since the graph was opened, removed ones included, and
     /// of any other node that the user has switched off.
     switches: BTreeMap<NodeId, StrategySwitch>,
+    /// The strategy's orders without an answer of each paper broker built since the graph was
+    /// opened, removed ones included, and what the broker was built from.
+    unanswered: BTreeMap<NodeId, (NodeDescription, UnansweredOrders)>,
     /// The nodes that the graph's undo history could bring back or build in another way when it was
     /// opened.
     in_opened_history: BTreeSet<NodeId>,
@@ -48,13 +52,16 @@ impl Links {
 
     /// Keeps the links of the nodes in `built` that are alive, in place of those of the nodes they
     /// replaced, and drops every link whose node is gone. The switch of a broker that is gone
-    /// stays.
+    /// stays, and so do its orders without an answer.
     pub(super) fn keep(&mut self, built: Vec<(NodeId, Linked)>) {
         for (node, linked) in built {
             if linked.is_alive() {
                 linked.note_kept(node);
                 if let Some(switch) = linked.link.strategy_switch() {
                     self.switches.insert(node, switch);
+                    let unanswered = linked.link.unanswered_orders().clone();
+                    let kept = (linked.description.clone(), unanswered);
+                    self.unanswered.insert(node, kept);
                 }
                 self.nodes.insert(node, linked);
             }
@@ -94,6 +101,18 @@ impl Links {
             || self.all_off_below.is_some_and(|below| node < below);
         let unswitched = starts_off.then_some(StrategySwitch::Off);
         self.switches.get(&node).copied().or(unswitched)
+    }
+
+    /// The strategy's orders that the broker `node` hasn't answered, for an instance that is built
+    /// from `description` in its place, or `None` if there was no such broker. One with other
+    /// settings can have another account, so it takes over none.
+    pub(super) fn unanswered_of(
+        &self,
+        node: NodeId,
+        description: &NodeDescription,
+    ) -> Option<UnansweredOrders> {
+        let (built_from, orders) = self.unanswered.get(&node)?;
+        (built_from == description).then(|| orders.clone())
     }
 
     /// Notes that the user has switched the strategy of `node`.

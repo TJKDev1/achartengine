@@ -10,6 +10,7 @@ use crate::calls::Role;
 use crate::data::{EditKind, StepKind};
 use crate::frame::{Gesture, Output};
 use crate::frontends::Kind;
+use crate::orders::Answers;
 use crate::panels::PanelMessage;
 use crate::plugins::Plugin;
 use crate::series::{self, Stage};
@@ -105,6 +106,13 @@ pub enum Scenario {
     SeriesCall(SeriesMessage),
     /// A call into the panel test plugin.
     PanelCall(PanelMessage),
+    /// A step in which a paper broker answers a strategy's orders.
+    OrderStep {
+        /// How it sends its fills.
+        answers: Answers,
+        /// How many fills it sends.
+        rows: usize,
+    },
     /// Starting the SMA plugin from its compiled module.
     Instantiate,
     /// Compiling a plugin.
@@ -156,6 +164,7 @@ impl Scenario {
             Self::SeriesAbiDecode(message) => format!("abi/series_{}/decode", message.name()),
             Self::SeriesCall(message) => format!("plugin_call/series_{}", message.name()),
             Self::PanelCall(message) => format!("plugin_call/panel_{}", message.name()),
+            Self::OrderStep { answers, rows } => format!("orders/{}/{rows}", answers.name()),
             Self::Instantiate => "plugin/instantiate".into(),
             Self::Compile(plugin) => format!("plugin/compile/{}", plugin.name()),
             Self::Load(plugin) => format!("plugin/load/{}", plugin.name()),
@@ -166,6 +175,10 @@ impl Scenario {
     /// its case, or `None` for a frame that stops on the GPU, which Valgrind can't run. A test
     /// checks that `counts.rs` has each one, so the two harnesses run the same scenarios.
     #[must_use]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "an arm for every scenario keeps the match exhaustive, so none is left out"
+    )]
     pub fn count_id(self) -> Option<(&'static str, String)> {
         Some(match self {
             Self::Frame {
@@ -223,6 +236,9 @@ impl Scenario {
             Self::ToolCall(message) => ("tool_call", message.name().into()),
             Self::SeriesCall(message) => ("series_call", message.name().into()),
             Self::PanelCall(message) => ("panel_call", message.name().into()),
+            Self::OrderStep { answers, rows } => {
+                ("order_step", format!("{}_{rows}", answers.name()))
+            }
             Self::Instantiate => ("plugin_instantiate", "sma".into()),
             Self::Compile(plugin) => ("plugin_compile", plugin.name().into()),
             Self::Load(plugin) => ("plugin_load", plugin.name().into()),
@@ -232,6 +248,10 @@ impl Scenario {
     /// The same scenario at most 1,000 rows and on the CPU, which a test can run in a debug
     /// build on a machine without a GPU.
     #[must_use]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "an arm for every scenario keeps the match exhaustive, so none is left out"
+    )]
     pub fn small(self) -> Self {
         let rows = |rows: usize| rows.min(THOUSAND);
         match self {
@@ -270,6 +290,10 @@ impl Scenario {
             } => Self::Series {
                 kind,
                 stage,
+                rows: rows(all),
+            },
+            Self::OrderStep { answers, rows: all } => Self::OrderStep {
+                answers,
                 rows: rows(all),
             },
             Self::WorkspaceOpen
@@ -396,6 +420,16 @@ fn plugins() -> Vec<Scenario> {
     plugins.extend(ToolMessage::ALL.map(Scenario::ToolCall));
     plugins.extend(SeriesMessage::ALL.map(Scenario::SeriesCall));
     plugins.extend(PanelMessage::ALL.map(Scenario::PanelCall));
+    plugins.extend([
+        Scenario::OrderStep {
+            answers: Answers::Burst,
+            rows: THOUSAND,
+        },
+        Scenario::OrderStep {
+            answers: Answers::WholeFills,
+            rows: HUNDRED_THOUSAND,
+        },
+    ]);
     plugins.push(Scenario::Instantiate);
     plugins.extend(Plugin::ALL.map(Scenario::Compile));
     plugins.extend(Plugin::ALL.map(Scenario::Load));

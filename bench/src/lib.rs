@@ -28,6 +28,7 @@ pub mod frame;
 pub mod frontends;
 pub mod inspect;
 pub mod memory;
+pub mod orders;
 pub mod panels;
 pub mod plugins;
 pub mod rows;

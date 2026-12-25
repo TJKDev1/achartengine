@@ -1606,6 +1606,7 @@ pub fn achart_host::HostServices::with_services(self, &str, achart_abi::services
 pub fn achart_host::HostServices::with_shell(self, alloc::rcs::rc::Rc<core::cell::RefCell<dyn achart_host::ShellActions>>) -> Self
 pub fn achart_host::HostServices::with_storage(self, &str, alloc::rcs::rc::Rc<core::cell::RefCell<dyn achart_host::StorageBackend>>) -> Self
 pub fn achart_host::HostServices::with_strategy_switch(self, achart_host::StrategySwitch) -> Self
+pub fn achart_host::HostServices::with_unanswered_orders(self, achart_host::UnansweredOrders) -> Self
 impl achart_host::HostCall for achart_host::HostServices
 pub fn achart_host::HostServices::host_call(&mut self, &mut dyn achart_host::Plugin, u32, u32) -> core::result::Result<u64, achart_host::PluginError>
 impl core::fmt::Debug for achart_host::HostServices
@@ -2040,6 +2041,7 @@ pub fn achart_host::NodeLink::stop_recording(&self) -> core::result::Result<acha
 pub fn achart_host::NodeLink::strategy_switch(&self) -> core::option::Option<achart_host::StrategySwitch>
 pub fn achart_host::NodeLink::switch_strategy_off(&self) -> bool
 pub fn achart_host::NodeLink::switch_strategy_on(&self) -> bool
+pub fn achart_host::NodeLink::unanswered_orders(&self) -> &achart_host::UnansweredOrders
 impl core::clone::Clone for achart_host::NodeLink
 pub fn achart_host::NodeLink::clone(&self) -> Self
 impl core::default::Default for achart_host::NodeLink
@@ -2923,6 +2925,50 @@ impl core::marker::Unpin for achart_host::StreamEnded
 impl core::marker::UnsafeUnpin for achart_host::StreamEnded
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::StreamEnded
 impl core::panic::unwind_safe::UnwindSafe for achart_host::StreamEnded
+pub struct achart_host::UnansweredOrder
+pub achart_host::UnansweredOrder::closes: bool
+pub achart_host::UnansweredOrder::is_unknown: bool
+pub achart_host::UnansweredOrder::limit: core::option::Option<f64>
+pub achart_host::UnansweredOrder::name: achart_abi::orders::OrderName
+pub achart_host::UnansweredOrder::quantity: core::option::Option<f64>
+pub achart_host::UnansweredOrder::stop: core::option::Option<f64>
+impl core::clone::Clone for achart_host::UnansweredOrder
+pub fn achart_host::UnansweredOrder::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_host::UnansweredOrder
+pub fn achart_host::UnansweredOrder::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::UnansweredOrder
+pub fn achart_host::UnansweredOrder::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_host::UnansweredOrder
+impl core::marker::StructuralPartialEq for achart_host::UnansweredOrder
+impl core::marker::Forget for achart_host::UnansweredOrder
+impl core::marker::Freeze for achart_host::UnansweredOrder
+impl core::marker::Move for achart_host::UnansweredOrder
+impl core::marker::Send for achart_host::UnansweredOrder
+impl core::marker::Sync for achart_host::UnansweredOrder
+impl core::marker::Unpin for achart_host::UnansweredOrder
+impl core::marker::UnsafeUnpin for achart_host::UnansweredOrder
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::UnansweredOrder
+impl core::panic::unwind_safe::UnwindSafe for achart_host::UnansweredOrder
+pub struct achart_host::UnansweredOrders(_)
+impl achart_host::UnansweredOrders
+pub fn achart_host::UnansweredOrders::are_incomplete(&self) -> bool
+pub fn achart_host::UnansweredOrders::list(&self) -> alloc::vec::Vec<achart_host::UnansweredOrder>
+pub fn achart_host::UnansweredOrders::new() -> Self
+impl core::clone::Clone for achart_host::UnansweredOrders
+pub fn achart_host::UnansweredOrders::clone(&self) -> Self
+impl core::default::Default for achart_host::UnansweredOrders
+pub fn achart_host::UnansweredOrders::default() -> Self
+impl core::fmt::Debug for achart_host::UnansweredOrders
+pub fn achart_host::UnansweredOrders::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_host::UnansweredOrders
+impl core::marker::Freeze for achart_host::UnansweredOrders
+impl core::marker::Move for achart_host::UnansweredOrders
+impl !core::marker::Send for achart_host::UnansweredOrders
+impl !core::marker::Sync for achart_host::UnansweredOrders
+impl core::marker::Unpin for achart_host::UnansweredOrders
+impl core::marker::UnsafeUnpin for achart_host::UnansweredOrders
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_host::UnansweredOrders
+impl !core::panic::unwind_safe::UnwindSafe for achart_host::UnansweredOrders
 pub struct achart_host::UnmetNeed
 pub achart_host::UnmetNeed::need: achart_abi::services::Needed
 pub achart_host::UnmetNeed::plugin: alloc::string::String
@@ -3057,6 +3103,7 @@ pub const achart_host::MAX_SERIES_RELOADS: u32
 pub const achart_host::MAX_SOCKETS_PER_NODE: usize
 pub const achart_host::MAX_STORAGE_KEY_BYTES: usize
 pub const achart_host::MAX_SUBSCRIPTIONS_PER_NODE: usize
+pub const achart_host::MAX_UNANSWERED_ORDERS: usize
 pub const achart_host::MAX_UNANSWERED_REQUESTS: usize
 pub const achart_host::MAX_UNREAD_INVOCATIONS: usize
 pub const achart_host::MAX_UNREAD_SOCKET_BYTES: usize
