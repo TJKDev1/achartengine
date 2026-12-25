@@ -492,19 +492,38 @@ fn a_log_from_a_source_names_it_in_each_line() {
             Some(crate::LogSource {
                 plugin: "ind.sma".into(),
                 node: None,
+                feed: None,
             }),
             Some(crate::LogSource {
                 plugin: "ind.sma".into(),
                 node: Some(node),
+                feed: None,
             }),
             None,
             Some(crate::LogSource {
                 plugin: "ind.sma".into(),
                 node: Some(node),
+                feed: None,
             }),
         ],
         "each line names its plugin, and its node once a clone named it"
     );
+}
+
+#[test]
+fn a_log_names_the_price_feed_it_was_told() {
+    let logs = Logs::new();
+    logs.name_feed(1);
+    let written = logs.written_by("ind.feed");
+    written.clone().name_feed(7);
+    written.write(LogLevel::Info, "tagged");
+    let sources: Vec<_> = logs.take().into_iter().map(|line| line.source).collect();
+    let source = crate::LogSource {
+        plugin: "ind.feed".into(),
+        node: None,
+        feed: Some(7),
+    };
+    assert_eq!(sources, [Some(source)]);
 }
 
 #[test]

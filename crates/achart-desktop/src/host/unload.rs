@@ -366,12 +366,12 @@ impl Host {
             .collect()
     }
 
-    /// Takes plugin `id`'s module, catalog, palette instance, quotes, bus entries and series
-    /// kind out of the host, for the roles `(has_plugin, has_series_plugin)` it was loaded with.
+    /// Takes plugin `id`'s module, catalog, palette instance, quotes, bus entries and series kind
+    /// out of the host, for the roles `(has_plugin, has_series_plugin)` it was loaded with. That
+    /// stops its price feeds.
     fn drop_plugin(&mut self, id: &str, (has_plugin, has_series_plugin): (bool, bool)) {
         self.remember_workspace_losses(id);
         self.links.keep(Vec::new());
-        self.logs.forget_plugin(id);
         if has_plugin {
             self.catalogs.remove(id);
             self.palettes.remove(id);
@@ -379,7 +379,10 @@ impl Host {
             self.bus.remove_services(id);
             self.bus.remove_commands(id);
             self.plugins.remove(id);
+            self.refit_feeds_of(id);
         }
+        // What a feed wrote as it stopped goes too.
+        self.logs.forget_plugin(id);
         if has_series_plugin {
             self.series.drop_kind(id);
             self.series_kinds.remove(id);

@@ -9,8 +9,8 @@ use super::TextMeasurer;
 use achart_core::Change;
 use achart_core::{
     Context, DroppedDrawing, Graph, HistoryDropped, Input, JournalStep, LoadError, Node,
-    NodeDescription, NodeError, NodeFactory, NodeId, ReplayError, RestartError, SavedGraph, Schema,
-    Unbuilt, Unconnected, UndoError, Unplaced, Walked,
+    NodeDescription, NodeError, NodeFactory, NodeId, ReplaceError, ReplayError, RestartError,
+    SavedGraph, Schema, Unbuilt, Unconnected, UndoError, Unplaced, Walked,
 };
 use achart_host::manifest::Role;
 use achart_host::{
@@ -20,6 +20,7 @@ use achart_host::{
 };
 use achart_host_wasmtime::{WasmtimePlugin, WasmtimeRuntime};
 
+use super::feeds::FeedId;
 use super::hand_orders::Outboxes;
 use super::links::Links;
 use super::older::OlderRows;
@@ -76,6 +77,7 @@ impl Host {
             runtime: &self.runtime,
             plugins: &self.plugins,
             links: &self.links,
+            feed: None,
             candidate: Some(&candidate),
             storage: &self.storage,
             network: &self.network,
@@ -102,16 +104,71 @@ impl Host {
         })
     }
 
-    /// Keeps the module and the links of the nodes the graph accepted. The plugin's quotes start
-    /// again on the module in the next step.
+    /// Keeps the module and the links of the nodes the graph accepted. The plugin's quotes and its
+    /// price feeds start again on the module in the next step.
     pub(super) fn publish_plugin(&mut self, staged: StagedPlugin) -> String {
         let id = staged.candidate.manifest.id.clone();
         self.stop_quotes(&id);
         self.plugins.insert(id.clone(), staged.candidate);
+        self.refit_feeds_of(&id);
         self.links.keep(staged.built);
         keep_unbuilt_stops(self.left_out.unbuilt(), staged.failed);
         self.forget_removal_if_back(&id);
         id
+    }
+
+    /// Builds a node from `description` for the feed `id`, with the feeds' store and bus, and
+    /// returns it with its link. It goes into the feeds' graph in place of `node`, or as a new one
+    /// if the feed has no place there yet. On an error the graph is left unchanged.
+    pub(super) fn build_feed(
+        &mut self,
+        id: FeedId,
+        node: Option<NodeId>,
+        description: NodeDescription,
+    ) -> Result<(NodeId, Linked), NodeError> {
+        let nothing = || NodeError {
+            message: "the feed has no node".into(),
+        };
+        let feeds = self.feeds.as_mut().ok_or_else(nothing)?;
+        let (links, hand_orders) = (Links::default(), Outboxes::default());
+        let mut factory = Factory {
+            runtime: &self.runtime,
+            plugins: &self.plugins,
+            links: &links,
+            feed: Some(id),
+            candidate: None,
+            storage: &feeds.storage,
+            network: &self.network,
+            bus: &feeds.bus,
+            logs: &self.logs,
+            trial: Trial::Start,
+            failed: Vec::new(),
+            measurer: None,
+            clipboard: &self.clipboard,
+            hand_orders: &hand_orders,
+            built: Vec::new(),
+        };
+        let built = match node {
+            Some(node) => {
+                let replaced = feeds.graph.replace(node, description, &mut factory);
+                replaced.map(|()| node).map_err(|error| match error {
+                    ReplaceError::Build { error } => error,
+                    ReplaceError::NoSuchNode { .. } => nothing(),
+                })
+            }
+            None => feeds.graph.add_described(description, &mut factory),
+        };
+        let slot = StopSlot::Feed(id.0);
+        for (_, record) in factory.failed {
+            record.end_trial();
+            record.keep(slot);
+        }
+        let node = built?;
+        let (_, linked) = factory.built.pop().ok_or_else(nothing)?;
+        let record = linked.link.stop_record();
+        record.end_trial();
+        record.take_place(slot);
+        Ok((node, linked))
     }
 
     /// Runs [`Graph::undo_keeping_unbuilt`] or [`Graph::redo_keeping_unbuilt`] with the host's
@@ -121,6 +178,7 @@ impl Host {
             runtime: &self.runtime,
             plugins: &self.plugins,
             links: &self.links,
+            feed: None,
             candidate: None,
             storage: &self.storage,
             network: &self.network,
@@ -208,6 +266,7 @@ impl Host {
             runtime: &self.runtime,
             plugins: &self.plugins,
             links: &self.links,
+            feed: None,
             candidate: None,
             storage: &self.storage,
             network: &self.network,
@@ -239,6 +298,7 @@ impl Host {
             runtime: &self.runtime,
             plugins: &self.plugins,
             links: &links,
+            feed: None,
             candidate: None,
             storage: &self.storage,
             network: &self.network,
@@ -261,7 +321,9 @@ impl Host {
             | StopSlot::Shell
             | StopSlot::Catalog
             | StopSlot::Quotes
-            | StopSlot::Palette => true,
+            | StopSlot::Palette
+            // Another workspace and an edit of this one leave the feeds alone.
+            | StopSlot::Feed(_) => true,
         });
         // The new graph can have a series of the same id and kind, which needs an instance of its
         // own.
@@ -300,6 +362,7 @@ impl Host {
             runtime: &self.runtime,
             plugins: &self.plugins,
             links: &self.links,
+            feed: None,
             candidate: None,
             storage: &self.storage,
             network: &self.network,
@@ -363,7 +426,9 @@ impl Host {
             | StopSlot::Shell
             | StopSlot::Catalog
             | StopSlot::Quotes
-            | StopSlot::Palette => true,
+            | StopSlot::Palette
+            // Another workspace and an edit of this one leave the feeds alone.
+            | StopSlot::Feed(_) => true,
         });
     }
 }
@@ -421,15 +486,6 @@ fn is_unbuilt(unbuilt: &[Unbuilt], node: NodeId) -> bool {
     unbuilt.iter().any(|entry| entry.node.id == node)
 }
 
-/// The log a node of `plugin` writes to, which names `node` if the graph gave its id already.
-fn node_logs(logs: &Logs, plugin: &str, node: Option<NodeId>) -> Logs {
-    let logs = logs.written_by(plugin);
-    if let Some(node) = node {
-        logs.name_node(node);
-    }
-    logs
-}
-
 /// The node error inside `error`, or one with its message, for an edit that builds a node.
 pub(super) fn node_error(error: DesktopError) -> NodeError {
     match error {
@@ -475,6 +531,8 @@ struct Factory<'a> {
     plugins: &'a BTreeMap<String, Loaded>,
     /// How the user left the strategies of the brokers it builds.
     links: &'a Links,
+    /// The price feed it builds a node for, if it is for one.
+    feed: Option<FeedId>,
     candidate: Option<&'a Loaded>,
     storage: &'a Rc<RefCell<FileStorage>>,
     network: &'a Rc<RefCell<Network>>,
@@ -561,7 +619,7 @@ impl Factory<'_> {
         if let Some(schema) = &loaded.schema {
             check_settings_for(schema, &description.settings, Some(&loaded.manifest.id))?;
         }
-        let logs = node_logs(self.logs, &loaded.manifest.id, node).on_trial(self.trial);
+        let logs = self.node_logs(&loaded.manifest.id, node);
         // One that is new to the graph has no id yet, and starts with its strategy on.
         let switch = node.and_then(|node| self.links.switch_of(node));
         let services = self
@@ -600,6 +658,19 @@ impl Factory<'_> {
             _alive: alive,
         };
         Ok((Box::new(tracked), linked))
+    }
+
+    /// The log a node of `plugin` writes to. It names the feed the node is for, or else `node` if
+    /// the graph gave its id already.
+    fn node_logs(&self, plugin: &str, node: Option<NodeId>) -> Logs {
+        let logs = self.logs.written_by(plugin);
+        if let Some(feed) = self.feed {
+            // Its node's id would name a node of the workspace.
+            logs.name_feed(feed.0);
+        } else if let Some(node) = node {
+            logs.name_node(node);
+        }
+        logs.on_trial(self.trial)
     }
 
     /// The services a node of `loaded` calls the host through, writing its log lines to `logs`.

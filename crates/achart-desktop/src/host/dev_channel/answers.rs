@@ -534,6 +534,7 @@ fn log_line_json(numbered: &NumberedLine, source: &LogSource) -> Json {
         ),
         ("plugin", text(&source.plugin)),
         ("node", optional(source.node.map(node))),
+        ("feed", optional(source.feed.map(number))),
     ])
 }
 

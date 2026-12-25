@@ -438,6 +438,8 @@ pub struct Graph {
     journal: Journal,
     /// The host's edits since the last step, which go into the next step's journal entry.
     edits: Vec<HostEdit>,
+    /// Whether the graph records no journal.
+    unrecorded: bool,
     /// What undoes and redoes the host's edits.
     history: History,
     /// How many times what [`Graph::save`] returns may have changed. See [`Graph::revision`].
@@ -1418,6 +1420,15 @@ impl Graph {
         &self.journal
     }
 
+    /// Records no journal from now on, and drops the one so far. The graph can't be replayed then.
+    ///
+    /// For a graph that nobody replays and that runs for as long as the app does, whose journal
+    /// would grow all that time.
+    pub fn stop_recording(&mut self) {
+        self.unrecorded = true;
+        let _dropped = self.take_journal();
+    }
+
     /// Hands over the journal and starts an empty one, so a long session can save it in parts.
     /// Edits made since the last step stay, for the next step.
     pub fn take_journal(&mut self) -> Journal {
@@ -1560,11 +1571,14 @@ impl Graph {
                 errors.push(error);
             }
         }
-        self.journal.steps.push(JournalStep {
-            edits: mem::take(&mut self.edits),
-            now,
-            entries,
-        });
+        let edits = mem::take(&mut self.edits);
+        if !self.unrecorded {
+            self.journal.steps.push(JournalStep {
+                edits,
+                now,
+                entries,
+            });
+        }
         if errors.is_empty() {
             Ok(())
         } else {

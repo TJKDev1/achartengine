@@ -60,8 +60,8 @@ impl Host {
     ///
     /// If the grants change, the host builds the plugin's nodes again from their descriptions
     /// and restarts its open catalog and its running palette instance with the settings they
-    /// started with ([`restart_catalog`](Self::restart_catalog)). Its quotes stop, and start
-    /// again in the next [`step`](Self::step). Each instance holds the
+    /// started with ([`restart_catalog`](Self::restart_catalog)). Its quotes and its price feeds
+    /// stop, and start again in the next [`step`](Self::step). Each instance holds the
     /// grants it started with, so a narrowed grant holds from the plugin's next host call, and
     /// the old instances go with their connections and event streams. A response to a request
     /// an old instance sent arrives after it is gone and reaches no instance: the call it
@@ -91,6 +91,7 @@ impl Host {
             return Ok(Regranted::default());
         }
         let label = format!("Restart {}", loaded.manifest.display_name());
+        self.refit_feeds_of(plugin);
         Ok(self.restart_plugin(plugin, label))
     }
 

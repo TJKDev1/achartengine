@@ -1,0 +1,22 @@
+[package]
+name = "achart-test-plugin-feed"
+description = "A source plugin for achart-desktop's tests of price feeds: bars over a WebSocket."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+authors.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+achart-sdk = { path = "../../../achart-sdk", version = "0.0.0" }

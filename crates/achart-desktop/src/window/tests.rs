@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use achart_abi::SettingsCodec as _;
 use achart_core::{
     Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Input as NodeInput,
     Node, NodeDescription, NodeError, Schema, Timestamp,
@@ -11,6 +12,7 @@ use achart_draw::Command;
 use achart_draw::input::{Input, Key, KeyEvent, KeyState, Modifiers, NamedKey};
 use achart_draw::theme::{ColorToken, FontToken, LengthToken, Mode, Theme, WeightToken};
 use achart_draw::{Font, Length, Paint, Point, Weight};
+use achart_host::manifest::Permission;
 use winit::dpi::{LogicalPosition, LogicalSize, PhysicalSize};
 use winit::event::{ElementState, WindowEvent};
 use winit::window::Theme as SystemTheme;
@@ -21,10 +23,10 @@ use achart_frontend_wgpu::{InputTranslator, RendererError};
 
 use super::{
     DrawFailure, IconSize, ImeArea, ImeUpdate, LastCall, MultiWindowApp, ONLY, OneWindow,
-    PendingDrops, SentCaret, SinceRebuild, apply_scale_change, attributes, cursor_icon,
-    deliver_file_answers, deliver_plugin_loads, draw_failure, ending_failure, ime_update,
-    last_call, logical_size, loses_focus, monotonic_now, next_step_at, system_mode_change,
-    text_event, typed, windows_to_change,
+    PendingDrops, SentCaret, SinceRebuild, WakeSources, apply_scale_change, attributes,
+    cursor_icon, deliver_file_answers, deliver_plugin_loads, draw_failure, due_step,
+    ending_failure, feeds_due, ime_update, last_call, logical_size, loses_focus, monotonic_now,
+    next_step_at, next_wake, system_mode_change, text_event, typed, windows_to_change,
 };
 use crate::folder_dialog::{DialogRequest, FilePicker, Picked};
 use crate::tests::empty_folder;
@@ -406,6 +408,94 @@ fn the_next_step_waits_unless_feedback_is_waiting() {
     let every = Duration::from_millis(250);
     assert_eq!(next_step_at(now, every, false), now + every, "the interval");
     assert_eq!(next_step_at(now, every, true), now, "at once");
+}
+
+#[test]
+fn the_loop_wakes_for_the_feeds_and_leaves_the_apps_sources_their_pace() {
+    let now = monotonic_now();
+    let at = |seconds| now + Duration::from_secs(seconds);
+    // The first step, and one whose time has come, are the timer's, whatever the feeds need.
+    for feeds in [None, Some(now), Some(at(9))] {
+        assert_eq!(due_step(now, None, feeds), Some(WakeSources::Yes));
+        assert_eq!(due_step(now, Some(now), feeds), Some(WakeSources::Yes));
+    }
+    let tick = Some(at(5));
+    assert_eq!(due_step(now, tick, None), None);
+    assert_eq!(due_step(now, tick, Some(at(1))), None);
+    assert_eq!(due_step(at(1), tick, Some(at(1))), Some(WakeSources::No));
+    assert_eq!(next_wake(tick, None), tick);
+    assert_eq!(next_wake(tick, Some(at(1))), Some(at(1)));
+    assert_eq!(next_wake(tick, Some(at(9))), tick);
+    assert_eq!(next_wake(None, None), None);
+}
+
+/// The price feed test plugin and its default settings.
+fn feed_plugin() -> (Vec<u8>, Vec<u8>) {
+    let feed = crate::host::tests::wasm("achart-test-plugin-feed");
+    let schema = achart_host::read_settings_schema(&feed).unwrap().unwrap();
+    let settings = schema.defaults().encode().unwrap();
+    (feed, settings)
+}
+
+/// A host whose feeds are open.
+fn host_with_feeds(test: &str) -> Host {
+    let mut host = crate::host::tests::host(&empty_folder(test));
+    let store = empty_folder(&format!("{test}-stores"));
+    host.open_feeds(FileStorage::new(store, 1_000));
+    host
+}
+
+#[test]
+fn a_running_feed_wakes_the_loop_a_second_after_the_step_that_updated_it() {
+    let mut host = host_with_feeds("feeds-a-second-later");
+    let (feed, settings) = feed_plugin();
+    let id = host.load_plugin(&feed, &[Permission::Storage]).unwrap();
+    let _feed = host.start_feed(&id, settings, 1).unwrap();
+    // The second step brings it the answer to what it stored in the first.
+    host.step(Timestamp(1)).unwrap();
+    host.step(Timestamp(2)).unwrap();
+    let stepped = monotonic_now();
+    let at = |millis| stepped + Duration::from_millis(millis);
+    let feeds = feeds_due(&host, Some(stepped));
+    assert_eq!(feeds, Some(at(1_000)));
+    let tick = Some(at(5_000));
+    assert_eq!(next_wake(tick, feeds), Some(at(1_000)));
+    let step_at = |now| due_step(now, tick, feeds);
+    assert_eq!(step_at(at(999)), None, "not yet");
+    assert_eq!(step_at(at(1_000)), Some(WakeSources::No));
+    assert_eq!(step_at(at(4_999)), Some(WakeSources::No), "it's late");
+    let slept = at(60_000);
+    assert_eq!(step_at(slept), Some(WakeSources::Yes), "both are late");
+}
+
+#[test]
+fn a_feed_that_becomes_due_outside_a_step_wakes_the_loop() {
+    let mut host = host_with_feeds("feeds-outside-a-step");
+    let (feed, settings) = feed_plugin();
+    let id = host.load_plugin(&feed, &[]).unwrap();
+    let stepped = monotonic_now();
+    let now = stepped + Duration::from_millis(20);
+    let tick = Some(stepped + Duration::from_secs(9));
+    // What the loop asks for after an event, and which step it then does.
+    let asks = |host: &Host| {
+        let feeds = feeds_due(host, Some(stepped));
+        (next_wake(tick, feeds), due_step(now, tick, feeds))
+    };
+    let at_once = (Some(stepped), Some(WakeSources::No));
+    assert_eq!(asks(&host), (tick, None), "no feed");
+    assert_eq!(feeds_due(&host, None), None, "the first step comes anyway");
+    let _feed = host.start_feed(&id, settings, 1).unwrap();
+    assert_eq!(asks(&host), at_once, "an input started one");
+    host.step(Timestamp(1)).unwrap();
+    assert_ne!(asks(&host), at_once);
+    host.unload_plugin(&id).unwrap();
+    assert_eq!(asks(&host), (tick, None), "it can't run");
+    host.load_plugin(&feed, &[Permission::Storage]).unwrap();
+    assert_eq!(asks(&host), at_once, "its plugin is back");
+    host.step(Timestamp(2)).unwrap();
+    assert_ne!(asks(&host), at_once);
+    host.set_approval(&id, &[]).unwrap();
+    assert_eq!(asks(&host), at_once, "it has other grants");
 }
 
 #[test]

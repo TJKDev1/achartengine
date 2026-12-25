@@ -151,10 +151,11 @@ exclude_re = [
 # tests run `net/interrupt/windows.rs`, which ends a blocked read, and
 # `net/event_stream/windows.rs`, which opens an event stream's connection.
 # `keychain/macos.rs` builds only on macOS, where its tests run on a keychain file of their own.
-# The quotes, quote list, broker and ticket test plugins never ship and have no tests of their own:
-# the desktop host's tests (`achart-desktop/src/host/quotes/tests.rs`, `host/panel/data_tests.rs`,
-# `host/hand_orders/tests.rs`, and `windows/panels/press_tests.rs` with `order_tests.rs`) run them,
-# and cargo-mutants runs only the mutated package's tests.
+# The quotes, quote list, broker, ticket and feed test plugins never ship and have no tests of their
+# own: the desktop host's tests (`achart-desktop/src/host/quotes/tests.rs`,
+# `host/panel/data_tests.rs`, `host/hand_orders/tests.rs`, `host/feeds/tests.rs`, and
+# `windows/panels/press_tests.rs` with `order_tests.rs`) run them, and cargo-mutants runs only the
+# mutated package's tests.
 # They are listed here because `exclude_re` doesn't leave out mutants that delete a struct's field
 # (cargo-mutants 27.1).
 exclude_globs = [
@@ -175,6 +176,7 @@ exclude_globs = [
   "crates/achart-host-wasmtime/test-plugins/quote-list/src/lib.rs",
   "crates/achart-host-wasmtime/test-plugins/broker/src/lib.rs",
   "crates/achart-host-wasmtime/test-plugins/ticket/src/lib.rs",
+  "crates/achart-host-wasmtime/test-plugins/feed/src/lib.rs",
   "demo/**",
   "bench/**",
 ]

@@ -112,6 +112,8 @@ windows-sys = { version = "0.61", features = [
 achart-chart = { path = "../achart-chart", version = "0.0.0", features = [
   "testing",
 ] }
+# A test checks that the feeds' schema of a market is the one that sources use (ADR 0107).
+achart-trading = { path = "../../plugins/trading", version = "0.0.0" }
 # Builds the test plugins for wasm32, for the tests that run them in a host.
 achart-host-wasmtime = { path = "../achart-host-wasmtime", version = "0.0.0", features = [
   "testing",

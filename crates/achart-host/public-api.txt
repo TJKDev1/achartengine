@@ -949,6 +949,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_host::StopReason
 impl core::panic::unwind_safe::UnwindSafe for achart_host::StopReason
 pub enum achart_host::StopSlot
 pub achart_host::StopSlot::Catalog
+pub achart_host::StopSlot::Feed(u64)
 pub achart_host::StopSlot::NewNode
 pub achart_host::StopSlot::Node(achart_core::graph::NodeId)
 pub achart_host::StopSlot::Palette
@@ -1790,6 +1791,7 @@ impl core::marker::UnsafeUnpin for achart_host::LogLine
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::LogLine
 impl core::panic::unwind_safe::UnwindSafe for achart_host::LogLine
 pub struct achart_host::LogSource
+pub achart_host::LogSource::feed: core::option::Option<u64>
 pub achart_host::LogSource::node: core::option::Option<achart_core::graph::NodeId>
 pub achart_host::LogSource::plugin: alloc::string::String
 impl core::clone::Clone for achart_host::LogSource
@@ -1817,6 +1819,7 @@ pub fn achart_host::Logs::forget_plugin(&self, &str)
 pub fn achart_host::Logs::forget_stops(&self, &str)
 pub fn achart_host::Logs::history_after(&self, u64) -> core::option::Option<achart_host::HistoryPage>
 pub fn achart_host::Logs::keep_history(&self)
+pub fn achart_host::Logs::name_feed(&self, u64)
 pub fn achart_host::Logs::name_node(&self, achart_core::graph::NodeId)
 pub fn achart_host::Logs::new() -> Self
 pub fn achart_host::Logs::newest_plugin_line(&self, &str) -> core::option::Option<u64>

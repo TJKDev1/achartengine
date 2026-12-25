@@ -406,6 +406,24 @@ fn take_journal_hands_over_the_steps_so_far() {
 }
 
 #[test]
+fn a_graph_told_to_stop_recording_runs_on_without_a_journal() {
+    let (mut graph, walk, _) = walk_and_jitter(9, RandomWalk::new(100.0));
+    let (mut recorded, same_walk, _) = walk_and_jitter(9, RandomWalk::new(100.0));
+    run(&mut graph, walk, 2);
+    graph.stop_recording();
+    assert_eq!(graph.journal().steps, [], "the steps so far are dropped");
+    run(&mut graph, walk, 2);
+    graph.add_node(Box::<Jitter>::default(), describe("jitter"));
+    graph.step(Timestamp(100)).unwrap();
+    assert_eq!(graph.journal().steps, [], "nothing is recorded after it");
+    run(&mut recorded, same_walk, 2);
+    run(&mut recorded, same_walk, 2);
+    recorded.add_node(Box::<Jitter>::default(), describe("jitter"));
+    recorded.step(Timestamp(100)).unwrap();
+    assert_eq!(graph.outputs_hash(), recorded.outputs_hash());
+}
+
+#[test]
 fn the_outputs_hash_changes_with_any_output() {
     let mut graph = Graph::new();
     let walk = graph.add_node(Box::new(RandomWalk::new(100.0)), describe("walk"));

@@ -79,6 +79,7 @@ dependencies = [
  "achart-palette",
  "achart-series",
  "achart-text",
+ "achart-trading",
  "achart-ui",
  "achart-view",
  "achart-workspace",
@@ -400,6 +401,13 @@ name = "achart-test-plugin-exchange"
 version = "0.0.0"
 dependencies = [
  "achart-host-wasmtime",
+ "achart-sdk",
+]
+
+[[package]]
+name = "achart-test-plugin-feed"
+version = "0.0.0"
+dependencies = [
  "achart-sdk",
 ]
 
