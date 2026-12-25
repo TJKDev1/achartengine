@@ -674,8 +674,7 @@ fn a_diverged_undo_journals_the_cleared_history() {
     super::wiring::connect(
         &mut graph.ports,
         Connection::forward(spare.output(0), last.input(0)),
-    )
-    .unwrap();
+    );
     assert!(graph.undo(&mut nodes()).is_err(), "diverged");
     assert_eq!(
         graph.edits.last(),

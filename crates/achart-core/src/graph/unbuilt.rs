@@ -13,7 +13,7 @@ use super::saved::{SavedHistory, SavedNode, Unbuilt, Unconnected};
 use super::wiring::{self, Built, Connection, Signature};
 use super::{
     ConnectError, Graph, NodeDescription, NodeError, NodeFactory, NodeId, Rebuild, ReplayError,
-    UndoError, Unwired, then_connect,
+    UndoError, then_connect,
 };
 use crate::chart::Owner;
 use crate::journal::HostEdit;
@@ -495,7 +495,7 @@ impl Graph {
                     layers.insert(key, layer);
                 }
             }
-            let Unwired { users: wires, .. } = graph.disconnect_all(node);
+            let wires = graph.disconnect_all(node);
             graph.reset_slot(node, None);
             let fed: Vec<NodeId> = wires
                 .iter()

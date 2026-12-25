@@ -524,7 +524,7 @@ fn an_undo_that_diverges_clears_the_history() {
     let mut built = factory(RandomWalk::new(100.0));
     graph.remove(jitter);
     let wire = Connection::forward(spare.output(0), last.input(0));
-    wiring::connect(&mut graph.ports, wire).unwrap();
+    wiring::connect(&mut graph.ports, wire);
     assert_eq!(
         graph.undo(&mut built),
         Err(UndoError::Diverged {

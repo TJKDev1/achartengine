@@ -792,7 +792,7 @@ impl Graph {
         let mut errors: Vec<Option<ConnectError>> = vec![None; connections.len()];
         for at in in_wiring_order(&connections) {
             if let (Some(connection), Some(error)) = (connections.get(at), errors.get_mut(at)) {
-                *error = self.connect_with(*connection).err();
+                *error = self.connect_users(*connection).err();
             }
         }
         let mut unconnected: Vec<Unconnected> = connections
@@ -808,7 +808,7 @@ impl Graph {
         // The wiring order leaves derivation nothing to drop, except around a cycle a file
         // shouldn't hold. Trying a dropped connection again reports why it doesn't fit.
         for connection in self.take_dropped() {
-            if let Err(error) = self.connect_with(connection) {
+            if let Err(error) = self.connect_users(connection) {
                 unconnected.push(Unconnected { connection, error });
             }
         }

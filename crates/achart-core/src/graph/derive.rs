@@ -115,7 +115,7 @@ impl Graph {
                 }
             }
         }
-        dropped.retain(|connection| connection.edge.is_users());
+        dropped.retain(Connection::is_users);
         self.dropped.extend(dropped.iter().copied());
         dropped
     }

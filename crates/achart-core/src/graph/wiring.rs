@@ -134,6 +134,11 @@ impl Connection {
         }
     }
 
+    /// [`Edge::is_users`] of its edge.
+    pub(super) fn is_users(&self) -> bool {
+        self.edge.is_users()
+    }
+
     /// What feeds `to` over this connection.
     pub(super) fn source(self) -> Source {
         Source {
@@ -232,19 +237,9 @@ impl Built {
     }
 }
 
-/// Makes `connection`, after the checks [`Graph::connect`](super::Graph::connect) and
-/// [`Graph::connect_view`](super::Graph::connect_view) list, and returns the view wires that gave
-/// way to it.
-pub(super) fn connect(
-    ports: &mut [Ports],
-    connection: Connection,
-) -> Result<Vec<Connection>, ConnectError> {
-    check(ports, connection)?;
+/// Makes `connection`, after [`check`] and once nothing feeds its input any more.
+pub(super) fn connect(ports: &mut [Ports], connection: Connection) {
     let Connection { from, to, .. } = connection;
-    let gave_way = view_wires_in_the_way(ports, connection);
-    for view in &gave_way {
-        disconnect(ports, view.to);
-    }
     if let Some(slot) = ports
         .get_mut(to.node.0)
         .and_then(|ports| ports.sources.get_mut(to.port))
@@ -257,27 +252,14 @@ pub(super) fn connect(
     {
         consumers.push(to);
     }
-    Ok(gave_way)
-}
-
-/// The view wires that give way to `connection`: the one into its input, and for a feedback edge
-/// every one into the same node, since no node with a feedback edge into it has any.
-fn view_wires_in_the_way(ports: &[Ports], connection: Connection) -> Vec<Connection> {
-    let to = connection.to;
-    let mut views = wires_into(ports, to.node);
-    views.retain(|wire| {
-        wire.edge == Edge::View && (wire.to == to || connection.edge == Edge::Feedback)
-    });
-    views
 }
 
 /// Whether view wires may go into `node`: it has no outputs, and no feedback edge feeds it.
 fn takes_view_wires(ports: &[Ports], node: NodeId) -> bool {
-    let has_outputs = ports
-        .get(node.0)
-        .is_some_and(|own| !own.declared_outputs.is_empty());
-    let mut wires = wires_into(ports, node).into_iter();
-    !has_outputs && !wires.any(|wire| wire.edge == Edge::Feedback)
+    ports.get(node.0).is_some_and(|own| {
+        let mut sources = own.sources.iter().flatten();
+        own.declared_outputs.is_empty() && !sources.any(|source| source.edge == Edge::Feedback)
+    })
 }
 
 /// The first input of `node` that isn't optional. The node waits while that one has no rows.
@@ -287,9 +269,10 @@ fn required_input(ports: &[Ports], node: NodeId) -> Option<InputPort> {
     Some(node.input(port))
 }
 
-/// Whether `connection` can be made.
-fn check(ports: &[Ports], connection: Connection) -> Result<(), ConnectError> {
-    let Connection { from, to, edge } = connection;
+/// What the output of `connection` hands on and what its input needs, if both exist and the user
+/// hasn't connected the input.
+fn ends(ports: &[Ports], connection: Connection) -> Result<(&Schema, &Schema), ConnectError> {
+    let Connection { from, to, .. } = connection;
     let produced = fed_schema(ports, connection.source())
         .ok_or(ConnectError::NoSuchOutput { output: from })?;
     let (required, current) =
@@ -297,14 +280,28 @@ fn check(ports: &[Ports], connection: Connection) -> Result<(), ConnectError> {
     if current.is_some_and(|source| source.edge.is_users()) {
         return Err(ConnectError::InputTaken { input: to });
     }
-    if edge == Edge::View && !takes_view_wires(ports, to.node) {
+    Ok((produced, required))
+}
+
+/// What a view wire needs besides [`check`], in the order that
+/// [`Graph::connect_view`](super::Graph::connect_view) lists.
+pub(super) fn check_view(ports: &[Ports], connection: Connection) -> Result<(), ConnectError> {
+    ends(ports, connection)?;
+    let to = connection.to;
+    if !takes_view_wires(ports, to.node) {
         return Err(ConnectError::NotForViews { input: to });
     }
-    if edge == Edge::View
-        && let Some(input) = required_input(ports, to.node)
-    {
-        return Err(ConnectError::ViewIntoRequired { input });
+    match required_input(ports, to.node) {
+        Some(input) => Err(ConnectError::ViewIntoRequired { input }),
+        None => Ok(()),
     }
+}
+
+/// Whether `connection` can be made: the checks that [`Graph::connect`](super::Graph::connect)
+/// lists. A view wire needs [`check_view`] too.
+pub(super) fn check(ports: &[Ports], connection: Connection) -> Result<(), ConnectError> {
+    let Connection { from, to, edge } = connection;
+    let (produced, required) = ends(ports, connection)?;
     produced
         .satisfies(required)
         .map_err(|mismatch| ConnectError::Mismatch { from, to, mismatch })?;
@@ -366,13 +363,17 @@ pub(super) fn connections_of(ports: &[Ports], node: NodeId) -> Vec<Connection> {
 /// The connections into `node`, by input port.
 fn wires_into(ports: &[Ports], node: NodeId) -> Vec<Connection> {
     let mut connections = Vec::new();
-    let count = ports.get(node.0).map_or(0, |own| own.sources.len());
-    for port in 0..count {
+    for port in 0..input_count(ports, node) {
         if let Some(connection) = connection_into(ports, node.input(port)) {
             connections.push(connection);
         }
     }
     connections
+}
+
+/// How many input ports `node` has.
+pub(super) fn input_count(ports: &[Ports], node: NodeId) -> usize {
+    ports.get(node.0).map_or(0, |own| own.sources.len())
 }
 
 /// The connection into `port`, or `None` if nothing feeds it.
