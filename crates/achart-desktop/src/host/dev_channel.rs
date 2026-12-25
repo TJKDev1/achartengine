@@ -201,8 +201,8 @@ impl Host {
                 let _was_compiling = self.cancel_load(&id);
             }
         }
-        // One that another needs can go once that one has.
-        loop {
+        // One that another needs can go once that one has. Each turn but the last unloads one.
+        for _ in 0..=self.plugins.len() {
             let loaded: Vec<String> = self.plugins.keys().cloned().collect();
             let mut gone = false;
             for id in loaded {
