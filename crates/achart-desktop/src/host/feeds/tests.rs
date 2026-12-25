@@ -21,7 +21,7 @@ use achart_host::manifest::Permission;
 use achart_host::{LogAuthor, LogSource, StopReason, StopSlot, read_settings_schema, with_section};
 use tungstenite::Message;
 
-use super::{ANSWER_WAIT, Feed, FeedId, FeedState, FeedUnfit, market};
+use super::{ANSWER_WAIT, Feed, FeedId, FeedState, FeedUnfit, Vacant, market, vacant};
 use crate::host::loading::tests::{finish_after_wakes, rings};
 use crate::host::restarts::SECOND;
 use crate::host::tests::{host, wasm};
@@ -238,13 +238,14 @@ fn is_connected(host: &Host, id: FeedId) -> bool {
 }
 
 fn closes(rows: Option<&Dataset>) -> Vec<f64> {
-    let Some(rows) = rows else {
-        return Vec::new();
+    rows.map(|rows| prices(rows, "close")).unwrap_or_default()
+}
+
+fn prices(rows: &Dataset, column: &str) -> Vec<f64> {
+    let ColumnValues::F64(prices) = &rows.column(column).unwrap().values else {
+        panic!("the prices are numbers");
     };
-    let ColumnValues::F64(closes) = &rows.column("close").unwrap().values else {
-        panic!("the closes are numbers");
-    };
-    closes.clone()
+    prices.clone()
 }
 
 fn of_node(host: &Host, node: NodeId) -> Vec<f64> {
@@ -309,6 +310,9 @@ const SETTINGS: StaticSettingsSchema = StaticSettingsSchema::new(&[StaticGroup::
         StaticField::bool("reports", "Reports", false),
     ],
 )]);
+
+/// A schema without a setting.
+const NONE: StaticSettingsSchema = StaticSettingsSchema::new(&[]);
 
 /// The plugin at settings version `$version`, with the steps that lead there from version 1.
 macro_rules! version {
@@ -551,6 +555,7 @@ fn a_reload_starts_the_source_again_in_both_graphs() {
     let feed = desk.start(&ours.settings().with("claim", "main"));
     let rival = desk.start(&settings().with("claim", "main"));
     let waiting = desk.start(&settings().with("fails", "first"));
+    let claims_nothing = desk.start(&settings());
     let connected =
         move |host: &Host| is_connected(host, feed) && host.connection_state(node) == CONNECTED;
     desk.until("both connect", connected);
@@ -578,6 +583,9 @@ fn a_reload_starts_the_source_again_in_both_graphs() {
     desk.host.set_approval(FEED, &fewer).unwrap();
     assert_eq!(desk.state(feed), &FeedState::Starting);
     assert_eq!(ours.next(1), ["closed"]);
+    desk.step();
+    let (error, _) = desk.waits(claims_nothing);
+    assert!(error.contains("storage"), "it can't store: {error}");
 }
 
 #[test]
@@ -678,24 +686,29 @@ fn a_saved_feed_starts_with_the_version_its_settings_are_for() {
 }
 
 #[test]
-fn a_module_that_declares_no_settings_takes_none_over() {
+fn a_plugin_that_declares_no_settings_cant_be_a_feed() {
     let server = Server::new();
     let mut desk = Desk::new("feeds-no-schema", &[&server]);
     let feed = desk.start(&server.settings().with("market", "BTC/USD"));
     desk.until("it connects", |host| is_connected(host, feed));
     // It would run at version 1 with whatever market it has built in.
     desk.reload(undeclared(&wasm(PACKAGE)), &[&server]);
-    let why = "the plugin declares none";
-    assert_eq!(misfit(desk.state(feed)), why);
+    assert_eq!(desk.state(feed), &FeedState::Unfit(FeedUnfit::NoSettings));
     assert_eq!(server.next(2), ["opened", "closed"]);
     let told = "the price feed stopped, since the plugin can't run it";
     let lines = desk.host.logs().plugin_lines(FEED);
     let told = lines.iter().filter(|line| line.message == told);
     assert_eq!(told.count(), 1, "a reload tries each feed once");
-    let refused = desk.host.start_feed(FEED, bytes(&settings()), 1);
-    assert_eq!(refused, Err(FeedUnfit::Settings(why.into())));
-    let without = desk.host.start_feed(FEED, bytes(&Settings::new()), 1);
-    assert!(without.is_ok(), "there is nothing to take over");
+    let empty = encode_static::<{ static_len(&NONE) }>(&NONE).unwrap();
+    let empty = with_section(&wasm(PACKAGE), settings_schema::SECTION, &empty).unwrap();
+    for module in [undeclared(&wasm(PACKAGE)), empty] {
+        desk.reload(module, &[&server]);
+        // Also with empty ones: a later version could add the market, with a default.
+        for settings in [settings(), Settings::new()] {
+            let refused = desk.host.start_feed(FEED, bytes(&settings), 1);
+            assert_eq!(refused, Err(FeedUnfit::NoSettings));
+        }
+    }
     desk.reload(wasm(PACKAGE), &[&server]);
     desk.until("it is back", |host| is_connected(host, feed));
 }
@@ -748,6 +761,29 @@ fn the_feeds_graph_has_no_more_places_than_there_were_feeds() {
         // The first one removed had none to leave.
         assert_eq!(places(&desk.host), 4, "{removed}");
     }
+}
+
+#[test]
+fn a_source_that_cant_store_anything_fails_once_it_is_told() {
+    let mut desk = Desk::without_the_plugin("feeds-full");
+    let no_room = FileStorage::new(empty_folder("feeds-full-feeds"), 0);
+    desk.host.open_feeds(no_room);
+    desk.load(&wasm(PACKAGE), &[]);
+    let feed = desk.start(&settings());
+    desk.step();
+    assert_eq!(desk.state(feed), &FeedState::Running { connection: None });
+    desk.step();
+    let (error, _) = desk.waits(feed);
+    assert!(error.contains("past its quota"), "{error}");
+}
+
+#[test]
+fn a_vacant_place_has_no_inputs_and_no_outputs_and_never_fails() {
+    let mut graph = Graph::new();
+    let place = graph.add_node(Box::new(Vacant), vacant());
+    assert_eq!(graph.step(Timestamp(1)), Ok(()));
+    assert_eq!(graph.inputs(place), Some(&[][..]));
+    assert_eq!(graph.outputs(place), Some(&[][..]));
 }
 
 #[test]
@@ -831,6 +867,11 @@ fn a_feed_goes_on_while_another_workspace_opens() {
     let all: Vec<f64> = (1..=10).map(f64::from).collect();
     let bars = desk.host.feed_bars(feed).unwrap();
     assert_eq!(closes(Some(bars)), all, "none lost, none twice");
+    // A stop fills at a high or a low, so each price has to be the source's.
+    for (column, above) in [("open", -0.5), ("high", 2.0), ("low", -1.0)] {
+        let expected: Vec<f64> = all.iter().map(|close| close + above).collect();
+        assert_eq!(prices(bars, column), expected, "{column}");
+    }
     let times = ColumnValues::Timestamp((0..10).map(Timestamp).collect());
     assert_eq!(
         bars.column("time").unwrap().values,
@@ -989,9 +1030,11 @@ fn each_reason_says_why_a_plugin_cant_run_a_feed() {
         FeedUnfit::NoSource,
         FeedUnfit::NeedsService("calendar".into()),
         FeedUnfit::Settings("too long".into()),
+        FeedUnfit::NoSettings,
     ];
     let texts = all.map(|unfit| unfit.to_string());
     assert!(texts[3].contains("calendar") && texts[4].contains("too long"));
+    assert!(texts[5].contains("which market"), "{}", texts[5]);
     let different: std::collections::BTreeSet<_> = texts.iter().collect();
     assert_eq!(different.len(), texts.len());
 }

@@ -31,15 +31,15 @@ use std::time::Duration;
 use achart_abi::{ConnectionState, LogLevel, SettingsCodec as _};
 use achart_core::{
     Change, ColumnSpec, ColumnType, Context, Dataset, Graph, Input, Node, NodeDescription,
-    NodeError, NodeId, RunError, Schema, Settings, Timestamp,
+    NodeError, NodeId, RunError, Schema, Timestamp,
 };
 use achart_host::manifest::Role;
 use achart_host::{Bus, Dropped, Layer, StopSlot, WarningKind, check_settings_for, resolve_for};
 
+use super::Host;
 use super::factory::Linked;
 use super::quotes::cut_error;
 use super::restarts::{Failures, UPDATE_EVERY};
-use super::{Host, settings_version};
 use crate::storage::FileStorage;
 
 /// How soon the feeds step again for an answer that came during a step, such as what a source read
@@ -133,6 +133,8 @@ pub(crate) enum FeedUnfit {
     NoSource,
     /// It needs this service of another plugin, and no plugin answers a feed.
     NeedsService(String),
+    /// The plugin declares no settings, so it can't say which market it shows.
+    NoSettings,
     /// The settings don't fit the plugin, for this reason.
     Settings(String),
 }
@@ -146,6 +148,9 @@ impl fmt::Display for FeedUnfit {
             Self::NeedsService(name) => {
                 write!(f, "it needs the service {name}, which no feed can use")
             }
+            Self::NoSettings => f.write_str(
+                "the plugin declares no settings, so it can't say which market it shows",
+            ),
             Self::Settings(why) => write!(f, "its settings don't fit: {why}"),
         }
     }
@@ -232,6 +237,10 @@ impl Host {
     /// `version`. No layer of a workspace and none of your defaults reaches a feed, so the caller
     /// resolves them once and keeps them with their version. If the plugin has a newer version by
     /// now, it upgrades them. [`Feed::settings`] has them as they are then.
+    ///
+    /// A plugin that declares no settings can't be a feed, also with empty `settings`: it can't say
+    /// which market it shows. If a later version had a setting for that, the feed would run on with
+    /// its default.
     ///
     /// # Errors
     ///
@@ -445,9 +454,6 @@ impl Host {
     /// Checks that `plugin` as it is loaded now can run a feed with `settings` of settings version
     /// `version`, and returns the settings it takes for them, with the version they are for.
     ///
-    /// A plugin without a schema takes no settings: it can't say what it does with them, such as
-    /// which market it shows.
-    ///
     /// A newer version of the plugin upgrades them by the steps of its schema (ADR 0062). A setting
     /// it adds gets its default. If it can't take over a value, that is an error, also if it has no
     /// such setting any more: the value may be the market, which would then be the default one.
@@ -464,20 +470,15 @@ impl Host {
         if let Some(needed) = loaded.services.needs.first() {
             return Err(FeedUnfit::NeedsService(needed.name.clone()));
         }
-        let wants = settings_version(loaded.schema.as_ref());
+        let schema = loaded.schema.as_ref();
+        let schema = schema.filter(|schema| schema.fields().next().is_some());
+        let schema = schema.ok_or(FeedUnfit::NoSettings)?;
+        let wants = schema.version;
         let other_version = || {
             let why = format!("they are for settings version {version}, and it has {wants}");
             FeedUnfit::Settings(why)
         };
         let unreadable = || FeedUnfit::Settings("they can't be read, or are too large".into());
-        let Some(schema) = &loaded.schema else {
-            let has_none = Settings::decode(&settings).is_ok_and(|settings| settings.is_empty());
-            return if has_none {
-                Ok((settings, wants))
-            } else {
-                Err(FeedUnfit::Settings("the plugin declares none".into()))
-            };
-        };
         let settings = if version == wants {
             settings
         } else {
@@ -674,11 +675,11 @@ fn vacant() -> NodeDescription {
 
 impl Node for Vacant {
     fn inputs(&self) -> Vec<Schema> {
-        Vec::new()
+        vec![]
     }
 
     fn outputs(&self) -> Vec<Schema> {
-        Vec::new()
+        vec![]
     }
 
     fn update(
@@ -686,7 +687,7 @@ impl Node for Vacant {
         _context: &mut Context<'_>,
         _inputs: &[Input<'_>],
     ) -> Result<Vec<Vec<Change>>, NodeError> {
-        Ok(Vec::new())
+        Ok(vec![])
     }
 }
 

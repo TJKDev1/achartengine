@@ -3,20 +3,22 @@
 //! Only `achart-desktop/src/host/feeds/tests.rs` runs it.
 //!
 //! With the setting `url` it connects there when it's built, reports how the connection stands, and
-//! makes a bar of each price the server sends, at the times 0, 1, 2 and so on. After the connection closes it connects again. Some
-//! messages do something else: `trap` and `spin` do what they say, and `fail` fails the update.
-//! Without `url` it makes no bars and has no connection.
+//! makes a bar of each price the server sends, at the times 0, 1, 2 and so on. The price is the
+//! close, and the bar opens 0.5 below it, with its high 2 above and its low 1 below. After the
+//! connection closes it connects again. Some messages do something else: `trap` and `spin` do what
+//! they say, and `fail` fails the update. Without `url` it makes no bars and has no connection.
 //!
 //! - `fails` says where it fails: `init` when it's built, `first` in its first update, and `trap`
 //!   traps there.
 //! - `claim` is a name that it claims in its store. The output `state` says whether it holds it.
-//! - With `tradable` it has the output `market` of ADR 0107, for the market in the setting `market`.
+//! - With `tradable` it has the output `market` of ADR 0107, for the market in the setting
+//!   `market`.
 //! - With `reads` it takes an input, so it is no source.
-//! - With `reports` it reports when it's built that its command `pause` is off, and in its first
-//!   update that it is on, each time with the command hidden. It fails if the host refuses either.
+//! - With `reports` it reports when it's built that its command `pause` is on, and in its first
+//!   update that the command is hidden. It fails if the host refuses either.
 //!
 //! The output `state` counts the updates too, and has one row, for the latest.
-//! In its first update it stores something, whose answer wakes it once more.
+//! In its first update it stores something, whose answer wakes it once more. It fails if it can't.
 
 use achart_sdk::commands::{Command, CommandFlags, Commands};
 use achart_sdk::core::{
@@ -98,15 +100,6 @@ fn schema(columns: &[(&str, ColumnType)]) -> Schema {
 }
 
 impl Feed {
-    /// Reports that its command is `on`, with the setting `reports`.
-    fn report(&self, on: bool) -> Result<(), HostError> {
-        if self.reports {
-            command::set_state("pause", on)?;
-            command::set_availability("pause", command::Availability::Hidden)?;
-        }
-        Ok(())
-    }
-
     fn connect(&mut self) -> Result<(), HostError> {
         set_connection_state(ConnectionState::Connecting)?;
         self.socket = Some(net::connect(&self.url, &[])?);
@@ -146,13 +139,16 @@ impl Feed {
     fn bars(&self, from: usize) -> Result<Dataset, NodeError> {
         let times = self.times.get(from..).unwrap_or_default().to_vec();
         let prices = self.prices.get(from..).unwrap_or_default().to_vec();
-        let price = |name| Column::new(name, ColumnValues::F64(prices.clone()));
+        let price = |name, above: f64| {
+            let prices = prices.iter().map(|close| close + above);
+            Column::new(name, ColumnValues::F64(prices.collect()))
+        };
         dataset(vec![
             Column::new("time", ColumnValues::Timestamp(times)),
-            price("open"),
-            price("high"),
-            price("low"),
-            price("close"),
+            price("open", -0.5),
+            price("high", 2.0),
+            price("low", -1.0),
+            price("close", 0.0),
         ])
     }
 
@@ -248,7 +244,10 @@ impl Node for Feed {
         let now = context.now();
         self.updates += 1;
         if self.updates == 1 {
-            self.report(true).map_err(failed)?;
+            if self.reports {
+                let hidden = command::Availability::Hidden;
+                command::set_availability("pause", hidden).map_err(failed)?;
+            }
             self.stored = Some(storage::set("started", &now.0.to_le_bytes()).map_err(failed)?);
         }
         if let Some(stored) = self.stored.as_mut().and_then(Token::take) {
@@ -298,7 +297,9 @@ fn feed(settings: &Settings) -> Result<Feed, String> {
         times: Vec::new(),
         prices: Vec::new(),
     };
-    feed.report(false).map_err(|error| error.message)?;
+    if feed.reports {
+        command::set_state("pause", true).map_err(|error| error.message)?;
+    }
     if !feed.url.is_empty() {
         feed.connect().map_err(|error| error.message)?;
     }

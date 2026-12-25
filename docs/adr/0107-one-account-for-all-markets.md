@@ -526,8 +526,10 @@ it, which the next feed gets once it is removed, so failures and restarts don't 
 which would name a node of the workspace.
 
 **What can be a feed.** A source, with resolved settings from the account, which keeps them with the
-settings version they are for. No layer of a workspace reaches a feed. A source that needs another
-plugin's service is refused, since no plugin answers on the feeds' bus. It may offer commands and
+settings version they are for. No layer of a workspace reaches a feed. A source that declares no
+settings is refused: it can't say which market it shows. If a later version of it had a setting for
+that, the feed would run on with its default. A source that needs another plugin's service is refused
+too, since no plugin answers on the feeds' bus. It may offer commands and
 report on them there, and nobody sends it any. One without the output `market` runs, and its market
 can't be traded.
 
@@ -549,8 +551,7 @@ source that is stuck, leaves out a bar or sends an old one again. What the accou
 **A new version of the plugin** starts each of its feeds again, also one that waits or has stopped,
 and upgrades its settings. A setting it can't take over stops the feed with a reason, and so does one
 that is gone: it may be the market, and the feed would then have the prices of another one. No feed
-goes on with the old module, nor with one that declares no settings, which may show the market it has
-built in. A feed whose plugin is removed stops too, and comes back with the plugin. Only the account
+goes on with the old module, nor with one that declares no settings. A feed whose plugin is removed stops too, and comes back with the plugin. Only the account
 ends a feed for good.
 
 **Requests.** The network's limits are for each plugin, so a chart that loads a lot of history can
