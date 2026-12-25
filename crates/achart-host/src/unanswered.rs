@@ -181,7 +181,8 @@ impl Unanswered {
     /// Drops the latest orders past [`MAX_UNANSWERED_ORDERS`]. Only after an update, so a burst that
     /// the broker answers at once loses none.
     fn keep_to_limit(&mut self) {
-        while self.orders.len() > MAX_UNANSWERED_ORDERS {
+        let extra = self.orders.len().saturating_sub(MAX_UNANSWERED_ORDERS);
+        for _ in 0..extra {
             self.orders.pop_last();
             self.dropped_after = Some(self.starts);
         }
