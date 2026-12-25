@@ -271,7 +271,7 @@ impl Host {
     ) -> Result<(), DesktopError> {
         let prepared = self.prepare_shell_instance(plugin, actions.clone(), Trial::Start)?;
         if let Some(bytes) = state.as_ref() {
-            self.shell_states.insert(plugin.to_owned(), bytes.clone());
+            self.keep_shell_state(plugin, bytes.clone());
         }
         let panel_theme = PanelTheme::of(theme, self.measure_generation());
         self.start_prepared(
@@ -358,7 +358,7 @@ impl Host {
             return false;
         };
         let plugin = hosted.plugin.clone();
-        self.shell_states.insert(plugin, bytes);
+        self.keep_shell_state(&plugin, bytes);
         true
     }
 
@@ -378,10 +378,11 @@ impl Host {
         &self.shell_states
     }
 
-    /// The session's saved state for `plugin`, if any.
+    /// The session's saved state for `plugin`, if any. A shell that a developer tool loaded has one
+    /// of its own, which [`shell_states`](Self::shell_states) and a save leave out (ADR 0074).
     #[must_use]
     pub fn shell_state(&self, plugin: &str) -> Option<&[u8]> {
-        self.shell_states.get(plugin).map(Vec::as_slice)
+        self.shell_states_of(plugin).get(plugin).map(Vec::as_slice)
     }
 
     /// Replaces the session's saved shell-state map, as when opening a workspace (#309).
@@ -450,7 +451,7 @@ impl Host {
                 let prepared =
                     self.prepare_shell_instance(plugin, env.actions.clone(), Trial::Start)?;
                 let _saved = self.save_shell_state();
-                let state = self.shell_states.get(plugin).cloned();
+                let state = self.shell_states_of(plugin).get(plugin).cloned();
                 self.start_prepared(
                     prepared,
                     ShellLaunch {
@@ -484,7 +485,7 @@ impl Host {
         };
         let prepared = self.prepare_shell_instance(&plugin, env.actions.clone(), Trial::Start)?;
         let state = match mode {
-            RelaunchState::Saved => self.shell_states.get(&plugin).cloned(),
+            RelaunchState::Saved => self.shell_states_of(&plugin).get(&plugin).cloned(),
             RelaunchState::Reset => None,
         };
         self.start_prepared(
@@ -647,7 +648,7 @@ impl Host {
         let record = prepared.1.clone();
         let launch = ShellLaunch {
             plugin: &plugin,
-            state: self.shell_states.get(&plugin).cloned(),
+            state: self.shell_states_of(&plugin).get(&plugin).cloned(),
             theme: &env.theme,
             installed: env.installed.as_ref(),
             actions: env.actions,

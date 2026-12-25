@@ -369,6 +369,7 @@ pub enum achart_desktop::DesktopError
 pub achart_desktop::DesktopError::AlreadyLoaded(alloc::string::String)
 pub achart_desktop::DesktopError::Chart(achart_chart::ChartError)
 pub achart_desktop::DesktopError::Compiling(alloc::string::String)
+pub achart_desktop::DesktopError::DeveloperTools(alloc::string::String)
 pub achart_desktop::DesktopError::EventLoop(winit::error::EventLoopError)
 pub achart_desktop::DesktopError::Exit
 pub achart_desktop::DesktopError::Exit::failure: alloc::boxed::Box<achart_desktop::DesktopError>
@@ -1462,6 +1463,8 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::QuotesStatus
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::QuotesStatus
 pub enum achart_desktop::ReloadRefused
 pub achart_desktop::ReloadRefused::NewlyAsked(alloc::vec::Vec<achart_abi::manifest::Permission>)
+pub achart_desktop::ReloadRefused::OldSettings
+pub achart_desktop::ReloadRefused::OldSettings::nodes: usize
 pub achart_desktop::ReloadRefused::OpenInstances
 pub achart_desktop::ReloadRefused::OtherPlugin(alloc::string::String)
 pub achart_desktop::ReloadRefused::OtherRole
@@ -3350,7 +3353,7 @@ pub fn achart_desktop::Host::settings_form<'a>(&'a self, achart_desktop::Subject
 pub fn achart_desktop::Host::settings_layer(&self, &achart_desktop::LayerTarget) -> core::result::Result<core::option::Option<achart_host::settings_stack::LayerValues>, achart_desktop::StackError>
 pub fn achart_desktop::Host::settings_stack(&self, achart_desktop::Subject) -> core::result::Result<alloc::vec::Vec<achart_desktop::LayerTarget>, achart_desktop::StackError>
 impl achart_desktop::Host
-pub fn achart_desktop::Host::answer_dev_prompt(&mut self, &str, &achart_desktop::Decision)
+pub fn achart_desktop::Host::answer_dev_prompt(&mut self, &achart_desktop::PermissionPrompt, &achart_desktop::Decision)
 pub fn achart_desktop::Host::take_dev_prompt(&mut self) -> core::option::Option<achart_desktop::PermissionPrompt>
 impl achart_desktop::Host
 pub fn achart_desktop::Host::answer_folder_dialog(&mut self, achart_desktop::DialogId, core::option::Option<std::path::PathBuf>) -> core::option::Option<achart_desktop::FolderAnswer>
@@ -5121,6 +5124,7 @@ pub achart_desktop::Regranted::catalog: achart_desktop::CatalogRestart
 pub achart_desktop::Regranted::palette: achart_desktop::CatalogRestart
 pub achart_desktop::Regranted::removed: alloc::vec::Vec<achart_desktop::NotRestarted>
 pub achart_desktop::Regranted::restarted: alloc::vec::Vec<achart_core::graph::NodeId>
+pub achart_desktop::Regranted::unbuilt: alloc::vec::Vec<achart_desktop::NotRestarted>
 impl core::clone::Clone for achart_desktop::Regranted
 pub fn achart_desktop::Regranted::clone(&self) -> Self
 impl core::cmp::Eq for achart_desktop::Regranted

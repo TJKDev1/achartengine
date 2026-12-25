@@ -78,6 +78,14 @@ pub enum ReloadRefused {
     /// permission prompt (ADR 0059) and begins the reload again with the approval the user
     /// gives.
     NewlyAsked(Vec<Permission>),
+    /// A developer tool's build has a newer settings version, and the workspace had something of
+    /// the plugin before. The upgrade would change that for good, so the developer has to ask for
+    /// it.
+    OldSettings {
+        /// How many nodes it would change. There may be none, but a series, an undo step or a layer
+        /// of settings.
+        nodes: usize,
+    },
 }
 
 impl fmt::Display for ReloadRefused {
@@ -95,6 +103,12 @@ impl fmt::Display for ReloadRefused {
                 f,
                 "the new module's settings version is {new} and the loaded plugin's is \
                  {loaded}; restart the app to load it"
+            ),
+            Self::OldSettings { nodes } => write!(
+                f,
+                "the new module has a newer settings version, and the workspace had settings of \
+                 the plugin before, with {nodes} nodes. The upgrade changes them for good. Reload \
+                 with upgrade_nodes: true to do it"
             ),
             Self::NewlyAsked(permissions) => write!(
                 f,
@@ -147,7 +161,8 @@ impl Host {
     /// # Errors
     ///
     /// With the host unchanged: [`DesktopError::UnknownPlugin`] if no plugin `plugin` is
-    /// loaded, [`DesktopError::Compiling`] if a load or reload of it is compiling, what
+    /// loaded, [`DesktopError::DeveloperTools`] if a developer tool loaded it,
+    /// [`DesktopError::Compiling`] if a load or reload of it is compiling, what
     /// [`begin_load`](Self::begin_load) reports for a section that doesn't read, and
     /// [`DesktopError::Reload`] if the module can't replace the loaded one: see
     /// [`ReloadRefused`]. Asking for more than `approval` covers is one of them, so a reload
@@ -157,6 +172,19 @@ impl Host {
         plugin: &str,
         wasm: Vec<u8>,
         approval: &Approval,
+    ) -> Result<(), DesktopError> {
+        self.refuse_dev_tools_plugin(plugin)?;
+        self.begin_any_reload(plugin, wasm, approval, true)
+    }
+
+    /// [`begin_reload`](Self::begin_reload), also of a plugin that a developer tool loaded. That
+    /// one's nodes from before are upgraded to a newer settings version only with `upgrade_nodes`.
+    pub(super) fn begin_any_reload(
+        &mut self,
+        plugin: &str,
+        wasm: Vec<u8>,
+        approval: &Approval,
+        upgrade_nodes: bool,
     ) -> Result<(), DesktopError> {
         let loaded = self.plugins.get(plugin);
         let series = self
@@ -179,7 +207,9 @@ impl Host {
             Some(loaded) => {
                 let read = ReadPlugin::from_wasm(&wasm)?;
                 refuse_replacing(loaded, &read, approval).map_err(DesktopError::Reload)?;
-                self.check_upgrade(loaded, &read)?;
+                if self.check_upgrade(loaded, &read)? {
+                    self.refuse_upgrade_for_tool(plugin, upgrade_nodes)?;
+                }
                 Some((read, approval.approved.clone()))
             }
             None => None,
@@ -195,7 +225,11 @@ impl Host {
             }
             None => None,
         };
-        let load = Load::Reload(Box::new(Reload { node, series }));
+        let load = Load::Reload(Box::new(Reload {
+            node,
+            series,
+            upgrade_nodes,
+        }));
         self.loads
             .begin(&self.runtime.compiler(), plugin.to_owned(), wasm, load);
         Ok(())
@@ -224,6 +258,9 @@ impl Host {
         if !self.is_reloadable(plugin) {
             return Err(DesktopError::UnknownPlugin(plugin.to_owned()));
         }
+        // The new module is whose the old one was.
+        let old = self.plugins.get(plugin);
+        let dev_stores = old.and_then(|loaded| loaded.dev_stores.clone());
         if let Some((read, _)) = &reload.node {
             let loaded = self
                 .plugins
@@ -233,7 +270,9 @@ impl Host {
             if self.check_upgrade(loaded, read)?
                 && let Some((read, approved)) = reload.node
             {
-                return self.upgrade_nodes(read.compiled(module, approved));
+                // The user may have opened a workspace since the reload began.
+                self.refuse_upgrade_for_tool(plugin, reload.upgrade_nodes)?;
+                return self.upgrade_nodes(read.compiled(module, approved, dev_stores));
             }
         }
         let mut reloaded = Reloaded::default();
@@ -244,7 +283,7 @@ impl Host {
         }
         if let Some((read, approved)) = reload.node {
             let label = format!("Reload {}", read.manifest.display_name());
-            self.install_plugin(read, module, approved);
+            self.install_plugin(read, module, approved, dev_stores);
             reloaded.restarted = self.restart_plugin(plugin, label);
             let is_shell = self.shell() == Some(plugin);
             reloaded.shell = is_shell && self.restart_shell_on_new_module();
@@ -328,6 +367,9 @@ pub(super) struct Reload {
     node: Option<(ReadPlugin, Vec<Permission>)>,
     /// The module read as a series plugin, if the plugin is a loaded series plugin.
     series: Option<ReadSeries>,
+    /// Whether a developer tool's build may upgrade nodes that the workspace had before
+    /// ([`Host::may_upgrade_for_tool`]). The app's own may always.
+    upgrade_nodes: bool,
 }
 
 /// A series plugin's manifest and settings schema, read from its new module.

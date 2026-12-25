@@ -15,11 +15,7 @@ impl Host {
         let mut seeded = BTreeMap::new();
         for node in &graph.nodes {
             let description = &node.description;
-            let Some(schema) = self
-                .plugins
-                .get(&description.kind)
-                .and_then(|plugin| plugin.schema.as_ref())
-            else {
+            let Some(schema) = self.node_schema(&description.kind) else {
                 continue;
             };
             let Ok(settings) = Settings::decode(&description.settings) else {

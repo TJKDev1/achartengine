@@ -966,3 +966,33 @@ fn a_wire_of_the_users_kept_for_an_unloaded_plugin_leaves_the_view_wire() {
     assert!(unbuilt.is_empty() && unconnected.is_empty());
     assert_eq!(graph.connections(panel), [view]);
 }
+
+#[test]
+fn a_node_that_was_unbuilt_takes_its_input_back_from_a_view_wire() {
+    let mut both = TestFactory::with(&["walk", "plugin_a", "sink"]);
+    let mut graph = Graph::new();
+    let mut add = |graph: &mut Graph, kind| graph.add_described(describe(kind), &mut both).unwrap();
+    let [walk, own, panel] = ["walk", "plugin_a", "sink"].map(|kind| add(&mut graph, kind));
+    let input = panel.input(0);
+    graph.connect(own.output(0), input).unwrap();
+    let (mut unbuilt, mut unconnected) = (Vec::new(), Vec::new());
+    let take_out = |graph: &mut Graph, unbuilt: &mut _, unconnected: &mut _| {
+        let error = NodeError {
+            message: "removed".to_owned(),
+        };
+        assert!(graph.unbuild(own, error, unbuilt, unconnected));
+    };
+    take_out(&mut graph, &mut unbuilt, &mut unconnected);
+    graph.connect_view(walk.output(0), input).unwrap();
+    let back = graph.rebuild_unbuilt("plugin_a", &mut both, &mut unbuilt, &mut unconnected);
+    assert_eq!(back, [own]);
+    let users = Connection::forward(own.output(0), input);
+    assert_eq!(graph.connections(panel), [users]);
+
+    // A view wire from it goes with it, and nothing keeps that one.
+    graph.disconnect(input).unwrap();
+    graph.connect_view(own.output(0), input).unwrap();
+    take_out(&mut graph, &mut unbuilt, &mut unconnected);
+    assert_eq!(graph.connections(panel), []);
+    assert_eq!(unconnected, []);
+}

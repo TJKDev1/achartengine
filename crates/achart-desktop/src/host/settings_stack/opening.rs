@@ -83,19 +83,21 @@ impl Host {
         let reason = history_mismatch(
             |key| graph.layers.get(key),
             &graph.history,
-            |plugin| self.schema_of(plugin).ok().map(|schema| schema.version),
+            |plugin| self.layer_schema(plugin).map(|schema| schema.version),
             |plugin| self.series_schema(plugin),
         )?;
         graph.history = SavedHistory::default();
         Some(reason)
     }
 
+    /// Upgrades what `graph` has of each plugin that is loaded, except one that a developer tool
+    /// loaded: that can't be undone, so the developer asks for it with `plugins.load` (ADR 0074).
     pub(crate) fn migrate_workspace(
         &self,
         graph: &mut SavedGraph,
         legacy: bool,
     ) -> (Vec<LayerMigration>, Vec<NodeId>, Vec<SeriesId>) {
-        let changes = upgrade_layers(&mut graph.layers, |plugin| self.schema_of(plugin).ok());
+        let changes = upgrade_layers(&mut graph.layers, |plugin| self.layer_schema(plugin));
         let mut saved = SavedLayers {
             shadowed: BTreeMap::new(),
             legacy,
@@ -141,8 +143,18 @@ impl Host {
         self.series_kinds.get(plugin)?.schema()
     }
 
-    fn node_schema(&self, plugin: &str) -> Option<&SettingsSchema> {
-        self.plugins.get(plugin)?.schema.as_ref()
+    /// The schema to which opening a workspace upgrades the nodes of `plugin`: none for a plugin
+    /// that a developer tool loaded.
+    pub(super) fn node_schema(&self, plugin: &str) -> Option<&SettingsSchema> {
+        let loaded = self.plugins.get(plugin)?;
+        let is_apps = loaded.dev_stores.is_none();
+        loaded.schema.as_ref().filter(|_| is_apps)
+    }
+
+    /// The schema to which opening a workspace upgrades the layers of `plugin`.
+    fn layer_schema(&self, plugin: &str) -> Option<&SettingsSchema> {
+        self.node_schema(plugin)
+            .or_else(|| self.series_schema(plugin))
     }
 }
 

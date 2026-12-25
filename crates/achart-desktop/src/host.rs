@@ -59,6 +59,7 @@ use crate::trust::TrustMark;
 use crate::window::{monotonic_clock, wall_clock_nanos};
 use crate::workspace::{LeftOut, WorkspaceFile};
 use crate::{DesktopError, Preferences, PreferencesError};
+use loading::DevLoad;
 pub use older::MAX_LOADED_ROWS;
 pub(crate) use older::Shown;
 #[cfg(test)]
@@ -75,6 +76,7 @@ pub use settings_stack::{
     PluginForm, PreferencesUndoError, StackError, Subject, TargetScope, TimeframeOutcome, Variant,
     YourDefaults,
 };
+use whose::{DevStores, Whose};
 
 /// The fuel each request to a plugin gets: its budget of WebAssembly instructions. It is ten
 /// times what the first-plugin guide gives, because a plugin that recomputes its whole output on
@@ -216,6 +218,8 @@ pub struct Host {
     feeds: Option<feeds::Feeds>,
     /// Which presses the user meant for the window they went to (ADR 0105).
     pub(crate) presses: Presses,
+    /// Whose plugin each id is, the app's or a developer tool's (ADR 0074).
+    whose: Whose,
 }
 
 /// The network that plugins' calls go through. ureq reads the proxy from the environment, as
@@ -296,6 +300,7 @@ impl ReadPlugin {
         self,
         module: <WasmtimeRuntime as Runtime>::Module,
         approved: Vec<Permission>,
+        dev_stores: Option<DevStores>,
     ) -> Loaded {
         Loaded {
             module,
@@ -305,6 +310,7 @@ impl ReadPlugin {
             services: self.services,
             commands: self.commands,
             approved,
+            dev_stores,
             digest: self.digest,
         }
     }
@@ -322,6 +328,9 @@ struct Loaded {
     services: Services,
     commands: Commands,
     approved: Vec<Permission>,
+    /// The stores it uses if a developer tool loaded it, or `None` for a plugin of the app's. A
+    /// reload keeps them (ADR 0074).
+    dev_stores: Option<DevStores>,
     /// The digest of its module, which clears its palette store when the module changes.
     digest: ModuleDigest,
 }
@@ -397,6 +406,7 @@ impl Host {
             panel_requests: PanelRequests::default(),
             feeds: None,
             presses: Presses::new(monotonic_clock()),
+            whose: Whose::default(),
             // The font is built into the renderer, so it doesn't fail to load in practice.
             fonts: Registries::new(measurer.as_deref()),
             measurer,
@@ -511,8 +521,10 @@ impl Host {
     ) -> Result<String, DesktopError> {
         let read = ReadPlugin::from_wasm(wasm)?;
         self.refuse_taken_id(&read.manifest.id)?;
+        // Also if it doesn't compile: the id is the user's plugin's.
+        self.whose.claim(&read.manifest.id);
         let module = self.runtime.load(wasm)?;
-        Ok(self.install_new_plugin(read, module, approved.to_vec()))
+        Ok(self.install_new_plugin(read, module, approved.to_vec(), None))
     }
 
     /// Refuses a load of plugin `id` while one is loaded or compiling under that id.
@@ -528,21 +540,33 @@ impl Host {
 
     /// Installs a plugin that wasn't loaded, first migrating what the workspace kept from
     /// another settings version of it. If the migration fails, the plugin loads for new nodes.
+    ///
+    /// A migration changes the nodes for good, so for a developer tool, `dev`, it needs the
+    /// developer's word if the workspace had something of the plugin before. Without it the nodes
+    /// stay unbuilt as they are.
     fn install_new_plugin(
         &mut self,
         read: ReadPlugin,
         module: <WasmtimeRuntime as Runtime>::Module,
         approved: Vec<Permission>,
+        dev: Option<DevLoad>,
     ) -> String {
         let id = read.manifest.id.clone();
+        let may_upgrade = if let Some(dev) = &dev {
+            self.may_upgrade_for_tool(&id, dev.upgrade_nodes)
+        } else {
+            self.whose.claim(&id);
+            true
+        };
+        let dev_stores = dev.map(|dev| dev.stores);
         let outdated = read
             .schema
             .as_ref()
             .is_some_and(|schema| self.nodes_need_upgrade(&id, schema));
-        if !outdated {
-            return self.install_plugin(read, module, approved);
+        if !outdated || !may_upgrade {
+            return self.install_plugin(read, module, approved, dev_stores);
         }
-        let candidate = read.compiled(module, approved);
+        let candidate = read.compiled(module, approved, dev_stores);
         let result = self.upgrade_nodes(candidate.clone());
         let installed = result.is_ok();
         self.load_upgrades.push(LoadUpgrade {
@@ -562,8 +586,9 @@ impl Host {
         read: ReadPlugin,
         module: <WasmtimeRuntime as Runtime>::Module,
         approved: Vec<Permission>,
+        dev_stores: Option<DevStores>,
     ) -> String {
-        self.install_compiled(read.compiled(module, approved))
+        self.install_compiled(read.compiled(module, approved, dev_stores))
     }
 
     fn install_compiled(&mut self, candidate: Loaded) -> String {
@@ -596,6 +621,10 @@ impl Host {
     /// the workspace's first node of it, the workspace copies `your_defaults` in the same undo
     /// step, so the nodes added after it and the edits that reach it resolve over the copy.
     ///
+    /// The host can't tell where `settings` come from. If a developer tool loaded the plugin, it
+    /// can read them ([`open_dev_channel`](Self::open_dev_channel)), so an app that copies a node
+    /// of the user's by itself hands it their texts.
+    ///
     /// # Errors
     ///
     /// [`DesktopError::UnknownPlugin`] if no plugin with that id is loaded,
@@ -622,7 +651,9 @@ impl Host {
             Some(_) => self.defaults_copy(plugin, your_defaults)?,
             None => Vec::new(),
         };
-        self.add_started(description, None, copy)
+        let node = self.add_started(description, None, copy)?;
+        self.note_fresh_node(node);
+        Ok(node)
     }
 
     /// Passes on the responses and stream events the network received since the last step,
@@ -642,6 +673,7 @@ impl Host {
     /// [`DesktopError::Step`] with every node that failed. The bus is delivered either way,
     /// and the graph steps again the next time.
     pub fn step(&mut self, now: Timestamp) -> Result<(), DesktopError> {
+        self.unload_left_by_tools();
         self.network.borrow_mut().deliver();
         self.start_storage_step();
         // Before the workspace, so what their prices do to an account shows there in this step.
@@ -880,6 +912,7 @@ impl Host {
             panel_requests: PanelRequests::default(),
             feeds: None,
             presses: Presses::new(monotonic_clock()),
+            whose: Whose::default(),
             measurer: None,
             fonts: Registries::default(),
             view_watch: None,
@@ -1045,6 +1078,7 @@ mod toggle;
 pub(crate) mod tools;
 mod unload;
 mod watch;
+mod whose;
 mod wires;
 
 #[cfg(test)]

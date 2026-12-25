@@ -25,9 +25,10 @@ impl Host {
     ///
     /// # Errors
     ///
-    /// [`DesktopError::Plugin`] if the manifest doesn't read or wasmtime can't compile or
-    /// start the module, [`DesktopError::NotATool`] if the plugin has no tool role, and
-    /// [`DesktopError::AlreadyLoaded`] if a tool of its id is.
+    /// [`DesktopError::Plugin`] if the manifest doesn't read or wasmtime can't compile or start the
+    /// module, [`DesktopError::NotATool`] if the plugin has no tool role, and
+    /// [`DesktopError::AlreadyLoaded`] if a tool of its id is. A plugin with its id that a
+    /// developer tool loaded is [`DesktopError::DeveloperTools`].
     pub fn load_tool_plugin(&mut self, wasm: &[u8]) -> Result<String, DesktopError> {
         let manifest = read_manifest(wasm)?;
         if !manifest.roles.contains(&Role::Tool) {
@@ -36,6 +37,8 @@ impl Host {
         if self.drawings.plugins.contains_key(&manifest.id) {
             return Err(DesktopError::AlreadyLoaded(manifest.id));
         }
+        self.refuse_dev_tools_plugin(&manifest.id)?;
+        self.whose.claim(&manifest.id);
         let module = self.runtime.load(wasm)?;
         let limits = Limits {
             fuel: FUEL_PER_REQUEST,

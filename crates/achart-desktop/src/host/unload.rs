@@ -4,10 +4,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::{error, fmt};
 
 use achart_core::{ChartId, NodeError, NodeId, Series, SeriesId, Unbuilt, Unconnected};
-use achart_host::Dependent;
+use achart_host::{Dependent, StorageBackend as _};
 
 use super::Host;
 use super::series::SeriesKind;
+use super::whose::LoadedBy;
 
 /// What [`Host::unload_plugin`] took down with the plugin.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -124,13 +125,7 @@ impl Host {
     ///   the graph,
     /// - [`UnloadError::Previewing`] while the palette previews a plugin.
     pub fn unload_plugin(&mut self, id: &str) -> Result<Unloaded, UnloadError> {
-        // A plugin with node and series roles may be a loaded series plugin while its node
-        // load compiles; the series plugin then unloads below.
-        let only_a_pending_load = self.is_compiling(id)
-            && !self.plugins.contains_key(id)
-            && !self.series_kinds.contains_key(id)
-            && !self.drawings.plugins.contains_key(id);
-        if only_a_pending_load {
+        if self.is_only_compiling(id) {
             let _cancelled = self.cancel_load(id);
             return Ok(Unloaded::default());
         }
@@ -189,18 +184,25 @@ impl Host {
     /// As [`unload_plugin`](Self::unload_plugin), with the host unchanged. A shell has to be
     /// stopped with [`stop_shell`](Self::stop_shell) first.
     pub fn unload_plugin_keeping(&mut self, id: &str) -> Result<Kept, UnloadError> {
-        let only_a_pending_load = self.is_compiling(id)
-            && !self.plugins.contains_key(id)
-            && !self.series_kinds.contains_key(id)
-            && !self.drawings.plugins.contains_key(id);
-        if only_a_pending_load {
+        let name = self.plugin_display_name(id).to_owned();
+        let was_loaded = !self.is_only_compiling(id);
+        let kept = self.unload_keeping(id)?;
+        if was_loaded {
+            self.removed.insert(id.to_owned(), name);
+        }
+        Ok(kept)
+    }
+
+    /// Does what [`unload_plugin_keeping`](Self::unload_plugin_keeping) says, but notes no removal:
+    /// a chart then says that the plugin is missing, and not that the user removed it.
+    pub(super) fn unload_keeping(&mut self, id: &str) -> Result<Kept, UnloadError> {
+        if self.is_only_compiling(id) {
             let _cancelled = self.cancel_load(id);
             return Ok(Kept::default());
         }
         let (has_plugin, has_series_plugin, rerouted) = self.check_unloadable(id)?;
         let _cancelled = self.cancel_load(id);
         self.unwatch_plugin_file(id);
-        let name = self.plugin_display_name(id).to_owned();
         let nodes = if has_plugin {
             self.unbuild_nodes_of(id)
         } else {
@@ -212,12 +214,20 @@ impl Host {
             Vec::new()
         };
         self.drop_plugin(id, (has_plugin, has_series_plugin));
-        self.removed.insert(id.to_owned(), name);
         Ok(Kept {
             nodes,
             series,
             rerouted,
         })
+    }
+
+    /// Whether the plugin `id` is compiling and nothing of it is loaded yet. One with node and
+    /// series roles may be a loaded series plugin while its node load compiles.
+    fn is_only_compiling(&self, id: &str) -> bool {
+        self.is_compiling(id)
+            && !self.plugins.contains_key(id)
+            && !self.series_kinds.contains_key(id)
+            && !self.drawings.plugins.contains_key(id)
     }
 
     /// The plugins [`unload_plugin_keeping`](Self::unload_plugin_keeping) unloaded, by id, with
@@ -373,6 +383,10 @@ impl Host {
         self.remember_workspace_losses(id);
         self.links.keep(Vec::new());
         if has_plugin {
+            if self.loaded_by(id) == Some(LoadedBy::DeveloperTool) {
+                // The app's palette provider with this id mustn't find what the tool's kept.
+                let _cleared = self.palette_storage.borrow_mut().clear(id);
+            }
             self.catalogs.remove(id);
             self.palettes.remove(id);
             self.stop_quotes(id);
