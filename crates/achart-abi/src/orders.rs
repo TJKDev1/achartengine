@@ -114,6 +114,14 @@ pub struct OrderName {
     pub id: i64,
 }
 
+/// Whether a row of a broker's `fills` or `hand_fills` with this `remaining` ends its order, so that
+/// it is the broker's answer. One that says how much still rests isn't: the order is answered once
+/// `open_orders` lists it, which may be a step later (ADR 0105).
+#[must_use]
+pub fn ends_order(remaining: Option<f64>) -> bool {
+    remaining == Some(0.0)
+}
+
 /// What a panel requests in the user's name.
 ///
 /// | Request | Encoding |

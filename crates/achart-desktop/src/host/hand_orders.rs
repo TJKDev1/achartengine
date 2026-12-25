@@ -90,13 +90,13 @@ pub enum HandOrderState {
     /// It waits for the next step, or for a broker that starts over or hasn't read its account. The
     /// broker hasn't seen it, and [`Host::withdraw_hand_order`] can take it back.
     Waiting,
-    /// It went out under this name, and the broker hasn't said anything about it yet. For a cancel,
-    /// the name is that of the order to cancel.
+    /// It went out under this name, and the broker hasn't answered yet. For a cancel, the name is that
+    /// of the order to cancel.
     Sent(OrderName),
-    /// The broker has said something about it, which may be a refusal: its
-    /// [`hand_fills`](BrokerPorts::hand_fills) say what. A cancel is answered once nothing it
-    /// went to rests, and the broker has said something about its order and about every replacement
-    /// of it. Until then one of them can still turn up.
+    /// The broker lists it in [`open_orders`](BrokerPorts::open_orders), or says in its
+    /// [`hand_fills`](BrokerPorts::hand_fills) that nothing is left of it, as for a refusal. A cancel
+    /// is answered once nothing it went to rests, and the broker has answered its order and every
+    /// replacement of it. Until then one of them can still turn up.
     Answered(OrderName),
     /// It went out, and the broker started over before it said anything. Nobody knows whether the
     /// broker took it, so say that there is no answer, and never that it is cancelled. The host
@@ -365,7 +365,7 @@ impl HandOrders {
                 let is_open = request.line.iter().any(|name| silent.contains(name));
                 !is_open && resting.is_some_and(|all| !rests(all))
             } else {
-                news.mentions(name)
+                news.answers(name)
             };
             if is_answered {
                 request.state = HandOrderState::Answered(name);

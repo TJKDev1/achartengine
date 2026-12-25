@@ -19,6 +19,7 @@
 //!   reads it at the first close of 1000 or more, and sends nothing on `hand_fills`, `open_orders`
 //!   and `positions` until then. In the account rests a buy by hand for 1 at 90, placed at 1 s with
 //!   id 0.
+//! - `late`: the same as `paper`, but its `open_orders` are those of the update before.
 //! - `slow`: the same as `paper`, but a market order rests until the next bar, and fills then.
 //! - `shared`: the same as `paper`, but others use the account too: whenever it starts over, except
 //!   for the first time, it holds one more, and what rests with a stop price closes all of it.
@@ -99,6 +100,7 @@ enum BrokerKind {
     Paper,
     Mute,
     Keeper,
+    Late,
     Slow,
     Shared,
     Open,
@@ -119,6 +121,8 @@ struct Broker {
     resting: Vec<Resting>,
     /// The orders in the last `open_orders`.
     told: Vec<Resting>,
+    /// The orders that a late one lists in its next update.
+    next: Vec<Resting>,
     /// The news about orders by hand that it hasn't told yet.
     untold: Vec<News>,
     /// Whether it still has to read its account.
@@ -267,7 +271,11 @@ impl Broker {
     fn open_orders(&mut self) -> Result<Dataset, NodeError> {
         if !self.is_silent() {
             self.resting.sort_by_key(|order| (order.time, order.id));
-            self.told.clone_from(&self.resting);
+            if self.kind == BrokerKind::Late {
+                self.told = mem::replace(&mut self.next, self.resting.clone());
+            } else {
+                self.told.clone_from(&self.resting);
+            }
         }
         let orders = &self.told;
         let bools =
@@ -604,6 +612,7 @@ fn broker(settings: &Settings) -> Result<Kind, String> {
         "paper" => BrokerKind::Paper,
         "mute" => BrokerKind::Mute,
         "keeper" => BrokerKind::Keeper,
+        "late" => BrokerKind::Late,
         "slow" => BrokerKind::Slow,
         "shared" => BrokerKind::Shared,
         "open" => BrokerKind::Open,
@@ -626,6 +635,7 @@ fn broker(settings: &Settings) -> Result<Kind, String> {
         position: 0.0,
         resting: Vec::new(),
         told: Vec::new(),
+        next: Vec::new(),
         untold: Vec::new(),
         unread: kind == BrokerKind::Keeper,
         has_run: false,

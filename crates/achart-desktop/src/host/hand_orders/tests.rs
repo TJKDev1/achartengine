@@ -788,6 +788,57 @@ fn a_cancel_of_an_order_that_was_just_moved_takes_both() {
     assert_eq!(desk.open(), [], "neither is left");
 }
 
+/// The broker says in `hand_fills` that the order rests, one step before it lists it.
+#[test]
+fn an_order_is_answered_only_once_the_broker_lists_it() {
+    let mut desk = Desk::new("hand-late-order", "late");
+    let (request, name) = desk.went_out(HandOrder::Place(LIMIT));
+    assert_eq!(desk.output(1).row_count(), 1, "the row about it");
+    assert_eq!(desk.open(), []);
+    desk.step();
+    assert_eq!(desk.state(request), HandOrderState::Answered(name));
+    assert_eq!(desk.open(), [name]);
+}
+
+#[test]
+fn a_cancel_reaches_an_order_that_the_broker_lists_a_step_later() {
+    let mut desk = Desk::new("hand-late-cancel", "late");
+    let (_, name) = desk.went_out(HandOrder::Place(LIMIT));
+    let cancel = desk.ask(HandOrder::Cancel(name)).unwrap();
+    desk.step();
+    desk.step();
+    assert_eq!(desk.state(cancel), HandOrderState::Answered(name));
+    assert_eq!(desk.open(), []);
+}
+
+/// The list still has the old order then, and that is the one the user sees and cancels.
+#[test]
+fn a_cancel_reaches_a_replacement_that_the_broker_lists_a_step_later() {
+    let mut desk = Desk::new("hand-late-move", "late");
+    let (_, order) = desk.went_out(HandOrder::Place(LIMIT));
+    desk.step();
+    let replace = HandOrder::Replace { order, with: MOVED };
+    let (moved, _) = desk.went_out(replace);
+    assert_eq!(desk.open(), [order], "the old one is still listed");
+    let cancel = desk.ask(HandOrder::Cancel(order)).unwrap();
+    desk.step();
+    desk.step();
+    assert!(matches!(desk.state(moved), HandOrderState::Answered(_)));
+    assert_eq!(desk.state(cancel), HandOrderState::Answered(order));
+    assert_eq!(desk.open(), [], "neither is left");
+}
+
+/// As for any order that isn't listed, nobody knows yet what a move would take the place of.
+#[test]
+fn an_order_that_isnt_listed_yet_cant_be_moved() {
+    let mut desk = Desk::new("hand-late-moved-soon", "late");
+    let (_, order) = desk.went_out(HandOrder::Place(LIMIT));
+    let replace = HandOrder::Replace { order, with: MOVED };
+    assert_eq!(desk.ask(replace), Err(HandOrderError::UnknownOrder));
+    desk.step();
+    assert!(desk.ask(replace).is_ok(), "it is listed");
+}
+
 #[test]
 fn a_cancel_takes_a_replacement_whose_answer_was_lost() {
     let mut desk = Desk::new("hand-moved-lost", "mute");

@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use achart_abi::orders::ends_order;
 use achart_abi::tags::{LIVE_ORDERS_BY_HAND, ORDERS_BY_HAND};
 use achart_core::{
     ColumnValues, Dataset, Edge, Graph, InputPort, NodeId, OutputPort, OutputVersion, Schema,
@@ -131,20 +132,17 @@ impl BrokerPorts {
     pub(super) fn news(&self, graph: &Graph, names: &BTreeSet<OrderName>) -> News {
         let open = self.open(graph).and_then(|open| rows_of(open, names));
         let resting = open.ok().map(|rows| rows.into_keys().collect());
-        let answers = graph.output(self.hand_fills);
-        let answers = answers.and_then(|rows| named(rows, "order"));
-        let by_hand = answers
-            .into_iter()
-            .flatten()
-            .map(|(_, (time, id))| OrderName {
-                strategy: false,
-                time,
-                id,
-            });
-        News {
-            resting,
-            answered: by_hand.filter(|name| names.contains(name)).collect(),
+        let mut ended = BTreeSet::new();
+        if let Some(rows) = graph.output(self.hand_fills) {
+            for (row, (time, id)) in named(rows, "order").into_iter().flatten() {
+                let strategy = false;
+                let name = OrderName { strategy, time, id };
+                if names.contains(&name) && ends_order(number(rows, "remaining", row)) {
+                    ended.insert(name);
+                }
+            }
         }
+        News { resting, ended }
     }
 }
 
@@ -152,15 +150,16 @@ impl BrokerPorts {
 pub(super) struct News {
     /// Those that rest, or `None` if the list can't be read.
     pub(super) resting: Option<BTreeSet<OrderName>>,
-    /// Those by hand that it has said something about in [`BrokerPorts::hand_fills`].
-    pub(super) answered: BTreeSet<OrderName>,
+    /// Those by hand of which nothing is left, as it says in [`BrokerPorts::hand_fills`].
+    pub(super) ended: BTreeSet<OrderName>,
 }
 
 impl News {
-    /// Whether the broker has said something about the order by hand `name`.
-    pub(super) fn mentions(&self, name: OrderName) -> bool {
+    /// Whether the broker has answered the order by hand `name`: it lists it, or nothing is left of
+    /// it. Between a row that says how much rests and the list, the order is still on its way.
+    pub(super) fn answers(&self, name: OrderName) -> bool {
         let rests = self.resting.as_ref().is_some_and(|all| all.contains(&name));
-        rests || self.answered.contains(&name)
+        rests || self.ended.contains(&name)
     }
 }
 
