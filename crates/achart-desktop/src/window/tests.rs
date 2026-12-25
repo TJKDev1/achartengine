@@ -429,16 +429,50 @@ fn the_loop_wakes_for_the_feeds_and_leaves_the_apps_sources_their_pace() {
     assert_eq!(next_wake(None, None), None);
 }
 
-#[test]
-fn a_feed_that_becomes_due_outside_a_step_wakes_the_loop() {
-    let folder = empty_folder("feeds-outside-a-step");
-    let mut host = crate::host::tests::host(&folder);
-    let store = empty_folder("feeds-outside-a-step-stores");
-    host.open_feeds(FileStorage::new(store, 1_000));
+/// The price feed test plugin and its default settings.
+fn feed_plugin() -> (Vec<u8>, Vec<u8>) {
     let feed = crate::host::tests::wasm("achart-test-plugin-feed");
-    let id = host.load_plugin(&feed, &[]).unwrap();
     let schema = achart_host::read_settings_schema(&feed).unwrap().unwrap();
     let settings = schema.defaults().encode().unwrap();
+    (feed, settings)
+}
+
+/// A host whose feeds are open.
+fn host_with_feeds(test: &str) -> Host {
+    let mut host = crate::host::tests::host(&empty_folder(test));
+    let store = empty_folder(&format!("{test}-stores"));
+    host.open_feeds(FileStorage::new(store, 1_000));
+    host
+}
+
+#[test]
+fn a_running_feed_wakes_the_loop_a_second_after_the_step_that_updated_it() {
+    let mut host = host_with_feeds("feeds-a-second-later");
+    let (feed, settings) = feed_plugin();
+    let id = host.load_plugin(&feed, &[Permission::Storage]).unwrap();
+    let _feed = host.start_feed(&id, settings, 1).unwrap();
+    // The second step brings it the answer to what it stored in the first.
+    host.step(Timestamp(1)).unwrap();
+    host.step(Timestamp(2)).unwrap();
+    let stepped = monotonic_now();
+    let at = |millis| stepped + Duration::from_millis(millis);
+    let feeds = feeds_due(&host, Some(stepped));
+    assert_eq!(feeds, Some(at(1_000)));
+    let tick = Some(at(5_000));
+    assert_eq!(next_wake(tick, feeds), Some(at(1_000)));
+    let step_at = |now| due_step(now, tick, feeds);
+    assert_eq!(step_at(at(999)), None, "not yet");
+    assert_eq!(step_at(at(1_000)), Some(WakeSources::No));
+    assert_eq!(step_at(at(4_999)), Some(WakeSources::No), "it's late");
+    let slept = at(60_000);
+    assert_eq!(step_at(slept), Some(WakeSources::Yes), "both are late");
+}
+
+#[test]
+fn a_feed_that_becomes_due_outside_a_step_wakes_the_loop() {
+    let mut host = host_with_feeds("feeds-outside-a-step");
+    let (feed, settings) = feed_plugin();
+    let id = host.load_plugin(&feed, &[]).unwrap();
     let stepped = monotonic_now();
     let now = stepped + Duration::from_millis(20);
     let tick = Some(stepped + Duration::from_secs(9));

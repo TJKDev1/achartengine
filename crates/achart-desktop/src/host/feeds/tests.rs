@@ -10,13 +10,17 @@ use std::thread;
 use std::time::Duration;
 
 use achart_abi::commands::Availability;
+use achart_abi::manifest::{self, StaticManifest, StaticPermission};
 use achart_abi::services::{SECTION, StaticNeeded, StaticServices};
 use achart_abi::settings_schema::{
     self, StaticField, StaticGroup, StaticRename, StaticSettingsSchema, StaticStep, encode_static,
     static_len,
 };
 use achart_abi::{ConnectionState, Settings, SettingsCodec as _};
-use achart_core::{ColumnValues, Dataset, Graph, NodeId, Timestamp};
+use achart_core::{
+    Change, ColumnValues, Context, Dataset, Graph, Input, Node, NodeError, NodeId, Schema,
+    Timestamp,
+};
 use achart_host::manifest::Permission;
 use achart_host::{LogAuthor, LogSource, StopReason, StopSlot, read_settings_schema, with_section};
 use tungstenite::{Message, WebSocket};
@@ -25,7 +29,7 @@ use super::{ANSWER_WAIT, Feed, FeedId, FeedState, FeedUnfit, Vacant, market, vac
 use crate::host::loading::tests::{finish_after_wakes, rings};
 use crate::host::restarts::SECOND;
 use crate::host::tests::{host, wasm};
-use crate::install::fixtures::encoded;
+use crate::install::fixtures::{PLAIN, encoded};
 use crate::storage::FileStorage;
 use crate::tests::empty_folder;
 use crate::{Approval, Host, YourDefaults};
@@ -926,6 +930,36 @@ fn a_feed_goes_on_while_another_workspace_opens() {
     assert_eq!(desk.host.logs().stops(), []);
 }
 
+/// The same source as a plugin of its own.
+const OTHER: StaticManifest = StaticManifest {
+    id: "test.other-feed",
+    permissions: &[StaticPermission::Storage],
+    ..PLAIN
+};
+
+#[test]
+fn a_feed_takes_only_its_own_stop_out_of_the_list() {
+    let mut desk = Desk::new("feeds-own-stop", &[]);
+    let other = with_section(&wasm(PACKAGE), manifest::SECTION, &encoded!(OTHER)).unwrap();
+    desk.load(&other, &[]);
+    let traps = settings().with("fails", "trap");
+    let feed = desk.start(&traps);
+    let others = desk.host.start_feed(OTHER.id, bytes(&traps), 1).unwrap();
+    let stopped = |host: &Host| {
+        let slots = host.logs().stops().into_iter().map(|stop| stop.slot);
+        slots.collect::<Vec<_>>()
+    };
+    let (feeds_stop, others_stop) = (StopSlot::Feed(feed.0), StopSlot::Feed(others.0));
+    desk.step();
+    assert_eq!(stopped(&desk.host), [feeds_stop, others_stop]);
+    desk.reload(wasm(PACKAGE), &[]);
+    assert_eq!(stopped(&desk.host), [others_stop], "it starts again");
+    desk.step();
+    assert_eq!(stopped(&desk.host), [others_stop, feeds_stop]);
+    assert!(desk.host.remove_feed(feed));
+    assert_eq!(stopped(&desk.host), [others_stop], "it is removed");
+}
+
 #[test]
 fn the_feeds_step_before_the_workspace() {
     let mut desk = Desk::new("feeds-first", &[]);
@@ -977,6 +1011,42 @@ fn the_host_says_when_the_feeds_need_a_step() {
     let _next = desk.start(&settings().with("fails", "first"));
     desk.step_after(SECOND / 2);
     assert_eq!(desk.host.until_feeds(), Some(Duration::from_millis(500)));
+}
+
+/// A node that works in pieces and is never done.
+#[derive(Debug)]
+struct InPieces;
+
+impl Node for InPieces {
+    fn inputs(&self) -> Vec<Schema> {
+        Vec::new()
+    }
+
+    fn outputs(&self) -> Vec<Schema> {
+        Vec::new()
+    }
+
+    fn update(
+        &mut self,
+        context: &mut Context<'_>,
+        _inputs: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        context.update_again();
+        Ok(Vec::new())
+    }
+}
+
+#[test]
+fn a_feed_with_more_to_do_needs_a_step_at_once() {
+    let mut desk = Desk::new("feeds-pieces", &[]);
+    let _quiet = desk.start(&settings());
+    desk.step();
+    desk.step();
+    assert_eq!(desk.host.until_feeds(), Some(Duration::from_secs(1)));
+    let feeds = desk.host.feeds.as_mut().unwrap();
+    feeds.graph.add_node(Box::new(InPieces), vacant());
+    desk.step();
+    assert_eq!(desk.host.until_feeds(), Some(Duration::ZERO));
 }
 
 #[test]
