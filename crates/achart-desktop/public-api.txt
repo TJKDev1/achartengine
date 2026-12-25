@@ -21,6 +21,7 @@ pub use achart_desktop::ModuleCompiler
 pub use achart_desktop::NewOrder
 pub use achart_desktop::NoIntents
 pub use achart_desktop::OrderName
+pub use achart_desktop::OrderRequest
 pub use achart_desktop::Palette
 pub use achart_desktop::PaletteAction
 pub use achart_desktop::PaletteEffect

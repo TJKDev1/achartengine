@@ -3,7 +3,7 @@ use achart_draw::Rect;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::{EncodedOrder, NewOrder, OrderName, OrderNews, OrderRequest};
+use super::{EncodedOrder, NewOrder, OrderName, OrderNews, OrderRequest, ends_order};
 use crate::{CallValue, ErrorKind, HostRequest};
 
 const NAME: OrderName = OrderName {
@@ -32,6 +32,21 @@ fn encoded(request: OrderRequest) -> Vec<u8> {
     HostRequest::RequestOrder(EncodedOrder::new(request, None))
         .encode()
         .unwrap()
+}
+
+#[test]
+fn only_a_row_that_leaves_nothing_ends_its_order() {
+    let rows = [
+        (Some(0.0), true),
+        (Some(-0.0), true),
+        (Some(1.0), false),
+        (Some(-0.5), false),
+        (Some(f64::NAN), false),
+        (None, false),
+    ];
+    for (remaining, ends) in rows {
+        assert_eq!(ends_order(remaining), ends, "{remaining:?}");
+    }
 }
 
 #[test]

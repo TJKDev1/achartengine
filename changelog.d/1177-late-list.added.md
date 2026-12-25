@@ -1,0 +1,1 @@
+- **abi:** `orders::ends_order` says whether a row of a broker's fills ends its order (#1177).

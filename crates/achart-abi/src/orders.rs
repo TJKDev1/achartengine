@@ -4,6 +4,8 @@
 //! call gets an [`OrderNews`] for each thing that becomes of it. The call names no broker: it goes
 //! to the one the user connected the panel to, and
 //! [`HostRequest::CanOrder`](crate::HostRequest::CanOrder) says whether there is one.
+//!
+//! [`ends_order`] is for whoever reads a broker's fills: whether a row of them ends its order.
 
 use achart_core::Timestamp;
 use achart_draw::Rect;
@@ -114,6 +116,14 @@ pub struct OrderName {
     pub id: i64,
 }
 
+/// Whether a row of a broker's `fills` or `hand_fills` with this `remaining` ends its order, so
+/// that it is the broker's answer: only exactly 0 does. One that says how much still rests is no
+/// answer. The order is answered once `open_orders` lists it, which may be a step later (ADR 0105).
+#[must_use]
+pub fn ends_order(remaining: Option<f64>) -> bool {
+    remaining == Some(0.0)
+}
+
 /// What a panel requests in the user's name.
 ///
 /// | Request | Encoding |
@@ -222,14 +232,15 @@ impl EncodedOrder {
 pub enum OrderNews {
     /// The order it wants to cancel or replace is a stop, and the user is being asked.
     Asking,
-    /// It went out under this name, and the broker hasn't said anything about it yet. For a
-    /// cancel, the name is that of the order to cancel.
+    /// It went out under this name, and the broker hasn't answered yet. For a cancel, the name is
+    /// that of the order to cancel.
     Sent(OrderName),
-    /// The broker has said something about it, which may be a refusal: its `hand_fills` say what.
-    /// A cancel is answered once nothing rests that it was about. The last news.
+    /// The broker lists it in `open_orders`, or says in its `hand_fills` that nothing is left of
+    /// it, as for a refusal. A cancel is answered once nothing rests that it was about. The last
+    /// news.
     Answered(OrderName),
-    /// It went out, and the broker started over before it said anything. Nobody knows whether the
-    /// broker took it, so don't say that it was cancelled or refused. It may still be answered.
+    /// It went out, and the broker started over before it answered. Nobody knows whether the broker
+    /// took it, so don't say that it was cancelled or refused. It may still be answered.
     Unknown(OrderName),
     /// It didn't go out and never will, for the reason this word gives, one of [`not_sent`]. The
     /// last news.

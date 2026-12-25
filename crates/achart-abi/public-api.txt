@@ -1198,6 +1198,7 @@ impl core::marker::Unpin for achart_abi::orders::OrderName
 impl core::marker::UnsafeUnpin for achart_abi::orders::OrderName
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::orders::OrderName
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::orders::OrderName
+pub fn achart_abi::orders::ends_order(core::option::Option<f64>) -> bool
 pub mod achart_abi::palette
 pub enum achart_abi::palette::AskAnswer
 pub achart_abi::palette::AskAnswer::Answer
