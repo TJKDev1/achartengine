@@ -8,14 +8,16 @@ use achart_abi::settings_schema::{
     self, StaticField, StaticGroup, StaticSettingsSchema, encode_static, static_len,
 };
 use achart_abi::{Settings, SettingsCodec as _};
-use achart_core::{NodeId, Owner, Timestamp, WindowId};
+use achart_core::{Connection, NodeId, Owner, Timestamp, WindowId};
 use achart_dev_channel::{ErrorKind, Json};
 use achart_host::manifest::Permission;
-use achart_host::with_section;
+use achart_host::{read_settings_schema, with_section};
 
 use super::plugins::{LOGGER, built, close, finish, load, logging_node, state_of, trader};
 use super::{add_logger, args, ask, get, items, number, opened, text};
 use crate::host::Host;
+use crate::host::feeds::FeedUnfit;
+use crate::host::tests::test_broker::add_viewer;
 use crate::host::tests::{host, i64s, no_settings, wasm};
 use crate::install::fixtures::{PLAIN, encoded};
 use crate::storage::FileStorage;
@@ -987,4 +989,48 @@ fn a_tools_catalog_has_a_store_of_its_own_too() {
     assert!(store(channel.folder().join("catalogs")).is_file());
     let apps = host.catalog_storage.borrow().folder().to_owned();
     assert!(!store(apps).exists());
+}
+
+#[test]
+fn a_tools_source_runs_no_price_feed() {
+    const FEED: &str = "test.feed";
+    let (mut host, _channel) = opened("dw-feed");
+    let store = empty_folder("dw-feed-feeds");
+    host.open_feeds(FileStorage::new(store, 1_000_000));
+    let path = built("dw-feed", "achart-test-plugin-feed");
+    link(&mut host, &path, FEED);
+    let module = wasm("achart-test-plugin-feed");
+    let schema = read_settings_schema(&module).unwrap().unwrap();
+    let settings = schema.defaults().encode().unwrap();
+    let refused = host.start_feed(FEED, settings.clone(), 1);
+    assert_eq!(refused, Err(FeedUnfit::DeveloperTool));
+    host.unload_plugin(FEED).unwrap();
+    host.load_plugin(&module, &[]).unwrap();
+    assert!(host.start_feed(FEED, settings, 1).is_ok(), "the app's");
+}
+
+#[test]
+fn a_panel_shows_nothing_once_a_tools_build_cant_run_its_source() {
+    let (workspace, node) = workspace_at_version_1("dw-shown");
+    let (mut host, _channel) = opened("dw-shown");
+    host.open_workspace(&workspace).unwrap();
+    let path = built("dw-shown", "achart-test-plugin-logger");
+    std::fs::write(&path, logger_at::<1>()).unwrap();
+    link(&mut host, &path, LOGGER);
+    let graph = host.graph_mut();
+    let panel = add_viewer(graph, &[node.output(0)]);
+    let view = Connection::view(node.output(0), panel.input(0));
+    graph.connect_view(view.from, view.to).unwrap();
+
+    let other_ports = build_of::<1>("achart-test-plugin-counter-next", &encoded!(LOGGERS));
+    for (module, unbuilt) in [(other_ports, vec![(node, 1)]), (logger_at::<1>(), vec![])] {
+        std::fs::write(&path, module).unwrap();
+        ask(&mut host, "plugins.reload", Some(plugin(LOGGER))).unwrap();
+        finish(&mut host, LOGGER);
+        assert_eq!(unbuilt_versions(&host), unbuilt);
+        assert_eq!(host.graph().connections(panel), []);
+        assert_eq!(host.unconnected(), [], "no save has the view wire");
+    }
+    let shown = host.graph_mut().connect_view(view.from, view.to);
+    assert_eq!(shown, Ok(()), "the app connects it again");
 }

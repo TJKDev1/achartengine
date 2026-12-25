@@ -337,6 +337,9 @@ isn't using just now would get all of them. So:
   that fits runs them again. A plugin of the app's removes such a node (ADR 0079).
 - **The app's calls don't reach a tool's plugin.** `begin_reload`, `watch_plugin_file` and
   `set_approval` refuse it, so a tool's plugin never gets the app's module, nor live orders.
+- **A tool's plugin runs no price feed** ([ADR 0107](0107-one-account-for-all-markets.md)). A feed's
+  settings and the account that its prices reach are the user's, so the host refuses the feed until
+  the app has loaded the plugin.
 - **A tool's shell has a saved state of its own,** which no workspace saves. The user's shell with
   that id finds its state as it left it. The palette's store of a tool's plugin goes with the
   plugin.

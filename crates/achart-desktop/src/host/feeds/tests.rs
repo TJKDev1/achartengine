@@ -1137,14 +1137,15 @@ fn each_reason_says_why_a_plugin_cant_run_a_feed() {
     let all = [
         FeedUnfit::NotOpen,
         FeedUnfit::NoPlugin,
+        FeedUnfit::DeveloperTool,
         FeedUnfit::NoSource,
         FeedUnfit::NeedsService("calendar".into()),
         FeedUnfit::Settings("too long".into()),
         FeedUnfit::NoSettings,
     ];
     let texts = all.map(|unfit| unfit.to_string());
-    assert!(texts[3].contains("calendar") && texts[4].contains("too long"));
-    assert!(texts[5].contains("which market"), "{}", texts[5]);
+    assert!(texts[4].contains("calendar") && texts[5].contains("too long"));
+    assert!(texts[6].contains("which market"), "{}", texts[6]);
     let different: std::collections::BTreeSet<_> = texts.iter().collect();
     assert_eq!(different.len(), texts.len());
 }

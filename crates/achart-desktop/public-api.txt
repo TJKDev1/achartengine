@@ -5123,6 +5123,7 @@ pub achart_desktop::Regranted::catalog: achart_desktop::CatalogRestart
 pub achart_desktop::Regranted::palette: achart_desktop::CatalogRestart
 pub achart_desktop::Regranted::removed: alloc::vec::Vec<achart_desktop::NotRestarted>
 pub achart_desktop::Regranted::restarted: alloc::vec::Vec<achart_core::graph::NodeId>
+pub achart_desktop::Regranted::unbuilt: alloc::vec::Vec<achart_desktop::NotRestarted>
 impl core::clone::Clone for achart_desktop::Regranted
 pub fn achart_desktop::Regranted::clone(&self) -> Self
 impl core::cmp::Eq for achart_desktop::Regranted
