@@ -544,6 +544,8 @@ const fn bar(open: f64, high: f64, low: f64, close: f64) -> Then {
 const QUIET: Then = bar(100.0, 101.0, 99.0, 100.0);
 /// A bar that falls to 94.
 const FALLS: Then = bar(100.0, 101.0, 94.0, 96.0);
+/// A bar that falls to 97, and so reaches a buy at 98.
+const REACHES_98: Then = bar(100.0, 101.0, 97.0, 100.0);
 /// A bar that rises to 106.
 const RISES: Then = bar(100.0, 106.0, 99.0, 104.0);
 
@@ -1983,6 +1985,7 @@ const CLOSES: &[Case] = &[
                 position: 5.0,
                 ..NOTHING
             },
+            // The target has no stop beside it, so it is cut first and is gone before the high.
             Step {
                 rows: &[Row::Place(0, closing_market(-3.0))],
                 then: RISES,
@@ -2751,7 +2754,7 @@ const AGES: &[Case] = &[
             ORDERED,
             SECOND_BUY,
             Step {
-                then: bar(100.0, 101.0, 97.0, 100.0),
+                then: REACHES_98,
                 fills: &[fill(ENTRY, 2.0, 98.0)],
                 resting: &[
                     stop_rests(STOP, -2.0, 95.0, 0),
@@ -2761,6 +2764,7 @@ const AGES: &[Case] = &[
                 position: 3.0,
                 ..NOTHING
             },
+            // `ENTRY` was ordered first and filled last, so its stop and its target are cut.
             Step {
                 rows: &[Row::Place(0, closing_market(-1.0))],
                 fills: &[fill(name(3, 0), -1.0, 100.0)],
@@ -2770,6 +2774,46 @@ const AGES: &[Case] = &[
                     stop_rests(SECOND_STOP, -1.0, 96.0, 1),
                 ],
                 position: 2.0,
+                ..NOTHING
+            },
+        ],
+    ),
+    case_at_close(
+        "a stop placed at a bar's close is newer than one that a fill in that bar made",
+        &[
+            Step {
+                rows: &[
+                    Row::Place(0, with_exits(resting_limit(1.0, 98.0), Some(95.0), None)),
+                    Row::Place(1, market(1.0)),
+                ],
+                fills: &[fill(name(0, 1), 1.0, 100.0)],
+                resting: &[plain_rests(ENTRY, 1.0, 98.0)],
+                position: 1.0,
+                ..NOTHING
+            },
+            Step {
+                then: REACHES_98,
+                fills: &[fill(ENTRY, 1.0, 98.0)],
+                resting: &[stop_rests(STOP, -1.0, 95.0, 0)],
+                position: 2.0,
+                ..NOTHING
+            },
+            Step {
+                rows: &[Row::Place(0, closing_stop(-1.0, 96.0))],
+                resting: &[
+                    stop_rests(STOP, -1.0, 95.0, 0),
+                    stop_rests(name(2, 0), -1.0, 96.0, 2),
+                ],
+                position: 2.0,
+                ..NOTHING
+            },
+            // The fill and the row have the same time, and the fill came first.
+            Step {
+                rows: &[Row::Place(0, closing_market(-1.0))],
+                fills: &[fill(name(3, 0), -1.0, 100.0)],
+                ended: &[(name(2, 0), NOTHING_FREE)],
+                resting: &[stop_rests(STOP, -1.0, 95.0, 0)],
+                position: 1.0,
                 ..NOTHING
             },
         ],
@@ -2903,6 +2947,8 @@ const AGES: &[Case] = &[
                 ],
                 ..HELD_FOUR
             },
+            // The target was made in step 2, after the limit order of step 1, so it is cut. While
+            // its stop rested, it counted as older.
             Step {
                 rows: &[Row::Cancel(name(2, 1)), Row::Place(0, closing_market(-1.0))],
                 fills: &[fill(name(3, 0), -1.0, 100.0)],
@@ -2918,7 +2964,8 @@ const AGES: &[Case] = &[
     ),
 ];
 
-/// A sale of 1 at a stop price that isn't marked as closing, and what it leaves of the 3 held.
+/// A sale of 1 at a stop price that isn't marked as closing. Where a position can go below zero, it
+/// claims nothing.
 const PLAIN_SALE: Row = Row::Place(
     1,
     Order {
@@ -2926,6 +2973,7 @@ const PLAIN_SALE: Row = Row::Place(
         ..closing_stop(-1.0, 96.0)
     },
 );
+/// How [`PLAIN_SALE`] rests. It isn't a stop, so it has no `of`.
 const PLAIN_SALE_RESTS: Resting = Resting {
     of: None,
     ..stop_rests(name(1, 1), -1.0, 96.0, 0)
@@ -2940,10 +2988,94 @@ const BOUGHT_THREE: Step = Step {
 /// A bar that opens below both stop prices, so that nothing but their turn decides.
 const OPENS_BELOW: Then = bar(94.0, 95.0, 93.0, 94.0);
 
+/// Two buys of 1 that rest, each with a stop. The price reaches the second one's limit first.
+const TWO_BUYS: &[Row] = &[
+    Row::Place(0, with_exits(resting_limit(1.0, 98.0), Some(95.0), None)),
+    Row::Place(1, with_exits(resting_limit(1.0, 99.0), Some(96.0), None)),
+];
+const TWO_BUYS_REST: Step = Step {
+    rows: TWO_BUYS,
+    then: bar(100.0, 101.0, 99.5, 100.0),
+    resting: &[
+        plain_rests(ENTRY, 1.0, 98.0),
+        plain_rests(name(0, 1), 1.0, 99.0),
+    ],
+    ..NOTHING
+};
+
 /// Whose turn it is within a bar, for orders that are neither targets nor closing orders that end
-/// at once: they trade as they came, whichever input they are from. The cases need a sale that
-/// claims nothing while it rests, which a spot market doesn't have.
+/// at once: they trade as they came, whichever input they are from.
+///
+/// On a spot market the turn only shows in which of two stops is the newer one. No case there has
+/// orders from both inputs, since none could show a wrong turn: resting sales never claim more than
+/// is held, so each sells its part whoever goes first, and an age only counts among the orders of
+/// one input. The cases with both inputs therefore need a sale that claims nothing while it rests.
 const TURNS: &[Case] = &[
+    case_for(
+        Scope::WholeBars,
+        "of two buys that fill in one bar, the one that came first fills first",
+        &[
+            TWO_BUYS_REST,
+            Step {
+                then: REACHES_98,
+                fills: &[fill(ENTRY, 1.0, 98.0), fill(name(0, 1), 1.0, 99.0)],
+                resting: &[
+                    stop_rests(STOP, -1.0, 95.0, 0),
+                    stop_rests(name(0, stop_id(1, 1)), -1.0, 96.0, 0),
+                ],
+                position: 2.0,
+                ..NOTHING
+            },
+            // The second buy filled last, so its stop is the newer one and goes.
+            Step {
+                rows: &[Row::Place(0, closing_market(-1.0))],
+                fills: &[fill(name(2, 0), -1.0, 100.0)],
+                ended: &[(name(0, stop_id(1, 1)), NOTHING_FREE)],
+                resting: &[stop_rests(STOP, -1.0, 95.0, 0)],
+                position: 1.0,
+                ..NOTHING
+            },
+        ],
+    ),
+    case_for(
+        Scope::WholeBars,
+        "a buy that takes the place of another fills after one that already waited",
+        &[
+            TWO_BUYS_REST,
+            Step {
+                rows: &[Row::Replace(
+                    ENTRY,
+                    with_exits(resting_limit(1.0, 98.0), Some(95.0), None),
+                )],
+                ended: &[(ENTRY, REPLACED)],
+                resting: &[
+                    plain_rests(name(0, 1), 1.0, 99.0),
+                    plain_rests(name(1, 0), 1.0, 98.0),
+                ],
+                then: bar(100.0, 101.0, 99.5, 100.0),
+                ..NOTHING
+            },
+            Step {
+                then: REACHES_98,
+                fills: &[fill(name(0, 1), 1.0, 99.0), fill(name(1, 0), 1.0, 98.0)],
+                resting: &[
+                    stop_rests(name(0, stop_id(1, 1)), -1.0, 96.0, 0),
+                    stop_rests(name(1, stop_id(0, 1)), -1.0, 95.0, 1),
+                ],
+                position: 2.0,
+                ..NOTHING
+            },
+            // The new order lost the turn of the old one, so its stop is the newer one and goes.
+            Step {
+                rows: &[Row::Place(0, closing_market(-1.0))],
+                fills: &[fill(name(3, 0), -1.0, 100.0)],
+                ended: &[(name(1, stop_id(0, 1)), NOTHING_FREE)],
+                resting: &[stop_rests(name(0, stop_id(1, 1)), -1.0, 96.0, 0)],
+                position: 1.0,
+                ..NOTHING
+            },
+        ],
+    ),
     case_for(
         Scope::ShortPositions,
         "a user's sale that came first trades before a strategy's stop",
@@ -2962,6 +3094,7 @@ const TURNS: &[Case] = &[
                 resting: &[PLAIN_SALE_RESTS, stop_rests(name(2, 2), -3.0, 95.0, 2)],
                 ..BOUGHT_THREE
             },
+            // If the stop went first, it would sell all 3.
             Step {
                 then: OPENS_BELOW,
                 fills: &[fill(name(2, 2), -2.0, 94.0), fill(name(1, 1), -1.0, 94.0)],
@@ -2981,6 +3114,7 @@ const TURNS: &[Case] = &[
                 resting: &[PLAIN_SALE_RESTS, stop_rests(name(1, 2), -3.0, 95.0, 1)],
                 ..BOUGHT_THREE
             },
+            // If the stop went first, it would sell all 3.
             Step {
                 then: OPENS_BELOW,
                 fills: &[fill(name(1, 1), -1.0, 94.0), fill(name(1, 2), -2.0, 94.0)],

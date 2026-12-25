@@ -140,8 +140,8 @@ pub(crate) fn cut_down(quantity: f64, size: f64) -> f64 {
 
 /// What resting closing orders share when they would close the same part of a position.
 ///
-/// It is the number of the first order on the claim, so a claim is as old as that order, whatever
-/// has replaced it since. The older of two orders goes first, so a later one is cut before it.
+/// It is the number of the first order on the claim, whatever has replaced that since. How old the
+/// claim is, [`Roots::since`] of its orders says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct ClaimId(pub(crate) usize);
 

@@ -87,9 +87,8 @@ quantity 0 and `remaining` 0; ADR 0042's rule that quantity 0 means a refusal no
 **The backtest broker.** At each bar it first takes in the rows dated before the bar, in row
 order: it places orders, applies cancels and refuses an order whose limit or stop isn't a
 number. A second order with the name of one taken in before is skipped, since its rows couldn't
-be told apart. Then each order it holds trades in the bar, in the order they came. Closing orders
-that end at once go before that, and targets after it
-([ADR 0105](0105-orders-placed-by-hand.md#whose-turn-it-is-within-a-bar)). A cancel decided at a
+be told apart. Then the orders it holds trade in the bar, in the steps of
+[ADR 0105](0105-orders-placed-by-hand.md#whose-turn-it-is-within-a-bar). A cancel decided at a
 bar's close reaches the broker before the next bar opens, so a cancelled order never trades in the
 bar after its cancel. Orders fill in full.
 
