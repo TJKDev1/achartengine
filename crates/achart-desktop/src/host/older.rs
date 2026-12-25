@@ -306,7 +306,7 @@ impl Host {
         while let Some(node) = waiting.pop() {
             for wire in self.graph.connections(node) {
                 let fed = wire.to.node;
-                if wire.from.node != node || wire.edge != Edge::Forward || !seen.insert(fed) {
+                if wire.from.node != node || wire.edge == Edge::Feedback || !seen.insert(fed) {
                     continue;
                 }
                 waiting.push(fed);

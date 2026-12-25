@@ -639,7 +639,8 @@ impl Host {
         Ok(resolve_for(schema, &layers, plugin))
     }
 
-    /// Where the wires and series bindings of `old` go when `new` takes its place.
+    /// Where the wires and series bindings of `old` go when `new` takes its place. A view wire goes
+    /// nowhere: the app connects it.
     fn moves(&self, old: NodeId, new: &dyn Node) -> Moves {
         let schemas = new.outputs();
         let ports = self
@@ -654,7 +655,7 @@ impl Host {
             .graph
             .connections(old)
             .into_iter()
-            .filter(|connection| connection.from.node == old)
+            .filter(|wire| wire.from.node == old && wire.edge.is_users())
             .collect();
         let series = self
             .graph
@@ -809,7 +810,7 @@ impl Moves {
                 .get(wire.from.port)
                 .map_or(&[][..], Vec::as_slice);
             let outputs = match wire.edge {
-                Edge::Forward => graph.outputs(node).unwrap_or_default(),
+                Edge::Forward | Edge::View => graph.outputs(node).unwrap_or_default(),
                 Edge::Feedback => &self.declared,
             };
             let inputs = graph.inputs(wire.to.node).unwrap_or_default();
@@ -817,6 +818,7 @@ impl Moves {
             let moved = choices.into_iter().any(|choice| match choice.edge {
                 Edge::Forward => graph.connect(choice.from, choice.to).is_ok(),
                 Edge::Feedback => graph.connect_feedback(choice.from, choice.to).is_ok(),
+                Edge::View => graph.connect_view(choice.from, choice.to).is_ok(),
             });
             if !moved {
                 dropped.push(wire);

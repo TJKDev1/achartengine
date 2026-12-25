@@ -16,15 +16,16 @@ use crate::description::NodeDescription;
 use crate::journal::HostEdit;
 use crate::layer::{LayerScope, SettingsLayer};
 use crate::schema::{Schema, SchemaMismatch};
+use alloc::borrow::ToOwned;
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::rc::Rc;
-use alloc::string::ToString;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
-/// A journaled source with a bar for each step it is woken in, whose closes are its number.
+/// A journaled source with a bar for each step it is woken in, whose closes are its number. With
+/// the number 0 it has none.
 #[derive(Debug)]
 struct Account {
     number: f64,
@@ -61,6 +62,9 @@ impl Node for Account {
         context: &mut Context<'_>,
         _: &[Input<'_>],
     ) -> Result<Vec<Vec<Change>>, NodeError> {
+        if self.number < 0.5 {
+            return Ok(vec![Vec::new()]);
+        }
         let row = bar(context.now(), self.number);
         let row = if self.has_close {
             row
@@ -115,17 +119,21 @@ struct Shown {
 
 type Log = Rc<RefCell<Vec<Shown>>>;
 
-/// Reads bars on three inputs that may be empty, and has no outputs.
+/// Reads bars on three inputs, and has no outputs.
 #[derive(Debug)]
-struct Panel(Log);
+struct Panel {
+    log: Log,
+    /// Whether it needs its input 0. The others may always be empty.
+    needs_first: bool,
+}
 
 impl Node for Panel {
     fn inputs(&self) -> Vec<Schema> {
         vec![bars_schema(); 3]
     }
 
-    fn input_is_optional(&self, _: usize) -> bool {
-        true
+    fn input_is_optional(&self, port: usize) -> bool {
+        port > 0 || !self.needs_first
     }
 
     fn outputs(&self) -> Vec<Schema> {
@@ -137,7 +145,11 @@ impl Node for Panel {
         context: &mut Context<'_>,
         inputs: &[Input<'_>],
     ) -> Result<Vec<Vec<Change>>, NodeError> {
-        self.0.borrow_mut().push(Shown {
+        let resets = |input: &Input<'_>| matches!(input.changes, [Change::Reset(_)]);
+        if context.starting_over() {
+            assert!(inputs.iter().all(resets), "a reset on every input");
+        }
+        self.log.borrow_mut().push(Shown {
             now: context.now().0,
             starting_over: context.starting_over(),
             closes: inputs
@@ -164,7 +176,10 @@ fn nodes(log: &Log) -> impl FnMut(&NodeDescription) -> Result<Box<dyn Node>, Nod
                 has_close: false,
             })),
             "pass" => Ok(Box::new(Pass)),
-            "panel" => Ok(Box::new(Panel(Rc::clone(&log)))),
+            kind @ ("panel" | "strict") => Ok(Box::new(Panel {
+                log: Rc::clone(&log),
+                needs_first: kind == "strict",
+            })),
             other => Err(NodeError {
                 message: format!("there is no {other} node"),
             }),
@@ -231,8 +246,10 @@ impl Desk {
         let last = log.last().expect("the panel ran");
         let closes = last.closes.get(port).expect("the panel has the port");
         let number = closes.first()?;
-        assert!(closes.iter().all(|close| close == number), "one account");
-        Some(if *number < 1.5 {
+        let is_first = |close: &f64| *close < 1.5;
+        let first = closes.iter().filter(|close| is_first(close)).count();
+        assert!(first == 0 || first == closes.len(), "one account");
+        Some(if is_first(number) {
             self.first
         } else {
             self.second
@@ -531,10 +548,10 @@ fn a_restart_and_its_undo_dont_follow_a_view_wire() {
     let mut desk = Desk::new();
     desk.show(desk.first);
     desk.step();
-    let mut built = Vec::new();
+    let mut kinds = Vec::new();
     let mut build = nodes(&desk.log);
     let mut counted = |description: &NodeDescription| {
-        built.push(description.kind.clone());
+        kinds.push(description.kind.clone());
         build(description)
     };
     desk.graph.restart(desk.first, &mut counted).unwrap();
@@ -542,7 +559,7 @@ fn a_restart_and_its_undo_dont_follow_a_view_wire() {
         .connect_view(desk.second.output(0), desk.panel.input(0))
         .unwrap();
     assert!(desk.graph.undo(&mut counted).unwrap().is_step());
-    assert_eq!(built, ["account"; 2], "the panel isn't built again");
+    assert_eq!(kinds, ["account"; 2], "the panel isn't kinds again");
     assert_eq!(desk.shown(0), Some(desk.second));
 }
 
@@ -751,7 +768,7 @@ fn connect_view_refuses_what_it_cant_feed() {
                 from: times.output(0),
                 to,
                 mismatch: SchemaMismatch::MissingColumn {
-                    column: "close".to_string(),
+                    column: "close".to_owned(),
                 },
             },
         ),
@@ -760,12 +777,70 @@ fn connect_view_refuses_what_it_cant_feed() {
         assert_eq!(desk.graph.connect_view(from, to), Err(error));
     }
     assert_eq!(desk.shown(0), Some(desk.first), "the old one stays");
+}
+
+#[test]
+fn nothing_of_the_old_account_stays_while_there_are_no_new_rows() {
+    type Change = fn(&mut Desk);
+    let move_on: Change = |desk| {
+        let mut build = nodes(&desk.log);
+        let silent = desk.graph.add_described(account(0), &mut build).unwrap();
+        desk.show(silent);
+    };
+    let disconnect: Change = |desk| {
+        let input = desk.panel.input(0);
+        assert!(desk.graph.disconnect_view(input).is_some());
+    };
+    let remove: Change = |desk| assert!(desk.graph.remove(desk.first));
+    let cases = [
+        ("an account without rows", move_on),
+        ("disconnect_view", disconnect),
+        ("the account removed", remove),
+    ];
+    for (case, change) in cases {
+        let mut desk = Desk::new();
+        desk.show(desk.first);
+        let third = desk.panel.input(2);
+        desk.graph
+            .connect_view(desk.second.output(0), third)
+            .unwrap();
+        assert_eq!(desk.shown(0), Some(desk.first));
+        change(&mut desk);
+        // No account has news, so only the change makes the panel run.
+        desk.graph.step(Timestamp(2)).unwrap();
+        let expected = Shown {
+            now: 2,
+            starting_over: true,
+            closes: vec![vec![], vec![], vec![2.0]],
+        };
+        assert_eq!(desk.log.borrow().last(), Some(&expected), "{case}");
+    }
+}
+
+#[test]
+fn a_required_input_takes_no_view_wire() {
+    let mut desk = Desk::new();
+    let mut build = nodes(&desk.log);
+    let strict = desk
+        .graph
+        .add_described(describe("strict"), &mut build)
+        .unwrap();
+    let input = strict.input(0);
+    let from = desk.first.output(0);
+    let refused = Err(ConnectError::ViewIntoRequired { input });
+    assert_eq!(desk.graph.connect_view(from, input), refused);
+    assert_eq!(desk.graph.connect_view(from, strict.input(1)), Ok(()));
+
+    // A panel whose new build needs the input loses the wire into it.
+    desk.show(desk.first);
+    desk.graph.connect_view(from, desk.panel.input(1)).unwrap();
+    desk.graph
+        .replace(desk.panel, describe("strict"), &mut build)
+        .unwrap();
+    assert_eq!(desk.wire(0), None);
     assert_eq!(
-        ConnectError::NotForViews {
-            input: pass.input(0)
-        }
-        .to_string(),
-        "input 0 of node 3 can't have a view wire: its node has outputs or a feedback edge into it"
+        desk.wire(1),
+        Some(Connection::view(from, desk.panel.input(1)))
     );
 }
 

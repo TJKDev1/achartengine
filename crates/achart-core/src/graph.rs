@@ -749,18 +749,20 @@ impl Graph {
     ///
     /// Otherwise it is like a [connection](Self::connect): the next update of `to`'s node is a
     /// reset on every input, `from`'s node runs first in each step, and the node reads `from`'s
-    /// data under its licence rules.
+    /// data under its licence rules. If `from` has no rows yet, the reset of `to` is empty, so
+    /// nothing of the old source is left on the screen.
     ///
     /// # Errors
     ///
     /// The checks run in this order, and the first failure is returned. The view wire that was
-    /// there stays then, so an app that must not show the old one calls
-    /// [`disconnect_view`](Self::disconnect_view).
+    /// there stays then. So an app calls [`disconnect_view`](Self::disconnect_view) if this fails,
+    /// or the panel goes on showing the old source.
     ///
     /// 1. either port doesn't exist,
     /// 2. `to` is already connected by the user ([`ConnectError::InputTaken`]),
     /// 3. `to`'s node has an output or a feedback edge into it ([`ConnectError::NotForViews`]),
-    /// 4. the output's schema doesn't satisfy the input's.
+    /// 4. `to` isn't [optional](Node::input_is_optional) ([`ConnectError::ViewIntoRequired`]),
+    /// 5. the output's schema doesn't satisfy the input's.
     pub fn connect_view(&mut self, from: OutputPort, to: InputPort) -> Result<(), ConnectError> {
         let connection = Connection::view(from, to);
         if wiring::is_wired(&self.ports, connection) {

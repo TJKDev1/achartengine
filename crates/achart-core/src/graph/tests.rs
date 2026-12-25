@@ -1326,6 +1326,20 @@ fn connect_error_messages() {
             "feeding output 0 of node 2 into input 0 of node 0 would make a cycle",
         ),
         (
+            ConnectError::NotForViews {
+                input: node.input(0),
+            },
+            "input 0 of node 2 can't have a view wire: its node has outputs or a feedback edge \
+             into it",
+        ),
+        (
+            ConnectError::ViewIntoRequired {
+                input: node.input(0),
+            },
+            "input 0 of node 2 can't have a view wire: it isn't optional, so its node would keep \
+             the rows it had while there are no new ones",
+        ),
+        (
             ConnectError::NoEmptyDataset {
                 from: node.output(0),
             },

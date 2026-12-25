@@ -567,6 +567,7 @@ fn edge_name(edge: Edge) -> &'static str {
     match edge {
         Edge::Forward => "forward",
         Edge::Feedback => "feedback",
+        Edge::View => "view",
     }
 }
 
@@ -727,8 +728,8 @@ mod tests {
             "levels"
         );
         assert_eq!(
-            [Edge::Forward, Edge::Feedback].map(edge_name),
-            ["forward", "feedback"],
+            [Edge::Forward, Edge::Feedback, Edge::View].map(edge_name),
+            ["forward", "feedback", "view"],
             "edges"
         );
         assert_eq!(

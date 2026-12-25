@@ -292,6 +292,9 @@ fn check(ports: &[Ports], connection: Connection) -> Result<(), ConnectError> {
     if edge == Edge::View && !takes_view_wires(ports, to.node) {
         return Err(ConnectError::NotForViews { input: to });
     }
+    if edge == Edge::View && empty_input(ports, to).is_none() {
+        return Err(ConnectError::ViewIntoRequired { input: to });
+    }
     produced
         .satisfies(required)
         .map_err(|mismatch| ConnectError::Mismatch { from, to, mismatch })?;

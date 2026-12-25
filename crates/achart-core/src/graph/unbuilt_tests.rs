@@ -114,13 +114,17 @@ impl Node for NeedsExtra {
     }
 }
 
-/// A consumer of `value`, with no outputs.
+/// A consumer of `value` that may go without it, with no outputs.
 #[derive(Debug)]
 struct Sink;
 
 impl Node for Sink {
     fn inputs(&self) -> Vec<Schema> {
         vec![value_schema(false)]
+    }
+
+    fn input_is_optional(&self, _: usize) -> bool {
+        true
     }
 
     fn outputs(&self) -> Vec<Schema> {

@@ -107,9 +107,7 @@ impl Graph {
                 if !self.fits(connection) {
                     wiring::disconnect(&mut self.ports, connection.to);
                     self.unplugged(connection.to);
-                    if connection.edge.is_users() {
-                        dropped.push(connection);
-                    }
+                    dropped.push(connection);
                 } else if self.reads_empty(connection)
                     && let Some(inbox) = self.inboxes.get_mut(connection.to.node.0)
                 {
@@ -117,6 +115,7 @@ impl Graph {
                 }
             }
         }
+        dropped.retain(|connection| connection.edge.is_users());
         self.dropped.extend(dropped.iter().copied());
         dropped
     }

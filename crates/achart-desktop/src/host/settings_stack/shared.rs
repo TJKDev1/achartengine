@@ -271,9 +271,10 @@ impl Host {
         }
     }
 
+    /// The user's wires into `node`. A copy gets no view wire: the app connects it.
     fn input_wires(&self, node: NodeId) -> impl Iterator<Item = Connection> + use<> {
         let wires = self.graph.connections(node).into_iter();
-        wires.filter(move |wire| wire.to.node == node)
+        wires.filter(move |wire| wire.to.node == node && wire.edge.is_users())
     }
 
     fn sources_into(&self, node: NodeId) -> impl Iterator<Item = NodeId> + use<> {
@@ -455,6 +456,7 @@ fn connect_all(graph: &mut Graph, mut wires: Vec<Connection>) -> Vec<Connection>
         wires.retain(|wire| match wire.edge {
             Edge::Forward => graph.connect(wire.from, wire.to).is_err(),
             Edge::Feedback => graph.connect_feedback(wire.from, wire.to).is_err(),
+            Edge::View => graph.connect_view(wire.from, wire.to).is_err(),
         });
     }
     wires

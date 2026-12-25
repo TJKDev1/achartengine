@@ -35,6 +35,13 @@ pub enum ConnectError {
         /// The input port of a node that has an output or a feedback edge into it.
         input: InputPort,
     },
+    /// A view wire only goes into an [optional](super::Node::input_is_optional) input. A node waits
+    /// while a required one has no rows, so a panel would go on showing the rows of the source
+    /// before, such as another account's.
+    ViewIntoRequired {
+        /// The input port, which isn't optional.
+        input: InputPort,
+    },
     /// The output doesn't produce what the input needs.
     Mismatch {
         /// The output port.
@@ -78,6 +85,11 @@ impl fmt::Display for ConnectError {
             Self::NotForViews { input } => write!(
                 f,
                 "{input} can't have a view wire: its node has outputs or a feedback edge into it"
+            ),
+            Self::ViewIntoRequired { input } => write!(
+                f,
+                "{input} can't have a view wire: it isn't optional, so its node would keep the rows \
+                 it had while there are no new ones"
             ),
             Self::Mismatch { from, to, mismatch } => {
                 write!(f, "can't feed {from} into {to}: the output {mismatch}")
