@@ -302,30 +302,46 @@ install in the window refuses an id that is linked, and the plugin manager lists
 the `Dev` mark and can remove them, so the user removes the linked one before installing the plugin
 in the window.
 
-**Whose an id is** (#1171). An id belongs to the app or to a tool, never to both in one run of the
-app. The host remembers each id that the app has loaded or begun to load since it started, also
-after an unload, and keeps with each module who loaded it. The logs, the settings and the stores of
-a plugin go by its id. If a tool could take over an id that the app isn't using just now, it would
-get all of them. So:
+**Whose an id is** (#1171). Once the app has begun to load an id, it is the app's for the rest of
+the run, also if the load failed or the app has unloaded the plugin since. A tool may use any other
+id, until the app takes it over: the app unloads the tool's plugin and then loads its own. The logs,
+the settings and the stores of a plugin go by its id, so a tool that could take over an id the app
+isn't using just now would get all of them. So:
 
 - **A tool can't load an id of the app's.** The error says to give the plugin another id, or to
-  uninstall the app's and start the app again. The app can take over an id of a tool's: it unloads
-  the tool's plugin, and then the id is the app's.
+  uninstall the app's and start the app again.
 - **An attempt gives no right.** A load that failed, or that the user refused, stays in
   `plugins.list` with its reason. If the id is the app's by then, it doesn't show there as a tool's.
-- **A node from before the tool's plugin ran is private.** The user may have set it for another
-  plugin with that id, in an earlier run. `graph.nodes` shows its free text as a length, and a node
-  with free text can't be recorded. A node counts as the tool's if it was added after the tool's
-  plugin first ran. The plugin itself still gets the settings of each node it runs, old ones too,
-  and could log them. Without that a developer couldn't open their own workspace again.
+- **A node is private unless the host saw the app add it while the tool's plugin ran.** So private
+  are the nodes that came with a workspace opened since, the developer's own too, and a copy of a
+  private one. An undo brings a node back as it was. `graph.nodes` shows the free text of a private
+  node as a length, and a node with free text can't be recorded.
+- **Whatever a tool's plugin gets as settings, the tool can read.** The plugin runs with them and
+  can log them, and a tool reads its plugin's log. That includes what the user typed for a plugin
+  with that id in an earlier run, if the app doesn't have that plugin any more: the settings of old
+  nodes in the workspace, and the user's saved defaults, with which a new node starts, and which
+  `graph.nodes` and a recording then show. Without the old nodes a developer couldn't open their own
+  workspace again. The user avoids it by keeping the channel closed, or by removing the old nodes
+  and defaults before a tool loads such a plugin. The length in `graph.nodes` only keeps a tool from
+  reading an old text by accident.
+- **A tool's build doesn't upgrade what the workspace had before.** A newer settings version changes
+  nodes, layers and undo steps for good. If the workspace had anything of the plugin as it was
+  opened, `plugins.load` leaves the older nodes unbuilt, as they are, and says how many, and
+  `plugins.reload` is refused. A workspace opened while a tool's plugin runs isn't upgraded to it
+  either. A developer who wants the upgrade sends `upgrade_nodes: true`. If the workspace had
+  nothing of the plugin, its nodes are the ones added since, and are upgraded without it.
 - **The app's calls don't reach a tool's plugin.** `begin_reload`, `watch_plugin_file` and
   `set_approval` refuse it, so a tool's plugin never gets the app's module, nor live orders.
+- **A tool's shell has a saved state of its own,** which no workspace saves. The user's shell with
+  that id finds its state as it left it. The palette's store of a tool's plugin goes with the
+  plugin.
 - **A tool's plugin has stores of its own,** in the dev folder. Nothing on disk says who wrote a
   store, so an id's store in the workspace may be from the app's plugin of an earlier run. Three
   things differ from a plugin that the app loaded. All workspaces share the one store for each
   plugin, so if two of them have nodes that use the same keys, the plugin has to tell them apart by
   itself. A copy of a workspace doesn't have the store. And the plugin starts with an empty one once
-  it is installed in the app.
+  it is installed in the app. The host checks that none of these folders is a link, as the channel
+  opens and at each load.
 
 A linked plugin may be granted at most `orders: paper`. The prompt offers live orders only for an
 install the user makes in the window, so a module the channel can replace never holds them. A reload
@@ -384,9 +400,9 @@ broker's orders still wait at ADR 0031's gate for the user. A shell's Run comman
 them.
 
 **What `graph.nodes` shows.** It lists a sensitive plugin's nodes without their settings, and
-replaces every text setting of every plugin the channel didn't link with its length, since a text
-field may hold a token, such as a webhook URL a user pasted. Numbers, booleans and choices show as
-they are.
+replaces every text setting of a private node, and of every plugin the channel didn't link, with its
+length, since a text field may hold a token, such as a webhook URL a user pasted. Numbers, booleans
+and choices show as they are.
 
 **Recordings.** `record.start` refuses a sensitive node. A recording keeps the results of the node's
 host calls (#262), but never the values its store reads return: each becomes a marker with the

@@ -373,7 +373,9 @@ impl Host {
             settings,
             settings_version: settings_version(loaded.schema.as_ref()),
         };
-        self.add_started(description, Some(Owner::Window(window)), Vec::new())
+        let node = self.add_started(description, Some(Owner::Window(window)), Vec::new())?;
+        self.note_fresh_node(node);
+        Ok(node)
     }
 
     /// Logs a View that takes longer than 16 ms, and stops one whose call runs for 2 s.

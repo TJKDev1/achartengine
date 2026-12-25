@@ -38,6 +38,8 @@ impl Host {
     /// plugin nodes it puts back with the host's factory. Nodes of a plugin that isn't loaded
     /// stay out of the graph in [`unbuilt_nodes`](Self::unbuilt_nodes) with their wires in
     /// [`unconnected`](Self::unconnected), kept as on [open](Self::open_workspace) (ADR 0074).
+    /// So do those that a developer tool's build can't run, such as ones of an older settings
+    /// version.
     /// Returns [`Walked::Nothing`] if there is nothing to undo, and otherwise the app edits to
     /// apply. A plan step that ran a plugin's toggle is taken back by running the toggle again on
     /// its nodes, and its app edit isn't among those returned (#512).
@@ -333,7 +335,7 @@ impl Host {
         // A preview was in the old graph.
         self.previewing = false;
         self.graphs_opened += 1;
-        self.note_graph_opened();
+        self.note_graph_opened(saved);
         self.older = OlderRows::default();
         self.drawings.charts.clear();
         // The old graph's nodes are gone, and a new node may have an old one's id.
@@ -454,8 +456,8 @@ pub(super) struct Linked {
     /// restarted, and an edit drops one it built but couldn't put in place, so the host can
     /// tell a link it still needs from one it doesn't without knowing what each edit did.
     pub(super) alive: Weak<()>,
-    /// Whether its plugin is a developer tool's, whose stores are apart from the app's.
-    pub(super) is_tools: bool,
+    /// The stores of its plugin if a developer tool loaded that, apart from the app's.
+    pub(super) dev_store: Option<Rc<RefCell<FileStorage>>>,
 }
 
 impl Linked {
@@ -586,6 +588,12 @@ impl NodeFactory for Factory<'_> {
 
     fn settings_version(&self, kind: &str) -> Option<u32> {
         let loaded = self.plugin(kind)?;
+        // The graph drops its whole undo history for a step of another version. A build that a
+        // developer tool loaded does that only as the candidate of an upgrade (ADR 0074). Without a
+        // version here, an undo keeps such a node unbuilt.
+        if loaded.dev_stores.is_some() && self.candidate.is_none() {
+            return None;
+        }
         Some(settings_version(loaded.schema.as_ref()))
     }
 }
@@ -656,7 +664,7 @@ impl Factory<'_> {
             panel,
             logs,
             alive: Rc::downgrade(&alive),
-            is_tools: loaded.tools.is_some(),
+            dev_store: loaded.dev_stores.as_ref().map(|dev| Rc::clone(&dev.nodes)),
         };
         let tracked = Tracked {
             node: built,
@@ -681,7 +689,8 @@ impl Factory<'_> {
     /// The services a node of `loaded` calls the host through, writing its log lines to `logs`.
     fn services(&self, loaded: &Loaded, logs: Logs) -> HostServices {
         let id = &loaded.manifest.id;
-        let stores = (loaded.tools.as_ref()).map_or(self.storage, |tools| &tools.nodes);
+        let dev = loaded.dev_stores.as_ref();
+        let stores = dev.map_or(self.storage, |dev| &dev.nodes);
         let storage: Rc<RefCell<dyn StorageBackend>> = Rc::<RefCell<FileStorage>>::clone(stores);
         let network: Rc<RefCell<dyn NetBackend>> = Rc::<RefCell<Network>>::clone(self.network);
         let services = HostServices::new(logs, Grants::new(&loaded.manifest, &loaded.approved))

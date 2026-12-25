@@ -37,7 +37,8 @@ impl Host {
         if self.drawings.plugins.contains_key(&manifest.id) {
             return Err(DesktopError::AlreadyLoaded(manifest.id));
         }
-        self.refuse_tools_plugin(&manifest.id)?;
+        self.refuse_dev_tools_plugin(&manifest.id)?;
+        self.whose.claim(&manifest.id);
         let module = self.runtime.load(wasm)?;
         let limits = Limits {
             fuel: FUEL_PER_REQUEST,
@@ -56,7 +57,6 @@ impl Host {
         let tool = PluginTool::new(instance, &id, FUEL_PER_REQUEST).with_stop_record(record);
         self.drawings.plugins.insert(id.clone(), (listing, tool));
         self.forget_removal_if_back(&id);
-        self.whose.claim(&id);
         Ok(id)
     }
 

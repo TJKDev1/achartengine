@@ -99,7 +99,8 @@ impl Host {
         if self.series_kinds.contains_key(&manifest.id) {
             return Err(DesktopError::AlreadyLoaded(manifest.id));
         }
-        self.refuse_tools_plugin(&manifest.id)?;
+        self.refuse_dev_tools_plugin(&manifest.id)?;
+        self.whose.claim(&manifest.id);
         let schema = read_settings_schema(wasm)?;
         let module = self.runtime.load(wasm)?;
         let id = manifest.id.clone();
@@ -117,7 +118,6 @@ impl Host {
         self.upgrade_loaded_series(&id);
         self.note_chart_type(&id);
         self.forget_removal_if_back(&id);
-        self.whose.claim(&id);
         Ok(id)
     }
 

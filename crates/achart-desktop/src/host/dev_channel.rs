@@ -118,7 +118,7 @@ impl Host {
         self.close_dev_channel();
         let (channel, inbox) = dev_channel::open(options, self.dev_wake.clone())?;
         self.logs.keep_history();
-        self.open_tool_stores(options.folder);
+        self.open_dev_stores(options.folder);
         self.dev = Some(DevState {
             inbox,
             folder: options.folder.to_owned(),
@@ -165,13 +165,14 @@ impl Host {
     /// does a plugin of the app's that isn't loaded now.
     fn is_linked(&self, dev: &DevState, id: &str) -> bool {
         let is_tools = self.loaded_by(id) == Some(LoadedBy::DeveloperTool);
-        !self.is_apps(id) && (is_tools || dev.linked.has(id))
+        !self.is_apps(id) && (is_tools || dev.linked.was_attempted(id))
     }
 
-    /// Whether a tool may read all of `node`, whose plugin is `id`. A node that was there before
-    /// the tool's plugin ran may have been set for the app's, so its texts stay private.
+    /// Whether a tool may read all of `node`, whose plugin is `id`: the host saw it being added
+    /// while a tool's plugin ran. Any other one may have the user's texts, such as one that came
+    /// with a workspace, also the developer's own, and a copy of another node.
     fn is_tools_node(&self, dev: &DevState, id: &str, node: NodeId) -> bool {
-        self.is_linked(dev, id) && self.is_since_tool(id, node)
+        self.is_linked(dev, id) && self.is_fresh_node(id, node)
     }
 
     /// Forgets the closed channel: frees its histories and unloads every plugin a tool loaded.
@@ -216,7 +217,10 @@ impl Host {
     /// Unloads the plugins that a tool left loaded as its channel closed, once nothing holds them
     /// any more. A step asks for it.
     pub(super) fn unload_left_by_tools(&mut self) {
-        let left = self.plugins.values().any(|loaded| loaded.tools.is_some());
+        let left = self
+            .plugins
+            .values()
+            .any(|loaded| loaded.dev_stores.is_some());
         if left && self.dev.is_none() {
             self.unload_tools_plugins();
         }

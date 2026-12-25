@@ -139,7 +139,7 @@ impl Host {
         if !self.is_reloadable(plugin) {
             return Err(DesktopError::UnknownPlugin(plugin.to_owned()));
         }
-        self.refuse_tools_plugin(plugin)?;
+        self.refuse_dev_tools_plugin(plugin)?;
         let wake = self.loads.wake().clone();
         self.loads.watches.start(plugin, path, approval, wake);
         Ok(())

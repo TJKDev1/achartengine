@@ -503,7 +503,9 @@ impl Host {
             settings: encoded(&resolved.settings)?,
             settings_version: schema.version,
         };
-        self.add_started(description, owner, copy)
+        let node = self.add_started(description, owner, copy)?;
+        self.note_fresh_node(node);
+        Ok(node)
     }
 
     /// Adds `series` with the settings its stack resolves to in place of its own, and returns
@@ -799,6 +801,9 @@ impl Host {
     /// the node are one undo step. The node gets no own layer: it reads the one its description
     /// gives until an edit reaches it and writes that layer, so a workspace that never edits a
     /// layer has none to save.
+    ///
+    /// It says nothing about where the settings come from: a caller that made them for this node
+    /// calls [`note_fresh_node`](Self::note_fresh_node).
     pub(super) fn add_started(
         &mut self,
         description: NodeDescription,

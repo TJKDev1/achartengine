@@ -81,7 +81,7 @@ impl Host {
         plugin: &str,
         approved: &[Permission],
     ) -> Result<Regranted, DesktopError> {
-        self.refuse_tools_plugin(plugin)?;
+        self.refuse_dev_tools_plugin(plugin)?;
         let loaded = self
             .plugins
             .get_mut(plugin)

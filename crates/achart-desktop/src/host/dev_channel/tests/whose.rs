@@ -1,11 +1,16 @@
-//! Whose an id is: the app's or a developer tool's, never both in one run of the app (ADR 0074).
+//! Whose an id is (ADR 0074). Once the app has begun to load one, it is the app's for the rest of
+//! the run. A tool may use any other, until the app takes it over.
 
 use std::path::{Path, PathBuf};
 
-use achart_abi::Settings;
-use achart_core::{NodeId, Timestamp};
+use achart_abi::settings_schema::{
+    self, StaticField, StaticGroup, StaticSettingsSchema, encode_static, static_len,
+};
+use achart_abi::{Settings, SettingsCodec as _};
+use achart_core::{NodeId, Owner, Timestamp, WindowId};
 use achart_dev_channel::{ErrorKind, Json};
 use achart_host::manifest::Permission;
+use achart_host::with_section;
 
 use super::plugins::{LOGGER, built, close, finish, load, logging_node, state_of, trader};
 use super::{add_logger, args, ask, get, items, number, opened, text};
@@ -204,6 +209,266 @@ fn a_node_from_before_the_tools_plugin_keeps_its_texts_private() {
     assert_eq!((url(&mut host, old), url(&mut host, new)), (hidden, shown));
 }
 
+/// The logger with a settings schema of the version `V`, which the module itself lacks.
+fn logger_at<const V: u32>() -> Vec<u8> {
+    const SCHEMA: StaticSettingsSchema = StaticSettingsSchema::new(&[StaticGroup::inputs(
+        "Inputs",
+        &[
+            StaticField::text("url", "URL", ""),
+            StaticField::f64("start", "Start", 100.0, 0.0..=1000.0, 1.0),
+            StaticField::f64("volatility", "Volatility", 0.1, 0.0..=1.0, 0.1),
+        ],
+    )]);
+    let schema = match V {
+        1 => encode_static::<{ static_len(&SCHEMA) }>(&SCHEMA).unwrap(),
+        _ => encode_static::<{ static_len(&SCHEMA) }>(&SCHEMA.with_version(2)).unwrap(),
+    };
+    let module = wasm("achart-test-plugin-logger");
+    with_section(&module, settings_schema::SECTION, &schema).unwrap()
+}
+
+#[test]
+fn a_copy_of_a_private_node_is_private_and_one_of_a_fresh_node_isnt() {
+    let (workspace, old) = workspace_at_version_1("dw-copy");
+    let (mut host, _channel) = opened("dw-copy");
+    host.open_workspace(&workspace).unwrap();
+    let path = built("dw-copy", "achart-test-plugin-logger");
+    std::fs::write(&path, logger_at::<1>()).unwrap();
+    link(&mut host, &path, LOGGER);
+    assert!(host.graph_mut().add_window(WindowId(1)));
+    let new = add_logger(&mut host, LOGGER);
+    for (node, is_private) in [(old, true), (new, false)] {
+        let copy = host.copy_node(node, Owner::Window(WindowId(1))).unwrap();
+        let shown = url(&mut host, copy);
+        assert_eq!(shown == args(r#"{"length":7}"#), is_private, "{shown:?}");
+        host.step(Timestamp(i64::try_from(copy.index()).unwrap()))
+            .unwrap();
+        assert_eq!(may_record(&mut host, copy), !is_private);
+    }
+}
+
+#[test]
+fn a_node_that_comes_back_by_an_undo_is_what_it_was() {
+    let (workspace, old) = workspace_with_a_logger("dw-undo");
+    let (mut host, _channel) = opened("dw-undo");
+    let path = built("dw-undo", "achart-test-plugin-logger");
+    host.open_workspace(&workspace).unwrap();
+    link(&mut host, &path, LOGGER);
+    let new = add_logger(&mut host, LOGGER);
+    let before = (url(&mut host, old), url(&mut host, new));
+    for node in [old, new] {
+        assert!(host.graph_mut().remove(node));
+        assert!(host.undo().unwrap().is_step(), "the removal is undone");
+    }
+    assert_eq!((url(&mut host, old), url(&mut host, new)), before);
+    assert_ne!(before.0, before.1);
+}
+
+#[test]
+fn a_node_is_private_again_once_the_app_has_the_id() {
+    let (mut host, _channel) = opened("dw-claimed");
+    let path = built("dw-claimed", "achart-test-plugin-logger");
+    link(&mut host, &path, LOGGER);
+    let node = add_logger(&mut host, LOGGER);
+    assert_eq!(url(&mut host, node), Json::Str("private".into()));
+    host.unload_plugin_keeping(LOGGER).unwrap();
+    host.load_plugin(&wasm("achart-test-plugin-logger"), &[])
+        .unwrap();
+    assert_eq!(url(&mut host, node), args(r#"{"length":7}"#));
+}
+
+/// One of the app's ways to load a plugin.
+type Load = fn(&mut Host, &[u8]) -> Result<(), DesktopError>;
+
+#[test]
+fn a_load_that_fails_makes_the_id_the_apps_too() {
+    use crate::host::loading::tests::broken_code;
+    let (mut host, _channel) = opened("dw-broken");
+    let loads: [(&str, Load); 3] = [
+        ("achart-test-plugin-logger", |host, wasm| {
+            host.load_plugin(wasm, &[]).map(drop)
+        }),
+        ("achart-test-plugin-histogram", |host, wasm| {
+            host.load_series_plugin(wasm).map(drop)
+        }),
+        ("achart-plugin-trendline", |host, wasm| {
+            host.load_tool_plugin(wasm).map(drop)
+        }),
+    ];
+    for (package, load_broken) in loads {
+        load_broken(&mut host, &broken_code(&wasm(package))).unwrap_err();
+        let path = built("dw-broken", package);
+        assert_eq!(refused(&mut host, &path), ErrorKind::Refused, "{package}");
+    }
+}
+
+/// A workspace that the app saved in an earlier run with its version 1 of the logger, and the node.
+fn workspace_at_version_1(name: &str) -> (PathBuf, NodeId) {
+    let workspace = empty_folder(&format!("{name}-workspace"));
+    let mut before = host(&empty_folder(&format!("{name}-before")));
+    before.load_plugin(&logger_at::<1>(), &[]).unwrap();
+    let node = add_logger(&mut before, LOGGER);
+    before.save_workspace(&workspace, &[]).unwrap();
+    (workspace, node)
+}
+
+/// Has the channel load the file at `path` with `upgrade_nodes`, and returns the answer.
+fn upgrade(host: &mut Host, path: &Path) -> Json {
+    let path = path.display().to_string();
+    let request = format!(r#"{{"path":{path:?},"upgrade_nodes":true}}"#);
+    ask(host, "plugins.load", Some(args(&request))).unwrap()
+}
+
+/// The nodes that nothing could build, with the settings versions they are at.
+fn unbuilt_versions(host: &Host) -> Vec<(NodeId, u32)> {
+    let kept = host.unbuilt_nodes().iter().map(|kept| &kept.node);
+    kept.map(|node| (node.id, node.description.settings_version))
+        .collect()
+}
+
+#[test]
+fn a_tools_newer_version_leaves_the_users_nodes_as_they_are() {
+    let (workspace, node) = workspace_at_version_1("dw-stay");
+    let (mut host, channel) = opened("dw-stay");
+    let path = built("dw-stay", "achart-test-plugin-logger");
+    std::fs::write(&path, logger_at::<2>()).unwrap();
+    host.open_workspace(&workspace).unwrap();
+    let answer = load(&mut host, &path).unwrap();
+    assert_eq!(number(get(&answer, "unbuilt_nodes")), 1);
+    finish(&mut host, LOGGER);
+    let [kept] = host.unbuilt_nodes() else {
+        panic!("{:?}", host.unbuilt_nodes());
+    };
+    assert_eq!(
+        (kept.node.id, kept.node.description.settings_version),
+        (node, 1)
+    );
+    assert!(kept.error.message.contains("version"), "{}", kept.error);
+    assert!(host.take_load_upgrades().is_empty());
+    let new = add_logger(&mut host, LOGGER);
+    assert!(host.node_link(new).is_some(), "the plugin runs new nodes");
+    assert!(host.graph_mut().remove(new));
+
+    // The user's own plugin starts on the node later, as if nothing had been.
+    close(&mut host, channel);
+    host.save_workspace(&workspace, &[]).unwrap();
+    let mut after = super::host(&empty_folder("dw-stay-after"));
+    after.load_plugin(&logger_at::<1>(), &[]).unwrap();
+    after.open_workspace(&workspace).unwrap();
+    let description = after.graph().description(node).unwrap();
+    assert_eq!(description.settings_version, 1);
+    let settings = Settings::decode(&description.settings).unwrap();
+    assert_eq!(settings.str("url"), Ok("private"));
+    assert!(after.node_link(node).is_some());
+}
+
+#[test]
+fn a_developer_can_ask_for_the_upgrade() {
+    let (workspace, node) = workspace_at_version_1("dw-ask");
+    let (mut host, _channel) = opened("dw-ask");
+    let path = built("dw-ask", "achart-test-plugin-logger");
+    std::fs::write(&path, logger_at::<2>()).unwrap();
+    host.open_workspace(&workspace).unwrap();
+    let answer = upgrade(&mut host, &path);
+    assert_eq!(number(get(&answer, "unbuilt_nodes")), 0);
+    finish(&mut host, LOGGER);
+    let description = host.graph().description(node).unwrap();
+    assert_eq!(description.settings_version, 2);
+    let request = args(r#"{"path":"/x.wasm","upgrade_nodes":1}"#);
+    let error = ask(&mut host, "plugins.load", Some(request)).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::BadRequest, "{error}");
+}
+
+#[test]
+fn a_workspace_opened_while_a_tools_newer_version_runs_stays_as_it_is() {
+    let (workspace, node) = workspace_at_version_1("dw-open-old");
+    let (mut host, _channel) = opened("dw-open-old");
+    let path = built("dw-open-old", "achart-test-plugin-logger");
+    std::fs::write(&path, logger_at::<2>()).unwrap();
+    link(&mut host, &path, LOGGER);
+    let opened = host.open_workspace(&workspace).unwrap();
+    assert!(opened.migrated_layers.is_empty() && opened.rewritten_nodes.is_empty());
+    assert_eq!(unbuilt_versions(&host), [(node, 1)]);
+    // To upgrade it, the developer loads the build again and says so.
+    ask(&mut host, "plugins.unload", Some(plugin(LOGGER))).unwrap();
+    assert_eq!(unbuilt_versions(&host), [(node, 1)]);
+    upgrade(&mut host, &path);
+    finish(&mut host, LOGGER);
+    assert_eq!(unbuilt_versions(&host), []);
+    let description = host.graph().description(node).unwrap();
+    assert_eq!(description.settings_version, 2);
+}
+
+#[test]
+fn the_undo_history_outlives_a_tools_newer_version() {
+    let workspace = empty_folder("dw-past-workspace");
+    let mut before = host(&empty_folder("dw-past-before"));
+    before.load_plugin(&logger_at::<1>(), &[]).unwrap();
+    let node = add_logger(&mut before, LOGGER);
+    assert!(before.graph_mut().remove(node));
+    before.save_workspace(&workspace, &[]).unwrap();
+    let (mut host, _channel) = opened("dw-past");
+    let path = built("dw-past", "achart-test-plugin-logger");
+    std::fs::write(&path, logger_at::<2>()).unwrap();
+    link(&mut host, &path, LOGGER);
+    let opened = host.open_workspace(&workspace).unwrap();
+    assert_eq!(opened.history_dropped, None);
+    assert!(host.undo().unwrap().is_step());
+    assert_eq!(unbuilt_versions(&host), [(node, 1)]);
+}
+
+#[test]
+fn a_reload_to_a_newer_version_is_refused_while_the_workspace_has_older_nodes() {
+    let (workspace, node) = workspace_at_version_1("dw-reload");
+    let (mut host, _channel) = opened("dw-reload");
+    let path = built("dw-reload", "achart-test-plugin-logger");
+    std::fs::write(&path, logger_at::<1>()).unwrap();
+    host.open_workspace(&workspace).unwrap();
+    link(&mut host, &path, LOGGER);
+    std::fs::write(&path, logger_at::<2>()).unwrap();
+    let error = ask(&mut host, "plugins.reload", Some(plugin(LOGGER))).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Refused);
+    for part in ["with 1 nodes", "for good", "upgrade_nodes: true"] {
+        assert!(error.message.contains(part), "{part}: {error}");
+    }
+    assert!(!host.is_compiling(LOGGER));
+    let version = |host: &Host| host.graph().description(node).unwrap().settings_version;
+    assert_eq!(version(&host), 1);
+    let request = args(&format!(r#"{{"plugin":{LOGGER:?},"upgrade_nodes":true}}"#));
+    ask(&mut host, "plugins.reload", Some(request)).unwrap();
+    finish(&mut host, LOGGER);
+    assert_eq!(version(&host), 2);
+}
+
+#[test]
+fn nodes_added_in_this_run_are_upgraded_without_asking() {
+    let (workspace, _) = workspace_at_version_1("dw-fresh");
+    let (mut host, _channel) = opened("dw-fresh");
+    let path = built("dw-fresh", "achart-test-plugin-logger");
+    std::fs::write(&path, logger_at::<1>()).unwrap();
+    link(&mut host, &path, LOGGER);
+    let node = add_logger(&mut host, LOGGER);
+    std::fs::write(&path, logger_at::<2>()).unwrap();
+    // A workspace that opens while the build compiles has older nodes.
+    ask(&mut host, "plugins.reload", Some(plugin(LOGGER))).unwrap();
+    host.open_workspace(&workspace).unwrap();
+    finish(&mut host, LOGGER);
+    let versions = |host: &Host| -> Vec<u32> {
+        let nodes = host.graph().descriptions();
+        nodes.map(|(_, node)| node.settings_version).collect()
+    };
+    assert_eq!(versions(&host), [1], "the old build runs on");
+
+    let (mut host, _channel) = opened("dw-fresh-2");
+    std::fs::write(&path, logger_at::<1>()).unwrap();
+    link(&mut host, &path, LOGGER);
+    assert_eq!(add_logger(&mut host, LOGGER), node);
+    std::fs::write(&path, logger_at::<2>()).unwrap();
+    ask(&mut host, "plugins.reload", Some(plugin(LOGGER))).unwrap();
+    finish(&mut host, LOGGER);
+    assert_eq!(versions(&host), [2]);
+}
+
 #[test]
 fn a_node_without_free_text_can_be_recorded_whenever_it_was_added() {
     let workspace = empty_folder("dw-plain-workspace");
@@ -310,6 +575,31 @@ fn a_plugin_that_cant_go_as_the_channel_closes_goes_later() {
     host.stop_shell();
     host.step(Timestamp(3)).unwrap();
     assert!(host.manifest(SHELL).is_none());
+}
+
+#[test]
+fn a_plugin_that_the_apps_needs_or_a_repair_holds_goes_later() {
+    let (mut host, channel) = opened("dw-needed");
+    let greeter = built("dw-needed", "achart-test-plugin-greeter");
+    link(&mut host, &greeter, "test.greeter");
+    let visitor = wasm("achart-test-plugin-visitor");
+    let asked = achart_host::read_manifest(&visitor).unwrap().permissions;
+    host.load_plugin(&visitor, &asked).unwrap();
+    close(&mut host, channel);
+    host.step(Timestamp(1)).unwrap();
+    let runs = |host: &Host| host.manifest("test.greeter").is_some();
+    assert!(runs(&host), "the visitor needs it");
+    host.unload_plugin("test.visitor").unwrap();
+    // A repair begins on a workspace that was just opened.
+    let workspace = empty_folder("dw-needed-workspace");
+    host.save_workspace(&workspace, &[]).unwrap();
+    host.open_workspace(&workspace).unwrap();
+    host.graph_mut().begin_repair().unwrap();
+    host.step(Timestamp(2)).unwrap();
+    assert!(runs(&host), "a repair is open");
+    let _repaired = host.graph_mut().end_repair();
+    host.step(Timestamp(3)).unwrap();
+    assert!(!runs(&host));
 }
 
 #[test]
@@ -437,6 +727,117 @@ fn two_processes_with_one_dev_folder_share_a_name_as_with_a_workspace() {
     host.step(Timestamp(100)).unwrap();
     let claimed = crate::storage::tests::lock_claim(&mut other, ACCOUNT, "main");
     assert!(claimed.is_some(), "it is gone");
+}
+
+#[test]
+fn each_dev_folder_answers_the_claims_of_its_own_nodes() {
+    let (mut host, channel) = opened("dw-folders");
+    let shell = built("dw-folders", "achart-test-plugin-shell");
+    let account = built("dw-folders-2", "achart-test-plugin-account");
+    link(&mut host, &shell, SHELL);
+    link(&mut host, &account, ACCOUNT);
+    let first = add_account(&mut host);
+    run(&mut host, &[first]);
+    // The palette's preview holds the plugins as the channel closes.
+    host.previewing = true;
+    let first_folder = channel.folder().to_owned();
+    close(&mut host, channel);
+    let other = empty_folder("dw-folders-other");
+    std::fs::create_dir_all(&other).unwrap();
+    let channel = reopen(&mut host, &other.join("dev"));
+    run(&mut host, &[first]);
+    assert!(balance(&host, first) > 3, "it holds its name still");
+    let second = add_account(&mut host);
+    run(&mut host, &[second]);
+    assert_eq!(balance(&host, second), 0, "its plugin's store is the first");
+    assert!(
+        first_folder
+            .join("stores")
+            .join(ACCOUNT)
+            .join("store")
+            .is_file()
+    );
+    assert!(!channel.folder().join("stores").join(ACCOUNT).exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_in_the_dev_folder_leads_to_no_store() {
+    use std::os::unix::fs::symlink;
+    let folder = empty_folder("dw-links");
+    let apps = folder.join("apps");
+    std::fs::create_dir_all(&apps).unwrap();
+    for name in ["stores", "catalogs"] {
+        let (mut host, channel) = opened("dw-links-each");
+        let path = built("dw-links", "achart-test-plugin-logger");
+        let dev = channel.folder().to_owned();
+        symlink(&apps, dev.join(name).join(LOGGER)).unwrap();
+        let error = load(&mut host, &path).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Refused, "{name}: {error}");
+        close(&mut host, channel);
+        std::fs::remove_file(dev.join(name).join(LOGGER)).unwrap();
+        std::fs::remove_dir(dev.join(name)).unwrap();
+        symlink(&apps, dev.join(name)).unwrap();
+        let opened = host.open_dev_channel(&dev, None, "Test 1.0");
+        assert!(opened.is_err(), "{name}");
+    }
+}
+
+#[test]
+fn a_tools_shell_has_a_saved_state_of_its_own() {
+    let (mut host, channel) = opened("dw-shell");
+    let folder = channel.folder().to_owned();
+    host.set_shell_state(SHELL, Some(vec![1, 2, 3]));
+    let shell = built("dw-shell", "achart-test-plugin-shell");
+    link(&mut host, &shell, SHELL);
+    assert_eq!(host.shell_state(SHELL), None, "the user's isn't the tool's");
+    let theme = achart_draw::theme::Theme::default();
+    host.start_shell(SHELL, None, &theme, None).unwrap();
+    assert!(host.save_shell_state());
+    let saved = host.shell_state(SHELL).unwrap().to_vec();
+    assert_eq!(host.shell_states()[SHELL], [1, 2, 3], "what a save keeps");
+    host.stop_shell();
+    close(&mut host, channel);
+    assert_eq!(host.shell_state(SHELL), Some(&[1, 2, 3][..]));
+    let _channel = reopen(&mut host, &folder);
+    link(&mut host, &shell, SHELL);
+    assert_eq!(host.shell_state(SHELL), Some(&saved[..]));
+}
+
+#[test]
+fn the_palettes_store_goes_with_a_tools_plugin() {
+    const PALETTE: &str = "test.palette";
+    let (mut host, _channel) = opened("dw-palette");
+    let path = built("dw-palette", "achart-test-plugin-palette");
+    link(&mut host, &path, PALETTE);
+    let yours = YourDefaults {
+        version: 1,
+        values: &Settings::new().with("mode", "local"),
+        variants: &[],
+    };
+    host.open_palette_provider(PALETTE, yours).unwrap();
+    let keys = |host: &Host| host.palette_storage.borrow().backend().keys(PALETTE).len();
+    assert!(keys(&host) > 0);
+    ask(&mut host, "plugins.unload", Some(plugin(PALETTE))).unwrap();
+    assert_eq!(keys(&host), 0);
+}
+
+#[test]
+fn a_tools_quotes_share_the_store_of_its_catalogs() {
+    const QUOTES: &str = "test.quotes";
+    let (mut host, channel) = opened("dw-quotes");
+    let path = built("dw-quotes", "achart-test-plugin-quotes");
+    link(&mut host, &path, QUOTES);
+    let entry = crate::EntryRef {
+        plugin: QUOTES,
+        id: "BTC",
+    };
+    host.set_quoted_entries([entry]);
+    host.step(Timestamp(1)).unwrap();
+    let store = |folder: PathBuf| folder.join(QUOTES).join("store");
+    assert!(store(channel.folder().join("catalogs")).is_file());
+    let apps = host.catalog_storage.borrow().folder().to_owned();
+    assert!(!store(apps).exists());
 }
 
 #[test]

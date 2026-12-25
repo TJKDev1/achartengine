@@ -1462,6 +1462,8 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::QuotesStatus
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::QuotesStatus
 pub enum achart_desktop::ReloadRefused
 pub achart_desktop::ReloadRefused::NewlyAsked(alloc::vec::Vec<achart_abi::manifest::Permission>)
+pub achart_desktop::ReloadRefused::OldSettings
+pub achart_desktop::ReloadRefused::OldSettings::nodes: usize
 pub achart_desktop::ReloadRefused::OpenInstances
 pub achart_desktop::ReloadRefused::OtherPlugin(alloc::string::String)
 pub achart_desktop::ReloadRefused::OtherRole

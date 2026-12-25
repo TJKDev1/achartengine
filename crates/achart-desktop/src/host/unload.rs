@@ -4,10 +4,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::{error, fmt};
 
 use achart_core::{ChartId, NodeError, NodeId, Series, SeriesId, Unbuilt, Unconnected};
-use achart_host::Dependent;
+use achart_host::{Dependent, StorageBackend as _};
 
 use super::Host;
 use super::series::SeriesKind;
+use super::whose::LoadedBy;
 
 /// What [`Host::unload_plugin`] took down with the plugin.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -382,6 +383,10 @@ impl Host {
         self.remember_workspace_losses(id);
         self.links.keep(Vec::new());
         if has_plugin {
+            if self.loaded_by(id) == Some(LoadedBy::DeveloperTool) {
+                // The app's palette provider with this id mustn't find what the tool's kept.
+                let _cleared = self.palette_storage.borrow_mut().clear(id);
+            }
             self.catalogs.remove(id);
             self.palettes.remove(id);
             self.stop_quotes(id);

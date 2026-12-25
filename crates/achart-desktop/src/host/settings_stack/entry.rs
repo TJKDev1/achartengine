@@ -598,6 +598,7 @@ impl Host {
             Ok(opened)
         })?;
         self.links.keep(vec![(opened.node, linked)]);
+        self.note_fresh_node(opened.node);
         Ok(opened)
     }
 

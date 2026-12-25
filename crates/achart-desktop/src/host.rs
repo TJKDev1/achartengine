@@ -59,6 +59,7 @@ use crate::trust::TrustMark;
 use crate::window::{monotonic_clock, wall_clock_nanos};
 use crate::workspace::{LeftOut, WorkspaceFile};
 use crate::{DesktopError, Preferences, PreferencesError};
+use loading::DevLoad;
 pub use older::MAX_LOADED_ROWS;
 pub(crate) use older::Shown;
 #[cfg(test)]
@@ -75,7 +76,7 @@ pub use settings_stack::{
     PluginForm, PreferencesUndoError, StackError, Subject, TargetScope, TimeframeOutcome, Variant,
     YourDefaults,
 };
-use whose::{ToolStores, Whose};
+use whose::{DevStores, Whose};
 
 /// The fuel each request to a plugin gets: its budget of WebAssembly instructions. It is ten
 /// times what the first-plugin guide gives, because a plugin that recomputes its whole output on
@@ -299,7 +300,7 @@ impl ReadPlugin {
         self,
         module: <WasmtimeRuntime as Runtime>::Module,
         approved: Vec<Permission>,
-        tools: Option<ToolStores>,
+        dev_stores: Option<DevStores>,
     ) -> Loaded {
         Loaded {
             module,
@@ -309,7 +310,7 @@ impl ReadPlugin {
             services: self.services,
             commands: self.commands,
             approved,
-            tools,
+            dev_stores,
             digest: self.digest,
         }
     }
@@ -329,7 +330,7 @@ struct Loaded {
     approved: Vec<Permission>,
     /// The stores it uses if a developer tool loaded it, or `None` for a plugin of the app's. A
     /// reload keeps them (ADR 0074).
-    tools: Option<ToolStores>,
+    dev_stores: Option<DevStores>,
     /// The digest of its module, which clears its palette store when the module changes.
     digest: ModuleDigest,
 }
@@ -520,10 +521,10 @@ impl Host {
     ) -> Result<String, DesktopError> {
         let read = ReadPlugin::from_wasm(wasm)?;
         self.refuse_taken_id(&read.manifest.id)?;
+        // Also if it doesn't compile: the id is the user's plugin's.
+        self.whose.claim(&read.manifest.id);
         let module = self.runtime.load(wasm)?;
-        let id = self.install_new_plugin(read, module, approved.to_vec(), None);
-        self.whose.claim(&id);
-        Ok(id)
+        Ok(self.install_new_plugin(read, module, approved.to_vec(), None))
     }
 
     /// Refuses a load of plugin `id` while one is loaded or compiling under that id.
@@ -539,25 +540,33 @@ impl Host {
 
     /// Installs a plugin that wasn't loaded, first migrating what the workspace kept from
     /// another settings version of it. If the migration fails, the plugin loads for new nodes.
+    ///
+    /// A migration changes the nodes for good, so for a developer tool, `dev`, it needs the
+    /// developer's word if the workspace had something of the plugin before. Without it the nodes
+    /// stay unbuilt as they are.
     fn install_new_plugin(
         &mut self,
         read: ReadPlugin,
         module: <WasmtimeRuntime as Runtime>::Module,
         approved: Vec<Permission>,
-        tools: Option<ToolStores>,
+        dev: Option<DevLoad>,
     ) -> String {
         let id = read.manifest.id.clone();
-        if tools.is_some() {
-            self.note_tools_load(&id);
-        }
+        let may_upgrade = if let Some(dev) = &dev {
+            self.may_upgrade_for_tool(&id, dev.upgrade_nodes)
+        } else {
+            self.whose.claim(&id);
+            true
+        };
+        let dev_stores = dev.map(|dev| dev.stores);
         let outdated = read
             .schema
             .as_ref()
             .is_some_and(|schema| self.nodes_need_upgrade(&id, schema));
-        if !outdated {
-            return self.install_plugin(read, module, approved, tools);
+        if !outdated || !may_upgrade {
+            return self.install_plugin(read, module, approved, dev_stores);
         }
-        let candidate = read.compiled(module, approved, tools);
+        let candidate = read.compiled(module, approved, dev_stores);
         let result = self.upgrade_nodes(candidate.clone());
         let installed = result.is_ok();
         self.load_upgrades.push(LoadUpgrade {
@@ -577,9 +586,9 @@ impl Host {
         read: ReadPlugin,
         module: <WasmtimeRuntime as Runtime>::Module,
         approved: Vec<Permission>,
-        tools: Option<ToolStores>,
+        dev_stores: Option<DevStores>,
     ) -> String {
-        self.install_compiled(read.compiled(module, approved, tools))
+        self.install_compiled(read.compiled(module, approved, dev_stores))
     }
 
     fn install_compiled(&mut self, candidate: Loaded) -> String {
@@ -612,6 +621,10 @@ impl Host {
     /// the workspace's first node of it, the workspace copies `your_defaults` in the same undo
     /// step, so the nodes added after it and the edits that reach it resolve over the copy.
     ///
+    /// The host can't tell where `settings` come from. If a developer tool loaded the plugin, it
+    /// can read them ([`open_dev_channel`](Self::open_dev_channel)), so an app that copies a node
+    /// of the user's by itself hands it their texts.
+    ///
     /// # Errors
     ///
     /// [`DesktopError::UnknownPlugin`] if no plugin with that id is loaded,
@@ -638,7 +651,9 @@ impl Host {
             Some(_) => self.defaults_copy(plugin, your_defaults)?,
             None => Vec::new(),
         };
-        self.add_started(description, None, copy)
+        let node = self.add_started(description, None, copy)?;
+        self.note_fresh_node(node);
+        Ok(node)
     }
 
     /// Passes on the responses and stream events the network received since the last step,

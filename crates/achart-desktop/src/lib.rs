@@ -283,7 +283,9 @@ impl fmt::Display for DesktopError {
             Self::AlreadyLoaded(id) => write!(f, "`{id}` is loaded already"),
             Self::Compiling(id) => write!(f, "`{id}` is still compiling"),
             Self::UnknownPlugin(id) => write!(f, "no plugin `{id}` is loaded"),
-            Self::DeveloperTools(id) => write!(f, "a developer tool loaded `{id}`"),
+            Self::DeveloperTools(id) => {
+                write!(f, "a developer tool loaded `{id}`; unload it first")
+            }
             Self::Reload(refused) => write!(f, "can't reload the plugin: {refused}"),
             Self::Migration(error) => write!(f, "cannot migrate plugin nodes: {error}"),
             Self::Step(errors) => {
