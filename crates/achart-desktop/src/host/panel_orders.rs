@@ -315,8 +315,8 @@ impl Host {
     ///
     /// use achart_core::NodeId;
     /// use achart_desktop::{
-    ///     BrokerChoice, Host, PanelAnchor, PanelOrder, PanelOrderOutcome, PressMark, StopKept,
-    ///     StopQuestion, Windows,
+    ///     BrokerChoice, Host, OrderRequest, PanelAnchor, PanelOrder, PanelOrderOutcome, PressMark,
+    ///     StopKept, StopQuestion, Windows,
     /// };
     ///
     /// struct Trading {
@@ -381,7 +381,12 @@ impl Host {
     ///     fn delivered(&mut self, host: &mut Host, windows: &Windows, now: Duration) {
     ///         for order in host.carry_out_panel_orders() {
     ///             match order.outcome {
-    ///                 PanelOrderOutcome::Requested(_) => show("The panel orders"),
+    ///                 PanelOrderOutcome::Requested(_) => show(match order.request {
+    ///                     OrderRequest::Place(_) => "The panel places an order",
+    ///                     OrderRequest::Replace { .. } => "The panel changes an order",
+    ///                     OrderRequest::Cancel(_) => "The panel cancels an order",
+    ///                     OrderRequest::Close => "The panel closes the position",
+    ///                 }),
     ///                 PanelOrderOutcome::NotSent(why) => show(&why.to_string()),
     ///                 PanelOrderOutcome::AsksAboutStop(_) => self.later.push(order),
     ///             }
