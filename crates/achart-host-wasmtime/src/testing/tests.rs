@@ -9,13 +9,18 @@ use achart_indicators::Sma;
 
 use achart_host::manifest::{self, Manifest, Role, StaticManifest};
 use achart_host::{
-    Grants, HostServices, Limits, LogAuthor, LogLevel, LogLine, Runtime as _, read_manifest,
+    Grants, HostServices, Limits, LogAuthor, LogLevel, LogLine, OrderRefusal, Runtime as _,
+    read_manifest,
 };
+use achart_sdk::draw::Point;
+use achart_sdk::draw::input::{Button, Input, Modifiers, PointerAction, PointerEvent};
+use achart_sdk::host::order::{NewOrder, OrderName, OrderNews, OrderRequest};
 
+use crate::testing::panel::{Event, View};
 use crate::testing::{
-    Logs, START_FUEL, TEST_STORAGE_QUOTA, TestHost, cached_runtime, compare, node_without_manifest,
-    plugin_node, plugin_node_in, plugin_panel_in, plugin_series, plugin_shell_in, plugin_tool,
-    start_limits, with_section, workspace_dir,
+    Logs, START_FUEL, TEST_STORAGE_QUOTA, TestHost, TestPanel, cached_runtime, compare,
+    node_without_manifest, plugin_node, plugin_node_in, plugin_panel_in, plugin_series,
+    plugin_shell_in, plugin_tool, start_limits, with_section, workspace_dir,
 };
 
 #[test]
@@ -113,13 +118,95 @@ fn a_panel_in_a_test_host_is_the_plugin() {
     )
     .unwrap();
     assert_eq!(panel.node.outputs().len(), 1, "the clicks");
-    let view = crate::testing::panel::View {
+    let view = View {
         width: 100.0,
         height: 40.0,
         step: 1,
         focused: true,
     };
     assert_eq!(panel.panel.view(view).unwrap().title, "Clicks");
+}
+
+/// The ticket test plugin in `host`, connected to a broker. It requests one order in each Input.
+fn ticket_in(host: &TestHost) -> TestPanel {
+    let wasm = crate::build_plugin!("achart-test-plugin-ticket").unwrap();
+    let settings = achart_abi::Settings::new().with("tries", 1_i64);
+    let settings = settings.encode().unwrap();
+    // Building its Views and Inputs takes more than an SMA over a few bars.
+    let fuel = 100 * FUEL;
+    let ticket =
+        plugin_panel_in(host, &wasm, &settings, fuel, std::rc::Rc::new(NoMeasure)).unwrap();
+    assert!(ticket.panel.connect_orders(1), "it had no broker");
+    ticket
+}
+
+/// Presses the panel once, and says that the user meant it.
+fn press(ticket: &mut TestPanel) {
+    let press = PointerEvent {
+        action: PointerAction::Pressed(Button::Primary),
+        point: Point::new(20.0, 10.0),
+        modifiers: Modifiers::NONE,
+    };
+    ticket.panel.let_next_input_order();
+    let handled = ticket.panel.input(Event::Input(Input::Pointer(press)));
+    assert!(handled.unwrap().used);
+}
+
+/// What the plugin has heard of its orders, which is its title.
+fn heard(ticket: &mut TestPanel) -> String {
+    let view = View {
+        width: 100.0,
+        height: 40.0,
+        step: 1,
+        focused: true,
+    };
+    ticket.panel.view(view).unwrap().title
+}
+
+#[test]
+fn a_panel_in_a_test_host_requests_an_order_and_hears_of_it() {
+    let mut ticket = ticket_in(&TestHost::default());
+    press(&mut ticket);
+    assert_eq!(ticket.panel.take_refused_orders(), None);
+    let [order] = <[_; 1]>::try_from(ticket.panel.take_orders()).unwrap();
+    assert_eq!(order.request, OrderRequest::Place(NewOrder::market(1.0)));
+    assert_eq!(order.connection, 1);
+    assert_eq!(heard(&mut ticket), "taken");
+
+    let name = OrderName {
+        strategy: false,
+        time: Timestamp(5),
+        id: 0,
+    };
+    let mut rng = Rng::new(1);
+    let mut hears = |news| {
+        order.reply.tell(news);
+        assert!(ticket.link.has_results(), "the news waits for the node");
+        let mut context = Context::new(Timestamp(5), &mut rng, false);
+        ticket.node.update(&mut context, &[]).unwrap();
+        heard(&mut ticket)
+    };
+    assert_eq!(hears(OrderNews::Sent(name)), "taken; sent");
+    assert_eq!(hears(OrderNews::Answered(name)), "taken; sent; answered");
+}
+
+#[test]
+fn a_panel_the_user_refused_orders_requests_none_in_a_test_host() {
+    let mut ticket = ticket_in(&TestHost {
+        approved: Some(Vec::new()),
+        ..TestHost::default()
+    });
+    press(&mut ticket);
+    assert!(ticket.panel.take_orders().is_empty());
+    let refused = ticket.panel.take_refused_orders().unwrap();
+    assert_eq!(
+        (refused.times, refused.latest),
+        (1, OrderRefusal::NoPermission)
+    );
+    assert_eq!(
+        heard(&mut ticket),
+        "the plugin wasn't granted the orders permission"
+    );
 }
 
 #[test]
