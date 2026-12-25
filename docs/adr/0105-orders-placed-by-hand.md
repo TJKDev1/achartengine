@@ -67,10 +67,14 @@ This page and [ADR 0106](0106-live-orders-are-the-hosts.md) use these words in o
   or not its `closes` column is set.
 - A **resting order** is with the broker or the exchange and can still fill.
 - An **ended order** has filled, expired, or been cancelled or refused.
+- An order **ends at once** if it has no `until`, or neither a limit nor a stop price. It fills or
+  ends the first time it can trade, though it may wait for a bar that has a price.
 - A **stop** is a closing order with a stop price, whoever placed it. It stays one after the price
   has reached it, for as long as it rests. An opening order can have a stop price too, and isn't a
   stop.
-- A **target** is a closing limit order that the broker makes for an order's `take_profit`.
+- A **target** is a closing limit order that the broker makes for an order's `take_profit`, or a
+  limit order that took the place of a target directly. One that was a stop in between isn't a
+  target any more.
 - A **closing price** is the `close` of a bar, which changes while the bar forms.
 
 What kind an order is follows from the market and its side. On a spot market a buy with `closes` set
@@ -535,14 +539,38 @@ screen. That is how a position that has a stop gets a target later: the user rep
 one that has it. A position that has only a target gets a stop the same way: the user replaces the
 target with a stop that has a `take_profit`. The user can move either, or cancel it.
 
+### Whose turn it is within a bar
+
+One order's fill can end or cut another, so the order in which they trade counts. A broker that fills
+by whole bars takes them in these steps:
+
+1. closing orders by hand that [end at once](#terms);
+2. a strategy's closing orders that end at once;
+3. all others, whichever input they are from;
+4. targets.
+
+Closing orders that end at once come first since they set aside what rests, so what rests may only
+count on what they leave. Where a position can go below zero, a sale without `closes` isn't a
+[closing order](#terms) and trades in step 3, also if it only makes the position smaller.
+
+[Targets](#terms) come last, so that the stop fills if one bar reaches both. A closing limit order
+that was placed by itself is one of step 3.
+
+Within each step, orders trade as the broker took them in: by the time of the row, then the
+strategy's first, then in the order of the rows. The strategy's come first so that a user can cancel
+a strategy's order that has the time of the cancel. What a bar filled came before a row with that
+bar's time, so a stop made by a fill comes after every order taken in before the bar and before
+every row taken in later. An order that takes the place of another comes when its own row is taken
+in. It keeps its age when claims are [cut](#closing-while-a-stop-rests), which is a different
+question.
+
 ### Closing while a stop rests
 
 [ADR 0107](0107-one-account-for-all-markets.md) has two rules of its own for an account the host holds: on paper
 a stop gives way only as the sale fills, and an order at the market ends if its market falls behind.
 
-An order with neither a limit nor a stop price always ends at once, whatever its row says of its
-lifetime and whatever it replaces. It trades at the first price it gets. An `until` still ends it if
-that price comes later.
+An order with neither a limit nor a stop price ends at once whatever it replaces, and trades at the
+first price it gets. An `until` still ends it if that price comes later.
 
 A closing order may need coins that resting orders claim. If it fills or ends at once, the broker
 **sets those orders aside**: it cancels them, sends the closing order, and places them again, under
@@ -554,10 +582,10 @@ With real money the broker makes a stop smaller instead of setting it aside
 
 An order by hand goes before a strategy's, also before one that is already waiting. A strategy's
 closing order that ends at once may still wait for a price when the user places a closing order by
-hand. When it trades, it is cut to what the orders by hand leave, and ends if that is nothing. Of
-the closing orders that end at once and trade in one bar, those by hand trade first, whichever came
-first. A strategy's sale would otherwise take coins that a sale and a stop by hand both count on,
-and the stop would end.
+hand. When it trades, it is cut to what the orders by hand leave, and ends if that is nothing. If
+both trade in one bar, the one by hand has the
+[earlier turn](#whose-turn-it-is-within-a-bar): a strategy's sale would otherwise take coins that a
+sale and a stop by hand both count on, and the stop would end.
 
 If less is held than the resting closing orders claim, the broker cuts them down to it, in this
 order:
@@ -568,11 +596,20 @@ order:
 
 So what is left keeps its stop as long as it can. An order belongs to whoever placed it, and so do
 the coins behind it: stops go last among the orders of one input, and not across both. When the
-strategy sells its coins, what is left is the user's, with the orders the user chose for it. A
-target beside a stop is cut with it, and an order that took the place of a closing one counts as old
-as that one. A fill that makes the position larger cuts no claim. An order that ends at once sets
-the others aside, so it is cut only by what is held. If a strategy placed it, what orders by hand
-claim cuts it too, here and again when it trades.
+strategy sells its coins, what is left is the user's, with the orders the user chose for it. A fill
+that makes the position larger cuts no claim. An order that ends at once sets the others aside, so
+it is cut only by what is held. If a strategy placed it, what orders by hand claim cuts it too, here
+and again when it trades.
+
+A stop or a target that came with an order is as old as the fill that made it, and not as that order.
+So what was bought last gives up its stop first, which is also the one that appeared last among the
+open orders. A is ordered first and rests, B is bought, then A fills. A's stop is cut first. If the
+order fills in parts and its stop grows, the stop stays as old as at the first part. A closing order
+that took the place of another is as old as that one. A target that a row puts beside a stop is as
+old as that row. One that it only moves keeps its age.
+
+A target beside a stop is cut with it. While both rest, they count as old as the older of them. Once
+one is gone, the other has its own age.
 
 An order whose `until` has passed claims nothing, though the broker may not have ended it yet. What
 rounding leaves of the largest position since there was none is no position, and closing orders end

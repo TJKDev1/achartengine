@@ -1,8 +1,8 @@
 # 0049: Resting orders, stops and cancels
 
 - Status: accepted, amended by [ADR 0105](0105-orders-placed-by-hand.md) (three columns of the
-  orders, the open orders as an output, and orders placed during a bar) and by
-  [ADR 0106](0106-live-orders-are-the-hosts.md) (a live broker's names, lifetimes, and which orders a
+  orders, the open orders as an output, orders placed during a bar, and whose turn it is within
+  one) and by [ADR 0106](0106-live-orders-are-the-hosts.md) (a live broker's names, lifetimes, and which orders a
   reset cancels) and by [ADR 0107](0107-one-account-for-all-markets.md) (whose bars an order's lifetime counts)
 - Date: 2026-12-10
 - Issue: #201
@@ -87,9 +87,10 @@ quantity 0 and `remaining` 0; ADR 0042's rule that quantity 0 means a refusal no
 **The backtest broker.** At each bar it first takes in the rows dated before the bar, in row
 order: it places orders, applies cancels and refuses an order whose limit or stop isn't a
 number. A second order with the name of one taken in before is skipped, since its rows couldn't
-be told apart. Then each order it holds trades in the bar, in the order they came. A cancel
-decided at a bar's close reaches the broker before the next bar opens, so a cancelled order
-never trades in the bar after its cancel. Orders fill in full.
+be told apart. Then the orders it holds trade in the bar, in the steps of
+[ADR 0105](0105-orders-placed-by-hand.md#whose-turn-it-is-within-a-bar). A cancel decided at a
+bar's close reaches the broker before the next bar opens, so a cancelled order never trades in the
+bar after its cancel. Orders fill in full.
 
 The fill rules, with the open, high and low of the bar:
 

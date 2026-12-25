@@ -140,8 +140,8 @@ pub(crate) fn cut_down(quantity: f64, size: f64) -> f64 {
 
 /// What resting closing orders share when they would close the same part of a position.
 ///
-/// It is the number of the first order on the claim, so a claim is as old as that order, whatever
-/// has replaced it since. The older of two orders goes first, so a later one is cut before it.
+/// It is the number of the first order on the claim, whatever has replaced that since. How old the
+/// claim is, [`Roots::since`] of its orders says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct ClaimId(pub(crate) usize);
 
@@ -154,6 +154,10 @@ pub(crate) struct Roots {
     /// The number of the first order in its row of replacements, which is its own if it replaced
     /// none.
     pub(crate) first: usize,
+    /// How old a closing order is: its own number, or that of the first in the row of closing
+    /// orders it took the place of. So a stop or a target that came with an order is as old as the
+    /// fill that made it.
+    pub(crate) since: usize,
     /// The time of the order that a stop or a target came with, which what replaces it keeps.
     pub(crate) of: Option<Timestamp>,
     /// Whether it is the target on its claim, if it has a limit and no stop price.
@@ -166,6 +170,7 @@ impl Roots {
         Self {
             claim: ClaimId(seq),
             first: seq,
+            since: seq,
             of: None,
             is_target: false,
         }
