@@ -4,13 +4,14 @@ use std::net::TcpListener;
 use achart_abi::manifest::Permission;
 use achart_abi::{Settings, SettingsCodec};
 use achart_chart::testing;
-use achart_core::{ChartId, Edge, HostEdit, NodeId, OutputPort, Timestamp};
+use achart_core::{ChartId, Edge, HostEdit, NodeDescription, NodeId, OutputPort, Timestamp};
 use achart_view::{ChartRange, Latest};
 
 use super::{
     Gaps, Held, PluginCost, Request, RequestState, Search, Shown, Span, gaps_in, span_at,
     span_lengths,
 };
+use crate::host::tests::test_broker::{native, viewer};
 use crate::host::tests::{add, host, no_settings, wake_and_step, wasm};
 use crate::net::{Network, Tuning, Wake};
 use crate::tests::empty_folder;
@@ -470,6 +471,24 @@ fn only_plugins_a_source_feeds_forward_limit_its_room() {
         .connect_feedback(source.output(0), sma.input(0))
         .unwrap();
     assert_eq!(host.room_for_rows(source), 18_000, "a feedback edge");
+}
+
+#[test]
+fn a_panel_that_shows_a_source_limits_its_room() {
+    let (mut host, source, sma) = with_sma("older-viewed", 2_000, 20);
+    make_heavy(&mut host, sma);
+    // The indicator's node becomes a panel, which spends what the indicator did.
+    let panel = sma;
+    let graph = host.graph_mut();
+    let bars = graph.output_schema(source.output(0)).unwrap().clone();
+    let mut build = |_: &NodeDescription| Ok(viewer(vec![bars.clone()]));
+    graph.replace(panel, native("viewer"), &mut build).unwrap();
+    graph.disconnect(panel.input(0)).unwrap();
+    assert_eq!(host.room_for_rows(source), 18_000, "it feeds nothing");
+    host.graph_mut()
+        .connect_view(source.output(0), panel.input(0))
+        .unwrap();
+    assert_eq!(host.room_for_rows(source), 1_000, "fuel for 3,000 rows");
 }
 
 #[test]

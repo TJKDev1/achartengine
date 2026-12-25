@@ -10,7 +10,7 @@ use core::mem;
 
 use super::history::{Direction, HistoryStep, Inverse, InverseEdit, Walked, app_edits};
 use super::saved::{SavedHistory, SavedNode, Unbuilt, Unconnected};
-use super::wiring::{self, Built, Connection, Edge, Signature};
+use super::wiring::{self, Built, Connection, Signature};
 use super::{
     ConnectError, Graph, NodeDescription, NodeError, NodeFactory, NodeId, Rebuild, ReplayError,
     UndoError, then_connect,
@@ -307,6 +307,8 @@ impl Graph {
             }
             HostEdit::RemoveLayer { key } => self.apply_remove_layer_unbuilt(key, state, diverged),
             HostEdit::Add { .. }
+            | HostEdit::ConnectView { .. }
+            | HostEdit::DisconnectView { .. }
             | HostEdit::Wake { .. }
             | HostEdit::AddDrawing { .. }
             | HostEdit::SetDrawing { .. }
@@ -524,7 +526,7 @@ impl Graph {
             }
         }
         for connection in derived_dropped {
-            if let Err(error) = self.without_inverse(|graph| graph.connect_edge(connection))
+            if let Err(error) = self.without_inverse(|graph| graph.connect_with(connection))
                 && !insert_unconnected(unconnected, Unconnected { connection, error })
             {
                 return false;
@@ -601,7 +603,7 @@ impl Graph {
 
     /// Tries to wire `connection` live without recording an inverse; keeps it in `wires` on error.
     fn reconnect_or_keep(&mut self, connection: Connection, wires: &mut Vec<Unconnected>) {
-        if let Err(error) = self.without_inverse(|graph| graph.connect_edge(connection)) {
+        if let Err(error) = self.without_inverse(|graph| graph.connect_with(connection)) {
             let _kept = insert_unconnected(wires, Unconnected { connection, error });
         }
     }
@@ -618,7 +620,7 @@ impl Graph {
             let mut next = Vec::new();
             for wire in pending {
                 if let Err(error) =
-                    self.without_inverse(|graph| graph.connect_edge(wire.connection))
+                    self.without_inverse(|graph| graph.connect_with(wire.connection))
                 {
                     next.push(Unconnected {
                         connection: wire.connection,
@@ -679,7 +681,7 @@ impl Graph {
         let from_live = self.exists(connection.from.node);
         let to_live = self.exists(connection.to.node);
         if from_live && to_live {
-            match self.connect_edge(connection) {
+            match self.connect_with(connection) {
                 Ok(()) => return Ok(()),
                 Err(error @ ConnectError::Mismatch { .. }) if !state.nodes.is_empty() => {
                     if !insert_unconnected(state.wires, Unconnected { connection, error }) {
@@ -695,7 +697,9 @@ impl Graph {
         }
         let from_known = from_live || has_unbuilt(state.nodes, connection.from.node);
         let to_known = to_live || has_unbuilt(state.nodes, connection.to.node);
-        let live_taken = wiring::connection_into(&self.ports, connection.to).is_some();
+        // A view wire gives way once this one is made.
+        let live_taken = wiring::connection_into(&self.ports, connection.to)
+            .is_some_and(|live| live.edge.is_users());
         if !from_known || !to_known || live_taken {
             return Err(diverged());
         }
@@ -707,13 +711,6 @@ impl Graph {
             input: connection.to,
         }]);
         Ok(())
-    }
-
-    fn connect_edge(&mut self, connection: Connection) -> Result<(), ConnectError> {
-        match connection.edge {
-            Edge::Forward => self.connect(connection.from, connection.to),
-            Edge::Feedback => self.connect_feedback(connection.from, connection.to),
-        }
     }
 
     fn apply_owner_unbuilt(

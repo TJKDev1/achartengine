@@ -255,7 +255,7 @@ pub(super) fn stand_ins(
     };
     for (port, (source, free)) in own.sources.iter().zip(&own.empty_inputs).enumerate() {
         if let (Some(source), Some(_)) = (*source, free)
-            && source.edge == Edge::Forward
+            && source.edge != Edge::Feedback
             && dataset_of(outputs, source.from).is_none()
             && let Some(empty) = wiring::fed_schema(ports, source).and_then(Dataset::empty)
         {
@@ -295,7 +295,7 @@ pub(super) fn input_datasets<'a>(
             continue;
         };
         let resolved = dataset_of(outputs, source.from).or_else(|| match source.edge {
-            Edge::Forward => stand_ins
+            Edge::Forward | Edge::View => stand_ins
                 .iter()
                 .find_map(|(at, empty)| (*at == port).then_some(empty))
                 .or_else(|| wiring::empty_input(ports, node.input(port))),

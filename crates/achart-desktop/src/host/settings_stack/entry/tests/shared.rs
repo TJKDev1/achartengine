@@ -220,6 +220,32 @@ fn indicators_split_with_the_source_they_read() {
 }
 
 #[test]
+fn a_panel_makes_no_copy_of_what_it_shows() {
+    let (mut host, first, second) = charted("entry-shared-viewed");
+    let source = add(&mut host, CATALOG, first);
+    let shown = sma(&mut host, second, source, "close", 7);
+    draw(&mut host, source, &[first, second]);
+    draw(&mut host, shown, &[second]);
+    let graph = host.graph_mut();
+    // The first chart's panel reads the source for its user, and shows the other chart's average.
+    let panel = add_viewer(graph, &[source.output(0), shown.output(0)]);
+    graph.connect(source.output(0), panel.input(0)).unwrap();
+    let owner = Some(Owner::Chart(first));
+    graph.set_owner(panel, owner).unwrap();
+    let view = Connection::view(shown.output(0), panel.input(1));
+    graph.connect_view(view.from, view.to).unwrap();
+    let nodes = graph.descriptions().count();
+
+    let eth = entry("SYM042");
+    let opened = host.open_entry(&open(&eth, first, Some(source))).unwrap();
+    assert_eq!(opened.dropped, []);
+    let graph = host.graph();
+    assert_eq!(graph.descriptions().count(), nodes + 1, "only a source");
+    let users = Connection::forward(opened.node.output(0), panel.input(0));
+    assert_eq!(graph.connections(panel), [users, view]);
+}
+
+#[test]
 fn a_series_on_both_charts_becomes_two() {
     let (mut host, first, second) = charted("entry-shared-series");
     let source = add(&mut host, CATALOG, first);

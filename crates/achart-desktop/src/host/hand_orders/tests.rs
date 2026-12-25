@@ -20,7 +20,7 @@ use super::{
     HandOrder, HandOrderError, HandOrderRequest, HandOrderState, MAX_REMEMBERED, MAX_WAITING,
     NewOrder, OrderName, Request, node_description,
 };
-use crate::host::tests::test_broker::{Bars, SECOND, add_broker, load_broker, native};
+use crate::host::tests::test_broker::{Bars, SECOND, add_broker, add_viewer, load_broker, native};
 use crate::host::tests::{host, sources};
 use crate::tests::empty_folder;
 use crate::{BrokerPorts, Host, ShareExportError};
@@ -2271,6 +2271,20 @@ fn a_node_that_feeds_a_second_reader_sends_nothing() {
     assert_eq!(desk.ask(HandOrder::Place(MARKET)), Err(refused));
     assert_eq!(desk.host.connect_hand_orders(desk.broker), Err(refused));
     assert_eq!(desk.written(), [0; 0]);
+}
+
+#[test]
+fn a_panel_that_shows_the_orders_by_hand_is_no_second_reader() {
+    let mut desk = Desk::new("hand-viewed", "paper");
+    let wires = desk.host.graph().connections(desk.broker);
+    let hand = wires.iter().find(|wire| wire.to == desk.broker.input(2));
+    let from = hand.unwrap().from;
+    let graph = desk.host.graph_mut();
+    let panel = add_viewer(graph, &[from]);
+    graph.connect_view(from, panel.input(0)).unwrap();
+    let request = desk.ask(HandOrder::Place(MARKET)).unwrap();
+    desk.step();
+    assert!(matches!(desk.state(request), HandOrderState::Answered(_)));
 }
 
 const BY_HAND: &str = "orders-by-hand";

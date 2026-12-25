@@ -209,7 +209,8 @@ fn roots_first(graph: &Graph, nodes: &[NodeId]) -> Vec<NodeId> {
     roots.into_iter().chain(inner).collect()
 }
 
-/// `node` and every node its outputs feed, directly or through others.
+/// `node` and every node a restart of it builds again: those its outputs feed, directly or through
+/// others, over the user's wires.
 fn downstream(graph: &Graph, node: NodeId) -> BTreeSet<NodeId> {
     let mut seen = BTreeSet::new();
     let mut pending = vec![node];
@@ -217,13 +218,8 @@ fn downstream(graph: &Graph, node: NodeId) -> BTreeSet<NodeId> {
         if !seen.insert(next) {
             continue;
         }
-        pending.extend(
-            graph
-                .connections(next)
-                .into_iter()
-                .filter(|connection| connection.from.node == next)
-                .map(|connection| connection.to.node),
-        );
+        let wires = graph.user_connections_from(next).into_iter();
+        pending.extend(wires.map(|wire| wire.to.node));
     }
     seen
 }

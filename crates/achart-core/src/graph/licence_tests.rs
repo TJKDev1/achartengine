@@ -184,11 +184,20 @@ impl Node for Join {
 #[derive(Debug, Default)]
 struct Sink {
     seen: Rc<RefCell<Vec<Option<Licence>>>>,
+    /// Whether its input may stay empty, as a panel's has to for a view wire.
+    is_optional: bool,
 }
 
 impl Node for Sink {
     fn inputs(&self) -> Vec<Schema> {
-        vec![needs_close()]
+        vec![if self.is_optional {
+            bars_output()
+        } else {
+            needs_close()
+        }]
+    }
+    fn input_is_optional(&self, _: usize) -> bool {
+        self.is_optional
     }
     fn outputs(&self) -> Vec<Schema> {
         Vec::new()
@@ -509,6 +518,35 @@ fn a_node_sees_what_it_has_read_during_its_update() {
         [Some(NO_REDISTRIBUTION), Some(NO_REDISTRIBUTION)],
         "the licence of the rows behind the stripped ones, in the update that hands them over"
     );
+}
+
+#[test]
+fn a_panel_reads_what_a_view_wire_shows_under_its_licence() {
+    let mut graph = Graph::new();
+    let mut add = |licence| {
+        let rows = licensed_bars(&[1.0], licence);
+        graph.add_node(script([vec![Change::Reset(rows)]]), describe("node"))
+    };
+    let (first, second) = (add(NO_REDISTRIBUTION), add(NO_EXPORT));
+    let sink = Sink {
+        is_optional: true,
+        ..Sink::default()
+    };
+    let seen = Rc::clone(&sink.seen);
+    let panel = graph.add_node(Box::new(sink), describe("node"));
+    for source in [first, second] {
+        graph
+            .connect_view(source.output(0), panel.input(0))
+            .unwrap();
+        graph.step(NOW).unwrap();
+    }
+    let both = NO_REDISTRIBUTION.and(NO_EXPORT);
+    assert_eq!(
+        *seen.borrow(),
+        [Some(NO_REDISTRIBUTION), Some(both)],
+        "a move adds the new source's rules to those of what it has read"
+    );
+    assert_eq!(graph.read_licence(panel), Some(both));
 }
 
 #[test]

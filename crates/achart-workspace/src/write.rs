@@ -261,13 +261,15 @@ fn setting(value: &Setting) -> Json {
     }
 }
 
-/// A connection, with an `edge` member only for a feedback edge.
+/// A connection, with an `edge` member unless it is a forward edge. No save has a view wire, and
+/// the reader refuses one.
 fn connection(connection: &Connection) -> Json {
     let from = ("from", port(connection.from.node, connection.from.port));
     let to = ("to", port(connection.to.node, connection.to.port));
     match connection.edge {
         Edge::Forward => object([from, to]),
         Edge::Feedback => object([from, to, ("edge", Json::Str(String::from("feedback")))]),
+        Edge::View => object([from, to, ("edge", Json::Str(String::from("view")))]),
     }
 }
 

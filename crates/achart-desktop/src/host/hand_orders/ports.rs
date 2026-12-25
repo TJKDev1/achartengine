@@ -25,7 +25,7 @@ pub(super) fn hand_input(graph: &Graph, broker: NodeId) -> Result<InputPort, Han
     Ok(broker.input(port))
 }
 
-/// The host's node that feeds `input` and nothing else.
+/// The host's node that feeds `input` and nothing else, apart from what a panel shows.
 pub(super) fn feeding_node(graph: &Graph, input: InputPort) -> Result<NodeId, HandOrderError> {
     let into = graph
         .connections(input.node)
@@ -39,8 +39,11 @@ pub(super) fn feeding_node(graph: &Graph, input: InputPort) -> Result<NodeId, Ha
     if !is_the_hosts || into.edge != Edge::Forward {
         return Err(HandOrderError::InputTaken);
     }
-    // The node has no inputs, so these are the wires out of it.
-    if graph.connections(node) != [into] {
+    // The node has no inputs, so these are the wires out of it. A panel that a view wire shows them
+    // to is no broker.
+    let mut wires = graph.connections(node);
+    wires.retain(|wire| wire.edge.is_users());
+    if wires != [into] {
         return Err(HandOrderError::FeedsOthers);
     }
     Ok(node)

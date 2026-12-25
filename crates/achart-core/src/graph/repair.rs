@@ -364,6 +364,8 @@ fn touched(edit: &HostEdit) -> (Vec<Named>, Vec<Named>) {
         // An app edit names nothing in the graph. The rest are never recorded: they are marks
         // for the history, or change nothing an undo takes back.
         HostEdit::App(_)
+        | HostEdit::ConnectView { .. }
+        | HostEdit::DisconnectView { .. }
         | HostEdit::Wake { .. }
         | HostEdit::LoadOlder { .. }
         | HostEdit::Reserve { .. }

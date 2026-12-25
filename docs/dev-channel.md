@@ -115,7 +115,7 @@ output hash as 16 lowercase hex digits. Any missing node fails the request with 
 No arguments. Returns `step` and `nodes` sorted by `id`. Each entry has `id`, `kind`,
 `plugin` (loaded plugin id or `null`), `owner` (`{"chart":1}`, `{"window":2}`, `{"node":3}` or `null`),
 `settings` and `inputs`. Each input names its destination `port`, source node `from`,
-`from_port` and `edge` (`forward` or `feedback`). No further errors.
+`from_port` and `edge` (`forward`, `feedback`, or `view` for what the app shows in a panel). No further errors.
 
 Sensitive plugins show `null` for settings. Otherwise settings map names to values, or
 `{"undecodable":true}` if decoding failed. Free text and unknown strings appear as byte

@@ -1,6 +1,6 @@
 //! Choosing replacement ports without editing the graph (ADR 0067).
 
-use achart_core::{Connection, Edge, InputPort, NodeId, Schema};
+use achart_core::{Connection, Edge, Graph, InputPort, NodeId, Schema};
 
 /// Alternatives for one wire, in preference order. Both ends use the replacement
 /// schemas. The caller picks at most one and accounts for the original if none fit.
@@ -28,6 +28,17 @@ pub(super) fn candidates(
             })
         })
         .collect()
+}
+
+/// Makes `wire` over its kind of edge, and returns whether it fits. The callers leave view wires
+/// out, since the app connects those. One that came here would stay a view wire.
+pub(super) fn connect(graph: &mut Graph, wire: Connection) -> bool {
+    let made = match wire.edge {
+        Edge::Forward => graph.connect(wire.from, wire.to),
+        Edge::Feedback => graph.connect_feedback(wire.from, wire.to),
+        Edge::View => graph.connect_view(wire.from, wire.to),
+    };
+    made.is_ok()
 }
 
 /// The ports in `schemas` of the same kind as `old`, an output at `port`: the same key and

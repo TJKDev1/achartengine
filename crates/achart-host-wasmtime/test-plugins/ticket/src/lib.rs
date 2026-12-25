@@ -15,7 +15,9 @@
 //! With `writes` it also sends an order in each update, on an output with every tag that one for
 //! orders can have, and its title begins with the tags it declares.
 //!
-//! Its title lists what the host answered each time and the news of each order, oldest first.
+//! Its title lists what the host answered each time and the news of each order, oldest first. With
+//! `reads` it also has an input for what a broker holds, which may be empty, and the title is only
+//! that: `holds 1`, or `holds nothing` without a row.
 
 use achart_sdk::core::{
     Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Input, Node, NodeError,
@@ -53,6 +55,10 @@ struct Ticket {
     has_popover: bool,
     /// Whether it has an output for orders.
     writes: bool,
+    /// Whether it has an input for what a broker holds.
+    reads: bool,
+    /// The last row of that input.
+    held: Option<f64>,
     calls: Vec<OrderCall>,
     /// The last order it heard the name of.
     name: Option<OrderName>,
@@ -145,7 +151,21 @@ const BUY: OrderRequest = OrderRequest::Place(NewOrder::market(1.0));
 
 impl Node for Ticket {
     fn inputs(&self) -> Vec<Schema> {
-        Vec::new()
+        if !self.reads {
+            return Vec::new();
+        }
+        vec![Schema {
+            columns: vec![
+                ColumnSpec::new("time", ColumnType::Timestamp),
+                ColumnSpec::new("position", ColumnType::F64),
+            ],
+            key: Some(ColumnType::Timestamp),
+            tags: Vec::new(),
+        }]
+    }
+
+    fn input_is_optional(&self, _: usize) -> bool {
+        true
     }
 
     fn outputs(&self) -> Vec<Schema> {
@@ -171,8 +191,11 @@ impl Node for Ticket {
     fn update(
         &mut self,
         context: &mut Context<'_>,
-        _inputs: &[Input<'_>],
+        inputs: &[Input<'_>],
     ) -> Result<Vec<Vec<Change>>, NodeError> {
+        self.held = inputs
+            .first()
+            .and_then(|input| last_position(input.dataset));
         self.hear();
         if self.on == On::Always {
             self.ask(BUY, None);
@@ -186,6 +209,17 @@ impl Node for Ticket {
         } else {
             Change::Append(order)
         }]])
+    }
+}
+
+/// What a broker holds by the last row of `rows`.
+fn last_position(rows: &Dataset) -> Option<f64> {
+    match &rows.column("position")?.values {
+        ColumnValues::F64(held) => held.last().copied(),
+        ColumnValues::I64(_)
+        | ColumnValues::Timestamp(_)
+        | ColumnValues::Str(_)
+        | ColumnValues::Bool(_) => None,
     }
 }
 
@@ -260,7 +294,11 @@ impl Panel for Ticket {
         };
         Ok(Viewed {
             commands: vec![fill(area)],
-            title: self.heard.join("; "),
+            title: match self.held {
+                _ if !self.reads => self.heard.join("; "),
+                Some(held) => format!("holds {held}"),
+                None => "holds nothing".into(),
+            },
             text_area: None,
             popover: (self.has_popover && view.focused).then(|| Popover {
                 rect: below,
@@ -329,6 +367,8 @@ fn ticket(settings: &Settings) -> Result<Ticket, String> {
         tries,
         has_popover: settings.get("popover").is_some() && settings.bool("popover")?,
         writes: settings.get("writes").is_some() && settings.bool("writes")?,
+        reads: settings.get("reads").is_some() && settings.bool("reads")?,
+        held: None,
         calls: Vec::new(),
         name: match settings.get("names") {
             None => None,

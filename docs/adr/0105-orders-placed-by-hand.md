@@ -599,10 +599,11 @@ any of that has changed, the choice connects nothing and the user chooses again.
 that connects its panels again by itself would order at another account or in another market.
 
 A connection ends by itself when what the choice is bound to changes, when the panel, its plugin or
-the broker is gone, and when the panel's instance is built again. After that last one, the same
-choice connects it again. The app disconnects its panels when it locks or the user blocks one. Each
-connection has a number of its own that is never used again, so a request belongs to one connection
-and not only to one broker.
+the broker is gone, when the panel's instance is built again, and when other wires feed the panel
+than before, since it may then show another account ([ADR 0108](0108-view-wires.md)). After those
+last two, the same choice connects it again. The app disconnects its panels when it locks or the user
+blocks one. Each connection has a number of its own that is never used again, so a request belongs to
+one connection and not only to one broker.
 
 Once a connection has ended, no new order, change or close that was requested with it goes out any
 more, whether it waits for the app or for the broker, and the panel hears that at once. A cancel

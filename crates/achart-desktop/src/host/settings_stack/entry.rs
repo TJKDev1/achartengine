@@ -19,7 +19,7 @@ use super::{
 };
 use crate::host::Host;
 use crate::host::factory::node_error;
-use crate::host::wires::{candidates, same_kind};
+use crate::host::wires::{candidates, connect, same_kind};
 
 mod timeframe;
 
@@ -639,7 +639,8 @@ impl Host {
         Ok(resolve_for(schema, &layers, plugin))
     }
 
-    /// Where the wires and series bindings of `old` go when `new` takes its place.
+    /// Where the wires and series bindings of `old` go when `new` takes its place. A view wire goes
+    /// nowhere: the app connects it.
     fn moves(&self, old: NodeId, new: &dyn Node) -> Moves {
         let schemas = new.outputs();
         let ports = self
@@ -650,12 +651,7 @@ impl Host {
             .enumerate()
             .map(|(port, schema)| same_kind(port, schema, &schemas))
             .collect();
-        let wires = self
-            .graph
-            .connections(old)
-            .into_iter()
-            .filter(|connection| connection.from.node == old)
-            .collect();
+        let wires = self.graph.user_connections_from(old);
         let series = self
             .graph
             .series_in_order()
@@ -809,16 +805,12 @@ impl Moves {
                 .get(wire.from.port)
                 .map_or(&[][..], Vec::as_slice);
             let outputs = match wire.edge {
-                Edge::Forward => graph.outputs(node).unwrap_or_default(),
+                Edge::Forward | Edge::View => graph.outputs(node).unwrap_or_default(),
                 Edge::Feedback => &self.declared,
             };
             let inputs = graph.inputs(wire.to.node).unwrap_or_default();
             let choices = candidates(wire.edge, (node, outputs), ports, (wire.to, inputs));
-            let moved = choices.into_iter().any(|choice| match choice.edge {
-                Edge::Forward => graph.connect(choice.from, choice.to).is_ok(),
-                Edge::Feedback => graph.connect_feedback(choice.from, choice.to).is_ok(),
-            });
-            if !moved {
+            if !choices.into_iter().any(|choice| connect(graph, choice)) {
                 dropped.push(wire);
             }
         }

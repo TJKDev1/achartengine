@@ -566,10 +566,10 @@ impl fmt::Display for LoadError {
 impl core::error::Error for LoadError {}
 
 impl Graph {
-    /// The graph as a workspace stores it: its seed, its nodes' ids and descriptions, its
+    /// The graph as a workspace stores it: its seed, its nodes' ids and descriptions, the user's
     /// connections with their kinds of edge, by input port, its drawings, in drawing order, its
-    /// windows and charts, its series in their order, and its undo history, where an open
-    /// group's edits so far are the latest step.
+    /// windows and charts, its series in their order, and its undo history, where an open group's
+    /// edits so far are the latest step.
     #[must_use]
     pub fn save(&self) -> SavedGraph {
         let nodes = self
@@ -618,6 +618,8 @@ impl Graph {
         }
     }
 
+    /// The user's connections, by input port. View wires aren't saved, and a migration leaves them
+    /// to [`connect_view`](Self::connect_view).
     pub(super) fn live_connections(&self) -> Vec<Connection> {
         self.ports
             .iter()
@@ -625,6 +627,7 @@ impl Graph {
             .flat_map(|(id, ports)| {
                 (0..ports.sources.len()).filter_map(move |port| {
                     wiring::connection_into(&self.ports, NodeId(id).input(port))
+                        .filter(|wire| wire.edge.is_users())
                 })
             })
             .collect()
@@ -778,12 +781,18 @@ impl Graph {
     }
 
     /// Makes `connections` in [wiring order](in_wiring_order), and returns the ones it couldn't
-    /// make, in the order given, then any that derivation dropped.
+    /// make, in the order given, then any that derivation dropped. A view wire is left out: no
+    /// save has one.
     fn load_connections(&mut self, connections: &[Connection]) -> Vec<Unconnected> {
+        let connections: Vec<Connection> = connections
+            .iter()
+            .copied()
+            .filter(|connection| connection.edge.is_users())
+            .collect();
         let mut errors: Vec<Option<ConnectError>> = vec![None; connections.len()];
-        for at in in_wiring_order(connections) {
+        for at in in_wiring_order(&connections) {
             if let (Some(connection), Some(error)) = (connections.get(at), errors.get_mut(at)) {
-                *error = self.connect_with(*connection).err();
+                *error = self.connect_users(*connection).err();
             }
         }
         let mut unconnected: Vec<Unconnected> = connections
@@ -799,7 +808,7 @@ impl Graph {
         // The wiring order leaves derivation nothing to drop, except around a cycle a file
         // shouldn't hold. Trying a dropped connection again reports why it doesn't fit.
         for connection in self.take_dropped() {
-            if let Err(error) = self.connect_with(connection) {
+            if let Err(error) = self.connect_users(connection) {
                 unconnected.push(Unconnected { connection, error });
             }
         }
@@ -1364,7 +1373,8 @@ impl SavedEdit {
     /// Whether what the edit names is where it needs it, given `there`, which says whether a
     /// node, a drawing, a chart, a window or a settings layer is in the graph: absent for a
     /// restore or an add, there for every other edit. A chart's window must be there too, and a
-    /// drawing's chart and a layer's scope, and a layer's key mustn't be empty.
+    /// drawing's chart and a layer's scope, and a layer's key mustn't be empty. A view wire never
+    /// fits, since no undo makes one.
     fn finds_what_it_names(&self, there: impl Fn(Named) -> bool) -> bool {
         let node_there = |id: NodeId| there(Named::Node(id));
         match self {
@@ -1375,7 +1385,9 @@ impl SavedEdit {
                 node_there(*node) && nodes.iter().all(|saved| node_there(saved.id))
             }
             Self::Connect(connection) => {
-                node_there(connection.from.node) && node_there(connection.to.node)
+                connection.edge.is_users()
+                    && node_there(connection.from.node)
+                    && node_there(connection.to.node)
             }
             Self::Disconnect { input } => node_there(input.node),
             Self::AddDrawing { id, drawing } => {
@@ -1727,7 +1739,9 @@ pub(super) fn in_wiring_order(connections: &[Connection]) -> Vec<usize> {
     for (at, connection) in connections.iter().enumerate() {
         *waiting_inputs.entry(connection.to.node).or_default() += 1;
         match connection.edge {
-            Edge::Forward => out_of.entry(connection.from.node).or_default().push(at),
+            Edge::Forward | Edge::View => {
+                out_of.entry(connection.from.node).or_default().push(at);
+            }
             Edge::Feedback => {}
         }
     }
@@ -1739,7 +1753,7 @@ pub(super) fn in_wiring_order(connections: &[Connection]) -> Vec<usize> {
             connections
                 .get(at)
                 .is_some_and(|connection| match connection.edge {
-                    Edge::Forward => is_ready(&connection.from.node, &waiting_inputs),
+                    Edge::Forward | Edge::View => is_ready(&connection.from.node, &waiting_inputs),
                     Edge::Feedback => true,
                 })
         })

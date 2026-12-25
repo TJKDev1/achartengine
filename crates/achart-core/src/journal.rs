@@ -106,6 +106,23 @@ pub enum HostEdit {
         /// The input port.
         input: InputPort,
     },
+    /// [`Graph::connect_view`](crate::Graph::connect_view) fed `from` into `to` over a view wire,
+    /// in place of the view wire that was there. It is in no step of the undo history.
+    ///
+    /// The journal has no edit for a view wire that gives way to a wire of the user's or that no
+    /// longer fits: a replay of the edit that took it away takes it away again.
+    ConnectView {
+        /// The output port.
+        from: OutputPort,
+        /// The input port.
+        to: InputPort,
+    },
+    /// [`Graph::disconnect_view`](crate::Graph::disconnect_view) removed the view wire into
+    /// `input`. It is in no step of the undo history.
+    DisconnectView {
+        /// The input port.
+        input: InputPort,
+    },
     /// [`Graph::wake`](crate::Graph::wake) asked `node` to update.
     Wake {
         /// The node woken.
@@ -284,9 +301,9 @@ pub enum HostEdit {
 
 impl HostEdit {
     /// Whether an undo or a redo can make this edit: whether it is one of the edits that take
-    /// another back. An undo never adds a node or reserves an id, a wake and a request for
-    /// older rows have nothing to take back, and the marks of the undo history are no edits of
-    /// the graph.
+    /// another back. An undo never adds a node or reserves an id, a view wire is in no step, a
+    /// wake and a request for older rows have nothing to take back, and the marks of the undo
+    /// history are no edits of the graph.
     pub(crate) fn is_undoable(&self) -> bool {
         match self {
             Self::Replace { .. }
@@ -313,6 +330,8 @@ impl HostEdit {
             | Self::RemoveSeries { .. }
             | Self::MoveSeries { .. } => true,
             Self::Add { .. }
+            | Self::ConnectView { .. }
+            | Self::DisconnectView { .. }
             | Self::Wake { .. }
             | Self::LoadOlder { .. }
             | Self::Reserve { .. }
@@ -347,6 +366,8 @@ impl fmt::Display for HostEdit {
                 write!(f, "feed {from} back into {to} one step later")
             }
             Self::Disconnect { input } => write!(f, "disconnect {input}"),
+            Self::ConnectView { from, to } => write!(f, "show {from} in {to}"),
+            Self::DisconnectView { input } => write!(f, "show nothing in {input}"),
             Self::Wake { node } => write!(f, "wake {node}"),
             Self::AddDrawing { id, drawing } => {
                 write!(f, "add {id}, made with the tool {}", drawing.tool)

@@ -9,7 +9,7 @@ use crate::dataset::EditError;
 use crate::journal::HostEdit;
 use crate::schema::SchemaMismatch;
 
-/// Why [`Graph::connect`](super::Graph::connect) refused a connection.
+/// Why the graph refused a connection.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConnectError {
     /// The output port doesn't exist.
@@ -22,9 +22,25 @@ pub enum ConnectError {
         /// The port asked for.
         input: InputPort,
     },
-    /// The input port already has a connection.
+    /// The input port already has a connection of the user's. A view wire
+    /// ([`Graph::connect_view`](super::Graph::connect_view)) gives way instead.
     InputTaken {
         /// The input that already has a source.
+        input: InputPort,
+    },
+    /// A view wire ([`Graph::connect_view`](super::Graph::connect_view)) only goes into a node
+    /// without outputs and without a feedback edge into it, such as a panel, so that no other node
+    /// depends on it.
+    NotForViews {
+        /// The input port of a node that has an output or a feedback edge into it.
+        input: InputPort,
+    },
+    /// A view wire only goes into a node whose inputs are all
+    /// [optional](super::Node::input_is_optional). A node waits while any required input has no
+    /// rows, so a panel would go on showing the rows of the source before, such as another
+    /// account's.
+    ViewIntoRequired {
+        /// The first input port of the node that isn't optional, whichever the wire was for.
         input: InputPort,
     },
     /// The output doesn't produce what the input needs.
@@ -67,6 +83,15 @@ impl fmt::Display for ConnectError {
             Self::NoSuchOutput { output } => write!(f, "there is no {output}"),
             Self::NoSuchInput { input } => write!(f, "there is no {input}"),
             Self::InputTaken { input } => write!(f, "{input} is already connected"),
+            Self::NotForViews { input } => write!(
+                f,
+                "{input} can't have a view wire: its node has outputs or a feedback edge into it"
+            ),
+            Self::ViewIntoRequired { input } => write!(
+                f,
+                "{input} isn't optional, so its node can't have a view wire: while the input has no \
+                 rows, the node would keep what it showed before"
+            ),
             Self::Mismatch { from, to, mismatch } => {
                 write!(f, "can't feed {from} into {to}: the output {mismatch}")
             }

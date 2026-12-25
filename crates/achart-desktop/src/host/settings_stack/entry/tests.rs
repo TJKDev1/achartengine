@@ -9,6 +9,7 @@ use achart_host::{InvalidEntry, InvalidValue, ValueProblem, read_manifest, read_
 
 use super::{EntryError, OpenEntry, OpenedEntry, YourDefaults};
 use crate::Host;
+use crate::host::tests::test_broker::add_viewer;
 use crate::host::tests::{cached_host, wasm};
 use crate::host::{LayerTarget, StackError, Subject, TargetScope, Variant};
 use crate::storage::FileStorage;
@@ -333,6 +334,22 @@ fn an_entry_of_another_plugin_takes_the_sources_place_and_wires() {
         [walk.output(0)]
     );
     assert_eq!(chart(&host, chart_id), ("BTCUSDT".into(), "1h".into()));
+}
+
+#[test]
+fn a_panel_that_shows_the_replaced_source_shows_nothing() {
+    let (mut host, chart_id, _) = charted("entry-viewed");
+    let walk = wired(&mut host, chart_id).walk;
+    let graph = host.graph_mut();
+    let panel = add_viewer(graph, &[walk.output(0)]);
+    graph.connect_view(walk.output(0), panel.input(0)).unwrap();
+    let eth = entry("SYM100");
+    let opened = host.open_entry(&open(&eth, chart_id, Some(walk))).unwrap();
+    let into_panel = |wire: &Connection| wire.to.node == panel;
+    assert!(!opened.dropped.iter().any(into_panel), "no wire of theirs");
+    assert_eq!(host.graph().connections(panel), []);
+    undo(&mut host);
+    assert_eq!(host.graph().connections(panel), []);
 }
 
 #[test]

@@ -128,8 +128,7 @@ fn an_undo_that_diverges_and_clears_the_history_changes_the_revision() {
     wiring::connect(
         &mut graph.ports,
         Connection::forward(spare.output(0), last.input(0)),
-    )
-    .unwrap();
+    );
     let revision = graph.revision();
     let mut nodes = factory(RandomWalk::new(100.0));
     assert!(graph.undo(&mut nodes).is_err(), "diverged");

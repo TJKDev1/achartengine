@@ -4,7 +4,7 @@
 use std::fmt;
 use std::rc::Rc;
 
-use achart_core::{Graph, NodeId};
+use achart_core::{Connection as Wire, Graph, NodeId};
 use achart_host::{Grants, ModuleDigest};
 
 use super::HostNumber;
@@ -84,22 +84,37 @@ pub(in crate::host) struct Connection {
     pub(super) broker: NodeId,
     /// The broker as it was. After an edit, the node may trade another account or market.
     origin: Rc<Origin>,
+    panel: NodeId,
+    /// What fed the panel, over the user's wires and the app's. With others, the panel may show
+    /// another account than the one it orders at.
+    fed_by: Vec<Wire>,
 }
 
 impl Connection {
-    /// Whether the broker is as it was.
+    /// Whether the broker and what feeds the panel are as they were.
     pub(in crate::host) fn holds(&self, graph: &Graph) -> bool {
+        self.has_same_broker(graph) && wires_into(graph, self.panel) == self.fed_by
+    }
+
+    fn has_same_broker(&self, graph: &Graph) -> bool {
         Origin::of(graph, self.broker).as_ref() == Some(&*self.origin)
     }
 
     /// Why what was requested with it isn't sent, now that it ended.
     pub(super) fn ended(&self, graph: &Graph) -> HandOrderError {
-        if self.holds(graph) {
+        if self.has_same_broker(graph) {
             HandOrderError::PanelDisconnected
         } else {
             HandOrderError::BrokerChanged
         }
     }
+}
+
+/// Every connection into `panel`, by input port.
+fn wires_into(graph: &Graph, panel: NodeId) -> Vec<Wire> {
+    let mut wires = graph.connections(panel);
+    wires.retain(|wire| wire.to.node == panel);
+    wires
 }
 
 impl Host {
@@ -159,6 +174,10 @@ impl Host {
     ///
     /// - when the panel's instance is built again, as after an undo, a restart, or a change of its
     ///   settings or permissions. The same choice then connects it again;
+    /// - when another wire feeds the panel, or none does any more: the user's or a
+    ///   [view wire](Graph::connect_view), also after an undo. The panel may then show another
+    ///   account than the one it orders at. The same choice connects it again, so make the panel's
+    ///   view wires first and call this after them;
     /// - when the plugin has another module, another workspace opens, or the broker's settings or
     ///   what feeds it change. The broker may then trade another account or market, so the choice
     ///   is refused from then on.
@@ -185,16 +204,21 @@ impl Host {
             return Err(error);
         }
         let connection = self.hosted(panel).and_then(|hosted| hosted.connection());
-        if connection.is_some_and(|has| has.broker == choice.broker && has.origin == choice.origin)
-        {
+        let is_the_same = |has: &Connection| {
+            has.broker == choice.broker && has.origin == choice.origin && has.holds(&self.graph)
+        };
+        if connection.is_some_and(is_the_same) {
             return Ok(false);
         }
+        let fed_by = wires_into(&self.graph, panel);
         let number = self.panel_requests.number_connection();
         if let Some(hosted) = self.hosted_mut(panel) {
             hosted.connect(Some(Connection {
                 number,
                 broker: choice.broker,
                 origin: Rc::clone(&choice.origin),
+                panel,
+                fed_by,
             }));
         }
         // What the old connection had is over before the app does anything else.

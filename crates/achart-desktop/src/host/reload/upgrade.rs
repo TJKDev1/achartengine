@@ -4,8 +4,8 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use achart_core::{
-    ConnectError, Connection, Edge, Graph, MigrationError, Node, NodeDescription, NodeError,
-    NodeFactory, NodeId, NodeMigration, Unconnected,
+    ConnectError, Connection, Edge, Graph, InputPort, MigrationError, Node, NodeDescription,
+    NodeError, NodeFactory, NodeId, NodeMigration, Unconnected,
 };
 
 use achart_host::Trial;
@@ -79,10 +79,14 @@ impl Host {
                 |id, graph, factory, pending| {
                     let mut ready = Prepared::build_nodes(&plan, factory)?;
                     let restored = ready.plan_wires(graph, &mut plan, pending.unconnected())?;
+                    let views = ready.views_to_empty(graph, &plan);
                     report.history_dropped =
                         graph.migrate_nodes(&plan, &mut ready, |original, history| {
                             Self::upgrade_history(original, history, pending.unbuilt(), id, version)
                         })?;
+                    for input in views {
+                        graph.disconnect_view(input);
+                    }
                     let (nodes, wires) = pending.parts_mut();
                     let activated: BTreeSet<_> = report.activated.iter().copied().collect();
                     nodes.retain(|entry| !activated.contains(&entry.node.id));
@@ -138,11 +142,7 @@ impl<'a> Prepared<'a> {
         pending: &[Unconnected],
     ) -> Result<BTreeSet<Connection>, MigrationError> {
         for node in &plan.replace {
-            for wire in graph
-                .connections(node.id)
-                .into_iter()
-                .filter(|w| w.from.node == node.id)
-            {
+            for wire in graph.user_connections_from(node.id) {
                 let replacement = self.rewire(graph, wire)?;
                 if replacement != wire {
                     plan.disconnect.push(wire);
@@ -157,6 +157,18 @@ impl<'a> Prepared<'a> {
         Ok(restored)
     }
 
+    /// The inputs that a view wire feeds from an output that has another number in the new build.
+    /// The plan has only the user's wires, and the app connects these again, so until then they
+    /// are empty rather than show another output.
+    fn views_to_empty(&self, graph: &Graph, plan: &NodeMigration) -> Vec<InputPort> {
+        plan.replace
+            .iter()
+            .flat_map(|node| graph.connections(node.id))
+            .filter(|wire| !wire.edge.is_users() && self.rewire(graph, *wire) != Ok(*wire))
+            .map(|wire| wire.to)
+            .collect()
+    }
+
     fn pending_wires(&self, graph: &Graph, pending: &[Unconnected]) -> BTreeSet<Connection> {
         let present = |id| self.nodes.contains_key(&id) || graph.description(id).is_some();
         let mut waiting = BTreeMap::<_, Vec<_>>::new();
@@ -167,7 +179,7 @@ impl<'a> Prepared<'a> {
                 || graph
                     .connections(wire.to.node)
                     .iter()
-                    .any(|live| live.to == wire.to)
+                    .any(|live| live.to == wire.to && live.edge.is_users())
             {
                 continue;
             }
