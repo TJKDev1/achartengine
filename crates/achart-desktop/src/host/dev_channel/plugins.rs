@@ -4,6 +4,7 @@
 //! [`Host::answer_dev_prompt`].
 
 use std::collections::BTreeMap;
+use std::fs::Metadata;
 use std::path::{Path, PathBuf};
 
 use achart_abi::manifest::{Manifest, Permission};
@@ -16,6 +17,7 @@ use super::{DevState, is_sensitive, is_shell};
 use crate::dev_channel::{CATALOGS_FOLDER, STORES_FOLDER};
 use crate::host::loading::DevLoad;
 use crate::host::{Host, settings_version};
+use crate::storage::STORE_FILE;
 use crate::{
     Approval, Decision, InstallError, PermissionPrompt, PluginFile, PluginFolder, PluginLoaded,
 };
@@ -59,6 +61,24 @@ struct Waiting {
     upgrade_nodes: bool,
 }
 
+/// Refuses what is at `path` if it isn't a `kind`, as `is_kind` tells. Nothing may be there, and a
+/// link is neither a folder nor a file.
+fn check_kind(
+    path: &Path,
+    kind: &str,
+    is_kind: impl Fn(&Metadata) -> bool,
+) -> Result<(), ErrorAnswer> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if is_kind(&metadata) => Ok(()),
+        Ok(_) => Err(refused(&format!(
+            "{} must be a {kind} and not a link",
+            path.display()
+        ))),
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(why) => Err(failed(&why.to_string())),
+    }
+}
+
 impl Linked {
     pub(super) fn new(dev_folder: &Path) -> Self {
         Self {
@@ -69,26 +89,18 @@ impl Linked {
         }
     }
 
-    /// Checks the folders of the installs and of the stores, and `plugin`'s in each, before
-    /// anything is read or written there. A link at either level could point at the app's own.
+    /// Checks the folders of the installs and of the stores, `plugin`'s in each and the files of
+    /// its stores, before anything is read or written there. A link at any level could point at the
+    /// app's own.
     fn check_folders(&self, plugin: &str) -> Result<(), ErrorAnswer> {
         let roots = [LINKED_FOLDER, STORES_FOLDER, CATALOGS_FOLDER];
         let roots = roots.map(|name| self.dev_folder.join(name));
-        for path in roots
-            .iter()
-            .flat_map(|root| [root.clone(), root.join(plugin)])
-        {
-            match std::fs::symlink_metadata(&path) {
-                Ok(metadata) if metadata.is_dir() => {}
-                Ok(_) => {
-                    return Err(refused(&format!(
-                        "{} must be a directory, not a link or file",
-                        path.display()
-                    )));
-                }
-                Err(why) if why.kind() == std::io::ErrorKind::NotFound => {}
-                Err(why) => return Err(failed(&why.to_string())),
-            }
+        for root in roots {
+            let folder = root.join(plugin);
+            let file = folder.join(STORE_FILE);
+            check_kind(&root, "folder", Metadata::is_dir)?;
+            check_kind(&folder, "folder", Metadata::is_dir)?;
+            check_kind(&file, "file", Metadata::is_file)?;
         }
         Ok(())
     }

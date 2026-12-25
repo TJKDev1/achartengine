@@ -589,9 +589,11 @@ impl NodeFactory for Factory<'_> {
     fn settings_version(&self, kind: &str) -> Option<u32> {
         let loaded = self.plugin(kind)?;
         // The graph drops its whole undo history for a step of another version. A build that a
-        // developer tool loaded does that only as the candidate of an upgrade (ADR 0074). Without a
-        // version here, an undo keeps such a node unbuilt.
-        if loaded.dev_stores.is_some() && self.candidate.is_none() {
+        // developer tool loaded does that only while it is upgraded itself, and not for the
+        // upgrade of another plugin (ADR 0074). Without a version here, an undo keeps such a node
+        // unbuilt.
+        let candidate = self.candidate.map(|candidate| &candidate.manifest.id);
+        if loaded.dev_stores.is_some() && candidate != Some(&loaded.manifest.id) {
             return None;
         }
         Some(settings_version(loaded.schema.as_ref()))

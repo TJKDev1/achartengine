@@ -121,6 +121,10 @@ impl Host {
         let linked = is_linked.then_some(&dev.linked);
         let path = linked.and_then(|linked| linked.path(id));
         let last_error = linked.and_then(|linked| linked.failure(id));
+        let unbuilt = linked.map(|_| {
+            let kept = self.unbuilt_nodes().iter();
+            kept.filter(|kept| kept.node.description.kind == id).count()
+        });
         let roles = manifest.roles.iter().map(|&role| role_name(role));
         object([
             ("id", text(id)),
@@ -133,6 +137,10 @@ impl Host {
             ),
             ("state", self.plugin_state(dev, id)),
             ("last_error", optional(last_error.map(text))),
+            (
+                "unbuilt_nodes",
+                optional(unbuilt.map(|count| number(count as u64))),
+            ),
             ("sensitive", Json::Bool(is_sensitive(manifest))),
             ("asked", permissions_json(&manifest.permissions)),
             ("granted", permissions_json(&loaded.approved)),

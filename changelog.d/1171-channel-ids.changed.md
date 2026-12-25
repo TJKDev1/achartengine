@@ -6,3 +6,6 @@
   `removed_nodes` is always 0 (#1171, ADR 0074).
 - **desktop:** a build that a developer tool loads or reloads upgrades nodes that the workspace had
   before to a newer settings version only with `upgrade_nodes: true` (#1171, ADR 0074).
+- **desktop:** a node that the new build of a developer tool can't run stays in the workspace,
+  unbuilt. Before, the reload removed it. `plugins.list` has the count as `unbuilt_nodes` (#1171,
+  ADR 0074).

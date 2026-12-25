@@ -9,6 +9,7 @@ use achart_host::manifest::Permission;
 
 use super::Host;
 use super::factory::node_error;
+use super::whose::LoadedBy;
 use crate::DesktopError;
 
 /// The result of applying a plugin's new grants with [`Host::set_approval`], or of starting its
@@ -22,6 +23,9 @@ pub struct Regranted {
     /// none runs on with the grants or the module it had. A node of the plugin is also removed
     /// when a node of another plugin downstream of it doesn't start again.
     pub removed: Vec<NotRestarted>,
+    /// The nodes that would be in `removed`, if a developer tool loaded the plugin. They stay in
+    /// the workspace, in [`Host::unbuilt_nodes`] (ADR 0074).
+    pub unbuilt: Vec<NotRestarted>,
     /// What happened to the plugin's catalog.
     pub catalog: CatalogRestart,
     /// What happened to the plugin's palette instance, which the variants of
@@ -29,8 +33,8 @@ pub struct Regranted {
     pub palette: CatalogRestart,
 }
 
-/// A node of the plugin that [`Host::set_approval`] or a reload couldn't build again, and
-/// removed.
+/// A node of the plugin that [`Host::set_approval`] or a reload couldn't build again, and took out
+/// of the graph.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NotRestarted {
     /// The node, which is no longer in the graph.
@@ -96,11 +100,18 @@ impl Host {
         Ok(self.restart_plugin(plugin, label))
     }
 
-    /// Builds the nodes of `plugin` again in one undo step labelled `label`, removing those
-    /// that fail, and restarts its open catalog and running palette instance, as [`set_approval`](Self::set_approval) does
-    /// when the grants change and a reload does with the new module.
+    /// Builds the nodes of `plugin` again in one undo step labelled `label`, taking those that fail
+    /// out of the graph, and restarts its open catalog and running palette instance, as
+    /// [`set_approval`](Self::set_approval) does when the grants change and a reload does with the
+    /// new module.
     pub(super) fn restart_plugin(&mut self, plugin: &str, label: String) -> Regranted {
-        let (restarted, removed) = self.restart_nodes_of(plugin, label);
+        let for_tool = self.loaded_by(plugin) == Some(LoadedBy::DeveloperTool);
+        let (restarted, failed) = self.restart_nodes_of(plugin, label);
+        let (removed, unbuilt) = if for_tool {
+            (Vec::new(), failed)
+        } else {
+            (failed, Vec::new())
+        };
         self.stop_quotes(plugin);
         let catalog = match self.restart_catalog(plugin) {
             Ok(true) => CatalogRestart::Restarted,
@@ -115,13 +126,14 @@ impl Host {
         Regranted {
             restarted,
             removed,
+            unbuilt,
             catalog,
             palette,
         }
     }
 
-    /// Builds every node of `plugin` again in one undo step labelled `label`, and removes those
-    /// that fail. Returns the nodes it built and those it removed.
+    /// Builds every node of `plugin` again in one undo step labelled `label`, and takes those that
+    /// fail out of the graph. Returns the nodes it built and those that failed.
     fn restart_nodes_of(
         &mut self,
         plugin: &str,
@@ -140,11 +152,11 @@ impl Host {
         // A restart builds the nodes downstream again too, so a node of the plugin that one
         // before it reaches is already built with the new grants.
         let mut covered = BTreeSet::new();
-        let mut removed = Vec::new();
+        let mut failed = Vec::new();
         for node in roots_first(&self.graph, &nodes) {
-            // A node is gone if an earlier restart removed it.
+            // A node is gone if an earlier restart took it out.
             let pending = !covered.contains(&node) && self.graph.description(node).is_some();
-            if pending && self.restart_or_remove(plugin, node, &mut removed) {
+            if pending && self.restart_or_take_out(plugin, node, &mut failed) {
                 covered.extend(downstream(&self.graph, node));
             }
         }
@@ -152,20 +164,20 @@ impl Host {
         self.graph.end_group();
         let restarted = nodes
             .into_iter()
-            .filter(|node| removed.iter().all(|failed| failed.node != *node))
+            .filter(|node| failed.iter().all(|failed| failed.node != *node))
             .collect();
-        (restarted, removed)
+        (restarted, failed)
     }
 
     /// Builds `node` and the nodes downstream of it again. A node of `plugin` that fails to
-    /// build is removed and added to `removed`, and the restart tried again without it. A node
-    /// of another plugin that fails is left as it is, and `node` is removed instead, so no node
+    /// build is taken out and added to `failed`, and the restart tried again without it. A node
+    /// of another plugin that fails is left as it is, and `node` is taken out instead, so no node
     /// of `plugin` runs on with its old grants. Returns whether `node` started again.
-    fn restart_or_remove(
+    fn restart_or_take_out(
         &mut self,
         plugin: &str,
         node: NodeId,
-        removed: &mut Vec<NotRestarted>,
+        not_restarted: &mut Vec<NotRestarted>,
     ) -> bool {
         loop {
             let Err(error) = self.restart(node) else {
@@ -181,15 +193,30 @@ impl Host {
                 .description(failed)
                 .is_some_and(|description| description.kind == plugin);
             let failed = if ours { failed } else { node };
-            let _removed = self.graph.remove(failed);
-            removed.push(NotRestarted {
+            self.take_out(plugin, failed, &error);
+            not_restarted.push(NotRestarted {
                 node: failed,
                 error,
             });
-            // Each turn removes a node, so the loop ends.
+            // Each turn takes a node out, so the loop ends.
             if failed == node {
                 return false;
             }
+        }
+    }
+
+    /// Takes `node` of `plugin`, which didn't start again for `error`, out of the graph. It stays
+    /// in the workspace as a node that wasn't built if a developer tool loaded the plugin: a build
+    /// that a developer tries out mustn't lose the user's nodes (ADR 0074).
+    fn take_out(&mut self, plugin: &str, node: NodeId, error: &RestartError) {
+        if self.loaded_by(plugin) == Some(LoadedBy::DeveloperTool) {
+            let error = NodeError {
+                message: error.to_string(),
+            };
+            let (unbuilt, unconnected) = self.left_out.parts_mut();
+            let _kept = self.graph.unbuild(node, error, unbuilt, unconnected);
+        } else {
+            let _removed = self.graph.remove(node);
         }
     }
 }

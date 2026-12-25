@@ -155,10 +155,11 @@ No arguments. Returns `plugins` sorted by `id`. Each entry has `id`, `linked` (b
 `"unloaded"` or an object such as `{"failed":"the user refused the plugin"}`. A pending
 first install shows `linked:true` even though reload and unload must wait for a decision.
 
-Loaded entries also have `version`, `roles`, `sensitive`, permission arrays `asked` and
-`granted` (for example `["storage",{"net":["example.org"]}]`), and `last_error` (string
-or `null`). A failed reload can leave the old module `"loaded"` with the reason in
-`last_error`. No further errors.
+Loaded entries also have `version`, `roles`, `sensitive`, permission arrays `asked` and `granted`
+(for example `["storage",{"net":["example.org"]}]`), `last_error` (string or `null`) and
+`unbuilt_nodes`, the count of the plugin's nodes that didn't start (`null` for a plugin that isn't
+linked). A failed reload can leave the old module `"loaded"` with the reason in `last_error`. No
+further errors.
 
 ### `plugins.load`
 
@@ -178,8 +179,8 @@ also if it isn't loaded now. Give your plugin another id, or uninstall the app's
 again.
 
 Load, reload and unload also get `refused` if the folder of the installs or of the stores, or the
-plugin's folder in it, is a link or a file. An open permission prompt gets `busy`. File,
-installation or startup errors get `failed`.
+plugin's folder in it, is a link or a file, or if the file of a store is a link. An open permission
+prompt gets `busy`. File, installation or startup errors get `failed`.
 
 #### Upgrades
 
@@ -198,8 +199,9 @@ again with `"upgrade_nodes":true`.
 
 Whatever your plugin gets as settings, a tool can read in its log. That includes what the user typed
 for a plugin with the same id in an earlier run, if the app doesn't have that plugin any more: the
-settings of nodes in the workspace and the saved defaults. To avoid it, keep the channel closed, or
-remove those nodes and defaults first.
+settings of nodes in the workspace, what the workspace, its windows and its charts set for that
+plugin, and the saved defaults. A new node starts with the last two, and `graph.nodes` shows them.
+To avoid it, keep the channel closed, or remove those nodes, settings and defaults first.
 
 #### Stores
 
@@ -224,6 +226,10 @@ Pass the linked `plugin` id as a string, and `upgrade_nodes` as for `plugins.loa
 the linked file and answers as `plugins.load` does, under the same prompt rules. The old module
 keeps running while the new build compiles. An unlinked id gets `not-found`, an open prompt gets
 `busy`, and a changed manifest id or a file, installation or startup error gets `failed`.
+
+A node that the new build can't run, because it has other ports or refuses the settings, stays in
+the workspace unbuilt. `unbuilt_nodes` in `plugins.list` counts it. Load a build that fits, and it
+runs again.
 
 ### `plugins.unload`
 

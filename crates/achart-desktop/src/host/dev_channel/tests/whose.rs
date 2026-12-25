@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use achart_abi::manifest::{self, StaticManifest};
 use achart_abi::settings_schema::{
     self, StaticField, StaticGroup, StaticSettingsSchema, encode_static, static_len,
 };
@@ -16,6 +17,7 @@ use super::plugins::{LOGGER, built, close, finish, load, logging_node, state_of,
 use super::{add_logger, args, ask, get, items, number, opened, text};
 use crate::host::Host;
 use crate::host::tests::{host, i64s, no_settings, wasm};
+use crate::install::fixtures::{PLAIN, encoded};
 use crate::storage::FileStorage;
 use crate::tests::empty_folder;
 use crate::{Approval, Decision, DesktopError, DevChannel, YourDefaults};
@@ -209,8 +211,8 @@ fn a_node_from_before_the_tools_plugin_keeps_its_texts_private() {
     assert_eq!((url(&mut host, old), url(&mut host, new)), (hidden, shown));
 }
 
-/// The logger with a settings schema of the version `V`, which the module itself lacks.
-fn logger_at<const V: u32>() -> Vec<u8> {
+/// A settings schema for the logger at the version `V`, which its module lacks.
+fn schema_at<const V: u32>() -> Vec<u8> {
     const SCHEMA: StaticSettingsSchema = StaticSettingsSchema::new(&[StaticGroup::inputs(
         "Inputs",
         &[
@@ -219,12 +221,20 @@ fn logger_at<const V: u32>() -> Vec<u8> {
             StaticField::f64("volatility", "Volatility", 0.1, 0.0..=1.0, 0.1),
         ],
     )]);
-    let schema = match V {
-        1 => encode_static::<{ static_len(&SCHEMA) }>(&SCHEMA).unwrap(),
-        _ => encode_static::<{ static_len(&SCHEMA) }>(&SCHEMA.with_version(2)).unwrap(),
-    };
+    match V {
+        1 => encode_static::<{ static_len(&SCHEMA) }>(&SCHEMA)
+            .unwrap()
+            .to_vec(),
+        _ => encode_static::<{ static_len(&SCHEMA) }>(&SCHEMA.with_version(2))
+            .unwrap()
+            .to_vec(),
+    }
+}
+
+/// The logger with its settings schema at the version `V`.
+fn logger_at<const V: u32>() -> Vec<u8> {
     let module = wasm("achart-test-plugin-logger");
-    with_section(&module, settings_schema::SECTION, &schema).unwrap()
+    with_section(&module, settings_schema::SECTION, &schema_at::<V>()).unwrap()
 }
 
 #[test]
@@ -413,6 +423,119 @@ fn the_undo_history_outlives_a_tools_newer_version() {
     link(&mut host, &path, LOGGER);
     let opened = host.open_workspace(&workspace).unwrap();
     assert_eq!(opened.history_dropped, None);
+    assert!(host.undo().unwrap().is_step());
+    assert_eq!(unbuilt_versions(&host), [(node, 1)]);
+}
+
+/// The code of the plugin `package` as a build of the plugin that `manifest` describes, with the
+/// logger's settings schema at the version `V`.
+fn build_of<const V: u32>(package: &str, manifest: &[u8]) -> Vec<u8> {
+    let schema = schema_at::<V>();
+    let module = with_section(&wasm(package), manifest::SECTION, manifest).unwrap();
+    with_section(&module, settings_schema::SECTION, &schema).unwrap()
+}
+
+const LOGGERS: StaticManifest = StaticManifest {
+    id: LOGGER,
+    ..PLAIN
+};
+
+/// Adds an SMA of the app's that reads `source`.
+fn add_sma(host: &mut Host, source: NodeId) -> NodeId {
+    let id = host.load_plugin(&wasm("achart-plugin-sma"), &[]).unwrap();
+    let settings = Settings::new().with("column", "close").with("period", 2);
+    let settings = settings.encode().unwrap();
+    let sma = host.add_node(&id, settings, YourDefaults::none()).unwrap();
+    let (from, to) = (source.output(0), sma.input(0));
+    host.graph_mut().connect(from, to).unwrap();
+    sma
+}
+
+#[test]
+fn a_node_that_a_tools_build_cant_run_stays_in_the_workspace() {
+    // One has other ports than the logger, and one refuses its settings.
+    for package in ["achart-test-plugin-counter-next", "achart-plugin-sma"] {
+        let workspace = empty_folder("dw-ports-workspace");
+        let mut before = host(&empty_folder("dw-ports-before"));
+        before.load_plugin(&logger_at::<1>(), &[]).unwrap();
+        let node = add_logger(&mut before, LOGGER);
+        let sma = add_sma(&mut before, node);
+        before.save_workspace(&workspace, &[]).unwrap();
+
+        let (mut host, channel) = opened("dw-ports");
+        host.load_plugin(&wasm("achart-plugin-sma"), &[]).unwrap();
+        host.open_workspace(&workspace).unwrap();
+        let path = built("dw-ports", "achart-test-plugin-logger");
+        std::fs::write(&path, logger_at::<1>()).unwrap();
+        link(&mut host, &path, LOGGER);
+        assert_eq!(unbuilt_versions(&host), []);
+        let unbuilt = |host: &mut Host| {
+            let answer = ask(host, "plugins.list", None).unwrap();
+            let mut plugins = items(get(&answer, "plugins")).iter();
+            let entry = plugins.find(|entry| text(get(entry, "id")) == LOGGER);
+            number(get(entry.unwrap(), "unbuilt_nodes"))
+        };
+        assert_eq!(unbuilt(&mut host), 0);
+
+        std::fs::write(&path, build_of::<1>(package, &encoded!(LOGGERS))).unwrap();
+        ask(&mut host, "plugins.reload", Some(plugin(LOGGER))).unwrap();
+        finish(&mut host, LOGGER);
+        assert_eq!(unbuilt_versions(&host), [(node, 1)], "{package}");
+        assert_eq!(unbuilt(&mut host), 1);
+        assert_eq!(host.unconnected().len(), 1, "the wire to the average");
+        // The history goes on without the node, and it is still there after both.
+        while host.undo().unwrap().is_step() {}
+        while host.redo().unwrap().is_step() {}
+        assert_eq!(unbuilt_versions(&host), [(node, 1)], "{package}");
+
+        close(&mut host, channel);
+        host.save_workspace(&workspace, &[]).unwrap();
+        let mut after = super::host(&empty_folder("dw-ports-after"));
+        for module in [logger_at::<1>(), wasm("achart-plugin-sma")] {
+            after.load_plugin(&module, &[]).unwrap();
+        }
+        after.open_workspace(&workspace).unwrap();
+        assert_eq!(after.unbuilt_nodes(), []);
+        let settings = &after.graph().description(node).unwrap().settings;
+        let settings = Settings::decode(settings).unwrap();
+        assert_eq!(settings.str("url"), Ok("private"));
+        let [wire] = after.graph().connections(node)[..] else {
+            panic!("{:?}", after.graph().connections(node));
+        };
+        assert_eq!(wire.to, sma.input(0));
+    }
+}
+
+#[test]
+fn an_upgrade_of_the_apps_keeps_the_history_of_a_tools_plugin() {
+    const OTHER: StaticManifest = StaticManifest {
+        id: "test.other",
+        ..PLAIN
+    };
+    fn other<const V: u32>() -> Vec<u8> {
+        build_of::<V>("achart-test-plugin-logger", &encoded!(OTHER))
+    }
+    let workspace = empty_folder("dw-both-workspace");
+    let mut before = host(&empty_folder("dw-both-before"));
+    before.load_plugin(&logger_at::<1>(), &[]).unwrap();
+    before.load_plugin(&other::<1>(), &[]).unwrap();
+    let apps = add_logger(&mut before, OTHER.id);
+    let node = add_logger(&mut before, LOGGER);
+    assert!(before.graph_mut().remove(node));
+    before.save_workspace(&workspace, &[]).unwrap();
+
+    // The history outlives only an opening that leaves no node unbuilt.
+    let (mut host, _channel) = opened("dw-both");
+    host.load_plugin(&other::<1>(), &[]).unwrap();
+    host.open_workspace(&workspace).unwrap();
+    let path = built("dw-both", "achart-test-plugin-logger");
+    std::fs::write(&path, logger_at::<2>()).unwrap();
+    link(&mut host, &path, LOGGER);
+    host.begin_reload(OTHER.id, other::<2>(), &Approval::default())
+        .unwrap();
+    finish(&mut host, OTHER.id);
+    let description = host.graph().description(apps).unwrap();
+    assert_eq!(description.settings_version, 2);
     assert!(host.undo().unwrap().is_step());
     assert_eq!(unbuilt_versions(&host), [(node, 1)]);
 }
@@ -774,8 +897,16 @@ fn a_link_in_the_dev_folder_leads_to_no_store() {
         symlink(&apps, dev.join(name).join(LOGGER)).unwrap();
         let error = load(&mut host, &path).unwrap_err();
         assert_eq!(error.kind, ErrorKind::Refused, "{name}: {error}");
-        close(&mut host, channel);
         std::fs::remove_file(dev.join(name).join(LOGGER)).unwrap();
+        // A link in the plugin's own folder, at the file of its store.
+        std::fs::create_dir(dev.join(name).join(LOGGER)).unwrap();
+        let file = dev.join(name).join(LOGGER).join("store");
+        symlink(apps.join("store"), &file).unwrap();
+        let error = load(&mut host, &path).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Refused, "{name}: {error}");
+        close(&mut host, channel);
+        std::fs::remove_file(&file).unwrap();
+        std::fs::remove_dir(dev.join(name).join(LOGGER)).unwrap();
         std::fs::remove_dir(dev.join(name)).unwrap();
         symlink(&apps, dev.join(name)).unwrap();
         let opened = host.open_dev_channel(&dev, None, "Test 1.0");

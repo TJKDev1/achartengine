@@ -319,17 +319,22 @@ isn't using just now would get all of them. So:
 - **Whatever a tool's plugin gets as settings, the tool can read.** The plugin runs with them and
   can log them, and a tool reads its plugin's log. That includes what the user typed for a plugin
   with that id in an earlier run, if the app doesn't have that plugin any more: the settings of old
-  nodes in the workspace, and the user's saved defaults, with which a new node starts, and which
-  `graph.nodes` and a recording then show. Without the old nodes a developer couldn't open their own
-  workspace again. The user avoids it by keeping the channel closed, or by removing the old nodes
-  and defaults before a tool loads such a plugin. The length in `graph.nodes` only keeps a tool from
-  reading an old text by accident.
+  nodes in the workspace, what the workspace, its windows and its charts set for that plugin (their
+  layers), and the user's saved defaults. A new node starts with those layers and defaults, and
+  `graph.nodes` and a recording then show them. Without the old nodes a developer couldn't open
+  their own workspace again. The user avoids it by keeping the channel closed, or by removing the
+  old nodes, layers and defaults before a tool loads such a plugin. The length in `graph.nodes` only
+  keeps a tool from reading an old text by accident.
 - **A tool's build doesn't upgrade what the workspace had before.** A newer settings version changes
   nodes, layers and undo steps for good. If the workspace had anything of the plugin as it was
   opened, `plugins.load` leaves the older nodes unbuilt, as they are, and says how many, and
   `plugins.reload` is refused. A workspace opened while a tool's plugin runs isn't upgraded to it
   either. A developer who wants the upgrade sends `upgrade_nodes: true`. If the workspace had
   nothing of the plugin, its nodes are the ones added since, and are upgraded without it.
+- **A node that a tool's build can't run stays in the workspace,** unbuilt, with its settings, its
+  owner and its wires, as a node of a missing plugin does. That goes for a reload whose module has
+  other ports or refuses the settings. `plugins.list` says how many there are, and the next build
+  that fits runs them again. A plugin of the app's removes such a node (ADR 0079).
 - **The app's calls don't reach a tool's plugin.** `begin_reload`, `watch_plugin_file` and
   `set_approval` refuse it, so a tool's plugin never gets the app's module, nor live orders.
 - **A tool's shell has a saved state of its own,** which no workspace saves. The user's shell with
@@ -340,8 +345,8 @@ isn't using just now would get all of them. So:
   things differ from a plugin that the app loaded. All workspaces share the one store for each
   plugin, so if two of them have nodes that use the same keys, the plugin has to tell them apart by
   itself. A copy of a workspace doesn't have the store. And the plugin starts with an empty one once
-  it is installed in the app. The host checks that none of these folders is a link, as the channel
-  opens and at each load.
+  it is installed in the app. The host checks that none of these folders and store files is a link,
+  the folders as the channel opens and all of them at each load.
 
 A linked plugin may be granted at most `orders: paper`. The prompt offers live orders only for an
 install the user makes in the window, so a module the channel can replace never holds them. A reload
@@ -363,15 +368,16 @@ click meant for the window behind it can't approve it. It is answered once, and 
 each prompt has a number, and an answer to one from before the channel closed does nothing. Enter
 never approves, as in ADR 0059. A plugin that asks for nothing loads at once.
 
-**Unloading.** A pending permission prompt for the plugin blocks unload with `busy`.
-Load, reload and unload refuse an install folder or plugin subfolder that is a link or a file.
-`plugins.unload` unloads the plugin and removes its install from `dev/plugins/`; its store stays, as
-after ADR 0059's removal. No operation removes a node from the workspace. The plugin's nodes stay as
-nodes of a plugin that isn't loaded, which the host keeps as it keeps them on open (DESIGN §4.7),
-until a `plugins.load` links the plugin again. That adds no step to the undo history. A plugin whose
-manifest asks for `orders` can't be unloaded over the channel, since its nodes may hold resting
-orders ([ADR 0049](0049-resting-orders-stops-and-cancels.md)), and dropping a strategy's paper
-orders and positions is the user's decision; the user removes it in the window.
+**Unloading.** A pending permission prompt for the plugin blocks unload with `busy`. Load, reload
+and unload refuse a folder of installs or stores, or a plugin's folder in it, that is a link or a
+file, and a store's file that is a link. `plugins.unload` unloads the plugin and removes its install
+from `dev/plugins/`; its store stays, as after ADR 0059's removal. No operation removes a node from
+the workspace. The plugin's nodes stay as nodes of a plugin that isn't loaded, which the host keeps
+as it keeps them on open (DESIGN §4.7), until a `plugins.load` links the plugin again. That adds no
+step to the undo history. A plugin whose manifest asks for `orders` can't be unloaded over the
+channel, since its nodes may hold resting orders
+([ADR 0049](0049-resting-orders-stops-and-cancels.md)), and dropping a strategy's paper orders and
+positions is the user's decision; the user removes it in the window.
 
 **Sessions.** Opening the channel loads nothing by itself. A client sends `plugins.load` again for
 each plugin it wants, and a load of an id already in `dev/plugins/` installs it again from the path
@@ -647,16 +653,16 @@ loaded for new nodes. Series start at the next frame, as after an open.
 to stop first, this covers a plugin with node and series roles, which a reload refuses.
 
 **When a module at the same settings version arrives.** `finish_loads` swaps it in where
-`begin_load`'s modules are
-installed: the plugin's commands and services on the bus become the new module's, and the host
-restarts what runs the plugin with `set_approval`'s machinery (ADR 0079). The plugin's nodes
-start again from their descriptions in one undo step labelled `Reload` and the plugin's name,
-roots first, and a node that doesn't start on the new module is removed in that step. Its open
-catalog starts again with the settings it opened with. If the plugin is the app's shell, the
-host saves the shell's state and starts it again with it; a running shell whose new instance
-doesn't start keeps its old one. `PluginLoaded::result` is `Ok(Some(Reloaded))` with what started again,
-or the compile's error with the old module still running. `unload_plugin` cancels a reload that
-is compiling and unloads the plugin; an unload it refuses leaves the reload compiling.
+`begin_load`'s modules are installed: the plugin's commands and services on the bus become the new
+module's, and the host restarts what runs the plugin with `set_approval`'s machinery (ADR 0079). The
+plugin's nodes start again from their descriptions in one undo step labelled `Reload` and the
+plugin's name, roots first, and a node that doesn't start on the new module is removed in that step.
+If a developer tool loaded the plugin, it stays unbuilt instead. Its open catalog starts again with
+the settings it opened with. If the plugin is the app's shell, the host saves the shell's state and
+starts it again with it; a running shell whose new instance doesn't start keeps its old one.
+`PluginLoaded::result` is `Ok(Some(Reloaded))` with what started again, or the compile's error with
+the old module still running. `unload_plugin` cancels a reload that is compiling and unloads the
+plugin; an unload it refuses leaves the reload compiling.
 
 **The kind stays the plugin's id.** ADR 0034 makes a module version its own kind, so a replay
 and an undo build the module each step ran. The desktop host names a plugin's nodes, catalog,
