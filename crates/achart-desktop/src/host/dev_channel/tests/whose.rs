@@ -550,6 +550,8 @@ fn a_reload_to_a_newer_version_is_refused_while_the_workspace_has_older_nodes() 
     std::fs::write(&path, logger_at::<1>()).unwrap();
     host.open_workspace(&workspace).unwrap();
     link(&mut host, &path, LOGGER);
+    // Another node of the user's isn't counted.
+    add_viewer(host.graph_mut(), &[node.output(0)]);
     std::fs::write(&path, logger_at::<2>()).unwrap();
     let error = ask(&mut host, "plugins.reload", Some(plugin(LOGGER))).unwrap_err();
     assert_eq!(error.kind, ErrorKind::Refused);
