@@ -302,8 +302,8 @@ pub enum HostEdit {
 impl HostEdit {
     /// Whether an undo or a redo can make this edit: whether it is one of the edits that take
     /// another back. An undo never adds a node or reserves an id, a view wire is in no step, a
-    /// wake and a request for older rows have nothing to take back, and the marks of the undo history are no edits of
-    /// the graph.
+    /// wake and a request for older rows have nothing to take back, and the marks of the undo
+    /// history are no edits of the graph.
     pub(crate) fn is_undoable(&self) -> bool {
         match self {
             Self::Replace { .. }

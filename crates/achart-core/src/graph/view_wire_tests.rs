@@ -205,6 +205,7 @@ struct Desk {
 }
 
 impl Desk {
+    /// The history has three steps, an add for each node.
     fn new() -> Self {
         let log = Log::default();
         let mut build = nodes(&log);
@@ -285,6 +286,18 @@ impl Desk {
     fn abandon(&mut self) {
         let walked = self.graph.abandon_group(&mut nodes(&self.log)).unwrap();
         assert!(walked.is_step(), "there is something to take back");
+    }
+
+    /// Builds `node` anew from `description`, as an upgrade of its plugin does.
+    fn migrate(&mut self, id: NodeId, description: NodeDescription) {
+        let plan = NodeMigration {
+            replace: vec![SavedNode { id, description }],
+            ..NodeMigration::default()
+        };
+        let mut build = nodes(&self.log);
+        self.graph
+            .migrate_nodes(&plan, &mut build, |_, _| None)
+            .unwrap();
     }
 
     /// What feeds the panel's `port`.
@@ -512,17 +525,7 @@ fn a_node_built_again_keeps_a_view_wire_that_fits() {
     };
     let migrate: Rebuild = |desk, node| {
         let description = desk.graph.description(node).unwrap().clone();
-        let plan = NodeMigration {
-            replace: vec![SavedNode {
-                id: node,
-                description,
-            }],
-            ..NodeMigration::default()
-        };
-        let mut build = nodes(&desk.log);
-        desk.graph
-            .migrate_nodes(&plan, &mut build, |_, _| None)
-            .unwrap();
+        desk.migrate(node, description);
     };
     for (case, rebuild) in [
         ("restart", restart),
@@ -559,13 +562,43 @@ fn a_restart_and_its_undo_dont_follow_a_view_wire() {
         .connect_view(desk.second.output(0), desk.panel.input(0))
         .unwrap();
     assert!(desk.graph.undo(&mut counted).unwrap().is_step());
-    assert_eq!(kinds, ["account"; 2], "the panel isn't kinds again");
+    assert_eq!(kinds, ["account"; 2], "the panel isn't built again");
     assert_eq!(desk.shown(0), Some(desk.second));
 }
 
-/// A run with every edit that makes, moves or takes away a view wire. The user's edits are among
-/// them, and undos and redos of those.
+/// A run with every way in which a view wire comes, moves and goes, by the app's calls and by the
+/// user's edits, their undos and their redos.
 fn busy_run() -> Desk {
+    let mut desk = users_edits();
+    // Bars without a close don't fit the panel.
+    desk.show(desk.first);
+    desk.step();
+    let times = describe("times");
+    desk.graph
+        .replace(desk.first, times.clone(), &mut nodes(&desk.log))
+        .unwrap();
+    assert_eq!(desk.wire(0), None);
+    desk.step();
+    desk.undo();
+    // An upgrade keeps the wire that fits, and drops the one that doesn't.
+    desk.show(desk.first);
+    desk.step();
+    desk.migrate(desk.first, account(1));
+    assert!(desk.wire(0).is_some());
+    desk.step();
+    desk.migrate(desk.first, times);
+    assert_eq!(desk.wire(0), None);
+    desk.step();
+    assert!(desk.graph.remove(desk.panel));
+    desk.step();
+    desk.undo();
+    desk.show(desk.second);
+    desk.step();
+    desk
+}
+
+/// The first part of [`busy_run`]: wires, a group, a restart and a removed account.
+fn users_edits() -> Desk {
     let mut desk = Desk::new();
     let input = desk.panel.input(0);
     desk.show(desk.first);
@@ -781,23 +814,23 @@ fn connect_view_refuses_what_it_cant_feed() {
 
 #[test]
 fn nothing_of_the_old_account_stays_while_there_are_no_new_rows() {
-    type Change = fn(&mut Desk);
-    let move_on: Change = |desk| {
+    type Edit = fn(&mut Desk);
+    let move_on: Edit = |desk| {
         let mut build = nodes(&desk.log);
         let silent = desk.graph.add_described(account(0), &mut build).unwrap();
         desk.show(silent);
     };
-    let disconnect: Change = |desk| {
+    let disconnect: Edit = |desk| {
         let input = desk.panel.input(0);
         assert!(desk.graph.disconnect_view(input).is_some());
     };
-    let remove: Change = |desk| assert!(desk.graph.remove(desk.first));
+    let remove: Edit = |desk| assert!(desk.graph.remove(desk.first));
     let cases = [
         ("an account without rows", move_on),
         ("disconnect_view", disconnect),
         ("the account removed", remove),
     ];
-    for (case, change) in cases {
+    for (case, edit) in cases {
         let mut desk = Desk::new();
         desk.show(desk.first);
         let third = desk.panel.input(2);
@@ -805,8 +838,8 @@ fn nothing_of_the_old_account_stays_while_there_are_no_new_rows() {
             .connect_view(desk.second.output(0), third)
             .unwrap();
         assert_eq!(desk.shown(0), Some(desk.first));
-        change(&mut desk);
-        // No account has news, so only the change makes the panel run.
+        edit(&mut desk);
+        // No account has news, so only the edit makes the panel run.
         desk.graph.step(Timestamp(2)).unwrap();
         let expected = Shown {
             now: 2,
@@ -818,53 +851,66 @@ fn nothing_of_the_old_account_stays_while_there_are_no_new_rows() {
 }
 
 #[test]
-fn a_required_input_takes_no_view_wire() {
+fn a_node_with_a_required_input_takes_no_view_wire() {
     let mut desk = Desk::new();
     let mut build = nodes(&desk.log);
     let strict = desk
         .graph
         .add_described(describe("strict"), &mut build)
         .unwrap();
-    let input = strict.input(0);
     let from = desk.first.output(0);
+    // The user feeds the required one. If its rows go away, the node waits with the old view.
+    desk.graph
+        .connect(desk.second.output(0), strict.input(0))
+        .unwrap();
+    let input = strict.input(0);
     let refused = Err(ConnectError::ViewIntoRequired { input });
+    assert_eq!(desk.graph.connect_view(from, strict.input(1)), refused);
+    desk.graph.disconnect(input).unwrap();
     assert_eq!(desk.graph.connect_view(from, input), refused);
-    assert_eq!(desk.graph.connect_view(from, strict.input(1)), Ok(()));
 
-    // A panel whose new build needs the input loses the wire into it.
+    // A panel whose new build needs an input loses all its view wires.
     desk.show(desk.first);
     desk.graph.connect_view(from, desk.panel.input(1)).unwrap();
     desk.graph
         .replace(desk.panel, describe("strict"), &mut build)
         .unwrap();
-    assert_eq!(desk.wire(0), None);
-    assert_eq!(
-        desk.wire(1),
-        Some(Connection::view(from, desk.panel.input(1)))
-    );
+    assert_eq!(desk.graph.connections(desk.panel), []);
 }
 
 #[test]
 fn disconnect_leaves_a_view_wire_to_the_app() {
     let mut desk = Desk::new();
     let input = desk.panel.input(0);
-    assert_eq!(desk.graph.disconnect_view(input), None);
-    assert_eq!(desk.graph.disconnect_view(desk.panel.input(3)), None);
     desk.show(desk.first);
     assert_eq!(desk.graph.disconnect(input), None);
     assert_eq!(steps(&desk.graph), (3, 0), "no step");
     assert_eq!(desk.shown(0), Some(desk.first));
+}
 
-    let connections = desk.graph.connections(desk.panel);
-    assert_eq!(
-        connections,
-        [Connection::view(desk.first.output(0), input)],
-        "listed as a view wire"
-    );
-    let users = connections.iter().map(|wire| wire.edge.is_users());
-    assert_eq!(users.collect::<Vec<_>>(), [false]);
-    assert!(Edge::Forward.is_users() && Edge::Feedback.is_users());
+#[test]
+fn connections_tell_a_view_wire_from_the_users() {
+    let mut desk = Desk::new();
+    let from = desk.first.output(0);
+    let users = Connection::forward(from, desk.panel.input(1));
+    desk.graph.connect(from, users.to).unwrap();
+    desk.show(desk.first);
+    let view = Connection::view(from, desk.panel.input(0));
+    assert_eq!(desk.graph.connections(desk.panel), [view, users]);
+    assert_eq!(desk.graph.user_connections_from(desk.first), [users]);
+    assert_eq!(desk.graph.user_connections_from(desk.panel), []);
+    let kinds = [Edge::Forward, Edge::Feedback, Edge::View];
+    assert_eq!(kinds.map(Edge::is_users), [true, true, false]);
+}
 
+#[test]
+fn disconnect_view_empties_an_input_that_has_a_view_wire() {
+    let mut desk = Desk::new();
+    let input = desk.panel.input(0);
+    assert_eq!(desk.graph.disconnect_view(input), None);
+    assert_eq!(desk.graph.disconnect_view(desk.panel.input(3)), None);
+    desk.show(desk.first);
+    desk.step();
     assert_eq!(
         desk.graph.disconnect_view(input),
         Some(desk.first.output(0))

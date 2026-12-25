@@ -1286,6 +1286,30 @@ fn connect_reports_the_first_failed_check() {
 }
 
 #[test]
+fn the_errors_of_view_wires_say_what_the_node_needs() {
+    let node = NodeId(2);
+    let cases = [
+        (
+            ConnectError::NotForViews {
+                input: node.input(0),
+            },
+            "input 0 of node 2 can't have a view wire: its node has outputs or a feedback edge \
+             into it",
+        ),
+        (
+            ConnectError::ViewIntoRequired {
+                input: node.input(0),
+            },
+            "input 0 of node 2 isn't optional, so its node can't have a view wire: while the input \
+             has no rows, the node would keep what it showed before",
+        ),
+    ];
+    for (error, text) in cases {
+        assert_eq!(error.to_string(), text);
+    }
+}
+
+#[test]
 fn connect_error_messages() {
     let node = NodeId(2);
     let cases = [
@@ -1324,20 +1348,6 @@ fn connect_error_messages() {
                 to: NodeId(0).input(0),
             },
             "feeding output 0 of node 2 into input 0 of node 0 would make a cycle",
-        ),
-        (
-            ConnectError::NotForViews {
-                input: node.input(0),
-            },
-            "input 0 of node 2 can't have a view wire: its node has outputs or a feedback edge \
-             into it",
-        ),
-        (
-            ConnectError::ViewIntoRequired {
-                input: node.input(0),
-            },
-            "input 0 of node 2 can't have a view wire: it isn't optional, so its node would keep \
-             the rows it had while there are no new ones",
         ),
         (
             ConnectError::NoEmptyDataset {

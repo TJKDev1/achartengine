@@ -566,10 +566,10 @@ impl fmt::Display for LoadError {
 impl core::error::Error for LoadError {}
 
 impl Graph {
-    /// The graph as a workspace stores it: its seed, its nodes' ids and descriptions, its
+    /// The graph as a workspace stores it: its seed, its nodes' ids and descriptions, the user's
     /// connections with their kinds of edge, by input port, its drawings, in drawing order, its
-    /// windows and charts, its series in their order, and its undo history, where an open
-    /// group's edits so far are the latest step.
+    /// windows and charts, its series in their order, and its undo history, where an open group's
+    /// edits so far are the latest step.
     #[must_use]
     pub fn save(&self) -> SavedGraph {
         let nodes = self

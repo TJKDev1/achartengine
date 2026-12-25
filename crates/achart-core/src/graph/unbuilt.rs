@@ -495,7 +495,7 @@ impl Graph {
                     layers.insert(key, layer);
                 }
             }
-            let Unwired { wires, .. } = graph.disconnect_all(node);
+            let Unwired { users: wires, .. } = graph.disconnect_all(node);
             graph.reset_slot(node, None);
             let fed: Vec<NodeId> = wires
                 .iter()
@@ -526,7 +526,7 @@ impl Graph {
             }
         }
         for connection in derived_dropped {
-            if let Err(error) = self.without_inverse(|graph| graph.connect_edge(connection))
+            if let Err(error) = self.without_inverse(|graph| graph.connect_with(connection))
                 && !insert_unconnected(unconnected, Unconnected { connection, error })
             {
                 return false;
@@ -603,7 +603,7 @@ impl Graph {
 
     /// Tries to wire `connection` live without recording an inverse; keeps it in `wires` on error.
     fn reconnect_or_keep(&mut self, connection: Connection, wires: &mut Vec<Unconnected>) {
-        if let Err(error) = self.without_inverse(|graph| graph.connect_edge(connection)) {
+        if let Err(error) = self.without_inverse(|graph| graph.connect_with(connection)) {
             let _kept = insert_unconnected(wires, Unconnected { connection, error });
         }
     }
@@ -620,7 +620,7 @@ impl Graph {
             let mut next = Vec::new();
             for wire in pending {
                 if let Err(error) =
-                    self.without_inverse(|graph| graph.connect_edge(wire.connection))
+                    self.without_inverse(|graph| graph.connect_with(wire.connection))
                 {
                     next.push(Unconnected {
                         connection: wire.connection,
@@ -681,7 +681,7 @@ impl Graph {
         let from_live = self.exists(connection.from.node);
         let to_live = self.exists(connection.to.node);
         if from_live && to_live {
-            match self.connect_edge(connection) {
+            match self.connect_with(connection) {
                 Ok(()) => return Ok(()),
                 Err(error @ ConnectError::Mismatch { .. }) if !state.nodes.is_empty() => {
                     if !insert_unconnected(state.wires, Unconnected { connection, error }) {
@@ -711,10 +711,6 @@ impl Graph {
             input: connection.to,
         }]);
         Ok(())
-    }
-
-    fn connect_edge(&mut self, connection: Connection) -> Result<(), ConnectError> {
-        self.connect_with(connection)
     }
 
     fn apply_owner_unbuilt(

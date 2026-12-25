@@ -24,6 +24,8 @@ use crate::{
     SwitchedOff, WindowKey,
 };
 
+mod view_wire_tests;
+
 const SECOND: i64 = 1_000_000_000;
 const TICKET: &str = "test.ticket";
 const BUY: OrderRequest = OrderRequest::Place(NewOrder::market(1.0));
@@ -186,6 +188,13 @@ impl Trade {
         let moved = HandOrder::Replace { order: stop, with };
         let host = &mut self.desk.app.host;
         host.order_by_hand(self.broker, moved).unwrap()
+    }
+
+    /// The user buys `quantity` at `broker` in the app's own code.
+    fn app_buys(&mut self, broker: NodeId, quantity: f64) {
+        let buy = HandOrder::Place(NewOrder::market(quantity));
+        let host = &mut self.desk.app.host;
+        host.order_by_hand(broker, buy).unwrap();
     }
 
     /// The name of the order that rests longest.

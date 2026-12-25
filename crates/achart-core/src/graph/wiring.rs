@@ -47,7 +47,7 @@ pub(super) struct Ports {
     pub(super) empty_inputs: Vec<Option<Dataset>>,
     /// One entry per input port: what feeds it, if anything.
     pub(super) sources: Vec<Option<Source>>,
-    /// One entry per output port: the input ports it feeds, over either kind of edge, in the
+    /// One entry per output port: the input ports it feeds, over any kind of edge, in the
     /// order they were connected.
     pub(super) consumers: Vec<Vec<InputPort>>,
     /// One entry per output port: a dataset with its schema's columns and no rows, which a
@@ -73,7 +73,8 @@ pub enum Edge {
 }
 
 impl Edge {
-    /// Whether the user made the connection, so that it is saved and an undo takes it back.
+    /// Whether the connection is one of the user's wiring: saved, and taken back by an undo. A view
+    /// wire is neither.
     #[must_use]
     pub const fn is_users(self) -> bool {
         match self {
@@ -279,6 +280,13 @@ fn takes_view_wires(ports: &[Ports], node: NodeId) -> bool {
     !has_outputs && !wires.any(|wire| wire.edge == Edge::Feedback)
 }
 
+/// The first input of `node` that isn't optional. The node waits while that one has no rows.
+fn required_input(ports: &[Ports], node: NodeId) -> Option<InputPort> {
+    let own = ports.get(node.0)?;
+    let port = own.empty_inputs.iter().position(Option::is_none)?;
+    Some(node.input(port))
+}
+
 /// Whether `connection` can be made.
 fn check(ports: &[Ports], connection: Connection) -> Result<(), ConnectError> {
     let Connection { from, to, edge } = connection;
@@ -292,8 +300,10 @@ fn check(ports: &[Ports], connection: Connection) -> Result<(), ConnectError> {
     if edge == Edge::View && !takes_view_wires(ports, to.node) {
         return Err(ConnectError::NotForViews { input: to });
     }
-    if edge == Edge::View && empty_input(ports, to).is_none() {
-        return Err(ConnectError::ViewIntoRequired { input: to });
+    if edge == Edge::View
+        && let Some(input) = required_input(ports, to.node)
+    {
+        return Err(ConnectError::ViewIntoRequired { input });
     }
     produced
         .satisfies(required)

@@ -356,6 +356,7 @@ impl Host {
     ///
     ///     /// In `before_step`. `now` is a clock that never goes back.
     ///     fn before_step(&mut self, host: &mut Host, windows: &Windows, now: Duration) {
+    ///         // After `Graph::connect_view`, if the app chooses what the panel shows.
     ///         self.chosen.retain(|choice| match host.connect_panel_to_broker(choice) {
     ///             Ok(_) => true,
     ///             // The user has to choose again.
@@ -652,8 +653,9 @@ impl Host {
         })
     }
 
-    /// Ends the connections whose broker isn't what it was, everything that was requested with a
-    /// connection that has ended, and the questions about a stop that has changed.
+    /// Ends the connections whose broker or panel's wires aren't what they were, everything that
+    /// was requested with a connection that has ended, and the questions about a stop that has
+    /// changed.
     pub(super) fn end_panel_requests(&mut self) {
         let mut live = BTreeSet::new();
         for linked in self.links.values_mut().filter(|linked| linked.is_alive()) {
