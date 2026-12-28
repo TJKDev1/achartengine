@@ -97,6 +97,15 @@ impl<'a> Args<'a> {
             .ok_or_else(|| bad_request(&format!("{name} is missing")))
     }
 
+    /// Whether the member `name` is `true`. It counts as `false` if it is left out.
+    pub(super) fn flag(&self, name: &str) -> Result<bool, ErrorAnswer> {
+        match self.get(name) {
+            None => Ok(false),
+            Some(Json::Bool(value)) => Ok(*value),
+            Some(_) => Err(bad_request(&format!("{name} must be true or false"))),
+        }
+    }
+
     /// The member `name` as text, or `None` if it is left out.
     pub(super) fn text(&self, name: &str) -> Result<Option<&'a str>, ErrorAnswer> {
         match self.get(name) {

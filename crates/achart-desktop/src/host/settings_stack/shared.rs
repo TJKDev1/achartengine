@@ -283,7 +283,11 @@ impl Host {
     }
 
     /// Adds a node with the settings and the own layers of `node`, owned by `owner`.
-    fn copy_node(&mut self, node: NodeId, owner: Owner) -> Result<NodeId, StackError> {
+    pub(in crate::host) fn copy_node(
+        &mut self,
+        node: NodeId,
+        owner: Owner,
+    ) -> Result<NodeId, StackError> {
         let missing = StackError::NoSuchSubject(Subject::Node(node));
         let description = self.graph.description(node).ok_or(missing)?.clone();
         let copy = self
@@ -293,6 +297,7 @@ impl Host {
                 error: node_error(error),
             })?;
         self.copy_own_layers(Subject::Node(node), Subject::Node(copy))?;
+        self.note_copied_node(node, copy);
         Ok(copy)
     }
 

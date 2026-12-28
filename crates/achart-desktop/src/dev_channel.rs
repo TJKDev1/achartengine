@@ -42,6 +42,12 @@ pub const MAX_CONNECTIONS: usize = 4;
 /// How long a connection has to send its hello before the host closes it.
 pub const HELLO_WITHIN: Duration = Duration::from_secs(5);
 
+/// The folder in the dev folder with what the nodes of tools' plugins store.
+pub(crate) const STORES_FOLDER: &str = "stores";
+
+/// The folder in the dev folder with what the catalogs and quotes of tools' plugins store.
+pub(crate) const CATALOGS_FOLDER: &str = "catalogs";
+
 /// The folder the host writes files for clients into, emptied each time the channel opens.
 pub const OUT_FOLDER: &str = "out";
 
@@ -243,6 +249,9 @@ fn open_for_user(
     platform::prepare_folder(options.folder, Create::Yes)?;
     let lock = take_lock(options.folder)?;
     empty_out_folder(options.folder)?;
+    for name in [STORES_FOLDER, CATALOGS_FOLDER] {
+        platform::prepare_folder(&options.folder.join(name), Create::Yes)?;
+    }
     let token = random_hex(32)?;
     let (listener, address) = platform::bind(options.folder, options.socket_folder)?;
     let inbox = Arc::new(Inbox::new(wake));

@@ -129,6 +129,9 @@ pub(crate) enum FeedUnfit {
     NotOpen,
     /// The plugin isn't loaded.
     NoPlugin,
+    /// A developer tool loaded the plugin. A feed is the user's, and so are its settings and the
+    /// prices that reach their account, so only the app's plugin runs it (ADR 0074).
+    DeveloperTool,
     /// It is no source: its nodes aren't compute nodes, or the node takes inputs.
     NoSource,
     /// It needs this service of another plugin, and no plugin answers a feed.
@@ -144,6 +147,7 @@ impl fmt::Display for FeedUnfit {
         match self {
             Self::NotOpen => f.write_str("the host has no store for price feeds"),
             Self::NoPlugin => f.write_str("its plugin isn't loaded"),
+            Self::DeveloperTool => f.write_str("a developer tool loaded its plugin"),
             Self::NoSource => f.write_str("the plugin is no source"),
             Self::NeedsService(name) => {
                 write!(f, "it needs the service {name}, which no feed can use")
@@ -464,6 +468,9 @@ impl Host {
         version: u32,
     ) -> Result<(Vec<u8>, u32), FeedUnfit> {
         let loaded = self.plugins.get(plugin).ok_or(FeedUnfit::NoPlugin)?;
+        if loaded.dev_stores.is_some() {
+            return Err(FeedUnfit::DeveloperTool);
+        }
         if loaded.role != Role::Compute {
             return Err(FeedUnfit::NoSource);
         }

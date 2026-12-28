@@ -118,9 +118,10 @@ No arguments. Returns `step` and `nodes` sorted by `id`. Each entry has `id`, `k
 `from_port` and `edge` (`forward`, `feedback`, or `view` for what the app shows in a panel). No further errors.
 
 Sensitive plugins show `null` for settings. Otherwise settings map names to values, or
-`{"undecodable":true}` if decoding failed. Free text and unknown strings appear as byte
-lengths such as `{"length":12}` unless the channel linked the plugin. Choices, colours,
-line styles and columns keep their values.
+`{"undecodable":true}` if decoding failed. Free text and unknown strings appear as byte lengths such
+as `{"length":12}` unless the channel linked the plugin and the node was added while it ran. A node
+that came with a workspace opened since shows lengths, your own too, and so does a copy of such a
+node. Choices, colours, line styles and columns keep their values.
 
 ### `logs.read`
 
@@ -140,7 +141,8 @@ done, or `check`. `feed` is the number of the price feed that wrote the line, wh
 The cursor advances past skipped lines too.
 
 The host includes lines from linked plugins and loaded non-sensitive plugins. Naming an
-unlinked sensitive plugin gets `refused` and naming an unknown plugin gets `not-found`.
+unlinked sensitive plugin gets `refused`. Naming an unknown plugin gets `not-found`, and so does
+one of the app's that isn't loaded.
 
 ### `plugins.list`
 
@@ -153,27 +155,66 @@ No arguments. Returns `plugins` sorted by `id`. Each entry has `id`, `linked` (b
 `"unloaded"` or an object such as `{"failed":"the user refused the plugin"}`. A pending
 first install shows `linked:true` even though reload and unload must wait for a decision.
 
-Loaded entries also have `version`, `roles`, `sensitive`, permission arrays `asked` and
-`granted` (for example `["storage",{"net":["example.org"]}]`), and `last_error` (string
-or `null`). A failed reload can leave the old module `"loaded"` with the reason in
-`last_error`. No further errors.
+Loaded entries also have `version`, `roles`, `sensitive`, permission arrays `asked` and `granted`
+(for example `["storage",{"net":["example.org"]}]`), `last_error` (string or `null`) and
+`unbuilt_nodes`, the count of the plugin's nodes that didn't start (`null` for a plugin that isn't
+linked). A failed reload can leave the old module `"loaded"` with the reason in `last_error`. No
+further errors.
 
 ### `plugins.load`
 
 ```json
-{"id":10,"op":"plugins.load","args":{"path":"/tmp/ind.sma.wasm"}}
+{"id":10,"op":"plugins.load","args":{"path":"/tmp/ind.sma.wasm","upgrade_nodes":false}}
 ```
 
-Pass the absolute `path` of a Wasm plugin. A relative path gets `bad-request`. The host
-links the manifest id to that path and installs under `plugins` in the dev folder.
-It returns `plugin` and `state`: `"compiling"` or `"waiting-for-user"`. Check `plugins.list`
-for the outcome. Only the user can answer a prompt. A plugin asking for nothing skips
-the prompt, as does a non-sensitive plugin with a previous approval and no new requests.
+Pass the absolute `path` of a Wasm plugin. A relative path gets `bad-request`. The host links the
+manifest id to that path and installs under `plugins` in the dev folder. `upgrade_nodes` is `false`
+unless you send it. It returns `plugin`, `state` (`"compiling"` or `"waiting-for-user"`) and the
+count `unbuilt_nodes`, described under [Upgrades](#upgrades). Check `plugins.list` for the outcome.
+Only the user can answer a prompt. A plugin asking for nothing skips the prompt, as does a
+non-sensitive plugin with a previous approval and no new requests.
 
-Replacing an unlinked plugin the app has loaded or is compiling gets `refused`.
-Load, reload and unload also get `refused` if the install folder or its plugin subfolder
-is a link or a file.
-An open permission prompt gets `busy`. File, installation or startup errors get `failed`.
+An id of the app's gets `refused`: one that the app has loaded or begun to load since it started,
+also if it isn't loaded now. Give your plugin another id, or uninstall the app's and start the app
+again.
+
+Load, reload and unload also get `refused` if the folder of the installs or of the stores, or the
+plugin's folder in it, is a link or a file, or if the file of a store is a link. An open permission
+prompt gets `busy`. File, installation or startup errors get `failed`.
+
+#### Upgrades
+
+A build with a newer settings version changes the settings of the plugin's nodes, for good and
+outside the undo history. If the open workspace had nodes, settings or undo steps of the plugin as
+it was opened, the host doesn't do that by itself. `plugins.load` then loads the plugin and leaves
+the older nodes unbuilt, as they are. `unbuilt_nodes` says how many there are. `plugins.reload` gets
+`refused`, and the old build runs on. Send `"upgrade_nodes":true` with either to upgrade them, best
+on a copy of the workspace. If the workspace had nothing of the plugin, its nodes are those added
+since, and they are upgraded without it.
+
+A workspace opened while your plugin runs isn't upgraded either. Unload the plugin, and load it
+again with `"upgrade_nodes":true`.
+
+#### Settings
+
+Whatever your plugin gets as settings, a tool can read in its log. That includes what the user typed
+for a plugin with the same id in an earlier run, if the app doesn't have that plugin any more: the
+settings of nodes in the workspace, what the workspace, its windows and its charts set for that
+plugin, and the saved defaults. A new node starts with the last two, and `graph.nodes` shows them.
+To avoid it, keep the channel closed, or remove those nodes, settings and defaults first.
+
+#### Stores
+
+A linked plugin has its stores in the dev folder, `stores` for its nodes and `catalogs` for its
+catalog and quotes. They stay when the channel closes, and differ from an installed plugin's:
+
+- All workspaces share them. If nodes in two workspaces use the same keys, your plugin has to tell
+  them apart. Two nodes that are there at the same time can
+  [claim a name](adr/0021-storage-host-calls.md), as in one workspace.
+- A copy of a workspace doesn't have them.
+- Once the plugin is installed in the app, it starts with an empty store.
+
+Closing the channel unloads your plugins and keeps their nodes. Load them again next time.
 
 ### `plugins.reload`
 
@@ -181,10 +222,14 @@ An open permission prompt gets `busy`. File, installation or startup errors get 
 {"id":11,"op":"plugins.reload","args":{"plugin":"ind.sma"}}
 ```
 
-Pass the linked `plugin` id as a string. The host rereads the linked file and returns
-`plugin` and `state` under the same prompt rules as `plugins.load`. The old module keeps
-running while the new build compiles. An unlinked id gets `not-found`, an open prompt gets
+Pass the linked `plugin` id as a string, and `upgrade_nodes` as for `plugins.load`. The host rereads
+the linked file and answers as `plugins.load` does, under the same prompt rules. The old module
+keeps running while the new build compiles. An unlinked id gets `not-found`, an open prompt gets
 `busy`, and a changed manifest id or a file, installation or startup error gets `failed`.
+
+A node that the new build can't run, because it has other ports or refuses the settings, stays in
+the workspace unbuilt. `unbuilt_nodes` in `plugins.list` counts it. Load a build that fits, and it
+runs again.
 
 ### `plugins.unload`
 
@@ -192,9 +237,10 @@ running while the new build compiles. An unlinked id gets `not-found`, an open p
 {"id":12,"op":"plugins.unload","args":{"plugin":"ind.sma"}}
 ```
 
-Pass the linked `plugin` id as a string. The host removes its nodes in one undo step,
-forgets the link and removes the dev install. Returns `plugin` and the count `removed_nodes`
-(zero for a plugin that never loaded). An unlinked id gets `not-found`. A loaded plugin
+Pass the linked `plugin` id as a string. The host unloads it, forgets the link and removes the dev
+install. The plugin's nodes stay in the workspace and run again once you load it again. Returns
+`plugin`, the count of those nodes as `kept_nodes`, and `removed_nodes`, which is always 0 (older
+hosts removed them). An unlinked id gets `not-found`. A loaded plugin
 asking for orders gets `refused`: remove it in the window. A pending permission prompt for
 the plugin gets `busy` and stays open. An unload or removal error gets `failed`.
 
@@ -208,9 +254,9 @@ Pass a numeric `node`. Returns `step` and `node`. Only one recording can run at 
 across clients. A second start gets `busy`. An absent plugin node gets `not-found`.
 Replacing a node, including on reload, or closing the channel discards its recording.
 
-A manifest asking for orders or secrets gets `refused`, even without grants. So do unlinked
-settings that would reveal hidden text. A licence that forbids export gets `licence`.
-Each opening allows 64 files and 64 MiB in total. Exceeding either limit gets `failed`.
+A manifest asking for orders or secrets gets `refused`, even without grants. So does a node whose
+free text `graph.nodes` hides. A licence that forbids export gets `licence`. Each opening allows 64
+files and 64 MiB in total. Exceeding either limit gets `failed`.
 
 ### `record.list`
 

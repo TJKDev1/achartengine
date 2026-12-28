@@ -404,6 +404,7 @@ fn open_panel_call(
             | DesktopError::NotATool(_)
             | DesktopError::AlreadyLoaded(_)
             | DesktopError::Compiling(_)
+            | DesktopError::DeveloperTools(_)
             | DesktopError::Reload(_)
             | DesktopError::Migration(_)
             | DesktopError::Step(_)

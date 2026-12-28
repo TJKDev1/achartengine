@@ -165,7 +165,7 @@ pub trait App {
         host: &mut Host,
         prompt: PermissionPrompt,
     ) -> Result<bool, DesktopError> {
-        host.answer_dev_prompt(prompt.plugin(), &Decision::Refused);
+        host.answer_dev_prompt(&prompt, &Decision::Refused);
         Ok(false)
     }
 
@@ -451,7 +451,7 @@ pub trait MultiWindowApp {
         host: &mut Host,
         prompt: PermissionPrompt,
     ) -> Result<bool, DesktopError> {
-        host.answer_dev_prompt(prompt.plugin(), &Decision::Refused);
+        host.answer_dev_prompt(&prompt, &Decision::Refused);
         Ok(false)
     }
 

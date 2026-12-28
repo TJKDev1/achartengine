@@ -32,7 +32,7 @@ const DEFAULT_LOG_PAGE: u64 = 200;
 impl Host {
     /// `graph.nodes`: each node's id, kind, plugin, settings, owner and the wires into it. A
     /// sensitive plugin's nodes show no settings. Free text shows as its length unless the
-    /// channel linked the plugin, since a user may have pasted a token.
+    /// channel linked the plugin and the node was added since, as a user may have pasted a token.
     pub(super) fn graph_nodes(&self, dev: &DevState) -> Json {
         let mut ids: Vec<NodeId> = self.graph.descriptions().map(|(id, _)| id).collect();
         ids.sort_unstable();
@@ -83,33 +83,7 @@ impl Host {
         let mut plugins: Vec<(&str, Json)> = self
             .plugins
             .values()
-            .map(|loaded| {
-                let manifest = &loaded.manifest;
-                let id = manifest.id.as_str();
-                let entry = object([
-                    ("id", text(id)),
-                    ("version", text(&manifest.version)),
-                    (
-                        "roles",
-                        text_list(manifest.roles.iter().map(|&role| role_name(role))),
-                    ),
-                    ("linked", Json::Bool(dev.linked.has(id))),
-                    (
-                        "path",
-                        optional(
-                            dev.linked
-                                .path(id)
-                                .map(|path| text(&path.display().to_string())),
-                        ),
-                    ),
-                    ("state", self.plugin_state(dev, id)),
-                    ("last_error", optional(dev.linked.failure(id).map(text))),
-                    ("sensitive", Json::Bool(is_sensitive(manifest))),
-                    ("asked", permissions_json(&manifest.permissions)),
-                    ("granted", permissions_json(&loaded.approved)),
-                ]);
-                (id, entry)
-            })
+            .map(|loaded| (loaded.manifest.id.as_str(), self.loaded_json(dev, loaded)))
             .collect();
         // A linked plugin that isn't loaded yet, or failed to, and one whose prompt waits, has
         // no module to read: it shows its id, path and state alone.
@@ -119,7 +93,7 @@ impl Host {
             .filter_map(|id| Some((id, dev.linked.path(id)?)))
             .chain(dev.linked.waiting());
         for (id, path) in linked {
-            if !plugins.iter().any(|&(listed, _)| listed == id) {
+            if !self.is_apps(id) && !plugins.iter().any(|&(listed, _)| listed == id) {
                 plugins.push((
                     id,
                     object([
@@ -136,6 +110,41 @@ impl Host {
             "plugins",
             Json::Array(plugins.into_iter().map(|(_, entry)| entry).collect()),
         )])
+    }
+
+    /// The entry of a loaded plugin in `plugins.list`. The path and the last error are a tool's, so
+    /// a plugin of the app's with the same id has none.
+    fn loaded_json(&self, dev: &DevState, loaded: &Loaded) -> Json {
+        let manifest = &loaded.manifest;
+        let id = manifest.id.as_str();
+        let is_linked = self.is_linked(dev, id);
+        let linked = is_linked.then_some(&dev.linked);
+        let path = linked.and_then(|linked| linked.path(id));
+        let last_error = linked.and_then(|linked| linked.failure(id));
+        let unbuilt = linked.map(|_| {
+            let kept = self.unbuilt_nodes().iter();
+            kept.filter(|kept| kept.node.description.kind == id).count()
+        });
+        let roles = manifest.roles.iter().map(|&role| role_name(role));
+        object([
+            ("id", text(id)),
+            ("version", text(&manifest.version)),
+            ("roles", text_list(roles)),
+            ("linked", Json::Bool(is_linked)),
+            (
+                "path",
+                optional(path.map(|path| text(&path.display().to_string()))),
+            ),
+            ("state", self.plugin_state(dev, id)),
+            ("last_error", optional(last_error.map(text))),
+            (
+                "unbuilt_nodes",
+                optional(unbuilt.map(|count| number(count as u64))),
+            ),
+            ("sensitive", Json::Bool(is_sensitive(manifest))),
+            ("asked", permissions_json(&manifest.permissions)),
+            ("granted", permissions_json(&loaded.approved)),
+        ])
     }
 
     /// A plugin's state: `compiling`, `waiting-for-user`, `loaded`, `unloaded`, or `failed` with
@@ -191,7 +200,7 @@ impl Host {
         let after = args.count("after", 0, u64::MAX)?;
         let limit = args.count("limit", DEFAULT_LOG_PAGE, MAX_LOG_PAGE)?;
         if let Some(plugin) = plugin
-            && !dev.linked.has(plugin)
+            && !self.is_linked(dev, plugin)
         {
             self.refuse_sensitive_logs(plugin)?;
         }
@@ -218,7 +227,7 @@ impl Host {
             let Some(source) = &numbered.line.source else {
                 continue;
             };
-            let readable = dev.linked.has(&source.plugin)
+            let readable = self.is_linked(dev, &source.plugin)
                 || self
                     .plugins
                     .get(&source.plugin)
@@ -259,7 +268,8 @@ impl Host {
     fn node_json(&self, dev: &DevState, id: NodeId) -> Option<Json> {
         let description = self.graph.description(id)?;
         let loaded = self.plugin_of_kind(&description.kind);
-        let text_settings = if loaded.is_some_and(|loaded| dev.linked.has(&loaded.manifest.id)) {
+        let plugin = loaded.map(|loaded| loaded.manifest.id.as_str());
+        let text_settings = if plugin.is_some_and(|plugin| self.is_tools_node(dev, plugin, id)) {
             TextSettings::Shown
         } else {
             TextSettings::AsLength
@@ -269,7 +279,7 @@ impl Host {
             loaded.map(|loaded| (&loaded.manifest, loaded.schema.as_ref())),
             text_settings,
         );
-        let plugin = loaded.map(|loaded| text(&loaded.manifest.id));
+        let plugin = plugin.map(text);
         Some(object([
             ("id", node(id)),
             ("kind", text(&description.kind)),

@@ -289,6 +289,7 @@ impl Host {
         }
         let series = self.add_column_series(node, add, placement)?;
         self.links.keep(vec![(node, started.linked)]);
+        self.note_fresh_node(node);
         Ok(AddedToChart {
             node,
             series,

@@ -19,6 +19,7 @@ use achart_host_wasmtime::{ModuleCompiler, WasmtimeRuntime};
 
 use super::reload::Reload;
 use super::watch::Watches;
+use super::whose::DevStores;
 use super::{Host, ReadPlugin, Reloaded};
 use crate::DesktopError;
 use crate::net::Wake;
@@ -71,9 +72,20 @@ pub(super) enum Load {
     New {
         read: Box<ReadPlugin>,
         approved: Vec<Permission>,
+        /// What a developer tool's load has besides, if one began it.
+        dev: Option<DevLoad>,
     },
     /// [`Host::begin_reload`]: the module replaces the loaded plugin's.
     Reload(Box<Reload>),
+}
+
+/// What a load has that a developer tool began.
+pub(super) struct DevLoad {
+    /// The stores the plugin gets.
+    pub(super) stores: DevStores,
+    /// Whether it may upgrade nodes that the workspace had before
+    /// ([`Host::may_upgrade_for_tool`]).
+    pub(super) upgrade_nodes: bool,
 }
 
 impl Load {
@@ -133,6 +145,20 @@ impl Loads {
         self.compiling
             .get(id)
             .is_some_and(|compiling| compiling.load.kind() == kind)
+    }
+
+    /// Whether a developer tool began the load of plugin `id` that is compiling, or `None` if
+    /// none is or it reloads a loaded plugin.
+    pub(super) fn is_for_tool(&self, id: &str) -> Option<bool> {
+        match &self.compiling.get(id)?.load {
+            Load::New { dev, .. } => Some(dev.is_some()),
+            Load::Reload(_) => None,
+        }
+    }
+
+    /// The ids of the plugins whose load or reload is compiling.
+    pub(super) fn ids(&self) -> impl Iterator<Item = &String> {
+        self.compiling.keys()
     }
 
     /// Starts compiling `wasm` with `compiler` on a worker thread, for `load` of plugin `id`,
@@ -222,12 +248,26 @@ impl Host {
         wasm: Vec<u8>,
         approved: Vec<Permission>,
     ) -> Result<String, DesktopError> {
+        self.begin_load_with(None, wasm, approved)
+    }
+
+    /// [`begin_load`](Self::begin_load), for a developer tool if there is a `dev`.
+    pub(super) fn begin_load_with(
+        &mut self,
+        dev: Option<DevLoad>,
+        wasm: Vec<u8>,
+        approved: Vec<Permission>,
+    ) -> Result<String, DesktopError> {
         let read = ReadPlugin::from_wasm(&wasm)?;
         let id = read.manifest.id.clone();
         self.refuse_taken_id(&id)?;
+        if dev.is_none() {
+            self.whose.claim(&id);
+        }
         let load = Load::New {
             read: Box::new(read),
             approved,
+            dev,
         };
         self.loads
             .begin(&self.runtime.compiler(), id.clone(), wasm, load);
@@ -267,8 +307,12 @@ impl Host {
             let result = match module {
                 Err(error) => Err(DesktopError::Plugin(error)),
                 Ok(module) => match compiling.load {
-                    Load::New { read, approved } => {
-                        self.install_new_plugin(*read, module, approved);
+                    Load::New {
+                        read,
+                        approved,
+                        dev,
+                    } => {
+                        self.install_new_plugin(*read, module, approved, dev);
                         Ok(None)
                     }
                     Load::Reload(reload) => self.swap_module(&plugin, *reload, module).map(Some),

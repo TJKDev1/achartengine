@@ -55,6 +55,8 @@ pub struct PermissionPrompt {
     scroll: f32,
     /// The user's trust mark, shown on both the review and live-order confirmation headings.
     trust_mark: Option<TrustMark>,
+    /// The number of a prompt that a developer tool opened, by which its answer finds it.
+    ticket: Option<u64>,
 }
 
 /// A permission the plugin asks for, with the user's choice.
@@ -208,7 +210,21 @@ impl PermissionPrompt {
             stage: PromptStage::Review,
             scroll: 0.0,
             trust_mark: None,
+            ticket: None,
         }
+    }
+
+    /// Gives this prompt the number `ticket`.
+    pub(crate) fn with_ticket(self, ticket: u64) -> Self {
+        Self {
+            ticket: Some(ticket),
+            ..self
+        }
+    }
+
+    /// The number of a prompt that a developer tool opened.
+    pub(crate) const fn ticket(&self) -> Option<u64> {
+        self.ticket
     }
 
     /// Sets the user's [`TrustMark`] on this prompt, such as from

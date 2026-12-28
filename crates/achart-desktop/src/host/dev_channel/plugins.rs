@@ -4,6 +4,7 @@
 //! [`Host::answer_dev_prompt`].
 
 use std::collections::BTreeMap;
+use std::fs::Metadata;
 use std::path::{Path, PathBuf};
 
 use achart_abi::manifest::{Manifest, Permission};
@@ -13,7 +14,10 @@ use achart_host::{Invocation, InvokedBy};
 
 use super::json::{Args, error, number, object, text};
 use super::{DevState, is_sensitive, is_shell};
-use crate::host::Host;
+use crate::dev_channel::{CATALOGS_FOLDER, STORES_FOLDER};
+use crate::host::loading::DevLoad;
+use crate::host::{Host, settings_version};
+use crate::storage::STORE_FILE;
 use crate::{
     Approval, Decision, InstallError, PermissionPrompt, PluginFile, PluginFolder, PluginLoaded,
 };
@@ -25,6 +29,8 @@ pub(super) const LINKED_FOLDER: &str = "plugins";
 /// What the channel keeps of its linked plugins.
 #[derive(Debug)]
 pub(super) struct Linked {
+    /// The dev folder.
+    dev_folder: PathBuf,
     /// Where linked plugins are installed: `plugins` in the dev folder.
     folder: PluginFolder,
     /// Each linked plugin's `.wasm` path, which `plugins.reload` reads again, and why its last
@@ -49,39 +55,59 @@ struct Waiting {
     path: PathBuf,
     /// The prompt, until the event loop takes it for the app.
     prompt: Option<PermissionPrompt>,
+    /// The prompt's number, which its answer has.
+    ticket: u64,
+    /// Whether the build may upgrade nodes that the workspace had before.
+    upgrade_nodes: bool,
+}
+
+/// Refuses what is at `path` if it isn't a `kind`, as `is_kind` tells. Nothing may be there, and a
+/// link is neither a folder nor a file.
+fn check_kind(
+    path: &Path,
+    kind: &str,
+    is_kind: impl Fn(&Metadata) -> bool,
+) -> Result<(), ErrorAnswer> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if is_kind(&metadata) => Ok(()),
+        Ok(_) => Err(refused(&format!(
+            "{} must be a {kind} and not a link",
+            path.display()
+        ))),
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(why) => Err(failed(&why.to_string())),
+    }
 }
 
 impl Linked {
     pub(super) fn new(dev_folder: &Path) -> Self {
         Self {
+            dev_folder: dev_folder.to_owned(),
             folder: PluginFolder::new(dev_folder.join(LINKED_FOLDER)),
             plugins: BTreeMap::new(),
             waiting: None,
         }
     }
 
-    /// Check both directories before reading an approval, installing or removing a plugin.
-    /// A link at either level could point at the app's own install.
+    /// Checks the folders of the installs and of the stores, `plugin`'s in each and the files of
+    /// its stores, before anything is read or written there. A link at any level could point at the
+    /// app's own.
     fn check_folders(&self, plugin: &str) -> Result<(), ErrorAnswer> {
-        let root = self.folder.folder();
-        for path in [root, &root.join(plugin)] {
-            match std::fs::symlink_metadata(path) {
-                Ok(metadata) if metadata.is_dir() => {}
-                Ok(_) => {
-                    return Err(refused(&format!(
-                        "{} must be a directory, not a link or file",
-                        path.display()
-                    )));
-                }
-                Err(why) if why.kind() == std::io::ErrorKind::NotFound => {}
-                Err(why) => return Err(failed(&why.to_string())),
-            }
+        let roots = [LINKED_FOLDER, STORES_FOLDER, CATALOGS_FOLDER];
+        let roots = roots.map(|name| self.dev_folder.join(name));
+        for root in roots {
+            let folder = root.join(plugin);
+            let file = folder.join(STORE_FILE);
+            check_kind(&root, "folder", Metadata::is_dir)?;
+            check_kind(&folder, "folder", Metadata::is_dir)?;
+            check_kind(&file, "file", Metadata::is_file)?;
         }
         Ok(())
     }
 
-    /// Whether the channel linked `plugin`.
-    pub(super) fn has(&self, plugin: &str) -> bool {
+    /// Whether a tool tried to load `plugin`, whatever came of it. This gives no right: ask
+    /// [`Host::is_linked`].
+    pub(super) fn was_attempted(&self, plugin: &str) -> bool {
         self.plugins.contains_key(plugin)
     }
 
@@ -135,23 +161,28 @@ impl Host {
         self.dev.as_mut()?.linked.waiting.as_mut()?.prompt.take()
     }
 
-    /// Ends the wait of the prompt for `plugin` that [`take_dev_prompt`](Self::take_dev_prompt)
-    /// gave, with the user's `decision`. An approved plugin is installed in the dev folder and
-    /// starts loading or reloading; a refused one stays as it was, and `plugins.list` says why.
-    /// A decision for any other plugin, such as one from a prompt of a channel that has closed
-    /// since, does nothing.
-    pub fn answer_dev_prompt(&mut self, plugin: &str, decision: &Decision) {
+    /// Ends the wait of `prompt`, which [`take_dev_prompt`](Self::take_dev_prompt) gave, with the
+    /// user's `decision`. An approved plugin is installed in the dev folder and starts loading or
+    /// reloading; a refused one stays as it was, and `plugins.list` says why.
+    ///
+    /// Each prompt is answered once, and for the file it was made for. An answer to another one
+    /// does nothing, such as one from a channel that has closed since.
+    pub fn answer_dev_prompt(&mut self, prompt: &PermissionPrompt, decision: &Decision) {
+        let plugin = prompt.plugin();
         let Some(dev) = self.dev.as_mut() else {
             return;
         };
-        if dev.linked.waiting_plugin() != Some(plugin) {
+        let waiting = dev.linked.waiting.as_ref();
+        if waiting.map(|waiting| waiting.ticket) != prompt.ticket() {
             return;
         }
         let Some(waiting) = dev.linked.waiting.take() else {
             return;
         };
         let started = match decision {
-            Decision::Approved(approval) => self.start_linked(&waiting.file, approval),
+            Decision::Approved(approval) => {
+                self.start_linked(&waiting.file, approval, waiting.upgrade_nodes)
+            }
             Decision::Refused => Err("the user refused the plugin".to_owned()),
         };
         let Some(dev) = self.dev.as_mut() else {
@@ -189,19 +220,14 @@ impl Host {
         if !path.is_absolute() {
             return Err(error(ErrorKind::BadRequest, "path must be absolute"));
         }
+        let upgrade_nodes = args.flag("upgrade_nodes")?;
         let file = PluginFile::read(path).map_err(|why| failed(&why.to_string()))?;
         let plugin = file.manifest().id.clone();
         self.refuse_while_waiting()?;
-        let linked = self.dev_state()?.linked.has(&plugin);
-        if !linked && (self.plugins.contains_key(&plugin) || self.is_compiling(&plugin)) {
-            return Err(error(
-                ErrorKind::Refused,
-                &format!(
-                    "the app installed {plugin}; only a plugin the channel linked can be replaced"
-                ),
-            ));
+        if self.is_apps(&plugin) {
+            return Err(error(ErrorKind::Refused, &apps_own(&plugin)));
         }
-        self.link(file, path, client)
+        self.link(file, path, client, upgrade_nodes)
     }
 
     /// `plugins.reload`: installs a linked plugin again from its path and reloads it.
@@ -211,10 +237,12 @@ impl Host {
         client: &str,
     ) -> Result<Json, ErrorAnswer> {
         let plugin = args.required_text("plugin")?;
+        let upgrade_nodes = args.flag("upgrade_nodes")?;
         let path = self
             .dev_state()?
             .linked
             .path(plugin)
+            .filter(|_| !self.is_apps(plugin))
             .map(Path::to_owned)
             .ok_or_else(|| not_linked(plugin))?;
         self.refuse_while_waiting()?;
@@ -226,16 +254,16 @@ impl Host {
                 file.manifest().id
             )));
         }
-        self.link(file, &path, client)
+        self.link(file, &path, client, upgrade_nodes)
     }
 
-    /// `plugins.unload`: removes a linked plugin's nodes as one undo step, unloads it and
-    /// removes its install. A plugin that asks for orders stays: its nodes may hold resting
-    /// orders, which the user decides about in the window. A linked plugin that isn't loaded,
-    /// such as one the user refused, is forgotten and its install removed.
+    /// `plugins.unload`: unloads a linked plugin and removes its install. Its nodes stay as nodes
+    /// of a plugin that isn't loaded. A plugin that asks for orders stays: its nodes may hold
+    /// resting orders, which the user decides about in the window. A linked plugin that isn't
+    /// loaded, such as one the user refused, is forgotten and its install removed.
     pub(super) fn plugins_unload(&mut self, args: &Args<'_>) -> Result<Json, ErrorAnswer> {
         let plugin = args.required_text("plugin")?;
-        if !self.dev_state()?.linked.has(plugin) {
+        if !self.is_linked(self.dev_state()?, plugin) {
             return Err(not_linked(plugin));
         }
         if self
@@ -257,9 +285,8 @@ impl Host {
         }
         linked.check_folders(plugin)?;
         let loaded = self.plugins.contains_key(plugin) || self.is_compiling(plugin);
-        // `unload_plugin` removes the nodes as one undo step.
-        let removed_nodes = if loaded {
-            self.unload_plugin(plugin)
+        let kept_nodes = if loaded {
+            self.unload_keeping(plugin)
                 .map_err(|why| failed(&why.to_string()))?
                 .nodes
                 .len()
@@ -275,7 +302,9 @@ impl Host {
         }
         Ok(object([
             ("plugin", text(plugin)),
-            ("removed_nodes", number(removed_nodes as u64)),
+            // The channel removes no node. An earlier host did, and its clients read this.
+            ("removed_nodes", number(0)),
+            ("kept_nodes", number(kept_nodes as u64)),
         ]))
     }
 
@@ -320,8 +349,41 @@ impl Host {
 
     /// Links `file`, read from `path`: loads or reloads it at once if it needs no prompt, and
     /// otherwise opens the prompt and answers that it waits for the user.
-    fn link(&mut self, file: PluginFile, path: &Path, client: &str) -> Result<Json, ErrorAnswer> {
+    ///
+    /// A build with a newer settings version changes what the workspace had of the plugin before
+    /// only with `upgrade_nodes`. The answer says how many nodes stay unbuilt without it, and a
+    /// reload is refused.
+    fn link(
+        &mut self,
+        file: PluginFile,
+        path: &Path,
+        client: &str,
+        upgrade_nodes: bool,
+    ) -> Result<Json, ErrorAnswer> {
         let plugin = file.manifest().id.clone();
+        let version = settings_version(file.settings_schema());
+        let loaded = self.plugins.get(&plugin);
+        if loaded.is_some_and(|loaded| settings_version(loaded.schema.as_ref()) < version) {
+            self.refuse_upgrade_for_tool(&plugin, upgrade_nodes)
+                .map_err(|why| refused(&why.to_string()))?;
+        }
+        let stay = if self.may_upgrade_for_tool(&plugin, upgrade_nodes) {
+            0
+        } else {
+            let kept = self
+                .unbuilt_nodes()
+                .iter()
+                .map(|kept| &kept.node.description);
+            kept.filter(|kept| kept.kind == plugin && kept.settings_version < version)
+                .count()
+        };
+        let answer = |state| {
+            object([
+                ("plugin", text(&plugin)),
+                ("state", text(state)),
+                ("unbuilt_nodes", number(stay as u64)),
+            ])
+        };
         let linked = &self.dev_state()?.linked;
         linked.check_folders(&plugin)?;
         let folder = &linked.folder;
@@ -332,39 +394,59 @@ impl Host {
             .replaces(&file)
             .map_err(|why| failed(&why.to_string()))?;
         if let Some(approval) = approves_itself(file.manifest(), previous.as_ref()) {
-            let started = self.start_linked(&file, &approval);
-            let answer = started.clone().map_err(|why| failed(&why));
+            let started = self.start_linked(&file, &approval, upgrade_nodes);
+            let begun = started.clone().map_err(|why| failed(&why));
             self.dev_state_mut()?
                 .linked
                 .remember(&plugin, path, started);
-            return answer.map(|()| state_json(&plugin, "compiling"));
+            return begun.map(|()| answer("compiling"));
         }
+        let ticket = self.whose.ticket();
         let prompt =
-            PermissionPrompt::for_developer_tool(&file, replaces, previous.as_ref(), client);
+            PermissionPrompt::for_developer_tool(&file, replaces, previous.as_ref(), client)
+                .with_ticket(ticket);
         self.dev_state_mut()?.linked.waiting = Some(Waiting {
             file,
             path: path.to_owned(),
             prompt: Some(prompt),
+            ticket,
+            upgrade_nodes,
         });
         // The loop hands the prompt to the app when it wakes.
         self.dev_wake.ring();
-        Ok(state_json(&plugin, "waiting-for-user"))
+        Ok(answer("waiting-for-user"))
     }
 
     /// Starts loading `file` with `approval`, or reloading it if it is loaded, then installs
     /// it in the dev folder. The install comes second, so a load or reload the host refuses
     /// leaves the install the running module came from.
-    fn start_linked(&mut self, file: &PluginFile, approval: &Approval) -> Result<(), String> {
+    fn start_linked(
+        &mut self,
+        file: &PluginFile,
+        approval: &Approval,
+        upgrade_nodes: bool,
+    ) -> Result<(), String> {
         let plugin = file.manifest().id.clone();
-        // The user may have left the prompt open since the first check.
+        // The user may have left the prompt open since the first checks.
+        if self.is_apps(&plugin) {
+            return Err(apps_own(&plugin));
+        }
         self.dev_state()
             .and_then(|dev| dev.linked.check_folders(&plugin))
             .map_err(|why| why.to_string())?;
         let wasm = file.wasm().to_vec();
         let started = if self.plugins.contains_key(&plugin) {
-            self.begin_reload(&plugin, wasm, approval)
+            self.begin_any_reload(&plugin, wasm, approval, upgrade_nodes)
         } else {
-            self.begin_load(wasm, approval.approved.clone()).map(drop)
+            let approved = approval.approved.clone();
+            let Some(stores) = self.whose.stores().cloned() else {
+                return Err("the channel closed".to_owned());
+            };
+            let dev = DevLoad {
+                stores,
+                upgrade_nodes,
+            };
+            self.begin_load_with(Some(dev), wasm, approved).map(drop)
         };
         started.map_err(|why| why.to_string())?;
         let installed = match self.dev.as_ref() {
@@ -445,8 +527,12 @@ fn arguments(members: &[(String, Json)]) -> Result<Settings, ErrorAnswer> {
         })
 }
 
-fn state_json(plugin: &str, state: &str) -> Json {
-    object([("plugin", text(plugin)), ("state", text(state))])
+/// Why a tool can't load the plugin `plugin`, whose id is the app's in this run.
+fn apps_own(plugin: &str) -> String {
+    format!(
+        "{plugin} is a plugin of the app's; give yours another id, or uninstall the app's and start \
+         the app again"
+    )
 }
 
 fn not_linked(plugin: &str) -> ErrorAnswer {

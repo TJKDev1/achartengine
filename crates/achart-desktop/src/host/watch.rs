@@ -128,7 +128,8 @@ impl Host {
     ///
     /// # Errors
     ///
-    /// [`DesktopError::UnknownPlugin`] if no plugin `plugin` is loaded.
+    /// [`DesktopError::UnknownPlugin`] if no plugin `plugin` is loaded, and
+    /// [`DesktopError::DeveloperTools`] if a developer tool loaded it.
     pub fn watch_plugin_file(
         &mut self,
         plugin: &str,
@@ -138,6 +139,7 @@ impl Host {
         if !self.is_reloadable(plugin) {
             return Err(DesktopError::UnknownPlugin(plugin.to_owned()));
         }
+        self.refuse_dev_tools_plugin(plugin)?;
         let wake = self.loads.wake().clone();
         self.loads.watches.start(plugin, path, approval, wake);
         Ok(())
